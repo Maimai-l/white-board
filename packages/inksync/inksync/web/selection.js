@@ -1,0 +1,88 @@
+// 套索选区的纯计算（docs/backlog/017-lasso.md）：圈中哪些笔画、选区外框、平移缩放笔画。
+//
+// 不碰 DOM、不碰网络，pad.js 的 updateStrokes 用这里算出来的新笔画发 update 操作。
+// 笔画格式见 docs/format.md：p 是 [x, y, 压力, …]，遮罩 m 是 [[半径, x0, y0, x1, y1, …], …]。
+
+// 和服务端 models.py 的 MIN_WIDTH、MAX_WIDTH 一致：缩放之后的笔宽要落在服务端认的范围里
+export const MIN_WIDTH = 0.5;
+export const MAX_WIDTH = 96;
+// 一笔有多少比例的点落在圈里才算选中
+export const PICK_FRACTION = 0.5;
+
+/** 点 (x, y) 在多边形 ``loop``（[x0, y0, x1, y1, …]）里面吗（射线法）。 */
+function insideLoop(loop, x, y) {
+  let inside = false;
+  const n = loop.length / 2;
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const xi = loop[i * 2];
+    const yi = loop[i * 2 + 1];
+    const xj = loop[j * 2];
+    const yj = loop[j * 2 + 1];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+/** 这一笔有多大比例的点落在套索圈里（0 到 1）。 */
+export function insideFraction(stroke, loop) {
+  const p = stroke.p || [];
+  const count = Math.floor(p.length / 3);
+  if (!count || loop.length < 6) return 0;
+  let hits = 0;
+  for (let i = 0; i < count; i++) {
+    if (insideLoop(loop, p[i * 3], p[i * 3 + 1])) hits += 1;
+  }
+  return hits / count;
+}
+
+/** 套索圈中的笔画：一笔有一半以上的点在圈里就算。圈的角少于三个时什么都不选。 */
+export function lassoPick(strokes, loop) {
+  if (!loop || loop.length < 6) return [];
+  return strokes.filter((stroke) => insideFraction(stroke, loop) > PICK_FRACTION - 1e-9);
+}
+
+/** 选中笔画的外框（世界坐标），算上半个笔宽；没有笔画时返回 null。 */
+export function selectionBounds(strokes) {
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  for (const stroke of strokes) {
+    const half = (stroke.w || 0) / 2;
+    const p = stroke.p || [];
+    for (let i = 0; i + 1 < p.length; i += 3) {
+      x0 = Math.min(x0, p[i] - half);
+      y0 = Math.min(y0, p[i + 1] - half);
+      x1 = Math.max(x1, p[i] + half);
+      y1 = Math.max(y1, p[i + 1] + half);
+    }
+  }
+  return Number.isFinite(x0) ? { x0, y0, x1, y1 } : null;
+}
+
+/**
+ * 平移、缩放一笔：先以 (ox, oy) 为中心缩放 ``scale`` 倍，再平移 (dx, dy)。返回新笔画，原笔画不动。
+ * 笔宽和遮罩的半径跟着缩放（拉大一块，线也一起变粗），压力不变；笔宽夹在服务端认的范围里。
+ */
+export function transformStroke(stroke, { dx = 0, dy = 0, scale = 1, ox = 0, oy = 0 } = {}) {
+  const mapX = (x) => ox + (x - ox) * scale + dx;
+  const mapY = (y) => oy + (y - oy) * scale + dy;
+  const p = stroke.p.slice();
+  for (let i = 0; i + 1 < p.length; i += 3) {
+    p[i] = mapX(p[i]);
+    p[i + 1] = mapY(p[i + 1]);
+  }
+  const next = { ...stroke, p, w: Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, (stroke.w || 3) * scale)) };
+  if (stroke.m) {
+    next.m = stroke.m.map((chain) => {
+      const out = chain.slice();
+      out[0] = chain[0] * scale;
+      for (let i = 1; i + 1 < out.length; i += 2) {
+        out[i] = mapX(chain[i]);
+        out[i + 1] = mapY(chain[i + 1]);
+      }
+      return out;
+    });
+  }
+  return next;
+}

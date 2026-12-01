@@ -150,6 +150,31 @@ class BoardRuntime:
                 return None, (None if valid else "invalid")
             return self._record({"op": "add", "strokes": accepted}), None
 
+        if kind == "update":
+            # 用新的整笔数据换掉已有的笔画（套索移动、缩放）。给的是结果不是增量：同一个
+            # update 再来一遍（重连重发、回执晚到）什么都不变，不会挪两次。顺序 n 不变。
+            # 换的是整个字典，不原地改：工作线程里正在编码的副本不受影响。
+            if not isinstance(raw.get("strokes"), list):
+                return None, "invalid"
+            changed = []
+            valid = 0
+            for item in raw["strokes"][:MAX_OP_STROKES]:
+                stroke = models.sanitize_stroke(item)
+                if stroke is None:
+                    continue
+                valid += 1
+                old = self.strokes.get(stroke["id"])
+                if old is None:
+                    continue
+                stroke["n"] = old["n"]
+                if stroke == old:
+                    continue
+                self.strokes[stroke["id"]] = stroke
+                changed.append(stroke)
+            if not changed:
+                return None, (None if valid else "invalid")
+            return self._record({"op": "update", "strokes": changed}), None
+
         if kind == "remove":
             ids = [i for i in models.sanitize_ids(raw.get("ids")) if i in self.strokes]
             if not ids:

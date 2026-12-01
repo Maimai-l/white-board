@@ -182,6 +182,23 @@ export class BoardState {
     return { added, reordered };
   }
 
+  /**
+   * 换掉已有的笔画（套索移动、缩放之后的新数据），层叠顺序 n 不变；不存在的 id 不管。
+   * 返回换上的那些。
+   */
+  update(strokes) {
+    const next = [];
+    for (const stroke of strokes) {
+      const existing = stroke && this.byId.get(stroke.id);
+      if (!existing) continue;
+      next.push({ ...stroke, n: existing.n });
+    }
+    if (!next.length) return [];
+    this.remove(next.map((stroke) => stroke.id));
+    this.add(next);
+    return next;
+  }
+
   remove(ids) {
     const removed = [];
     for (const id of ids) {

@@ -507,7 +507,64 @@ export class InkPad {
     this.emit("history", { undo: this.undoStack.length > 0, redo: this.redoStack.length > 0 });
   }
 
+  /**
+   * 换掉已有的笔画（套索移动、缩放）：本地先生效，再发 update；记一步撤销。
+   * ``strokes`` 是换上去的完整笔画（id 不变）。
+   */
+  updateStrokes(strokes) {
+    if (this.locked || !this.caps.write) return;
+    const before = [];
+    const after = [];
+    for (const stroke of strokes) {
+      const old = this.state.byId.get(stroke.id);
+      if (!old) continue;
+      before.push(plainStroke(old));
+      after.push(plainStroke({ ...stroke, n: old.n }));
+    }
+    if (!after.length) return;
+    this.state.update(after.map((s) => ({ ...s })));
+    this.pushUndo({ type: "updated", before, after });
+    this.sendOp({ op: "update", strokes: after });
+    this.afterLocalChange();
+  }
+
+  /** 加入新笔画（套索的复制、粘贴）：新 id 由调用方给；记一步撤销。 */
+  insertStrokes(strokes) {
+    if (this.locked || !this.caps.write || !strokes.length) return;
+    const plain = strokes.map((s) => plainStroke({ ...s, n: undefined }));
+    this.state.add(plain.map((s) => ({ ...s })));
+    this.pushUndo({ type: "added", ids: plain.map((s) => s.id), strokes: plain });
+    this.sendOp({ op: "add", strokes: plain });
+    this.afterLocalChange();
+  }
+
+  /** 删掉这些笔画（套索的删除）；记一步撤销。 */
+  deleteStrokes(ids) {
+    if (this.locked || !this.caps.write) return;
+    const removed = this.state.remove(ids).map(plainStroke);
+    if (!removed.length) return;
+    this.pushUndo({ type: "removed", strokes: removed });
+    this.sendOp({ op: "remove", ids: removed.map((s) => s.id) });
+    this.afterLocalChange();
+  }
+
+  afterLocalChange() {
+    this.renderer.requestFull();
+    this.saveCache();
+    this.pushThumb();
+    this.emit("change", { board: this.state.id });
+  }
+
   applyHistory(action, undoing) {
+    if (action.type === "updated") {
+      const strokes = undoing ? action.before : action.after;
+      this.state.update(strokes.map((s) => ({ ...s })));
+      this.sendOp({ op: "update", strokes });
+      this.renderer.requestFull();
+      this.saveCache();
+      this.pushThumb();
+      return;
+    }
     if (action.type === "split") {
       // 撤销就是把切出来的段换回原来那几条，重做反过来
       const gone = undoing ? action.added : action.removed;
@@ -796,6 +853,13 @@ export class InkPad {
       }
       case "remove":
         this.state.remove(op.ids || []);
+        this.renderer.requestFull();
+        break;
+      case "update":
+        // 和遮罩一样：自己发出去的不再盖回来，本地是这些改动的权威（拖动中连着发好几次时，
+        // 晚到的回执会把选区拽回半路）
+        if (context.mine) break;
+        this.state.update((op.strokes || []).map((s) => ({ ...s })));
         this.renderer.requestFull();
         break;
       case "clear":

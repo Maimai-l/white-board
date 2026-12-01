@@ -47,6 +47,7 @@ This file lists the notable changes to the board app and to inksync. The section
 - inksync: `Hub.replace_board` replaces a board's metadata and strokes, and connections on the board reopen it with a new epoch.
 - inksync: A `sheet` layer without `src` is drawn as a blank page with the board's background pattern.
 - inksync: Pads emit a `view` event when the view moves or zooms.
+- inksync: An `update` operation replaces existing strokes with new full strokes, keeping their order. Pads add `updateStrokes`, `insertStrokes` and `deleteStrokes`, each undone in one step.
 
 ### Changed
 
