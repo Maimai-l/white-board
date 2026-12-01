@@ -54,6 +54,8 @@ CLAUDE.md 写的是长期规则；这里记的是和用户合作中学到的东�
 
 ## 手上没做完的事
 
+- 套索工具（backlog 017）：设计稿 https://claude.ai/artifact/6NagixdQPGQ49sQCecXKDn 等用户确认；底层（update 操作、
+  pad 的 updateStrokes / insertStrokes / deleteStrokes、selection.js）在分支 `claude/lasso` 上，界面确认后接着在这个分支上做。
 - iPad 尺寸的导出对话框：需要先画设计稿给用户确认，还没开始。
 - 等用户在真机上确认的（发版检查表里有对应条目）：
   - 白板库里点一下打开白板、长按文档页加空白页、页码滑条（含 Pencil 不拖滑条）；
