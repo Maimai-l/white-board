@@ -241,8 +241,26 @@ export class Renderer {
     };
   }
 
-  /** 把后续绘制限制在画布范围内（column、fixed 画布）；返回是否需要 restore。 */
+  /**
+   * 把后续绘制限制在纸上；返回是否需要 restore。
+   *
+   * 有纸张图片层（``sheet``，例如文档板的一页页）时，纸就是这些页：页与页之间的空隙和页外
+   * 是底色，笔迹写出页边的部分不显示（和导出时裁掉的一致）。没有纸张层时是画布范围
+   * （column、fixed 画布）。
+   */
   clipToPage(ctx) {
+    const sheets = this.state.layers.filter((layer) => layer.sheet);
+    if (sheets.length) {
+      const { scale, x, y } = this.viewport;
+      ctx.save();
+      ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      ctx.beginPath();
+      for (const layer of sheets) {
+        ctx.rect(layer.x * scale + x, layer.y * scale + y, layer.width * scale, (layer.height || layer.width) * scale);
+      }
+      ctx.clip();
+      return true;
+    }
     const page = this.pageRect();
     if (!page) return false;
     ctx.save();
