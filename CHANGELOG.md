@@ -80,6 +80,7 @@ This file lists the notable changes to the board app and to inksync. The section
 
 ### Fixed
 
+- Documents: Nothing could be written with the Pencil or the mouse in a strip along the right edge of a document board, because the hidden page scrubber still took the input there.
 - Documents: An Apple Pencil touching the page scrubber turned pages. The Pencil now writes there, and only fingers and the mouse drag the scrubber.
 - Mac: The window could not be moved while a dialog was open, so a dialog partly off screen could not be reached. The dimmed area behind a dialog now moves the window.
 - iPad: After the browser lost track of a lifted finger, spreading two fingers zoomed out and dragging one finger zoomed. Such fingers are now forgotten when the next touch starts.

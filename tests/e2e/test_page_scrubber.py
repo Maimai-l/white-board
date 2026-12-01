@@ -107,17 +107,34 @@ def test_a_finger_drags_the_scrubber_on_the_ipad_without_writing(browser, server
 
 
 def test_the_pencil_writes_at_the_right_edge_while_the_scrubber_is_hidden(browser, server):
+    """滑条看不到的时候，它那一条不接任何输入。用户反馈：Pencil 在右边那一条写不上字。
+
+    原来这里用 draw() 直接往 #stage 发事件，测不出盖在上面的滑条把 Pencil 截走（#ui > * 那条
+    规则让整条滑条一直接输入）；现在用真的笔指针，从滑条那一条的中间写。"""
     mac = open_mac(browser, server.port)
     doc_board(mac)
     ipad = open_touch(browser, server.port, picker=True)
     enable_pk_picker(ipad)
     ipad.wait_for_function(f"() => !!({DOC})()")
-    ipad.evaluate("() => { whiteboard.viewport.scale = 3; whiteboard.clampView(); whiteboard.renderer.requestFull(); }")
     wait_state(ipad, "hidden", timeout=4000)
     track = box(ipad, SCRUBBER)
     x = track["x"] + track["width"] / 2
     y = track["y"] + track["height"] / 2
-    draw(ipad, [(x, y), (x - 4, y + 30), (x, y + 60)])
+    pencil_stroke(ipad, [(x, y + i * 8) for i in range(10)])
+    wait_strokes(mac, 1)
+
+
+def test_the_mouse_draws_at_the_right_edge_on_the_mac_while_the_scrubber_is_hidden(browser, server):
+    mac = open_mac(browser, server.port)
+    doc_board(mac)
+    wait_state(mac, "hidden", timeout=4000)
+    track = box(mac, SCRUBBER)
+    x = track["x"] + 4  # 滑条那一条里、还没到「指到右边」的地方（最右 28 px 是指过去就出现滑条的）
+    assert x < 1200 - 28
+    mac.mouse.move(x, 300)
+    mac.mouse.down()
+    mac.mouse.move(x, 360, steps=6)
+    mac.mouse.up()
     wait_strokes(mac, 1)
 
 

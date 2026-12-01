@@ -44,6 +44,8 @@ CLAUDE.md 写的是长期规则；这里记的是和用户合作中学到的东�
   `touch_frames`（CDP 真触摸）和 `pencil_stroke`（CDP 真笔）。
 - **iPad 会丢手指的 pointerup**（捕获被系统拿走时），手势里留下「幽灵手指」，缩放方向就乱了：
   `input.js` 的 `dropStaleTouches` 管这个，别删。
+- **`#ui > *` 给 `#ui` 的每个直接子元素都开了 `pointer-events: auto`**，权重比单个类名高：盖在白板上、平时不该接输入的
+  东西（页码滑条）要写成 `#ui > .xxx { pointer-events: none }`，否则它看不见也照样截走 Pencil 和鼠标。
 - **真手指的触摸落在 `#stage` 里面的画布上**，不是 `#stage` 本身：判断用 `stage.contains(target)`。
 - **只量一次的性能测试会误报**：CI 共享机器偶尔一抖，量几次取中位数。
 - **提交说明只能写英文**（tests/test_release_notes.py 会拦），推之前跑 `make checks`；不能 force push。
