@@ -148,6 +148,7 @@ export class InkPad {
       strokePrefix: `${this.clientId}-${uid(4)}`,
       getTool: () => this.tool,
       getLimits: () => this.state.limits,
+      getSheets: () => this.state.layers.filter((layer) => layer.sheet),
       hooks: this.inputHooks(),
     });
     this.perf.setInput(this.input.stats);

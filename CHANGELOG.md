@@ -47,9 +47,11 @@ This file lists the notable changes to the board app and to inksync. The section
 - inksync: `Hub.replace_board` replaces a board's metadata and strokes, and connections on the board reopen it with a new epoch.
 - inksync: A `sheet` layer without `src` is drawn as a blank page with the board's background pattern.
 - inksync: Pads emit a `view` event when the view moves or zooms.
+- inksync: On a board with sheet layers, strokes start only on a sheet and ink is drawn only on the sheets.
 
 ### Changed
 
+- Documents: Ink is written only on the pages. A stroke cannot start between pages or outside them, and ink running past a page edge is hidden, as in export.
 - Interface: On the Mac, a title bar shows the board name and its folder, with the Library, Connect iPad, Export and Board settings buttons.
 - Mac: The top bar is the window's title bar, with the window buttons at its left end. Clicking it no longer moves the window down.
 - Mac: Dragging an empty part of the top bar moves the window, and double-clicking it zooms the window.
