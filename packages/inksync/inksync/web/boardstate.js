@@ -182,6 +182,26 @@ export class BoardState {
     return { added, reordered };
   }
 
+  /**
+   * 换掉已有的笔画（套索移动、缩放之后的新数据），层叠顺序 n 不变；不存在的 id 不管。
+   * 返回换上的那些。
+   */
+  update(strokes) {
+    const next = [];
+    for (const stroke of strokes) {
+      const existing = stroke && this.byId.get(stroke.id);
+      if (!existing) continue;
+      const copy = { ...stroke, n: existing.n };
+      // 传进来的可能是本地笔画对象的展开（带着 stroke.js 缓存的旧轮廓），新的点要重新算轮廓
+      for (const key of Object.keys(copy)) if (key.startsWith("_")) delete copy[key];
+      next.push(copy);
+    }
+    if (!next.length) return [];
+    this.remove(next.map((stroke) => stroke.id));
+    this.add(next);
+    return next;
+  }
+
   remove(ids) {
     const removed = [];
     for (const id of ids) {

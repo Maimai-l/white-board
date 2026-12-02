@@ -42,11 +42,19 @@ This file lists the notable changes to the board app and to inksync. The section
 - Documents: Blank pages are inserted before or after a page from its menu: right-click on the Mac, hold a finger on touch devices.
 - Documents: The More menu and the tool picker's More menu insert a blank page after the page in view. Blank pages show the board's background pattern.
 - Documents: A blank page can be deleted with the ink on it. Pages of the original cannot be deleted. Exports include the blank pages.
+- Ink: The lasso selects ink by drawing a loop around it. It is after the eraser in the toolbar and in the tool picker.
+- Ink: A dashed outline and four corner dots mark a lasso selection.
+- Ink: Dragging inside a lasso selection moves the ink, and dragging a corner dot scales it with its line width. Each change is undone in one step.
+- Ink: On the iPad, a finger drags a lasso selection, and two fingers pinch inside it to scale it.
+- Ink: A lasso selection is cut, copied, deleted or duplicated from the menu above it on touch devices, or from the right-click menu and with ⌘X, ⌘C, ⌘D and Delete on the Mac.
+- Ink: Copied ink is pasted with a tap on empty paper on touch devices, or with ⌘V or the right-click menu on the Mac, also on another board.
 
 - inksync: Hubs emit an `attached` event when a connection is registered after its handshake.
 - inksync: `Hub.replace_board` replaces a board's metadata and strokes, and connections on the board reopen it with a new epoch.
 - inksync: A `sheet` layer without `src` is drawn as a blank page with the board's background pattern.
 - inksync: Pads emit a `view` event when the view moves or zooms.
+- inksync: An `update` operation replaces existing strokes with new full strokes, keeping their order. Pads add `updateStrokes`, `insertStrokes` and `deleteStrokes`, each undone in one step.
+- inksync: `InputController.setClaim` handlers can take a second finger with `second` and `lift`, and `selection.js` computes the outline of selected strokes.
 - inksync: On a board with sheet layers, strokes start only on a sheet and ink is drawn only on the sheets.
 
 ### Changed

@@ -327,3 +327,41 @@ def test_caps_follow_refresh(tmp_path):
 
 def test_local_helper_is_used_by_default(tmp_path):
     assert local(None).local is True
+
+
+def test_update_replaces_strokes_in_place_and_is_safe_to_repeat(tmp_path):
+    """update：拿新的整笔数据换掉已有的笔画（套索移动、缩放用它），保留原来的顺序 n。
+    给的是结果不是增量，重发一遍（例如重连后）不会挪两次。"""
+
+    async def main():
+        async with serve(tmp_path) as (client, hub):
+            a, init = await hello(client, "q", {}, client_id="pad-aaa")
+            b, _ = await hello(client, "q", {}, client_id="pad-bbb")
+            await send_op(a, "c1", {"op": "add", "strokes": [stroke("s1"), stroke("s2", x=50)]})
+            await receive(b, "op")
+
+            moved = dict(stroke("s1", x=200), w=6.0)
+            ack = await send_op(a, "c2", {"op": "update", "strokes": [moved, stroke("missing", x=9)]})
+            assert ack["op"]["op"] == "update"
+            assert [s["id"] for s in ack["op"]["strokes"]] == ["s1"]  # 不存在的 id 不管
+            assert ack["op"]["strokes"][0]["n"] == 0  # 顺序不变
+            got = await receive(b, "op")
+            assert got["op"]["strokes"][0]["p"][0] == 200 and got["op"]["strokes"][0]["w"] == 6.0
+
+            again = await send_op(a, "c3", {"op": "update", "strokes": [moved]})
+            assert "op" not in again and "rejected" not in again  # 没变化：不记录也不算拒绝
+
+            bad = await send_op(a, "c4", {"op": "update", "strokes": [{"id": "s1", "p": "x"}]})
+            assert bad.get("rejected") == "invalid"
+
+            stored = {s["id"]: s for s in await hub.strokes("q")}
+            assert stored["s1"]["p"][0] == 200 and stored["s2"]["p"][0] == 50
+            assert [s["id"] for s in await hub.strokes("q")] == ["s1", "s2"]  # 层叠顺序没变
+
+            await b.close()
+            c, sync = await hello(client, "q", {}, client_id="pad-bbb", since=0, epoch=init["epoch"])
+            assert [op["op"] for op in sync["ops"]] == ["add", "update"]
+            for ws in (a, c):
+                await ws.close()
+
+    run(main())

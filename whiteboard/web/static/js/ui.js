@@ -44,7 +44,9 @@ const TOOL_KEY = "whiteboard.tool";
 
 export const INK_TOOLS = ["pen", "marker", "highlighter"];
 export const ALL_TOOLS = [...INK_TOOLS, "eraser"];
-const TOOL_TITLES = { pen: "钢笔", marker: "马克笔", highlighter: "荧光笔", eraser: "橡皮擦" };
+// 工具栏上能选的：写字的几支笔、橡皮，再加套索（圈选写好的笔迹，没有颜色和粗细，见 lasso.js）
+export const PICKABLE_TOOLS = [...ALL_TOOLS, "lasso"];
+const TOOL_TITLES = { pen: "钢笔", marker: "马克笔", highlighter: "荧光笔", eraser: "橡皮擦", lasso: "套索" };
 
 /** 每件工具各记一套颜色和粗细，换笔不会把上一支的设置带过去。 */
 function defaultTool() {
@@ -76,7 +78,7 @@ function loadTool() {
     const saved = JSON.parse(localStorage.getItem(TOOL_KEY) || "null");
     if (!saved) return fallback;
     const state = { ...fallback };
-    state.tool = ALL_TOOLS.includes(saved.tool) ? saved.tool : "pen";
+    state.tool = PICKABLE_TOOLS.includes(saved.tool) ? saved.tool : "pen";
     state.eraserMode = ERASER_MODES.some((m) => m.key === saved.eraserMode)
       ? saved.eraserMode
       : fallback.eraserMode;
@@ -361,9 +363,9 @@ export class UI {
     if (this.picker) this.mountPicker();
   }
 
-  /** 普通工具栏：四件工具 | 颜色与粗细 | 撤销、重做 | 更多。 */
+  /** 普通工具栏：五件工具（套索在橡皮后面）| 颜色与粗细 | 撤销、重做 | 更多。 */
   fillClassicBar(bar) {
-    for (const key of ALL_TOOLS) {
+    for (const key of PICKABLE_TOOLS) {
       const button = iconButton(key, TOOL_TITLES[key], () => this.selectTool(key));
       this.toolButtons[key] = button;
       bar.append(button);
@@ -417,8 +419,9 @@ export class UI {
    * 文档板上一页的菜单（Mac 上右键，触摸设备上手指按住）。``page``：``{ index, blank }``；
    * ``run(action)`` 交给 app.js 发给服务端。删空白页先问一句，上面写的会一起删掉。
    */
-  pageMenu(page, at, run) {
+  pageMenu(page, at, run, extra = null) {
     const items = [
+      ...(extra ? [...extra, "-"] : []),
       { label: "在后面插入空白页", onSelect: () => run("insert-after") },
       { label: "在前面插入空白页", onSelect: () => run("insert-before") },
     ];
@@ -432,6 +435,12 @@ export class UI {
     }
     this.closePopover();
     showMenu(items, at, { root: this.root, label: `第 ${page.index + 1} 页` });
+  }
+
+  /** 右键菜单（套索的选区菜单、粘贴）：``items`` 的格式见 ui-menu.js。 */
+  contextMenu(items, at, label) {
+    this.closePopover();
+    showMenu(items, at, { root: this.root, label });
   }
 
   /* ---------------------------------------------------- 笔具盘 */
@@ -574,7 +583,7 @@ export class UI {
   }
 
   selectTool(tool) {
-    this.tool.tool = ALL_TOOLS.includes(tool) ? tool : "pen";
+    this.tool.tool = PICKABLE_TOOLS.includes(tool) ? tool : "pen";
     this.rememberTool();
     for (const [key, button] of Object.entries(this.toolButtons)) {
       const on = key === this.tool.tool;
@@ -590,7 +599,9 @@ export class UI {
    * 普通工具栏仍然是一改全改，升级上来的人手感不变。
    */
   setInk(patch) {
-    const targets = this.picker ? [this.tool.tool] : ALL_TOOLS;
+    // 套索没有自己的颜色和粗细：选着套索时改的是钢笔那一支（工具栏上的色点显示的也是它）
+    const own = this.tool[this.tool.tool] ? this.tool.tool : "pen";
+    const targets = this.picker ? [own] : ALL_TOOLS;
     for (const key of targets) Object.assign(this.tool[key], patch);
     this.rememberTool();
     if (this.colorDot) this.colorDot.style.background = this.ink.color;

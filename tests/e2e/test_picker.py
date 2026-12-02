@@ -177,8 +177,8 @@ def test_pencilkit_picker_drives_the_board(browser, server):
     enable_pk_picker(ipad)
 
     assert ipad.is_hidden("#toolbar")  # 原来那条收起来了
-    # 套索去掉了；尺子按钮是那份实现自己的，开关的是白板的尺子，见 test_ruler.py
-    assert ipad.query_selector('#pk-host [data-tool="lasso"]') is None
+    # 套索和尺子按钮都是那份实现自己的：套索圈选白板的笔迹（test_lasso.py），尺子开关白板的尺子（test_ruler.py）
+    assert ipad.get_attribute('#pk-host [data-tool="lasso"]', "title") == "套索"
     assert ipad.get_attribute('#pk-host [data-tool="ruler"]', "title") == "尺子"
 
     # 画布在工具盘下面，笔迹照常同步

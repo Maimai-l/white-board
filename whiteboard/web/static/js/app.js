@@ -35,6 +35,7 @@ import { ExportDialog } from "./ui-export.js";
 import { reportError, reportUncaughtErrors, setReportURL } from "/inksync/report.js";
 import { ImportDialog } from "./ui-import.js";
 import { PageScrubber } from "./page-scrubber.js";
+import { Lasso } from "./lasso.js";
 
 export { reportError };
 
@@ -89,6 +90,9 @@ class App extends InkPad {
     });
     this.tool = this.ui.toolState();
     this.bindPad();
+    // 套索：选区、拖动、菜单都在 lasso.js；上次停在套索上的话，这里接上它的输入
+    this.lasso = new Lasso(this);
+    this.setTool(this.tool);
 
     this.uploadThumbSoon = debounce(() => {
       if (this.role === "mac") uploadThumb(this.state, this.state.id);
@@ -160,6 +164,16 @@ class App extends InkPad {
     if (Array.isArray(msg.devices)) this.ui.setDevices(msg.devices);
   }
 
+  /** 换工具：选着套索时白板上的单指输入交给它（导出时调整页框优先）。 */
+  setTool(tool) {
+    super.setTool(tool);
+    if (!this.lasso) return; // 界面先建好、套索还没建的那一下
+    const on = tool.tool === "lasso";
+    if (on === this.lasso.active) return;
+    this.lasso.setActive(on);
+    if (!this.exportAdjusting) this.input.setClaim(this.lasso.claim());
+  }
+
   reloadWhenIdle(build) {
     try {
       if (sessionStorage.getItem("inksync.reloaded") === build) return; // 同一个版本只重新载入一次
@@ -183,6 +197,8 @@ class App extends InkPad {
     addEventListener("keydown", (event) => {
       // 在输入框里打字时这些键归输入框：⌘Z 撤销的是打的字，⌘+ ⌘- 也不该缩放白板
       if (isTextField(event.target)) return;
+      // 套索的选区在：⌘X ⌘C ⌘D ⌫ Esc 归它；拷贝过东西时 ⌘V 也归它
+      if (this.lasso && this.lasso.onKey(event)) return;
       const meta = event.metaKey || event.ctrlKey;
       if (meta && event.key.toLowerCase() === "z") {
         event.preventDefault();
@@ -295,10 +311,20 @@ class App extends InkPad {
       addEventListener("pointercancel", lifted, true);
     };
     const open = (clientX, clientY) => {
-      if (!this.ui.may("manage") || this.locked) return false;
-      const page = this.docPageAt(clientX, clientY);
-      if (!page) return false;
-      this.ui.pageMenu(page, { x: clientX, y: clientY }, (action) => this.changePages(action, page.index));
+      const at = { x: clientX, y: clientY };
+      // 套索：落在选区里是选区的菜单（剪切、拷贝、复制、删除）；拷贝过东西时别处多一项粘贴
+      const lasso = this.lasso.contextItems(clientX, clientY);
+      if (lasso && this.lasso.hits(clientX, clientY, "mouse")) {
+        this.ui.contextMenu(lasso, at, "套索");
+        return true;
+      }
+      const page = this.ui.may("manage") && !this.locked ? this.docPageAt(clientX, clientY) : null;
+      if (page) {
+        this.ui.pageMenu(page, at, (action) => this.changePages(action, page.index), lasso);
+        return true;
+      }
+      if (!lasso) return false;
+      this.ui.contextMenu(lasso, at, "套索");
       return true;
     };
     this.input.stage.addEventListener("contextmenu", (event) => {
@@ -315,6 +341,8 @@ class App extends InkPad {
         // 真手指落在 #stage 里面的画布上（#base、#live），不是 #stage 本身：以前只认 #stage，
         // 真机上长按从来不弹
         if (event.pointerType !== "touch" || this.input.fingerDraw || !this.input.stage.contains(event.target)) return;
+        // 手指按在套索的选区里是要拖它，按住不动也不弹页面菜单
+        if (this.lasso.hits(event.clientX, event.clientY, "touch")) return;
         if (hold) {
           cancel(); // 第二根手指：是捏合缩放，不是长按
           return;
@@ -577,7 +605,11 @@ class App extends InkPad {
   setExportAdjusting(on, claim = null) {
     this.exportAdjusting = !!on;
     this.ui.root.toggleAttribute("data-adjusting", this.exportAdjusting);
-    this.input.setClaim(this.exportAdjusting ? claim : null);
+    if (this.exportAdjusting) {
+      this.lasso.cancelDrag();
+      this.lasso.clear();
+    }
+    this.input.setClaim(this.exportAdjusting ? claim : this.lasso.claim());
     this.updateReadOnly();
   }
 

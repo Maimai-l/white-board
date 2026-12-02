@@ -289,6 +289,7 @@ If the operation's board is not the connection's current board, the policy's `ca
 | --- | --- | --- | --- | --- |
 | `add` | `strokes` | `can_write` | Validates each stroke, ignores IDs that already exist, assigns a new `n` to each stroke. At most 2000 strokes per operation. | `add` |
 | `restore` | `strokes` | `can_write` | Same as `add`, but keeps the `n` given in each stroke. | `add` |
+| `update` | `strokes` | `can_write` | Replaces existing strokes with the given full strokes (same `id`), keeping each stroke's `n`. Unknown IDs and unchanged strokes are ignored; invalid strokes are skipped, and an operation with no valid stroke is rejected. At most 2000 strokes. The operation carries the result, not a change, so applying it twice changes nothing; senders keep their local copy when their own `update` comes back. Used by the lasso to move and resize ink. | `update`, changed strokes only |
 | `remove` | `ids` | `can_write` | Removes the listed strokes; unknown IDs are ignored. At most 5000 IDs. | `remove` |
 | `mask` | `masks`: `[{id, m}]` | `can_write` | Replaces each stroke's mask with `m`; an empty `m` removes the mask. Unknown IDs and unchanged masks are ignored. At most 2000 entries. | `mask`, changed entries only |
 | `clear` | — | `can_write` and `can_clear` | Removes all strokes. Ignored on an empty board. | `clear` |

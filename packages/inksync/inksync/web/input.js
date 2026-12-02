@@ -411,7 +411,11 @@ export class InputController {
    * * ``end(event)``：正常抬起，或者鼠标在窗口外松开（之后的移动 ``buttons`` 为 0）、
    *   指针捕获丢了；
    * * ``cancel()``：这一下作废——系统取消了指针，或者第二根手指落下，两根手指照常
-   *   平移缩放白板。
+   *   平移缩放白板；
+   * * ``second(first, event)``（可选）：接管着一根手指时第二根落下。返回 true 就连它一起
+   *   接管（套索在选区里双指捏合），之后两根手指的移动都交给 ``move``，第二根抬起时调
+   *   ``lift(event)``；第一根抬起时照常 ``end``，第二根之后的移动不再转交。返回 false 或
+   *   没有这一项，就和上面一样作废。
    *
    * 两指手势、滚轮、触控板捏合、鼠标中键和空格拖动都不受影响。
    */
@@ -427,6 +431,10 @@ export class InputController {
     this.claimed = null;
     this.pointers.delete(claimed.pointerId);
     this.capture(claimed.pointerId, false);
+    if (claimed.extra !== undefined) {
+      this.pointers.delete(claimed.extra);
+      this.capture(claimed.extra, false);
+    }
     if (!this.claim) return;
     if (canceled) this.claim.cancel?.();
     else this.claim.end?.(event || claimed.last);
@@ -520,8 +528,15 @@ export class InputController {
     // 正在接管一根手指时第二根落下：这一下作废，两根手指照常平移缩放
     if (this.claimed) {
       if (this.claimed.type !== "touch" || event.pointerType !== "touch") return;
+      if (this.claimed.extra === undefined && this.claim?.second?.(this.claimed.last, event)) {
+        this.capture(event.pointerId, true);
+        this.pointers.set(event.pointerId, { type: "touch", role: "claim2" });
+        this.claimed.extra = event.pointerId;
+        return;
+      }
       const first = this.claimed;
       this.claimed = null;
+      if (first.extra !== undefined) this.pointers.delete(first.extra);
       this.claim?.cancel?.();
       this.pointers.set(first.pointerId, { type: "touch", role: "gesture" });
       this.startGesture(first.last);
@@ -540,6 +555,8 @@ export class InputController {
     role = this.routeRulerTouch(event, role);
     // 笔记模式：纸张之外不落笔，改成拖动画布。
     if (role === "draw" && !this.withinLimits(event)) role = "gesture";
+    // 套索不写字：圈选由宿主接管（setClaim），没接管的那一下（只读、导出时调整页框）就是拖动画布
+    if (role === "draw" && this.getTool().tool === "lasso") role = "gesture";
 
     this.capture(event.pointerId, true);
     this.pointers.set(event.pointerId, { type: event.pointerType, role });
@@ -596,6 +613,10 @@ export class InputController {
       return;
     }
     event.preventDefault();
+    if (entry.role === "claim2") {
+      if (this.claimed && this.claimed.extra === event.pointerId) this.claim?.move?.(event);
+      return;
+    }
     if (entry.role === "claim") {
       if (!this.claimed || this.claimed.pointerId !== event.pointerId) return;
       // 在窗口外松开时页面收不到抬起，回到窗口的第一下移动按键已经松了：就此结束
@@ -655,6 +676,13 @@ export class InputController {
     this.capture(event.pointerId, false);
     this.lastInputAt = performance.now();
     if (event.pointerType === "pen") this.lastPenAt = performance.now();
+    if (entry && entry.role === "claim2") {
+      if (this.claimed && this.claimed.extra === event.pointerId) {
+        delete this.claimed.extra;
+        this.claim?.lift?.(event);
+      }
+      return;
+    }
 
     if (canceled) {
       this.stats.cancel += 1;
