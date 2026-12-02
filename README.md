@@ -472,7 +472,7 @@ Drop a PDF or an image onto the window, choose 导入 PDF 或图片… (Import P
 | Limits | Up to 400 pages per board, blank pages included; the import dialog lists the first 5000 pages of a PDF, and a longer PDF gets a message to split it. Uploads up to 256 MB |
 | Not supported | Password-protected PDFs |
 | Original file | Copied unchanged into `docs/` in the storage directory; never modified |
-| Ink | Vector data in the board's `.wbz` file; cannot be placed outside the pages; the view stops at the first and last page |
+| Ink | Vector data in the board's `.wbz` file; written only on the pages: a stroke starting in the gap between pages or outside them draws nothing and moves the view instead, and ink running past a page edge is not shown, as in export; the view stops at the first and last page |
 | Page images | Rendered on the Mac per zoom step, only for visible pages |
 
 The export dialog (see [Export](#export)) uses the board's pages: the original pages chosen at import and the blank pages added, in board order. A PDF keeps the original pages with the ink appended; an image becomes a PDF or a PNG at the chosen resolution; blank pages are exported with the board's background pattern.

@@ -203,6 +203,8 @@ export class InputController {
     this.renderer = options.renderer;
     this.getTool = options.getTool;
     this.getLimits = options.getLimits || (() => null);
+    // 纸张图片层（文档板的一页页）：有的话只能写在这些页上（见 withinLimits）
+    this.getSheets = options.getSheets || (() => []);
     // 只读：白板文件没能完整读出来（服务端锁住了它）。落笔一律改成拖动画布，
     // 否则写上去的笔画服务端不收，重新打开就没了。
     this.readOnly = false;
@@ -457,9 +459,17 @@ export class InputController {
 
   withinLimits(event) {
     if (this.readOnly) return false;
+    const [wx, wy] = this.toWorld(event);
+    // 有纸张图片层（文档板的一页页）时只能写在页上：页间空隙和页外是底色，不落笔
+    const sheets = this.getSheets();
+    if (sheets.length) {
+      return sheets.some((layer) => {
+        const height = layer.height || layer.width;
+        return wx >= layer.x && wx <= layer.x + layer.width && wy >= layer.y && wy <= layer.y + height;
+      });
+    }
     const limits = this.getLimits();
     if (!limits) return true;
-    const [wx, wy] = this.toWorld(event);
     if (wx < limits.x0 || wx > limits.x1 || wy < limits.y0) return false;
     return limits.y1 === undefined || wy <= limits.y1;
   }
