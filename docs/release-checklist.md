@@ -137,6 +137,13 @@ Copy `examples/apps/demo/` into `apps/` in the storage directory first.
 
 If a ruler item fails, send a screen recording of the iPad and say whether the page ran in the iPad shell or from the Home Screen icon.
 
+- [ ] Lasso (iPad): tap the lasso between the eraser and the ruler in the tool picker and draw a loop around a few strokes with the Pencil. A gray dashed outline, four corner dots and the menu 剪切 拷贝 删除 复制 (Cut, Copy, Delete, Duplicate) appear above. Try it once in the iPad shell and once from the Home Screen icon.
+- [ ] Lasso (iPad): the Pencil or one finger dragging inside the outline moves the ink while the board stays still; a finger dragging outside the outline pans the board. Two fingers pinching inside the outline scale the ink, not the board. Dragging a corner dot scales it too. After release the Mac shows the same change, and one undo puts it back.
+- [ ] Lasso (iPad): tap 拷贝 (Copy), then tap empty paper with the Pencil. 粘贴 (Paste) appears and pastes there. 复制 (Duplicate) adds a copy and selects it. Holding still inside the outline for more than half a second does not open the page menu.
+- [ ] Lasso (Mac): the lasso after the eraser in the toolbar loops, drags and scales with the mouse. Right-clicking the selection shows Cut ⌘X, Copy ⌘C, Duplicate ⌘D and Delete ⌫, and the shortcuts work in the Mac app window (⌘C and ⌘V are not taken by the Edit menu).
+
+If a lasso item fails, send a screen recording and say which device and whether the Pencil, a finger or the mouse was used.
+
 ### Sync
 
 - [ ] With both devices open, strokes drawn on the iPad appear on the Mac immediately, and strokes drawn on the Mac appear on the iPad immediately.

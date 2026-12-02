@@ -93,7 +93,7 @@ def test_the_toolbar_stays_at_the_bottom_and_more_clears_the_board(browser, serv
     """工具栏固定在底部正中，只有工具、颜色、撤销重做和更多；更多里清空要确认。"""
     mac = open_mac(browser, server.port)
     titles = mac.evaluate("() => [...document.querySelectorAll('#toolbar button')].map(b => b.title)")
-    assert titles == ["钢笔", "马克笔", "荧光笔", "橡皮擦", "颜色与粗细", "撤销", "重做", "更多"]
+    assert titles == ["钢笔", "马克笔", "荧光笔", "橡皮擦", "套索", "颜色与粗细", "撤销", "重做", "更多"]
     box = mac.locator("#toolbar").bounding_box()
     assert box["width"] > box["height"] and box["y"] + box["height"] > 800 - 40
 

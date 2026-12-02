@@ -26,6 +26,7 @@ Whiteboard is a Mac app that serves a handwriting board to the local network. Th
 - **Ruler on the iPad.** Turn it on in the tool picker, move and rotate it with two fingers, and draw straight lines along its edge with the Pencil. The ruler stays on the iPad; the lines sync.
 - **Shape recognition.** With it turned on, a stroke whose pen stays still for half a second at the end becomes a straight line; one undo brings back the handwriting. It is off by default and turned on per device next to finger drawing.
 - **Two erasers.** The object eraser deletes the stroke it touches; the pixel eraser removes only the swept area and keeps the ink as vectors.
+- **Lasso.** Ink selected with a loop can be dragged, scaled by its corners, cut, copied, deleted, duplicated and pasted. Every device follows, and each action is undone in one step.
 - **Three board kinds**, including document boards for annotating a PDF or an image and exporting it with the ink.
 - **Library.** Folders, search, sorting, duplicating and a trash; right-click menus, multiple selection and shortcuts on the Mac, long-press menus on the iPad.
 - **Offline writing.** Strokes queue locally and in IndexedDB and are sent in order when the connection returns.
@@ -206,7 +207,7 @@ The iPad uses the **tool picker**; every other device uses the **classic toolbar
 
 | | Tool picker (iPad) | Classic toolbar (other devices) |
 | --- | --- | --- |
-| Tools | Pen, marker, highlighter, eraser; each keeps its own color and width | Pen, marker, highlighter, eraser |
+| Tools | Pen, marker, highlighter, eraser, lasso; each pen keeps its own color and width | Pen, marker, highlighter, eraser, lasso |
 | Color and width | Tap the tool in use for the width panel; tap the rainbow swatch for the color picker | 颜色与粗细 (Color and width): 8 colors and 5 widths; with the eraser selected, a choice between the object eraser and the pixel eraser instead |
 | Other controls | Undo, redo, ruler; ⋯ menu with auto-minimize, finger drawing, shape recognition and clear board | 撤销 (Undo), 重做 (Redo) and the 更多 (More) menu |
 | Position | Docks to any of the four edges, or shrinks to a circle in a corner | Bottom or left edge, remembered on the device; panels open away from the edge |
@@ -226,7 +227,7 @@ The tool picker is the implementation in [static/vendor](whiteboard/web/static/v
 - Dropped in a corner, the picker shrinks to a circle showing the current tool and expands when the Pencil or the cursor comes near. A finger has no hover and taps the circle.
 - Undo and redo use the board's own history; the buttons follow its state.
 - The picker is hidden while the library is open.
-- The vendor canvas, ruler and lasso are not used. The vendor's ruler button is kept and turns on the board's own ruler, which has the same look as the vendor ruler (see [Ruler](#ruler)). Opacity is not available because the stroke format has no field for it.
+- The vendor canvas, ruler and lasso selection are not used. The vendor's lasso and ruler buttons are kept: the lasso selects the board's ink (see [Lasso](#lasso)), and the ruler button turns on the board's own ruler, which has the same look as the vendor ruler (see [Ruler](#ruler)). Opacity is not available because the stroke format has no field for it.
 
 Background blur is turned off while a stroke is in progress. The tool picker is never frosted, because it sits over the writing area.
 
@@ -257,6 +258,25 @@ The ruler button in the tool picker shows or hides a ruler on the iPad, like the
 | Pencil starting farther away | Draws as usual. |
 
 The ruler stays in place on the screen when the board is panned or zoomed, and it holds still while a stroke along it is in progress. With finger drawing on, a finger stroke near an edge snaps the same way.
+
+### Lasso
+
+The lasso is after the eraser in the classic toolbar, and between the eraser and the ruler in the tool picker. With the lasso chosen, draw a loop around ink: a stroke with more than half of its points inside the loop is selected. A gray dashed outline goes round the selected ink, with a dot at each corner.
+
+| Input | Behavior |
+| --- | --- |
+| Pencil or mouse outside the selection | Draws a loop. A tap on empty paper clears the selection. |
+| Pencil, mouse or finger dragging inside the selection | Moves the selected ink. |
+| Dragging a corner dot | Scales the ink in proportion from the opposite corner, line width included. |
+| Two fingers pinching inside the selection (touch devices) | Scales and moves the selected ink. |
+| Finger outside the selection | Pans and zooms the canvas as usual. With finger drawing on, a finger draws a loop too. |
+
+On touch devices a menu above the selection offers 剪切 (Cut), 拷贝 (Copy), 删除 (Delete) and 复制 (Duplicate). After copying, a Pencil tap on empty paper shows 粘贴 (Paste), which pastes at that spot. On the Mac, right-clicking the selection opens the same items (Cut ⌘X, Copy ⌘C, Duplicate ⌘D, Delete ⌫); after copying, ⌘V pastes at the pointer, or right-click empty paper and choose 粘贴 (Paste).
+
+- A duplicate is placed a little to the lower right and becomes the selection.
+- Copied ink is kept only in the page: it can be pasted on another board, is cleared when the page reloads, and cannot be pasted on another device.
+- While moving or scaling, only this device's view changes; the result syncs to every device on release. Each move, scale, duplicate, paste and delete is undone in one step.
+- Choosing another tool or switching boards clears the selection.
 
 ### Erasers
 

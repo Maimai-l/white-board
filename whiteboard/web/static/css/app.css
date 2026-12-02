@@ -2276,3 +2276,55 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
 @media (prefers-reduced-motion: reduce) {
   .scrubber-track, .scrubber-thumb, .scrubber-bubble { transition: none; }
 }
+
+/* ------------------------------------------------------------- 套索 */
+
+/* 套索（lasso.js）：圈的时候的虚线、选中之后贴着笔迹的灰色虚线和四角的圆点，照 iPadOS 的套索。
+   整层不接输入：圈、拖、拉圆点都是白板输入接管的（InputController.setClaim），只有那条菜单接点按。
+   选择器要带上 #ui：`#ui > *` 那条给了 pointer-events: auto，写成 `.lasso-layer` 会截走 Pencil。 */
+#ui > .lasso-layer { position: absolute; inset: 0; pointer-events: none; }
+.lasso-svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.lasso-trail { fill: none; stroke: #8e8e93; stroke-width: 1.5; stroke-dasharray: 5 5; stroke-linecap: round; }
+.lasso-outline { fill: none; stroke: #636366; stroke-width: 1.5; stroke-dasharray: 6 6; stroke-linejoin: round; }
+.lasso-handle { fill: #ffffff; stroke: var(--primary); stroke-width: 1.6; }
+
+/* 触摸设备上选区上方那条菜单（剪切 拷贝 删除 复制；空白处的粘贴），和 iPadOS 的编辑菜单一样深色 */
+.lasso-menu {
+  position: absolute;
+  display: flex;
+  align-items: stretch;
+  height: 44px;
+  border-radius: 10px;
+  background: rgba(40, 40, 44, .94);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .22);
+  pointer-events: auto;
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.lasso-menu[hidden] { display: none; }
+.lasso-menu button {
+  border: 0;
+  padding: 0 16px;
+  background: transparent;
+  color: #ffffff;
+  font: inherit;
+  font-size: 15px;
+  white-space: nowrap;
+}
+.lasso-menu button:first-child { border-radius: 10px 0 0 10px; }
+.lasso-menu button:last-child { border-radius: 0 10px 10px 0; }
+.lasso-menu button:active { background: rgba(255, 255, 255, .14); }
+.lasso-menu button + button { box-shadow: inset 1px 0 rgba(255, 255, 255, .22); }
+/* 小三角指着选区 */
+.lasso-menu::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: var(--arrow, 50%);
+  margin-left: -7px;
+  border: 7px solid transparent;
+  border-top-color: rgba(40, 40, 44, .94);
+  border-bottom: 0;
+}
+.lasso-menu.below::after { top: auto; bottom: 100%; border-top: 0; border-bottom: 7px solid rgba(40, 40, 44, .94); }

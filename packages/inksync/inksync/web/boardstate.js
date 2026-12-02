@@ -191,7 +191,10 @@ export class BoardState {
     for (const stroke of strokes) {
       const existing = stroke && this.byId.get(stroke.id);
       if (!existing) continue;
-      next.push({ ...stroke, n: existing.n });
+      const copy = { ...stroke, n: existing.n };
+      // 传进来的可能是本地笔画对象的展开（带着 stroke.js 缓存的旧轮廓），新的点要重新算轮廓
+      for (const key of Object.keys(copy)) if (key.startsWith("_")) delete copy[key];
+      next.push(copy);
     }
     if (!next.length) return [];
     this.remove(next.map((stroke) => stroke.id));

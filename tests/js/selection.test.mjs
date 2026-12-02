@@ -5,7 +5,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { insideFraction, lassoPick, selectionBounds, transformStroke } from "../../packages/inksync/inksync/web/selection.js";
+import {
+  convexHull,
+  insideFraction,
+  insideLoop,
+  lassoPick,
+  padHull,
+  selectionBounds,
+  selectionHull,
+  transformStroke,
+} from "../../packages/inksync/inksync/web/selection.js";
 
 const square = [0, 0, 100, 0, 100, 100, 0, 100]; // 套索：一个正方形，[x0, y0, x1, y1, …]
 
@@ -51,4 +60,41 @@ test("scaling around a corner scales points, width and erase radius together", (
 test("scaling keeps the width inside the limits the server accepts", () => {
   assert.equal(transformStroke(line("a", 0, 0, 1, 1, { w: 90 }), { scale: 5 }).w, 96);
   assert.equal(transformStroke(line("a", 0, 0, 1, 1, { w: 1 }), { scale: 0.1 }).w, 0.5);
+});
+
+test("the convex hull drops points inside and keeps the corners", () => {
+  const hull = convexHull([0, 0, 10, 0, 5, 5, 10, 10, 0, 10, 4, 6]);
+  const corners = [];
+  for (let i = 0; i < hull.length; i += 2) corners.push(`${hull[i]},${hull[i + 1]}`);
+  assert.deepEqual(corners.sort(), ["0,0", "0,10", "10,0", "10,10"]);
+});
+
+test("a padded hull keeps a margin all round", () => {
+  const hull = padHull([0, 0, 10, 0, 10, 10, 0, 10], 5);
+  assert.ok(insideLoop(hull, -4, 5) && insideLoop(hull, 14, 5) && insideLoop(hull, 5, -4) && insideLoop(hull, 5, 14));
+  assert.ok(!insideLoop(hull, -6, 5) && !insideLoop(hull, 16, 5));
+});
+
+test("the selection outline covers every point of every stroke plus half the pen width", () => {
+  const strokes = [line("a", 0, 0, 100, 0, { w: 10 }), line("b", 0, 80, 40, 120, { w: 2 })];
+  const hull = selectionHull(strokes);
+  for (const [x, y] of [[0, -4], [100, 4], [104, 0], [40, 120], [0, 80]]) assert.ok(insideLoop(hull, x, y), `${x},${y}`);
+  assert.ok(!insideLoop(hull, 120, 0));
+  assert.deepEqual(selectionHull([]), []);
+});
+
+test("a long stroke is sampled but its last point stays inside the outline", () => {
+  const p = [];
+  for (let i = 0; i <= 9001; i++) p.push(i / 10, Math.sin(i / 100) * 5, 0.5);
+  const hull = selectionHull([{ id: "long", w: 2, p }]);
+  assert.ok(insideLoop(hull, 900.05, Math.sin(90.01) * 5));
+});
+
+test("a moved stroke does not keep the outline cached for its old place", () => {
+  const stroke = { ...line("a", 0, 0, 10, 0), _pts: [1], _path: {}, _bbox: { x0: 0 } };
+  const moved = transformStroke(stroke, { dx: 50 });
+  assert.equal(moved._pts, undefined);
+  assert.equal(moved._path, undefined);
+  assert.equal(moved._bbox, undefined);
+  assert.ok(stroke._pts, "the original keeps its cache");
 });

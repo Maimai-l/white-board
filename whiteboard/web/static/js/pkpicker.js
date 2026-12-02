@@ -1,7 +1,7 @@
 // 把 vendor/pencilkit-picker.js 里的那条工具盘接到白板上（触摸设备上的默认工具栏）。
 //
 // 那份实现是「PencilKit 工具栏 + 画布」的整套复刻。我们只要工具栏：画布、直尺、
-// 套索、历史记录都归白板自己管，所以这里用继承的方式把画布那一半摘掉，
+// 套索圈选、历史记录都归白板自己管，所以这里用继承的方式把画布那一半摘掉，
 // 原文件一个字节都没改（见 vendor/README.md）。
 //
 // 接进来的东西：选工具、每支笔各自的颜色与粗细、点选中的笔弹出粗细面板、
@@ -13,90 +13,94 @@
 // 松手分「甩」和「慢放」两种：甩的时候先飞到位再展开、带回弹；慢放时飞行、转笔、展开
 // 几乎同时进行、不回弹。动画进行中可以随时拿起。手感参数都在下面。
 //
-// 没接的：不透明度（笔迹格式里还没有这个字段）、套索（白板没有）。尺子按钮用那份
-// 实现自己的（图、升起、深色都和笔一致），只把开关转给白板：画在画布上的尺子是白板
-// 自己的，见 ruler-view.js 和 inksync 的 ruler.js。撤销和重做都接到白板自己的历史栈上。
+// 没接的：不透明度（笔迹格式里还没有这个字段）。套索和尺子按钮用那份实现自己的（图、升起、
+// 深色都和笔一致）：套索只是一件工具，圈选白板笔迹的是 lasso.js；尺子只把开关转给白板，
+// 画在画布上的尺子是白板自己的，见 ruler-view.js 和 inksync 的 ruler.js。撤销和重做都接到
+// 白板自己的历史栈上。
 
 import { clamp } from "/inksync/util.js";
 
-// 去掉套索之后的布局，数值取自 vendor 里的 PK_LAYOUT：尺子挪进套索那一格（尺子的图
-// 比笔宽，35×105，中心和套索对齐），后面的色块和「更多」整体挪 52。
+// 工具盘的布局，数值和 vendor 里的 PK_LAYOUT 一样（套索在橡皮和尺子之间）。vendor 那份是模块
+// 内部的常量，拿不到，所以抄一份；以前去掉套索时把尺子和后面的色块挪过一格，套索回来之后又照原样。
 const LAYOUT = {
   h: {
-    W: 596,
+    W: 630,
     H: 105,
     items: {
-      more: { x: 542, y: 37, w: 31, h: 31, r: 0 },
-      ruler: { x: 324, y: 0, w: 35, h: 105, r: 0 },
+      more: { x: 576, y: 37, w: 31, h: 31, r: 0 },
+      ruler: { x: 378, y: 0, w: 35, h: 105, r: 0 },
+      lasso: { x: 327, y: 0, w: 30, h: 105, r: 0 },
       eraser: { x: 274, y: 0, w: 30, h: 105, r: 0 },
       pencil: { x: 220, y: 0, w: 30, h: 105, r: 0 },
       marker: { x: 168, y: 0, w: 30, h: 105, r: 0 },
       pen: { x: 116, y: 0, w: 30, h: 105, r: 0 },
       redo: { x: 64, y: 37, w: 31, h: 31, r: 0 },
       undo: { x: 22, y: 37, w: 31, h: 31, r: 0 },
-      grip: { x: 280, y: 5, w: 36, h: 5, r: 0 },
+      grip: { x: 297, y: 5, w: 36, h: 5, r: 0 },
     },
     swatches: [
-      { x: 489, y: 57, w: 30, h: 30, r: 0, c: "custom" },
-      { x: 448, y: 57, w: 30, h: 30, r: 0, c: "#fc3142" },
-      { x: 406, y: 57, w: 30, h: 30, r: 0, c: "#fed031" },
-      { x: 489, y: 16, w: 30, h: 30, r: 0, c: "#53d669" },
-      { x: 448, y: 16, w: 30, h: 30, r: 0, c: "#157efa" },
-      { x: 406, y: 16, w: 30, h: 30, r: 0, c: "#000000" },
+      { x: 523, y: 57, w: 30, h: 30, r: 0, c: "custom" },
+      { x: 482, y: 57, w: 30, h: 30, r: 0, c: "#fc3142" },
+      { x: 440, y: 57, w: 30, h: 30, r: 0, c: "#fed031" },
+      { x: 523, y: 16, w: 30, h: 30, r: 0, c: "#53d669" },
+      { x: 482, y: 16, w: 30, h: 30, r: 0, c: "#157efa" },
+      { x: 440, y: 16, w: 30, h: 30, r: 0, c: "#000000" },
     ],
   },
   vl: {
     W: 105,
-    H: 551,
+    H: 607,
     items: {
-      more: { x: 36, y: 495, w: 31, h: 31, r: 0 },
-      ruler: { x: 35, y: 264, w: 35, h: 105, r: 90 },
+      more: { x: 36, y: 551, w: 31, h: 31, r: 0 },
+      ruler: { x: 35, y: 318, w: 35, h: 105, r: 90 },
+      lasso: { x: 38, y: 264, w: 30, h: 105, r: 90 },
       eraser: { x: 38, y: 212, w: 30, h: 105, r: 90 },
       pencil: { x: 38, y: 160, w: 30, h: 105, r: 90 },
       marker: { x: 38, y: 107, w: 30, h: 105, r: 90 },
       pen: { x: 38, y: 54, w: 30, h: 105, r: 90 },
-      grip: { x: 80, y: 273, w: 36, h: 5, r: 90 },
+      grip: { x: 80, y: 301, w: 36, h: 5, r: 90 },
       redo: { x: 58, y: 41, w: 31, h: 31, r: 0 },
       undo: { x: 16, y: 41, w: 31, h: 31, r: 0 },
     },
     swatches: [
-      { x: 58, y: 438, w: 30, h: 30, r: 0, c: "#53d669" },
-      { x: 18, y: 438, w: 30, h: 30, r: 0, c: "custom" },
-      { x: 58, y: 398, w: 30, h: 30, r: 0, c: "#157efa" },
-      { x: 18, y: 398, w: 30, h: 30, r: 0, c: "#fc3142" },
-      { x: 58, y: 357, w: 30, h: 30, r: 0, c: "#000000" },
-      { x: 18, y: 357, w: 30, h: 30, r: 0, c: "#fed031" },
+      { x: 58, y: 494, w: 30, h: 30, r: 0, c: "#53d669" },
+      { x: 18, y: 494, w: 30, h: 30, r: 0, c: "custom" },
+      { x: 58, y: 454, w: 30, h: 30, r: 0, c: "#157efa" },
+      { x: 18, y: 454, w: 30, h: 30, r: 0, c: "#fc3142" },
+      { x: 58, y: 413, w: 30, h: 30, r: 0, c: "#000000" },
+      { x: 18, y: 413, w: 30, h: 30, r: 0, c: "#fed031" },
     ],
   },
   vr: {
     W: 105,
-    H: 551,
+    H: 607,
     items: {
-      more: { x: 36, y: 495, w: 31, h: 31, r: 0 },
-      ruler: { x: 35, y: 264, w: 35, h: 105, r: 270 },
+      more: { x: 36, y: 551, w: 31, h: 31, r: 0 },
+      ruler: { x: 35, y: 318, w: 35, h: 105, r: 270 },
+      lasso: { x: 38, y: 264, w: 30, h: 105, r: 270 },
       eraser: { x: 38, y: 212, w: 30, h: 105, r: 270 },
       pencil: { x: 38, y: 160, w: 30, h: 105, r: 270 },
       marker: { x: 38, y: 107, w: 30, h: 105, r: 270 },
       pen: { x: 38, y: 54, w: 30, h: 105, r: 270 },
-      grip: { x: -10, y: 273, w: 36, h: 5, r: 90 },
+      grip: { x: -10, y: 301, w: 36, h: 5, r: 90 },
       redo: { x: 58, y: 41, w: 31, h: 31, r: 0 },
       undo: { x: 16, y: 41, w: 31, h: 31, r: 0 },
     },
     swatches: [
-      { x: 58, y: 438, w: 30, h: 30, r: 0, c: "#53d669" },
-      { x: 18, y: 438, w: 30, h: 30, r: 0, c: "custom" },
-      { x: 58, y: 398, w: 30, h: 30, r: 0, c: "#157efa" },
-      { x: 18, y: 398, w: 30, h: 30, r: 0, c: "#fc3142" },
-      { x: 58, y: 357, w: 30, h: 30, r: 0, c: "#000000" },
-      { x: 18, y: 357, w: 30, h: 30, r: 0, c: "#fed031" },
+      { x: 58, y: 494, w: 30, h: 30, r: 0, c: "#53d669" },
+      { x: 18, y: 494, w: 30, h: 30, r: 0, c: "custom" },
+      { x: 58, y: 454, w: 30, h: 30, r: 0, c: "#157efa" },
+      { x: 18, y: 454, w: 30, h: 30, r: 0, c: "#fc3142" },
+      { x: 58, y: 413, w: 30, h: 30, r: 0, c: "#000000" },
+      { x: 18, y: 413, w: 30, h: 30, r: 0, c: "#fed031" },
     ],
   },
 };
 
 // 我们的工具 → 那份实现里的工具造型
-export const TOOL_ART = { pen: "pen", marker: "pencil", highlighter: "marker", eraser: "eraser" };
+export const TOOL_ART = { pen: "pen", marker: "pencil", highlighter: "marker", eraser: "eraser", lasso: "lasso" };
 const ART_TOOL = Object.fromEntries(Object.entries(TOOL_ART).map(([k, v]) => [v, k]));
-const TITLES = { pen: "钢笔", marker: "马克笔", highlighter: "荧光笔", eraser: "橡皮擦" };
+const TITLES = { pen: "钢笔", marker: "马克笔", highlighter: "荧光笔", eraser: "橡皮擦", lasso: "套索" };
 
 /* ============================ 手感参数：都在这里调 ============================ */
 // 所有手感参数集中在 TUNING 里，改这里的数值即可。
@@ -217,13 +221,11 @@ function makeClass(Base) {
 
     _build() {
       super._build();
-      // 画布、直尺、套索都由白板自己负责，这里只留工具栏
+      // 画布和直尺由白板自己负责，这里只留工具栏。套索按钮留着：选中它之后圈选的是白板的笔迹
+      // （app 里的 lasso.js），那份实现在自己画布上的那套圈选随画布一起摘掉了
       for (const node of [this.ink, this.live, this.rulerEl]) node.remove();
       this.ink = this.live = document.createElement("canvas");
       this.inkCtx = this.liveCtx = this.ink.getContext("2d");
-      // 套索白板没有：按钮从 DOM 里摘掉就行，对象要留着——
-      // 它的 _renderUI 会遍历整份工具清单，删了会空指针
-      if (this.el.lasso) this.el.lasso.remove();
       // 笔迹还没有不透明度这个字段，统一按不透明处理（工具上那个「80」就不显示了）
       for (const cfg of Object.values(this.tools)) {
         if (cfg && cfg.opacity !== undefined) cfg.opacity = 1;
@@ -775,7 +777,7 @@ function makeClass(Base) {
       pop.style.top = y + "px";
     }
 
-    /* ---------------- 换成去掉套索直尺的布局 ---------------- */
+    /* ---------------- 布局 ---------------- */
 
     _layoutBar() {
       const L = LAYOUT[this.mode];

@@ -44,6 +44,10 @@ CLAUDE.md 写的是长期规则；这里记的是和用户合作中学到的东�
   `touch_frames`（CDP 真触摸）和 `pencil_stroke`（CDP 真笔）。
 - **iPad 会丢手指的 pointerup**（捕获被系统拿走时），手势里留下「幽灵手指」，缩放方向就乱了：
   `input.js` 的 `dropStaleTouches` 管这个，别删。
+- **测 iPad 上 Pencil 之后紧接着用手指**：Pencil 抬起后 0.5 秒内手指算手掌（`PALM_GRACE`），测试里先等
+  `!whiteboard.input.penActive()`，不然手指被当成手掌忽略，看着像功能坏了。
+- **展开复制一条笔画（`{...stroke}`）会把 stroke.js 缓存的轮廓（`_pts` `_path` `_bbox`）一起带过去**：
+  点改了、轮廓没变，笔迹留在原处。新笔画要去掉 `_` 开头的字段（selection.js 的 `dropCache`）。
 - **`#ui > *` 给 `#ui` 的每个直接子元素都开了 `pointer-events: auto`**，权重比单个类名高：盖在白板上、平时不该接输入的
   东西（页码滑条）要写成 `#ui > .xxx { pointer-events: none }`，否则它看不见也照样截走 Pencil 和鼠标。
 - **真手指的触摸落在 `#stage` 里面的画布上**，不是 `#stage` 本身：判断用 `stage.contains(target)`。
@@ -54,8 +58,7 @@ CLAUDE.md 写的是长期规则；这里记的是和用户合作中学到的东�
 
 ## 手上没做完的事
 
-- 套索工具（backlog 017）：设计稿 https://claude.ai/artifact/6NagixdQPGQ49sQCecXKDn 等用户确认；底层（update 操作、
-  pad 的 updateStrokes / insertStrokes / deleteStrokes、selection.js）在分支 `claude/lasso` 上，界面确认后接着在这个分支上做。
+- 套索工具（backlog 017）：界面在分支 `claude/lasso` 上做完，等 CI、合并、发 alpha；用户还要在真机上试（发版检查表的「套索」几项）。
 - iPad 尺寸的导出对话框：需要先画设计稿给用户确认，还没开始。
 - 等用户在真机上确认的（发版检查表里有对应条目）：
   - 白板库里点一下打开白板、长按文档页加空白页、页码滑条（含 Pencil 不拖滑条）；
