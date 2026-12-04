@@ -542,6 +542,27 @@ const methods = {
     this.fillContent(content);
   },
 
+  /**
+   * 顶栏最左边的返回按钮：写着正在编辑的那块白板的名字（别的设备换了白板，列表广播过来
+   * 重画时跟着换），点一下关掉白板库回到它，和 Esc 一样。那块白板进了回收站就不显示。
+   */
+  libBack() {
+    const current = this.boards.find((board) => board.id === this.currentBoardId);
+    if (!current || current.trashed) return null;
+    const name = boardLabel(current);
+    return el(
+      "button",
+      {
+        class: "lib-back",
+        type: "button",
+        title: `返回 ${name}`,
+        "aria-label": `返回 ${name}`,
+        onclick: () => this.openBoard(current.id),
+      },
+      [el("span", { class: "lib-back-icon", html: icon("back", 20) }), el("span", { class: "lib-back-label", text: name })]
+    );
+  },
+
   renderHead(content) {
     const search = el("input", {
       class: "board-search",
@@ -569,6 +590,8 @@ const methods = {
     if (this.touchDevice) {
       head.append(iconButton("sidebar", "显示边栏", () => this.toggleSidebar(), "lib-show-side"));
     }
+    const back = this.libBack();
+    if (back) head.append(back);
     head.append(el("div", { class: "lib-heading" }, [this.libTitle, this.libNote]));
 
     const viewSeg = el("div", { class: "lib-seg", role: "group", "aria-label": "显示方式" });
@@ -1249,6 +1272,7 @@ const methods = {
     main.append(
       el("header", { class: "lib-head pywebview-drag-region" }, [
         this.touchDevice ? iconButton("sidebar", "显示边栏", () => this.toggleSidebar(), "lib-show-side") : null,
+        this.libBack(),
         el("div", { class: "lib-heading" }, [el("h1", { class: "lib-title", text: "设置" })]),
       ])
     );
@@ -1266,6 +1290,7 @@ const methods = {
     main.append(
       el("header", { class: "lib-head pywebview-drag-region" }, [
         this.touchDevice ? iconButton("sidebar", "显示边栏", () => this.toggleSidebar(), "lib-show-side") : null,
+        this.libBack(),
         el("div", { class: "lib-heading" }, [el("h1", { class: "lib-title", text: name })]),
       ])
     );

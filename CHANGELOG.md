@@ -15,6 +15,7 @@ This file lists the notable changes to the board app and to inksync. The section
 - Library: Several boards are selected with Command-click and moved or trashed together.
 - Library: Boards are moved by dragging them onto a folder, onto All Boards or onto the Trash in the sidebar.
 - Library: Several PDF and image files can be dropped at once. A file dropped on a folder in the sidebar is imported into that folder.
+- Library: A back button at the top of the Library shows the name of the board being edited and returns to it.
 - Mac: The Connect iPad panel shows a QR code of the board address for the iPad camera, the connected devices and a link to install the iPad app.
 - Mac: A message appears when an iPad connects or disconnects.
 - Mac: Check for Updates… is in the app menu, below About.
