@@ -361,6 +361,8 @@ The kind is chosen when a board is created and cannot change. In 新建白板 (N
 
 白板库 (Library; on the left of the title bar on the Mac, at the top left on the iPad) opens the library. It needs the Manage boards permission. It opens at the folder that holds the current board (or at 最近, Recent, when the board is in no folder), with the current board selected.
 
+The back button at the left end of the top bar shows the name of the board being edited (for example 「‹ 物理笔记」). Clicking or tapping it closes the library and returns to that board; a long name is cut short. If another device switches boards while the library is open, the button switches to that board. On the iPad it sits on its own row above the large title, like the system navigation bar.
+
 **Sidebar**
 
 | Item | Content |

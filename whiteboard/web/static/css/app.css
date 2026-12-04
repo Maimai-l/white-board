@@ -702,6 +702,30 @@ select:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .lib-head > .lib-heading { flex-shrink: 1; }
 .lib-note { font-size: 12px; color: var(--on-surface-variant); }
 .lib-show-side { display: none; }
+/* 返回正在编辑的白板：蓝色的「‹ 名字」，没有底色（悬停时才有，和排序按钮一样）；名字太长截断 */
+.lib-back {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  max-width: 200px;
+  height: 28px;
+  margin-left: -8px;
+  padding: 0 8px 0 2px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  color: var(--primary);
+  cursor: default;
+}
+.lib-head > .lib-back { flex-shrink: 1; min-width: 60px; }
+.lib-back-icon { display: flex; flex: none; }
+.lib-back-label { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (hover: hover) {
+  .lib-back:hover { background: var(--fill-soft); }
+}
+.lib-back:active { opacity: .6; }
 .gallery.library[data-side="hidden"] .lib-show-side { display: grid; }
 .lib-seg { display: flex; padding: 2px; border-radius: 7px; background: var(--fill-soft); }
 .lib-seg button {
@@ -963,6 +987,12 @@ input.board-name {
 .gallery.library[data-touch="1"] .lib-side-head .icon-btn { width: 32px; height: 32px; }
 .gallery.library[data-touch="1"] .lib-head { min-height: 60px; padding-left: 20px; padding-right: 20px; border-bottom: 0; }
 .gallery.library[data-touch="1"] .lib-title { font-size: 28px; font-weight: 700; letter-spacing: -.02em; }
+/* 触摸设备像系统的导航栏：返回在左上，按钮靠右，大标题自己占下面一行 */
+.gallery.library[data-touch="1"] .lib-head { flex-wrap: wrap; row-gap: 2px; padding-left: 12px; }
+.gallery.library[data-touch="1"] .lib-head > .lib-heading { order: 1; flex-basis: 100%; padding-left: 8px; }
+.gallery.library[data-touch="1"] .lib-head > .lib-seg { margin-left: auto; }
+.gallery.library[data-touch="1"] .lib-back { height: 44px; max-width: 260px; margin-left: 0; padding: 0 10px 0 0; font-size: 17px; }
+.gallery.library[data-touch="1"] .lib-back-icon svg { width: 26px; height: 26px; }
 .gallery.library[data-touch="1"] .lib-head .search-box { flex-basis: 240px; flex-shrink: 1; height: 36px; border-radius: 10px; }
 .gallery.library[data-touch="1"] .board-search { font-size: 17px; }
 .gallery.library[data-touch="1"] .lib-seg button { width: 40px; height: 32px; }

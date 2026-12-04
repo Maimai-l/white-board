@@ -54,6 +54,7 @@ CI runs only Chromium and WebKit on Linux. Apple Pencil input, iPadOS Safari, th
 - [ ] Trash: “恢复” (Restore) on a board in the trash puts it back into its folder. “永久删除” (Delete permanently) on another, after confirmation, removes its `.wbz` from `boards/` in the storage directory. “清空回收站” (Empty trash) asks for confirmation first. If the result differs, send the log file and a screenshot of the trash.
 - [ ] Duplicate: “复制” (Duplicate) on an infinite board and on a document board each adds “<name> 副本” right after the original; it opens with the same content, and the document board's copy shows the PDF pages. If the result differs, send a screenshot and the log file.
 - [ ] Renaming boards and folders, creating folders, and search work.
+- [ ] Back button: clicking 「‹ board name」 in the library's top bar in the Mac window returns to that board without moving the window; tapping it with a finger on the iPad also returns to the board. If nothing happens or the window is dragged, send a screen recording.
 - [ ] In “白板设置” (Board settings) → “存储位置” (Storage), use “更改…” (Change) to switch the storage directory, then switch it back. All boards are present.
 - [ ] Close and reopen the window. Recently written content is present.
 - [ ] Each line in the log file `~/Library/Logs/Whiteboard.log` appears only once.
