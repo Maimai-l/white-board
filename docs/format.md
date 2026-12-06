@@ -493,15 +493,14 @@ PDF export appends the ink to each page as a new content stream and leaves the o
 | Step | Rule |
 | --- | --- |
 | Page assignment | By the center of the stroke's bounding box. Strokes in the gap between pages go to the nearest page. |
-| Simplification | Ramer–Douglas–Peucker, tolerance `w × 0.05` clamped to 0.35–1.5 pt. |
-| Outline | Same outline as the screen, with `cut` and masks. One fill per stroke. |
+| Outline | Same outline as the screen, built from every sampled point (no simplification, which would move the outline off the screen's), with `cut` and masks. One nonzero fill per stroke. |
 | Coordinates | Rounded to 1/4 pt integers and scaled back with `cm`. |
 | Opacity | `/ExtGState` entries `/WBa<percent>` with `ca` and `CA`. |
 | Page contents | `/Contents` becomes an array: `q`, original streams, `Q`, ink stream. |
 | Compression | Ink stream compressed with Flate (zlib level 6). |
 | Rewrite | Each export writes a new file from the original with `PdfWriter(clone_from=...)`, which keeps only reachable objects. |
 
-Measured size: 300–450 bytes per stroke. Exporting the same board repeatedly gives the same size, because the original is never modified. Code: `whiteboard/inkpdf.py`, `whiteboard/docs.py`.
+Measured size: about 1,000 bytes per stroke (a board of 106 marker strokes: 970). Exporting the same board repeatedly gives the same size, because the original is never modified. Code: `whiteboard/inkpdf.py`, `whiteboard/docs.py`.
 
 `inkpdf.page_matrix` returns the `cm` matrix from display coordinates (top-left origin, y down) to PDF user space for each `/Rotate` value (0, 90, 180, 270), including the CropBox offset; `page_geometry` reads the inherited `/Rotate` and page box.
 
@@ -511,8 +510,7 @@ Image export draws the ink onto the original at full resolution.
 
 | Rule | Value |
 | --- | --- |
-| Simplification | Same as PDF export. |
-| Rasterization | Each stroke is drawn only within its bounding box at 3× supersampling (`SUPERSAMPLE`), then downsampled. If the supersampled tile exceeds 64,000,000 pixels, the stroke is drawn without supersampling. |
+| Rasterization | The ink is written as the same content stream as PDF export, on a one-page PDF covering the ink's bounding box, and rendered with pdfium onto a transparent bitmap that is composited onto the image. The PNG therefore shows exactly the PDF's ink, filled nonzero like the screen. Areas above 16,000,000 pixels are rendered in horizontal bands (`MAX_TILE_PIXELS`). |
 | JPEG output | Reuses the original quantization tables and chroma subsampling. Without tables, quality 90. |
 | Other formats | `.png` stays PNG. `.gif`, `.bmp`, `.webp`, `.tif`, `.tiff` export as PNG. |
 | `cut` and masks | Applied as in PDF export: `cut` ends are flat, and each stroke's mask capsules are removed from that stroke only. |

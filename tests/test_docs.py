@@ -200,7 +200,7 @@ def test_export_pdf_without_strokes_does_not_grow(tmp_path):
 
 
 def test_export_pdf_stays_small(tmp_path):
-    """体积不能增加太多：一笔平均不超过 800 字节。
+    """体积不能增加太多：一笔平均不超过 1400 字节。
 
     这里的 wave 是 300pt 长、来回拐了十来次的一笔，比真写字要费。
 
@@ -210,6 +210,11 @@ def test_export_pdf_stays_small(tmp_path):
     贝塞尔就够。换来的是导出的 PDF 里不会再出现白色缺口——旧画法在采样比笔粗密
     的时候内侧偏移点会折回去自交，nonzero 下自交出来的小环算 0，笔画里就破个洞。
     正确性比体积重要，所以预算按实测放到 800。
+
+    后来去掉了导出前的抽稀（用户 2026-12-06 反馈导出和屏幕对不上）：轮廓是按采样点一路
+    平滑出来的，抽掉点整条线就往弯的内侧收、收尾的急弯短一截，最多差出三十个单位。用全部
+    采样点之后导出和屏幕逐点一致，这里实测从 733 涨到约 1250，预算放到 1400。用户那块真
+    白板（106 笔马克笔）每笔约 970 字节。
     """
     src = make_pdf(tmp_path / "src.pdf")
     out = tmp_path / "out.pdf"
@@ -220,15 +225,7 @@ def test_export_pdf_stays_small(tmp_path):
         strokes.append(wave(40, box["y"] + 40 + (index // 3) * 5, stroke_id="s%d" % index))
     docs.export_pdf(src, strokes, out)
     grew = out.stat().st_size - src.stat().st_size
-    assert grew / len(strokes) < 800
-
-
-def test_thick_strokes_simplify_harder(tmp_path):
-    """粗笔的抽稀阈值跟着笔宽走，不然马克笔的点数会白白撑大体积。"""
-    assert inkpdf.epsilon(3.0) == inkpdf.SIMPLIFY
-    assert inkpdf.epsilon(33.8) == inkpdf.SIMPLIFY_MAX
-    points = inkpdf.points_of(wave(40, 100))
-    assert len(inkpdf.simplify(points, inkpdf.epsilon(33.8))) < len(inkpdf.simplify(points, inkpdf.epsilon(3.0)))
+    assert grew / len(strokes) < 1400
 
 
 def test_export_image_draws_ink(tmp_path):
