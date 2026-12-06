@@ -60,7 +60,8 @@ def ink_mask(sums):
 
 
 def sums_of(image):
-    return [sum(p) for p in image.convert("RGB").getdata()]
+    data = image.convert("RGB").tobytes()
+    return [data[i] + data[i + 1] + data[i + 2] for i in range(0, len(data), 3)]
 
 
 def mismatch(a, b):
