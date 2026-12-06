@@ -1,25 +1,111 @@
 """把笔迹栅格化到 Pillow 图上：文档板的图片导出和分页导出的 PNG 共用。
 
-形状和 PDF 导出是同一个（``inkpdf.outline_path``），只是摊成多边形再画；每笔只在
-自己的包围盒里按 ``SUPERSAMPLE`` 倍超采样，缩回来就是抗锯齿。
+墨迹交给 pdfium 画：先把这些笔画编成一页只有墨迹的 PDF（``inkpdf.content_stream``，
+和 PDF 导出写进文件的是同一段内容流），再用 pdfium 画到透明的位图上、叠到画布上。
+这样 PNG 就是 PDF 那一页的样子，按 nonzero 填充，和屏幕（Canvas 的 fill）一致。
+
+以前用 Pillow 的 ``ImageDraw.polygon`` 自己画，它按 even-odd 填充：笔画轮廓自己叠住的
+地方（起笔收笔的圆头、来回交叉的线）算成「外面」，破成白圈和白缝（用户 2026-12-06
+反馈 PNG 和屏幕对不上）。
 """
 
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, Sequence, Tuple
+from typing import Any, Dict, List, Sequence, Tuple
 
 from . import inkpdf
 
-SUPERSAMPLE = 3
-# 一笔的超采样图比这个还大（像素数）就不超采样了，免得一笔吃掉几百 MB 内存
-MAX_TILE_PIXELS = 64_000_000
+# 一次交给 pdfium 画的区域最大多少像素：再大就分块，免得一张位图吃掉几百 MB 内存
+MAX_TILE_PIXELS = 16_000_000
 
 
 def _pil():
     from PIL import Image  # noqa: WPS433 - 调用方已经确认装了 Pillow
 
     return Image
+
+
+def _ink_pdf(content: bytes, alphas, width: float, height: float) -> bytes:
+    """一页只有墨迹的 PDF：页面 ``width × height`` pt，透明度照 PDF 导出的写法放进 ExtGState。"""
+    num = inkpdf._num
+    objects: List[bytes] = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"",  # 页面，等透明度对象编好号再填
+    ]
+    states = []
+    for alpha in sorted(alphas):
+        objects.append(b"<< /Type /ExtGState /ca %s /CA %s >>" % (num(alpha / 100.0), num(alpha / 100.0)))
+        states.append(b"/WBa%d %d 0 R" % (alpha, len(objects)))
+    objects.append(b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream")
+    objects[2] = (
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %s %s] /Resources << /ExtGState << %s >> >> /Contents %d 0 R >>"
+        % (
+            num(width),
+            num(height),
+            b" ".join(states),
+            len(objects),
+        )
+    )
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n" % number + body + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+    for offset in offsets:
+        out += b"%010d 00000 n \n" % offset
+    out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, xref)
+    return bytes(out)
+
+
+def _ink_bounds(strokes, origin, scale) -> Tuple[float, float, float, float]:
+    """这些笔画在画布上的范围（像素）：中心线的包围盒往外放一个笔宽，圆头和压感都框得住。"""
+    ox, oy = origin
+    x0 = y0 = math.inf
+    x1 = y1 = -math.inf
+    for stroke in strokes:
+        pad = float(stroke.get("w", 3.0))
+        points = inkpdf.points_of(stroke)
+        xs = [p[0] for p in points]
+        ys = [p[1] for p in points]
+        x0, x1 = min(x0, min(xs) - pad), max(x1, max(xs) + pad)
+        y0, y1 = min(y0, min(ys) - pad), max(y1, max(ys) + pad)
+    return (x0 - ox) * scale, (y0 - oy) * scale, (x1 - ox) * scale, (y1 - oy) * scale
+
+
+def _render_ink(strokes, left: int, top: int, width: int, height: int, origin, scale):
+    """画布上 ``(left, top)`` 起 ``width × height`` 像素这一块的墨迹，返回透明底的 RGBA 图。"""
+    from . import docs  # noqa: WPS433 - docs 也引用本模块，用到时再取
+
+    ox, oy = origin
+    page_w, page_h = width / scale, height / scale  # pt，也就是白板单位
+    corner = (ox + left / scale, oy + top / scale)
+    # 页面显示坐标（左上原点、y 向下）→ PDF 用户坐标
+    content, alphas = inkpdf.content_stream(strokes, origin=corner, matrix=[1, 0, 0, -1, 0, page_h])
+    if not content:
+        return None
+    pdfium = docs._pdfium()
+    with docs._PDFIUM_LOCK:
+        pdf = pdfium.PdfDocument(_ink_pdf(content, alphas, page_w, page_h))
+        try:
+            page = pdf[0]
+            try:
+                bitmap = page.render(scale=scale, fill_color=(0, 0, 0, 0), may_draw_forms=False)
+                try:
+                    # to_pil() 和 pdfium 的位图共享内存，必须复制一份再放掉位图
+                    image = bitmap.to_pil().convert("RGBA").copy()
+                finally:
+                    bitmap.close()
+            finally:
+                page.close()
+        finally:
+            pdf.close()
+    if image.size != (width, height):  # pdfium 按页面尺寸乘比例取整，差一个像素时对齐画布
+        image = image.resize((width, height), _pil().LANCZOS)
+    return image
 
 
 def paint_strokes(
@@ -31,86 +117,21 @@ def paint_strokes(
     """把笔画按顺序叠到 RGBA 的 ``canvas`` 上。
 
     白板坐标 ``(x, y)`` 落在画布的 ``((x - ox) * scale, (y - oy) * scale)``；
-    画布之外的部分直接裁掉。
+    画布之外的部分直接裁掉。笔画之间的先后、半透明叠加和 PDF 导出里一样。
     """
-    Image = _pil()
-    from PIL import ImageDraw  # noqa: WPS433
-
-    ox, oy = origin
-    for stroke in strokes:
-        points = inkpdf.points_of(stroke)
-        if not points:
-            continue
-        tool = stroke.get("tool", "pen")
-        alpha = inkpdf.ALPHA.get(tool, 1.0)
-        width = float(stroke.get("w", 3.0))
-        points = inkpdf.simplify(points, inkpdf.epsilon(width))
-        cut = int(stroke.get("cut") or 0)
-        polygon = inkpdf.flatten(inkpdf.outline_path(points, tool, width, cut))
-        if not polygon:
-            continue
-        if ox or oy or scale != 1.0:
-            polygon = [((x - ox) * scale, (y - oy) * scale) for x, y in polygon]
-        xs = [p[0] for p in polygon]
-        ys = [p[1] for p in polygon]
-        x0, y0 = math.floor(min(xs)) - 1, math.floor(min(ys)) - 1
-        x1, y1 = math.ceil(max(xs)) + 1, math.ceil(max(ys)) + 1
-        x0, y0 = max(0, x0), max(0, y0)
-        x1, y1 = min(canvas.width, x1), min(canvas.height, y1)
-        if x1 <= x0 or y1 <= y0:
-            continue
-        tile_size = ((x1 - x0) * SUPERSAMPLE, (y1 - y0) * SUPERSAMPLE)
-        if tile_size[0] * tile_size[1] > MAX_TILE_PIXELS:  # 超大笔画退回不抗锯齿
-            tile = Image.new("L", (x1 - x0, y1 - y0), 0)
-            ImageDraw.Draw(tile).polygon([(x - x0, y - y0) for x, y in polygon], fill=255)
-        else:
-            tile = Image.new("L", tile_size, 0)
-            ImageDraw.Draw(tile).polygon(
-                [((x - x0) * SUPERSAMPLE, (y - y0) * SUPERSAMPLE) for x, y in polygon], fill=255
-            )
-            tile = tile.resize((x1 - x0, y1 - y0), Image.LANCZOS)
-        if stroke.get("m"):
-            tile = erase_mask(tile, stroke["m"], x0, y0, origin, scale)
-        if alpha < 1.0:
-            tile = tile.point(lambda v: int(v * alpha))
-        color = inkpdf.rgb(stroke.get("color", "#1b1b1f"))
-        patch = Image.new("RGBA", tile.size, tuple(round(c * 255) for c in color) + (255,))
-        patch.putalpha(tile)
-        canvas.alpha_composite(patch, (x0, y0))
-
-
-def erase_mask(
-    tile,
-    chains: Sequence[Sequence[float]],
-    x0: int,
-    y0: int,
-    origin: Tuple[float, float] = (0.0, 0.0),
-    scale: float = 1.0,
-):
-    """从一笔的覆盖图里减去像素橡皮擦过的胶囊链（笔画的 ``m``），与 PDF 导出的裁剪一致。
-
-    ``(x0, y0)`` 是这块覆盖图在画布上的左上角，``origin`` / ``scale`` 同 :func:`paint_strokes`。
-    """
-    Image = _pil()
-    from PIL import ImageChops, ImageDraw  # noqa: WPS433
-
-    s = SUPERSAMPLE
-    ox, oy = origin
-    hole = Image.new("L", (tile.width * s, tile.height * s), 0)
-    draw = ImageDraw.Draw(hole)
-    for chain in chains:
-        r = chain[0] * scale * s
-        pts = [
-            (((chain[i] - ox) * scale - x0) * s, ((chain[i + 1] - oy) * scale - y0) * s)
-            for i in range(1, len(chain) - 1, 2)
-        ]
-        for x, y in pts:
-            draw.ellipse((x - r, y - r, x + r, y + r), fill=255)
-        for (ax, ay), (bx, by) in zip(pts, pts[1:]):
-            length = math.hypot(bx - ax, by - ay)
-            if length < 1e-9:
-                continue
-            nx, ny = -(by - ay) / length * r, (bx - ax) / length * r
-            draw.polygon([(ax + nx, ay + ny), (bx + nx, by + ny), (bx - nx, by - ny), (ax - nx, ay - ny)], fill=255)
-    hole = hole.resize(tile.size, Image.LANCZOS)
-    return ImageChops.subtract(tile, hole)
+    strokes = [stroke for stroke in strokes if inkpdf.points_of(stroke)]
+    if not strokes:
+        return
+    bx0, by0, bx1, by1 = _ink_bounds(strokes, origin, scale)
+    left, top = max(0, math.floor(bx0)), max(0, math.floor(by0))
+    right, bottom = min(canvas.width, math.ceil(bx1)), min(canvas.height, math.ceil(by1))
+    if right <= left or bottom <= top:
+        return
+    # 太大就按横条分块画：每块都是同一段内容流，pdfium 只画落在块里的部分
+    rows = max(1, math.ceil((right - left) * (bottom - top) / MAX_TILE_PIXELS))
+    step = math.ceil((bottom - top) / rows)
+    for y in range(top, bottom, step):
+        height = min(step, bottom - y)
+        ink = _render_ink(strokes, left, y, right - left, height, origin, scale)
+        if ink is not None:
+            canvas.alpha_composite(ink, (left, y))

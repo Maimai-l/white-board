@@ -5,7 +5,11 @@
 
 笔迹的编码方式经过测量后定成这样（详见 docs/format.md）：
 
-* 先做一次 Ramer–Douglas–Peucker 抽稀（240Hz 采样的笔画有大量冗余点）；
+* 用笔画的全部采样点算轮廓，和屏幕上一样。以前先做一次 Ramer–Douglas–Peucker
+  抽稀省体积，但轮廓是按点一路平滑出来的，少了点整条线就往弯的内侧收、收尾的
+  急弯短一截，最多偏出三十个单位（用户 2026-12-06 反馈导出和屏幕对不上）。抽稀
+  轮廓本身也不行：轮廓点是二次贝塞尔的控制点，删掉一个曲线就变形。不抽稀体积大
+  一半，每笔也就一千字节上下；
 * 坐标按 1/4 pt 取整，靠 ``cm`` 缩放回去，整数比小数好压得多；
 * 每一笔都是「一次填充闭合轮廓」，和屏幕上的画法逐段对应：两侧是穿过中点的
   曲线，笔尖是半圆。一次填充还顺带解决了半透明笔重叠处变深的问题。
@@ -26,11 +30,6 @@ from whiteboard import freehand
 ALPHA = {"pen": 1.0, "marker": 1.0, "highlighter": 0.3}
 
 QUANT = 4  # 坐标网格：1/4 pt
-SIMPLIFY = 0.35  # 抽稀阈值下限（pt）
-SIMPLIFY_MAX = 1.5  # 抽稀阈值上限（pt）
-# 抽稀允许的偏差取笔宽的这个比例：细笔差半点就看得见，马克笔差一点半也看不出来，
-# 而马克笔恰好是点最多、最占体积的那一类。
-SIMPLIFY_RATIO = 0.05
 
 
 # perfect-freehand 的两个默认值，必须和 stroke.js 的 OUTLINE_SMOOTHING /
@@ -44,11 +43,6 @@ START_NOISE = 1.0
 # 世界坐标里那差不多是 13 宽的笔的半个半径，笔画末尾会先细一下再鼓个球。放大之后
 # 它相当于 0.3 个世界单位。必须和 stroke.js 的 INK_SCALE 一致。
 INK_SCALE = 10.0
-
-
-def epsilon(width: float) -> float:
-    """按笔宽定抽稀阈值，夹在 ``SIMPLIFY``～``SIMPLIFY_MAX`` 之间。"""
-    return min(SIMPLIFY_MAX, max(SIMPLIFY, width * SIMPLIFY_RATIO))
 
 
 # 压感曲线的三个常数，必须和 stroke.js 里的 PEN_KNEE / PEN_FLOOR / PEN_GAMMA 一致，
@@ -410,13 +404,12 @@ def content_stream(
     origin: Tuple[float, float] = (0.0, 0.0),
     matrix: Sequence[float] | None = None,
     quant: int = QUANT,
-    eps: float | None = None,
 ) -> Tuple[bytes, Set[int]]:
     """把若干笔画编成一段 PDF 内容流，返回 ``(未压缩字节, 用到的透明度)``。
 
     笔迹用的是世界坐标，``origin`` 是这一页左上角在世界里的位置；
     ``matrix`` 则把页面显示坐标（左上原点、y 向下）换算成 PDF 用户坐标，
-    顺带处理 /Rotate 和 CropBox 的偏移。``eps`` 留空就按笔宽自动取。
+    顺带处理 /Rotate 和 CropBox 的偏移。
     """
     ox, oy = origin
     writer = _Writer(quant)
@@ -427,7 +420,6 @@ def content_stream(
         tool = stroke.get("tool", "pen")
         alpha = ALPHA.get(tool, 1.0)
         width = float(stroke.get("w", 3.0))
-        points = simplify(points, epsilon(width) if eps is None else eps)
         color = stroke.get("color", "#1b1b1f")
         shift = lambda path: [
             (cmd[0],) + tuple(v - (ox if i % 2 == 0 else oy) for i, v in enumerate(cmd[1:])) for cmd in path

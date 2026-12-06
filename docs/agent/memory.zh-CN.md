@@ -52,6 +52,10 @@ CLAUDE.md 写的是长期规则；这里记的是和用户合作中学到的东�
   东西（页码滑条）要写成 `#ui > .xxx { pointer-events: none }`，否则它看不见也照样截走 Pencil 和鼠标。
 - **`el()` 的子元素会跳过 null，`node.append(null)` 却会插进一段文字「null」**：可能为空的元素
   （例如白板库的返回按钮）先判断再 append。
+- **送进 perfect-freehand 的点不能抽稀**：轮廓是按点一路平滑出来的（streamline），少了点整条线往弯的内侧收、
+  收尾的急弯短一截。导出曾经先抽稀，和屏幕差到三十个单位。抽稀它输出的轮廓也不行（那是贝塞尔控制点）。
+- **Pillow 的 `ImageDraw.polygon` 按 even-odd 填充**：笔画轮廓自己叠住的地方会破洞。要 nonzero 就交给 pdfium
+  画（inkraster.py 现在把 PDF 的内容流交给 pdfium 渲染）。
 - **真手指的触摸落在 `#stage` 里面的画布上**，不是 `#stage` 本身：判断用 `stage.contains(target)`。
 - **只量一次的性能测试会误报**：CI 共享机器偶尔一抖，量几次取中位数。
 - **提交说明只能写英文**（tests/test_release_notes.py 会拦），推之前跑 `make checks`；不能 force push。
