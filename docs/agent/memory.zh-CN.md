@@ -60,6 +60,8 @@ CLAUDE.md 写的是长期规则；这里记的是和用户合作中学到的东�
   通过 inksync 的清洗（两位小数），`doc_canvas` 没取整时 11 页 A4 的空白页就删不掉。
 - **Pillow 的 `ImageDraw.polygon` 按 even-odd 填充**：笔画轮廓自己叠住的地方会破洞。要 nonzero 就交给 pdfium
   画（inkraster.py 现在把 PDF 的内容流交给 pdfium 渲染）。
+- **CI 的浏览器测试在容器里跑**（`docker exec`，见 `.github/actions/playwright`）：环境变量只有列出来的才进得去。
+  给 pytest 的设置用命令行参数（例如 `--shard`），别只靠环境变量；端到端分片第一次就因此每台都跑了全部。
 - **`page.wait_for_function` 不等 Promise**：函数返回 Promise 时当成真值马上返回。要等动画，等一个同步能读到的条件
   （例如 `!whiteboard.viewAnim`）。
 - **两个页面的测试里，不在最前面的那个 Chromium 不跑动画帧**：在它上面点了按钮要等动画的，先 `bring_to_front()`。

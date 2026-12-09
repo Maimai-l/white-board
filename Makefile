@@ -57,7 +57,7 @@ unit:
 
 # SHARD=2/3：只跑三份里的第二份（CI 分三台机器并行），报告叫 e2e-2.xml
 e2e:
-	WB_E2E_SHARD=$(SHARD) $(PY) -m pytest tests/e2e -q --junitxml=$(REPORTS)/e2e$(if $(SHARD),-$(firstword $(subst /, ,$(SHARD)))).xml $(PYTEST_ARGS)
+	$(PY) -m pytest tests/e2e -q $(if $(SHARD),--shard=$(SHARD)) --junitxml=$(REPORTS)/e2e$(if $(SHARD),-$(firstword $(subst /, ,$(SHARD)))).xml $(PYTEST_ARGS)
 
 # 按 reports/e2e*.xml 重新算各个测试文件的时长（分片用），写进 tests/e2e/durations.json
 e2e-durations:

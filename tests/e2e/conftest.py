@@ -31,10 +31,15 @@ def shard_files(weights, count):
     return assigned
 
 
+def pytest_addoption(parser):
+    parser.addoption("--shard", default="", help="k/n：只跑 n 份里的第 k 份（按文件分，见 shard_files）")
+
+
 def pytest_collection_modifyitems(config, items):
-    """``WB_E2E_SHARD=2/3``：只跑三份里的第二份（CI 把端到端测试分到三台机器上并行跑）。
-    按文件分，同一个文件的用例共用一个浏览器（见 browser fixture）。"""
-    spec = os.environ.get("WB_E2E_SHARD", "")
+    """``--shard 2/3``（或 ``WB_E2E_SHARD=2/3``）：只跑三份里的第二份（CI 把端到端测试分到三台机器上
+    并行跑）。按文件分，同一个文件的用例共用一个浏览器（见 browser fixture）。用命令行参数而不只是
+    环境变量：CI 在容器里跑 pytest，环境变量要一个个转进去，漏了就每台都跑全部。"""
+    spec = config.getoption("--shard") or os.environ.get("WB_E2E_SHARD", "")
     if not spec:
         return
     index, _, count = spec.partition("/")
@@ -55,6 +60,8 @@ def pytest_collection_modifyitems(config, items):
     if dropped:
         config.hook.pytest_deselected(items=dropped)
     items[:] = keep
+    files = sorted({item.path.name for item in keep})
+    print(f"\n分片 {index}/{count}：{len(files)} 个文件，{len(keep)} 个用例")
 
 
 @pytest.hookimpl(hookwrapper=True)
