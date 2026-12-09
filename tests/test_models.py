@@ -103,3 +103,14 @@ def test_stroke_point_limit_matches_what_the_client_will_send():
     # 正好卡在上限的一笔要收下
     at_limit = {"id": "a", "p": [0.0, 0.0, 0.5] * client}
     assert models.sanitize_stroke(at_limit) is not None
+
+
+def test_doc_canvas_survives_sanitizing_for_every_page_count():
+    """整块换白板时画布要原样通过 inksync 的清洗，否则插入、删除空白页不做（用户 2026-12-09：
+    11 页 A4 加的空白页删不掉）。真纸张的尺寸带小数，浮点累加会多出一串尾数。"""
+    from inksync import models as core
+
+    for size in ([595.28, 841.89], [612, 792], [595, 842], [841.89, 595.28]):
+        for count in range(1, models.MAX_DOC_PAGES + 1):
+            canvas = models.doc_canvas({"pages": [size] * count})
+            assert core.sanitize_canvas(canvas) == canvas, (size, count)
