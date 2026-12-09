@@ -13,8 +13,8 @@
   不会是当前白板，1.0.x 页面看不到它们。
 * **权限**：四项权限（manage、settings、clear、export）映射到 inksync 的规则；
   ``perms`` 消息告诉页面它现在有哪些权限。
-* **连接的设备**：本机的跟随连接（Mac 窗口里的页面）在 ``init`` 里收到 ``devices``，
-  之后别的设备的跟随连接每连上或断开一次就收到一条 ``devices`` 消息，见 :meth:`Hub.devices`。
+* **连接的设备**：跟随的连接在 ``init`` 里收到 ``devices``，之后有设备连上、断开或者
+  报来新的视野（``view`` 消息）就收到一条 ``devices`` 消息，见 :meth:`Hub.devices`。
 * **速写**：``/sketch`` 页面（以及 Edge 插件的弹出页）开始一次速写时，用一块
   临时白板 ``sketch``（只在内存中，不存盘），跟随的连接一起切过去；速写页面关闭后
   白板丢弃，跟随的连接回到原来的当前白板。当前白板的记录始终不变。
@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import time
 from pathlib import Path
 from typing import Any, Dict, FrozenSet, List, Optional, Tuple
@@ -52,8 +53,30 @@ TRASH_TTL = 30 * 86400.0
 PURGE_INTERVAL = 3600.0
 # 导入对话框暂存的原件多久没建板就丢掉（秒）
 STAGE_TTL = 3600.0
-# devices 名单里各类设备的名字
-DEVICE_LABELS = {"ipad": "iPad", "browser": "浏览器"}
+# devices 名单里各类设备的名字（页面没报自己的名字时用）
+DEVICE_LABELS = {"mac": "Mac", "ipad": "iPad", "browser": "浏览器"}
+# 页面报来的设备名最长多少个字
+DEVICE_NAME_MAX = 40
+# 视野矩形的坐标不能超过这个数（世界坐标），防止乱报的数把别的设备带到天边
+VIEW_LIMIT = 1e7
+
+
+def parse_view(raw: Any) -> Optional[Dict[str, Any]]:
+    """``view`` 消息里的视野：``{board, x0, y0, x1, y1}``，坐标是有限的数且 x1 > x0、y1 > y0；
+    不合规返回 None。坐标取两位小数，免得一点抖动就重发一次名单。"""
+    if not isinstance(raw, dict) or not isinstance(raw.get("board"), str) or not raw["board"]:
+        return None
+    out: Dict[str, Any] = {"board": raw["board"][:64]}
+    for key in ("x0", "y0", "x1", "y1"):
+        value = raw.get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        if not math.isfinite(value) or abs(value) > VIEW_LIMIT:
+            return None
+        out[key] = round(float(value), 2)
+    if out["x1"] <= out["x0"] or out["y1"] <= out["y0"]:
+        return None
+    return out
 
 
 def perms_of(who: Principal) -> FrozenSet[str]:
@@ -106,8 +129,6 @@ class Hub:
         self.trash_ttl = trash_ttl
         self.purge_interval = purge_interval
         self._maintenance: Optional[asyncio.Task] = None
-        # 最近一次发给本机页面的设备名单：没变就不发，同一个页面重连不会让界面闪一下
-        self._devices_sent: List[Dict[str, str]] = []
         self._tasks: set = set()
         # 跟随的连接现在是否应该在速写板上（Mac 上选了别的白板就不再跟着速写）
         self.sketch_follow = False
@@ -135,6 +156,7 @@ class Hub:
             ("restore", self._on_restore),
             ("purge", self._on_purge),
             ("emptytrash", self._on_empty_trash),
+            ("view", self._on_view),
         ):
             self.core.register(name, handler)
         self.core.on("attached", self._on_attached)
@@ -196,6 +218,7 @@ class Hub:
             msg = {**msg, **self.boards_payload(conn)}
             if kind in ("init", "sync") and not conn.legacy and self.wants_devices(conn):
                 msg["devices"] = self.devices()
+                conn.ext["devices_sent"] = msg["devices"]
         if not conn.legacy:
             return msg
         # 1.0.x 页面：元数据换回 1.0.x 的字段，1.0.x 不认识的消息不发
@@ -262,32 +285,68 @@ class Hub:
 
     @staticmethod
     def wants_devices(conn: Conn) -> bool:
-        """收设备名单的连接：本机的跟随连接（Mac 窗口里的页面，或者 Mac 上浏览器打开的页面）。"""
-        return bool(conn.ext.get("follow")) and conn.principal is not None and conn.principal.local
+        """收设备名单的连接：跟随当前白板的页面（Mac 窗口、iPad、浏览器）。"""
+        return bool(conn.ext.get("follow")) and conn.principal is not None
 
-    def devices(self) -> List[Dict[str, str]]:
-        """别的设备上打开的白板页面：跟随当前白板、不是本机的连接，按连上的先后排。
+    @staticmethod
+    def device_role(conn: Conn) -> str:
+        """``ipad``：页面握手时报的是 iPad；``mac``：这台 Mac 上的别的页面；其他是 ``browser``。"""
+        if conn.device == "ipad":
+            return "ipad"
+        return "mac" if conn.principal is not None and conn.principal.local else "browser"
 
-        只打开某一块白板的连接（速写页、嵌入的应用、应用白板的查看器）不算；本机的
-        页面不算。``role`` 按页面握手时报的设备类型：``ipad`` 或 ``browser``（其他）。"""
-        out = []
-        conns = sorted(self.core.connections(), key=lambda c: c.connected_at)
-        for conn in conns:
-            if not conn.ext.get("follow") or conn.principal is None or conn.principal.local:
-                continue
-            role = "ipad" if conn.device == "ipad" else "browser"
-            out.append({"id": conn.id, "role": role, "label": DEVICE_LABELS[role]})
+    def devices(self) -> List[Dict[str, Any]]:
+        """打开着白板的设备：跟随当前白板的连接，按连上的先后排，收到的页面自己也在里面
+        （页面按 ``id`` 认出自己）。
+
+        只打开某一块白板的连接（速写页、嵌入的应用、应用白板的查看器）不算。``label`` 是
+        页面报来的名字，没报就按 ``role``；重名的从第二个起加编号（「iPad 2」）。``view`` 是
+        这台设备最近报来的视野，见 :meth:`_on_view`。"""
+        latest: Dict[str, Conn] = {}
+        for conn in sorted(self.core.connections(), key=lambda c: c.connected_at):
+            if conn.ext.get("follow") and conn.principal is not None:
+                latest.pop(conn.id, None)  # 同一个页面重连：只留新的那条
+                latest[conn.id] = conn
+        out: List[Dict[str, Any]] = []
+        seen: Dict[str, int] = {}
+        for conn in latest.values():
+            role = self.device_role(conn)
+            name = conn.ext.get("name") or DEVICE_LABELS[role]
+            seen[name] = seen.get(name, 0) + 1
+            label = name if seen[name] == 1 else f"{name} {seen[name]}"
+            entry: Dict[str, Any] = {"id": conn.id, "role": role, "label": label}
+            if conn.ext.get("view"):
+                entry["view"] = conn.ext["view"]
+            out.append(entry)
         return out
 
     async def broadcast_devices(self) -> None:
-        """设备名单变了就发给本机的页面。"""
+        """设备名单（连上、断开、视野）变了就发给跟随的页面。还没收到 ``init`` 的连接不发
+        （名单会随 ``init`` 一起到），已经有这份名单的也不重发。"""
         devices = self.devices()
-        if devices == self._devices_sent:
-            return
-        self._devices_sent = devices
         for conn in self.core.connections():
-            if self.wants_devices(conn):
-                await conn.send({"t": "devices", "devices": devices})
+            if not self.wants_devices(conn) or conn.legacy or "devices_sent" not in conn.ext:
+                continue
+            if conn.ext["devices_sent"] == devices:
+                continue
+            conn.ext["devices_sent"] = devices
+            await conn.send({"t": "devices", "devices": devices})
+
+    async def _on_view(self, conn: Conn, msg: Dict[str, Any]) -> None:
+        """页面报来自己的名字和正在看的地方：``view`` 是 ``{board, x0, y0, x1, y1}``（世界坐标
+        的可见矩形），null 表示没在看白板（例如开着白板库）。只记在内存里，不进白板文件。"""
+        if not conn.ext.get("follow"):
+            return
+        name = msg.get("name")
+        if isinstance(name, str):
+            name = " ".join(name.split())[:DEVICE_NAME_MAX]
+            conn.ext["name"] = name or None
+        view = parse_view(msg.get("view"))
+        if view is None and msg.get("view") is not None:
+            log.warning("hub._on_view 收到无效的视野，忽略：%r", msg.get("view"))
+            return
+        conn.ext["view"] = view
+        await self.broadcast_devices()
 
     def _spawn(self, coro, what: str) -> None:
         """事件回调是同步的：把要发消息的协程放进事件循环，出错记日志。"""
@@ -302,7 +361,7 @@ class Hub:
         task.add_done_callback(done)
 
     def _on_attached(self, conn: Conn) -> None:
-        if conn.ext.get("follow") and not self.wants_devices(conn):
+        if conn.ext.get("follow"):
             self._spawn(self.broadcast_devices(), "broadcast_devices")
 
     # ------------------------------------------------------------ 速写
@@ -343,7 +402,7 @@ class Hub:
         return [c for c in self.core.connections() if c.board == SKETCH_ID and not c.ext.get("follow")]
 
     def _on_detached(self, conn: Conn) -> None:
-        if conn.ext.get("follow") and not self.wants_devices(conn):
+        if conn.ext.get("follow"):
             self._spawn(self.broadcast_devices(), "broadcast_devices")
         if conn.board != SKETCH_ID or conn.ext.get("follow") or not self.sketch_active:
             return

@@ -58,6 +58,9 @@ CLAUDE.md 写的是长期规则；这里记的是和用户合作中学到的东�
   通过 inksync 的清洗（两位小数），`doc_canvas` 没取整时 11 页 A4 的空白页就删不掉。
 - **Pillow 的 `ImageDraw.polygon` 按 even-odd 填充**：笔画轮廓自己叠住的地方会破洞。要 nonzero 就交给 pdfium
   画（inkraster.py 现在把 PDF 的内容流交给 pdfium 渲染）。
+- **`page.wait_for_function` 不等 Promise**：函数返回 Promise 时当成真值马上返回。要等动画，等一个同步能读到的条件
+  （例如 `!whiteboard.viewAnim`）。
+- **两个页面的测试里，不在最前面的那个 Chromium 不跑动画帧**：在它上面点了按钮要等动画的，先 `bring_to_front()`。
 - **真手指的触摸落在 `#stage` 里面的画布上**，不是 `#stage` 本身：判断用 `stage.contains(target)`。
 - **只量一次的性能测试会误报**：CI 共享机器偶尔一抖，量几次取中位数。
 - **提交说明只能写英文**（tests/test_release_notes.py 会拦），推之前跑 `make checks`；不能 force push。
@@ -67,6 +70,8 @@ CLAUDE.md 写的是长期规则；这里记的是和用户合作中学到的东�
 ## 手上没做完的事
 
 - iPad 尺寸的导出对话框：需要先画设计稿给用户确认，还没开始。
+- 文字输入与编辑（Mac + iPad，用户 2026-12-09 提的大需求）：调研做完（好坏例子、iPad 随手写在网页里的限制，
+  input.js 在 stage 上对 touch 一律 preventDefault，编辑框要放在 stage 外面），下一步写方案和设计稿给用户确认。
 - 等用户在真机上确认的（发版检查表里有对应条目）：
   - 白板库里点一下打开白板、长按文档页加空白页、页码滑条（含 Pencil 不拖滑条）；
   - 双指缩放方向（幽灵手指的修复）；
@@ -76,4 +81,5 @@ CLAUDE.md 写的是长期规则；这里记的是和用户合作中学到的东�
   - 套索：圈选、拖动、拉角、双指捏合、菜单、粘贴、Mac 右键和快捷键（alpha 1.3.0-alpha.20261202.043726）。
   - 导出和屏幕对得上：同一块白板导出 PDF 和 PNG，和屏幕上对照收尾的弯、交叉处，PNG 没有白圈白缝
     （alpha 1.3.0-alpha.20261206.061730）；
+  - 跳到其他设备在看的地方：两端的设备名单和「前往」（backlog 022，alpha 待发）；
   - 白板库顶上的返回按钮「‹ 白板名」：Mac 窗口里点它不拖动窗口、iPad 上手指点它回到白板（alpha 1.3.0-alpha.20261204.101621）。

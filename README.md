@@ -143,13 +143,23 @@ In the Mac window, click 连接其他设备 (Connect other devices) on the right
 | --- | --- |
 | QR code | The board's address. Scan it with the iPad camera to open the board in Safari. |
 | Address | For example `your-mac-name.local:8848`; 拷贝 (Copy) next to it copies the full address. |
-| 已连接 (Connected) | Other devices that have the board open (`iPad` or `浏览器`, browser); 没有连接的设备 (no connected devices) when there are none. |
+| 已连接 (Connected) | Other devices that have the board open; see [Going to where another device is looking](#going-to-where-another-device-is-looking). 没有连接的设备 (no connected devices) when there are none. |
 | 在 iPad 上安装白板 (Install on iPad) | Switches the QR code to the install page of the [iPad shell](#ipad-shell); 扫码连接白板 (scan to connect) switches back. |
 | 存储描述文件 (Save profile) | Saves the [home screen profile](#home-screen-profile). |
 
 - While another device is connected, the 连接其他设备 icon is blue. When a device connects or disconnects, a message such as 「iPad 已连接」 (iPad connected) or 「iPad 已断开」 (iPad disconnected) appears in the window.
 - 连接其他设备 appears only in the Mac window. Clicking outside, pressing Esc, or clicking the button again closes the panel.
 - Clicking 连接其他设备 three times opens the diagnostics panel; see [Diagnostics panel](#diagnostics-panel).
+
+### Going to where another device is looking
+
+The 连接其他设备 panel in the Mac window and the connection status at the top right on the iPad list the other devices that have this board open:
+
+- Name: the Mac window is 「Mac」, an iPad is 「iPad」, and a browser is named by its system and browser, for example 「Windows 上的 Edge」 (Edge on Windows). From the second device with the same name on, a number is added, for example 「iPad 2」.
+- Under the name: on a document board, the page that device is looking at; 「没有在看这块白板」 (not looking at this board) when it is not showing the board, for example while its library is open.
+- 前往 (Go): jumps to the area that device sees. The whole area fits on your screen, centered; when the two screens have different proportions, the extra space is at the sides or at the top and bottom.
+
+Where each device is looking is kept only in the Mac's memory, never in the board file.
 
 ### Home screen profile
 
@@ -197,7 +207,7 @@ The interface follows the system controls: frosted glass and the system blue acc
 **iPad and other touch devices**
 
 - **Top left:** the back button 白板库 (Library).
-- **Top right:** connection status, 导出 (Export) and 白板设置 (Board settings). The status icon is blue while connected to the Mac and gray otherwise; tapping it shows 已连接 (connected) or 未连接 (not connected) with the Mac's address, and in the iPad shell also 换一台 Mac (Switch Mac). Three quick taps open the diagnostics panel.
+- **Top right:** connection status, 导出 (Export) and 白板设置 (Board settings). The status icon is blue while connected to the Mac and gray otherwise; tapping it shows 已连接 (connected) or 未连接 (not connected) with the Mac's address, in the iPad shell also 换一台 Mac (Switch Mac), and below them the other devices; see [Going to where another device is looking](#going-to-where-another-device-is-looking). Three quick taps open the diagnostics panel.
 - **Toolbar:** the tool picker on the iPad, the classic toolbar on other touch devices. Touch devices have no zoom control; pinch to zoom.
 - When the tool picker is moved over the top-right group, the group fades out until the picker moves away.
 

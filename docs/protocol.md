@@ -248,13 +248,15 @@ Client to server (all need `manage`; a message without permission or without eff
 | `delfolder` | `name` | Deletes the folder; its boards move out of it and no board is deleted. Boards in the trash keep the folder name, so `restore` puts them back into a recreated folder. Sends `boards`. |
 | `renamefolder` | `name`, `to` | Renames the folder and updates `data.folder` of its boards. Ignored if `to` is empty, equals `name` or exists, or `name` does not exist. Sends `boards`. |
 
+Following connections can also send `view` (no permission needed); see [Connected devices](#connected-devices).
+
 Server to following connections:
 
 | `t` | Fields | Description |
 | --- | --- | --- |
 | `boards` | `boards`, `folders`, `board` | Only the board list changed (for example after a rename); the client does not reload strokes. |
 | `perms` | `perms` | The permission list after a change; see [The whiteboard app's permissions](#the-whiteboard-apps-permissions). |
-| `devices` | `devices` | Only to following connections from this machine: the list of other devices changed. See [Connected devices](#connected-devices). |
+| `devices` | `devices` | The device list changed: a device connected or left, or reported a new view. See [Connected devices](#connected-devices). |
 
 Without `manage`, a connection sees only its own board in `boards`, and `folders` is empty.
 
@@ -264,16 +266,23 @@ Boards stay in the trash for 30 days (`hub.TRASH_TTL`). The server deletes older
 
 ### Connected devices
 
-The Mac window shows which other devices have the board open. Following connections from this machine (`netinfo.is_local_request`) receive the list in the `devices` field of `init` and `sync`, and a `{"t":"devices","devices":[…]}` message whenever it changes.
+Every device shows which devices have the board open and where each is looking; 前往 (Go) jumps to the area that device sees. Following connections receive the list in the `devices` field of `init` and `sync`, and a `{"t":"devices","devices":[…]}` message whenever it changes. The list includes the receiving page itself, which recognizes itself by `id`.
 
 | Field | Description |
 | --- | --- |
 | `id` | The connection's client ID (`client` in `hello`); stable across reconnects of the same page |
-| `role` | `ipad` if the page reported `device: "ipad"` in `hello` (or `role` on a 1.0.x page), otherwise `browser` |
-| `label` | Display name: `iPad` or `浏览器` |
+| `role` | `ipad` if the page reported `device: "ipad"` in `hello` (or `role` on a 1.0.x page); otherwise `mac` for a connection from this machine (`netinfo.is_local_request`) and `browser` for the rest |
+| `label` | Display name: the `name` the page sent in `view`, or by `role` `Mac`, `iPad` or `浏览器` until it does. A repeated name gets a number from the second one on, for example `iPad 2` |
+| `view` | Optional. The view the device last reported: `{board, x0, y0, x1, y1}`, the visible rectangle in world coordinates |
 
-- The list contains following connections that are not from this machine, in the order they connected. Connections from this machine, and connections that open a specific board instead of following (the sketch page, embedded apps, the viewer of app boards), are not listed.
-- The message is sent only when the list changes, so a page that reconnects with the same client ID before its old connection closes causes no message. 1.0.x pages and other devices never receive it.
+- The list contains the connections that follow the current board, in the order they connected, each client ID once. Connections that open a specific board instead of following (the sketch page, embedded apps, the viewer of app boards) are not listed.
+- A connection receives the message only when its own copy of the list changes: never before its `init`, and not when a page reconnects with the same client ID before its old connection closes. 1.0.x pages never receive it.
+
+A page sends `{"t":"view","name":"…","view":{…}|null}` to report its name and view:
+
+- `name`: at most 40 characters, with runs of whitespace collapsed to one space. The board app's page reports `Mac` in the Mac window, `iPad` on an iPad, and in a browser its system and browser, for example `Windows 上的 Edge`.
+- `view`: `board` is the page's board; the coordinates are finite numbers no larger than 10⁷ in absolute value (`hub.VIEW_LIMIT`), with `x1 > x0` and `y1 > y0`, rounded to 2 decimals. `null` means the page is not showing a board (for example while the library is open). An invalid `view` is logged and ignored.
+- Views are kept only in memory, never in the board file. The page reports 300 ms after panning or zooming stops, when the board changes, when it reconnects and when the library opens or closes, and only when something changed.
 
 ### Spaces of installed apps
 

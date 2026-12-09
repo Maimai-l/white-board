@@ -74,6 +74,10 @@ export const ICONS = {
   // 连接 iPad：竖着的平板加两道信号
   connect: `<rect x="3.2" y="4.4" width="10" height="15.2" rx="2"/>` + path("M7 16.4h2.4") +
     path("M16.4 9.8a2.8 2.8 0 0 1 0 4.4") + path("M18.6 7.6a6 6 0 0 1 0 8.8"),
+  // 设备名单里的三种设备：iPad、Mac（笔记本）、浏览器（显示器）
+  "device-ipad": `<rect x="5.4" y="3" width="13.2" height="18" rx="2.2"/>` + path("M10.8 18h2.4"),
+  "device-mac": `<rect x="5" y="5.4" width="14" height="9.6" rx="1.4"/>` + path("M2.8 18.6h18.4"),
+  "device-browser": `<rect x="3" y="4.4" width="18" height="12.2" rx="1.8"/>` + path("M9 20h6") + path("M12 16.6V20"),
   link: path("M10.5 13.5a3.5 3.5 0 0 0 5 0l2.5-2.5a3.5 3.5 0 0 0-5-5l-1 1") +
     path("M13.5 10.5a3.5 3.5 0 0 0-5 0L6 13a3.5 3.5 0 0 0 5 5l1-1"),
 };

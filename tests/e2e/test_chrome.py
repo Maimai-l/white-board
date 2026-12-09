@@ -177,7 +177,9 @@ def test_connect_ipad_shows_a_qr_code_and_the_connected_devices(browser, server)
     assert mac.get_attribute("#status", "data-peers") == ""
 
     ipad = remote_ipad(browser, server.port)
-    mac.wait_for_function("() => document.querySelector('.panel-connect .device-row')?.textContent === 'iPad'")
+    mac.wait_for_function(
+        "() => document.querySelector('.panel-connect .device-row .device-name')?.textContent === 'iPad'"
+    )
     mac.wait_for_function("() => document.getElementById('status').dataset.peers === '1'")
     mac.wait_for_selector('.notice:has-text("iPad 已连接")')
 

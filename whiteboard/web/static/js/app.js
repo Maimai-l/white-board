@@ -36,6 +36,8 @@ import { reportError, reportUncaughtErrors, setReportURL } from "/inksync/report
 import { ImportDialog } from "./ui-import.js";
 import { PageScrubber } from "./page-scrubber.js";
 import { Lasso } from "./lasso.js";
+import { VIEW_REPORT_MS, deviceName, devicePlace, viewForRect } from "./devices.js";
+import { MAX_SCALE, MIN_SCALE } from "/inksync/viewport.js";
 
 export { reportError };
 
@@ -99,6 +101,7 @@ class App extends InkPad {
     }, 5000);
 
     this.bindKeys();
+    this.bindDeviceViews();
     this.watchZoom();
     this.watchNativeInfo();
     this.start();
@@ -160,8 +163,11 @@ class App extends InkPad {
       this.ui.setBoards(msg.boards.map(boardView), this.state.id, msg.folders);
     }
     if (msg.t === "perms") this.ui.setPerms(new Set(msg.perms || []));
-    // 连着这台 Mac 的别的设备：init / sync 里带着一份，之后有变化单独发 devices
-    if (Array.isArray(msg.devices)) this.ui.setDevices(msg.devices);
+    // 打开着白板的设备（自己也在里面）：init / sync 里带着一份，之后有变化单独发 devices
+    if (Array.isArray(msg.devices)) {
+      this.devices = msg.devices;
+      this.ui.setDevices(msg.devices.filter((device) => device.id !== this.net.clientId));
+    }
   }
 
   /** 换工具：选着套索时白板上的单指输入交给它（导出时调整页框优先）。 */
@@ -391,7 +397,43 @@ class App extends InkPad {
     const later = () => requestAnimationFrame(() => this.syncZoom());
     for (const type of ["wheel", "pointerup", "gestureend", "resize"]) addEventListener(type, later, { passive: true });
     this.on("meta", later);
+    this.on("view", later); // 跳到别的设备那里之类，不经过手势的缩放
     later();
+  }
+
+  // ------------------------------------------------------------ 别的设备在看哪里
+
+  /** 停下平移、缩放之后、换了白板、重新连上、开关白板库时，把自己在看的地方报给 Mac。 */
+  bindDeviceViews() {
+    this.devices = [];
+    this.deviceName = deviceName({ native: !!nativeApi(), role: this.role, ua: navigator.userAgent });
+    this.reportViewSoon = debounce(() => this.reportView(), VIEW_REPORT_MS);
+    this.on("view", this.reportViewSoon);
+    this.on("meta", this.reportViewSoon);
+    this.on("status", (status) => {
+      if (status !== "online") return;
+      this.viewSent = null; // 新的连接：Mac 那边还不知道这台设备在哪
+      this.reportViewSoon();
+    });
+  }
+
+  reportView() {
+    if (!this.net || !this.renderer.viewW) return;
+    const id = this.state.id;
+    const rect = this.viewport.visibleRect(this.renderer.viewW, this.renderer.viewH);
+    const view = this.ui.gallery || !id ? null : { board: id, ...rect };
+    const key = JSON.stringify(view);
+    if (key === this.viewSent) return;
+    if (this.net.send({ t: "view", name: this.deviceName, view })) this.viewSent = key;
+  }
+
+  /** 跳到另一台设备正在看的地方：它看到的整块都放进自己的屏幕，居中。 */
+  jumpToDevice(id) {
+    const device = this.devices.find((one) => one.id === id);
+    const view = device && device.view;
+    if (!view || view.board !== this.state.id) return false;
+    this.animateView(viewForRect(view, this.renderer.viewW, this.renderer.viewH, MIN_SCALE, MAX_SCALE));
+    return true;
   }
 
   syncZoom() {
@@ -671,6 +713,9 @@ class App extends InkPad {
   actions() {
     return {
       isNative: () => !!nativeApi(),
+      devicePlace: (device) => devicePlace(device, this.state.id, (point) => this.docPageNear(point)),
+      onJumpToDevice: (id) => this.jumpToDevice(id),
+      onLibraryChange: () => this.reportViewSoon && this.reportViewSoon(),
       onToggleDebug: () => {
         this.perf.toggle();
         // 录制和卡顿诊断同一个开关：iPad 是 Web Clip 打开的，没有地址栏
