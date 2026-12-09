@@ -26,18 +26,18 @@ DOC = "() => whiteboard.state.meta && whiteboard.state.meta.data && whiteboard.s
 SOURCES = "() => { const d = whiteboard.state.meta.data.doc; return d.src || d.pages.map((_p, i) => i); }"
 
 
-def pdf_base64(pages):
+def pdf_base64(pages, size=(595, 842)):
     pypdf = pytest.importorskip("pypdf")
     writer = pypdf.PdfWriter()
     for _ in range(pages):
-        writer.add_blank_page(width=595, height=842)
+        writer.add_blank_page(width=size[0], height=size[1])
     buffer = io.BytesIO()
     writer.write(buffer)
     return base64.b64encode(buffer.getvalue()).decode()
 
 
-def drop_pdf(page, name, pages):
-    page.evaluate(DROP_FILE, [name, "application/pdf", pdf_base64(pages)])
+def drop_pdf(page, name, pages, size=(595, 842)):
+    page.evaluate(DROP_FILE, [name, "application/pdf", pdf_base64(pages, size)])
 
 
 def wait_doc(page, before):
@@ -132,6 +132,33 @@ def test_right_clicking_a_page_inserts_and_deletes_blank_pages(browser, server):
     mac.wait_for_selector('.dialog.ask:has-text("删除这一空白页")')
     mac.click('.dialog.ask button[title="删除"]')
     mac.wait_for_function(f"() => JSON.stringify(({SOURCES})()) === '[0,1]'")
+
+
+def test_a_blank_page_between_real_a4_pages_can_be_deleted(browser, server):
+    """用户 2026-12-09 反馈：一份 11 页的 A4 讲义（595.28 × 841.89）加了一页空白之后删不掉，
+    提示「没能删除空白页」，那一页就一直留着。
+
+    11 页 A4 的高度加起来是 9500.789999999999，服务端整块换白板时按两位小数检查画布，
+    「不一样」就不换。整数尺寸的纸（上面几个测试用的 595 × 842）怎么加都是整数，测不出来。"""
+    mac = open_mac(browser, server.port)
+    before = mac.evaluate("() => whiteboard.state.id")
+    drop_pdf(mac, "讲义.pdf", 11, size=(595.28, 841.89))
+    mac.wait_for_selector(".import-dialog")
+    mac.click(".import-dialog .lib-btn.primary")
+    wait_doc(mac, before)
+
+    x, y = page_point(mac, 8)
+    mac.mouse.click(x, y, button="right")
+    mac.click('.menu-layer:not(.leaving) .menu-item:has-text("在后面插入空白页")')
+    mac.wait_for_function(f"() => ({SOURCES})()[9] === null && ({SOURCES})().length === 12")
+
+    x, y = page_point(mac, 9)
+    mac.mouse.click(x, y, button="right")
+    mac.click('.menu-layer:not(.leaving) .menu-item:has-text("删除这一空白页")')
+    mac.wait_for_selector('.dialog.ask:has-text("删除这一空白页")')
+    mac.click('.dialog.ask button[title="删除"]')
+    mac.wait_for_function(f"() => JSON.stringify(({SOURCES})()) === '[0,1,2,3,4,5,6,7,8,9,10]'")
+    assert mac.locator('.notice:has-text("没能删除空白页")').count() == 0
 
 
 def test_the_more_menu_adds_a_blank_page_after_the_page_in_view(browser, server):

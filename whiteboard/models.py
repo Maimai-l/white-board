@@ -165,10 +165,16 @@ def doc_layers(board_id: str, doc: Dict[str, Any], gap: float = DOC_PAGE_GAP) ->
 
 
 def doc_canvas(doc: Dict[str, Any], gap: float = DOC_PAGE_GAP) -> Dict[str, Any]:
+    """文档板的画布：最宽一页的宽，各页加页间空隙的总高。
+
+    取两位小数，和 inksync 的 ``sanitize_canvas`` 一样（图层的 x、y 也是这么取的）。不取的话
+    浮点累加会出来 9500.789999999999（11 页 A4，841.89 高），整块换白板（``replace_board``）
+    拿它和清洗后的 9500.79 一比「不一样」，就不换：插入、删除空白页失败（用户 2026-12-09
+    反馈一页空白删不掉）。"""
     pages = doc.get("pages") or [[1, 1]]
     width = max(float(p[0]) for p in pages)
     height = sum(float(p[1]) for p in pages) + gap * (len(pages) - 1)
-    return {"mode": "fixed", "width": width, "height": height}
+    return {"mode": "fixed", "width": round(width, 2), "height": round(height, 2)}
 
 
 def convert_v1_meta(meta: Dict[str, Any]) -> Dict[str, Any]:
