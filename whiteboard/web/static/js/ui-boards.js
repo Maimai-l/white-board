@@ -126,6 +126,7 @@ const methods = {
     if (this.gallery) {
       leave(this.gallery);
       this.gallery = null;
+      this.actions.onLibraryChange?.();
     }
     if (this._libraryKeys) {
       removeEventListener("keydown", this._libraryKeys, true);
@@ -265,6 +266,7 @@ const methods = {
       "data-side": this.sidebarHidden ? "hidden" : "",
     });
     this.gallery = gallery;
+    if (!wasOpen) this.actions.onLibraryChange?.(); // 开着白板库时别的设备看到「没有在看这块白板」
     this.libSide = this.renderSidebar();
     this.libMain = el("main", { class: "lib-main" });
     gallery.append(this.libSide, this.libMain);

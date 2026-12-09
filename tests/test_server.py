@@ -1284,13 +1284,26 @@ def mixed(monkeypatch):
     return {"X-Test-Remote": "1"}
 
 
-def test_the_mac_page_hears_when_other_devices_connect_and_leave(tmp_path, mixed):
+def ids(devices):
+    return [d["id"] for d in devices]
+
+
+async def devices_until(ws, expected_ids):
+    """收 devices 消息，直到名单里正好是这些设备（连上时自己那一条可能先到）。"""
+    while True:
+        msg = await receive_kind(ws, "devices")
+        assert msg is not None, f"没等到 {expected_ids}"
+        if ids(msg["devices"]) == expected_ids:
+            return msg["devices"]
+
+
+def test_every_following_page_hears_when_devices_connect_and_leave(tmp_path, mixed):
     async def main():
         async with make_client(tmp_path) as (client, app):
             hub = app[HUB_KEY]
             mac = await client.ws_connect("/ws")
             init = await hello_v2(mac, "mac-1")
-            assert init["devices"] == []
+            assert init["devices"] == [{"id": "mac-1", "role": "mac", "label": "Mac"}]
 
             # 只打开某一块白板的连接（速写页、嵌入的应用）不算
             viewer = await client.ws_connect("/ws", headers=mixed)
@@ -1299,28 +1312,59 @@ def test_the_mac_page_hears_when_other_devices_connect_and_leave(tmp_path, mixed
 
             ipad = await client.ws_connect("/ws", headers=mixed)
             ipad_init = await hello_v2(ipad, "ipad-1", device="ipad")
-            assert "devices" not in ipad_init  # 别的设备收不到这份名单
-            joined = await receive_kind(mac, "devices")
-            assert joined["devices"] == [{"id": "ipad-1", "role": "ipad", "label": "iPad"}]
+            assert ids(ipad_init["devices"]) == ["mac-1", "ipad-1"]  # 别的设备也拿到名单，自己在里面
+            joined = await devices_until(mac, ["mac-1", "ipad-1"])
+            assert joined[1] == {"id": "ipad-1", "role": "ipad", "label": "iPad"}
 
             laptop = await client.ws_connect("/ws", headers=mixed)
             await hello_v2(laptop, "laptop-1", device="mac")
-            joined = await receive_kind(mac, "devices")
-            assert joined["devices"] == [
-                {"id": "ipad-1", "role": "ipad", "label": "iPad"},
-                {"id": "laptop-1", "role": "browser", "label": "浏览器"},
-            ]
-
-            # 本机的第二个页面一连上就拿到名单，本机的页面自己不在名单里
-            second = await client.ws_connect("/ws")
-            assert [d["id"] for d in (await hello_v2(second, "mac-2"))["devices"]] == ["ipad-1", "laptop-1"]
+            joined = await devices_until(mac, ["mac-1", "ipad-1", "laptop-1"])
+            assert joined[2] == {"id": "laptop-1", "role": "browser", "label": "浏览器"}
+            assert await devices_until(ipad, ["mac-1", "ipad-1", "laptop-1"]) == joined
 
             await ipad.close()
-            left = await receive_kind(mac, "devices")
-            assert left["devices"] == [{"id": "laptop-1", "role": "browser", "label": "浏览器"}]
-            assert (await receive_kind(second, "devices"))["devices"] == left["devices"]
-            assert await receive_kind(laptop, "devices", timeout=0.2) is None
-            for ws in (mac, viewer, laptop, second):
+            left = await devices_until(mac, ["mac-1", "laptop-1"])
+            assert await devices_until(laptop, ["mac-1", "laptop-1"]) == left
+            assert await receive_kind(viewer, "devices", timeout=0.2) is None
+            for ws in (mac, viewer, laptop):
+                await ws.close()
+
+    run(main())
+
+
+def test_devices_report_their_name_and_view_to_the_others(tmp_path, mixed):
+    """页面报来名字和可见矩形：别的设备在名单里看到；重名的加编号；乱报的视野不收。"""
+
+    async def main():
+        async with make_client(tmp_path) as (client, app):
+            hub = app[HUB_KEY]
+            board = hub.current_id
+            mac = await client.ws_connect("/ws")
+            await hello_v2(mac, "mac-1")
+            first = await client.ws_connect("/ws", headers=mixed)
+            await hello_v2(first, "ipad-1", device="ipad")
+            second = await client.ws_connect("/ws", headers=mixed)
+            await hello_v2(second, "ipad-2", device="ipad")
+            await devices_until(mac, ["mac-1", "ipad-1", "ipad-2"])
+
+            view = {"board": board, "x0": 10, "y0": -20.123, "x1": 810, "y1": 580}
+            await first.send_json({"t": "view", "name": "  iPad\n", "view": view})
+            got = (await receive_kind(mac, "devices"))["devices"]
+            assert got[1] == {
+                "id": "ipad-1",
+                "role": "ipad",
+                "label": "iPad",
+                "view": {"board": board, "x0": 10.0, "y0": -20.12, "x1": 810.0, "y1": 580.0},
+            }
+            assert got[2]["label"] == "iPad 2"
+
+            for bad in ({"board": board, "x0": 5, "y0": 0, "x1": 5, "y1": 9}, {"board": board, "x0": "1"}, 3):
+                await first.send_json({"t": "view", "view": bad})
+            assert await receive_kind(mac, "devices", timeout=0.3) is None
+
+            await first.send_json({"t": "view", "view": None})
+            assert "view" not in (await receive_kind(mac, "devices"))["devices"][1]
+            for ws in (mac, first, second):
                 await ws.close()
 
     run(main())

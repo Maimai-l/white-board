@@ -297,12 +297,7 @@ const methods = {
       },
     });
     const devices = this.devices.length
-      ? this.devices.map((device) =>
-          el("div", { class: "device-row" }, [
-            el("span", { class: "device-icon", html: icon("connect", 18) }),
-            el("span", { text: device.label }),
-          ])
-        )
+      ? this.devices.map((device) => this.deviceRow(device))
       : [el("p", { class: "panel-note", text: "没有连接的设备" })];
     return {
       note: install ? "用 iPad 相机扫码安装白板" : "用相机扫码或在浏览器中打开",
@@ -380,6 +375,36 @@ const methods = {
    * iPad 上的连接状态：连没连上、连的是哪台 Mac；外壳里可以换一台（只在这里，白板设置里不重复放）。
    * 连没连上已经由按钮的颜色说了（蓝 / 灰），面板里不再加圆点。
    */
+  /**
+   * 名单里的一台设备：图标、名字、它在第几页；在看同一块白板就有「前往」，点了跳到它
+   * 看的地方（和它看到的范围一样大）并收起面板。
+   */
+  deviceRow(device) {
+    const place = this.actions.devicePlace ? this.actions.devicePlace(device) : { text: "", reachable: false };
+    const kind = device.role === "ipad" ? "ipad" : device.role === "mac" ? "mac" : "browser";
+    const text = el("span", { class: "device-text" }, [
+      el("span", { class: "device-name", text: device.label }),
+      place.text ? el("span", { class: "device-place", text: place.text }) : null,
+    ]);
+    const go = place.reachable
+      ? el("button", {
+          class: this.touchDevice ? "link device-go" : "lib-btn tinted small device-go",
+          type: "button",
+          text: "前往",
+          "aria-label": `前往 ${device.label} 正在看的地方`,
+          onclick: () => {
+            this.closePanel();
+            this.actions.onJumpToDevice(device.id);
+          },
+        })
+      : null;
+    return el("div", { class: "device-row", "data-device": device.id }, [
+      el("span", { class: "device-icon", html: icon(`device-${kind}`, 20) }),
+      text,
+      go,
+    ]);
+  },
+
   statusContent() {
     const info = this.info || {};
     const online = this.netStatus === "online";
@@ -398,6 +423,14 @@ const methods = {
       );
     }
     const children = [el("h2", { class: "panel-title", text: online ? "已连接" : "未连接" }), row];
+    if (online && this.devices.length) {
+      children.push(
+        el("div", { class: "panel-stack device-list" }, [
+          el("h3", { class: "group-title", text: "其他设备" }),
+          ...this.devices.map((device) => this.deviceRow(device)),
+        ])
+      );
+    }
     return { label: "连接状态", children };
   },
 

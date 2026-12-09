@@ -887,12 +887,16 @@ export class UI {
     }
   }
 
-  /** 连着这台 Mac 的别的设备（服务端的 devices 消息）。图标亮起来说明有 iPad 连着。 */
+  /**
+   * 打开着白板的别的设备（服务端的 devices 消息，不含自己）。Mac 窗口上图标亮起来、弹提示
+   * 只算别的机器（这台 Mac 上的其他页面不算）。
+   */
   setDevices(devices) {
-    const before = new Set(this.devices.map((device) => device.id));
-    const after = new Set((devices || []).map((device) => device.id));
-    const joined = (devices || []).filter((device) => !before.has(device.id));
-    const left = this.devices.filter((device) => !after.has(device.id));
+    const others = (list) => (this.native ? list.filter((device) => device.role !== "mac") : []);
+    const before = new Set(others(this.devices).map((device) => device.id));
+    const after = new Set(others(devices || []).map((device) => device.id));
+    const joined = others(devices || []).filter((device) => !before.has(device.id));
+    const left = others(this.devices).filter((device) => !after.has(device.id));
     this.devices = devices || [];
     this.syncDevices();
     // 第一次拿到名单不算有人连上来
@@ -901,15 +905,15 @@ export class UI {
       for (const device of left) this.message(`${device.label} 已断开`, "connect", 3000);
     }
     this.devicesSeen = true;
-    if (this.panel && this.panel.kind === "connect") this.refreshPanel();
+    if (this.panel && (this.panel.kind === "connect" || this.panel.kind === "status")) this.refreshPanel();
     if (this.gallery && this.libNav === "settings") this.renderMain();
   }
 
   syncDevices() {
     if (!this.status || this.touchDevice || !this.native) return;
-    const count = this.devices.length;
-    this.status.dataset.peers = count ? "1" : "";
-    const label = count ? `${this.devices[0].label} 已连接` : "连接其他设备";
+    const others = this.devices.filter((device) => device.role !== "mac");
+    this.status.dataset.peers = others.length ? "1" : "";
+    const label = others.length ? `${others[0].label} 已连接` : "连接其他设备";
     this.status.title = label;
     this.status.setAttribute("aria-label", label);
   }
