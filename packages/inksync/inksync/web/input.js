@@ -519,6 +519,9 @@ export class InputController {
     this.stats.maxGap = 0;
     this.lastInputAt = performance.now();
     this._rect = null;
+    // 每一笔开头核对一次画布大小（一笔一次，便宜）：窗口变了却没收到消息时在这里补上
+    const stale = this.renderer && this.renderer.sizeMismatch && this.renderer.sizeMismatch();
+    if (stale) this.hooks.onStaleCanvas?.(stale);
     if (event.pointerType === "pen") {
       this.lastPenAt = performance.now();
       // 手掌通常比笔尖先碰到屏幕：把它刚拖出来的那一点位移撤回去，画面不会跳。
