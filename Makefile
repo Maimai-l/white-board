@@ -31,7 +31,7 @@ WEBKIT_CASES = test_drawing_syncs_both_ways or test_undo_erase_and_clear \
   or test_a_board_can_be_filed_and_unfiled_from_the_folder_dialog_on_the_ipad \
   or test_shortcuts_do_not_reach_the_board_while_typing
 
-.PHONY: deps lock checks unit e2e webkit js inksync fast test plan
+.PHONY: deps lock checks unit e2e webkit js inksync fast test plan e2e-durations
 
 deps:
 	$(PY) -m pip install --require-hashes -r requirements-test.lock
@@ -55,8 +55,13 @@ checks:
 unit:
 	$(PY) -m pytest tests --ignore=tests/e2e -q --junitxml=$(REPORTS)/unit.xml $(PYTEST_ARGS)
 
+# SHARD=2/3：只跑三份里的第二份（CI 分三台机器并行），报告叫 e2e-2.xml
 e2e:
-	$(PY) -m pytest tests/e2e -q --junitxml=$(REPORTS)/e2e.xml $(PYTEST_ARGS)
+	WB_E2E_SHARD=$(SHARD) $(PY) -m pytest tests/e2e -q --junitxml=$(REPORTS)/e2e$(if $(SHARD),-$(firstword $(subst /, ,$(SHARD)))).xml $(PYTEST_ARGS)
+
+# 按 reports/e2e*.xml 重新算各个测试文件的时长（分片用），写进 tests/e2e/durations.json
+e2e-durations:
+	$(PY) tools/e2e_durations.py $(REPORTS)/e2e*.xml > tests/e2e/durations.json
 
 webkit:
 	WB_BROWSER=webkit $(PY) -m pytest tests/e2e -q -k "$(WEBKIT_CASES)" --junitxml=$(REPORTS)/webkit.xml $(PYTEST_ARGS)

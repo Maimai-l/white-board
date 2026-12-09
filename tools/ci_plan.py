@@ -27,8 +27,11 @@ ROOT = Path(__file__).resolve().parents[1]
 JOBS = ("checks", "unit", "e2e", "webkit", "js", "inksync", "ipad", "package", "extension")
 ALL = frozenset(JOBS)
 
-APP = {"unit", "e2e", "webkit", "package"}
+# 工作分支上改了应用代码只跑测试；打包演练只在改了打包相关的文件时跑（PACKAGING）。
+# dev 和 tag 总是全部都跑，打包坏了在合进 dev 之后的那次运行里发现。
+APP = {"unit", "e2e", "webkit"}
 WEB = APP | {"js"}
+PACKAGING = APP | {"package"}
 
 # 按顺序匹配，每个文件取第一条命中的规则。前缀以 / 结尾的是目录。
 RULES: Sequence[tuple] = (
@@ -48,7 +51,22 @@ RULES: Sequence[tuple] = (
     (("packages/inksync/inksync/web/",), WEB | {"inksync"}),
     (("packages/inksync/",), APP | {"inksync"}),
     (("whiteboard/web/",), WEB),
-    (("whiteboard/", "run.py"), APP),
+    # Mac 窗口、菜单、Sparkle、打包进应用的资源：这些改了，打出来的应用可能就起不来
+    (
+        (
+            "run.py",
+            "whiteboard/app.py",
+            "whiteboard/appmenu.py",
+            "whiteboard/titlebar.py",
+            "whiteboard/sparkle.py",
+            "whiteboard/resources.py",
+            "whiteboard/ipadshell.py",
+            "whiteboard/runner.py",
+            "whiteboard/__init__.py",
+        ),
+        PACKAGING,
+    ),
+    (("whiteboard/",), APP),
     (("tests/js/",), {"js"}),
     (("tests/",), {"unit", "e2e", "webkit"}),
     (("packaging/", "requirements.txt", "requirements-package.txt", "requirements.lock"), {"unit", "package"}),
@@ -124,7 +142,7 @@ def plan(
         reasons.append(f"提交说明指定：{MESSAGE_RE.search(message).group(0)}")
     elif changed is None:
         jobs = set(ALL)
-        reasons.append("拿不到改动列表（新分支的第一次推送）：全部")
+        reasons.append("拿不到改动列表：全部")
     else:
         jobs = set()
         files = list(changed)
@@ -195,6 +213,15 @@ def git_changed(base: str, head: str) -> Optional[List[str]]:
     return [line for line in result.stdout.splitlines() if line]
 
 
+def merge_base(a: str, b: str) -> str:
+    """两个提交的分叉点；拿不到（例如没有 origin/dev）返回空串并记一行警告。"""
+    result = subprocess.run(["git", "merge-base", a, b], cwd=ROOT, capture_output=True, text=True)
+    if result.returncode != 0:
+        print(f"::warning::git merge-base {a} {b} 失败：{result.stderr.strip()}", file=sys.stderr)
+        return ""
+    return result.stdout.strip()
+
+
 def summary(result: Plan, info: Dict[str, str]) -> str:
     lines = ["## 本次运行的计划", ""]
     lines.append("| job | 跑 |")
@@ -223,7 +250,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     elif event == "pull_request":
         changed = git_changed(env.get("BASE", ""), env.get("SHA", "HEAD"))
     else:
-        changed = git_changed(env.get("BEFORE", ""), env.get("SHA", "HEAD"))
+        before = env.get("BEFORE", "")
+        if (not before or set(before) == {"0"}) and ref.startswith("refs/heads/") and ref != "refs/heads/dev":
+            # 新分支的第一次推送没有 before：和 dev 的分叉点比
+            before = merge_base("origin/dev", env.get("SHA", "HEAD")) or before
+        changed = git_changed(before, env.get("SHA", "HEAD"))
     try:
         result = plan(event, ref, changed, env.get("MESSAGE", ""), env.get("JOBS_INPUT", ""))
     except ValueError as exc:

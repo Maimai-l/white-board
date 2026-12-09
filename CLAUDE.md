@@ -42,6 +42,7 @@ make fast      # checks + unit + js，不开浏览器，一分钟以内；每次
 make format    # ruff format 整理 Python 格式（checks 会检查）
 make test      # 再加 inksync 和 e2e
 make e2e PYTEST_ARGS="-k sync -x"
+make e2e SHARD=2/3     # 只跑三份里的第二份（CI 分三台机器跑）
 make plan FILES="whiteboard/app.py"   # 这些改动在 CI 里会跑哪些 job
 make lock      # 改了 requirements*.txt 后重新生成锁文件（要有 uv），和输入单独成一个提交
 ```
