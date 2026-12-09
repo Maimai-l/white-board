@@ -49,6 +49,7 @@ This file lists the notable changes to the board app and to inksync. The section
 - Ink: On the iPad, a finger drags a lasso selection, and two fingers pinch inside it to scale it.
 - Ink: A lasso selection is cut, copied, deleted or duplicated from the menu above it on touch devices, or from the right-click menu and with ⌘X, ⌘C, ⌘D and Delete on the Mac.
 - Ink: Copied ink is pasted with a tap on empty paper on touch devices, or with ⌘V or the right-click menu on the Mac, also on another board.
+- Sync: The connection panels on the Mac and the iPad list the other devices that have the board open, with the page each is on. Go jumps to the area that device sees.
 
 - inksync: Hubs emit an `attached` event when a connection is registered after its handshake.
 - inksync: `Hub.replace_board` replaces a board's metadata and strokes, and connections on the board reopen it with a new epoch.

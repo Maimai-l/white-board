@@ -1830,7 +1830,7 @@ input.board-name {
 /* Mac 上面板底下还有工具栏和缩放：高度到工具栏上沿为止，放不下就在面板里滚 */
 :root[data-chrome="bar"] .panel { max-height: calc(100vh - var(--top-inset) - 14px - 96px); }
 .panel-connect { width: 300px; padding: 18px; align-items: center; gap: 12px; }
-.panel-status { width: 280px; gap: 12px; }
+.panel-status { width: 320px; gap: 12px; }
 .panel-section { display: flex; flex-direction: column; gap: 10px; align-self: stretch; }
 .panel-rule { align-self: stretch; height: 1px; background: var(--hairline-soft); }
 .panel-title { margin: 0; font-size: 15px; font-weight: 600; }
@@ -1910,8 +1910,18 @@ input.board-name {
   background: #ffffff;
   box-shadow: 0 1px 3px rgba(0, 0, 0, .08);
 }
-.device-row { display: flex; align-items: center; gap: 8px; font-size: 13px; }
-.device-icon { display: flex; color: var(--primary); }
+.device-row { display: flex; align-items: center; gap: 10px; min-height: 40px; font-size: 13px; }
+.device-icon { display: flex; flex: none; color: var(--on-surface-variant); }
+.device-text { display: flex; flex: 1; flex-direction: column; gap: 1px; min-width: 0; }
+.device-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.device-place { font-size: 12px; color: var(--on-surface-variant); }
+.device-go { flex: none; }
+/* iPad：44 pt 高的行，「前往」是不带底色的蓝字（系统列表的样子） */
+:root[data-role="ipad"] .device-row { min-height: 52px; font-size: 15px; }
+:root[data-role="ipad"] .device-place { font-size: 13px; }
+:root[data-role="ipad"] .device-go { min-height: 44px; padding: 0 4px 0 14px; font-size: 15px; }
+.device-list .device-row + .device-row { border-top: 1px solid var(--hairline); }
+.device-list { margin-top: 4px; padding-top: 12px; border-top: 1px solid var(--hairline); }
 
 /* 颜色与粗细：一行颜色，一行粗细，宽 252 */
 .popover { width: 252px; padding: 14px; gap: 14px; border-radius: var(--radius-l); box-shadow: var(--shadow-2); }
