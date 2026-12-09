@@ -106,6 +106,7 @@ This file lists the notable changes to the board app and to inksync. The section
 - Export: The PNG of a widely spread board was blurred, because its long edge was limited to 4096 px.
 - Export: Exported strokes differed from the screen: curves were pulled inward and sharp turns at the end of a stroke were cut short. PDF and PNG now draw the same outline as the screen.
 - Export: PNG exports showed white rings at the ends of strokes and white gaps where a stroke crossed itself.
+- iPad: In Safari in Split View or Stage Manager, ink could land far from the Pencil after the window was resized, because the board kept the old window size.
 - Documents: A blank page could not be added or deleted when the board then had 11 A4 pages; the page stayed and "Could not delete the blank page" appeared.
 - Interface: Messages shown at the same time are listed one under another instead of covering each other. Importing a file shows one message, which turns into the error if the file cannot be opened.
 

@@ -45,6 +45,8 @@ CI runs only Chromium and WebKit on Linux. Apple Pencil input, iPadOS Safari, th
 - [ ] Library settings: 设置 (Settings) at the bottom of the library sidebar shows the QR code, the address, the connected devices, the permission switches and the storage location; a permission changed there is also changed in the board settings panel, and 所有设置… (All settings) in that panel opens this page. If a section is missing or a change does not stick, send a screenshot.
 - [ ] Pointer and motion: moving the pointer over toolbar buttons, title bar buttons, library cards and dialog buttons gives each a gray fill or a slight lift; menus and panels grow from their button and fade out when closed, without flicker or a jump at the start or end. Esc closes the export dialog. If something has no reaction, flickers or jumps, send a screen recording.
 
+- [ ] In iPad Safari in Split View (half screen) or a small Stage Manager window, resize the window and write with the Pencil: the ink appears under the tip. If it is offset, send the Mac log lines starting with `[诊断]` that mention the canvas or resize.
+
 ### Library and settings
 
 - [ ] Right-clicking a board shows a menu with “打开” (Open), “重命名” (Rename), “移到文件夹” (Move to folder), “复制” (Duplicate), “导出…” (Export) and “移到回收站” (Move to Trash). Right-clicking the library background shows “新建白板” (New board), “新建文件夹” (New folder), “导入 PDF 或图片…” (Import PDF or image), “以图标显示” (as icons) and “以列表显示” (as list). The menu opens at the pointer, and no system or web view context menu appears. If not, send a screenshot.
