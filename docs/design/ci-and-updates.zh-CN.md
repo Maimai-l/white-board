@@ -19,14 +19,16 @@
 `.github/workflows/ci.yml` 取代 `tests.yml`、`ipad-check.yml`、`build-macos.yml`。
 
 ```
-            ┌─ checks ──┐
-            ├─ unit ────┤
-            ├─ e2e ─────┤
-plan ───────┼─ webkit ──┼──► publish（dev：alpha；tag：stable；其他：演练）
-            ├─ js ──────┤        │
-            ├─ inksync ─┤        └─► release（只有 tag）
-            └─ ipad ─► package ─┘
-               extension ───────┘
+工作分支：                              dev 和 tag：
+            ┌─ checks                               ┌─ checks ────┐
+            ├─ unit                                 ├─ unit ──────┤
+            ├─ e2e ×3                               ├─ e2e ×3 ────┤
+plan ───────┼─ webkit                  plan ────────┼─ webkit ────┼──► updates：打包 + 发布 ──► release（只有 tag）
+            ├─ js                                   ├─ js ────────┤    （一台 macOS 机器）
+            ├─ inksync                              ├─ inksync ───┤
+            ├─ ipad（没打包时）                     └─ extension ─┘
+            ├─ package：打包 + 演练发布
+            └─ extension
 ```
 
 ### 2.1 plan：决定跑哪些 job
@@ -74,9 +76,9 @@ checks 总是跑。package 需要 iPad 外壳，所以 package 跑时 ipad 也�
 | js | `node --test tests/js` | ubuntu |
 | inksync | 单独安装 inksync 再测，确认它不依赖白板应用 | ubuntu |
 | ipad | 编译 iPad 外壳，打成 IPA（只在不打包时单独跑） | macos-26 |
-| package | 编译 iPad 外壳、PyInstaller 打包、放入 Sparkle、签名、冒烟测试、压缩；其他分支接着演练发布 | macos-26 |
+| package | 只在工作分支上：打包（`.github/actions/package`：编译 iPad 外壳、PyInstaller 打包、放入 Sparkle、签名、冒烟测试、压缩），接着演练发布 | macos-26 |
 | extension | 打包浏览器插件 | ubuntu |
-| updates | 生成 appcast 和增量包，发布到 GitHub Pages（dev 和 tag） | macos-26 |
+| updates | 只在 dev 和 tag 上，等其他 job 都过了：在同一台机器上打包（同一个 `.github/actions/package`），再生成 appcast 和增量包，发布到 GitHub Pages | macos-26 |
 | release | 发 GitHub Release（只有 tag） | ubuntu |
 
 ### 2.3 触发、并发和缓存
@@ -86,7 +88,7 @@ checks 总是跑。package 需要 iPad 外壳，所以 package 跑时 ipad 也�
 - 依赖和缓存：一律从锁文件安装（`pip install --require-hashes -r …lock`），缓存用 `setup-python` 的 pip 缓存，键是锁文件。测试装 `requirements-test.lock`（本地 `make deps` 和 CI 同一份），打包和发布装 `requirements.lock`（应用依赖 + PyInstaller + cryptography）。锁文件由 `make lock`（`tools/lock_deps.py`，`uv pip compile --universal --generate-hashes`）从 `requirements*.txt` 生成，一份锁覆盖 macOS arm64 和 Linux x86_64；第一行记着输入的指纹，输入改了没重新生成时 checks 失败（`tests/test_dependency_lock.py`）。package 把 `pip freeze` 写进运行摘要，同一个提交两次打包可以直接对比（docs/backlog/006）。
 - 浏览器测试（e2e、webkit）在 `mcr.microsoft.com/playwright/python:v<版本>-noble` 容器里跑（`.github/actions/playwright`）：浏览器和系统依赖都在镜像里。GitHub 机器上 apt 只有 60–220 kB/s，WebKit 要装 126 MB 系统包，第一次运行时装不完。make 仍在机器上跑，`PY` 换成容器里的 python。镜像版本取自 `requirements-test.lock` 里的 `playwright==` 版本；升级只改 `requirements-test.txt` 里那一行，再跑 `make lock`。
 - 共用的安装步骤放在 `.github/actions/setup-python-deps`，每个 job 只写自己跑什么。
-- macOS 机器：每排一次队要等 0、5 或 10 分钟，等满 15 分钟这个 job 就被取消（2026-11-19 前后 30 次运行的统计，docs/backlog/004）。所以串起来的 macOS job 越少越好：工作分支上只有 package 一个（iPad 外壳和发布演练都在里面，外壳的编译步骤在 `.github/actions/ipad-shell`，和单独的 ipad job 共用），dev 上是 package 加 updates。
+- macOS 机器：每排一次队要等 0、5 或 10 分钟，等满 15 分钟这个 job 就被取消（2026-11-19 前后 30 次运行的统计，docs/backlog/004）。所以串起来的 macOS job 越少越好：工作分支上只有 package 一个（iPad 外壳和发布演练都在里面，外壳的编译步骤在 `.github/actions/ipad-shell`，和单独的 ipad job 共用）；dev 和 tag 上只有 updates 一个，打包和发布在同一台机器上（2026-12-09 起：之前 package 和 updates 各排一次队，那天 updates 连着两次排满 15 分钟被取消）。代价是打包要等测试跑完才开始，测试分片之后只有 3 分钟左右。
 - 每个 job 都有 `timeout-minutes`：卡住的 job 最多占几十分钟，而不是默认的 6 小时。
 
 ### 2.4 结果要能直接看
@@ -134,7 +136,7 @@ checks 总是跑。package 需要 iPad 外壳，所以 package 跑时 ipad 也�
 
 ### 3.3 发布流程（publish job）
 
-1. 下载 package 产出的 `Whiteboard-<版本>.zip`。
+1. 打包（`.github/actions/package`），得到 `Whiteboard-<版本>.zip`。
 2. 从 Pages 取当前的 `appcast.xml`（URL 带时间戳，绕过 CDN 缓存），下载它列出的完整包和增量包。
 3. 写更新说明：dev 上的 alpha 用这次推送包含的提交标题，tag（正式版和预发布）用 CHANGELOG 里那个版本的一节（`packaging/release_notes.py`）。
 4. `generate_appcast --channel alpha（正式版不加）--maximum-versions 3 --maximum-deltas 3 --embed-release-notes --download-url-prefix <站点>/`，

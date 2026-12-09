@@ -61,7 +61,7 @@ CLAUDE.md 写的是长期规则；这里记的是和用户合作中学到的东�
 - **Pillow 的 `ImageDraw.polygon` 按 even-odd 填充**：笔画轮廓自己叠住的地方会破洞。要 nonzero 就交给 pdfium
   画（inkraster.py 现在把 PDF 的内容流交给 pdfium 渲染）。
 - **macOS 机器排不到 15 分钟就取消**（2026-12-09 发 alpha 时连着两次）：`updates` 被取消不是代码问题，
-  `rerun-failed-jobs` 重跑。发一次 alpha 要排两次 macOS（package、updates），想合成一次，见「没做完的事」。
+  `rerun-failed-jobs` 重跑。dev 上打包已经并进 updates，一次发布只排一次 macOS 的队。
 - **CI 的浏览器测试在容器里跑**（`docker exec`，见 `.github/actions/playwright`）：环境变量只有列出来的才进得去。
   给 pytest 的设置用命令行参数（例如 `--shard`），别只靠环境变量；端到端分片第一次就因此每台都跑了全部。
 - **`page.wait_for_function` 不等 Promise**：函数返回 Promise 时当成真值马上返回。要等动画，等一个同步能读到的条件
@@ -76,7 +76,6 @@ CLAUDE.md 写的是长期规则；这里记的是和用户合作中学到的东�
 ## 手上没做完的事
 
 - iPad 尺寸的导出对话框：需要先画设计稿给用户确认，还没开始。
-- CI：dev 上把打包和发布合成一个 macOS job，一次发布只排一次队（2026-12-09 两次被排队取消之后定的）。
 - 文字输入与编辑（Mac + iPad，用户 2026-12-09 提的大需求）：调研做完（好坏例子、iPad 随手写在网页里的限制，
   input.js 在 stage 上对 touch 一律 preventDefault，编辑框要放在 stage 外面），下一步写方案和设计稿给用户确认。
 - 等用户在真机上确认的（发版检查表里有对应条目）：

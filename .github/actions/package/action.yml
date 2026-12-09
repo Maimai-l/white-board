@@ -1,0 +1,169 @@
+name: 打包 Mac 应用
+description: >-
+  装依赖、编译同版本的 iPad 外壳、PyInstaller 打包、放入 Sparkle、签名、冒烟测试、压缩，上传成
+  Whiteboard-macos-arm64。工作分支上的 package job（之后演练发布）和 dev / tag 上的 updates job
+  （之后发布）共用：发布时打包和发布在同一台 macOS 机器上，只排一次队。调用前要先 checkout，
+  job 的环境变量里要有 VERSION 和 MAC_ZIP。
+inputs:
+  version:
+    description: 版本号（ci_plan 的 version）
+    required: true
+  marketing:
+    description: 给人看的版本号（ci_plan 的 marketing）
+    required: true
+  build:
+    description: 构建号（ci_plan 的 build）
+    required: true
+  channel:
+    description: alpha 或 stable
+    required: true
+  site:
+    description: GitHub Pages 的地址（appcast 在它下面）
+    required: true
+  mac-cert-p12:
+    description: 签名证书（没有就 ad hoc 签名）
+    required: false
+    default: ""
+  mac-cert-password:
+    description: 签名证书的密码
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+        cache: pip
+        cache-dependency-path: requirements.lock
+
+    - name: 写入版本号
+      shell: bash
+      run: >-
+        python packaging/set_version.py "$VERSION"
+        --build "${{ inputs.build }}" --channel "${{ inputs.channel }}"
+
+    # 从锁文件装（应用依赖 + PyInstaller + cryptography），同一个提交每次打包装的版本都一样
+    - name: 装依赖
+      shell: bash
+      run: python -m pip install --require-hashes -r requirements.lock
+
+    - name: 记下装了哪些版本
+      shell: bash
+      run: |
+        python -m pip freeze --all | tee pip-freeze.txt
+        {
+          echo "### 打包用的 Python 依赖（requirements.lock）"
+          echo ""
+          echo "$(python --version)，requirements.lock 的 sha256 \`$(shasum -a 256 requirements.lock | cut -c1-12)\`"
+          echo ""
+          echo "<details><summary>pip freeze（$(wc -l < pip-freeze.txt | tr -d ' ') 个）</summary>"
+          echo ""
+          echo '```'
+          cat pip-freeze.txt
+          echo '```'
+          echo "</details>"
+        } >> "$GITHUB_STEP_SUMMARY"
+
+    - name: 生成图标
+      shell: bash
+      run: python packaging/make_icns.py packaging/whiteboard.icns
+
+    # 每个版本的 Mac 应用都自带同版本的外壳，iPad 从这台 Mac 上安装和更新
+    - uses: ./.github/actions/ipad-shell
+      id: ipad
+      with:
+        version: ${{ inputs.version }}
+        marketing: ${{ inputs.marketing }}
+        build: ${{ inputs.build }}
+    - shell: bash
+      run: mkdir -p packaging/ipad && cp "${{ steps.ipad.outputs.ipa }}" packaging/ipad/Whiteboard.ipa
+
+    - uses: actions/cache@v4
+      with:
+        path: build/sparkle
+        key: sparkle-${{ hashFiles('packaging/fetch_sparkle.sh') }}
+    - shell: bash
+      run: packaging/fetch_sparkle.sh build/sparkle
+
+    - name: 打包
+      env:
+        WHITEBOARD_VERSION: ${{ inputs.version }}
+        WHITEBOARD_BUILD: ${{ inputs.build }}
+        WHITEBOARD_CHANNEL: ${{ inputs.channel }}
+        SPARKLE_FEED_URL: ${{ inputs.site }}/appcast.xml
+      shell: bash
+      run: |
+        # 公钥是公开的，放在仓库里（packaging/sparkle-public-key.txt）；没有这个文件时打出的包不启用 Sparkle
+        SPARKLE_PUBLIC_ED_KEY="$(tr -d '[:space:]' < packaging/sparkle-public-key.txt 2>/dev/null || true)"
+        export SPARKLE_PUBLIC_ED_KEY
+        pyinstaller --noconfirm --clean packaging/whiteboard.spec
+
+    - shell: bash
+      run: packaging/embed_sparkle.sh dist/Whiteboard.app build/sparkle
+
+    - name: 导入签名证书（有的话）
+      env:
+        MAC_CERT_P12: ${{ inputs.mac-cert-p12 }}
+        MAC_CERT_PASSWORD: ${{ inputs.mac-cert-password }}
+      shell: bash
+      run: packaging/import_cert.sh
+
+    - name: 签名
+      # 没有证书时 ad hoc；不签的话 Apple 芯片上会直接被拒绝运行
+      shell: bash
+      run: packaging/sign_app.sh dist/Whiteboard.app
+
+    - name: 冒烟测试：服务端、文档板、iPad 外壳
+      shell: bash
+      run: |
+        dist/Whiteboard.app/Contents/MacOS/Whiteboard --headless --no-mdns --port 8877 &
+        pid=$!
+        for i in $(seq 1 30); do
+          if curl -fsS http://127.0.0.1:8877/api/info > /dev/null; then ok=1; break; fi
+          sleep 1
+        done
+        if [ "${ok:-0}" = "1" ]; then
+          python packaging/smoke_doc.py http://127.0.0.1:8877 || doc_ok=0
+          python packaging/smoke_ipad.py http://127.0.0.1:8877 packaging/ipad/Whiteboard.ipa || ipad_ok=0
+        fi
+        kill $pid || true
+        test "${ok:-0}" = "1" || { echo "打出来的应用起不来"; exit 1; }
+        test "${doc_ok:-1}" = "1" || { echo "打包后的文档板不可用"; exit 1; }
+        test "${ipad_ok:-1}" = "1" || { echo "打包后的应用没带上 iPad 外壳"; exit 1; }
+
+    - name: 冒烟测试：Sparkle 能加载，配置齐全
+      env:
+        FEED_URL: ${{ inputs.site }}/appcast.xml
+      shell: bash
+      run: |
+        if [ -s packaging/sparkle-public-key.txt ]; then export EXPECT_FEED=true; else export EXPECT_FEED=false; fi
+        dist/Whiteboard.app/Contents/MacOS/Whiteboard --check-updater | tail -n 1 > updater.json
+        cat updater.json
+        python - <<'PY'
+        import json, os
+        info = json.load(open("updater.json"))
+        problems = []
+        if not info.get("loaded") or not info.get("controller_class"):
+            problems.append(f"Sparkle.framework 没能加载：{info.get('error')}")
+        if info.get("version") != os.environ["VERSION"]:
+            problems.append(f"版本号是 {info.get('version')}，应为 {os.environ['VERSION']}")
+        if os.environ["EXPECT_FEED"] == "true":
+            if info.get("updater") != "sparkle" or info.get("feed") != os.environ["FEED_URL"]:
+                problems.append(f"Sparkle 配置不对：{info.get('updater')} {info.get('feed')}")
+        else:
+            print("::notice::仓库里还没有 packaging/sparkle-public-key.txt：这个包不带 Sparkle 配置，不会自动更新")
+        for problem in problems:
+            print(f"::error::{problem}")
+        raise SystemExit(1 if problems else 0)
+        PY
+
+    - name: 压缩
+      shell: bash
+      run: ditto -c -k --sequesterRsrc --keepParent dist/Whiteboard.app "$MAC_ZIP"
+
+    - uses: actions/upload-artifact@v4
+      with:
+        name: Whiteboard-macos-arm64
+        path: ${{ env.MAC_ZIP }}
+        if-no-files-found: error
