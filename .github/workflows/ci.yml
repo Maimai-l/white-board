@@ -96,19 +96,25 @@ jobs:
     # WebKit 的 126 MB 依赖装不完。make 在机器上跑，pytest 在容器里跑
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    # 按文件分成三份在三台机器上并行跑（tests/e2e/conftest.py，按 tests/e2e/durations.json 分）
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    name: e2e (${{ matrix.shard }}/3)
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/playwright
         id: pw
-      - run: make e2e PY="${{ steps.pw.outputs.py }}"
+      - run: make e2e PY="${{ steps.pw.outputs.py }}" SHARD=${{ matrix.shard }}/3
       - name: 摘要
         if: always()
-        run: python3 tools/ci_summary.py "端到端（Chromium）" reports/e2e.xml >> "$GITHUB_STEP_SUMMARY"
+        run: python3 tools/ci_summary.py "端到端（Chromium，第 ${{ matrix.shard }} 份）" reports/e2e-${{ matrix.shard }}.xml >> "$GITHUB_STEP_SUMMARY"
       - name: 上传失败截图
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: test-results-e2e
+          name: test-results-e2e-${{ matrix.shard }}
           path: test-results/
           if-no-files-found: ignore
       # 界面各个状态的截图（tests/e2e/test_ui_states.py），过没过都传，改界面之后可以直接翻看

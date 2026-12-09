@@ -37,9 +37,10 @@ plan ───────┼─ webkit ──┼──► publish（dev：alpha
 | 改动 | 跑的 job |
 | --- | --- |
 | 只改文档（`*.md`、`docs/**`、`*.txt`） | checks |
-| `whiteboard/**/*.py`、`run.py` | checks、unit、e2e、webkit、package |
-| `whiteboard/web/**`、`packages/inksync/inksync/web/**` | checks、unit、e2e、webkit、js、package |
-| `packages/inksync/**` | checks、unit、inksync、e2e、webkit、package |
+| `whiteboard/**/*.py` | checks、unit、e2e、webkit |
+| `run.py` 和 Mac 窗口、菜单、Sparkle、打包进应用的资源（`whiteboard/` 下的 `app.py`、`appmenu.py`、`titlebar.py`、`sparkle.py`、`resources.py`、`ipadshell.py`、`runner.py`、`__init__.py`） | checks、unit、e2e、webkit、package |
+| `whiteboard/web/**`、`packages/inksync/inksync/web/**` | checks、unit、e2e、webkit、js |
+| `packages/inksync/**` | checks、unit、inksync、e2e、webkit |
 | `tests/js/**` | checks、js |
 | `tests/**`（其余） | checks、unit、e2e、webkit |
 | `ipad/**` | checks、ipad |
@@ -47,6 +48,11 @@ plan ───────┼─ webkit ──┼──► publish（dev：alpha
 | `extensions/**` | checks、extension、e2e |
 | `.github/**`、`tools/ci_plan.py`、`Makefile`、`requirements-test.txt`、`requirements-test.lock` | 全部 |
 | 认不出的路径 | 全部（宁可多跑） |
+
+工作分支上改了应用代码不打包（2026-12-09 起）：打包 job 在 macOS 机器上，排队常常比测试本身还久，
+而打包坏掉很少见。dev 每次都打包，坏了在合进 dev 后的那次运行里发现，按红的 CI 处理。
+
+新分支的第一次推送没有上一个提交可比，和 `origin/dev` 的分叉点比。
 
 覆盖规则，优先级从高到低：
 
@@ -63,7 +69,7 @@ checks 总是跑。package 需要 iPad 外壳，所以 package 跑时 ipad 也�
 | --- | --- | --- |
 | checks | ruff 规则（只开语法错误、未定义名字这类真错误，以及吞掉异常的 S110、BLE001）和 `ruff format --check`+ CHANGELOG 和提交说明的检查 + 锁文件是不是最新的 | ubuntu |
 | unit | `pytest tests --ignore=tests/e2e` | ubuntu |
-| e2e | `pytest tests/e2e`（Chromium） | ubuntu |
+| e2e | `pytest tests/e2e`（Chromium），按文件分成三份在三台机器上并行跑 | ubuntu ×3 |
 | webkit | 主要流程用 WebKit 再跑一遍 | ubuntu |
 | js | `node --test tests/js` | ubuntu |
 | inksync | 单独安装 inksync 再测，确认它不依赖白板应用 | ubuntu |
@@ -86,6 +92,9 @@ checks 总是跑。package 需要 iPad 外壳，所以 package 跑时 ipad 也�
 ### 2.4 结果要能直接看
 
 - 每个 pytest job 输出 JUnit XML，`tools/ci_summary.py` 把通过数和失败的用例名写进运行摘要。
+- e2e 的分片：`make e2e SHARD=2/3` 只跑三份里的第二份（`tests/e2e/conftest.py`）。按 `tests/e2e/durations.json`
+  里各文件的时长分，让三台机器差不多同时跑完；新文件按平均时长算。加了很多用例、三份明显不匀时，跑一遍完整的
+  `make e2e`，再 `make e2e-durations` 重新生成。
 - e2e 和 webkit 失败时，把当时打开的每个页面截图，作为产物上传。文件名只留字母、数字、`-` 和 `_`。
 - plan 把它的决定（每个 job 跑不跑、为什么）写进摘要，看一眼就知道这次为什么没跑某个 job。
 

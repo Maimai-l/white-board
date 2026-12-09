@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 from pathlib import Path
@@ -14,6 +15,53 @@ import pytest
 from e2e.support import ENGINE, chromium_path, start_server
 
 SCREENSHOTS = Path(os.environ.get("WB_SCREENSHOTS", Path(__file__).resolve().parents[2] / "test-results"))
+# 各个测试文件在 CI 上大约跑多少秒：WB_E2E_SHARD 分片时按它分（make e2e-durations 重新生成）
+DURATIONS = Path(__file__).with_name("durations.json")
+
+
+def shard_files(weights, count):
+    """把测试文件分成 ``count`` 份，每份的总时长尽量接近：先放最慢的文件，每次放进最轻的那份。
+    返回每个文件分到第几份（从 1 起）。"""
+    loads = [0.0] * count
+    assigned = {}
+    for name in sorted(weights, key=lambda name: (-weights[name], name)):
+        index = loads.index(min(loads))
+        loads[index] += weights[name]
+        assigned[name] = index + 1
+    return assigned
+
+
+def pytest_addoption(parser):
+    parser.addoption("--shard", default="", help="k/n：只跑 n 份里的第 k 份（按文件分，见 shard_files）")
+
+
+def pytest_collection_modifyitems(config, items):
+    """``--shard 2/3``（或 ``WB_E2E_SHARD=2/3``）：只跑三份里的第二份（CI 把端到端测试分到三台机器上
+    并行跑）。按文件分，同一个文件的用例共用一个浏览器（见 browser fixture）。用命令行参数而不只是
+    环境变量：CI 在容器里跑 pytest，环境变量要一个个转进去，漏了就每台都跑全部。"""
+    spec = config.getoption("--shard") or os.environ.get("WB_E2E_SHARD", "")
+    if not spec:
+        return
+    index, _, count = spec.partition("/")
+    index, count = int(index), int(count)
+    known = {}
+    try:
+        known = json.loads(DURATIONS.read_text("utf-8"))
+    except (OSError, ValueError) as exc:
+        print(f"conftest.pytest_collection_modifyitems：读不到 {DURATIONS.name}，按用例数分：{exc}")
+    per_file = {}
+    for item in items:
+        per_file.setdefault(item.path.name, []).append(item)
+    average = (sum(known.values()) / max(1, sum(1 for _ in known))) if known else 1.0
+    weights = {name: known.get(name, average) if known else len(tests) for name, tests in per_file.items()}
+    assigned = shard_files(weights, count)
+    keep = [item for item in items if assigned[item.path.name] == index]
+    dropped = [item for item in items if assigned[item.path.name] != index]
+    if dropped:
+        config.hook.pytest_deselected(items=dropped)
+    items[:] = keep
+    files = sorted({item.path.name for item in keep})
+    print(f"\n分片 {index}/{count}：{len(files)} 个文件，{len(keep)} 个用例")
 
 
 @pytest.hookimpl(hookwrapper=True)

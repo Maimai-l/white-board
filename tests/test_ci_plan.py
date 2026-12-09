@@ -24,8 +24,20 @@ def test_docs_only_runs_just_the_checks():
     assert jobs(["docs/sketch.md", "README.zh-CN.md", "CHANGELOG.md", "GETTING-STARTED.txt"]) == {"checks"}
 
 
-def test_python_app_code_runs_tests_and_packaging():
-    assert jobs(["whiteboard/server.py"]) == {"checks", "unit", "e2e", "webkit", "package", "ipad"}
+def test_python_app_code_runs_tests_without_packaging():
+    # 打包演练在机器排队上最慢；工作分支上只有打包相关的改动才跑，dev 总是跑
+    assert jobs(["whiteboard/server.py"]) == {"checks", "unit", "e2e", "webkit"}
+    assert "package" not in jobs(["whiteboard/web/static/js/app.js", "packages/inksync/inksync/hub.py"])
+
+
+def test_mac_window_and_bundled_resources_run_packaging():
+    for path in ("run.py", "whiteboard/app.py", "whiteboard/sparkle.py", "whiteboard/resources.py"):
+        assert jobs([path]) == {"checks", "unit", "e2e", "webkit", "package", "ipad"}, path
+
+
+def test_dev_always_packages_and_publishes():
+    result = ci_plan.plan("push", "refs/heads/dev", ["whiteboard/server.py"])
+    assert result.jobs == ALL and result.publish == "alpha"
 
 
 def test_front_end_code_also_runs_the_js_tests():
@@ -103,7 +115,7 @@ def test_publish_mode_follows_the_ref():
     assert ci_plan.plan("push", "refs/heads/claude/x", ["packaging/x.py"]).publish == "dry-run"
     assert ci_plan.plan("push", "refs/heads/claude/x", ["docs/a.md"]).publish == "none"
     # PR 打出来的包也只演练，不发布
-    assert ci_plan.plan("pull_request", "refs/pull/3/merge", ["whiteboard/a.py"]).publish == "dry-run"
+    assert ci_plan.plan("pull_request", "refs/pull/3/merge", ["whiteboard/app.py"]).publish == "dry-run"
 
 
 def test_reasons_name_the_file_that_pulled_a_job_in():
@@ -156,3 +168,17 @@ def test_pages_site_uses_a_lowercase_host():
 def test_lint_config_only_needs_checks():
     plan = ci_plan.plan("push", "refs/heads/claude/x", ["ruff.toml", ".git-blame-ignore-revs"])
     assert plan.jobs == {"checks"}
+
+
+def test_first_push_of_a_branch_compares_with_dev(monkeypatch, capsys):
+    """新分支第一次推送没有 before：和 dev 的分叉点比，而不是把全部 job 都跑一遍。"""
+    calls = []
+    monkeypatch.setattr(ci_plan, "merge_base", lambda a, b: "base123" if a == "origin/dev" else "")
+    monkeypatch.setattr(ci_plan, "git_changed", lambda base, head: calls.append(base) or ["whiteboard/server.py"])
+    monkeypatch.setenv("EVENT", "push")
+    monkeypatch.setenv("REF", "refs/heads/claude/new")
+    monkeypatch.setenv("BEFORE", "0" * 40)
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    assert ci_plan.main([]) == 0
+    assert calls == ["base123"]
+    assert "package=false" in capsys.readouterr().out
