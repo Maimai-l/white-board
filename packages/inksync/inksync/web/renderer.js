@@ -185,6 +185,25 @@ export class Renderer {
   }
 
   /**
+   * 画布的像素大小还对不对得上它在屏幕上的大小。对得上返回 null；对不上返回一份说明，
+   * 写进诊断（窗口、visualViewport、像素比），用来查是哪种情况漏掉了 resize。
+   */
+  sizeMismatch() {
+    const width = this.base.clientWidth;
+    const height = this.base.clientHeight;
+    if (!width || !height) return null; // 还没排版或者藏起来了
+    const dpr = Math.min(window.devicePixelRatio || 1, MAX_DPR);
+    if (Math.abs(width - this.viewW) <= 1 && Math.abs(height - this.viewH) <= 1 && dpr === this.dpr) return null;
+    const vv = window.visualViewport;
+    return {
+      was: [this.viewW, this.viewH, this.dpr],
+      now: [width, height, dpr],
+      inner: [innerWidth, innerHeight],
+      visual: vv ? [Math.round(vv.width), Math.round(vv.height), Math.round(vv.offsetLeft), Math.round(vv.offsetTop), vv.scale] : null,
+    };
+  }
+
+  /**
    * 只重画世界坐标里的这一块。擦除用它：整屏重绘是「和白板上一共有多少笔成正比」，
    * 几千笔的板上一次就要十几毫秒，而擦除每一帧都要重来一次——iPad 上就是这里卡。
    *

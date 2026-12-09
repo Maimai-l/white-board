@@ -54,6 +54,8 @@ CLAUDE.md 写的是长期规则；这里记的是和用户合作中学到的东�
   （例如白板库的返回按钮）先判断再 append。
 - **送进 perfect-freehand 的点不能抽稀**：轮廓是按点一路平滑出来的（streamline），少了点整条线往弯的内侧收、
   收尾的急弯短一截。导出曾经先抽稀，和屏幕差到三十个单位。抽稀它输出的轮廓也不行（那是贝塞尔控制点）。
+- **窗口的 resize 事件不可靠**（iPad Safari 台前调度、分屏）：画布大小只在 resize 里量，窗口变了没收到就整幅拉伸。
+  pad.js 用 ResizeObserver 盯书写区域，落笔时再核对一次；测试里吞掉 resize 来模拟（test_window_resize.py）。
 - **测文档板别只用整数尺寸的纸**：真 A4 是 595.28 × 841.89，加起来有浮点尾数。服务端整块换白板时画布要原样
   通过 inksync 的清洗（两位小数），`doc_canvas` 没取整时 11 页 A4 的空白页就删不掉。
 - **Pillow 的 `ImageDraw.polygon` 按 even-odd 填充**：笔画轮廓自己叠住的地方会破洞。要 nonzero 就交给 pdfium

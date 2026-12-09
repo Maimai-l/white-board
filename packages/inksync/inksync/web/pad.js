@@ -284,6 +284,21 @@ export class InkPad {
       this.clampView();
       this.renderer.requestFull();
     };
+    // 窗口的 resize 不一定靠得住：iPad 上的 Safari 在台前调度、分屏里拖窗口时，它可能不发，
+    // 也可能在排版定下来之前就发了，画布的像素大小停在旧窗口上，整幅画被拉伸，笔迹落不到笔尖
+    // 底下（用户 2026-12-09 反馈）。ResizeObserver 在排版之后才报，书写区域真变了就一定知道。
+    // 窗口事件已经处理过的话两边大小一致，什么也不做；对不上说明窗口事件漏了，记一行。
+    const observer = typeof ResizeObserver === "function"
+      ? new ResizeObserver(() => {
+        if (this.destroyed) return;
+        const stale = this.renderer.sizeMismatch();
+        this.input.invalidateRect();
+        if (!stale) return;
+        reportError("pad 窗口变了大小却没收到 resize", stale);
+        onResize();
+      })
+      : null;
+    if (observer) observer.observe(this.renderer.base);
     const onHidden = () => {
       if (document.hidden && !this.destroyed) this.persist();
     };
@@ -299,6 +314,7 @@ export class InkPad {
       removeEventListener("resize", onResize);
       removeEventListener("orientationchange", onResize);
       if (window.visualViewport) visualViewport.removeEventListener("resize", onResize);
+      if (observer) observer.disconnect();
       document.removeEventListener("visibilitychange", onHidden);
       removeEventListener("pagehide", onPageHide);
     };
@@ -350,6 +366,13 @@ export class InkPad {
 
   inputHooks() {
     return {
+      // 落笔时发现画布的像素大小没跟上书写区域（见 bindWindow 的说明）：先改好再画这一笔
+      onStaleCanvas: (stale) => {
+        reportError("pad 落笔时画布大小不对", stale);
+        this.renderer.resize();
+        this.clampView();
+        this.renderer.requestFull();
+      },
       onStrokeStart: (stroke) => {
         this.emit("strokestart", stroke);
         this.net.sendLive({
