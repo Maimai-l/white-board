@@ -27,9 +27,9 @@
 
 | # | 事项 | 状态 |
 | --- | --- | --- |
-| [022](022-device-jump.md) | 跳到其他设备在看的地方 | 进行中 |
-| [021](021-canvas-size-split-view.md) | 分屏、台前调度里笔迹落不到笔尖底下 | 进行中 |
-| [020](020-blank-page-delete.md) | 文档板上的空白页删不掉 | 进行中 |
+| [022](022-device-jump.md) | 跳到其他设备在看的地方 | 完成 |
+| [021](021-canvas-size-split-view.md) | 分屏、台前调度里笔迹落不到笔尖底下 | 完成 |
+| [020](020-blank-page-delete.md) | 文档板上的空白页删不掉 | 完成 |
 | [019](019-export-matches-screen.md) | 导出的 PDF、PNG 和屏幕上的笔迹对得上 | 完成 |
 | [018](018-library-back.md) | 白板库顶上的返回按钮 | 完成 |
 | [017](017-lasso.md) | 套索工具 | 完成 |
