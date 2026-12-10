@@ -79,7 +79,7 @@ CLAUDE.md 写的是长期规则；这里记的是和用户合作中学到的东�
 ## 手上没做完的事
 
 - iPad 尺寸的导出对话框：需要先画设计稿给用户确认，还没开始。
-- 文字输入与编辑（backlog 023）：设计稿 https://claude.ai/artifact/LiBaaZt6iZ1G9fdmF6SyKh 等用户确认，确认后开工。
+- 文字输入与编辑（backlog 023）：第二版设计稿（对角拖出框、默认字号、PDF 填写线识别）https://claude.ai/artifact/LiBaaZt6iZ1G9fdmF6SyKh 等用户确认，确认后开工；做之前先读 023 里「agent 定的」。
 - 等用户在真机上确认的（发版检查表里有对应条目）：
   - 白板库里点一下打开白板、长按文档页加空白页、页码滑条（含 Pencil 不拖滑条）；
   - 双指缩放方向（幽灵手指的修复）；
