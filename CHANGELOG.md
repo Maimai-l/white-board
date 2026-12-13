@@ -10,6 +10,7 @@ This file lists the notable changes to the board app and to inksync. The section
 
 ### Added
 
+- Text: The Text tool can be turned off for one device in the More menu. Existing text is still shown, synced and exported.
 - Library: The Library replaces the board picker. A sidebar lists Recent, All Boards, folders, apps and the Trash. Boards are shown as a grid or a list and sorted by date modified, by name or by hand.
 - Library: Right-clicking a board on the Mac, or holding it on the iPad, opens a menu to open, rename, move, duplicate, export or trash it.
 - Library: Several boards are selected with Command-click and moved or trashed together.

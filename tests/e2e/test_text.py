@@ -733,3 +733,67 @@ def test_a_text_box_that_did_not_draw_is_reported_to_the_mac(browser, server):
     assert len(missing) == 1
     body = sent.value.post_data
     assert '"missing":1' in body and '"len":6' in body
+
+
+TEXT_SWITCH = '.menu-layer:not(.leaving) .menu-item:has(.menu-label:text-is("文字工具"))'
+
+
+def test_the_more_menu_turns_the_text_tool_off_and_the_text_stays(browser, server):
+    """用户 2026-12-13：加一个开关可以关掉文字编辑，日常用的时候防止出 bug。每台设备自己开关、记住；
+    关掉后没有「文字」按钮、T 键不管用、点字什么也不发生，已有的字照常显示、照常同步。"""
+    mac, other = open_pages(browser, server.port)
+    mac.click(TEXT_MAC)
+    drag(mac, (300, 200), (600, 300))
+    mac.keyboard.type("牛顿第二定律")
+    mac.keyboard.press("Escape")
+    mac.click('#toolbar button[title="更多"]')
+    assert mac.get_attribute(TEXT_SWITCH, "aria-checked") == "true"  # 默认打开
+    mac.click(TEXT_SWITCH)
+    # 正在用文字工具：换回钢笔，「文字」按钮不见了
+    mac.wait_for_selector(TEXT_MAC, state="hidden")
+    assert mac.evaluate("() => whiteboard.tool.tool") == "pen"
+    assert mac.locator(".text-format").count() == 0 or mac.locator(".text-format").is_hidden()
+    # T 键不管用
+    mac.mouse.click(900, 650)
+    mac.keyboard.press("t")
+    assert mac.evaluate("() => whiteboard.tool.tool") == "pen"
+    # 双击字不会编辑，字还在、照常画出来
+    mac.mouse.dblclick(400, 230)
+    assert mac.locator(EDITOR).count() == 0 or mac.locator(EDITOR).is_hidden()
+    mac.wait_for_function("() => !whiteboard.renderer.fullDirty && !whiteboard.renderer.dirty")
+    assert mac.evaluate(INK_IN_BOX) > 100
+    # 另一台设备不受影响
+    assert other.locator(TEXT_MAC).is_visible()
+    # 这台设备记住：重新打开还是关着
+    mac.reload()
+    mac.wait_for_function("() => whiteboard.state.strokes.some((s) => s.tool === 'text')")
+    assert mac.locator(TEXT_MAC).is_hidden()
+    mac.click('#toolbar button[title="更多"]')
+    assert mac.get_attribute(TEXT_SWITCH, "aria-checked") == "false"
+    mac.click(TEXT_SWITCH)
+    mac.wait_for_selector(TEXT_MAC, state="visible")
+
+
+def test_the_ipad_picker_turns_the_text_tool_off_and_closes_the_gap(browser, server):
+    mac, ipad = open_pages(browser, server.port, picker=True)
+    enable_pk_picker(ipad)
+    ipad.click(TEXT_PK)
+    width = "() => document.querySelector('#pk-host .pk-bar').getBoundingClientRect().width"
+    before = ipad.evaluate(width)
+    ipad.click("#pk-host button[data-act='more']")
+    row = ipad.locator("#pk-host .pk-pop [data-toggle='textTool']")
+    assert row.locator(".pk-switch").get_attribute("aria-checked") == "true"
+    row.click()
+    ipad.wait_for_selector(TEXT_PK, state="hidden")
+    assert ipad.evaluate("() => whiteboard.tool.tool") == "pen"
+    # 那一格的空位收掉：长条和外面的胶囊都短了，尺子紧挨着套索
+    after = ipad.evaluate(width)
+    assert after < before - 30, (before, after)
+    capsule = "() => document.querySelector('#pk-host .pk-picker').getBoundingClientRect().width"
+    ipad.wait_for_function(f"() => Math.abs(({capsule})() - {after}) < 2")
+    gap = ipad.evaluate(
+        """() => ['套索', '尺子'].map((t) =>
+             document.querySelector(`#pk-host button[title="${t}"]`).getBoundingClientRect().left)"""
+    )
+    assert 0 < gap[1] - gap[0] < 70, gap
+    assert mac.locator(TEXT_MAC).is_visible()  # Mac 上不受影响

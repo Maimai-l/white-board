@@ -101,7 +101,7 @@ def test_the_toolbar_stays_at_the_bottom_and_more_clears_the_board(browser, serv
     wait_strokes(mac, 1)
     mac.click('#toolbar button[title="更多"]')
     labels = mac.locator(".menu .menu-label").all_inner_texts()
-    assert labels == ["回到内容", "清空白板…"]  # 浏览器里没有关于
+    assert labels == ["文字工具", "回到内容", "清空白板…"]  # 浏览器里没有关于
     menu_pick(mac, "清空白板…")
     assert mac.locator(".dialog.ask .ask-text").inner_text() == "清空这块白板"
     mac.click('.dialog button[title="清空"]')

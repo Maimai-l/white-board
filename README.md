@@ -294,6 +294,8 @@ On touch devices a menu above the selection offers 剪切 (Cut), 拷贝 (Copy), 
 
 Text follows the lasso in both the classic toolbar and the tool picker. On the Mac, `T` also chooses it.
 
+To work without text, turn off 文字工具 (Text tool) in the 更多 (More) menu, or the tool picker's “…” menu on the iPad. The toolbar then has no Text button, `T` does nothing, and clicking text neither selects nor edits it. Existing text is still shown, synced and exported, and the lasso still picks it up. The setting applies to this device only and is remembered.
+
 | Action | Result |
 | --- | --- |
 | Click or tap | A caret appears there; type straight away. There is no box: the text grows to the right and wraps only at return, which suits labels of unknown length. |
