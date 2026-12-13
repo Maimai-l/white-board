@@ -27,7 +27,7 @@
 
 | # | 事项 | 状态 |
 | --- | --- | --- |
-| [023](023-text-editing.md) | 文字输入与编辑（Mac + iPad） | 设计稿待确认 |
+| [023](023-text-editing.md) | 文字输入与编辑（Mac + iPad） | 产品假设待确认 |
 | [024](024-form-field-detection.md) | 认出 PDF 上的填写线和表格 | 先做原型 |
 | [022](022-device-jump.md) | 跳到其他设备在看的地方 | 完成 |
 | [021](021-canvas-size-split-view.md) | 分屏、台前调度里笔迹落不到笔尖底下 | 完成 |
