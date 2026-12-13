@@ -12,6 +12,7 @@ import io
 from e2e.support import (
     app_constant,
     enable_pk_picker,
+    open_mac,
     open_pages,
     open_touch,
     pencil_stroke,
@@ -130,7 +131,7 @@ def test_click_a_box_to_change_its_text_and_undo_goes_back_to_before(browser, se
     mac.keyboard.type("加速度")
     mac.keyboard.press("Escape")
     wait_text(other, "加速度")
-    mac.mouse.click(560, 260)  # 点在框里：接着改，光标在点的地方（这里在字的后面）
+    mac.mouse.dblclick(560, 260)  # 点两下：接着改，光标在点的地方（这里在字的后面）
     mac.wait_for_selector(EDITOR, state="visible")
     mac.keyboard.press("End")
     mac.keyboard.type("与合力成正比")
@@ -139,6 +140,45 @@ def test_click_a_box_to_change_its_text_and_undo_goes_back_to_before(browser, se
     assert len(texts(other)) == 1
     mac.keyboard.press("Meta+z")
     wait_text(other, "加速度")
+
+
+def test_one_click_selects_a_finished_box_and_two_clicks_edit_it(browser, server):
+    """写完之后点一下框：只选中（边框、把手、格式条），可以直接拖；点两下才进入编辑（用户 2026-12-13）。"""
+    mac, other = open_pages(browser, server.port)
+    mac.click(TEXT_MAC)
+    mac.mouse.click(400, 300)
+    mac.keyboard.type("加速度")
+    mac.mouse.click(900, 650)  # 点别处结束，不选中
+    mac.wait_for_selector(EDITOR, state="hidden")
+    wait_text(other, "加速度")
+    mac.wait_for_selector("#ui .text-selection", state="hidden")
+    x0, y0, x1, y1 = box_on_screen(mac)
+    middle = ((x0 + x1) / 2, (y0 + y1) / 2)
+    mac.mouse.click(*middle)
+    mac.wait_for_selector("#ui .text-selection", state="visible")
+    assert mac.is_hidden(EDITOR), "点一下不进入编辑"
+    assert mac.is_visible("#ui .text-format")
+    # 选中之后过一会儿再点一下，还是选中，不进入编辑
+    wait_page_ms(mac, 500)  # 超过算点两下的间隔（text-tool.js 的 DOUBLE_TAP_MS，400 毫秒）
+    mac.mouse.click(*middle)
+    assert mac.is_hidden(EDITOR)  # 进入编辑是松手时同步做的，click 返回时已经见分晓
+    # 没选中的框也能按住直接拖走
+    mac.mouse.click(900, 650)
+    mac.wait_for_selector("#ui .text-selection", state="hidden")
+    before = texts(other)[0]["p"][0]
+    drag(mac, middle, (middle[0] + 120, middle[1]))
+    other.wait_for_function(
+        "(want) => Math.abs(whiteboard.state.strokes[0].p[0] - want) < 1", arg=before + 120 / scale(mac)
+    )
+    assert mac.is_hidden(EDITOR)
+    # 点两下进入编辑
+    x0, y0, x1, y1 = box_on_screen(mac)
+    mac.mouse.dblclick((x0 + x1) / 2, (y0 + y1) / 2)
+    mac.wait_for_selector(EDITOR, state="visible")
+    mac.keyboard.press("End")
+    mac.keyboard.type("a")
+    mac.keyboard.press("Escape")
+    wait_text(other, "加速度a")
 
 
 def test_long_text_wraps_inside_the_box_and_the_box_grows_down(browser, server):
@@ -171,12 +211,14 @@ def test_a_box_being_edited_on_one_device_cannot_be_edited_on_another(browser, s
         "const [a, c] = [whiteboard.viewport.toScreen(b.x0, b.y0), whiteboard.viewport.toScreen(b.x1, b.y1)]; "
         "const r = document.getElementById('stage').getBoundingClientRect(); return [a[0] + r.left, a[1] + r.top, c[0] + r.left, c[1] + r.top]; }"
     )
+    other.touchscreen.tap((x0 + x1) / 2, (y0 + y1) / 2)  # 点两下想改字
     other.touchscreen.tap((x0 + x1) / 2, (y0 + y1) / 2)
     other.wait_for_selector(".notice:has-text('正在编辑这个文字框')")
     assert other.is_hidden(EDITOR)
     # Mac 改完之后就能改了
     mac.keyboard.press("Escape")
     other.wait_for_selector("#ui .text-lock", state="detached")
+    other.touchscreen.tap((x0 + x1) / 2, (y0 + y1) / 2)
     other.touchscreen.tap((x0 + x1) / 2, (y0 + y1) / 2)
     other.wait_for_selector(EDITOR, state="visible")
 
@@ -588,3 +630,80 @@ def test_pencil_writing_inside_the_box_goes_to_the_box_not_the_board(browser, se
     ipad.keyboard.press("Escape")
     wait_text(mac, "力学")
     assert mac.evaluate("() => whiteboard.state.strokes.filter((s) => s.tool !== 'text').length") == 0
+
+
+# ------------------------------------------------------------------- 编辑器里垫着的换行
+
+
+def test_a_line_break_at_the_end_adds_one_line_not_two(browser, server):
+    """行尾回车之后浏览器在编辑器里多垫一个换行让光标有地方放，它不是字：框只多一行，
+    写完之后底边能拖到最后一行下面（用户 2026-12-13 截图：框多卡一行、拖不上去）。"""
+    mac, other = open_pages(browser, server.port)
+    mac.click(TEXT_MAC)
+    mac.mouse.click(400, 300)
+    mac.keyboard.type("hello")
+    mac.keyboard.press("Enter")
+    mac.keyboard.type("fjksaldkdald")
+    mac.keyboard.press("Enter")
+    mac.keyboard.press("Escape")
+    wait_text(other, "hello\nfjksaldkdald\n")  # 看到的三行：hello、fjksaldkdald、一个空行
+    box = texts(other)[0]
+    height = box["p"][4] - box["p"][1]
+    assert abs(height - (3 * 1.4 + 0.6) * box["fs"]) < 1
+    # 重新打开：最后那个空行还在，再结束也不多出来
+    x0, y0, x1, y1 = box_on_screen(mac)
+    mac.mouse.dblclick(x0 + 20, y0 + 12)
+    mac.wait_for_selector(EDITOR, state="visible")
+    mac.keyboard.press("Escape")
+    assert texts(mac)[0]["x"] == "hello\nfjksaldkdald\n"
+
+
+def test_the_editor_ignores_the_placeholder_break_webkit_puts_inside_a_span(browser, server):
+    """WebKit 把垫着的 <br> 放进最后一个 span、b 里面；Chromium 在 pre-wrap 里垫一个 "\\n"。"""
+    mac = open_mac(browser, server.port)
+    read = """(html) => import('/static/js/text-tool.js').then((m) => {
+        const div = document.createElement('div'); div.innerHTML = html; return m.readEditor(div); })"""
+    cases = {
+        "<span>hello<br>fjk<br></span>": ("hello\nfjk", []),
+        "<span>hello<br>fjk</span><b>粗<br></b>": ("hello\nfjk粗", [9, 10]),
+        "hello\n\n": ("hello\n", []),
+        "hello\nfjk": ("hello\nfjk", []),
+        "<span>a</span><br><br>": ("a\n", []),
+        "<div>a</div><div><br></div>": ("a\n", []),
+    }
+    for html, (text, bold) in cases.items():
+        got = mac.evaluate(read, html)
+        assert (got["text"], got["bold"]) == (text, bold), html
+
+
+# 文字框在屏幕上画出来的深色像素数（只数框里那一块）
+INK_IN_BOX = """() => { const s = whiteboard.state.strokes.find((s) => s.tool === 'text'); if (!s) return -1;
+  const b = whiteboard.strokeBBox(s); const c = document.getElementById('base');
+  const k = c.width / c.getBoundingClientRect().width;
+  const [a, z] = [whiteboard.viewport.toScreen(b.x0, b.y0), whiteboard.viewport.toScreen(b.x1, b.y1)];
+  const d = c.getContext('2d').getImageData(Math.round(a[0] * k), Math.round(a[1] * k),
+    Math.max(1, Math.round((z[0] - a[0]) * k)), Math.max(1, Math.round((z[1] - a[1]) * k))).data;
+  let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] < 300 && d[i + 3] > 200) n++;
+  return n; }"""
+
+
+def test_a_device_that_opens_the_board_later_draws_the_text_already_on_it(browser, server):
+    """Mac 上写好的字，iPad 后打开这块白板也要画出来（用户 2026-12-13：iPad 启动之前就有的文字框不显示）。
+    只看数据到了不够，要看屏幕上画出来了。"""
+    mac = open_mac(browser, server.port)
+    mac.click(TEXT_MAC)
+    drag(mac, (300, 200), (600, 300))
+    mac.keyboard.type("牛顿第二定律")
+    mac.keyboard.press("Escape")
+    mac.mouse.click(900, 650)
+    mac.wait_for_function("() => !whiteboard.renderer.fullDirty && !whiteboard.renderer.dirty")
+    on_mac = mac.evaluate(INK_IN_BOX)
+    assert on_mac > 100
+    ipad = open_touch(browser, server.port, picker=True)
+    ipad.wait_for_function("() => whiteboard.state.strokes.some((s) => s.tool === 'text')")
+    ipad.evaluate(
+        "() => { const s = whiteboard.state.strokes[0]; const v = whiteboard.viewport;"
+        " v.x = 200 - s.p[0] * v.scale; v.y = 200 - s.p[1] * v.scale; whiteboard.renderer.requestFull(); }"
+    )
+    ipad.wait_for_function("() => !whiteboard.renderer.fullDirty && !whiteboard.renderer.dirty")
+    assert ipad.evaluate(INK_IN_BOX) > on_mac * 0.5

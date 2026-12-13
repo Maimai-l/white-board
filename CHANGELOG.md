@@ -32,6 +32,7 @@ This file lists the notable changes to the board app and to inksync. The section
 - Export: PNG pages are exported at 150, 300 or 600 dpi.
 - Export: PDF pages of infinite and note boards contain vector ink, which stays sharp at any zoom.
 - Text: The Text tool, after the lasso, types text on any board. A click places a caret and the text grows to the right; a diagonal drag makes a box whose text wraps.
+- Text: A click on a text box selects it for moving and resizing; a double click edits its text.
 - Text: A format bar above a text box changes its size, bold and color. Corners and edges resize the box like a window and the text rewraps.
 - Text: A new text box takes its size from nearby text, the body text of a PDF page or nearby handwriting, and is white on dark pages.
 - Text: Text syncs to every device while typing. A box is edited on one device at a time, and each change is undone in one step.
