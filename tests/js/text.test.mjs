@@ -64,3 +64,13 @@ test("the lasso picks a text box by its area and scales its type", () => {
   assert.deepEqual(bigger.p, [100, 100, 0, 500, 180, 0]);
   assert.deepEqual(bigger.br, [3]);
 });
+
+test("copies made for undo, caching and the network keep the text fields", async () => {
+  const { plainStroke } = await import("../../packages/inksync/inksync/web/util.js");
+  const plain = plainStroke({ ...box({ b: [0, 2], br: [3] }), _layout: {}, _bbox: {} });
+  assert.equal(plain.x, "牛顿第二定律\nF = ma");
+  assert.equal(plain.fs, 20);
+  assert.deepEqual(plain.b, [0, 2]);
+  assert.deepEqual(plain.br, [3]);
+  assert.equal(plain._layout, undefined);
+});

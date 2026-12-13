@@ -50,6 +50,11 @@ export function plainStroke(stroke) {
   // 没被橡皮动过的笔画不带这两个字段，省得每一笔都多一个 0 和一个空数组
   if (stroke.cut) plain.cut = stroke.cut;
   if (stroke.m && stroke.m.length) plain.m = stroke.m.map((chain) => chain.slice());
+  // 文字框的字段（docs/format.md「文字框」）
+  if (stroke.x !== undefined) plain.x = stroke.x;
+  if (stroke.fs !== undefined) plain.fs = stroke.fs;
+  if (stroke.b && stroke.b.length) plain.b = stroke.b.slice();
+  if (stroke.br && stroke.br.length) plain.br = stroke.br.slice();
   return plain;
 }
 

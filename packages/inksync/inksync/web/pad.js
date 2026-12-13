@@ -552,6 +552,44 @@ export class InkPad {
     this.afterLocalChange();
   }
 
+  /**
+   * 边改边同步、不记撤销：文字框编辑中每次改字都走这里（没有的加上、有的换掉），
+   * 编辑结束时调用方用 pushHistory 记一整步。
+   */
+  previewStrokes(strokes) {
+    if (this.locked || !this.caps.write || !strokes.length) return;
+    const added = [];
+    const changed = [];
+    for (const stroke of strokes) {
+      const old = this.state.byId.get(stroke.id);
+      if (old) changed.push(plainStroke({ ...stroke, n: old.n }));
+      else added.push(plainStroke({ ...stroke, n: undefined }));
+    }
+    if (added.length) {
+      this.state.add(added.map((s) => ({ ...s })));
+      this.sendOp({ op: "add", strokes: added });
+    }
+    if (changed.length) {
+      this.state.update(changed.map((s) => ({ ...s })));
+      this.sendOp({ op: "update", strokes: changed });
+    }
+    this.afterLocalChange();
+  }
+
+  /** 删掉笔画、不记撤销（编辑结束时清掉空的文字框）。 */
+  dropStrokes(ids) {
+    if (this.locked || !this.caps.write) return;
+    const removed = this.state.remove(ids);
+    if (!removed.length) return;
+    this.sendOp({ op: "remove", ids: removed.map((s) => s.id) });
+    this.afterLocalChange();
+  }
+
+  /** 记一步撤销（动作的格式同 applyHistory：added、removed、updated）。 */
+  pushHistory(action) {
+    this.pushUndo(action);
+  }
+
   /** 加入新笔画（套索的复制、粘贴）：新 id 由调用方给；记一步撤销。 */
   insertStrokes(strokes) {
     if (this.locked || !this.caps.write || !strokes.length) return;
