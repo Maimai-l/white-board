@@ -4,6 +4,7 @@
 // 一次 fill 才不会在重叠处出现更深的色块。轮廓在世界坐标里生成并缓存成 Path2D，
 // 缩放和平移时直接复用。
 
+import { drawText, isText, textBBox } from "./text.js";
 import { getStrokeOutlinePoints, getStrokePoints } from "./vendor/perfect-freehand.js";
 import { TAU, clamp } from "./util.js";
 
@@ -168,6 +169,7 @@ function quadPath(path, pts) {
 
 /** 清掉一条笔画的几何缓存。点列一变就得整条清掉，三个缓存是一套。 */
 export function clearStrokeCache(stroke) {
+  stroke._layout = null;
   stroke._pts = null;
   stroke._path = null;
   stroke._bbox = null;
@@ -195,6 +197,7 @@ export function buildPath(stroke) {
 
 export function strokeBBox(stroke) {
   if (stroke._bbox) return stroke._bbox;
+  if (isText(stroke)) return (stroke._bbox = textBBox(stroke));
   // 直接用轮廓点算：二次贝塞尔回路落在轮廓点的凸包里，所以轮廓点的包围盒一定
   // 框得住墨迹。以前是「中心线包围盒外扩一个最大半径」，那是个偏大的估计。
   const pts = strokeOutline(stroke);
@@ -230,6 +233,7 @@ export function strokeBBox(stroke) {
  * 把背景重新画回去，见 paintStrokes。
  */
 export function drawStroke(ctx, stroke) {
+  if (isText(stroke)) return drawText(ctx, stroke);
   const style = TOOLS[stroke.tool] || TOOLS.pen;
   ctx.save();
   ctx.fillStyle = stroke.color;
@@ -273,6 +277,7 @@ export function maskCovers(stroke, x, y) {
  * 会很突兀。
  */
 export function strokeHit(stroke, x, y, radius) {
+  if (isText(stroke)) return false; // 橡皮不擦文字框：删字用文字框自己的删除
   if (stroke.m && stroke.m.length && maskCovers(stroke, x, y)) return false;
   const bbox = strokeBBox(stroke);
   if (x < bbox.x0 - radius || x > bbox.x1 + radius) return false;
@@ -313,6 +318,7 @@ export function strokeHit(stroke, x, y, radius) {
  * 那一类要靠遮罩，见 docs/format.md。
  */
 export function splitStroke(stroke, x0, y0, x1, y1, radius) {
+  if (isText(stroke)) return null;
   const flat = stroke.p;
   const count = Math.floor(flat.length / 3);
   if (count < 1) return null;
