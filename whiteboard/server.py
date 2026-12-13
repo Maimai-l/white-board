@@ -199,8 +199,9 @@ async def handle_ipad_page(request: web.Request) -> web.Response:
 
 
 async def handle_ipad_version(request: web.Request) -> web.Response:
-    """外壳每次启动和回到前台时来问：Mac 上带的外壳是哪个版本。"""
-    return web.json_response(ipadshell.version_info(), headers={"Cache-Control": "no-store"})
+    """外壳每次启动和回到前台时来问：Mac 上带的外壳是哪个版本、自己要不要更新。"""
+    info = ipadshell.answer_shell(request.headers.get("User-Agent", ""), dict(request.query))
+    return web.json_response(info, headers={"Cache-Control": "no-store"})
 
 
 async def handle_ipad_ipa(request: web.Request) -> web.StreamResponse:

@@ -409,3 +409,80 @@ def test_the_shell_reads_the_source_setting_and_txt_fields():
     assert 'txt["source"]' in discovery and 'txt["path"]' in discovery
     delegate = (ipad / "AppDelegate.swift").read_text("utf-8")
     assert 'url.host == "open"' in delegate
+
+
+# 用户 iPad 上那个外壳发来的请求头，原样取自用户 2026-12-13 发回的日志
+LEGACY_UA = "Whiteboard/20261122.093530 CFNetwork/1335.0.3 Darwin/21.6.0"
+
+
+def legacy_shell_offers(info, own_version="1.3.0"):
+    """2026-11-22 之前的外壳怎么判断（8bb640b 的 MacAddress.swift ShellVersion.isNewer，逐行照搬）。"""
+
+    def parts(text):
+        text = text[1:] if text[:1] in "vV" else text
+        trimmed = text.split("-", 1)[0]
+        out = []
+        for part in trimmed.split("."):
+            digits = ""
+            for ch in part:
+                if not ch.isdigit():
+                    break
+                digits += ch
+            out.append(int(digits) if digits else 0)
+        return out
+
+    a, b = parts(info["version"]), parts(own_version)
+    for i in range(max(len(a), len(b))):
+        x, y = (a[i] if i < len(a) else 0), (b[i] if i < len(b) else 0)
+        if x != y:
+            return info["ipa"] is True and x > y
+    return False
+
+
+def bundled(tmp_path, monkeypatch, build="20261213.143131", rev="06b9507cdc03"):
+    ipa = fake_ipa(tmp_path / "Whiteboard.ipa", build, rev)
+    monkeypatch.setattr(ipadshell, "ipa_path", lambda: ipa)
+
+
+def ask(tmp_path, headers=None, params=None):
+    async def main():
+        async with make_client(tmp_path) as (client, _app):
+            return await (await client.get("/ipad/version", headers=headers or {}, params=params or {})).json()
+
+    return run(main())
+
+
+def test_the_shell_on_the_users_ipad_is_offered_the_update(tmp_path, monkeypatch, caplog):
+    """用户 2026-12-13：外壳为什么没有自动提示更新。用户的外壳是 2026-11-22 的旧构建，只会比版本号，
+    alpha 之间版本号都是 1.3.0，所以永远不提示。Mac 要用它听得懂的方式回答。"""
+    bundled(tmp_path, monkeypatch)
+    with caplog.at_level("INFO", logger="whiteboard.ipadshell"):
+        info = ask(tmp_path, headers={"User-Agent": LEGACY_UA})
+    assert legacy_shell_offers(info), info
+    assert info["version"] == "1.3.0.20261213.143131"
+    assert "只比版本号的旧外壳 20261122.093530" in caplog.text and "提示更新" in caplog.text
+
+
+def test_the_old_shell_is_not_offered_its_own_build(tmp_path, monkeypatch):
+    bundled(tmp_path, monkeypatch, build="20261122.093530")
+    assert not legacy_shell_offers(ask(tmp_path, headers={"User-Agent": LEGACY_UA}))
+
+
+def test_a_new_shell_is_told_whether_to_update(tmp_path, monkeypatch):
+    bundled(tmp_path, monkeypatch)
+    ua = {"User-Agent": "Whiteboard/20261214.090000 CFNetwork/1335.0.3 Darwin/21.6.0"}
+    # 外壳源码没变（只改了网页的 alpha）：不提示
+    same = ask(tmp_path, headers=ua, params={"build": "20261201.080000", "rev": "06b9507cdc03"})
+    assert same["update"] is False and same["version"] == "1.3.0"
+    # 外壳源码变了、Mac 带的更新：提示
+    changed = ask(tmp_path, params={"build": "20261201.080000", "rev": "aaaaaaaaaaaa"})
+    assert changed["update"] is True
+    # 自己比 Mac 带的还新（Mac 没更新）：不提示
+    newer = ask(tmp_path, params={"build": "20261215.080000", "rev": "aaaaaaaaaaaa"})
+    assert newer["update"] is False
+
+
+def test_a_shell_that_compares_revisions_itself_gets_the_plain_answer(tmp_path, monkeypatch):
+    bundled(tmp_path, monkeypatch)
+    info = ask(tmp_path, headers={"User-Agent": "Whiteboard/20261122.094219 CFNetwork/1335.0.3 Darwin/21.6.0"})
+    assert info["version"] == "1.3.0" and "update" not in info and info["rev"] == "06b9507cdc03"

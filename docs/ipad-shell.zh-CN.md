@@ -454,10 +454,13 @@ iPad 打开安装页的方式与获取描述文件的方式相同：在 Mac 窗�
 
 更新检查：
 
-- 外壳在每次页面加载完成后、页面已加载时每次回到前台时，以及握手版本不兼容后，请求 `/ipad/version`。请求忽略缓存，超时时间为 5 秒。
+- 外壳在每次页面加载完成后、页面已加载时每次回到前台时，以及握手版本不兼容后，请求 `/ipad/version?build=<CFBundleVersion>&rev=<WBShellRevision>`。请求忽略缓存，超时时间为 5 秒。
+- **要不要更新由 Mac 决定。** Mac 跟着 Sparkle 自动更新，外壳要用户手动装；判断规则放在 Mac 上，以后改规则不必先重装外壳。回复里的 `update` 就是结论：附带外壳的 `rev` 和请求里的不同、而且 `build` 更新时为 `true`。外壳有 `update` 时照它办，没有时（旧版 Mac）按下面两条自己比。
+- 2026-11-22 及以前的外壳（构建号不晚于 `20261122.093530`，`ipadshell.LEGACY_LAST_BUILD`）只会比版本号，不带参数。Mac 从 User-Agent（`Whiteboard/<构建号> CFNetwork/…`）认出它们，有更新时把 `version` 写成「版本号.附带外壳的构建号」（例如 `1.3.0.20261213.143131`），它们才会提示。
+- 每种外壳第一次来问、或结论变了时，Mac 的日志记一行 `ipadshell.answer_shell`：外壳的构建号、指纹，Mac 带的构建号、指纹，以及「提示更新」或「已是最新」。
 - `ipa` 为 `true` 且 `version` 比外壳自身版本新时，外壳显示「可以更新到 X」，按钮为「更新」和「以后再说」。
 - 版本号相同时（alpha 之间都是 `1.3.0`），`rev` 和外壳自己的 `WBShellRevision` 不同、而且 `build` 比自己的 `CFBundleVersion` 新，才提示，标题为「外壳有新版本」。`rev` 是 `ipad/` 目录的 git tree（`git rev-parse --short=12 HEAD:ipad`，由 `.github/actions/ipad-shell` 写入），只有外壳自己的代码变了才变：只改网页的 alpha 不提示。本地编译的 `rev` 是 `dev`。
-- 点「更新」后，外壳打开 `apple-magnifier://install?url=http://<主机名>.local:<端口>/ipad/Whiteboard.ipa`，由 TrollStore 下载并安装。这是 TrollStore 1.3 起提供的 URL 安装接口，需要在 TrollStore 的设置中开启 URL Scheme。
+- 点「更新」后，外壳打开 `apple-magnifier://install?url=http://<主机名>.local:<端口>/ipad/Whiteboard.ipa`，由 TrollStore 下载并安装。这是 TrollStore 1.3 起提供的 URL 安装接口，需要在 TrollStore 的设置中开启 URL Scheme。打不开时外壳显示「无法打开 TrollStore」，提示在 TrollStore 的设置中打开 URL Scheme（以前只写日志，点了「更新」什么也不发生）。
 - 点「以后再说」后，本次运行期间不再提示。
 
 版本比较规则（`MacAddress.swift` 的 `ShellVersion`）：
