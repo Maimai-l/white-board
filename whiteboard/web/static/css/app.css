@@ -2368,3 +2368,44 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
   border-bottom: 0;
 }
 .lasso-menu.below::after { top: auto; bottom: 100%; border-top: 0; border-bottom: 7px solid rgba(40, 40, 44, .94); }
+
+/* ------------------------------------------------------------- 文字 */
+
+/* 文字工具（text-tool.js）：拖框时的虚线框、编辑中的文字框和它的蓝边。
+   整层不接输入（和套索一样，拖框是白板输入接管的），只有编辑器本身接点按和打字。
+   编辑器的排版用世界单位，整体按白板缩放 transform（字号、留白、宽度在 JS 里按文字框设）。 */
+#ui > .text-layer { position: absolute; inset: 0; pointer-events: none; }
+.text-svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; display: none; }
+.text-svg.is-drafting { display: block; }
+.text-draft { fill: rgba(0, 122, 255, .06); stroke: var(--primary); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.text-editor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  box-sizing: border-box;
+  margin: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  transform-origin: 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: normal;
+  line-break: strict;
+  font-kerning: normal;
+  -webkit-text-size-adjust: none;
+  text-size-adjust: none;
+  caret-color: var(--primary);
+  pointer-events: auto;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+.text-editor b { font-weight: 600; }
+.text-frame {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1.5px solid var(--primary);
+  border-radius: 3px;
+  pointer-events: none;
+}

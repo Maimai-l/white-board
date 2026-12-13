@@ -1,0 +1,137 @@
+"""文字（docs/backlog/023-text-editing.md）：对角拖出文字框、打字、改字、同步、撤销。
+
+黑盒测试：像用户一样在工具栏选「文字」（或按 T），在白板上拖、点、打字，看屏幕上的编辑器、
+另一台设备上同步过去的文字框（白板状态里的数据）。
+"""
+
+from __future__ import annotations
+
+from e2e.support import open_pages, wait_strokes
+
+TEXT_MAC = '#toolbar button[title="文字"]'
+EDITOR = "#ui .text-editor"
+
+TEXTS = "() => whiteboard.state.strokes.filter((s) => s.tool === 'text').map((s) => ({x: s.x, p: s.p, fs: s.fs, b: s.b || null, br: s.br || null}))"
+
+
+def texts(page):
+    return page.evaluate(TEXTS)
+
+
+def wait_text(page, want, timeout=4000):
+    """等到白板上有一个文字框的字是 ``want``。"""
+    page.wait_for_function(
+        f"(want) => ({TEXTS})().some((t) => t.x === want)",
+        arg=want,
+        timeout=timeout,
+    )
+
+
+def drag(page, start, end, steps=8):
+    page.mouse.move(*start)
+    page.mouse.down()
+    page.mouse.move(*end, steps=steps)
+    page.mouse.up()
+
+
+def scale(page):
+    return page.evaluate("() => whiteboard.viewport.scale")
+
+
+def world(page, x, y):
+    return page.evaluate("([x, y]) => whiteboard.toWorld(x, y)", [x, y])
+
+
+def test_drag_a_box_type_and_it_appears_on_the_other_device(browser, server):
+    mac, other = open_pages(browser, server.port)
+    mac.click(TEXT_MAC)
+    drag(mac, (300, 200), (620, 320))
+    mac.wait_for_selector(EDITOR, state="visible")
+    mac.keyboard.type("牛顿第二定律")
+    wait_text(other, "牛顿第二定律")  # 边打边同步
+    mac.mouse.click(900, 600)  # 点别处结束
+    mac.wait_for_selector(EDITOR, state="hidden")
+    [box] = texts(other)
+    x0, y0 = world(mac, 300, 200)
+    x1, y1 = world(mac, 620, 320)
+    assert abs(box["p"][0] - x0) < 1 and abs(box["p"][1] - y0) < 1
+    assert abs(box["p"][3] - x1) < 1 and abs(box["p"][4] - y1) < 1
+
+
+def test_the_t_key_picks_the_text_tool_and_a_click_makes_a_one_line_box(browser, server):
+    mac, other = open_pages(browser, server.port)
+    mac.mouse.move(500, 400)
+    mac.keyboard.press("t")
+    assert mac.get_attribute(TEXT_MAC, "aria-pressed") == "true"
+    mac.mouse.click(400, 300)
+    mac.wait_for_selector(EDITOR, state="visible")
+    mac.keyboard.type("F = ma")
+    mac.keyboard.press("Escape")
+    wait_text(other, "F = ma")
+    [box] = texts(other)
+    width = box["p"][3] - box["p"][0]
+    height = box["p"][4] - box["p"][1]
+    assert width > 10 * box["fs"]  # 默认宽度能放下一行十几个字
+    assert height < 3 * box["fs"]  # 只有一行高
+    # 在空白处字在屏幕上大约 17 点
+    assert 14 <= box["fs"] * scale(mac) <= 20
+
+
+def test_an_empty_box_is_not_kept_and_leaves_nothing_to_undo(browser, server):
+    mac, other = open_pages(browser, server.port)
+    mac.click(TEXT_MAC)
+    drag(mac, (300, 200), (600, 300))
+    mac.wait_for_selector(EDITOR, state="visible")
+    mac.keyboard.press("Escape")
+    mac.wait_for_selector(EDITOR, state="hidden")
+    assert texts(mac) == [] and texts(other) == []
+    assert mac.get_attribute('#toolbar button[title="撤销"]', "disabled") is not None
+
+
+def test_undo_removes_a_new_box_in_one_step_and_redo_brings_it_back(browser, server):
+    mac, other = open_pages(browser, server.port)
+    mac.click(TEXT_MAC)
+    drag(mac, (300, 200), (600, 300))
+    mac.keyboard.type("第一行")
+    mac.keyboard.press("Enter")
+    mac.keyboard.type("第二行")
+    mac.keyboard.press("Escape")
+    wait_text(other, "第一行\n第二行")
+    mac.keyboard.press("Meta+z")
+    wait_strokes(other, 0)
+    mac.keyboard.press("Meta+Shift+z")
+    wait_text(other, "第一行\n第二行")
+
+
+def test_click_a_box_to_change_its_text_and_undo_goes_back_to_before(browser, server):
+    mac, other = open_pages(browser, server.port)
+    mac.click(TEXT_MAC)
+    drag(mac, (300, 200), (600, 300))
+    mac.keyboard.type("加速度")
+    mac.keyboard.press("Escape")
+    wait_text(other, "加速度")
+    mac.mouse.click(560, 260)  # 点在框里：接着改，光标在点的地方（这里在字的后面）
+    mac.wait_for_selector(EDITOR, state="visible")
+    mac.keyboard.press("End")
+    mac.keyboard.type("与合力成正比")
+    mac.keyboard.press("Escape")
+    wait_text(other, "加速度与合力成正比")
+    assert len(texts(other)) == 1
+    mac.keyboard.press("Meta+z")
+    wait_text(other, "加速度")
+
+
+def test_long_text_wraps_inside_the_box_and_the_box_grows_down(browser, server):
+    mac, other = open_pages(browser, server.port)
+    mac.click(TEXT_MAC)
+    drag(mac, (300, 200), (460, 240))
+    mac.keyboard.type("物体的加速度与所受合力成正比，与质量成反比，加速度的方向与合力的方向相同")
+    mac.keyboard.press("Escape")
+    wait_text(other, "物体的加速度与所受合力成正比，与质量成反比，加速度的方向与合力的方向相同")
+    [box] = texts(other)
+    assert box["br"], "长的一行要在框里换行"
+    drawn_bottom = world(mac, 460, 240)[1]
+    grown = other.evaluate(
+        "() => { const s = whiteboard.state.strokes.find((s) => s.tool === 'text'); return whiteboard.strokeBBox(s).y1; }"
+    )
+    assert grown > drawn_bottom + box["fs"]  # 字多了框往下长，不裁字
