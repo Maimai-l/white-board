@@ -12,7 +12,7 @@
 // 白板库、对话框、设置面板各放一个文件，方法装回 UI 上（见文件末尾）。
 
 import { icon } from "./icons.js";
-import { loadFingerDraw, loadScrubber, loadShapeLines } from "./boards.js";
+import { loadFingerDraw, loadScrubber, loadShapeLines, loadTextTool } from "./boards.js";
 import { loadPicker } from "./pkpicker.js";
 import { inShell } from "/inksync/shell.js";
 import { boardLabel, iconButton } from "./ui-common.js";
@@ -185,6 +185,8 @@ export class UI {
     this.fingerDraw = loadFingerDraw();
     this.shapeLines = loadShapeLines();
     this.scrubberOn = loadScrubber();
+    this.textToolOn = loadTextTool();
+    if (!this.textToolOn && this.tool.tool === "text") this.tool.tool = "pen";
 
     this.toolbar = el("div", { id: "toolbar", class: "pill", role: "toolbar", "aria-label": "绘图工具" });
     this.root.append(this.toolbar);
@@ -369,6 +371,7 @@ export class UI {
     for (const key of PICKABLE_TOOLS) {
       const button = iconButton(key, TOOL_TITLES[key], () => this.selectTool(key));
       this.toolButtons[key] = button;
+      if (key === "text") button.style.display = this.textToolOn ? "" : "none";
       bar.append(button);
     }
     bar.append(el("div", { class: "sep" }));
@@ -405,6 +408,8 @@ export class UI {
     if (this.canAddPages()) items.push({ label: "在这一页后面插入空白页", onSelect: () => this.actions.onInsertBlankHere() }, "-");
     // 文档板右边的页码滑条：每台设备自己开关（和形状识别一样）
     if (this.isDocBoard()) items.push({ label: "页码滑条", checked: this.scrubberOn, onSelect: () => this.toggleScrubber() }, "-");
+    // 文字工具：每台设备自己开关，关掉后工具栏上没有「文字」，T 键也不管用
+    items.push({ label: "文字工具", checked: this.textToolOn, onSelect: () => this.setTextTool(!this.textToolOn) }, "-");
     items.push({ label: "回到内容", onSelect: () => this.actions.onFit() });
     if (this.may("clear")) items.push("-", { label: "清空白板…", danger: true, onSelect: () => this.confirmClear() });
     this.closePopover();
@@ -473,6 +478,7 @@ export class UI {
         fingerDraws: this.fingerDraw,
         shapeLines: this.shapeLines,
         scrubber: this.scrubberOn,
+        textTool: this.textToolOn,
         eraserMode: this.tool.eraserMode,
       });
       this.pk = pk;
@@ -543,6 +549,10 @@ export class UI {
       this.scrubberOn = state.scrubber;
       this.actions.onScrubber(this.scrubberOn);
     }
+    if (state.textTool !== undefined && state.textTool !== this.textToolOn) {
+      this.setTextTool(state.textTool);
+      if (!state.textTool && state.tool === "text") return;
+    }
     const entry = this.tool[state.tool];
     if (entry) {
       entry.color = state.color;
@@ -584,6 +594,7 @@ export class UI {
   }
 
   selectTool(tool) {
+    if (tool === "text" && !this.textToolOn) tool = this.tool.tool === "text" ? "pen" : this.tool.tool;
     this.tool.tool = PICKABLE_TOOLS.includes(tool) ? tool : "pen";
     this.rememberTool();
     for (const [key, button] of Object.entries(this.toolButtons)) {
@@ -623,6 +634,16 @@ export class UI {
   toggleScrubber() {
     this.scrubberOn = !this.scrubberOn;
     this.actions.onScrubber(this.scrubberOn);
+  }
+
+  /** 更多菜单里的文字工具开关：关掉时正在用文字工具就换回钢笔。 */
+  setTextTool(on) {
+    this.textToolOn = !!on;
+    if (this.toolButtons && this.toolButtons.text) this.toolButtons.text.style.display = this.textToolOn ? "" : "none";
+    this.actions.onTextTool(this.textToolOn);
+    const fallback = !this.textToolOn && this.tool.tool === "text";
+    if (this.pk) this.pk.applyState(fallback ? { textTool: false, tool: "pen" } : { textTool: this.textToolOn });
+    if (fallback) this.selectTool("pen");
   }
 
   /** 普通工具栏更多菜单里的形状识别开关。 */

@@ -304,8 +304,14 @@ export class TextTool {
 
   // ------------------------------------------------------------------ 开关
 
+  /** 「更多」里的文字工具开关（每台设备自己的）。关掉时收起正在编辑或选中的框；已有的字照常画出来。 */
+  setEnabled(on) {
+    this.enabled = !!on;
+    if (!this.enabled && this.active) this.setActive(false);
+  }
+
   setActive(on) {
-    this.active = !!on;
+    this.active = !!on && this.enabled !== false;
     if (this.active) this.loadDocSizes();
     if (!this.active) {
       this.cancelDrag();

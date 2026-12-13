@@ -22,6 +22,24 @@ import { clamp } from "/inksync/util.js";
 
 // 工具盘的布局，数值和 vendor 里的 PK_LAYOUT 一样（套索在橡皮和尺子之间）。vendor 那份是模块
 // 内部的常量，拿不到，所以抄一份；以前去掉套索时把尺子和后面的色块挪过一格，套索回来之后又照原样。
+// 文字那一格占的位置：关掉文字工具时，它后面的尺子、色块、更多往回挪这么多，工具盘也短这么多
+const TEXT_SLOT = 52;
+
+/** 去掉文字那一格的布局：排在它后面的往回挪一格，把手重新居中。axis 是工具排列的方向。 */
+function withoutText(L, axis) {
+  const cut = L.items.text[axis];
+  const items = {};
+  for (const [key, it] of Object.entries(L.items)) {
+    if (key !== "text") items[key] = it[axis] > cut ? { ...it, [axis]: it[axis] - TEXT_SLOT } : it;
+  }
+  const W = axis === "x" ? L.W - TEXT_SLOT : L.W;
+  const H = axis === "y" ? L.H - TEXT_SLOT : L.H;
+  const grip = items.grip;
+  items.grip = axis === "x" ? { ...grip, x: (W - grip.w) / 2 } : { ...grip, y: (H - grip.h) / 2 };
+  const swatches = L.swatches.map((it) => (it[axis] > cut ? { ...it, [axis]: it[axis] - TEXT_SLOT } : it));
+  return { W, H, items, swatches };
+}
+
 const LAYOUT = {
   h: {
     W: 682,
@@ -450,7 +468,7 @@ function makeClass(Base) {
     /** 当前形态应有的大小：圆为拖动中的大圆，长条按当前这条边的布局。 */
     _formSize() {
       if (this.state !== "docked") return { w: MOVE_D, h: MOVE_D };
-      const L = LAYOUT[this.mode];
+      const L = this._layout();
       return { w: L.W * this._scale, h: L.H * this._scale };
     }
 
@@ -825,8 +843,20 @@ function makeClass(Base) {
 
     /* ---------------- 布局 ---------------- */
 
+    /** 现在用的布局：关掉文字工具时没有文字那一格。 */
+    _layout() {
+      if (this.textTool !== false) return LAYOUT[this.mode];
+      this._noText = this._noText || {};
+      if (!this._noText[this.mode]) {
+        this._noText[this.mode] = withoutText(LAYOUT[this.mode], this.mode === "h" ? "x" : "y");
+      }
+      return this._noText[this.mode];
+    }
+
     _layoutBar() {
-      const L = LAYOUT[this.mode];
+      const L = this._layout();
+      this._laidText = this.textTool !== false;
+      if (this.el && this.el.text) this.el.text.style.display = this._laidText ? "" : "none";
       this.picker.dataset.dock = this.dock;
       const bar = this.bar;
       bar.style.width = L.W + "px";
@@ -866,7 +896,7 @@ function makeClass(Base) {
     _geom(state, pt) {
       const st = state || this.state;
       if (st !== "docked") return super._geom(state, pt);
-      const L = LAYOUT[this.mode];
+      const L = this._layout();
       const s = this._scale;
       const w = L.W * s;
       const h = L.H * s;
@@ -891,7 +921,10 @@ function makeClass(Base) {
       if (kind !== "more") return html;
       let rows =
         `<button type="button" class="pk-row" data-toggle="shapeLines"><span>形状识别</span>` +
-        `<span class="pk-switch" role="switch" aria-checked="${!!this.shapeLines}"></span></button>`;
+        `<span class="pk-switch" role="switch" aria-checked="${!!this.shapeLines}"></span></button>` +
+        // 文字工具：每台设备自己开关，关掉后工具盘上没有「文字」那一格
+        `<button type="button" class="pk-row" data-toggle="textTool"><span>文字工具</span>` +
+        `<span class="pk-switch" role="switch" aria-checked="${this.textTool !== false}"></span></button>`;
       // 文档板：右边的页码滑条开关，和形状识别同一种写法
       if (this.allowScrubber) {
         rows +=
@@ -920,6 +953,13 @@ function makeClass(Base) {
       this.hIndex = back;
       this.history = new Array(back + forward + 1).fill(null).map(() => []);
       super._renderUI(force);
+      // 文字工具开关变了：重新摆一次（_layoutBar 最后会再回到这里）
+      if (this._laidText !== undefined && this._laidText !== (this.textTool !== false)) {
+        this._layoutBar();
+        // 外面那个胶囊的长短也跟着变（停靠时；收成圆或拖动中的形状不受影响）
+        if (this.state === "docked") this._apply(this._geom(), true);
+        return;
+      }
       // 文字那一格不在那份实现的工具列表里，亮灭和造型自己摆
       const text = this.el && this.el.text;
       if (text) {
@@ -973,6 +1013,7 @@ function makeClass(Base) {
         fingerDraws: !!this.fingerDraws,
         shapeLines: !!this.shapeLines,
         scrubber: this.scrubber !== false,
+        textTool: this.textTool !== false,
         // 橡皮那个面板里的「对象 / 像素」二选一，白板两种都做了，见 app-eraser.js 的 erasePixels
         eraserMode: (this.tools.eraser && this.tools.eraser.mode) === "pixel" ? "pixel" : "object",
       };
@@ -1022,16 +1063,20 @@ function makeClass(Base) {
     }
 
     /** 白板那边改了工具 / 颜色（比如从缓存恢复），推回工具盘。 */
-    applyState({ tool, color, sizeIndex, fingerDraws, shapeLines, scrubber, eraserMode }) {
-      const art = TOOL_ART[tool] || "pen";
-      this.current = art;
-      const cfg = this.tools[art];
-      if (cfg) {
-        if (color && cfg.color !== undefined) cfg.color = color;
-        if (typeof sizeIndex === "number" && cfg.sizes) {
-          cfg.size = Math.max(0, Math.min(cfg.sizes.length - 1, sizeIndex));
+    applyState({ tool, color, sizeIndex, fingerDraws, shapeLines, scrubber, textTool, eraserMode }) {
+      // 只改给了的几项：开关单独变的时候不能顺手把工具换回钢笔
+      if (tool !== undefined) {
+        const art = TOOL_ART[tool] || "pen";
+        this.current = art;
+        const cfg = this.tools[art];
+        if (cfg) {
+          if (color && cfg.color !== undefined) cfg.color = color;
+          if (typeof sizeIndex === "number" && cfg.sizes) {
+            cfg.size = Math.max(0, Math.min(cfg.sizes.length - 1, sizeIndex));
+          }
         }
       }
+      if (textTool !== undefined) this.textTool = !!textTool;
       if (fingerDraws !== undefined) this.fingerDraws = !!fingerDraws;
       if (shapeLines !== undefined) this.shapeLines = !!shapeLines;
       if (scrubber !== undefined) this.scrubber = !!scrubber;

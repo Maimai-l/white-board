@@ -29,6 +29,8 @@ import {
   saveFingerDraw,
   saveScrubber,
   saveShapeLines,
+  saveTextTool,
+  loadTextTool,
   prepareThumb,
   uploadThumb,
 } from "./boards.js";
@@ -98,6 +100,7 @@ class App extends InkPad {
     this.lasso = new Lasso(this);
     // 文字：对角拖出文字框、打字，见 text-tool.js
     this.text = new TextTool(this);
+    this.text.setEnabled(loadTextTool());
     this.setTool(this.tool);
 
     this.uploadThumbSoon = debounce(() => {
@@ -758,6 +761,10 @@ class App extends InkPad {
       onShapeLines: (enabled) => {
         this.input.setShapeLines(enabled);
         saveShapeLines(enabled);
+      },
+      onTextTool: (enabled) => {
+        saveTextTool(enabled);
+        if (this.text) this.text.setEnabled(enabled);
       },
       onToolChange: (tool) => this.setTool(tool),
       onRuler: (shown) => this.showRuler(shown),

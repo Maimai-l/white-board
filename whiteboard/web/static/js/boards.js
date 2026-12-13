@@ -140,3 +140,23 @@ export function saveScrubber(enabled) {
     console.warn("boards.js saveScrubber：记不住，只在本次打开期间生效", err);
   }
 }
+
+const TEXT_TOOL_FLAG = "whiteboard.textTool";
+
+/** 「文字工具」：每台设备自己开关，默认开。关掉后没有文字工具，已有的字照常显示和导出（用户 2026-12-13）。 */
+export function loadTextTool() {
+  try {
+    return localStorage.getItem(TEXT_TOOL_FLAG) !== "0";
+  } catch (err) {
+    console.warn("boards.js loadTextTool：读不到 localStorage，按打开处理", err);
+    return true;
+  }
+}
+
+export function saveTextTool(enabled) {
+  try {
+    localStorage.setItem(TEXT_TOOL_FLAG, enabled ? "1" : "0");
+  } catch (err) {
+    console.warn("boards.js saveTextTool：记不住，只在本次打开期间生效", err);
+  }
+}
