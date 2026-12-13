@@ -3,11 +3,29 @@
 // 不碰 DOM、不碰网络，pad.js 的 updateStrokes 用这里算出来的新笔画发 update 操作。
 // 笔画格式见 docs/format.md：p 是 [x, y, 压力, …]，遮罩 m 是 [[半径, x0, y0, x1, y1, …], …]。
 
+import { isText, textBBox } from "./text.js";
+
 // 和服务端 models.py 的 MIN_WIDTH、MAX_WIDTH 一致：缩放之后的笔宽要落在服务端认的范围里
 export const MIN_WIDTH = 0.5;
 export const MAX_WIDTH = 96;
+// 和 models.py 的 MIN_FONT_SIZE、MAX_FONT_SIZE 一致
+export const MIN_FONT_SIZE = 1;
+export const MAX_FONT_SIZE = 4000;
 // 一笔有多少比例的点落在圈里才算选中
 export const PICK_FRACTION = 0.5;
+
+/**
+ * 算几何用的点列。笔画就是它自己；文字框只存了两个角，这里换成整个框（含往下长出来的部分）的
+ * 四角、四边中点和中心，套索圈住框的一半以上才算选中，外框和轮廓也按整个框算。
+ */
+export function shapeOf(stroke) {
+  if (!isText(stroke)) return stroke;
+  const b = textBBox(stroke);
+  const mx = (b.x0 + b.x1) / 2;
+  const my = (b.y0 + b.y1) / 2;
+  const p = [b.x0, b.y0, 0, mx, b.y0, 0, b.x1, b.y0, 0, b.x1, my, 0, b.x1, b.y1, 0, mx, b.y1, 0, b.x0, b.y1, 0, b.x0, my, 0, mx, my, 0];
+  return { p, w: 0 };
+}
 
 /** 点 (x, y) 在多边形 ``loop``（[x0, y0, x1, y1, …]）里面吗（射线法）。 */
 export function insideLoop(loop, x, y) {
@@ -25,7 +43,7 @@ export function insideLoop(loop, x, y) {
 
 /** 这一笔有多大比例的点落在套索圈里（0 到 1）。 */
 export function insideFraction(stroke, loop) {
-  const p = stroke.p || [];
+  const p = shapeOf(stroke).p || [];
   const count = Math.floor(p.length / 3);
   if (!count || loop.length < 6) return 0;
   let hits = 0;
@@ -47,7 +65,7 @@ export function selectionBounds(strokes) {
   let y0 = Infinity;
   let x1 = -Infinity;
   let y1 = -Infinity;
-  for (const stroke of strokes) {
+  for (const stroke of strokes.map(shapeOf)) {
     const half = (stroke.w || 0) / 2;
     const p = stroke.p || [];
     for (let i = 0; i + 1 < p.length; i += 3) {
@@ -82,6 +100,11 @@ export function transformStroke(stroke, { dx = 0, dy = 0, scale = 1, ox = 0, oy 
     p[i + 1] = mapY(p[i + 1]);
   }
   const next = { ...stroke, p, w: Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, (stroke.w || 3) * scale)) };
+  if (isText(stroke)) {
+    // 文字框整体缩放：框和字一起变，分行不变（br 原样保留）。字号夹在服务端认的范围里
+    next.w = stroke.w;
+    next.fs = Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, (stroke.fs || 18) * scale));
+  }
   dropCache(next);
   if (stroke.m) {
     next.m = stroke.m.map((chain) => {
@@ -145,6 +168,7 @@ export function padHull(hull, pad) {
  * 没有笔画时返回空数组。
  */
 export function selectionHull(strokes) {
+  strokes = strokes.map(shapeOf);
   let total = 0;
   for (const stroke of strokes) total += Math.floor((stroke.p || []).length / 3);
   const step = Math.max(1, Math.ceil(total / HULL_SAMPLES));

@@ -32,6 +32,13 @@ from typing import Any, Callable, Dict, List, Optional
 CANVAS_MODES = ("infinite", "column", "fixed")
 PATTERNS = ("blank", "grid", "lines", "dots")
 TOOLS = ("pen", "marker", "highlighter")
+# 文字框也存成一笔「笔画」（tool 为 text），这样层叠顺序、增删改、撤销、同步、套索、存盘都走
+# 同一条路。p 只放框的左上角和右下角两个点（压感位是 0），字在 x 字段里。见 docs/format.md。
+TEXT_TOOL = "text"
+MAX_TEXT_CHARS = 20000
+MIN_FONT_SIZE = 1.0
+MAX_FONT_SIZE = 4000.0
+MIN_TEXT_BOX = 1.0
 
 MAX_POINTS_PER_STROKE = 20000
 # 遮罩的上限，按**总胶囊段数**算，和前端一个口径。
@@ -387,6 +394,9 @@ def sanitize_stroke(raw: Any) -> Optional[Dict[str, Any]]:
     if not isinstance(stroke_id, str) or not _ID_RE.match(stroke_id):
         return None
 
+    if raw.get("tool") == TEXT_TOOL:
+        return sanitize_text(raw)
+
     points_raw = raw.get("p")
     if not isinstance(points_raw, list) or len(points_raw) < 3:
         return None
@@ -434,6 +444,88 @@ def sanitize_stroke(raw: Any) -> Optional[Dict[str, Any]]:
     if isinstance(n, int) and not isinstance(n, bool) and 0 <= n < 1 << 40:
         stroke["n"] = n
     return stroke
+
+
+def _offsets(raw: Any, length: int, pairs: bool) -> List[int]:
+    """校验字里的位置列表：整数、递增、在 0..length 之内。不合法整个丢掉，不猜。"""
+    if not isinstance(raw, list) or not raw:
+        return []
+    if pairs and len(raw) % 2:
+        return []
+    out: List[int] = []
+    for value in raw[: 2 * MAX_TEXT_CHARS]:
+        if not isinstance(value, int) or isinstance(value, bool) or not 0 <= value <= length:
+            return []
+        out.append(value)
+    if pairs:
+        last = -1
+        for start, end in zip(out[0::2], out[1::2]):
+            if start < last or end <= start:
+                return []
+            last = end
+        return out
+    if any(b <= a for a, b in zip(out, out[1:])) or out[0] == 0 or out[-1] >= length:
+        return []
+    return out
+
+
+def sanitize_text(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """校验文字框。和笔画同样的原则：坏数据丢掉或换成默认值，不抛错。
+
+    字段（docs/format.md「文字框」）：``p`` 是框的两个角 ``[x0, y0, 0, x1, y1, 0]``；
+    ``x`` 是字（换行符是硬换行）；``fs`` 是字号（世界单位）；``b`` 是粗体的区间
+    ``[起, 止, ...]``；``br`` 是最后排版的设备算出的自动换行位置，导出照它分行。"""
+    stroke_id = raw.get("id")
+    if not isinstance(stroke_id, str) or not _ID_RE.match(stroke_id):
+        return None
+    points = raw.get("p")
+    if not isinstance(points, list) or len(points) != 6 or not all(is_number(v) for v in points):
+        return None
+    x0, y0, x1, y1 = (float(points[0]), float(points[1]), float(points[3]), float(points[4]))
+    left, right = min(x0, x1), max(x0, x1)
+    top, bottom = min(y0, y1), max(y0, y1)
+    right = max(right, left + MIN_TEXT_BOX)
+    bottom = max(bottom, top + MIN_TEXT_BOX)
+    text = raw.get("x", "")
+    if not isinstance(text, str) or len(text) > MAX_TEXT_CHARS:
+        return None
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    color = raw.get("color", "#1b1b1f")
+    if not isinstance(color, str) or not _COLOR_RE.match(color):
+        color = "#1b1b1f"
+    size = raw.get("fs", 18.0)
+    if not is_number(size):
+        size = 18.0
+    device = raw.get("dev", "")
+    if not isinstance(device, str):
+        device = ""
+    stroke: Dict[str, Any] = {
+        "id": stroke_id,
+        "tool": TEXT_TOOL,
+        "color": color,
+        "w": 1.0,
+        "p": [left, top, 0.0, right, bottom, 0.0],
+        "dev": device[:16],
+        "x": text,
+        "fs": clamp(float(size), MIN_FONT_SIZE, MAX_FONT_SIZE),
+    }
+    bold = _offsets(raw.get("b"), len(text), pairs=True)
+    if bold:
+        stroke["b"] = bold
+    if raw.get("aw") in (1, True):
+        stroke["aw"] = 1  # 自动宽度：点一下打的字，只在换行符处换行，框跟着字变宽
+    else:
+        breaks = _offsets(raw.get("br"), len(text), pairs=False)
+        if breaks:
+            stroke["br"] = breaks
+    n = raw.get("n")
+    if isinstance(n, int) and not isinstance(n, bool) and 0 <= n < 1 << 40:
+        stroke["n"] = n
+    return stroke
+
+
+def has_text(strokes: Any) -> bool:
+    return any(stroke.get("tool") == TEXT_TOOL for stroke in strokes)
 
 
 def sanitize_mask(raw: Any) -> List[List[float]]:

@@ -17,6 +17,7 @@ import {
   pressureForFactor,
   simplifyMask,
   splitStroke,
+  strokeBBox,
   strokeHit,
   strokeRadius,
 } from "/inksync/stroke.js";
@@ -36,6 +37,7 @@ import { reportError, reportUncaughtErrors, setReportURL } from "/inksync/report
 import { ImportDialog } from "./ui-import.js";
 import { PageScrubber } from "./page-scrubber.js";
 import { Lasso } from "./lasso.js";
+import { TextTool } from "./text-tool.js";
 import { VIEW_REPORT_MS, deviceName, devicePlace, viewForRect } from "./devices.js";
 import { MAX_SCALE, MIN_SCALE } from "/inksync/viewport.js";
 
@@ -94,6 +96,8 @@ class App extends InkPad {
     this.bindPad();
     // 套索：选区、拖动、菜单都在 lasso.js；上次停在套索上的话，这里接上它的输入
     this.lasso = new Lasso(this);
+    // 文字：对角拖出文字框、打字，见 text-tool.js
+    this.text = new TextTool(this);
     this.setTool(this.tool);
 
     this.uploadThumbSoon = debounce(() => {
@@ -166,18 +170,26 @@ class App extends InkPad {
     // 打开着白板的设备（自己也在里面）：init / sync 里带着一份，之后有变化单独发 devices
     if (Array.isArray(msg.devices)) {
       this.devices = msg.devices;
+      if (this.text) this.text.onDevices();
       this.ui.setDevices(msg.devices.filter((device) => device.id !== this.net.clientId));
     }
   }
 
-  /** 换工具：选着套索时白板上的单指输入交给它（导出时调整页框优先）。 */
+  /** 换工具：选着套索或文字时白板上的单指输入交给它（导出时调整页框优先）。 */
   setTool(tool) {
     super.setTool(tool);
-    if (!this.lasso) return; // 界面先建好、套索还没建的那一下
-    const on = tool.tool === "lasso";
-    if (on === this.lasso.active) return;
-    this.lasso.setActive(on);
-    if (!this.exportAdjusting) this.input.setClaim(this.lasso.claim());
+    if (!this.lasso || !this.text) return; // 界面先建好、套索和文字工具还没建的那一下
+    const lasso = tool.tool === "lasso";
+    const text = tool.tool === "text";
+    if (lasso === this.lasso.active && text === this.text.active) return;
+    if (lasso !== this.lasso.active) this.lasso.setActive(lasso);
+    if (text !== this.text.active) this.text.setActive(text);
+    if (!this.exportAdjusting) this.input.setClaim(this.toolClaim());
+  }
+
+  /** 当前工具要接管的单指输入：套索、文字，或者没有（笔和橡皮由 input.js 自己处理）。 */
+  toolClaim() {
+    return this.lasso.claim() || this.text.claim();
   }
 
   reloadWhenIdle(build) {
@@ -205,7 +217,15 @@ class App extends InkPad {
       if (isTextField(event.target)) return;
       // 套索的选区在：⌘X ⌘C ⌘D ⌫ Esc 归它；拷贝过东西时 ⌘V 也归它
       if (this.lasso && this.lasso.onKey(event)) return;
+      // 选中文字框时：⌫ 删除、回车改字、⌘B、⌘+ ⌘− 归它
+      if (this.text && this.text.onKey(event)) return;
       const meta = event.metaKey || event.ctrlKey;
+      // T：文字工具（和预览、Freeform 一样的键）
+      if (!meta && !event.altKey && event.key.toLowerCase() === "t" && !event.repeat) {
+        event.preventDefault();
+        this.ui.selectTool("text");
+        return;
+      }
       if (meta && event.key.toLowerCase() === "z") {
         event.preventDefault();
         if (event.shiftKey) this.redo();
@@ -410,6 +430,8 @@ class App extends InkPad {
     this.reportViewSoon = debounce(() => this.reportView(), VIEW_REPORT_MS);
     this.on("view", this.reportViewSoon);
     this.on("meta", this.reportViewSoon);
+    // 开始、结束编辑文字框马上报，别的设备尽快知道这个框有人在改
+    this.on("textediting", () => this.reportView());
     this.on("status", (status) => {
       if (status !== "online") return;
       this.viewSent = null; // 新的连接：Mac 那边还不知道这台设备在哪
@@ -422,9 +444,11 @@ class App extends InkPad {
     const id = this.state.id;
     const rect = this.viewport.visibleRect(this.renderer.viewW, this.renderer.viewH);
     const view = this.ui.gallery || !id ? null : { board: id, ...rect };
-    const key = JSON.stringify(view);
+    // 正在编辑的文字框：别的设备上这个框暂时不能改
+    const editing = view && this.text ? this.text.editingId() : null;
+    const key = JSON.stringify([view, editing]);
     if (key === this.viewSent) return;
-    if (this.net.send({ t: "view", name: this.deviceName, view })) this.viewSent = key;
+    if (this.net.send({ t: "view", name: this.deviceName, view, editing })) this.viewSent = key;
   }
 
   /** 跳到另一台设备正在看的地方：它看到的整块都放进自己的屏幕，居中。 */
@@ -650,8 +674,10 @@ class App extends InkPad {
     if (this.exportAdjusting) {
       this.lasso.cancelDrag();
       this.lasso.clear();
+      this.text.cancelDrag();
+      this.text.finish();
     }
-    this.input.setClaim(this.exportAdjusting ? claim : this.lasso.claim());
+    this.input.setClaim(this.exportAdjusting ? claim : this.toolClaim());
     this.updateReadOnly();
   }
 
@@ -857,6 +883,7 @@ window.whiteboard.maskSize = maskSize;
 window.whiteboard.simplifyMask = simplifyMask;
 window.whiteboard.Renderer = Renderer;
 window.whiteboard.strokeHit = strokeHit;
+window.whiteboard.strokeBBox = strokeBBox;
 window.whiteboard.strokeRadius = strokeRadius;
 window.whiteboard.strokeOutline = strokeOutline;
 window.whiteboard.pressureForFactor = pressureForFactor;

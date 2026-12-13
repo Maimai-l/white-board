@@ -45,8 +45,9 @@ const TOOL_KEY = "whiteboard.tool";
 export const INK_TOOLS = ["pen", "marker", "highlighter"];
 export const ALL_TOOLS = [...INK_TOOLS, "eraser"];
 // 工具栏上能选的：写字的几支笔、橡皮，再加套索（圈选写好的笔迹，没有颜色和粗细，见 lasso.js）
-export const PICKABLE_TOOLS = [...ALL_TOOLS, "lasso"];
-const TOOL_TITLES = { pen: "钢笔", marker: "马克笔", highlighter: "荧光笔", eraser: "橡皮擦", lasso: "套索" };
+// 和文字（文字框的字号、颜色在框上的格式条里改，见 text-tool.js）
+export const PICKABLE_TOOLS = [...ALL_TOOLS, "lasso", "text"];
+const TOOL_TITLES = { pen: "钢笔", marker: "马克笔", highlighter: "荧光笔", eraser: "橡皮擦", lasso: "套索", text: "文字" };
 
 /** 每件工具各记一套颜色和粗细，换笔不会把上一支的设置带过去。 */
 function defaultTool() {

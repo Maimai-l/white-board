@@ -67,7 +67,7 @@ An entry describes an effect a user can observe or an action a user must take. R
 
 Start every entry with the area it affects, followed by a colon. Use one of:
 
-`iPad`, `Mac`, `Interface`, `Library`, `Boards`, `Ink`, `Eraser`, `Tool picker`, `Documents`, `Export`, `Sketch`, `Sync`, `Storage`, `Settings`, `Updates`, `Extension`, `Embedding`, `inksync`.
+`iPad`, `Mac`, `Interface`, `Library`, `Boards`, `Ink`, `Text`, `Eraser`, `Tool picker`, `Documents`, `Export`, `Sketch`, `Sync`, `Storage`, `Settings`, `Updates`, `Extension`, `Embedding`, `inksync`.
 
 `Interface` is for changes that affect the labels or layout of the whole app rather than one feature.
 

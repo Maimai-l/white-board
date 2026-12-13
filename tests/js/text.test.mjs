@@ -1,0 +1,76 @@
+// 文字框的纯计算：分行、粗体分段、包围盒（node 里没有 DOM，换行只看 br 和硬换行）。
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { lassoPick, selectionBounds, transformStroke } from "../../packages/inksync/inksync/web/selection.js";
+import { strokeBBox, strokeHit, splitStroke } from "../../packages/inksync/inksync/web/stroke.js";
+import { LINE_HEIGHT, PAD_Y, runsOf, textBBox, textLines } from "../../packages/inksync/inksync/web/text.js";
+
+const box = (extra = {}) => ({
+  id: "t1",
+  tool: "text",
+  color: "#1b1b1f",
+  w: 1,
+  p: [100, 100, 0, 300, 140, 0],
+  x: "牛顿第二定律\nF = ma",
+  fs: 20,
+  ...extra,
+});
+
+test("hard breaks and stored wraps both start lines", () => {
+  const lines = textLines(box({ br: [3] }));
+  assert.deepEqual(lines, [
+    { start: 0, end: 3 },
+    { start: 3, end: 6 },
+    { start: 7, end: 13 },
+  ]);
+});
+
+test("wrap positions that do not fit the text are ignored", () => {
+  assert.equal(textLines(box({ br: [3, 2] })).length, 2);
+  assert.equal(textLines(box({ br: [99] })).length, 2);
+});
+
+test("bold ranges split a line into runs", () => {
+  assert.deepEqual(runsOf(box({ b: [2, 4] }), 0, 6), [
+    { start: 0, end: 2, bold: false },
+    { start: 2, end: 4, bold: true },
+    { start: 4, end: 6, bold: false },
+  ]);
+});
+
+test("the box grows downward to fit its lines but never shrinks below the drawn size", () => {
+  const tall = textBBox(box({ br: [3] }));
+  assert.equal(tall.y1, 100 + 3 * 20 * LINE_HEIGHT + 2 * 20 * PAD_Y);
+  const roomy = textBBox(box({ p: [100, 100, 0, 300, 400, 0] }));
+  assert.equal(roomy.y1, 400);
+  assert.equal(strokeBBox(box()).x1, 300);
+});
+
+test("the eraser passes over text boxes", () => {
+  assert.equal(strokeHit(box(), 150, 110, 10), false);
+  assert.equal(splitStroke(box(), 90, 110, 320, 110, 10), null);
+});
+
+test("the lasso picks a text box by its area and scales its type", () => {
+  const loop = [90, 90, 320, 90, 320, 200, 90, 200];
+  assert.equal(lassoPick([box()], loop).length, 1);
+  assert.equal(lassoPick([box()], [90, 90, 120, 90, 120, 120, 90, 120]).length, 0);
+  const bounds = selectionBounds([box()]);
+  assert.equal(bounds.x0, 100);
+  assert.equal(bounds.y1, textBBox(box()).y1);
+  const bigger = transformStroke(box({ br: [3] }), { scale: 2, ox: 100, oy: 100 });
+  assert.equal(bigger.fs, 40);
+  assert.deepEqual(bigger.p, [100, 100, 0, 500, 180, 0]);
+  assert.deepEqual(bigger.br, [3]);
+});
+
+test("copies made for undo, caching and the network keep the text fields", async () => {
+  const { plainStroke } = await import("../../packages/inksync/inksync/web/util.js");
+  const plain = plainStroke({ ...box({ b: [0, 2], br: [3] }), _layout: {}, _bbox: {} });
+  assert.equal(plain.x, "牛顿第二定律\nF = ma");
+  assert.equal(plain.fs, 20);
+  assert.deepEqual(plain.b, [0, 2]);
+  assert.deepEqual(plain.br, [3]);
+  assert.equal(plain._layout, undefined);
+});

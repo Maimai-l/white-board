@@ -46,6 +46,8 @@ CONFIG_KEY: "web.AppKey[Config]" = web.AppKey("config")
 HUB_KEY: "web.AppKey[Hub]" = web.AppKey("hub")
 SPACES_KEY: "web.AppKey[Spaces]" = web.AppKey("spaces")
 RENDER_KEY: "web.AppKey[asyncio.Semaphore]" = web.AppKey("render_lock")
+# 文档板每页正文字号的缓存（键里带着原件的修改时间和页的对应关系）
+TEXT_SIZE_KEY: "web.AppKey[dict]" = web.AppKey("text_sizes")
 
 
 def server_info(request: web.Request) -> Dict[str, Any]:
@@ -717,6 +719,37 @@ async def open_local_file(hub: Hub, path: Path, folder: str = "") -> Dict[str, A
     raise OpenFileError(f"不支持的文件类型：{suffix or '无扩展名'}")
 
 
+async def handle_doc_text_sizes(request: web.Request) -> web.Response:
+    """``GET /api/doc/<id>/text-sizes``：文档板每一页正文的字号，新文字框照它定默认字号。
+
+    回复 ``{"sizes": [每页的字号或 null]}``，顺序是白板上的页（空白页是 null）。原件不会变，
+    算一次记在内存里。量不出来不是错：那一页回 null，前端按缩放定字号。"""
+    from . import docs
+
+    hub: Hub = request.app[HUB_KEY]
+    board_id = request.match_info["board_id"]
+    if board_id != hub.current_id:
+        require(request, "manage")
+    meta = hub.store.get_meta(board_id)
+    doc = models.doc_of(meta) if meta else None
+    if doc is None:
+        raise web.HTTPNotFound()
+    path = hub.store.doc_path(board_id)
+    if path is None:
+        raise web.HTTPNotFound(text="原件已丢失")
+    src = doc.get("src") or list(range(len(doc["pages"])))
+    cache = request.app[TEXT_SIZE_KEY]
+    key = (board_id, str(path), path.stat().st_mtime, tuple(src))
+    if key not in cache:
+        try:
+            async with request.app[RENDER_KEY]:
+                cache[key] = await asyncio.to_thread(docs.page_text_sizes, path, src)
+        except Exception:  # noqa: BLE001 - 量不出来不影响写字：每页都按 null 回
+            log.exception("server.handle_doc_text_sizes：白板 %s 量正文字号失败", board_id)
+            cache[key] = [None] * len(src)
+    return web.json_response({"sizes": cache[key]})
+
+
 async def handle_doc_page(request: web.Request) -> web.StreamResponse:
     """渲染文档板的某一页。原件不会变，所以可以长期缓存。"""
     from . import docs
@@ -976,6 +1009,7 @@ def create_app(config: Config, store: Optional[BoardStore] = None) -> web.Applic
     hub = Hub(store)
     app[HUB_KEY] = hub
     app[RENDER_KEY] = asyncio.Semaphore(RENDER_LIMIT)
+    app[TEXT_SIZE_KEY] = {}
 
     app.router.add_get("/", handle_index)
     # authenticate 每次按名字取，而不是在这里存下函数本身：测试会替换 permissions
@@ -1005,6 +1039,7 @@ def create_app(config: Config, store: Optional[BoardStore] = None) -> web.Applic
     app.router.add_get("/api/doc/stage/{stage_id}/{index}", handle_doc_stage_page)
     app.router.add_post("/api/doc/stage/{stage_id}", handle_doc_stage_create)
     app.router.add_delete("/api/doc/stage/{stage_id}", handle_doc_stage_drop)
+    app.router.add_get("/api/doc/{board_id}/text-sizes", handle_doc_text_sizes)
     app.router.add_get("/api/doc/{board_id}/{index}", handle_doc_page)
     app.router.add_get("/api/export/{board_id}", handle_doc_export)
     app.router.add_post("/api/export/{board_id}", handle_page_export)

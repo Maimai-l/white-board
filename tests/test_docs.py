@@ -723,3 +723,62 @@ def test_mask_on_a_later_page_erases_the_right_part(tmp_path, page):
 
     assert all(not dark(x, 300) for x in (260, 300, 340)), "擦掉的地方导出后还有墨迹"
     assert all(dark(x, 300) for x in (130, 200, 400, 470)), "没擦的地方导出后不见了"
+
+
+# ------------------------------------------------------------------ 正文字号（新文字框的默认字号）
+
+
+def make_text_pdf(path, lines, size=(595, 842)):
+    """一页带文字层的 PDF：``lines`` 是 ``[(字号, 文字), ...]``，从上往下排。"""
+    ops = ["BT"]
+    y = size[1] - 72
+    for font_size, text in lines:
+        ops.append(f"/F1 {font_size} Tf 1 0 0 1 72 {y} Tm ({text}) Tj")
+        y -= font_size * 1.6
+    ops.append("ET")
+    stream = "\n".join(ops).encode()
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {size[0]} {size[1]}] /Contents 4 0 R "
+        "/Resources << /Font << /F1 5 0 R >> >> >>".encode(),
+        b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for number, body in enumerate(objects, 1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n" % number + body + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+    for offset in offsets:
+        out += b"%010d 00000 n \n" % offset
+    out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, xref)
+    path.write_bytes(bytes(out))
+    return path
+
+
+def test_body_size_is_the_most_common_size_on_the_page(tmp_path):
+    lines = [(18, "Chapter 3")] + [(11, f"Body text line {i}") for i in range(8)] + [(8, "Page 1")]
+    pdf = make_text_pdf(tmp_path / "a.pdf", lines)
+    assert docs.page_text_sizes(pdf, [0, None]) == [11.0, None]
+
+
+def test_a_scanned_page_estimates_the_size_from_its_line_height(tmp_path):
+    from PIL import ImageDraw
+
+    image = Image.new("RGB", (1200, 1700), "white")
+    draw = ImageDraw.Draw(image)
+    for row in range(12):
+        top = 200 + row * 60
+        draw.rectangle([150, top, 1050, top + 30], fill="black")  # 一行字高 30 像素
+    path = tmp_path / "scan.pdf"
+    image.save(path, resolution=144)  # 1200 像素宽 = 600 pt 宽
+    [size] = docs.page_text_sizes(path, [0])
+    assert 15 <= size <= 20  # 30 像素 = 15 pt 高，字号约 15 / 0.85
+
+
+def test_a_blank_page_has_no_body_size(tmp_path):
+    pdf = make_pdf(tmp_path / "blank.pdf", sizes=((595, 842),))
+    assert docs.page_text_sizes(pdf, [0]) == [None]

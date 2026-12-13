@@ -29,6 +29,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
+import re
 import time
 from pathlib import Path
 from typing import Any, Dict, FrozenSet, List, Optional, Tuple
@@ -77,6 +78,15 @@ def parse_view(raw: Any) -> Optional[Dict[str, Any]]:
     if out["x1"] <= out["x0"] or out["y1"] <= out["y0"]:
         return None
     return out
+
+
+# 正在编辑的文字框的 id，和笔画 id 一个规则（inksync.models）
+EDITING_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
+
+
+def parse_editing(raw: Any) -> Optional[str]:
+    """``view`` 消息里的 ``editing``：这台设备正在编辑的文字框 id；没在编辑或不合规时是 None。"""
+    return raw if isinstance(raw, str) and EDITING_RE.match(raw) else None
 
 
 def perms_of(who: Principal) -> FrozenSet[str]:
@@ -317,6 +327,8 @@ class Hub:
             entry: Dict[str, Any] = {"id": conn.id, "role": role, "label": label}
             if conn.ext.get("view"):
                 entry["view"] = conn.ext["view"]
+            if conn.ext.get("editing"):
+                entry["editing"] = conn.ext["editing"]
             out.append(entry)
         return out
 
@@ -346,6 +358,9 @@ class Hub:
             log.warning("hub._on_view 收到无效的视野，忽略：%r", msg.get("view"))
             return
         conn.ext["view"] = view
+        # 正在编辑的文字框：别的设备上这个框暂时不能改（一个框同一时间只给一台设备编辑）。
+        # 断开的连接不在名单里，锁也就跟着放开
+        conn.ext["editing"] = parse_editing(msg.get("editing")) if view is not None else None
         await self.broadcast_devices()
 
     def _spawn(self, coro, what: str) -> None:

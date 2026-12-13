@@ -1,0 +1,590 @@
+"""文字（docs/backlog/023-text-editing.md）：对角拖出文字框、打字、改字、同步、撤销。
+
+黑盒测试：像用户一样在工具栏选「文字」（或按 T），在白板上拖、点、打字，看屏幕上的编辑器、
+另一台设备上同步过去的文字框（白板状态里的数据）。
+"""
+
+from __future__ import annotations
+
+import base64
+import io
+
+from e2e.support import (
+    app_constant,
+    enable_pk_picker,
+    open_pages,
+    open_touch,
+    pencil_stroke,
+    wait_page_ms,
+    wait_strokes,
+)
+
+TEXT_MAC = '#toolbar button[title="文字"]'
+EDITOR = "#ui .text-editor"
+
+TEXTS = "() => whiteboard.state.strokes.filter((s) => s.tool === 'text').map((s) => ({x: s.x, p: s.p, fs: s.fs, b: s.b || null, br: s.br || null}))"
+
+
+def texts(page):
+    return page.evaluate(TEXTS)
+
+
+def wait_text(page, want, timeout=4000):
+    """等到白板上有一个文字框的字是 ``want``。"""
+    page.wait_for_function(
+        f"(want) => ({TEXTS})().some((t) => t.x === want)",
+        arg=want,
+        timeout=timeout,
+    )
+
+
+def drag(page, start, end, steps=8):
+    page.mouse.move(*start)
+    page.mouse.down()
+    page.mouse.move(*end, steps=steps)
+    page.mouse.up()
+
+
+def scale(page):
+    return page.evaluate("() => whiteboard.viewport.scale")
+
+
+def world(page, x, y):
+    return page.evaluate("([x, y]) => whiteboard.toWorld(x, y)", [x, y])
+
+
+def test_drag_a_box_type_and_it_appears_on_the_other_device(browser, server):
+    mac, other = open_pages(browser, server.port)
+    mac.click(TEXT_MAC)
+    drag(mac, (300, 200), (620, 320))
+    mac.wait_for_selector(EDITOR, state="visible")
+    mac.keyboard.type("牛顿第二定律")
+    wait_text(other, "牛顿第二定律")  # 边打边同步
+    mac.mouse.click(900, 600)  # 点别处结束
+    mac.wait_for_selector(EDITOR, state="hidden")
+    [box] = texts(other)
+    x0, y0 = world(mac, 300, 200)
+    x1, y1 = world(mac, 620, 320)
+    assert abs(box["p"][0] - x0) < 1 and abs(box["p"][1] - y0) < 1
+    assert abs(box["p"][3] - x1) < 1 and abs(box["p"][4] - y1) < 1
+
+
+def test_the_t_key_picks_text_and_a_click_types_without_a_box(browser, server):
+    """点一下就打字（照 Excalidraw）：只有光标、不画框，字往右长，回车才换行。"""
+    mac, other = open_pages(browser, server.port)
+    mac.mouse.move(500, 400)
+    mac.keyboard.press("t")
+    assert mac.get_attribute(TEXT_MAC, "aria-pressed") == "true"
+    mac.mouse.click(400, 300)
+    mac.wait_for_selector(EDITOR, state="visible")
+    assert mac.is_hidden("#ui .text-frame")  # 编辑中没有框
+    line = "物体的加速度与所受合力成正比，与质量成反比，加速度的方向与合力的方向相同"
+    mac.keyboard.type(line)
+    mac.keyboard.press("Enter")
+    mac.keyboard.type("F = ma")
+    mac.keyboard.press("Escape")
+    wait_text(other, line + "\nF = ma")
+    [box] = texts(other)
+    assert box["br"] is None  # 只在回车处换行
+    width = box["p"][3] - box["p"][0]
+    assert width > 25 * box["fs"]  # 一长行没有被框住，框跟着字变宽
+    height = box["p"][4] - box["p"][1]
+    assert 2 * box["fs"] < height < 4 * box["fs"]  # 两行高
+    # 字的开头就在点的地方
+    x0, _ = world(mac, 400, 300)
+    assert abs(box["p"][0] + 0.4 * box["fs"] - x0) < 1
+    # 在空白处字在屏幕上大约 17 点
+    assert 14 <= box["fs"] * scale(mac) <= 20
+
+
+def test_an_empty_box_is_not_kept_and_leaves_nothing_to_undo(browser, server):
+    mac, other = open_pages(browser, server.port)
+    mac.click(TEXT_MAC)
+    drag(mac, (300, 200), (600, 300))
+    mac.wait_for_selector(EDITOR, state="visible")
+    mac.keyboard.press("Escape")
+    mac.wait_for_selector(EDITOR, state="hidden")
+    assert texts(mac) == [] and texts(other) == []
+    assert mac.get_attribute('#toolbar button[title="撤销"]', "disabled") is not None
+
+
+def test_undo_removes_a_new_box_in_one_step_and_redo_brings_it_back(browser, server):
+    mac, other = open_pages(browser, server.port)
+    mac.click(TEXT_MAC)
+    drag(mac, (300, 200), (600, 300))
+    mac.keyboard.type("第一行")
+    mac.keyboard.press("Enter")
+    mac.keyboard.type("第二行")
+    mac.keyboard.press("Escape")
+    wait_text(other, "第一行\n第二行")
+    mac.keyboard.press("Meta+z")
+    wait_strokes(other, 0)
+    mac.keyboard.press("Meta+Shift+z")
+    wait_text(other, "第一行\n第二行")
+
+
+def test_click_a_box_to_change_its_text_and_undo_goes_back_to_before(browser, server):
+    mac, other = open_pages(browser, server.port)
+    mac.click(TEXT_MAC)
+    drag(mac, (300, 200), (600, 300))
+    mac.keyboard.type("加速度")
+    mac.keyboard.press("Escape")
+    wait_text(other, "加速度")
+    mac.mouse.click(560, 260)  # 点在框里：接着改，光标在点的地方（这里在字的后面）
+    mac.wait_for_selector(EDITOR, state="visible")
+    mac.keyboard.press("End")
+    mac.keyboard.type("与合力成正比")
+    mac.keyboard.press("Escape")
+    wait_text(other, "加速度与合力成正比")
+    assert len(texts(other)) == 1
+    mac.keyboard.press("Meta+z")
+    wait_text(other, "加速度")
+
+
+def test_long_text_wraps_inside_the_box_and_the_box_grows_down(browser, server):
+    mac, other = open_pages(browser, server.port)
+    mac.click(TEXT_MAC)
+    drag(mac, (300, 200), (460, 240))
+    mac.keyboard.type("物体的加速度与所受合力成正比，与质量成反比，加速度的方向与合力的方向相同")
+    mac.keyboard.press("Escape")
+    wait_text(other, "物体的加速度与所受合力成正比，与质量成反比，加速度的方向与合力的方向相同")
+    [box] = texts(other)
+    assert box["br"], "长的一行要在框里换行"
+    drawn_bottom = world(mac, 460, 240)[1]
+    grown = other.evaluate(
+        "() => { const s = whiteboard.state.strokes.find((s) => s.tool === 'text'); return whiteboard.strokeBBox(s).y1; }"
+    )
+    assert grown > drawn_bottom + box["fs"]  # 字多了框往下长，不裁字
+
+
+def test_a_box_being_edited_on_one_device_cannot_be_edited_on_another(browser, server):
+    mac, other = open_pages(browser, server.port)
+    mac.click(TEXT_MAC)
+    drag(mac, (300, 200), (600, 300))
+    mac.keyboard.type("实验结论")
+    wait_text(other, "实验结论")
+    other.tap(TEXT_MAC)
+    # 另一台设备上这个框标着谁在改；点它不进入编辑
+    other.wait_for_selector("#ui .text-lock:has-text('正在编辑')")
+    x0, y0, x1, y1 = other.evaluate(
+        "() => { const s = whiteboard.state.strokes.find((s) => s.tool === 'text'); const b = whiteboard.strokeBBox(s); "
+        "const [a, c] = [whiteboard.viewport.toScreen(b.x0, b.y0), whiteboard.viewport.toScreen(b.x1, b.y1)]; "
+        "const r = document.getElementById('stage').getBoundingClientRect(); return [a[0] + r.left, a[1] + r.top, c[0] + r.left, c[1] + r.top]; }"
+    )
+    other.touchscreen.tap((x0 + x1) / 2, (y0 + y1) / 2)
+    other.wait_for_selector(".notice:has-text('正在编辑这个文字框')")
+    assert other.is_hidden(EDITOR)
+    # Mac 改完之后就能改了
+    mac.keyboard.press("Escape")
+    other.wait_for_selector("#ui .text-lock", state="detached")
+    other.touchscreen.tap((x0 + x1) / 2, (y0 + y1) / 2)
+    other.wait_for_selector(EDITOR, state="visible")
+
+
+def test_pinyin_still_being_composed_is_not_sent_to_other_devices(browser, server):
+    mac, other = open_pages(browser, server.port)
+    # 另一台设备把收到的每一版字都记下来
+    other.evaluate(
+        "() => { window.__seen = []; whiteboard.on('change', () => { for (const s of whiteboard.state.strokes) "
+        "if (s.tool === 'text') window.__seen.push(s.x); }); }"
+    )
+    mac.click(TEXT_MAC)
+    drag(mac, (300, 200), (600, 300))
+    mac.wait_for_selector(EDITOR, state="visible")
+    mac.keyboard.type("答：")
+    wait_text(other, "答：")
+    cdp = mac.context.new_cdp_session(mac)
+    for typed in ("n", "ni", "niu"):
+        cdp.send("Input.imeSetComposition", {"text": typed, "selectionStart": len(typed), "selectionEnd": len(typed)})
+    # 组字停在 niu 上超过一次同步的间隔：这时候要是会发，就已经发出去了
+    wait_page_ms(mac, 2 * app_constant("whiteboard/web/static/js/text-tool.js", "SYNC_MS"))
+    cdp.send("Input.insertText", {"text": "牛"})
+    wait_text(other, "答：牛")
+    seen = other.evaluate("() => window.__seen")
+    assert not any("n" in text for text in seen), seen
+    mac.keyboard.press("Escape")
+    # 整次输入撤销一步
+    mac.keyboard.press("Meta+z")
+    other.wait_for_function("() => !whiteboard.state.strokes.some((s) => s.tool === 'text')")
+
+
+# ------------------------------------------------------------------ 选中、挪、改大小、格式条
+
+SELECTION = "#ui .text-selection"
+BAR = "#ui .text-format"
+
+
+def box_on_screen(page):
+    """第一个文字框（含往下长的部分）在屏幕上的 [x0, y0, x1, y1]。"""
+    return page.evaluate(
+        "() => { const s = whiteboard.state.strokes.find((s) => s.tool === 'text'); const b = whiteboard.strokeBBox(s); "
+        "const [a, c] = [whiteboard.viewport.toScreen(b.x0, b.y0), whiteboard.viewport.toScreen(b.x1, b.y1)]; "
+        "const r = document.getElementById('stage').getBoundingClientRect(); return [a[0] + r.left, a[1] + r.top, c[0] + r.left, c[1] + r.top]; }"
+    )
+
+
+def typed_box(mac, other, text="牛顿第二定律", start=(300, 200), end=(600, 300)):
+    """拖一个框、打字、按 Esc：框留在选中的样子。"""
+    mac.click(TEXT_MAC)
+    drag(mac, start, end)
+    mac.wait_for_selector(EDITOR, state="visible")
+    mac.keyboard.type(text)
+    mac.keyboard.press("Escape")
+    wait_text(other, text)
+    mac.wait_for_selector(SELECTION, state="visible")
+
+
+def test_escape_leaves_the_box_selected_with_eight_handles_and_the_format_bar(browser, server):
+    mac, other = open_pages(browser, server.port)
+    typed_box(mac, other)
+    assert mac.locator(f"{SELECTION} .text-handle").count() == 8
+    bar = mac.locator(BAR).bounding_box()
+    x0, y0, _, _ = box_on_screen(mac)
+    assert bar["y"] + bar["height"] <= y0  # 格式条在框的上方
+    assert abs(bar["x"] - x0) < 2
+    assert mac.locator(f"{BAR} .tf-number").inner_text() == str(round(texts(mac)[0]["fs"]))
+    mac.mouse.click(900, 650)  # 点空白处：取消选中，不新建
+    mac.wait_for_selector(SELECTION, state="hidden")
+    assert mac.is_hidden(BAR) and len(texts(mac)) == 1
+
+
+def test_drag_a_box_to_move_it_and_undo_puts_it_back(browser, server):
+    mac, other = open_pages(browser, server.port)
+    typed_box(mac, other)
+    before = texts(other)[0]["p"]
+    drag(mac, (450, 215), (550, 415))
+    k = 1 / scale(mac)
+    other.wait_for_function(
+        "(want) => { const s = whiteboard.state.strokes.find((s) => s.tool === 'text'); return s && Math.abs(s.p[1] - want) < 1; }",
+        arg=before[1] + 200 * k,
+    )
+    after = texts(other)[0]["p"]
+    assert abs(after[0] - (before[0] + 100 * k)) < 1
+    assert texts(other)[0]["x"] == "牛顿第二定律"
+    mac.keyboard.press("Meta+z")
+    other.wait_for_function(
+        "(want) => Math.abs(whiteboard.state.strokes.find((s) => s.tool === 'text').p[1] - want) < 1", arg=before[1]
+    )
+
+
+def test_corner_resizes_like_a_window_and_keeps_the_type_size(browser, server):
+    mac, other = open_pages(browser, server.port)
+    typed_box(mac, other, "物体的加速度与所受合力成正比，与质量成反比")
+    fs = texts(other)[0]["fs"]
+    x0, y0, x1, y1 = box_on_screen(mac)
+    drag(mac, (x1, y1), (x1 - 150, y1 + 120))
+    other.wait_for_function(
+        "(w) => { const s = whiteboard.state.strokes.find((s) => s.tool === 'text'); return s.p[3] - s.p[0] < w; }",
+        arg=(x1 - x0 - 100) / scale(mac),
+    )
+    box = texts(other)[0]
+    assert box["fs"] == fs  # 字号不变
+    assert box["br"], "变窄之后重新换行"
+    assert box["p"][4] - box["p"][1] > (y1 - y0) / scale(mac)  # 也变高了
+
+
+def test_the_bottom_edge_cannot_go_above_the_last_line(browser, server):
+    mac, other = open_pages(browser, server.port)
+    typed_box(mac, other, "第一行\n第二行\n第三行", start=(300, 200), end=(600, 420))
+    x0, y0, x1, y1 = box_on_screen(mac)
+    drag(mac, ((x0 + x1) / 2, y1), ((x0 + x1) / 2, y0 + 10))
+    other.wait_for_function(
+        "(h) => { const s = whiteboard.state.strokes.find((s) => s.tool === 'text'); return s.p[4] - s.p[1] < h; }",
+        arg=(y1 - y0) / scale(mac) - 1,
+    )
+    box = texts(other)[0]
+    assert box["p"][4] - box["p"][1] >= 3 * 1.4 * box["fs"]  # 三行字还装得下
+
+
+def test_the_format_bar_changes_size_colour_and_bold(browser, server):
+    mac, other = open_pages(browser, server.port)
+    typed_box(mac, other, "加速度")
+    fs = texts(other)[0]["fs"]
+    mac.click(f"{BAR} .tf-size")
+    items = mac.locator("#ui .text-format-menu [role=menuitemradio]")
+    assert items.count() == 4
+    items.nth(2).click()  # 大那一档
+    other.wait_for_function("(fs) => whiteboard.state.strokes[0].fs > fs * 1.4", arg=fs)
+    mac.click(f"{BAR} .tf-color")
+    mac.click('#ui .text-format-menu [aria-label="红色"]')
+    other.wait_for_function("() => whiteboard.state.strokes[0].color === '#ff3b30'")
+    mac.click(f"{BAR} .tf-bold")
+    other.wait_for_function("() => JSON.stringify(whiteboard.state.strokes[0].b) === '[0,3]'")
+    assert mac.get_attribute(f"{BAR} .tf-bold", "aria-pressed") == "true"
+    # 下一次新建的框用上次选的大小和颜色
+    mac.mouse.click(900, 650)
+    mac.mouse.click(400, 600)
+    mac.keyboard.type("F")
+    mac.keyboard.press("Escape")
+    wait_text(other, "F")
+    new = [t for t in texts(other) if t["x"] == "F"][0]
+    assert new["fs"] > fs * 1.4
+    assert other.evaluate("() => whiteboard.state.strokes.find((s) => s.x === 'F').color") == "#ff3b30"
+
+
+def test_bold_while_typing_applies_to_the_selected_words_only(browser, server):
+    mac, other = open_pages(browser, server.port)
+    mac.click(TEXT_MAC)
+    mac.mouse.click(400, 300)
+    mac.keyboard.type("牛顿第二定律：F = ma")
+    for _ in range(8):
+        mac.keyboard.press("Shift+ArrowLeft")
+    mac.keyboard.press("Meta+b")
+    mac.keyboard.press("Escape")
+    other.wait_for_function("() => JSON.stringify((whiteboard.state.strokes[0] || {}).b) === '[5,13]'")
+
+
+def test_delete_removes_a_selected_box_and_undo_brings_it_back(browser, server):
+    mac, other = open_pages(browser, server.port)
+    typed_box(mac, other)
+    mac.keyboard.press("Backspace")
+    wait_strokes(other, 0)
+    mac.keyboard.press("Meta+z")
+    wait_text(other, "牛顿第二定律")
+
+
+def test_the_lasso_picks_up_text_boxes_with_ink_and_moves_them(browser, server):
+    mac, other = open_pages(browser, server.port)
+    typed_box(mac, other, "受力分析")
+    before = texts(other)[0]["p"]
+    mac.click('#toolbar button[title="套索"]')
+    ring = [(260, 180), (640, 180), (640, 330), (260, 330), (260, 180)]
+    mac.mouse.move(*ring[0])
+    mac.mouse.down()
+    for point in ring[1:]:
+        mac.mouse.move(*point, steps=4)
+    mac.mouse.up()
+    mac.wait_for_selector("#ui .lasso-outline", state="visible")
+    drag(mac, (450, 230), (450, 430))
+    other.wait_for_function(
+        "(want) => Math.abs(whiteboard.state.strokes.find((s) => s.tool === 'text').p[1] - want) < 1",
+        arg=before[1] + 200 / scale(mac),
+    )
+    assert texts(other)[0]["x"] == "受力分析"
+
+
+# ------------------------------------------------------------------ 默认字号、颜色从周围来
+
+DROP_FILE = """([name, type, base64]) => {
+  const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+  const data = new DataTransfer();
+  data.items.add(new File([bytes], name, { type }));
+  for (const kind of ["dragover", "drop"]) {
+    window.dispatchEvent(new DragEvent(kind, { dataTransfer: data, bubbles: true, cancelable: true }));
+  }
+}"""
+
+
+def text_pdf(font_size=11, size=(595, 842)):
+    """一页有文字层的 PDF：一行标题，十行正文（字号 ``font_size``）。"""
+    ops = ["BT", f"/F1 20 Tf 1 0 0 1 72 {size[1] - 72} Tm (Title) Tj"]
+    for i in range(10):
+        ops.append(f"/F1 {font_size} Tf 1 0 0 1 72 {size[1] - 120 - i * font_size * 1.6} Tm (Body line {i}) Tj")
+    ops.append("ET")
+    stream = "\n".join(ops).encode()
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {size[0]} {size[1]}] /Contents 4 0 R "
+        "/Resources << /Font << /F1 5 0 R >> >> >>".encode(),
+        b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for number, body in enumerate(objects, 1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n" % number + body + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+    for offset in offsets:
+        out += b"%010d 00000 n \n" % offset
+    out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, xref)
+    return bytes(out)
+
+
+def drop(page, name, kind, data):
+    before = page.evaluate("() => whiteboard.state.id")
+    page.evaluate(DROP_FILE, [name, kind, base64.b64encode(data).decode()])
+    page.wait_for_function(
+        "(was) => whiteboard.state.id !== was && !!(whiteboard.state.meta.data || {}).doc", arg=before, timeout=20000
+    )
+
+
+def page_middle(page):
+    """把第一页的中间滚到屏幕中间，返回它的窗口坐标。"""
+    return page.evaluate(
+        """() => {
+          const layer = whiteboard.state.layers.find((l) => l.sheet);
+          const x = layer.x + layer.width / 2;
+          const y = layer.y + (layer.height || layer.width) / 2;
+          const v = whiteboard.viewport;
+          v.x = whiteboard.renderer.viewW / 2 - x * v.scale;
+          v.y = whiteboard.renderer.viewH / 2 - y * v.scale;
+          whiteboard.renderer.requestFull();
+          whiteboard.emit("view");
+          const rect = whiteboard.input.stage.getBoundingClientRect();
+          return [rect.left + whiteboard.renderer.viewW / 2, rect.top + whiteboard.renderer.viewH / 2];
+        }"""
+    )
+
+
+def type_at(page, x, y, text):
+    page.mouse.click(x, y)
+    page.wait_for_selector(EDITOR, state="visible")
+    page.keyboard.type(text)
+    page.keyboard.press("Escape")
+
+
+def test_text_below_a_box_continues_with_its_size_and_colour(browser, server):
+    mac, other = open_pages(browser, server.port)
+    typed_box(mac, other, "第一点", start=(300, 200), end=(600, 260))
+    mac.click(f"{BAR} .tf-size")
+    mac.locator("#ui .text-format-menu [role=menuitemradio]").nth(3).click()
+    mac.click(f"{BAR} .tf-color")
+    mac.click('#ui .text-format-menu [aria-label="蓝色"]')
+    other.wait_for_function("() => whiteboard.state.strokes[0].color === '#007aff'")
+    first = texts(other)[0]
+    mac.mouse.click(900, 650)  # 取消选中
+    _, _, _, y1 = box_on_screen(mac)
+    type_at(mac, 320, y1 + 12, "第二点")
+    wait_text(other, "第二点")
+    second = [t for t in texts(other) if t["x"] == "第二点"][0]
+    assert second["fs"] == first["fs"]
+    assert other.evaluate("() => whiteboard.state.strokes.find((s) => s.x === '第二点').color") == "#007aff"
+
+
+def test_text_on_a_pdf_page_matches_the_body_text(browser, server):
+    mac, other = open_pages(browser, server.port)
+    drop(mac, "讲义.pdf", "application/pdf", text_pdf(11))
+    mac.click(TEXT_MAC)
+    x, y = page_middle(mac)
+    mac.wait_for_function("() => { const t = whiteboard.text; return t.docSizes && t.docSizes.sizes; }")
+    type_at(mac, x, y, "答：")
+    wait_text(other, "答：")
+    assert texts(other)[0]["fs"] == 11
+
+
+def test_text_next_to_handwriting_matches_its_height(browser, server):
+    mac, other = open_pages(browser, server.port)
+    # 五个手写的「字」，每个大约 40 个单位高
+    k = 1 / scale(mac)
+    for i in range(5):
+        left = 300 + i * 50
+        draw_points = [(left, 300), (left + 20, 340), (left + 30, 300), (left + 10, 330)]
+        mac.mouse.move(*draw_points[0])
+        mac.mouse.down()
+        for point in draw_points[1:]:
+            mac.mouse.move(*point, steps=3)
+        mac.mouse.up()
+    wait_strokes(other, 5)
+    mac.click(TEXT_MAC)
+    type_at(mac, 560, 320, "x")
+    wait_text(other, "x")
+    fs = texts(other)[0]["fs"]
+    assert 30 * k <= fs <= 46 * k
+
+
+def test_zooming_in_makes_new_text_smaller_on_the_board_but_the_same_on_screen(browser, server):
+    mac, other = open_pages(browser, server.port)
+    mac.evaluate("() => { whiteboard.zoom(2); }")
+    mac.click(TEXT_MAC)
+    type_at(mac, 500, 400, "小")
+    wait_text(other, "小")
+    fs = texts(other)[0]["fs"]
+    assert 14 <= fs * scale(mac) <= 20
+
+
+def test_new_text_on_a_dark_page_is_white(browser, server):
+    from PIL import Image
+
+    mac, other = open_pages(browser, server.port)
+    buffer = io.BytesIO()
+    Image.new("RGB", (1200, 800), (24, 32, 48)).save(buffer, "PNG")
+    drop(mac, "幻灯片.png", "image/png", buffer.getvalue())
+    mac.click(TEXT_MAC)
+    x, y = page_middle(mac)
+    mac.wait_for_function(
+        "([x, y]) => { const c = whiteboard.renderer.base; const r = c.width / whiteboard.renderer.viewW; "
+        "const s = whiteboard.input.stage.getBoundingClientRect(); "
+        "const d = c.getContext('2d').getImageData(Math.round((x - s.left) * r), Math.round((y - s.top) * r), 1, 1).data; "
+        "return d[0] < 80 && d[2] < 100; }",
+        arg=[x, y],
+    )  # 页面图片画出来了
+    type_at(mac, x, y, "标题")
+    wait_text(other, "标题")
+    assert other.evaluate("() => whiteboard.state.strokes[0].color") == "#ffffff"
+
+
+# ------------------------------------------------------------------- iPad
+
+TEXT_PK = '#pk-host button[title="文字"]'
+
+
+def test_the_ipad_picker_has_text_after_the_lasso_and_a_pencil_tap_starts_typing(browser, server):
+    mac, ipad = open_pages(browser, server.port, picker=True)
+    enable_pk_picker(ipad)
+    order = ipad.evaluate(
+        """() => ['套索', '文字', '尺子'].map((t) => {
+             const r = document.querySelector(`#pk-host button[title="${t}"]`).getBoundingClientRect();
+             return r.left + r.width / 2;
+           })"""
+    )
+    assert order == sorted(order)
+    # 长条长了一格，所有按钮都还在长条里
+    inside = ipad.evaluate(
+        """() => { const bar = document.querySelector('#pk-host .pk-bar').getBoundingClientRect();
+             return [...document.querySelectorAll('#pk-host .pk-bar > .pk-el')].every((n) => {
+               const r = n.getBoundingClientRect();
+               return r.width === 0 || (r.left >= bar.left - 1 && r.right <= bar.right + 1); }); }"""
+    )
+    assert inside
+    ipad.click(TEXT_PK)
+    assert ipad.get_attribute(TEXT_PK, "aria-pressed") == "true"
+    pencil_stroke(ipad, [(400, 300)])  # Pencil 点一下
+    ipad.wait_for_selector(EDITOR, state="visible")
+    ipad.keyboard.type("加速度")
+    ipad.keyboard.press("Escape")
+    wait_text(mac, "加速度")
+
+
+def test_the_text_being_typed_stays_above_the_ipad_keyboard(browser, server):
+    """屏幕键盘弹出来，可见区域变矮：正在打的字跟着往上挪，不被键盘挡住。"""
+    ipad = open_touch(browser, server.port, picker=True)
+    enable_pk_picker(ipad)
+    ipad.click(TEXT_PK)
+    pencil_stroke(ipad, [(400, 620)])
+    ipad.wait_for_selector(EDITOR, state="visible")
+    ipad.keyboard.type("第一行")
+    size = ipad.viewport_size
+    ipad.set_viewport_size({"width": size["width"], "height": size["height"] - 380})  # 键盘占掉下面一截
+    ipad.wait_for_function(
+        f"() => document.querySelector('{EDITOR}').getBoundingClientRect().bottom <= window.visualViewport.height - 15"
+    )
+    ipad.keyboard.press("Enter")
+    ipad.keyboard.type("第二行")
+    ipad.keyboard.press("Enter")
+    ipad.keyboard.type("第三行")  # 字往下长，还是在键盘上面
+    ipad.wait_for_function(
+        f"() => document.querySelector('{EDITOR}').getBoundingClientRect().bottom <= window.visualViewport.height - 15"
+    )
+
+
+def test_pencil_writing_inside_the_box_goes_to_the_box_not_the_board(browser, server):
+    """iPad 的随手写（Scribble）把 Pencil 在输入框里写的字转成文字：编辑中的框上 Pencil 不能画成笔迹，
+    也不能结束编辑。系统怎么认字测不了（写进发版检查表），这里看笔交没交给框。"""
+    mac, ipad = open_pages(browser, server.port, picker=True)
+    enable_pk_picker(ipad)
+    ipad.click(TEXT_PK)
+    drag_pencil = [(300, 300), (700, 420)]
+    pencil_stroke(ipad, drag_pencil)
+    ipad.wait_for_selector(EDITOR, state="visible")
+    ipad.keyboard.type("力")
+    box = ipad.locator(EDITOR).bounding_box()
+    y = box["y"] + box["height"] / 2
+    pencil_stroke(ipad, [(box["x"] + 60 + 8 * i, y + (6 if i % 2 else -6)) for i in range(12)])
+    assert ipad.is_visible(EDITOR)
+    ipad.keyboard.type("学")
+    ipad.keyboard.press("Escape")
+    wait_text(mac, "力学")
+    assert mac.evaluate("() => whiteboard.state.strokes.filter((s) => s.tool !== 'text').length") == 0

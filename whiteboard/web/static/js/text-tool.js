@@ -1,0 +1,1198 @@
+// 文字工具（docs/backlog/023-text-editing.md）：对角拖出文字框、打字、改字。
+//
+// 文字框是一笔 tool 为 "text" 的笔画（docs/format.md「文字框」），画在画布上（inksync 的 text.js）。
+// 正在编辑的那一个由这里的编辑器（一个 contenteditable）显示，画布上先藏起来，免得重影。
+//
+// 编辑器放在画布外面那一层（和套索同一层）：画布上的触摸事件一律 preventDefault，放在里面的话
+// iPad 上的随手写（Pencil 写字转文字）和系统的文字选择都用不了。编辑器按白板的缩放整体 transform，
+// 里面的排版全用世界单位，所以它分行的位置和 measureBreaks 量的一样，结束编辑时画布上的字不跳。
+//
+// 同步：边打边同步（不在组字时，每 250 毫秒最多发一次），编辑结束记一步撤销：新建的框撤销就删掉，
+// 改过的框撤销回到编辑之前。空着结束的新框直接删掉，不留下也不记撤销。
+
+import { el, isComposing, uid } from "/inksync/util.js";
+import {
+  BOLD_WEIGHT,
+  LINE_HEIGHT,
+  PAD_X,
+  PAD_Y,
+  TEXT_FONT,
+  fillRuns,
+  isText,
+  measureAuto,
+  measureBreaks,
+  textBBox,
+  textLayout,
+  textFrame,
+} from "/inksync/text.js";
+import { reportError } from "/inksync/report.js";
+import { strokeBBox } from "/inksync/stroke.js";
+import { SIZE_STEPS, TEXT_COLORS, TextFormatBar } from "./text-format.js";
+
+const SVG = "http://www.w3.org/2000/svg";
+// 移动不到这么多屏幕像素算点了一下
+const TAP_PX = 6;
+// 新字在屏幕上大约多大（空白处的默认字号，见 contextStyle）
+const SCREEN_TEXT_PX = 17;
+// 编辑中同步的间隔（毫秒）
+const KEEP_CLEAR_PX = 16; // 编辑器底边和屏幕键盘之间至少留这么多
+const SYNC_MS = 250;
+const TEXT_KEY = "whiteboard.text";
+// 八个把手：四角、四边（n 上、s 下、w 左、e 右）
+const HANDLES = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
+// 把手的命中半径（屏幕像素）：手指粗，鼠标准
+const HANDLE_HIT = { mouse: 8, pen: 12, touch: 22 };
+
+function svg(tag, attrs = {}) {
+  const node = document.createElementNS(SVG, tag);
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+  return node;
+}
+
+/** 好看的字号：取整到 0.5 以下的精度（世界单位），同一缩放下每个框一样大。 */
+function tidy(size) {
+  if (size >= 10) return Math.round(size);
+  return Math.round(size * 2) / 2;
+}
+
+/**
+ * 把编辑器里的 DOM 读回字和粗体区间。不同浏览器换行的写法不一样（Chromium 在 pre-wrap 里是
+ * "\n"，WebKit 可能是 <br> 或 <div>），这里都认。
+ */
+export function readEditor(root) {
+  let text = "";
+  const bold = [];
+  let boldStart = -1;
+  const setBold = (on) => {
+    if (on && boldStart < 0) boldStart = text.length;
+    if (!on && boldStart >= 0) {
+      if (text.length > boldStart) bold.push(boldStart, text.length);
+      boldStart = -1;
+    }
+  };
+  const walk = (node, isBold) => {
+    for (const child of node.childNodes) {
+      if (child.nodeType === 3) {
+        const value = child.nodeValue.replace(/​/g, "");
+        if (!value) continue;
+        setBold(isBold);
+        text += value;
+        continue;
+      }
+      if (child.nodeType !== 1) continue;
+      const tag = child.tagName;
+      if (tag === "BR") {
+        // 最后一个 <br> 是浏览器垫着让空行看得见的，不是字
+        if (child === root.lastChild && (!text || text.endsWith("\n"))) continue;
+        setBold(isBold);
+        text += "\n";
+        continue;
+      }
+      if ((tag === "DIV" || tag === "P") && text && !text.endsWith("\n")) {
+        setBold(false);
+        text += "\n";
+      }
+      let childBold = isBold;
+      if (tag === "B" || tag === "STRONG") childBold = true;
+      const weight = child.style && child.style.fontWeight;
+      if (weight) childBold = weight === "bold" || Number(weight) >= 600;
+      walk(child, childBold);
+    }
+  };
+  walk(root, false);
+  setBold(false);
+  // 相邻的区间并起来
+  const merged = [];
+  for (let i = 0; i < bold.length; i += 2) {
+    if (merged.length && merged[merged.length - 1] === bold[i]) merged[merged.length - 1] = bold[i + 1];
+    else merged.push(bold[i], bold[i + 1]);
+  }
+  return { text, bold: merged };
+}
+
+export class TextTool {
+  constructor(app) {
+    this.app = app;
+    this.input = app.input;
+    this.ui = app.ui;
+    this.active = false;
+    this.drag = null;
+    this.session = null;
+    // 选中（没在编辑）的文字框 id：显示蓝框、八个把手和格式条
+    this.selected = null;
+    this.syncTimer = 0;
+    this.composing = false;
+    this.prefs = this.loadPrefs();
+    this.build();
+    this.handler = {
+      down: (event) => this.onDown(event),
+      move: (event) => this.onMove(event),
+      end: (event) => this.onEnd(event),
+      cancel: () => this.cancelDrag(),
+    };
+    app.on("view", () => {
+      this.place();
+      this.renderLocks();
+      this.renderSelection();
+    });
+    app.on("change", () => {
+      this.onBoardChange();
+      this.renderLocks();
+      if (this.selected && !this.app.state.byId.has(this.selected)) this.select(null);
+      else this.renderSelection();
+    });
+    app.on("meta", () => {
+      if (this.session && this.session.board !== app.state.id) this.finish();
+      this.select(null);
+      if (this.active) this.loadDocSizes();
+    });
+    addEventListener("resize", () => {
+      this.place();
+      this.renderSelection();
+      this.keepVisible();
+    }, { passive: true });
+    // iPad 上屏幕键盘弹出来时可见区域变矮（visualViewport），窗口本身不变
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener("resize", () => this.keepVisible(), { passive: true });
+    }
+    document.addEventListener("selectionchange", () => {
+      if (this.session) this.renderSelection();
+    });
+    this.watchTaps();
+  }
+
+  loadPrefs() {
+    const prefs = { color: TEXT_COLORS[0].value, step: 1 };
+    try {
+      const saved = JSON.parse(localStorage.getItem(TEXT_KEY) || "null");
+      if (saved && /^#[0-9a-f]{6}$/i.test(saved.color)) prefs.color = saved.color.toLowerCase();
+      if (saved && [0, 1, 2, 3].includes(saved.step)) prefs.step = saved.step;
+      if (saved && saved.picked === true) prefs.picked = true;
+    } catch (err) {
+      // 忽略：读不了就用默认的黑字、正常大小
+    }
+    return prefs;
+  }
+
+  savePrefs() {
+    try {
+      localStorage.setItem(TEXT_KEY, JSON.stringify(this.prefs));
+    } catch (err) {
+      // 忽略：存不下就下次从默认值开始
+    }
+  }
+
+  build() {
+    this.rect = svg("rect", { class: "text-draft" });
+    this.svg = svg("svg", { class: "text-svg", "aria-hidden": "true" });
+    this.svg.append(this.rect);
+    this.editor = el("div", {
+      class: "text-editor",
+      contenteditable: "true",
+      role: "textbox",
+      "aria-multiline": "true",
+      "aria-label": "文字",
+      spellcheck: "false",
+      hidden: "",
+    });
+    Object.assign(this.editor.style, {
+      fontFamily: TEXT_FONT,
+      lineHeight: String(LINE_HEIGHT),
+    });
+    this.frame = el("div", { class: "text-frame", hidden: "" });
+    this.locks = el("div", { class: "text-locks" });
+    this.selFrame = el("div", { class: "text-selection", hidden: "" }, HANDLES.map((name) => el("i", { class: `text-handle h-${name}` })));
+    this.layer = el("div", { class: "text-layer" }, [this.svg, this.locks, this.selFrame, this.frame, this.editor]);
+    this.ui.root.prepend(this.layer);
+    this.bar = new TextFormatBar(
+      this.layer,
+      {
+        size: (fs) => this.applySize(fs),
+        step: (delta) => this.stepSize(delta),
+        bold: () => this.toggleBold(),
+        color: (value) => this.applyColor(value),
+      },
+      this.app.role !== "mac"
+    );
+
+    const editor = this.editor;
+    editor.addEventListener("beforeinput", (event) => {
+      // 回车：只换行，不让浏览器包一层 <div>
+      if (event.inputType === "insertParagraph") {
+        event.preventDefault();
+        document.execCommand("insertLineBreak");
+      }
+      // 只收纯文字：拖进来的、富文本格式都不要
+      if (event.inputType === "insertFromDrop") event.preventDefault();
+    });
+    editor.addEventListener("paste", (event) => {
+      event.preventDefault();
+      const text = (event.clipboardData && event.clipboardData.getData("text/plain")) || "";
+      if (text) document.execCommand("insertText", false, text.replace(/\r\n?/g, "\n"));
+    });
+    editor.addEventListener("input", () => this.onInput());
+    editor.addEventListener("compositionstart", () => {
+      this.composing = true;
+    });
+    editor.addEventListener("compositionend", () => {
+      this.composing = false;
+      this.onInput();
+    });
+    editor.addEventListener("keydown", (event) => {
+      if (isComposing(event)) return;
+      const meta = event.metaKey || event.ctrlKey;
+      if (event.key === "Escape") {
+        // Esc：结束编辑，框留在选中的样子（Excalidraw 也是这样）
+        event.preventDefault();
+        this.finish(true);
+      } else if (meta && (event.key === "=" || event.key === "+")) {
+        event.preventDefault();
+        this.stepSize(1);
+      } else if (meta && event.key === "-") {
+        event.preventDefault();
+        this.stepSize(-1);
+      } else if (meta && event.key.toLowerCase() === "b") {
+        event.preventDefault();
+        this.toggleBold();
+      }
+    });
+    editor.addEventListener("focusout", (event) => {
+      // 焦点去了格式条之类自己的东西不算结束；去了别处（点了工具栏、切了窗口里的别的输入框）就结束
+      const next = event.relatedTarget;
+      if (next && this.layer.contains(next)) return;
+      setTimeout(() => {
+        if (this.session && document.activeElement !== this.editor && !this.layer.contains(document.activeElement)) {
+          this.finish();
+        }
+      }, 0);
+    });
+  }
+
+  // ------------------------------------------------------------------ 开关
+
+  setActive(on) {
+    this.active = !!on;
+    if (this.active) this.loadDocSizes();
+    if (!this.active) {
+      this.cancelDrag();
+      this.finish();
+      this.select(null);
+    }
+    this.layer.classList.toggle("is-active", this.active);
+  }
+
+  claim() {
+    return this.active ? this.handler : null;
+  }
+
+  canEdit() {
+    return !this.app.locked && !!(this.app.caps && this.app.caps.write) && !this.input.readOnly;
+  }
+
+  // ------------------------------------------------------------------ 坐标
+
+  toClient(x, y) {
+    const rect = this.input.rect();
+    const [sx, sy] = this.app.viewport.toScreen(x, y);
+    return [sx + rect.left, sy + rect.top];
+  }
+
+  toWorld(clientX, clientY) {
+    return this.app.toWorld(clientX, clientY);
+  }
+
+  get scale() {
+    return this.app.viewport.scale;
+  }
+
+  /** 世界坐标 (x, y) 上最上面的那个文字框。 */
+  textAt(x, y) {
+    const slop = 4 / this.scale;
+    const strokes = this.app.state.near(x, y, x, y, slop);
+    let best = null;
+    for (const stroke of strokes) {
+      if (!isText(stroke)) continue;
+      const b = textBBox(stroke);
+      if (x < b.x0 - slop || x > b.x1 + slop || y < b.y0 - slop || y > b.y1 + slop) continue;
+      if (!best || (stroke.n || 0) > (best.n || 0)) best = stroke;
+    }
+    return best;
+  }
+
+  // ------------------------------------------------------------------ 字号
+
+  /**
+   * 新框的字号和颜色从周围已有的东西来，按这个顺序（docs/backlog/023-text-editing.md「默认字号」）：
+   *   1. 接着写：从一段已有文字的下面或右边开始（隔不到一行半），字号和颜色都跟它一样；
+   *   2. 文档板的页面上：这一页正文的字号（服务端从文字层量，扫描页按行高估）；
+   *   3. 手写笔记旁边：附近手写字的高度；
+   *   4. 空白的地方：按当前缩放，新字在屏幕上大约 17 点。
+   * 2 到 4 是「中」那一档，再乘上次选的档（小、中、大、特大）。
+   * 返回 ``{ fs, color }``，color 为 null 时由 defaultColor 决定。
+   */
+  contextStyle(point, excludeId = null) {
+    const follow = this.continuing(point, excludeId);
+    if (follow) return { fs: follow.fs, color: follow.color, base: follow.fs };
+    const base = this.contextBase(point);
+    return { fs: tidy(base * SIZE_STEPS[this.prefs.step]), color: null, base };
+  }
+
+  /** 「中」那一档的字号：文档板正文、附近手写、按缩放，依次往下找。 */
+  contextBase(point) {
+    return this.pageSize(point) || this.handwritingSize(point) || tidy(SCREEN_TEXT_PX / this.scale);
+  }
+
+  /** 1. 接着写：point 在哪个文字框的正下方（一行半以内）或右边（三个字以内）。 */
+  continuing(point, excludeId) {
+    const [x, y] = point;
+    let best = null;
+    let bestD = Infinity;
+    for (const stroke of this.app.state.near(x, y, x, y, 400 / this.scale)) {
+      if (!isText(stroke) || stroke.id === excludeId || !stroke.x) continue;
+      const b = textBBox(stroke);
+      const fs = stroke.fs || 18;
+      const lh = fs * LINE_HEIGHT;
+      let d = Infinity;
+      if (y >= b.y1 - fs * PAD_Y && y <= b.y1 + 1.5 * lh && x >= b.x0 - 2 * fs && x <= b.x1) d = y - b.y1;
+      else if (x >= b.x1 - fs * PAD_X && x <= b.x1 + 3 * fs && y >= b.y0 && y <= b.y1) d = x - b.x1;
+      if (d < bestD) {
+        best = stroke;
+        bestD = d;
+      }
+    }
+    return best;
+  }
+
+  /** 2. 文档板这一页正文的字号（没有、空白页、还没量好都是 null）。 */
+  pageSize(point) {
+    const sizes = this.docSizes && this.docSizes.board === this.app.state.id ? this.docSizes.sizes : null;
+    if (!sizes || !this.app.docPageNear) return null;
+    const page = this.app.docPageNear(point);
+    const size = page ? sizes[page.index] : null;
+    return Number.isFinite(size) && size > 0 ? size : null;
+  }
+
+  /** 先把文档板每页正文的字号取回来（选文字工具、换白板时），新建时就不用等。 */
+  async loadDocSizes() {
+    const board = this.app.state.id;
+    const doc = this.app.state.meta && this.app.state.meta.data && this.app.state.meta.data.doc;
+    if (!board || !doc || (this.docSizes && this.docSizes.board === board && this.docSizes.pages === doc.pages)) return;
+    this.docSizes = { board, pages: doc.pages, sizes: null };
+    try {
+      const response = await fetch(`/api/doc/${encodeURIComponent(board)}/text-sizes`);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const { sizes } = await response.json();
+      if (this.docSizes && this.docSizes.board === board) this.docSizes.sizes = Array.isArray(sizes) ? sizes : null;
+    } catch (err) {
+      // 量不到就按缩放定字号，写字不受影响；记下来方便查
+      reportError("text-tool.loadDocSizes", err);
+    }
+  }
+
+  /**
+   * 3. 附近手写字的高度：point 周围一块地方里的笔画，去掉横线、长线和小点，剩下的高度取中位数。
+   * 至少三笔才算（一两笔可能是画的图）。
+   */
+  handwritingSize(point) {
+    const unit = SCREEN_TEXT_PX / this.scale;
+    const [x, y] = point;
+    const heights = [];
+    for (const stroke of this.app.state.near(x - 12 * unit, y - 3 * unit, x + 12 * unit, y + 3 * unit, 0)) {
+      if (isText(stroke) || stroke.tool === "highlighter") continue;
+      const b = strokeBBox(stroke);
+      const w = b.x1 - b.x0;
+      const h = b.y1 - b.y0;
+      if (h < 0.3 * unit || h > 4 * unit || w > 6 * h) continue;
+      heights.push(h);
+    }
+    if (heights.length < 3) return null;
+    heights.sort((a, b) => a - b);
+    return tidy(heights[Math.floor(heights.length / 2)]);
+  }
+
+  /**
+   * 新框的颜色：自己选过颜色就用选过的；没选过时看底下：深色（深色幻灯片、照片暗处）用白字，否则黑字。
+   */
+  defaultColor(point) {
+    if (this.prefs.picked) return this.prefs.color;
+    return this.darkUnder(point) ? "#ffffff" : TEXT_COLORS[0].value;
+  }
+
+  /** point 底下的画面是不是深色：在画布上取几点算亮度。 */
+  darkUnder(point) {
+    try {
+      const canvas = this.app.renderer.base;
+      const ctx = canvas.getContext("2d");
+      const [sx, sy] = this.app.viewport.toScreen(point[0], point[1]);
+      const ratio = canvas.width / Math.max(1, this.app.renderer.viewW);
+      let sum = 0;
+      let count = 0;
+      for (const dx of [-20, 0, 20]) {
+        for (const dy of [-8, 0, 8]) {
+          const px = Math.round((sx + dx) * ratio);
+          const py = Math.round((sy + dy) * ratio);
+          if (px < 0 || py < 0 || px >= canvas.width || py >= canvas.height) continue;
+          const [r, g, b] = ctx.getImageData(px, py, 1, 1).data;
+          sum += (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+          count += 1;
+        }
+      }
+      return count > 0 && sum / count < 0.42;
+    } catch (err) {
+      // 忽略：读不到画面（例如画布被跨域图片污染）就按浅色底，用黑字
+      return false;
+    }
+  }
+
+  // ------------------------------------------------------------------ 指针
+
+  onDown(event) {
+    if (!this.canEdit()) return false;
+    // 手指（没开手指书写）：拖动照常平移白板，点一下由 watchTaps 处理
+    if (event.pointerType === "touch" && !this.input.fingerDraw) return false;
+    const from = [event.clientX, event.clientY];
+    const type = event.pointerType;
+    if (this.session) {
+      // 编辑中点了编辑器外面：先结束这次编辑，这一下不新建
+      this.finish();
+      this.drag = { mode: "none", from, type };
+      return true;
+    }
+    const selected = this.selectedStroke();
+    const handle = selected ? this.handleAt(from[0], from[1], type) : null;
+    if (handle) {
+      this.drag = { mode: "resize", handle, from, type, moved: false, original: stripCache(selected) };
+      return true;
+    }
+    const at = this.toWorld(from[0], from[1]);
+    const hit = this.textAt(at[0], at[1]);
+    if (hit) {
+      // 按在文字框上：点一下是改字，拖动是挪框
+      this.drag = { mode: "press", from, type, start: at, moved: false, original: stripCache(hit) };
+      return true;
+    }
+    if (this.selected) {
+      // 选着一个框时点空白处：只是取消选中，不新建
+      this.select(null);
+      this.drag = { mode: "none", from, type };
+      return true;
+    }
+    this.drag = { mode: "create", from, start: at, end: at, type, moved: false };
+    return true;
+  }
+
+  onMove(event) {
+    const drag = this.drag;
+    if (!drag || drag.mode === "none") return;
+    const at = [event.clientX, event.clientY];
+    if (Math.hypot(at[0] - drag.from[0], at[1] - drag.from[1]) >= TAP_PX) drag.moved = true;
+    if (!drag.moved) return;
+    const world = this.toWorld(at[0], at[1]);
+    if (drag.mode === "create") {
+      drag.end = world;
+      this.renderDraft();
+      return;
+    }
+    if (drag.mode === "press") {
+      if (this.lockedBy(drag.original.id)) return; // 别的设备正在改的框不让挪
+      drag.mode = "move";
+      this.select(drag.original.id);
+    }
+    if (drag.mode === "move") {
+      const dx = world[0] - drag.start[0];
+      const dy = world[1] - drag.start[1];
+      drag.next = moved(drag.original, dx, dy);
+    } else if (drag.mode === "resize") {
+      drag.next = resized(drag.original, drag.handle, world);
+    }
+    this.preview(drag.next);
+  }
+
+  onEnd(event) {
+    const drag = this.drag;
+    this.drag = null;
+    this.hideDraft();
+    if (!drag || drag.mode === "none") return;
+    if (drag.mode === "create") {
+      if (!drag.moved) this.tap(drag.from[0], drag.from[1]);
+      else this.create(drag.start, drag.end);
+      return;
+    }
+    if (drag.mode === "press") {
+      this.tap(drag.from[0], drag.from[1]);
+      return;
+    }
+    if (!drag.moved || !drag.next) return;
+    // 松手：先把本机的放回原样，再整个换成新的（发 update、记一步撤销）
+    this.app.state.update([{ ...drag.original }]);
+    this.app.updateStrokes([withBreaks(drag.next)]);
+    this.select(drag.original.id);
+  }
+
+  /** 拖动、改大小的过程中只改本机（不发、不记撤销），松手时一次发出去。 */
+  preview(stroke) {
+    if (!stroke) return;
+    this.app.state.update([{ ...stroke }]);
+    this.app.renderer.requestFull();
+    this.renderSelection();
+  }
+
+  /** 点了一下：点在文字框上就改它，点在空白处放一个新框（选着框时只取消选中）。别的设备正在改的框不让进。 */
+  tap(clientX, clientY) {
+    const point = this.toWorld(clientX, clientY);
+    const hit = this.textAt(point[0], point[1]);
+    if (!hit) {
+      if (this.selected) this.select(null);
+      else this.create(point, null);
+      return;
+    }
+    const other = this.lockedBy(hit.id);
+    if (other) {
+      this.ui.message(`${other.label} 正在编辑这个文字框`, "info", 2500);
+      return;
+    }
+    this.edit(hit, [clientX, clientY]);
+  }
+
+  // ------------------------------------------------------------------ 别的设备在改
+
+  editingId() {
+    return this.session && this.session.sent ? this.session.id : null;
+  }
+
+  /** 正在改这个框的另一台设备（devices 名单里的一项），没有就是 null。 */
+  lockedBy(id) {
+    const self = this.app.net && this.app.net.clientId;
+    return (this.app.devices || []).find((device) => device.id !== self && device.editing === id) || null;
+  }
+
+  /**
+   * 设备名单变了：两台设备几乎同时开始改同一个框时，连接 id 小的那台留下，另一台结束编辑
+   * （已经打的字照常保存）；再把别的设备正在改的框标出来。
+   */
+  onDevices() {
+    const session = this.session;
+    const self = this.app.net && this.app.net.clientId;
+    if (session && session.sent) {
+      const other = this.lockedBy(session.id);
+      if (other && self && other.id < self) {
+        this.finish();
+        this.ui.message(`${other.label} 正在编辑这个文字框`, "info", 2500);
+      }
+    }
+    this.renderLocks();
+  }
+
+  /** 别的设备正在改的框上方挂一个小标签：某某正在编辑。 */
+  renderLocks() {
+    const board = this.app.state.id;
+    const self = this.app.net && this.app.net.clientId;
+    const labels = [];
+    for (const device of this.app.devices || []) {
+      if (device.id === self || !device.editing || !device.view || device.view.board !== board) continue;
+      const stroke = this.app.state.byId.get(device.editing);
+      if (!stroke) continue;
+      labels.push({ stroke, text: `${device.label} 正在编辑` });
+    }
+    const root = this.layer.getBoundingClientRect();
+    const nodes = labels.map(({ stroke, text }) => {
+      const box = textBBox(stroke);
+      const [left, top] = this.toClient(box.x0, box.y0);
+      return el("div", {
+        class: "text-lock",
+        text,
+        style: { left: `${left - root.left}px`, top: `${top - root.top}px` },
+      });
+    });
+    this.locks.replaceChildren(...nodes);
+  }
+
+  /**
+   * 手指点一下（没开手指书写时手指在白板上是平移，不经过 onDown）：落下、抬起之间没怎么动、
+   * 没有第二根手指，就当点了一下。
+   */
+  watchTaps() {
+    let tap = null;
+    addEventListener(
+      "pointerdown",
+      (event) => {
+        if (event.pointerType !== "touch" || !this.active || this.input.fingerDraw) return;
+        if (!this.input.stage.contains(event.target)) return;
+        tap = tap ? null : { id: event.pointerId, x: event.clientX, y: event.clientY, at: performance.now() };
+      },
+      true
+    );
+    addEventListener(
+      "pointermove",
+      (event) => {
+        if (tap && tap.id === event.pointerId && Math.hypot(event.clientX - tap.x, event.clientY - tap.y) >= TAP_PX) tap = null;
+      },
+      true
+    );
+    addEventListener(
+      "pointerup",
+      (event) => {
+        if (!tap || tap.id !== event.pointerId) return;
+        const quick = performance.now() - tap.at < 500;
+        const { x, y } = tap;
+        tap = null;
+        if (!quick || !this.active || !this.canEdit()) return;
+        if (this.session) this.finish();
+        else this.tap(x, y);
+      },
+      true
+    );
+    addEventListener("pointercancel", () => (tap = null), true);
+  }
+
+  cancelDrag() {
+    const drag = this.drag;
+    this.drag = null;
+    this.hideDraft();
+    if (drag && drag.original && drag.next) {
+      this.app.state.update([{ ...drag.original }]);
+      this.app.renderer.requestFull();
+      this.renderSelection();
+    }
+  }
+
+  renderDraft() {
+    const drag = this.drag;
+    if (!drag || !drag.start) return;
+    const [ax, ay] = this.toClient(...drag.start);
+    const [bx, by] = this.toClient(...drag.end);
+    const root = this.layer.getBoundingClientRect();
+    this.rect.setAttribute("x", String(Math.min(ax, bx) - root.left));
+    this.rect.setAttribute("y", String(Math.min(ay, by) - root.top));
+    this.rect.setAttribute("width", String(Math.abs(bx - ax)));
+    this.rect.setAttribute("height", String(Math.abs(by - ay)));
+    this.svg.classList.add("is-drafting");
+  }
+
+  hideDraft() {
+    this.svg.classList.remove("is-drafting");
+  }
+
+  // ------------------------------------------------------------------ 新建、编辑
+
+  /**
+   * 新建文字框。``end`` 为空（点了一下）或拖得太小：在点的地方放一个默认宽度、一行高的框。
+   * 拖出来的框比一行字还矮：字缩小到放得下；框再大字也不变大。
+   */
+  create(start, end) {
+    const style = this.contextStyle(start);
+    let fs = style.fs;
+    let x0 = start[0];
+    let y0 = start[1];
+    let x1;
+    let y1;
+    const minWidth = 2 * fs + 2 * fs * PAD_X;
+    let auto = false;
+    if (!end || Math.abs(end[0] - start[0]) < minWidth) {
+      // 点一下（或拖得太小）：自动宽度的字，像 Excalidraw 一样只有光标没有框，字往右长，
+      // 想换行就按回车。光标落在点的地方：第一行字的左边和中间对着这一点
+      auto = true;
+      const height = fs * (LINE_HEIGHT + 2 * PAD_Y);
+      x0 -= fs * PAD_X;
+      y0 -= height / 2;
+      x1 = x0 + 2 * fs * PAD_X + 1;
+      y1 = y0 + height;
+    } else {
+      x0 = Math.min(start[0], end[0]);
+      x1 = Math.max(start[0], end[0]);
+      y0 = Math.min(start[1], end[1]);
+      y1 = Math.max(start[1], end[1]);
+      const room = (y1 - y0) / (LINE_HEIGHT + 2 * PAD_Y);
+      if (room < fs) fs = tidy(Math.max(1, room));
+    }
+    const stroke = {
+      id: uid(12),
+      tool: "text",
+      color: style.color || this.defaultColor(start),
+      w: 1,
+      p: [x0, y0, 0, x1, y1, 0],
+      x: "",
+      fs,
+      dev: this.app.role,
+    };
+    if (auto) stroke.aw = 1;
+    this.open(stroke, null, null);
+  }
+
+  /** 编辑已有的文字框，光标放在点的地方。 */
+  edit(stroke, clientPoint) {
+    this.open({ ...stroke }, { ...stroke }, clientPoint);
+  }
+
+  open(stroke, before, clientPoint) {
+    this.finish();
+    this.select(null);
+    this.session = {
+      id: stroke.id,
+      board: this.app.state.id,
+      stroke,
+      before: before ? stripCache(before) : null,
+      sent: !!before,
+    };
+    this.app.renderer.setHidden([stroke.id]);
+    const editor = this.editor;
+    editor.hidden = false;
+    fillRuns(editor, stroke);
+    this.place();
+    editor.focus({ preventScroll: true });
+    this.placeCaret(clientPoint);
+    this.renderSelection();
+    this.keepVisible();
+    this.app.emit("textediting", { id: stroke.id });
+  }
+
+  placeCaret(clientPoint) {
+    const selection = getSelection();
+    let range = null;
+    if (clientPoint) {
+      const [x, y] = clientPoint;
+      if (document.caretRangeFromPoint) range = document.caretRangeFromPoint(x, y);
+      else if (document.caretPositionFromPoint) {
+        const pos = document.caretPositionFromPoint(x, y);
+        if (pos) {
+          range = document.createRange();
+          range.setStart(pos.offsetNode, pos.offset);
+        }
+      }
+      if (range && !this.editor.contains(range.startContainer)) range = null;
+    }
+    if (!range) {
+      range = document.createRange();
+      range.selectNodeContents(this.editor);
+      range.collapse(false);
+    }
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
+
+  /**
+   * 正在编辑的字别被屏幕键盘（或者变矮的窗口）挡住：编辑器的底边低于可见区域时把白板往上推，
+   * 推到底边露出来为止，但不把顶边推出去。字多了往下长时也走这里。
+   */
+  keepVisible() {
+    if (!this.session || this.editor.hidden) return;
+    const view = window.visualViewport;
+    const top = view ? view.offsetTop : 0;
+    const height = view ? view.height : window.innerHeight;
+    const rect = this.editor.getBoundingClientRect();
+    const overflow = rect.bottom - (top + height - KEEP_CLEAR_PX);
+    if (overflow <= 0) return;
+    const room = rect.top - (top + KEEP_CLEAR_PX);
+    const shift = Math.min(overflow, Math.max(0, room));
+    if (shift <= 0) return;
+    this.app.viewport.panBy(0, -shift);
+    this.app.renderer.requestFull();
+    this.place();
+    this.renderSelection();
+  }
+
+  /** 编辑器摆到框的位置：排版用世界单位，整体按当前缩放变换。 */
+  place() {
+    const session = this.session;
+    if (!session) return;
+    const stroke = session.stroke;
+    const frame = textFrame(stroke);
+    const fs = stroke.fs;
+    const root = this.layer.getBoundingClientRect();
+    const [left, top] = this.toClient(frame.x0, frame.y0);
+    const style = this.editor.style;
+    // 自动宽度：编辑器跟着字变宽，不换行；定宽的框：宽度是框的宽度，字在里面换行
+    style.width = stroke.aw ? "max-content" : `${frame.x1 - frame.x0}px`;
+    style.minWidth = stroke.aw ? `${2 * fs * PAD_X + 2}px` : "";
+    style.whiteSpace = stroke.aw ? "pre" : "pre-wrap";
+    style.minHeight = stroke.aw ? "" : `${frame.y1 - frame.y0}px`;
+    style.fontSize = `${fs}px`;
+    style.padding = `${fs * PAD_Y}px ${fs * PAD_X}px`;
+    style.color = stroke.color;
+    style.transform = `translate(${left - root.left}px, ${top - root.top}px) scale(${this.scale})`;
+    this.editor.querySelectorAll("b").forEach((b) => {
+      b.style.fontWeight = String(BOLD_WEIGHT);
+    });
+    this.placeFrame();
+  }
+
+  /** 框的蓝色边（屏幕坐标），跟着编辑器的实际大小（字多了往下长）。 */
+  placeFrame() {
+    const session = this.session;
+    if (!session) {
+      this.frame.hidden = true;
+      return;
+    }
+    // 编辑中不画框（只有光标）；拖出来的定宽框淡淡标出边，知道字会在哪里换行
+    this.frame.classList.toggle("is-hint", true);
+    if (session.stroke.aw) {
+      this.frame.hidden = true;
+      return;
+    }
+    const root = this.layer.getBoundingClientRect();
+    const rect = this.editor.getBoundingClientRect();
+    Object.assign(this.frame.style, {
+      left: `${rect.left - root.left}px`,
+      top: `${rect.top - root.top}px`,
+      width: `${rect.width}px`,
+      height: `${rect.height}px`,
+    });
+    this.frame.hidden = false;
+  }
+
+  /** 编辑器里现在的样子（不含换行位置）。 */
+  current() {
+    const session = this.session;
+    const { text, bold } = readEditor(this.editor);
+    const next = { ...session.stroke, x: text };
+    if (bold.length) next.b = bold;
+    else delete next.b;
+    delete next.br;
+    return next;
+  }
+
+  onInput() {
+    const session = this.session;
+    if (!session) return;
+    session.stroke = this.current();
+    this.placeFrame();
+    this.renderSelection();
+    this.keepVisible();
+    if (this.composing) return; // 拼音还没选字：只在本机显示
+    if (this.syncTimer) return;
+    this.syncTimer = setTimeout(() => {
+      this.syncTimer = 0;
+      this.sync();
+    }, SYNC_MS);
+  }
+
+  /** 把编辑中的字发出去（不记撤销）。空的新框还没发过，就先不发。 */
+  sync() {
+    const session = this.session;
+    if (!session || this.composing) return;
+    const stroke = withBreaks(session.stroke);
+    if (!stroke.x && !session.sent) return;
+    const first = !session.sent;
+    session.sent = true;
+    session.stroke = stroke;
+    this.app.previewStrokes([stroke]);
+    if (first) this.app.emit("textediting", { id: stroke.id }); // 新框发出去了：报给别的设备
+  }
+
+  /** 结束编辑：空的删掉；改了的记一步撤销。``keepSelected``：结束后框留在选中的样子（按 Esc）。 */
+  finish(keepSelected = false) {
+    const session = this.session;
+    if (!session) return;
+    clearTimeout(this.syncTimer);
+    this.syncTimer = 0;
+    this.composing = false;
+    let final = session.stroke;
+    try {
+      final = withBreaks(this.current());
+    } catch (err) {
+      reportError("text-tool.read", err);
+    }
+    this.session = null;
+    try {
+      const exists = this.app.state.byId.has(session.id);
+      if (!final.x) {
+        if (exists) this.app.dropStrokes([session.id]);
+        if (session.before) this.app.pushHistory({ type: "removed", strokes: [session.before] });
+      } else {
+        this.app.previewStrokes([final]);
+        const after = stripCache(this.app.state.byId.get(session.id) || final);
+        if (!session.before) this.app.pushHistory({ type: "added", ids: [session.id], strokes: [after] });
+        else if (changed(session.before, after)) this.app.pushHistory({ type: "updated", before: [session.before], after: [after] });
+      }
+    } catch (err) {
+      reportError("text-tool.finish", err);
+    } finally {
+      this.editor.hidden = true;
+      this.editor.textContent = "";
+      this.frame.hidden = true;
+      this.app.renderer.setHidden([]);
+      if (document.activeElement === this.editor) this.editor.blur();
+      this.app.emit("textediting", { id: null });
+      this.select(keepSelected && this.app.state.byId.has(session.id) ? session.id : null);
+    }
+  }
+
+  /** 别的设备删掉了正在编辑的框：不再编辑，也不把它加回来。 */
+  onBoardChange() {
+    const session = this.session;
+    if (!session || !session.sent) return;
+    if (!this.app.state.byId.has(session.id)) {
+      clearTimeout(this.syncTimer);
+      this.syncTimer = 0;
+      this.session = null;
+      this.editor.hidden = true;
+      this.editor.textContent = "";
+      this.frame.hidden = true;
+      this.app.renderer.setHidden([]);
+      this.app.emit("textediting", { id: null });
+    }
+  }
+
+  /**
+   * 选中文字框（没在编辑）时的键：⌫ 删除、回车改字、Esc 取消选中、⌘B 粗体、⌘+ ⌘− 改字号。
+   * 处理了返回 true，白板的快捷键就不再管这一下。
+   */
+  onKey(event) {
+    const stroke = this.selectedStroke();
+    if (!stroke || this.session) return false;
+    const meta = event.metaKey || event.ctrlKey;
+    if (event.key === "Backspace" || event.key === "Delete") {
+      event.preventDefault();
+      if (this.lockedBy(stroke.id)) return true;
+      this.select(null);
+      this.app.deleteStrokes([stroke.id]);
+      return true;
+    }
+    if (event.key === "Enter" && !meta) {
+      event.preventDefault();
+      if (!this.lockedBy(stroke.id)) this.edit(stroke, null);
+      return true;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      this.select(null);
+      return true;
+    }
+    if (meta && event.key.toLowerCase() === "b") {
+      event.preventDefault();
+      this.toggleBold();
+      return true;
+    }
+    if (meta && (event.key === "=" || event.key === "+")) {
+      event.preventDefault();
+      this.stepSize(1);
+      return true;
+    }
+    if (meta && event.key === "-") {
+      event.preventDefault();
+      this.stepSize(-1);
+      return true;
+    }
+    return false;
+  }
+
+  // ------------------------------------------------------------------ 选中
+
+  selectedStroke() {
+    return this.selected ? this.app.state.byId.get(this.selected) || null : null;
+  }
+
+  select(id) {
+    this.selected = id || null;
+    if (!this.selected) this.bar.closeMenu();
+    this.renderSelection();
+  }
+
+  /** 屏幕上 (clientX, clientY) 落在选中框的哪个把手上，没有就是 null。 */
+  handleAt(clientX, clientY, type) {
+    const stroke = this.selectedStroke();
+    if (!stroke) return null;
+    const b = textBBox(stroke);
+    const [x0, y0] = this.toClient(b.x0, b.y0);
+    const [x1, y1] = this.toClient(b.x1, b.y1);
+    const mx = (x0 + x1) / 2;
+    const my = (y0 + y1) / 2;
+    const spots = { nw: [x0, y0], n: [mx, y0], ne: [x1, y0], e: [x1, my], se: [x1, y1], s: [mx, y1], sw: [x0, y1], w: [x0, my] };
+    const reach = HANDLE_HIT[type] || HANDLE_HIT.mouse;
+    let best = null;
+    let bestD = Infinity;
+    for (const [name, [x, y]] of Object.entries(spots)) {
+      const d = Math.hypot(clientX - x, clientY - y);
+      if (d <= reach && d < bestD) {
+        best = name;
+        bestD = d;
+      }
+    }
+    return best;
+  }
+
+  /** 蓝框、把手（选中时）和格式条（选中或编辑时）摆到位。 */
+  renderSelection() {
+    const root = this.layer.getBoundingClientRect();
+    const stroke = this.session ? null : this.selectedStroke();
+    if (stroke) {
+      const b = textBBox(stroke);
+      const [x0, y0] = this.toClient(b.x0, b.y0);
+      const [x1, y1] = this.toClient(b.x1, b.y1);
+      Object.assign(this.selFrame.style, {
+        left: `${x0 - root.left}px`,
+        top: `${y0 - root.top}px`,
+        width: `${x1 - x0}px`,
+        height: `${y1 - y0}px`,
+      });
+      this.selFrame.hidden = false;
+    } else {
+      this.selFrame.hidden = true;
+    }
+    const target = this.session ? this.session.stroke : stroke;
+    if (!target || !this.active) {
+      this.bar.hide();
+      return;
+    }
+    let rect;
+    if (this.session) {
+      const r = this.editor.getBoundingClientRect();
+      rect = { left: r.left - root.left, top: r.top - root.top, bottom: r.bottom - root.top };
+    } else {
+      const b = textBBox(target);
+      const [x0, y0] = this.toClient(b.x0, b.y0);
+      const [, y1] = this.toClient(b.x1, b.y1);
+      rect = { left: x0 - root.left, top: y0 - root.top, bottom: y1 - root.top };
+    }
+    this.bar.show(rect, {
+      fs: target.fs,
+      presets: this.presets(),
+      scale: this.scale,
+      color: target.color,
+      bold: this.boldState(target),
+    });
+  }
+
+  /** 粗体按钮亮不亮：编辑中看光标处（或选中的字），选中的框看是不是整段都是粗体。 */
+  boldState(stroke) {
+    if (this.session) {
+      try {
+        return document.queryCommandState("bold");
+      } catch (err) {
+        // 忽略：浏览器不支持查询时按钮显示成没按下，粗体照样能切换
+        return false;
+      }
+    }
+    const b = stroke.b || [];
+    return !!stroke.x && b.length === 2 && b[0] === 0 && b[1] === stroke.x.length;
+  }
+
+  // ------------------------------------------------------------------ 格式
+
+  /** 字号菜单里的四档（世界单位）：中那一档是这个框所在的地方新建框会用的字号。 */
+  presets() {
+    const target = this.session ? this.session.stroke : this.selectedStroke();
+    const point = target ? [target.p[0], target.p[1]] : this.app.viewCenter();
+    const base = this.contextBase(point);
+    return SIZE_STEPS.map((factor) => tidy(base * factor));
+  }
+
+  /** 改整个框：编辑中改编辑器里的那份（结束编辑时一起记撤销），选中时直接改（记一步撤销）。 */
+  changeBox(patch) {
+    if (this.session) {
+      this.session.stroke = { ...this.session.stroke, ...patch };
+      this.place();
+      this.onInput();
+      return;
+    }
+    const stroke = this.selectedStroke();
+    if (!stroke || this.lockedBy(stroke.id)) return;
+    this.app.updateStrokes([withBreaks({ ...stripCache(stroke), ...patch })]);
+    this.renderSelection();
+  }
+
+  applySize(fs) {
+    const step = this.presets().findIndex((size) => Math.abs(size - fs) < 0.01);
+    if (step >= 0) {
+      this.prefs.step = step;
+      this.savePrefs();
+    }
+    this.changeBox({ fs });
+  }
+
+  /** 放大、缩小一档：跳到比现在大（小）的下一档；已经是最大（小）的就按 1.25 倍再走。 */
+  stepSize(delta) {
+    const target = this.session ? this.session.stroke : this.selectedStroke();
+    if (!target) return;
+    const fs = target.fs;
+    const presets = this.presets();
+    let next = delta > 0 ? presets.find((size) => size > fs + 0.01) : [...presets].reverse().find((size) => size < fs - 0.01);
+    if (next === undefined) next = tidy(delta > 0 ? fs * 1.25 : fs / 1.25);
+    this.applySize(Math.max(1, next));
+  }
+
+  applyColor(value) {
+    this.prefs.color = value;
+    this.prefs.picked = true;
+    this.savePrefs();
+    this.changeBox({ color: value });
+  }
+
+  /** 粗体：编辑中只管选中的字（没选字时管接下来打的字）；选中的框整段切换。 */
+  toggleBold() {
+    if (this.session) {
+      document.execCommand("bold");
+      this.onInput();
+      return;
+    }
+    const stroke = this.selectedStroke();
+    if (!stroke || !stroke.x) return;
+    const all = this.boldState(stroke);
+    const patch = all ? { b: undefined } : { b: [0, stroke.x.length] };
+    const next = { ...stripCache(stroke), ...patch };
+    if (!next.b) delete next.b;
+    if (this.lockedBy(stroke.id)) return;
+    this.app.updateStrokes([withBreaks(next)]);
+    this.renderSelection();
+  }
+}
+
+/** 平移一个文字框。 */
+function moved(stroke, dx, dy) {
+  const p = stroke.p;
+  return { ...stroke, p: [p[0] + dx, p[1] + dy, 0, p[3] + dx, p[4] + dy, 0] };
+}
+
+/**
+ * 拖把手改大小（方案 B：像改窗口大小，字号不变）。左右边和四角改宽度，按新宽度换行；上下边和四角
+ * 改高度，但不能比字还矮。对边、对角不动。自动宽度的字拖过把手就变成定宽的框。
+ */
+function resized(stroke, handle, [px, py]) {
+  const fs = stroke.fs || 18;
+  const b = textBBox(stroke);
+  let { x0, y0, x1, y1 } = b;
+  const minWidth = 2 * fs + 2 * fs * PAD_X;
+  if (handle.includes("w")) x0 = Math.min(px, x1 - minWidth);
+  if (handle.includes("e")) x1 = Math.max(px, x0 + minWidth);
+  if (handle.includes("n")) y0 = py;
+  if (handle.includes("s")) y1 = py;
+  // 拖过把手的字就有了自己的大小：自动宽度的变成定宽的框
+  let next = { ...stroke, p: [x0, y0, 0, x1, Math.max(y1, y0 + 1), 0] };
+  delete next.aw;
+  next = withBreaks(next);
+  // 不能比字还矮：按新宽度排好之后字要多高，框至少这么高（往上拖上边时上边让开）
+  const need = textLayout({ ...next, p: [x0, 0, 0, x1, 1, 0] }).bottom;
+  if (y1 - y0 < need) {
+    if (handle.includes("n")) y0 = y1 - need;
+    else y1 = y0 + need;
+  }
+  next.p = [x0, y0, 0, x1, y1, 0];
+  return next;
+}
+
+function stripCache(stroke) {
+  const out = {};
+  for (const [key, value] of Object.entries(stroke)) if (!key.startsWith("_")) out[key] = value;
+  return out;
+}
+
+/**
+ * 量好再存：定宽的框量换行位置；自动宽度的字量宽高，框正好包住字。
+ */
+function withBreaks(stroke) {
+  const next = stripCache(stroke);
+  delete next.br;
+  if (next.aw) {
+    const size = measureAuto(next);
+    if (size) next.p = [next.p[0], next.p[1], 0, next.p[0] + size.width, next.p[1] + size.height, 0];
+    return next;
+  }
+  const breaks = measureBreaks(next);
+  if (breaks.length) next.br = breaks;
+  return next;
+}
+
+function changed(a, b) {
+  const keys = ["x", "fs", "color", "b", "br", "p"];
+  return keys.some((key) => JSON.stringify(a[key]) !== JSON.stringify(b[key]));
+}

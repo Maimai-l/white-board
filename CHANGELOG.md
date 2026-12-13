@@ -31,6 +31,12 @@ This file lists the notable changes to the board app and to inksync. The section
 - Export: Clear removes all page frames, and a drag on the board outside the frames draws a new one. Two fingers, the scroll wheel and the trackpad still move the board.
 - Export: PNG pages are exported at 150, 300 or 600 dpi.
 - Export: PDF pages of infinite and note boards contain vector ink, which stays sharp at any zoom.
+- Text: The Text tool, after the lasso, types text on any board. A click places a caret and the text grows to the right; a diagonal drag makes a box whose text wraps.
+- Text: A format bar above a text box changes its size, bold and color. Corners and edges resize the box like a window and the text rewraps.
+- Text: A new text box takes its size from nearby text, the body text of a PDF page or nearby handwriting, and is white on dark pages.
+- Text: Text syncs to every device while typing. A box is edited on one device at a time, and each change is undone in one step.
+- Text: Exported PDFs contain the text as real text that can be selected and searched. PNG exports draw it in the same place as the screen.
+- Tool picker: A Text slot follows the lasso. On the iPad, Apple Pencil writing inside an open text box is turned into text by Scribble.
 - Ink: With Shape recognition on, a stroke becomes a straight line when the Pencil stays still for 0.5 s at its end. One undo brings back the handwritten stroke.
 - Tool picker: Shape recognition is turned on in the More menu, next to Draw with finger. It is off by default and remembered per device.
 - Settings: `update_channel` in the configuration file selects `alpha` test builds or `stable` releases.

@@ -31,6 +31,7 @@ CI runs only Chromium and WebKit on Linux. Apple Pencil input, iPadOS Safari, th
 - [ ] Move the window partly off screen and import a PDF of several pages: dragging the dimmed area behind the import dialog moves the window, and clicking it does not close the dialog. If it does not move or the dialog closes, send a screen recording.
 - [ ] Export (导出): export a PDF and a PNG with two pages selected. The save dialog suggests a name ending in `.pdf` or `.zip`, and the saved files open in Preview. If not, send the log file (白板 menu → 关于白板 → 日志文件) and the suggested name.
 - [ ] Export → 调整: drag a page frame with the trackpad and resize it by a corner; panning with two fingers moves the board, not the frame. If a frame does not follow, send a screen recording.
+- [ ] Text: press `T`, click the board and type “牛顿第二定律 F = ma”, press return and type another line, select a few characters and press ⌘B, then press Esc; use the format bar to change the size step and the color. Then drag a box diagonally and type a long paragraph: it wraps at the box edge. Export a PDF and open it in Preview: the text has the same position, size and line breaks as on screen, can be selected and copied as the original characters, and a search for “定律” finds it. If text is missing, misplaced or copies as garbage, send the exported PDF, a screenshot of the screen and the log line containing `textpdf.font_chain`.
 - [ ] Export → WBZ: the save dialog suggests `<board name>.wbz`. Save it outside the storage directory, then double-click the saved file in Finder: the app opens it as a new board with the same content. If the name is wrong or the board does not open, send the log file and the saved `.wbz`.
 
 ### Window
@@ -113,6 +114,9 @@ CI browsers do not reproduce iPadOS problems where a text field does not accept 
 - [ ] While a board rename is in progress on the iPad, rename another board on the Mac. The iPad keyboard stays open and the typed text is kept.
 - [ ] iOS does not autocorrect or capitalize the first letter while renaming.
 - [ ] When creating a folder in the sidebar, the keyboard does not cover the name field. After the keyboard closes, the layout and the tool picker position are correct.
+- [ ] Text: the tool picker has 文字 (Text) after the lasso (a blue cap and a T on the barrel), and it rises when tapped. Tap the board with the Pencil: a caret appears. Without a hardware keyboard the on-screen keyboard opens and the text being typed stays above it. If not, send a screen recording.
+- [ ] Scribble: first turn on Scribble in the iPad's Settings → Apple Pencil. Open a text box and write “加速度” in it with the Pencil: it turns into typed text, no ink is left on the board and the box stays open. If the writing does not become text, leaves ink or closes the box, send a screen recording.
+- [ ] Text sync: while typing on the iPad, the Mac shows “<the iPad's name> 正在编辑” next to that box and cannot edit it; after Esc on the iPad the Mac can. If not, send screenshots of both.
 
 ### Embedded pad
 

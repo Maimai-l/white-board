@@ -27,6 +27,7 @@ Whiteboard is a Mac app that serves a handwriting board to the local network. Th
 - **Shape recognition.** With it turned on, a stroke whose pen stays still for half a second at the end becomes a straight line; one undo brings back the handwriting. It is off by default and turned on per device next to finger drawing.
 - **Two erasers.** The object eraser deletes the stroke it touches; the pixel eraser removes only the swept area and keeps the ink as vectors.
 - **Lasso.** Ink selected with a loop can be dragged, scaled by its corners, cut, copied, deleted, duplicated and pasted. Every device follows, and each action is undone in one step.
+- **Text.** Click to type, or drag diagonally for a box of fixed width; size, bold and color are changed in the format bar above the box. Every device follows, and exported PDFs contain text that can be selected and searched. See [Text](#text).
 - **Three board kinds**, including document boards for annotating a PDF or an image and exporting it with the ink.
 - **Library.** Folders, search, sorting, duplicating and a trash; right-click menus, multiple selection and shortcuts on the Mac, long-press menus on the iPad.
 - **Offline writing.** Strokes queue locally and in IndexedDB and are sent in order when the connection returns.
@@ -217,7 +218,7 @@ The iPad uses the **tool picker**; every other device uses the **classic toolbar
 
 | | Tool picker (iPad) | Classic toolbar (other devices) |
 | --- | --- | --- |
-| Tools | Pen, marker, highlighter, eraser, lasso; each pen keeps its own color and width | Pen, marker, highlighter, eraser, lasso |
+| Tools | Pen, marker, highlighter, eraser, lasso, text; each pen keeps its own color and width | Pen, marker, highlighter, eraser, lasso, text |
 | Color and width | Tap the tool in use for the width panel; tap the rainbow swatch for the color picker | 颜色与粗细 (Color and width): 8 colors and 5 widths; with the eraser selected, a choice between the object eraser and the pixel eraser instead |
 | Other controls | Undo, redo, ruler; ⋯ menu with auto-minimize, finger drawing, shape recognition and clear board | 撤销 (Undo), 重做 (Redo) and the 更多 (More) menu |
 | Position | Docks to any of the four edges, or shrinks to a circle in a corner | Bottom or left edge, remembered on the device; panels open away from the edge |
@@ -237,6 +238,7 @@ The tool picker is the implementation in [static/vendor](whiteboard/web/static/v
 - Dropped in a corner, the picker shrinks to a circle showing the current tool and expands when the Pencil or the cursor comes near. A finger has no hover and taps the circle.
 - Undo and redo use the board's own history; the buttons follow its state.
 - The picker is hidden while the library is open.
+- A 文字 (Text) slot follows the lasso. Its art is drawn like the vendor tools (a blue cap and a T on the barrel), and the picker is one slot longer.
 - The vendor canvas, ruler and lasso selection are not used. The vendor's lasso and ruler buttons are kept: the lasso selects the board's ink (see [Lasso](#lasso)), and the ruler button turns on the board's own ruler, which has the same look as the vendor ruler (see [Ruler](#ruler)). Opacity is not available because the stroke format has no field for it.
 
 Background blur is turned off while a stroke is in progress. The tool picker is never frosted, because it sits over the writing area.
@@ -288,6 +290,43 @@ On touch devices a menu above the selection offers 剪切 (Cut), 拷贝 (Copy), 
 - While moving or scaling, only this device's view changes; the result syncs to every device on release. Each move, scale, duplicate, paste and delete is undone in one step.
 - Choosing another tool or switching boards clears the selection.
 
+### Text
+
+Text follows the lasso in both the classic toolbar and the tool picker. On the Mac, `T` also chooses it.
+
+| Action | Result |
+| --- | --- |
+| Click or tap | A caret appears there; type straight away. There is no box: the text grows to the right and wraps only at return, which suits labels of unknown length. |
+| Drag diagonally | The dragged width is the box width and text wraps at its edge; the box grows down with more text and never covers it. A drag narrower than two characters counts as a click. |
+| Click existing text | Edits it, with the caret where you clicked. |
+| Esc | Ends editing and leaves the box selected, with a blue outline, eight handles and the format bar. |
+| Click elsewhere | Ends editing or clears the selection. An empty box is not kept. |
+
+A selected box is moved by dragging its outline. Its corners and edges resize it like a window: the type size stays the same and the text rewraps to the new width; the bottom edge cannot go above the last line. Return edits the box and Delete removes it.
+
+The format bar above the box:
+
+| Control | Description |
+| --- | --- |
+| Size (an icon and a number, such as `18`) | Four steps; the menu previews each at its own size. `⌘+` / `⌘−` step through them. The number is the real type size, so on a PDF it shows whether the text matches the body text. |
+| Bold `B` | While editing, only the selected characters (`⌘B`); with the box selected, the whole box. |
+| Color | Black, blue, red, green, orange, white. |
+
+The size of a new box follows what is already around it, checked in this order:
+
+1. Starting below or to the right of existing text (within one and a half lines): the same size and color, as if continuing it.
+2. On a PDF page: the size of that page's body text. Scanned pages are estimated from the line spacing, or 12 pt when that fails.
+3. Next to handwriting: about the height of the handwriting nearby.
+4. Otherwise: about 17 pt on screen, whatever the zoom.
+
+Rules 2 to 4 are then scaled by the size step chosen last. The color of a new box is the color chosen last; before any choice it is white on a dark page or photo and black elsewhere.
+
+- Every device follows, while typing. Pinyin still being composed is not sent. A box is edited on one device at a time; the others show 「<name> 正在编辑」 (<name> is editing) next to it.
+- Creating, editing, moving, resizing, formatting and deleting are each undone in one step.
+- The lasso selects text boxes together with ink. The eraser does not erase text; remove it with Delete or the lasso.
+- iPad: Apple Pencil writing inside an open box is turned into text by iPadOS Scribble (Settings → Apple Pencil → Scribble). When the on-screen keyboard appears, the board moves up so the text being typed is not covered.
+- Export: PDFs contain real text that can be selected, copied and searched, with only the characters used embedded. The Mac uses PingFang, and the screen uses PingFang for Latin letters too, so exports match the screen. PNG export draws text the same way as PDF.
+
 ### Erasers
 
 Choose the eraser in the eraser panel; the choice is remembered on the device. Neither eraser has a manual width. Widths are in screen pixels, so erasing is finer when zoomed in.
@@ -327,6 +366,7 @@ Measurements and details: [docs/eraser.md](docs/eraser.md), [docs/format.md](doc
 | Wheel | Scroll |
 | ⌘/Ctrl + wheel | Zoom |
 | Trackpad pinch | Zoom |
+| `T` | Text |
 | `⌘Z` | Undo |
 | `⌘⇧Z` / `⌘Y` | Redo |
 | `⌘0` | Fit |

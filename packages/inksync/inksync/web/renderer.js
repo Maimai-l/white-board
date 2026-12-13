@@ -141,6 +141,7 @@ function paintStrokes(ctx, strokes, repaintBackground) {
 
 export class Renderer {
   constructor(baseCanvas, liveCanvas, state, viewport) {
+    this.hidden = new Set();
     this.base = baseCanvas;
     this.live = liveCanvas;
     this.baseCtx = baseCanvas.getContext("2d", { alpha: false });
@@ -404,6 +405,7 @@ export class Renderer {
     this._applyTransform(ctx);
     const view = this.viewport.visibleRect(this.viewW, this.viewH);
     const visible = this.state.strokes.filter((stroke) => {
+      if (this.hidden.has(stroke.id)) return false;
       const bbox = strokeBBox(stroke);
       return overlaps(bbox, view);
     });
@@ -438,6 +440,7 @@ export class Renderer {
     const clipped = this.clipToPage(ctx);
     this._applyTransform(ctx);
     const inside = this.state.near(box.x0, box.y0, box.x1, box.y1, 0).filter((stroke) => {
+      if (this.hidden.has(stroke.id)) return false;
       const bbox = strokeBBox(stroke);
       return overlaps(bbox, box);
     });
@@ -450,7 +453,7 @@ export class Renderer {
 
   /** 增量画一条已提交的笔画，避免整屏重绘。 */
   drawCommitted(stroke) {
-    if (this.fullDirty) return;
+    if (this.fullDirty || this.hidden.has(stroke.id)) return;
     // 笔迹上方还有图片层时不能直接往上叠，得连那一层一起重画
     if (this.state.layers.some((layer) => layer.z === "above")) {
       this.requestRect(...strokeRect(stroke));
@@ -462,6 +465,15 @@ export class Renderer {
     drawStroke(ctx, stroke);
     if (clipped) ctx.restore();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
+  }
+
+  /**
+   * 不画这些笔画（正在编辑的文字框由编辑器自己显示，画布上再画一遍就重影了）。
+   * 传空数组恢复。
+   */
+  setHidden(ids) {
+    this.hidden = new Set(ids || []);
+    this.requestFull();
   }
 
   setLive(id, stroke) {
