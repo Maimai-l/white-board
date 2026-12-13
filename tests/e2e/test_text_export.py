@@ -54,8 +54,13 @@ def typed(browser, server, tmp_path):
     mac.mouse.click(ORIGIN[0] + 800, top + ORIGIN[1] + 600)  # 取消选中
     mac.wait_for_selector(SELECTION, state="hidden")
     mac.wait_for_function(f"() => whiteboard.state.strokes[0].x === {LINE_1 + chr(10) + LINE_2!r}")
+    # 换字号、取消选中之后画布在下一帧才重画：等它画完再取屏幕上的像素（CI 的机器慢时会先取到旧的）
+    mac.wait_for_function("() => !whiteboard.renderer.fullDirty && !whiteboard.renderer.dirty")
     screen = ink_mask(mac.evaluate(SCREEN_SUMS, [ORIGIN[0], ORIGIN[1], SIZE[0], SIZE[1]]))
-    assert sum(screen) > 3000
+    assert sum(screen) > 3000, mac.evaluate(
+        "() => { const s = whiteboard.state.strokes[0]; const r = whiteboard.renderer;"
+        " return { ink: 0, fs: s.fs, p: s.p, hidden: [...(r.hidden || [])], full: r.fullDirty, dirty: !!r.dirty }; }"
+    ) | {"ink": sum(screen)}
     mac.click(EXPORT)
     mac.wait_for_selector(".export-card")
     return mac, screen
