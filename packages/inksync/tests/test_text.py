@@ -1,0 +1,90 @@
+"""文字框：校验、存盘（有字才写成版本 3）、经过服务端同步。"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import zlib
+
+from helpers import hello, receive, send_op, serve
+
+from inksync import models
+from inksync.storage import BASE_FILE_VERSION, FILE_VERSION, FileStorage
+
+
+def text(text_id="t1", **extra):
+    return {
+        "id": text_id,
+        "tool": "text",
+        "color": "#1b1b1f",
+        "p": [10, 20, 0, 210, 80, 0],
+        "x": "牛顿第二定律\nF = ma",
+        "fs": 18,
+        **extra,
+    }
+
+
+def test_a_text_box_keeps_its_text_size_and_box():
+    clean = models.sanitize_stroke(text(b=[0, 6], br=[3]))
+    assert clean["tool"] == "text" and clean["x"] == "牛顿第二定律\nF = ma"
+    assert clean["p"] == [10.0, 20.0, 0.0, 210.0, 80.0, 0.0]
+    assert clean["fs"] == 18.0 and clean["b"] == [0, 6] and clean["br"] == [3]
+
+
+def test_box_corners_are_put_in_order_and_never_collapse():
+    clean = models.sanitize_stroke(text(p=[210, 80, 0, 10, 20, 0]))
+    assert clean["p"] == [10.0, 20.0, 0.0, 210.0, 80.0, 0.0]
+    flat = models.sanitize_stroke(text(p=[5, 5, 0, 5, 5, 0]))
+    assert flat["p"][3] > flat["p"][0] and flat["p"][4] > flat["p"][1]
+
+
+def test_bad_text_fields_are_dropped_not_guessed():
+    assert models.sanitize_stroke(text(p=[0, 0, 0])) is None
+    assert models.sanitize_stroke(text(x=12)) is None
+    assert models.sanitize_stroke(text(x="字" * (models.MAX_TEXT_CHARS + 1))) is None
+    clean = models.sanitize_stroke(text(b=[4, 2], br=[0, 99], fs="big", color="red"))
+    assert "b" not in clean and "br" not in clean
+    assert clean["fs"] == 18.0 and clean["color"] == "#1b1b1f"
+    assert models.sanitize_stroke(text(fs=10**9))["fs"] == models.MAX_FONT_SIZE
+    assert "b" not in models.sanitize_stroke(text(b=[0, 3, 2, 5]))  # 区间重叠
+
+
+def test_line_endings_become_newlines():
+    assert models.sanitize_stroke(text(x="a\r\nb\rc"))["x"] == "a\nb\nc"
+
+
+def _payload(store, board_id):
+    return json.loads(zlib.decompress(store.board_path(board_id).read_bytes()))
+
+
+def test_only_boards_with_text_are_written_as_version_3(tmp_path):
+    store = FileStorage(tmp_path)
+    ink = {"id": "s1", "tool": "pen", "color": "#000000", "w": 3.0, "p": [0.0, 0.0, 0.5, 1.0, 1.0, 0.5], "n": 0}
+    store.write_file(models.new_board_meta("ink", {}), [ink])
+    assert _payload(store, "ink")["v"] == BASE_FILE_VERSION == 2
+    store.write_file(models.new_board_meta("mixed", {}), [ink, {**models.sanitize_stroke(text(b=[0, 2])), "n": 1}])
+    assert _payload(store, "mixed")["v"] == FILE_VERSION == 3
+    _, strokes, problem = store.read_file("mixed")
+    assert problem is None
+    assert strokes[1]["x"] == "牛顿第二定律\nF = ma" and strokes[1]["b"] == [0, 2] and strokes[1]["fs"] == 18.0
+    assert strokes[1]["p"] == [10.0, 20.0, 0.0, 210.0, 80.0, 0.0]
+
+
+def test_text_is_added_updated_and_removed_like_ink(tmp_path):
+    async def main():
+        async with serve(tmp_path) as (client, hub):
+            mac, _ = await hello(client, "b1", client_id="mac-one")
+            ipad, _ = await hello(client, "b1", client_id="ipad-one")
+            await send_op(mac, "c1", {"op": "add", "strokes": [text()]})
+            added = await receive(ipad, "op")
+            assert added["op"]["strokes"][0]["x"] == "牛顿第二定律\nF = ma"
+            await send_op(mac, "c2", {"op": "update", "strokes": [text(x="改过的字", fs=27, b=[0, 2])]})
+            updated = await receive(ipad, "op")
+            assert updated["op"]["op"] == "update"
+            assert updated["op"]["strokes"][0]["x"] == "改过的字" and updated["op"]["strokes"][0]["fs"] == 27.0
+            await send_op(mac, "c3", {"op": "remove", "ids": ["t1"]})
+            assert (await receive(ipad, "op"))["op"]["ids"] == ["t1"]
+            await mac.close()
+            await ipad.close()
+
+    asyncio.run(main())

@@ -414,6 +414,8 @@ def content_stream(
     ox, oy = origin
     writer = _Writer(quant)
     for stroke in strokes:
+        if stroke.get("tool") == "text":
+            continue  # 文字框另外写成文字（textpdf），不是笔迹轮廓
         points = points_of(stroke)
         if not points:
             continue

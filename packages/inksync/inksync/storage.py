@@ -33,7 +33,10 @@ from . import codec, models
 
 log = logging.getLogger(__name__)
 
-FILE_VERSION = 2
+# 能读的最高版本。没有文字框的白板仍然写成 2，旧版应用照常打开；有文字框的写成 3，
+# 旧版应用把它当成「更新的版本写的」只读打开，不会把文字框当成笔画存坏。
+FILE_VERSION = 3
+BASE_FILE_VERSION = 2
 BOARD_SUFFIX = ".wbz"
 MAX_KV_BYTES = 1024 * 1024
 
@@ -447,7 +450,7 @@ class FileStorage:
     @staticmethod
     def encode(meta: Dict[str, Any], strokes: List[Dict[str, Any]]) -> bytes:
         payload = {
-            "v": FILE_VERSION,
+            "v": FILE_VERSION if models.has_text(strokes) else BASE_FILE_VERSION,
             "meta": meta,
             "strokes": [
                 {
@@ -460,6 +463,7 @@ class FileStorage:
                     "p": codec.encode_points_b64(s["p"]),
                     **({"cut": s["cut"]} if s.get("cut") else {}),
                     **({"m": s["m"]} if s.get("m") else {}),
+                    **({key: s[key] for key in ("x", "fs", "b", "br") if key in s}),
                 }
                 for i, s in enumerate(strokes)
             ],
@@ -487,8 +491,8 @@ class FileStorage:
             return None
         payload = self._read_payload(path)
         payload["meta"] = meta
-        if payload.get("v", 1) < FILE_VERSION:
-            payload["v"] = FILE_VERSION
+        if payload.get("v", 1) < BASE_FILE_VERSION:
+            payload["v"] = BASE_FILE_VERSION
         atomic_write(path, zlib.compress(json.dumps(payload, ensure_ascii=False).encode("utf-8"), 6))
         return path.stat().st_mtime
 
@@ -540,8 +544,8 @@ class FileStorage:
         old_id = raw_meta.get("id") if isinstance(raw_meta.get("id"), str) else path.stem
         meta = self._clean_meta({**raw_meta, "id": board_id}, payload.get("v", 1))
         payload["meta"] = {**raw_meta, "id": board_id} if payload.get("v", 1) > FILE_VERSION else meta
-        if isinstance(payload.get("v"), int) and payload["v"] < FILE_VERSION:
-            payload["v"] = FILE_VERSION
+        if isinstance(payload.get("v"), int) and payload["v"] < BASE_FILE_VERSION:
+            payload["v"] = BASE_FILE_VERSION
         target = self._path(board_id)
         atomic_write(target, zlib.compress(json.dumps(payload, ensure_ascii=False).encode("utf-8"), 6))
         return meta, target.stat().st_mtime, raw_meta, old_id
