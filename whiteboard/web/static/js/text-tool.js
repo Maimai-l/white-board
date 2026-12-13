@@ -35,6 +35,8 @@ const TAP_PX = 6;
 // 新字在屏幕上大约多大（空白处的默认字号，见 contextStyle）
 const SCREEN_TEXT_PX = 17;
 // 编辑中同步的间隔（毫秒）
+const DOUBLE_TAP_MS = 400; // 两下之间不超过这么久算点两下（和系统默认的双击间隔相近）
+const DOUBLE_TAP_PX = 24; // 两下落点相距不超过这么远
 const KEEP_CLEAR_PX = 16; // 编辑器底边和屏幕键盘之间至少留这么多
 const SYNC_MS = 250;
 const TEXT_KEY = "whiteboard.text";
@@ -56,8 +58,32 @@ function tidy(size) {
 }
 
 /**
+ * 编辑器里最后一个看得见的节点（跳过空的文字和零宽字符），不管套在几层 span、b 里面。
+ */
+function lastLeaf(root) {
+  let node = root.lastChild;
+  while (node) {
+    if (node.nodeType === 3 && !node.nodeValue.replace(/\u200b/g, "")) {
+      node = node.previousSibling || (node.parentNode !== root ? node.parentNode.previousSibling : null);
+      continue;
+    }
+    if (node.nodeType === 1 && node.tagName !== "BR" && node.lastChild) {
+      node = node.lastChild;
+      continue;
+    }
+    return node;
+  }
+  return null;
+}
+
+/**
  * 把编辑器里的 DOM 读回字和粗体区间。不同浏览器换行的写法不一样（Chromium 在 pre-wrap 里是
  * "\n"，WebKit 可能是 <br> 或 <div>），这里都认。
+ *
+ * 最后那一个换行是浏览器垫着让光标所在的空行看得见的，不是字：WebKit 垫的是 <br>，而且放在最后一个
+ * span、b 里面；Chromium 在 pre-wrap 里垫的是一个 "\n"（行尾回车之后是 "hello\n\n"）。以前多读出
+ * 这一个换行，框就比看到的多一行、底边也拖不上去（用户 2026-12-13 截图）。反过来，打开一个以换行结尾的
+ * 框时也要垫上一个（见 open），不然最后那个空行在编辑器里看不见。
  */
 export function readEditor(root) {
   let text = "";
@@ -82,8 +108,7 @@ export function readEditor(root) {
       if (child.nodeType !== 1) continue;
       const tag = child.tagName;
       if (tag === "BR") {
-        // 最后一个 <br> 是浏览器垫着让空行看得见的，不是字
-        if (child === root.lastChild && (!text || text.endsWith("\n"))) continue;
+        if (child === placeholder) continue;
         setBold(isBold);
         text += "\n";
         continue;
@@ -99,11 +124,18 @@ export function readEditor(root) {
       walk(child, childBold);
     }
   };
+  const last = lastLeaf(root);
+  const placeholder = last && last.nodeType === 1 && last.tagName === "BR" ? last : null;
   walk(root, false);
   setBold(false);
+  if (!placeholder && last && last.nodeType === 3 && last.nodeValue.endsWith("\n") && text.endsWith("\n")) {
+    text = text.slice(0, -1);
+  }
+  for (let i = bold.length - 1; i >= 0; i--) bold[i] = Math.min(bold[i], text.length);
   // 相邻的区间并起来
   const merged = [];
   for (let i = 0; i < bold.length; i += 2) {
+    if (bold[i] >= bold[i + 1]) continue; // 只剩垫着的那个换行的区间
     if (merged.length && merged[merged.length - 1] === bold[i]) merged[merged.length - 1] = bold[i + 1];
     else merged.push(bold[i], bold[i + 1]);
   }
@@ -122,6 +154,7 @@ export class TextTool {
     this.selected = null;
     this.syncTimer = 0;
     this.composing = false;
+    this.lastTap = null; // 上一次点在哪个框上、什么时候：判断点两下
     this.prefs = this.loadPrefs();
     this.build();
     this.handler = {
@@ -467,7 +500,7 @@ export class TextTool {
     const at = this.toWorld(from[0], from[1]);
     const hit = this.textAt(at[0], at[1]);
     if (hit) {
-      // 按在文字框上：点一下是改字，拖动是挪框
+      // 按在文字框上：点一下选中，点两下改字，拖动是挪框
       this.drag = { mode: "press", from, type, start: at, moved: false, original: stripCache(hit) };
       return true;
     }
@@ -522,6 +555,7 @@ export class TextTool {
       this.tap(drag.from[0], drag.from[1]);
       return;
     }
+    this.lastTap = null; // 拖过之后再点一下不算点两下
     if (!drag.moved || !drag.next) return;
     // 松手：先把本机的放回原样，再整个换成新的（发 update、记一步撤销）
     this.app.state.update([{ ...drag.original }]);
@@ -537,13 +571,27 @@ export class TextTool {
     this.renderSelection();
   }
 
-  /** 点了一下：点在文字框上就改它，点在空白处放一个新框（选着框时只取消选中）。别的设备正在改的框不让进。 */
+  /**
+   * 点了一下。点在文字框上：第一下选中（显示边框、把手和格式条，可以拖），同一个框很快再点一下
+   * 才改字，和 Keynote、Excalidraw 一样。点在空白处：放一个新框（选着框时只取消选中）。
+   * 别的设备正在改的框不让进。
+   */
   tap(clientX, clientY) {
     const point = this.toWorld(clientX, clientY);
     const hit = this.textAt(point[0], point[1]);
+    const last = this.lastTap;
+    const now = performance.now();
+    this.lastTap = null;
     if (!hit) {
       if (this.selected) this.select(null);
       else this.create(point, null);
+      return;
+    }
+    const twice =
+      last && last.id === hit.id && now - last.at < DOUBLE_TAP_MS && Math.hypot(clientX - last.x, clientY - last.y) < DOUBLE_TAP_PX;
+    if (!twice) {
+      this.select(hit.id);
+      this.lastTap = { id: hit.id, at: now, x: clientX, y: clientY };
       return;
     }
     const other = this.lockedBy(hit.id);
@@ -738,6 +786,8 @@ export class TextTool {
     const editor = this.editor;
     editor.hidden = false;
     fillRuns(editor, stroke);
+    // 以换行结尾的字：最后一个空行要垫一个 <br> 才看得见（readEditor 读的时候不算它）
+    if ((stroke.x || "").endsWith("\n")) editor.append(document.createElement("br"));
     this.place();
     editor.focus({ preventScroll: true });
     this.placeCaret(clientPoint);

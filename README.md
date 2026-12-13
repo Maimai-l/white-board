@@ -298,7 +298,8 @@ Text follows the lasso in both the classic toolbar and the tool picker. On the M
 | --- | --- |
 | Click or tap | A caret appears there; type straight away. There is no box: the text grows to the right and wraps only at return, which suits labels of unknown length. |
 | Drag diagonally | The dragged width is the box width and text wraps at its edge; the box grows down with more text and never covers it. A drag narrower than two characters counts as a click. |
-| Click existing text | Edits it, with the caret where you clicked. |
+| Click existing text | Selects it: outline, eight handles and the format bar; it can be dragged right away. An unselected box can also be dragged straight away. |
+| Double-click existing text | Edits it, with the caret where you clicked. |
 | Esc | Ends editing and leaves the box selected, with a blue outline, eight handles and the format bar. |
 | Click elsewhere | Ends editing or clears the selection. An empty box is not kept. |
 

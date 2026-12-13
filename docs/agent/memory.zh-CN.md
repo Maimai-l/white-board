@@ -86,6 +86,10 @@ CLAUDE.md 写的是长期规则；这里记的是和用户合作中学到的东�
   Liberation Sans），不是 `fc-match sans-serif` 给的那个；textpdf 照 Chrome 的做法找。Mac 上屏幕和导出都是苹方。
 - **比字的像素要留一个像素的余地**：Skia 和 pdfium 栅格化各自取整，逐像素比文字边缘总有两三成对不上；
   `test_text_export.py` 的 `missed` 允许差一个像素，字往下挪 4 像素就会失败（验证过）。
+- **同步的测试要看屏幕，不只看数据**：文字的同步测试以前只查对面 `whiteboard.state` 里有没有，用户在 iPad 上
+  看到的是没画出来（2026-12-13，先有的文字框 iPad 上不显示；Chromium 里重现不出来，加进了 WEBKIT_CASES）。
+- **contenteditable 末尾垫着的换行不是字**：行尾回车后 Chromium 在 pre-wrap 里是 "hello\n\n"，WebKit 垫一个
+  `<br>` 而且套在最后一个 span 里。readEditor 读的时候去掉它，open 时字以换行结尾要再垫回去。
 - **两个页面的测试里，不在最前面的那个 Chromium 不跑动画帧**：在它上面点了按钮要等动画的，先 `bring_to_front()`。
 - **真手指的触摸落在 `#stage` 里面的画布上**，不是 `#stage` 本身：判断用 `stage.contains(target)`。
 - **只量一次的性能测试会误报**：CI 共享机器偶尔一抖，量几次取中位数。
