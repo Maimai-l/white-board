@@ -24,83 +24,118 @@ import { clamp } from "/inksync/util.js";
 // 内部的常量，拿不到，所以抄一份；以前去掉套索时把尺子和后面的色块挪过一格，套索回来之后又照原样。
 const LAYOUT = {
   h: {
-    W: 630,
+    W: 682,
     H: 105,
     items: {
-      more: { x: 576, y: 37, w: 31, h: 31, r: 0 },
-      ruler: { x: 378, y: 0, w: 35, h: 105, r: 0 },
+      more: { x: 628, y: 37, w: 31, h: 31, r: 0 },
+      ruler: { x: 430, y: 0, w: 35, h: 105, r: 0 },
       lasso: { x: 327, y: 0, w: 30, h: 105, r: 0 },
+      text: { x: 379, y: 0, w: 30, h: 105, r: 0 },
       eraser: { x: 274, y: 0, w: 30, h: 105, r: 0 },
       pencil: { x: 220, y: 0, w: 30, h: 105, r: 0 },
       marker: { x: 168, y: 0, w: 30, h: 105, r: 0 },
       pen: { x: 116, y: 0, w: 30, h: 105, r: 0 },
       redo: { x: 64, y: 37, w: 31, h: 31, r: 0 },
       undo: { x: 22, y: 37, w: 31, h: 31, r: 0 },
-      grip: { x: 297, y: 5, w: 36, h: 5, r: 0 },
+      grip: { x: 323, y: 5, w: 36, h: 5, r: 0 },
     },
     swatches: [
-      { x: 523, y: 57, w: 30, h: 30, r: 0, c: "custom" },
-      { x: 482, y: 57, w: 30, h: 30, r: 0, c: "#fc3142" },
-      { x: 440, y: 57, w: 30, h: 30, r: 0, c: "#fed031" },
-      { x: 523, y: 16, w: 30, h: 30, r: 0, c: "#53d669" },
-      { x: 482, y: 16, w: 30, h: 30, r: 0, c: "#157efa" },
-      { x: 440, y: 16, w: 30, h: 30, r: 0, c: "#000000" },
+      { x: 575, y: 57, w: 30, h: 30, r: 0, c: "custom" },
+      { x: 534, y: 57, w: 30, h: 30, r: 0, c: "#fc3142" },
+      { x: 492, y: 57, w: 30, h: 30, r: 0, c: "#fed031" },
+      { x: 575, y: 16, w: 30, h: 30, r: 0, c: "#53d669" },
+      { x: 534, y: 16, w: 30, h: 30, r: 0, c: "#157efa" },
+      { x: 492, y: 16, w: 30, h: 30, r: 0, c: "#000000" },
     ],
   },
   vl: {
     W: 105,
-    H: 607,
+    H: 659,
     items: {
-      more: { x: 36, y: 551, w: 31, h: 31, r: 0 },
-      ruler: { x: 35, y: 318, w: 35, h: 105, r: 90 },
+      more: { x: 36, y: 603, w: 31, h: 31, r: 0 },
+      ruler: { x: 35, y: 370, w: 35, h: 105, r: 90 },
       lasso: { x: 38, y: 264, w: 30, h: 105, r: 90 },
+      text: { x: 38, y: 316, w: 30, h: 105, r: 90 },
       eraser: { x: 38, y: 212, w: 30, h: 105, r: 90 },
       pencil: { x: 38, y: 160, w: 30, h: 105, r: 90 },
       marker: { x: 38, y: 107, w: 30, h: 105, r: 90 },
       pen: { x: 38, y: 54, w: 30, h: 105, r: 90 },
-      grip: { x: 80, y: 301, w: 36, h: 5, r: 90 },
+      grip: { x: 80, y: 327, w: 36, h: 5, r: 90 },
       redo: { x: 58, y: 41, w: 31, h: 31, r: 0 },
       undo: { x: 16, y: 41, w: 31, h: 31, r: 0 },
     },
     swatches: [
-      { x: 58, y: 494, w: 30, h: 30, r: 0, c: "#53d669" },
-      { x: 18, y: 494, w: 30, h: 30, r: 0, c: "custom" },
-      { x: 58, y: 454, w: 30, h: 30, r: 0, c: "#157efa" },
-      { x: 18, y: 454, w: 30, h: 30, r: 0, c: "#fc3142" },
-      { x: 58, y: 413, w: 30, h: 30, r: 0, c: "#000000" },
-      { x: 18, y: 413, w: 30, h: 30, r: 0, c: "#fed031" },
+      { x: 58, y: 546, w: 30, h: 30, r: 0, c: "#53d669" },
+      { x: 18, y: 546, w: 30, h: 30, r: 0, c: "custom" },
+      { x: 58, y: 506, w: 30, h: 30, r: 0, c: "#157efa" },
+      { x: 18, y: 506, w: 30, h: 30, r: 0, c: "#fc3142" },
+      { x: 58, y: 465, w: 30, h: 30, r: 0, c: "#000000" },
+      { x: 18, y: 465, w: 30, h: 30, r: 0, c: "#fed031" },
     ],
   },
   vr: {
     W: 105,
-    H: 607,
+    H: 659,
     items: {
-      more: { x: 36, y: 551, w: 31, h: 31, r: 0 },
-      ruler: { x: 35, y: 318, w: 35, h: 105, r: 270 },
+      more: { x: 36, y: 603, w: 31, h: 31, r: 0 },
+      ruler: { x: 35, y: 370, w: 35, h: 105, r: 270 },
       lasso: { x: 38, y: 264, w: 30, h: 105, r: 270 },
+      text: { x: 38, y: 316, w: 30, h: 105, r: 270 },
       eraser: { x: 38, y: 212, w: 30, h: 105, r: 270 },
       pencil: { x: 38, y: 160, w: 30, h: 105, r: 270 },
       marker: { x: 38, y: 107, w: 30, h: 105, r: 270 },
       pen: { x: 38, y: 54, w: 30, h: 105, r: 270 },
-      grip: { x: -10, y: 301, w: 36, h: 5, r: 90 },
+      grip: { x: -10, y: 327, w: 36, h: 5, r: 90 },
       redo: { x: 58, y: 41, w: 31, h: 31, r: 0 },
       undo: { x: 16, y: 41, w: 31, h: 31, r: 0 },
     },
     swatches: [
-      { x: 58, y: 494, w: 30, h: 30, r: 0, c: "#53d669" },
-      { x: 18, y: 494, w: 30, h: 30, r: 0, c: "custom" },
-      { x: 58, y: 454, w: 30, h: 30, r: 0, c: "#157efa" },
-      { x: 18, y: 454, w: 30, h: 30, r: 0, c: "#fc3142" },
-      { x: 58, y: 413, w: 30, h: 30, r: 0, c: "#000000" },
-      { x: 18, y: 413, w: 30, h: 30, r: 0, c: "#fed031" },
+      { x: 58, y: 546, w: 30, h: 30, r: 0, c: "#53d669" },
+      { x: 18, y: 546, w: 30, h: 30, r: 0, c: "custom" },
+      { x: 58, y: 506, w: 30, h: 30, r: 0, c: "#157efa" },
+      { x: 18, y: 506, w: 30, h: 30, r: 0, c: "#fc3142" },
+      { x: 58, y: 465, w: 30, h: 30, r: 0, c: "#000000" },
+      { x: 18, y: 465, w: 30, h: 30, r: 0, c: "#fed031" },
     ],
   },
 };
 
 // 我们的工具 → 那份实现里的工具造型
-export const TOOL_ART = { pen: "pen", marker: "pencil", highlighter: "marker", eraser: "eraser", lasso: "lasso" };
+export const TOOL_ART = {
+  pen: "pen",
+  marker: "pencil",
+  highlighter: "marker",
+  eraser: "eraser",
+  lasso: "lasso",
+  text: "text",
+};
 const ART_TOOL = Object.fromEntries(Object.entries(TOOL_ART).map(([k, v]) => [v, k]));
-const TITLES = { pen: "钢笔", marker: "马克笔", highlighter: "荧光笔", eraser: "橡皮擦", lasso: "套索" };
+const TITLES = { pen: "钢笔", marker: "马克笔", highlighter: "荧光笔", eraser: "橡皮擦", lasso: "套索", text: "文字" };
+
+/**
+ * 「文字」工具的造型：照那份实现里橡皮擦的画法（白色笔身、顶上一截彩色的帽、笔身上一个记号），
+ * 帽和记号是蓝色的 T。按 3 倍画成 90 × 315，和那份实现的工具图同样大小，阴影也照它的做法叠。
+ */
+function textArt(theme) {
+  const dark = theme === "dark";
+  const body = dark
+    ? ["#1c1c1e", "#3a3a3c", "#2c2c2e", "#18181a"]
+    : ["#e4e4e8", "#ffffff", "#f3f3f5", "#d8d8dd"];
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="90" height="315" viewBox="0 0 90 315">` +
+    `<defs><linearGradient id="b" x1="0" x2="1">` +
+    body.map((c, i) => `<stop offset="${[0, 0.35, 0.7, 1][i]}" stop-color="${c}"/>`).join("") +
+    `</linearGradient><linearGradient id="c" x1="0" x2="1">` +
+    `<stop offset="0" stop-color="#4f8ff0"/><stop offset="0.4" stop-color="#7fb0ff"/><stop offset="1" stop-color="#2f6fd6"/>` +
+    `</linearGradient></defs>` +
+    `<rect x="17" y="98" width="56" height="217" fill="url(#b)"/>` +
+    `<path d="M17 100 V72 Q17 46 45 46 Q73 46 73 72 V100 Z" fill="url(#c)"/>` +
+    `<path d="M33 116 H57 M45 116 V140" stroke="${dark ? "#4d9bff" : "#2f74e6"}" stroke-width="6" stroke-linecap="round" fill="none"/>` +
+    `</svg>`;
+  const src = "data:image/svg+xml," + encodeURIComponent(svg);
+  const shadow = [3, 2, 1].map((n) => `<img alt="" class="pk-art-sh s${n}" src="${src}">`).join("");
+  return `<span class="pk-art" style="width:30px">${shadow}<img alt="" class="pk-art-base" src="${src}"></span>`;
+}
 
 /* ============================ 手感参数：都在这里调 ============================ */
 // 所有手感参数集中在 TUNING 里，改这里的数值即可。
@@ -236,6 +271,17 @@ function makeClass(Base) {
         button.title = TITLES[tool];
         button.setAttribute("aria-label", TITLES[tool]);
       }
+      // 文字：那份实现的工具列表是写死的，这一格自己加，按钮的写法和它的工具一样
+      const text = document.createElement("button");
+      text.type = "button";
+      text.className = "pk-el pk-tool";
+      text.dataset.tool = "text";
+      text.title = TITLES.text;
+      text.setAttribute("aria-label", TITLES.text);
+      text.setAttribute("aria-pressed", "false");
+      text.innerHTML = '<span class="pk-tool-art"></span>';
+      this.el.text = text;
+      this.el.lasso.after(text);
       this.el.ruler.title = "尺子";
       this.el.ruler.setAttribute("aria-label", "尺子");
       // 动画的时长和曲线交给 css/app.css 里 #pk-host 那几段使用，数值只在本文件顶部的 TUNING 里维护
@@ -874,7 +920,39 @@ function makeClass(Base) {
       this.hIndex = back;
       this.history = new Array(back + forward + 1).fill(null).map(() => []);
       super._renderUI(force);
+      // 文字那一格不在那份实现的工具列表里，亮灭和造型自己摆
+      const text = this.el && this.el.text;
+      if (text) {
+        const on = this.current === "text";
+        text.classList.toggle("is-on", on);
+        text.setAttribute("aria-pressed", String(on));
+        const art = text.firstElementChild;
+        if (force || art._key !== this.theme) {
+          art.innerHTML = textArt(this.theme);
+          art._key = this.theme;
+        }
+      }
       this._sync();
+    }
+
+    /** 工具的造型：文字是自己画的，其余照那份实现。收成圆、拖动中的圆里也用这个。 */
+    _art(tool) {
+      return tool === "text" ? textArt(this.theme) : super._art(tool);
+    }
+
+    /** 文字没有粗细、颜色面板：再点一次已选中的文字什么都不做。 */
+    _onTool(tool, button) {
+      if (tool === "text" && this.current === "text") return;
+      super._onTool(tool, button);
+    }
+
+    /** 那份实现的 setTool 只认它自己的工具。 */
+    setTool(tool) {
+      if (tool === "text") {
+        if (this.current !== "text") this._onTool("text");
+        return;
+      }
+      super.setTool(tool);
     }
 
     setHistory(canUndo, canRedo) {

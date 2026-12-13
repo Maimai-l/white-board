@@ -35,6 +35,7 @@ const TAP_PX = 6;
 // 新字在屏幕上大约多大（空白处的默认字号，见 contextStyle）
 const SCREEN_TEXT_PX = 17;
 // 编辑中同步的间隔（毫秒）
+const KEEP_CLEAR_PX = 16; // 编辑器底边和屏幕键盘之间至少留这么多
 const SYNC_MS = 250;
 const TEXT_KEY = "whiteboard.text";
 // 八个把手：四角、四边（n 上、s 下、w 左、e 右）
@@ -148,7 +149,12 @@ export class TextTool {
     addEventListener("resize", () => {
       this.place();
       this.renderSelection();
+      this.keepVisible();
     }, { passive: true });
+    // iPad 上屏幕键盘弹出来时可见区域变矮（visualViewport），窗口本身不变
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener("resize", () => this.keepVisible(), { passive: true });
+    }
     document.addEventListener("selectionchange", () => {
       if (this.session) this.renderSelection();
     });
@@ -736,6 +742,7 @@ export class TextTool {
     editor.focus({ preventScroll: true });
     this.placeCaret(clientPoint);
     this.renderSelection();
+    this.keepVisible();
     this.app.emit("textediting", { id: stroke.id });
   }
 
@@ -761,6 +768,27 @@ export class TextTool {
     }
     selection.removeAllRanges();
     selection.addRange(range);
+  }
+
+  /**
+   * 正在编辑的字别被屏幕键盘（或者变矮的窗口）挡住：编辑器的底边低于可见区域时把白板往上推，
+   * 推到底边露出来为止，但不把顶边推出去。字多了往下长时也走这里。
+   */
+  keepVisible() {
+    if (!this.session || this.editor.hidden) return;
+    const view = window.visualViewport;
+    const top = view ? view.offsetTop : 0;
+    const height = view ? view.height : window.innerHeight;
+    const rect = this.editor.getBoundingClientRect();
+    const overflow = rect.bottom - (top + height - KEEP_CLEAR_PX);
+    if (overflow <= 0) return;
+    const room = rect.top - (top + KEEP_CLEAR_PX);
+    const shift = Math.min(overflow, Math.max(0, room));
+    if (shift <= 0) return;
+    this.app.viewport.panBy(0, -shift);
+    this.app.renderer.requestFull();
+    this.place();
+    this.renderSelection();
   }
 
   /** 编辑器摆到框的位置：排版用世界单位，整体按当前缩放变换。 */
@@ -829,6 +857,7 @@ export class TextTool {
     session.stroke = this.current();
     this.placeFrame();
     this.renderSelection();
+    this.keepVisible();
     if (this.composing) return; // 拼音还没选字：只在本机显示
     if (this.syncTimer) return;
     this.syncTimer = setTimeout(() => {

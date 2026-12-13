@@ -9,7 +9,15 @@ from __future__ import annotations
 import base64
 import io
 
-from e2e.support import app_constant, open_pages, wait_page_ms, wait_strokes
+from e2e.support import (
+    app_constant,
+    enable_pk_picker,
+    open_pages,
+    open_touch,
+    pencil_stroke,
+    wait_page_ms,
+    wait_strokes,
+)
 
 TEXT_MAC = '#toolbar button[title="文字"]'
 EDITOR = "#ui .text-editor"
@@ -506,3 +514,77 @@ def test_new_text_on_a_dark_page_is_white(browser, server):
     type_at(mac, x, y, "标题")
     wait_text(other, "标题")
     assert other.evaluate("() => whiteboard.state.strokes[0].color") == "#ffffff"
+
+
+# ------------------------------------------------------------------- iPad
+
+TEXT_PK = '#pk-host button[title="文字"]'
+
+
+def test_the_ipad_picker_has_text_after_the_lasso_and_a_pencil_tap_starts_typing(browser, server):
+    mac, ipad = open_pages(browser, server.port, picker=True)
+    enable_pk_picker(ipad)
+    order = ipad.evaluate(
+        """() => ['套索', '文字', '尺子'].map((t) => {
+             const r = document.querySelector(`#pk-host button[title="${t}"]`).getBoundingClientRect();
+             return r.left + r.width / 2;
+           })"""
+    )
+    assert order == sorted(order)
+    # 长条长了一格，所有按钮都还在长条里
+    inside = ipad.evaluate(
+        """() => { const bar = document.querySelector('#pk-host .pk-bar').getBoundingClientRect();
+             return [...document.querySelectorAll('#pk-host .pk-bar > .pk-el')].every((n) => {
+               const r = n.getBoundingClientRect();
+               return r.width === 0 || (r.left >= bar.left - 1 && r.right <= bar.right + 1); }); }"""
+    )
+    assert inside
+    ipad.click(TEXT_PK)
+    assert ipad.get_attribute(TEXT_PK, "aria-pressed") == "true"
+    pencil_stroke(ipad, [(400, 300)])  # Pencil 点一下
+    ipad.wait_for_selector(EDITOR, state="visible")
+    ipad.keyboard.type("加速度")
+    ipad.keyboard.press("Escape")
+    wait_text(mac, "加速度")
+
+
+def test_the_text_being_typed_stays_above_the_ipad_keyboard(browser, server):
+    """屏幕键盘弹出来，可见区域变矮：正在打的字跟着往上挪，不被键盘挡住。"""
+    ipad = open_touch(browser, server.port, picker=True)
+    enable_pk_picker(ipad)
+    ipad.click(TEXT_PK)
+    pencil_stroke(ipad, [(400, 620)])
+    ipad.wait_for_selector(EDITOR, state="visible")
+    ipad.keyboard.type("第一行")
+    size = ipad.viewport_size
+    ipad.set_viewport_size({"width": size["width"], "height": size["height"] - 380})  # 键盘占掉下面一截
+    ipad.wait_for_function(
+        f"() => document.querySelector('{EDITOR}').getBoundingClientRect().bottom <= window.visualViewport.height - 15"
+    )
+    ipad.keyboard.press("Enter")
+    ipad.keyboard.type("第二行")
+    ipad.keyboard.press("Enter")
+    ipad.keyboard.type("第三行")  # 字往下长，还是在键盘上面
+    ipad.wait_for_function(
+        f"() => document.querySelector('{EDITOR}').getBoundingClientRect().bottom <= window.visualViewport.height - 15"
+    )
+
+
+def test_pencil_writing_inside_the_box_goes_to_the_box_not_the_board(browser, server):
+    """iPad 的随手写（Scribble）把 Pencil 在输入框里写的字转成文字：编辑中的框上 Pencil 不能画成笔迹，
+    也不能结束编辑。系统怎么认字测不了（写进发版检查表），这里看笔交没交给框。"""
+    mac, ipad = open_pages(browser, server.port, picker=True)
+    enable_pk_picker(ipad)
+    ipad.click(TEXT_PK)
+    drag_pencil = [(300, 300), (700, 420)]
+    pencil_stroke(ipad, drag_pencil)
+    ipad.wait_for_selector(EDITOR, state="visible")
+    ipad.keyboard.type("力")
+    box = ipad.locator(EDITOR).bounding_box()
+    y = box["y"] + box["height"] / 2
+    pencil_stroke(ipad, [(box["x"] + 60 + 8 * i, y + (6 if i % 2 else -6)) for i in range(12)])
+    assert ipad.is_visible(EDITOR)
+    ipad.keyboard.type("学")
+    ipad.keyboard.press("Escape")
+    wait_text(mac, "力学")
+    assert mac.evaluate("() => whiteboard.state.strokes.filter((s) => s.tool !== 'text').length") == 0

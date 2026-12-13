@@ -82,6 +82,10 @@ CLAUDE.md 写的是长期规则；这里记的是和用户合作中学到的东�
   给 pytest 的设置用命令行参数（例如 `--shard`），别只靠环境变量；端到端分片第一次就因此每台都跑了全部。
 - **`page.wait_for_function` 不等 Promise**：函数返回 Promise 时当成真值马上返回。要等动画，等一个同步能读到的条件
   （例如 `!whiteboard.viewAnim`）。
+- **导出的字要和屏幕用同一个字体**：Linux 上的 Chrome 把 `sans-serif` 当成 Arial（fontconfig 换成
+  Liberation Sans），不是 `fc-match sans-serif` 给的那个；textpdf 照 Chrome 的做法找。Mac 上屏幕和导出都是苹方。
+- **比字的像素要留一个像素的余地**：Skia 和 pdfium 栅格化各自取整，逐像素比文字边缘总有两三成对不上；
+  `test_text_export.py` 的 `missed` 允许差一个像素，字往下挪 4 像素就会失败（验证过）。
 - **两个页面的测试里，不在最前面的那个 Chromium 不跑动画帧**：在它上面点了按钮要等动画的，先 `bring_to_front()`。
 - **真手指的触摸落在 `#stage` 里面的画布上**，不是 `#stage` 本身：判断用 `stage.contains(target)`。
 - **只量一次的性能测试会误报**：CI 共享机器偶尔一抖，量几次取中位数。
@@ -92,7 +96,9 @@ CLAUDE.md 写的是长期规则；这里记的是和用户合作中学到的东�
 ## 手上没做完的事
 
 - iPad 尺寸的导出对话框：需要先画设计稿给用户确认，还没开始。
-- 文字输入与编辑（backlog 023）：设计稿 https://claude.ai/artifact/LiBaaZt6iZ1G9fdmF6SyKh 等用户确认，确认后开工；做之前先读 023 里「agent 定的」。
+- 文字输入与编辑（backlog 023）：做完，等合并和 alpha；之后等用户在真机上试随手写、Mac 导出 PDF 里的苹方
+  （日志里 `textpdf.font_chain` 那一行说明用了哪个字体文件）。
+- Mac 界面向 Excalidraw 看齐（backlog 025）：文字做完之后再开始，先画设计稿。
 - 认 PDF 填写线（backlog 024）：先做原型量准确率，要用户提供几份真实的作业或讲义 PDF。
 - 等用户在真机上确认的（发版检查表里有对应条目）：
   - 白板库里点一下打开白板、长按文档页加空白页、页码滑条（含 Pencil 不拖滑条）；
