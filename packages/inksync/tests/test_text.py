@@ -94,3 +94,21 @@ def test_auto_width_text_keeps_its_flag_and_never_has_wrap_positions():
     clean = models.sanitize_stroke(text(aw=True, br=[3]))
     assert clean["aw"] == 1 and "br" not in clean
     assert "aw" not in models.sanitize_stroke(text(aw="yes"))
+
+
+def test_opening_a_board_logs_how_many_strokes_and_text_boxes_were_sent(tmp_path, caplog):
+    """真机上排查「打开以后字不见了」：日志要能看出那台设备收到了几笔、几个文字框（2026-12-13）。"""
+
+    async def main():
+        async with serve(tmp_path) as (client, hub):
+            mac, _ = await hello(client, "b1", client_id="mac-one")
+            await send_op(mac, "c1", {"op": "add", "strokes": [text()]})
+            await receive(mac, "ack")
+            ipad, _ = await hello(client, "b1", client_id="ipad-one", create=None)
+            await mac.close()
+            await ipad.close()
+
+    with caplog.at_level("INFO", logger="inksync.hub"):
+        asyncio.run(main())
+    lines = [r.getMessage() for r in caplog.records if "hub.open" in r.getMessage()]
+    assert any("整块 1 笔，其中文字框 1 个" in line for line in lines), lines

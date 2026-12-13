@@ -194,7 +194,13 @@ export class InkPad {
       try {
         listener(detail);
       } catch (err) {
+        // iPad 上看不到控制台：送进 Mac 的日志（2026-12-13 之前只打在控制台里，等于吞掉）
         console.error(`手写板事件 ${name} 的处理出错`, err);
+        reportError("事件处理出错", {
+          event: name,
+          message: String(err && err.message ? err.message : err),
+          stack: err && err.stack ? String(err.stack).slice(0, 400) : "",
+        });
       }
     }
   }

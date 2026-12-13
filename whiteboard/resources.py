@@ -49,12 +49,17 @@ def log_path() -> Path:
     return base / "Whiteboard.log"
 
 
+def log_formatter() -> logging.Formatter:
+    """日志每行的格式。带日期：用户发回的日志常常跨好几天。"""
+    return logging.Formatter("%(asctime)s %(levelname)-7s %(name)s: %(message)s", datefmt="%Y-%m-%d %H:%M:%S")
+
+
 def setup_logging(debug: bool = False, to_file: bool | None = None) -> Path | None:
     """控制台有就打控制台，打包运行时同时写一份日志文件。"""
     level = logging.DEBUG if debug else logging.INFO
     root = logging.getLogger()
     root.setLevel(level)
-    formatter = logging.Formatter("%(asctime)s %(levelname)-7s %(name)s: %(message)s", datefmt="%H:%M:%S")
+    formatter = log_formatter()
 
     if not any(isinstance(h, logging.StreamHandler) for h in root.handlers):
         stream = logging.StreamHandler()

@@ -96,6 +96,8 @@ This file lists the notable changes to the board app and to inksync. The section
 - Export: The paper follows the content by default: each page is its frame plus a margin, so the writing keeps its size. A4 and Letter pages are portrait.
 - Export: Document boards are exported through the export dialog, where single pages of the original can be selected.
 - Export: Exporting a document board with many strokes takes about one third of the previous time.
+- Mac: Each line of the log file starts with the date as well as the time.
+- Mac: Error reports from the iPad and browsers in the log file name the device, and include errors in event handlers.
 
 ### Fixed
 

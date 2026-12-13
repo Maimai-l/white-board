@@ -4,6 +4,7 @@
 // 没有设置时不上报。
 
 let reportedErrors = 0;
+let reportedNotes = 0;
 let reportURL = null;
 
 /** 设置上报地址；null 表示不上报。 */
@@ -18,6 +19,25 @@ export function getReportURL() {
 export function reportError(kind, detail) {
   if (!reportURL || reportedErrors >= 5) return;
   reportedErrors += 1;
+  try {
+    fetch(reportURL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind, ...detail }),
+      keepalive: true,
+    }).catch(() => {}); // 忽略：上报本身失败了没有别处可报，再报只会绕圈
+  } catch (err) {
+    /* 忽略：同上 */
+  }
+}
+
+/**
+ * 不是报错、但在真机上排查要用的记录（例如载入白板后有几个文字框没画出来）。和报错分开限量，
+ * 免得一页上的记录把真正的报错挤掉。
+ */
+export function reportNote(kind, detail) {
+  if (!reportURL || reportedNotes >= 10) return;
+  reportedNotes += 1;
   try {
     fetch(reportURL, {
       method: "POST",

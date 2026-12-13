@@ -726,6 +726,16 @@ class Hub:
         message = self.snapshot(conn, runtime, reply, since, epoch, requested)
         if extra:
             message.update(extra)
+        sent = message.get("strokes") if message["t"] != "sync" else None
+        log.info(
+            "hub.open：连接 %s（%s）打开白板 %s：%s",
+            conn.id,
+            conn.device or "?",
+            board_id,
+            f"补发 {len(message.get('ops') or [])} 个操作"
+            if sent is None
+            else f"整块 {len(sent)} 笔，其中文字框 {sum(1 for s in sent if s.get('tool') == 'text')} 个",
+        )
         await conn.send(message)
         return True
 

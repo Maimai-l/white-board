@@ -185,3 +185,14 @@ def test_recorder_panel_rides_the_diagnostics_toggle(browser, server):
     toggle_diagnostics(ipad)
     ipad.wait_for_function("() => whiteboard.recorder.recording === false")
     assert ipad.locator("#rec").is_hidden()
+
+
+def test_an_error_in_an_event_handler_is_reported_to_the_server(browser, server):
+    """事件处理出错以前只打在控制台里，iPad 上等于吞掉（2026-12-13）。"""
+    ipad = open_touch(browser, server.port)
+    ipad.evaluate("() => whiteboard.on('用例事件', () => { throw new Error('处理里炸一个'); })")
+    with ipad.expect_request(
+        lambda r: r.url.endswith("/api/debug") and "处理里炸一个" in (r.post_data or ""), timeout=5000
+    ) as sent:
+        ipad.evaluate("() => whiteboard.emit('用例事件', {})")
+    assert "用例事件" in sent.value.post_data

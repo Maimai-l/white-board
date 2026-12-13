@@ -707,3 +707,29 @@ def test_a_device_that_opens_the_board_later_draws_the_text_already_on_it(browse
     )
     ipad.wait_for_function("() => !whiteboard.renderer.fullDirty && !whiteboard.renderer.dirty")
     assert ipad.evaluate(INK_IN_BOX) > on_mac * 0.5
+
+
+def test_a_text_box_that_did_not_draw_is_reported_to_the_mac(browser, server):
+    """iPad 上先有的文字框不显示，模拟器重现不出来（用户 2026-12-13）：页面自己查出没画出来的框，送进 Mac 的日志。
+    灰盒：用 setHidden 让它画不出来，这是测试才有的入口。"""
+    mac = open_mac(browser, server.port)
+    mac.click(TEXT_MAC)
+    drag(mac, (300, 200), (600, 300))
+    mac.keyboard.type("牛顿第二定律")
+    mac.keyboard.press("Escape")
+    mac.mouse.click(900, 650)
+    mac.wait_for_function("() => !whiteboard.renderer.fullDirty && !whiteboard.renderer.dirty")
+    # 画出来的时候不报
+    assert mac.evaluate("() => whiteboard.text.auditDrawn()") == []
+    with mac.expect_request(
+        lambda r: r.url.endswith("/api/debug") and "没画出来" in (r.post_data or ""), timeout=5000
+    ) as sent:
+        mac.evaluate(
+            "() => { const s = whiteboard.state.strokes.find((s) => s.tool === 'text');"
+            " whiteboard.renderer.setHidden([s.id]); whiteboard.renderer.requestFull(); }"
+        )
+        mac.wait_for_function("() => !whiteboard.renderer.fullDirty && !whiteboard.renderer.dirty")
+        missing = mac.evaluate("() => whiteboard.text.auditDrawn()")
+    assert len(missing) == 1
+    body = sent.value.post_data
+    assert '"missing":1' in body and '"len":6' in body
