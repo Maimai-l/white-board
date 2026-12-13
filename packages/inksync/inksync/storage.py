@@ -463,7 +463,7 @@ class FileStorage:
                     "p": codec.encode_points_b64(s["p"]),
                     **({"cut": s["cut"]} if s.get("cut") else {}),
                     **({"m": s["m"]} if s.get("m") else {}),
-                    **({key: s[key] for key in ("x", "fs", "b", "br") if key in s}),
+                    **({key: s[key] for key in ("x", "fs", "b", "br", "aw") if key in s}),
                 }
                 for i, s in enumerate(strokes)
             ],

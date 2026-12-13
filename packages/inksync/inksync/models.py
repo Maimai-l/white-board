@@ -512,9 +512,12 @@ def sanitize_text(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     bold = _offsets(raw.get("b"), len(text), pairs=True)
     if bold:
         stroke["b"] = bold
-    breaks = _offsets(raw.get("br"), len(text), pairs=False)
-    if breaks:
-        stroke["br"] = breaks
+    if raw.get("aw") in (1, True):
+        stroke["aw"] = 1  # 自动宽度：点一下打的字，只在换行符处换行，框跟着字变宽
+    else:
+        breaks = _offsets(raw.get("br"), len(text), pairs=False)
+        if breaks:
+            stroke["br"] = breaks
     n = raw.get("n")
     if isinstance(n, int) and not isinstance(n, bool) and 0 <= n < 1 << 40:
         stroke["n"] = n

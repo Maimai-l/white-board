@@ -88,3 +88,9 @@ def test_text_is_added_updated_and_removed_like_ink(tmp_path):
             await ipad.close()
 
     asyncio.run(main())
+
+
+def test_auto_width_text_keeps_its_flag_and_never_has_wrap_positions():
+    clean = models.sanitize_stroke(text(aw=True, br=[3]))
+    assert clean["aw"] == 1 and "br" not in clean
+    assert "aw" not in models.sanitize_stroke(text(aw="yes"))

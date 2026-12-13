@@ -2409,6 +2409,8 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
   border-radius: 3px;
   pointer-events: none;
 }
+/* 编辑中的定宽框：只淡淡标出边（知道字会在哪里换行），编辑完选中时才是蓝框 */
+.text-frame.is-hint { border: 1px dashed rgba(60, 60, 67, .28); border-radius: 2px; }
 /* 别的设备正在改的文字框：框上方一个小标签 */
 .text-locks { position: absolute; inset: 0; }
 .text-lock {

@@ -76,7 +76,8 @@ function validBreaks(stroke) {
  */
 export function textLines(stroke) {
   const text = stroke.x || "";
-  const soft = validBreaks(stroke) || (canMeasure() ? measureBreaks(stroke) : []);
+  // 自动宽度的字只在换行符处换行
+  const soft = stroke.aw ? [] : validBreaks(stroke) || (canMeasure() ? measureBreaks(stroke) : []);
   const cuts = new Set(soft);
   const lines = [];
   let start = 0;
@@ -220,6 +221,25 @@ function measurer() {
   });
   document.body.appendChild(measureBox);
   return measureBox;
+}
+
+/**
+ * 自动宽度的字排出来有多宽、多高（世界单位，含留白）：最长的一行决定宽度。
+ * 量不了（没有 DOM）时返回 null。
+ */
+export function measureAuto(stroke) {
+  if (!canMeasure()) return null;
+  const fs = stroke.fs || 18;
+  const scale = MEASURE_SIZE / fs;
+  const el = measurer();
+  el.style.width = "max-content";
+  el.style.whiteSpace = "pre";
+  fillRuns(el, stroke.x ? stroke : { ...stroke, x: "\u200b" });
+  const width = el.getBoundingClientRect().width / scale;
+  el.style.whiteSpace = "pre-wrap";
+  el.textContent = "";
+  const lines = (stroke.x || "").split("\n").length;
+  return { width: width + 2 * fs * PAD_X, height: lines * fs * LINE_HEIGHT + 2 * fs * PAD_Y };
 }
 
 /** 把字填进 el：普通字和粗体分段放进 span，和编辑器里一样。 */

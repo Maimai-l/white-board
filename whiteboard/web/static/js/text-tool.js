@@ -19,6 +19,7 @@ import {
   TEXT_FONT,
   fillRuns,
   isText,
+  measureAuto,
   measureBreaks,
   textBBox,
   textFrame,
@@ -30,8 +31,6 @@ const SVG = "http://www.w3.org/2000/svg";
 const TAP_PX = 6;
 // 新字在屏幕上大约多大（空白处的默认字号，见 defaultSize）
 const SCREEN_TEXT_PX = 17;
-// 点一下（或拖得太小）放的框有多宽：这么多个字
-const DEFAULT_CHARS = 16;
 // 编辑中同步的间隔（毫秒）
 const SYNC_MS = 250;
 const TEXT_KEY = "whiteboard.text";
@@ -457,12 +456,16 @@ export class TextTool {
     let x1;
     let y1;
     const minWidth = 2 * fs + 2 * fs * PAD_X;
+    let auto = false;
     if (!end || Math.abs(end[0] - start[0]) < minWidth) {
-      x1 = x0 + DEFAULT_CHARS * fs + 2 * fs * PAD_X;
-      y1 = y0 + fs * (LINE_HEIGHT + 2 * PAD_Y);
-      // 点的地方是第一行字的中间，不是框的左上角
-      y0 -= (y1 - y0) / 2;
-      y1 = y0 + fs * (LINE_HEIGHT + 2 * PAD_Y);
+      // 点一下（或拖得太小）：自动宽度的字，像 Excalidraw 一样只有光标没有框，字往右长，
+      // 想换行就按回车。光标落在点的地方：第一行字的左边和中间对着这一点
+      auto = true;
+      const height = fs * (LINE_HEIGHT + 2 * PAD_Y);
+      x0 -= fs * PAD_X;
+      y0 -= height / 2;
+      x1 = x0 + 2 * fs * PAD_X + 1;
+      y1 = y0 + height;
     } else {
       x0 = Math.min(start[0], end[0]);
       x1 = Math.max(start[0], end[0]);
@@ -481,6 +484,7 @@ export class TextTool {
       fs,
       dev: this.app.role,
     };
+    if (auto) stroke.aw = 1;
     this.open(stroke, null, null);
   }
 
@@ -542,8 +546,11 @@ export class TextTool {
     const root = this.layer.getBoundingClientRect();
     const [left, top] = this.toClient(frame.x0, frame.y0);
     const style = this.editor.style;
-    style.width = `${frame.x1 - frame.x0}px`;
-    style.minHeight = `${frame.y1 - frame.y0}px`;
+    // 自动宽度：编辑器跟着字变宽，不换行；定宽的框：宽度是框的宽度，字在里面换行
+    style.width = stroke.aw ? "max-content" : `${frame.x1 - frame.x0}px`;
+    style.minWidth = stroke.aw ? `${2 * fs * PAD_X + 2}px` : "";
+    style.whiteSpace = stroke.aw ? "pre" : "pre-wrap";
+    style.minHeight = stroke.aw ? "" : `${frame.y1 - frame.y0}px`;
     style.fontSize = `${fs}px`;
     style.padding = `${fs * PAD_Y}px ${fs * PAD_X}px`;
     style.color = stroke.color;
@@ -558,6 +565,12 @@ export class TextTool {
   placeFrame() {
     const session = this.session;
     if (!session) {
+      this.frame.hidden = true;
+      return;
+    }
+    // 编辑中不画框（只有光标）；拖出来的定宽框淡淡标出边，知道字会在哪里换行
+    this.frame.classList.toggle("is-hint", true);
+    if (session.stroke.aw) {
       this.frame.hidden = true;
       return;
     }
@@ -674,10 +687,17 @@ function stripCache(stroke) {
   return out;
 }
 
-/** 量好换行位置，跟着字一起存。 */
+/**
+ * 量好再存：定宽的框量换行位置；自动宽度的字量宽高，框正好包住字。
+ */
 function withBreaks(stroke) {
   const next = stripCache(stroke);
   delete next.br;
+  if (next.aw) {
+    const size = measureAuto(next);
+    if (size) next.p = [next.p[0], next.p[1], 0, next.p[0] + size.width, next.p[1] + size.height, 0];
+    return next;
+  }
   const breaks = measureBreaks(next);
   if (breaks.length) next.br = breaks;
   return next;

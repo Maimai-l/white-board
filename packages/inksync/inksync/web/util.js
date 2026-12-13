@@ -55,6 +55,7 @@ export function plainStroke(stroke) {
   if (stroke.fs !== undefined) plain.fs = stroke.fs;
   if (stroke.b && stroke.b.length) plain.b = stroke.b.slice();
   if (stroke.br && stroke.br.length) plain.br = stroke.br.slice();
+  if (stroke.aw) plain.aw = 1;
   return plain;
 }
 

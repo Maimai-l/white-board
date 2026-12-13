@@ -58,21 +58,30 @@ def test_drag_a_box_type_and_it_appears_on_the_other_device(browser, server):
     assert abs(box["p"][3] - x1) < 1 and abs(box["p"][4] - y1) < 1
 
 
-def test_the_t_key_picks_the_text_tool_and_a_click_makes_a_one_line_box(browser, server):
+def test_the_t_key_picks_text_and_a_click_types_without_a_box(browser, server):
+    """点一下就打字（照 Excalidraw）：只有光标、不画框，字往右长，回车才换行。"""
     mac, other = open_pages(browser, server.port)
     mac.mouse.move(500, 400)
     mac.keyboard.press("t")
     assert mac.get_attribute(TEXT_MAC, "aria-pressed") == "true"
     mac.mouse.click(400, 300)
     mac.wait_for_selector(EDITOR, state="visible")
+    assert mac.is_hidden("#ui .text-frame")  # 编辑中没有框
+    line = "物体的加速度与所受合力成正比，与质量成反比，加速度的方向与合力的方向相同"
+    mac.keyboard.type(line)
+    mac.keyboard.press("Enter")
     mac.keyboard.type("F = ma")
     mac.keyboard.press("Escape")
-    wait_text(other, "F = ma")
+    wait_text(other, line + "\nF = ma")
     [box] = texts(other)
+    assert box["br"] is None  # 只在回车处换行
     width = box["p"][3] - box["p"][0]
+    assert width > 25 * box["fs"]  # 一长行没有被框住，框跟着字变宽
     height = box["p"][4] - box["p"][1]
-    assert width > 10 * box["fs"]  # 默认宽度能放下一行十几个字
-    assert height < 3 * box["fs"]  # 只有一行高
+    assert 2 * box["fs"] < height < 4 * box["fs"]  # 两行高
+    # 字的开头就在点的地方
+    x0, _ = world(mac, 400, 300)
+    assert abs(box["p"][0] + 0.4 * box["fs"] - x0) < 1
     # 在空白处字在屏幕上大约 17 点
     assert 14 <= box["fs"] * scale(mac) <= 20
 
