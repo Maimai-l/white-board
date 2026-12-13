@@ -11,10 +11,11 @@
 
 from __future__ import annotations
 
+import io
 import math
 from typing import Any, Dict, List, Sequence, Tuple
 
-from . import inkpdf
+from . import inkpdf, textpdf
 
 # 一次交给 pdfium 画的区域最大多少像素：再大就分块，免得一张位图吃掉几百 MB 内存
 MAX_TILE_PIXELS = 16_000_000
@@ -26,39 +27,22 @@ def _pil():
     return Image
 
 
-def _ink_pdf(content: bytes, alphas, width: float, height: float) -> bytes:
-    """一页只有墨迹的 PDF：页面 ``width × height`` pt，透明度照 PDF 导出的写法放进 ExtGState。"""
-    num = inkpdf._num
-    objects: List[bytes] = [
-        b"<< /Type /Catalog /Pages 2 0 R >>",
-        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-        b"",  # 页面，等透明度对象编好号再填
-    ]
-    states = []
-    for alpha in sorted(alphas):
-        objects.append(b"<< /Type /ExtGState /ca %s /CA %s >>" % (num(alpha / 100.0), num(alpha / 100.0)))
-        states.append(b"/WBa%d %d 0 R" % (alpha, len(objects)))
-    objects.append(b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream")
-    objects[2] = (
-        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %s %s] /Resources << /ExtGState << %s >> >> /Contents %d 0 R >>"
-        % (
-            num(width),
-            num(height),
-            b" ".join(states),
-            len(objects),
-        )
-    )
-    out = bytearray(b"%PDF-1.4\n")
-    offsets = []
-    for number, body in enumerate(objects, start=1):
-        offsets.append(len(out))
-        out += b"%d 0 obj\n" % number + body + b"\nendobj\n"
-    xref = len(out)
-    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
-    for offset in offsets:
-        out += b"%010d 00000 n \n" % offset
-    out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, xref)
-    return bytes(out)
+def _ink_pdf(ink: "inkpdf.Ink", width: float, height: float) -> bytes:
+    """一页只有墨迹和文字的 PDF：页面 ``width × height`` pt，透明度和字体照 PDF 导出的写法登记。"""
+    from pypdf import PdfWriter  # noqa: WPS433
+    from pypdf.generic import DictionaryObject, NameObject, StreamObject  # noqa: WPS433
+
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=width, height=height)
+    resources = DictionaryObject()
+    inkpdf.add_resources(writer, resources, ink)
+    page[NameObject("/Resources")] = resources
+    stream = StreamObject()
+    stream._data = ink.content
+    page[NameObject("/Contents")] = writer._add_object(stream)
+    buffer = io.BytesIO()
+    writer.write(buffer)
+    return buffer.getvalue()
 
 
 def _ink_bounds(strokes, origin, scale) -> Tuple[float, float, float, float]:
@@ -67,6 +51,12 @@ def _ink_bounds(strokes, origin, scale) -> Tuple[float, float, float, float]:
     x0 = y0 = math.inf
     x1 = y1 = -math.inf
     for stroke in strokes:
+        if textpdf.is_text(stroke):
+            tx0, ty0, tx1, ty1 = textpdf.bbox(stroke)
+            fs = textpdf.font_size(stroke)  # 斜体、仿粗体和外伸的字形可能出框一点
+            x0, x1 = min(x0, tx0 - fs), max(x1, tx1 + fs)
+            y0, y1 = min(y0, ty0 - fs), max(y1, ty1 + fs)
+            continue
         pad = float(stroke.get("w", 3.0))
         points = inkpdf.points_of(stroke)
         xs = [p[0] for p in points]
@@ -84,12 +74,12 @@ def _render_ink(strokes, left: int, top: int, width: int, height: int, origin, s
     page_w, page_h = width / scale, height / scale  # pt，也就是白板单位
     corner = (ox + left / scale, oy + top / scale)
     # 页面显示坐标（左上原点、y 向下）→ PDF 用户坐标
-    content, alphas = inkpdf.content_stream(strokes, origin=corner, matrix=[1, 0, 0, -1, 0, page_h])
-    if not content:
+    ink = inkpdf.page_ink(strokes, origin=corner, matrix=[1, 0, 0, -1, 0, page_h])
+    if not ink.content:
         return None
     pdfium = docs._pdfium()
     with docs._PDFIUM_LOCK:
-        pdf = pdfium.PdfDocument(_ink_pdf(content, alphas, page_w, page_h))
+        pdf = pdfium.PdfDocument(_ink_pdf(ink, page_w, page_h))
         try:
             page = pdf[0]
             try:
@@ -119,7 +109,7 @@ def paint_strokes(
     白板坐标 ``(x, y)`` 落在画布的 ``((x - ox) * scale, (y - oy) * scale)``；
     画布之外的部分直接裁掉。笔画之间的先后、半透明叠加和 PDF 导出里一样。
     """
-    strokes = [stroke for stroke in strokes if inkpdf.points_of(stroke)]
+    strokes = [stroke for stroke in strokes if inkpdf.points_of(stroke) or textpdf.is_text(stroke)]
     if not strokes:
         return
     bx0, by0, bx1, by1 = _ink_bounds(strokes, origin, scale)

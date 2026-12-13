@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import math
 import zlib
-from typing import Any, Dict, Iterable, List, Sequence, Set, Tuple
+from typing import Any, Dict, Iterable, List, NamedTuple, Sequence, Set, Tuple
 
 from whiteboard import freehand
 
@@ -445,6 +445,79 @@ def content_stream(
     scale = _num(1.0 / quant)
     head += b"%s 0 0 %s 0 0 cm\n" % (scale, scale)
     return head + body + b"Q\n", writer.alphas
+
+
+class Ink(NamedTuple):
+    """一页上的笔迹和文字：未压缩的内容流、用到的透明度、要嵌入的字体。"""
+
+    content: bytes
+    alphas: Set[int]
+    fonts: List[Any]
+
+
+def page_ink(
+    strokes: Iterable[Dict],
+    origin: Tuple[float, float] = (0.0, 0.0),
+    matrix: Sequence[float] | None = None,
+    quant: int = QUANT,
+) -> Ink:
+    """笔迹和文字框一起编成内容流，按笔画的先后叠：后写的字压在先画的笔迹上，反过来也一样。
+
+    笔迹走 ``content_stream``，文字走 ``textpdf.text_content``；连着的同一类笔画编成一段。
+    """
+    from whiteboard import textpdf  # noqa: WPS433 - textpdf 用到本模块的 flate
+
+    groups: List[Tuple[bool, List[Dict]]] = []
+    for stroke in strokes:
+        text = stroke.get("tool") == "text"
+        if groups and groups[-1][0] == text:
+            groups[-1][1].append(stroke)
+        else:
+            groups.append((text, [stroke]))
+    parts: List[bytes] = []
+    alphas: Set[int] = set()
+    fonts: List[Any] = []
+    for text, group in groups:
+        if text:
+            result = textpdf.text_content(group, origin=origin, matrix=matrix)
+            parts.append(result.content)
+            fonts.extend(result.fonts)
+        else:
+            raw, used = content_stream(group, origin=origin, matrix=matrix, quant=quant)
+            parts.append(raw)
+            alphas |= used
+    return Ink(b"".join(parts), alphas, fonts)
+
+
+def add_resources(writer, resources, ink: Ink) -> None:
+    """把 ``ink`` 用到的透明度和字体登记进页面的 /Resources（pypdf 对象），已有的同名项不动。"""
+    from pypdf.generic import DictionaryObject, FloatObject, NameObject  # noqa: WPS433
+
+    from whiteboard import textpdf  # noqa: WPS433
+
+    def sub(key: str):
+        value = resources.get(NameObject(key))
+        if value is None:
+            value = DictionaryObject()
+            resources[NameObject(key)] = value
+        return value.get_object()
+
+    if ink.alphas:
+        states = sub("/ExtGState")
+        for alpha in sorted(ink.alphas):
+            name = NameObject("/WBa%d" % alpha)
+            if name in states:
+                continue
+            state = DictionaryObject()
+            state[NameObject("/Type")] = NameObject("/ExtGState")
+            state[NameObject("/ca")] = FloatObject(alpha / 100.0)
+            state[NameObject("/CA")] = FloatObject(alpha / 100.0)
+            states[name] = writer._add_object(state)
+    if ink.fonts:
+        fonts = sub("/Font")
+        for font in ink.fonts:
+            if NameObject(font.name) not in fonts:  # 同名就是同一份子集
+                fonts[NameObject(font.name)] = textpdf.font_object(writer, font)
 
 
 def inherited(page, key: str, depth: int = 32):

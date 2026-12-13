@@ -302,8 +302,8 @@ def _pattern_lines(page: Dict[str, Any], pattern: str, scale: float, pixels: Opt
 # ------------------------------------------------------------------ PDF
 
 
-def _pdf_page_stream(page: Dict[str, Any], strokes, pattern: str, paper_color: str, background: bool):
-    """一张新纸的内容流：纸色、裁到页框里的纹理和墨迹。返回 ``(字节, 透明度集合)``。"""
+def _pdf_page_stream(page: Dict[str, Any], strokes, pattern: str, paper_color: str, background: bool) -> inkpdf.Ink:
+    """一张新纸的内容流：纸色、裁到页框里的纹理、墨迹和文字。"""
     pw, ph = page["paper"]
     scale, left, top = pagination.placement(page)
     width, height = page["w"] * scale, page["h"] * scale
@@ -337,33 +337,26 @@ def _pdf_page_stream(page: Dict[str, Any], strokes, pattern: str, paper_color: s
                 cells.extend(b"%s c\n" % b" ".join(num(v) for v in cmd[1:]) for cmd in arc)
             parts.append(b"".join(cells) + b"f\n")
     matrix = [scale, 0.0, 0.0, -scale, left, ph - top]
-    ink, alphas = inkpdf.content_stream(strokes, origin=(page["x"], page["y"]), matrix=matrix)
-    parts.append(ink)
+    ink = inkpdf.page_ink(strokes, origin=(page["x"], page["y"]), matrix=matrix)
+    parts.append(ink.content)
     parts.append(b"Q\n")
-    return b"".join(parts), alphas
+    return ink._replace(content=b"".join(parts))
 
 
 class _PdfBuilder:
-    """用 pypdf 从零拼一份 PDF：每页一个内容流，透明度放 ExtGState，可选一张底图。"""
+    """用 pypdf 从零拼一份 PDF：每页一个内容流，透明度放 ExtGState，文字的字体放 Font，可选一张底图。"""
 
     def __init__(self):
         pypdf = docs._pypdf()
         self.writer = pypdf.PdfWriter()
 
-    def add_page(self, width: float, height: float, content: bytes, alphas, image: Optional[Dict[str, Any]] = None):
-        from pypdf.generic import DictionaryObject, FloatObject, NameObject, StreamObject  # noqa: WPS433
+    def add_page(self, width: float, height: float, ink: inkpdf.Ink, image: Optional[Dict[str, Any]] = None):
+        from pypdf.generic import DictionaryObject, NameObject, StreamObject  # noqa: WPS433
 
         page = self.writer.add_blank_page(width=width, height=height)
         resources = DictionaryObject()
-        if alphas:
-            states = DictionaryObject()
-            for alpha in sorted(alphas):
-                state = DictionaryObject()
-                state[NameObject("/Type")] = NameObject("/ExtGState")
-                state[NameObject("/ca")] = FloatObject(alpha / 100.0)
-                state[NameObject("/CA")] = FloatObject(alpha / 100.0)
-                states[NameObject("/WBa%d" % alpha)] = self.writer._add_object(state)
-            resources[NameObject("/ExtGState")] = states
+        inkpdf.add_resources(self.writer, resources, ink)
+        content = ink.content
         if image is not None:
             objects = DictionaryObject()
             objects[NameObject("/WBimg")] = self._image(image)
@@ -436,12 +429,12 @@ def _board_pdf(meta, strokes, pages, indices, background: bool) -> bytes:
     pairs = boxed(strokes)
     for index in indices:
         page = pages[index]
-        content, alphas = _pdf_page_stream(page, strokes_in(pairs, page), pattern, paper_color, background)
-        builder.add_page(page["paper"][0], page["paper"][1], content, alphas)
+        ink = _pdf_page_stream(page, strokes_in(pairs, page), pattern, paper_color, background)
+        builder.add_page(page["paper"][0], page["paper"][1], ink)
     return builder.data()
 
 
-def _blank_doc_page(meta, page: Dict[str, Any], strokes) -> Tuple[bytes, Any]:
+def _blank_doc_page(meta, page: Dict[str, Any], strokes) -> inkpdf.Ink:
     """文档板上用户加的空白页：一张新纸，纸色、白板的背景纹理和墨迹，和普通白板的页一样画。"""
     pattern, paper_color = background_of(meta)
     return _pdf_page_stream(page, strokes, pattern, paper_color, True)
@@ -456,20 +449,18 @@ def _doc_pdf(meta, strokes, pages, indices, path: Path) -> bytes:
         for index in indices:
             page = pages[index]
             if sources[index] is None:
-                content, alphas = _blank_doc_page(meta, page, groups[index])
-                builder.add_page(page["paper"][0], page["paper"][1], content, alphas)
+                builder.add_page(page["paper"][0], page["paper"][1], _blank_doc_page(meta, page, groups[index]))
                 continue
-            content, alphas = inkpdf.content_stream(
+            ink = inkpdf.page_ink(
                 groups[index], origin=(page["x"], page["y"]), matrix=[1.0, 0.0, 0.0, -1.0, 0.0, page["h"]]
             )
-            builder.add_page(page["w"], page["h"], content, alphas, image=_image_xobject(path))
+            builder.add_page(page["w"], page["h"], ink, image=_image_xobject(path))
         return builder.data()
 
     def blank_page(index: int, page_strokes) -> bytes:
         page = pages[index]
-        content, alphas = _blank_doc_page(meta, page, page_strokes)
         builder = _PdfBuilder()
-        builder.add_page(page["paper"][0], page["paper"][1], content, alphas)
+        builder.add_page(page["paper"][0], page["paper"][1], _blank_doc_page(meta, page, page_strokes))
         return builder.data()
 
     with tempfile.TemporaryDirectory(prefix="whiteboard-export-") as folder:

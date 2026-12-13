@@ -9,9 +9,11 @@
 // 在这里量一次。
 
 export const TEXT_TOOL = "text";
-// 字体：苹果设备上是苹方，和系统界面一样；Windows、Linux 的浏览器用各自的中文字体。
+// 字体：苹果设备上是苹方（英文也用苹方的字形，不用系统的 SF：导出 PDF 时 Mac 照着嵌入苹方，
+// 中英文都和屏幕上一样；SF 是可变字体，嵌不进 PDF）。Windows、Linux 的浏览器用各自的中文字体。
+// 顺序必须和 whiteboard/textpdf.py 的 TEXT_FAMILIES 一致。
 export const TEXT_FONT =
-  '-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", sans-serif';
+  '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", sans-serif';
 export const LINE_HEIGHT = 1.4; // 行高 = 字号 × 1.4
 export const PAD_X = 0.4; // 框内左右留白 = 字号 × 0.4
 export const PAD_Y = 0.3; // 框内上下留白 = 字号 × 0.3

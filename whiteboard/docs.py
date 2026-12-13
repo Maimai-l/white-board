@@ -408,8 +408,8 @@ def export_pdf(
         if index >= len(boxes) or not groups[index] or sources[index] is None:
             continue  # 空白页的墨迹在 blank_page 里已经画好
         matrix, _, _ = inkpdf.page_geometry(page)
-        raw, alphas = inkpdf.content_stream(groups[index], origin=(boxes[index]["x"], boxes[index]["y"]), matrix=matrix)
-        if not raw:
+        ink = inkpdf.page_ink(groups[index], origin=(boxes[index]["x"], boxes[index]["y"]), matrix=matrix)
+        if not ink.content:
             continue
 
         contents = ArrayObject()
@@ -422,28 +422,14 @@ def export_pdf(
             else:
                 contents.append(existing)
         contents.append(add_stream(b"Q\n"))
-        contents.append(add_stream(raw))
+        contents.append(add_stream(ink.content))
         page[NameObject("/Contents")] = contents
 
         resources = page.get(NameObject("/Resources"))
         if resources is None:
             resources = DictionaryObject()
             page[NameObject("/Resources")] = resources
-        resources = resources.get_object()
-        states = resources.get(NameObject("/ExtGState"))
-        if states is None:
-            states = DictionaryObject()
-            resources[NameObject("/ExtGState")] = states
-        states = states.get_object()
-        for alpha in alphas:
-            name = NameObject("/WBa%d" % alpha)
-            if name in states:
-                continue
-            state = DictionaryObject()
-            state[NameObject("/Type")] = NameObject("/ExtGState")
-            state[NameObject("/ca")] = FloatObject(alpha / 100.0)
-            state[NameObject("/CA")] = FloatObject(alpha / 100.0)
-            states[name] = writer._add_object(state)
+        inkpdf.add_resources(writer, resources.get_object(), ink)
 
     out = Path(out)
     with open(out, "wb") as handle:
