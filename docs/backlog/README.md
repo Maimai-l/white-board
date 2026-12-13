@@ -27,7 +27,7 @@
 
 | # | 事项 | 状态 |
 | --- | --- | --- |
-| [023](023-text-editing.md) | 文字输入与编辑（Mac + iPad） | 进行中 |
+| [023](023-text-editing.md) | 文字输入与编辑（Mac + iPad） | 已发 alpha，等真机验证 |
 | [024](024-form-field-detection.md) | 认出 PDF 上的填写线和表格 | 先做原型 |
 | [025](025-mac-ui-excalidraw.md) | Mac 端界面向 Excalidraw 看齐 | 待开始 |
 | [022](022-device-jump.md) | 跳到其他设备在看的地方 | 完成 |
