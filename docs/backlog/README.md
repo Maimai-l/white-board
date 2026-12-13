@@ -29,6 +29,7 @@
 | --- | --- | --- |
 | [023](023-text-editing.md) | 文字输入与编辑（Mac + iPad） | 进行中 |
 | [024](024-form-field-detection.md) | 认出 PDF 上的填写线和表格 | 先做原型 |
+| [025](025-mac-ui-excalidraw.md) | Mac 端界面向 Excalidraw 看齐 | 待开始 |
 | [022](022-device-jump.md) | 跳到其他设备在看的地方 | 完成 |
 | [021](021-canvas-size-split-view.md) | 分屏、台前调度里笔迹落不到笔尖底下 | 完成 |
 | [020](020-blank-page-delete.md) | 文档板上的空白页删不掉 | 完成 |
