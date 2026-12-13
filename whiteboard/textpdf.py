@@ -515,6 +515,14 @@ def text_content(
     pieces = layout(strokes, chain)
     if not pieces:
         return TextContent(b"", [])
+    missing = sorted({ch for piece in pieces for ch in piece.text if ord(ch) not in piece.face.cmap})
+    if missing:
+        log.warning(
+            "textpdf.text_content：%d 个字在 %s 里都没有字形，导出成空白：%s",
+            len(missing),
+            [pair.regular for pair in chain],
+            " ".join("U+%04X" % ord(ch) for ch in missing[:20]),
+        )
     usage: Dict[Face, str] = {}
     for piece in pieces:
         usage[piece.face] = usage.get(piece.face, "") + piece.text

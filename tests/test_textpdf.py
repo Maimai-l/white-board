@@ -123,9 +123,10 @@ def test_a_board_pdf_has_the_text_and_png_draws_it(tmp_path):
 
     from whiteboard import inkraster
 
-    strokes = [text_box(0, "加速度与合力成正比\nF = ma", br=[], fs=30)]
+    # 只用英文：CI 的单元测试机器上没有中文字体（中文的导出在 e2e 的 test_text_export.py 里查）
+    strokes = [text_box(0, "Acceleration\nF = ma", br=[], fs=30)]
     path = docs.export_pdf(make_blank_pdf(tmp_path / "blank.pdf"), strokes, tmp_path / "out.pdf")
-    assert page_text(path.read_bytes()) == "加速度与合力成正比F=ma"
+    assert page_text(path.read_bytes()) == "AccelerationF=ma"
     canvas = Image.new("RGBA", (500, 200), (255, 255, 255, 255))
     inkraster.paint_strokes(canvas, strokes)
     dark = sum(canvas.convert("L").histogram()[:100])
@@ -137,11 +138,17 @@ def test_pages_that_share_resources_keep_their_own_text(tmp_path):
     needs_font()
     src = make_blank_pdf(tmp_path / "two.pdf", pages=2, shared=True)
     second = docs.layout([[595, 842], [595, 842]])[1]
-    strokes = [text_box(0, "第一页的字"), text_box(0, "另一页", at=(40, second["y"] + 40))]
+    strokes = [text_box(0, "first page"), text_box(0, "other", at=(40, second["y"] + 40))]
     out = docs.export_pdf(src, strokes, tmp_path / "out.pdf")
     body = out.read_bytes()
-    assert page_text(body, 0) == "第一页的字"
-    assert page_text(body, 1) == "另一页"
+    assert page_text(body, 0) == "firstpage"
+    assert page_text(body, 1) == "other"
+
+
+def test_characters_no_font_has_are_logged(caplog):
+    needs_font()
+    textpdf.text_content([text_box(0, "a\U000e0100b")])  # 一个哪个字体都没有的变体选择符
+    assert "没有字形" in caplog.text
 
 
 def test_no_font_means_no_text_but_the_export_still_works(monkeypatch, caplog):
