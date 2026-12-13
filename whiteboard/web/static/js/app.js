@@ -170,6 +170,7 @@ class App extends InkPad {
     // 打开着白板的设备（自己也在里面）：init / sync 里带着一份，之后有变化单独发 devices
     if (Array.isArray(msg.devices)) {
       this.devices = msg.devices;
+      if (this.text) this.text.onDevices();
       this.ui.setDevices(msg.devices.filter((device) => device.id !== this.net.clientId));
     }
   }
@@ -427,6 +428,8 @@ class App extends InkPad {
     this.reportViewSoon = debounce(() => this.reportView(), VIEW_REPORT_MS);
     this.on("view", this.reportViewSoon);
     this.on("meta", this.reportViewSoon);
+    // 开始、结束编辑文字框马上报，别的设备尽快知道这个框有人在改
+    this.on("textediting", () => this.reportView());
     this.on("status", (status) => {
       if (status !== "online") return;
       this.viewSent = null; // 新的连接：Mac 那边还不知道这台设备在哪
@@ -439,9 +442,11 @@ class App extends InkPad {
     const id = this.state.id;
     const rect = this.viewport.visibleRect(this.renderer.viewW, this.renderer.viewH);
     const view = this.ui.gallery || !id ? null : { board: id, ...rect };
-    const key = JSON.stringify(view);
+    // 正在编辑的文字框：别的设备上这个框暂时不能改
+    const editing = view && this.text ? this.text.editingId() : null;
+    const key = JSON.stringify([view, editing]);
     if (key === this.viewSent) return;
-    if (this.net.send({ t: "view", name: this.deviceName, view })) this.viewSent = key;
+    if (this.net.send({ t: "view", name: this.deviceName, view, editing })) this.viewSent = key;
   }
 
   /** 跳到另一台设备正在看的地方：它看到的整块都放进自己的屏幕，居中。 */

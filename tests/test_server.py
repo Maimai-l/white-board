@@ -1370,6 +1370,34 @@ def test_devices_report_their_name_and_view_to_the_others(tmp_path, mixed):
     run(main())
 
 
+def test_the_text_box_a_device_is_editing_is_in_the_device_list(tmp_path, mixed):
+    """编辑文字框的设备在名单里带上这个框的 id，别的设备据此不让同时改；不在看白板时没有。"""
+
+    async def main():
+        async with make_client(tmp_path) as (client, app):
+            board = app[HUB_KEY].current_id
+            mac = await client.ws_connect("/ws")
+            await hello_v2(mac, "mac-1")
+            ipad = await client.ws_connect("/ws", headers=mixed)
+            await hello_v2(ipad, "ipad-1", device="ipad")
+            await devices_until(mac, ["mac-1", "ipad-1"])
+            view = {"board": board, "x0": 0, "y0": 0, "x1": 800, "y1": 600}
+            await ipad.send_json({"t": "view", "view": view, "editing": "t-42"})
+            got = (await receive_kind(mac, "devices"))["devices"]
+            assert got[1]["editing"] == "t-42"
+            await ipad.send_json({"t": "view", "view": view, "editing": "no spaces allowed"})
+            assert "editing" not in (await receive_kind(mac, "devices"))["devices"][1]
+            await ipad.send_json({"t": "view", "view": view, "editing": "t-42"})
+            await receive_kind(mac, "devices")
+            await ipad.send_json({"t": "view", "view": None, "editing": "t-42"})
+            assert "editing" not in (await receive_kind(mac, "devices"))["devices"][1]
+            await ipad.close()
+            assert [d["id"] for d in (await receive_kind(mac, "devices"))["devices"]] == ["mac-1"]
+            await mac.close()
+
+    run(main())
+
+
 def test_qr_code_is_an_svg_that_css_can_size(tmp_path):
     async def main():
         async with make_client(tmp_path) as (client, _app):

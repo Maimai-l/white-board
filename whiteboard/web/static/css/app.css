@@ -2409,3 +2409,16 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
   border-radius: 3px;
   pointer-events: none;
 }
+/* 别的设备正在改的文字框：框上方一个小标签 */
+.text-locks { position: absolute; inset: 0; }
+.text-lock {
+  position: absolute;
+  transform: translateY(calc(-100% - 4px));
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--primary);
+  color: #ffffff;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+}

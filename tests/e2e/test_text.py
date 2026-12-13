@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from e2e.support import open_pages, wait_strokes
+from e2e.support import app_constant, open_pages, wait_page_ms, wait_strokes
 
 TEXT_MAC = '#toolbar button[title="文字"]'
 EDITOR = "#ui .text-editor"
@@ -135,3 +135,54 @@ def test_long_text_wraps_inside_the_box_and_the_box_grows_down(browser, server):
         "() => { const s = whiteboard.state.strokes.find((s) => s.tool === 'text'); return whiteboard.strokeBBox(s).y1; }"
     )
     assert grown > drawn_bottom + box["fs"]  # 字多了框往下长，不裁字
+
+
+def test_a_box_being_edited_on_one_device_cannot_be_edited_on_another(browser, server):
+    mac, other = open_pages(browser, server.port)
+    mac.click(TEXT_MAC)
+    drag(mac, (300, 200), (600, 300))
+    mac.keyboard.type("实验结论")
+    wait_text(other, "实验结论")
+    other.tap(TEXT_MAC)
+    # 另一台设备上这个框标着谁在改；点它不进入编辑
+    other.wait_for_selector("#ui .text-lock:has-text('正在编辑')")
+    x0, y0, x1, y1 = other.evaluate(
+        "() => { const s = whiteboard.state.strokes.find((s) => s.tool === 'text'); const b = whiteboard.strokeBBox(s); "
+        "const [a, c] = [whiteboard.viewport.toScreen(b.x0, b.y0), whiteboard.viewport.toScreen(b.x1, b.y1)]; "
+        "const r = document.getElementById('stage').getBoundingClientRect(); return [a[0] + r.left, a[1] + r.top, c[0] + r.left, c[1] + r.top]; }"
+    )
+    other.touchscreen.tap((x0 + x1) / 2, (y0 + y1) / 2)
+    other.wait_for_selector(".notice:has-text('正在编辑这个文字框')")
+    assert other.is_hidden(EDITOR)
+    # Mac 改完之后就能改了
+    mac.keyboard.press("Escape")
+    other.wait_for_selector("#ui .text-lock", state="detached")
+    other.touchscreen.tap((x0 + x1) / 2, (y0 + y1) / 2)
+    other.wait_for_selector(EDITOR, state="visible")
+
+
+def test_pinyin_still_being_composed_is_not_sent_to_other_devices(browser, server):
+    mac, other = open_pages(browser, server.port)
+    # 另一台设备把收到的每一版字都记下来
+    other.evaluate(
+        "() => { window.__seen = []; whiteboard.on('change', () => { for (const s of whiteboard.state.strokes) "
+        "if (s.tool === 'text') window.__seen.push(s.x); }); }"
+    )
+    mac.click(TEXT_MAC)
+    drag(mac, (300, 200), (600, 300))
+    mac.wait_for_selector(EDITOR, state="visible")
+    mac.keyboard.type("答：")
+    wait_text(other, "答：")
+    cdp = mac.context.new_cdp_session(mac)
+    for typed in ("n", "ni", "niu"):
+        cdp.send("Input.imeSetComposition", {"text": typed, "selectionStart": len(typed), "selectionEnd": len(typed)})
+    # 组字停在 niu 上超过一次同步的间隔：这时候要是会发，就已经发出去了
+    wait_page_ms(mac, 2 * app_constant("whiteboard/web/static/js/text-tool.js", "SYNC_MS"))
+    cdp.send("Input.insertText", {"text": "牛"})
+    wait_text(other, "答：牛")
+    seen = other.evaluate("() => window.__seen")
+    assert not any("n" in text for text in seen), seen
+    mac.keyboard.press("Escape")
+    # 整次输入撤销一步
+    mac.keyboard.press("Meta+z")
+    other.wait_for_function("() => !whiteboard.state.strokes.some((s) => s.tool === 'text')")

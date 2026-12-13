@@ -121,8 +121,14 @@ export class TextTool {
       end: (event) => this.onEnd(event),
       cancel: () => this.cancelDrag(),
     };
-    app.on("view", () => this.place());
-    app.on("change", () => this.onBoardChange());
+    app.on("view", () => {
+      this.place();
+      this.renderLocks();
+    });
+    app.on("change", () => {
+      this.onBoardChange();
+      this.renderLocks();
+    });
     app.on("meta", () => {
       if (this.session && this.session.board !== app.state.id) this.finish();
     });
@@ -168,7 +174,8 @@ export class TextTool {
       lineHeight: String(LINE_HEIGHT),
     });
     this.frame = el("div", { class: "text-frame", hidden: "" });
-    this.layer = el("div", { class: "text-layer" }, [this.svg, this.frame, this.editor]);
+    this.locks = el("div", { class: "text-locks" });
+    this.layer = el("div", { class: "text-layer" }, [this.svg, this.locks, this.frame, this.editor]);
     this.ui.root.prepend(this.layer);
 
     const editor = this.editor;
@@ -308,12 +315,73 @@ export class TextTool {
     this.create(drag.start, drag.end);
   }
 
-  /** 点了一下：点在文字框上就改它，点在空白处放一个新框。 */
+  /** 点了一下：点在文字框上就改它，点在空白处放一个新框。别的设备正在改的框不让进。 */
   tap(clientX, clientY) {
     const point = this.toWorld(clientX, clientY);
     const hit = this.textAt(point[0], point[1]);
-    if (hit) this.edit(hit, [clientX, clientY]);
-    else this.create(point, null);
+    if (!hit) {
+      this.create(point, null);
+      return;
+    }
+    const other = this.lockedBy(hit.id);
+    if (other) {
+      this.ui.message(`${other.label} 正在编辑这个文字框`, "info", 2500);
+      return;
+    }
+    this.edit(hit, [clientX, clientY]);
+  }
+
+  // ------------------------------------------------------------------ 别的设备在改
+
+  editingId() {
+    return this.session && this.session.sent ? this.session.id : null;
+  }
+
+  /** 正在改这个框的另一台设备（devices 名单里的一项），没有就是 null。 */
+  lockedBy(id) {
+    const self = this.app.net && this.app.net.clientId;
+    return (this.app.devices || []).find((device) => device.id !== self && device.editing === id) || null;
+  }
+
+  /**
+   * 设备名单变了：两台设备几乎同时开始改同一个框时，连接 id 小的那台留下，另一台结束编辑
+   * （已经打的字照常保存）；再把别的设备正在改的框标出来。
+   */
+  onDevices() {
+    const session = this.session;
+    const self = this.app.net && this.app.net.clientId;
+    if (session && session.sent) {
+      const other = this.lockedBy(session.id);
+      if (other && self && other.id < self) {
+        this.finish();
+        this.ui.message(`${other.label} 正在编辑这个文字框`, "info", 2500);
+      }
+    }
+    this.renderLocks();
+  }
+
+  /** 别的设备正在改的框上方挂一个小标签：某某正在编辑。 */
+  renderLocks() {
+    const board = this.app.state.id;
+    const self = this.app.net && this.app.net.clientId;
+    const labels = [];
+    for (const device of this.app.devices || []) {
+      if (device.id === self || !device.editing || !device.view || device.view.board !== board) continue;
+      const stroke = this.app.state.byId.get(device.editing);
+      if (!stroke) continue;
+      labels.push({ stroke, text: `${device.label} 正在编辑` });
+    }
+    const root = this.layer.getBoundingClientRect();
+    const nodes = labels.map(({ stroke, text }) => {
+      const box = textBBox(stroke);
+      const [left, top] = this.toClient(box.x0, box.y0);
+      return el("div", {
+        class: "text-lock",
+        text,
+        style: { left: `${left - root.left}px`, top: `${top - root.top}px` },
+      });
+    });
+    this.locks.replaceChildren(...nodes);
   }
 
   /**
@@ -534,9 +602,11 @@ export class TextTool {
     if (!session || this.composing) return;
     const stroke = withBreaks(session.stroke);
     if (!stroke.x && !session.sent) return;
+    const first = !session.sent;
     session.sent = true;
     session.stroke = stroke;
     this.app.previewStrokes([stroke]);
+    if (first) this.app.emit("textediting", { id: stroke.id }); // 新框发出去了：报给别的设备
   }
 
   /** 结束编辑：空的删掉；改了的记一步撤销。 */
