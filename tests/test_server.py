@@ -627,7 +627,21 @@ def test_debug_reports_are_logged(tmp_path, caplog):
 
     with caplog.at_level("WARNING"):
         run(main())
-    assert any("[诊断]" in record.message for record in caplog.records)
+    lines = [record.message for record in caplog.records if "[诊断]" in record.message]
+    assert lines
+    # 几台设备同时连着时要分得出是哪一台报的
+    assert '"from": "127.0.0.1"' in lines[0] and '"ua":' in lines[0]
+
+
+def test_the_log_file_records_the_date_as_well_as_the_time():
+    """用户发回的日志里只有时分秒，分不出是哪一天的（2026-12-13）。"""
+    import logging
+
+    from whiteboard import resources
+
+    record = logging.LogRecord("x", logging.INFO, __file__, 1, "消息", None, None)
+    line = resources.log_formatter().format(record)
+    assert re.match(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} ", line), line
 
 
 # ------------------------------------------------------------ 文档板（beta）

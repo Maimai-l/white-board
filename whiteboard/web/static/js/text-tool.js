@@ -25,7 +25,7 @@ import {
   textLayout,
   textFrame,
 } from "/inksync/text.js";
-import { reportError } from "/inksync/report.js";
+import { reportError, reportNote } from "/inksync/report.js";
 import { strokeBBox } from "/inksync/stroke.js";
 import { SIZE_STEPS, TEXT_COLORS, TextFormatBar } from "./text-format.js";
 
@@ -178,6 +178,7 @@ export class TextTool {
       if (this.session && this.session.board !== app.state.id) this.finish();
       this.select(null);
       if (this.active) this.loadDocSizes();
+      this.auditSoon();
     });
     addEventListener("resize", () => {
       this.place();
@@ -475,6 +476,87 @@ export class TextTool {
       // 忽略：读不到画面（例如画布被跨域图片污染）就按浅色底，用黑字
       return false;
     }
+  }
+
+  // ------------------------------------------------------------------ 画没画出来
+
+  /** 白板载入、画完第一帧之后查一次文字框画没画出来（auditDrawn）。 */
+  auditSoon() {
+    const board = this.app.state.id;
+    let frames = 0;
+    const wait = () => {
+      if (this.app.state.id !== board) return;
+      const r = this.app.renderer;
+      if ((r.fullDirty || r.dirty) && frames++ < 120) {
+        requestAnimationFrame(wait);
+        return;
+      }
+      this.auditDrawn();
+    };
+    requestAnimationFrame(wait);
+  }
+
+  /**
+   * 屏幕上的文字框有没有真的画在画布上：在框里数和字同色的像素。有没画出来的就记进 Mac 的日志，
+   * 带上那几个框的数据。用户 2026-12-13 报 iPad（iPadOS 15）上先有的文字框不显示，Chromium 和
+   * 桌面 WebKit 里都重现不出来，只能靠真机上的这条记录。返回没画出来的框的 id。
+   */
+  auditDrawn() {
+    const texts = this.app.state.strokes.filter(isText);
+    if (!texts.length) return [];
+    const r = this.app.renderer;
+    const missing = [];
+    let inView = 0;
+    try {
+      const canvas = r.base;
+      const ctx = canvas.getContext("2d");
+      const ratio = canvas.width / Math.max(1, r.viewW);
+      for (const stroke of texts) {
+        if (!(stroke.x || "").trim()) continue;
+        const box = textBBox(stroke);
+        const [ax, ay] = this.app.viewport.toScreen(box.x0, box.y0);
+        const [bx, by] = this.app.viewport.toScreen(box.x1, box.y1);
+        const x0 = Math.round(ax * ratio);
+        const y0 = Math.round(ay * ratio);
+        const x1 = Math.round(bx * ratio);
+        const y1 = Math.round(by * ratio);
+        // 只查整个在屏幕上的框：露出一角的框，露出的那一条里可能本来就没有字
+        if (x0 < 0 || y0 < 0 || x1 > canvas.width || y1 > canvas.height || x1 - x0 < 4 || y1 - y0 < 4) continue;
+        inView += 1;
+        const want = parseInt((stroke.color || "#1b1b1f").slice(1), 16);
+        const [wr, wg, wb] = [(want >> 16) & 255, (want >> 8) & 255, want & 255];
+        const data = ctx.getImageData(x0, y0, x1 - x0, y1 - y0).data;
+        let hits = 0;
+        for (let i = 0; i < data.length && hits < 3; i += 4) {
+          if (Math.abs(data[i] - wr) + Math.abs(data[i + 1] - wg) + Math.abs(data[i + 2] - wb) < 60) hits += 1;
+        }
+        if (hits < 3) missing.push(stroke);
+      }
+    } catch (err) {
+      reportError("text-tool.auditDrawn 读不了画布", { message: String(err && err.message ? err.message : err) });
+      return [];
+    }
+    if (missing.length) {
+      reportNote("载入白板后有文字框没画出来", {
+        board: this.app.state.id,
+        texts: texts.length,
+        inView,
+        missing: missing.length,
+        hidden: r.hidden ? r.hidden.size : 0,
+        boxes: missing.slice(0, 3).map((s) => ({
+          id: s.id,
+          len: (s.x || "").length,
+          fs: s.fs,
+          p: s.p,
+          color: s.color,
+          aw: s.aw || 0,
+          br: (s.br || []).length,
+          layout: s._layout ? s._layout.lines.length : null,
+          hid: r.hidden.has(s.id),
+        })),
+      });
+    }
+    return missing.map((s) => s.id);
   }
 
   // ------------------------------------------------------------------ 指针

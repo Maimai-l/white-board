@@ -305,7 +305,10 @@ async def handle_debug(request: web.Request) -> web.Response:
     if not isinstance(payload, dict):
         raise web.HTTPBadRequest()
     fields = {k: payload[k] for k in list(payload)[:20] if isinstance(k, str)}
-    log.warning("[诊断] %s", json.dumps(fields, ensure_ascii=False)[:1000])
+    # 哪台设备报的：几台设备同时连着时，光看内容分不出是 iPad 还是 Mac 上的页面
+    fields["from"] = request.remote or ""
+    fields["ua"] = request.headers.get("User-Agent", "")[:160]
+    log.warning("[诊断] %s", json.dumps(fields, ensure_ascii=False)[:1500])
     return web.json_response({"ok": True})
 
 

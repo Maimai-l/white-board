@@ -632,7 +632,7 @@ To check your boards before upgrading, run `python tools/check_boards.py`.
 
 Open the diagnostics panel in any of these ways: in the Mac window, click 连接其他设备 (Connect other devices) three times; on the iPad, tap the connection status at the top right three times; in a desktop browser, click the red dot next to the board name three times while it shows; or add `?debug=1` to the address. It shows frame rate and longest frame gap, render time, sample rate, strokes started, strokes interrupted by the system, event intervals, disk write times, and the Pencil's raw tilt and altitude readings with the angle in use.
 
-While the panel is open, stutter reports are also sent to the Mac's terminal. Page errors are sent in any case. Read the `[诊断]` lines in the Mac terminal or log:
+While the panel is open, stutter reports are also sent to the Mac's terminal. Page errors are sent in any case, including errors in event handlers. After a page loads a board, a text box that is fully on screen but was not drawn is reported as 载入白板后有文字框没画出来. Each line carries the reporting device's address and browser identifier. Read the `[诊断]` lines in the Mac terminal or log (`~/Library/Logs/Whiteboard.log`, each line starts with the date and time):
 
 | Pattern | Cause |
 | --- | --- |
