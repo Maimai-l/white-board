@@ -199,6 +199,107 @@ def render_page(path: str | Path, index: int, width: int) -> Tuple[bytes, str]:
     return _encode(image, "png" if has_alpha else "jpeg")
 
 
+# 量正文字号时只认这个范围里的字号（pt），页码、上标和大标题不会占多数，夹一下防止怪数
+MIN_TEXT_PT = 5.0
+MAX_TEXT_PT = 40.0
+# 扫描页估行高时把页面渲染成多宽（像素）：够分出行，又快
+SCAN_WIDTH = 600
+
+
+def _mode_size(sizes: Sequence[float]) -> Optional[float]:
+    """出现最多的字号（按 0.5 pt 取整），没有就是 None。一样多时取小的（正文比标题多）。"""
+    counts: Dict[float, int] = {}
+    for size in sizes:
+        if MIN_TEXT_PT <= size <= MAX_TEXT_PT:
+            key = round(size * 2) / 2
+            counts[key] = counts.get(key, 0) + 1
+    if not counts:
+        return None
+    return max(counts.items(), key=lambda item: (item[1], -item[0]))[0]
+
+
+def scan_text_size(image) -> Optional[float]:
+    """从页面图像估正文字号（单位：图像的像素）：一行一行数黑点，连续有字的行是一行字，
+    行的高度取中位数，字号大约是字高除以 0.85（汉字大约占字号的八九成）。估不出来返回 None。"""
+    gray = image.convert("L")
+    width, height = gray.size
+    data = gray.tobytes()
+    threshold = max(2, width // 200)  # 一行里至少这么多个黑点才算有字
+    inked = []
+    for y in range(height):
+        row = data[y * width : (y + 1) * width]
+        inked.append(sum(1 for value in row if value < 128) >= threshold)
+    runs = []
+    start = None
+    for y, on in enumerate(inked + [False]):
+        if on and start is None:
+            start = y
+        elif not on and start is not None:
+            runs.append(y - start)
+            start = None
+    runs = [run for run in runs if 4 <= run <= height // 12]
+    if len(runs) < 3:
+        return None
+    runs.sort()
+    return runs[len(runs) // 2] / 0.85
+
+
+def page_text_sizes(path: str | Path, indices: Sequence[Optional[int]]) -> List[Optional[float]]:
+    """文档板每一页正文的字号（世界单位：PDF 是 pt，图片是像素），新文字框照它定默认字号。
+
+    ``indices`` 是白板上每页对应原件的页码（空白页是 None）。PDF 先看文字层里出现最多的字号；
+    没有文字层的页（扫描件）和图片按行高估。量不出来的页是 None。"""
+    path = Path(path)
+    out: List[Optional[float]] = [None] * len(indices)
+    Image = _pil()
+    if kind_of(path) == "pdf":
+        pdfium = _pdfium()
+        import pypdfium2.raw as raw  # noqa: WPS433
+
+        with _PDFIUM_LOCK:
+            pdf = pdfium.PdfDocument(str(path))
+            try:
+                for slot, index in enumerate(indices):
+                    if index is None or index < 0 or index >= len(pdf):
+                        continue
+                    page = pdf[index]
+                    try:
+                        text = page.get_textpage()
+                        try:
+                            sizes = []
+                            for i in range(text.count_chars()):
+                                if raw.FPDFText_GetUnicode(text.raw, i) <= 32:
+                                    continue
+                                sizes.append(float(raw.FPDFText_GetFontSize(text.raw, i)))
+                        finally:
+                            text.close()
+                        size = _mode_size(sizes)
+                        if size is None:
+                            pt_width = max(1.0, float(page.get_size()[0]))
+                            bitmap = page.render(scale=SCAN_WIDTH / pt_width)
+                            try:
+                                image = bitmap.to_pil().copy()
+                            finally:
+                                bitmap.close()
+                            pixels = scan_text_size(image)
+                            size = round(pixels * pt_width / image.width * 2) / 2 if pixels else None
+                        out[slot] = size
+                    finally:
+                        page.close()
+            finally:
+                pdf.close()
+        return out
+    with Image.open(path) as source:
+        source.load()
+        scale = SCAN_WIDTH / max(1, source.width)
+        small = source.convert("RGB").resize((SCAN_WIDTH, max(1, round(source.height * scale))))
+    pixels = scan_text_size(small)
+    for slot, index in enumerate(indices):
+        if index == 0 and pixels:
+            out[slot] = round(pixels / scale)
+    return out
+
+
 def _encode(image, fmt: str) -> Tuple[bytes, str]:
     buffer = io.BytesIO()
     if fmt == "png":

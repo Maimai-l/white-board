@@ -26,12 +26,13 @@ import {
   textFrame,
 } from "/inksync/text.js";
 import { reportError } from "/inksync/report.js";
+import { strokeBBox } from "/inksync/stroke.js";
 import { SIZE_STEPS, TEXT_COLORS, TextFormatBar } from "./text-format.js";
 
 const SVG = "http://www.w3.org/2000/svg";
 // 移动不到这么多屏幕像素算点了一下
 const TAP_PX = 6;
-// 新字在屏幕上大约多大（空白处的默认字号，见 defaultSize）
+// 新字在屏幕上大约多大（空白处的默认字号，见 contextStyle）
 const SCREEN_TEXT_PX = 17;
 // 编辑中同步的间隔（毫秒）
 const SYNC_MS = 250;
@@ -142,6 +143,7 @@ export class TextTool {
     app.on("meta", () => {
       if (this.session && this.session.board !== app.state.id) this.finish();
       this.select(null);
+      if (this.active) this.loadDocSizes();
     });
     addEventListener("resize", () => {
       this.place();
@@ -159,6 +161,7 @@ export class TextTool {
       const saved = JSON.parse(localStorage.getItem(TEXT_KEY) || "null");
       if (saved && /^#[0-9a-f]{6}$/i.test(saved.color)) prefs.color = saved.color.toLowerCase();
       if (saved && [0, 1, 2, 3].includes(saved.step)) prefs.step = saved.step;
+      if (saved && saved.picked === true) prefs.picked = true;
     } catch (err) {
       // 忽略：读不了就用默认的黑字、正常大小
     }
@@ -263,6 +266,7 @@ export class TextTool {
 
   setActive(on) {
     this.active = !!on;
+    if (this.active) this.loadDocSizes();
     if (!this.active) {
       this.cancelDrag();
       this.finish();
@@ -311,10 +315,127 @@ export class TextTool {
 
   // ------------------------------------------------------------------ 字号
 
-  /** 新框的字号（世界单位）：按当前缩放，新字在屏幕上大约 17 点。 */
-  defaultSize() {
-    const steps = [0.75, 1, 1.5, 2.25];
-    return tidy((SCREEN_TEXT_PX / this.scale) * steps[this.prefs.step]);
+  /**
+   * 新框的字号和颜色从周围已有的东西来，按这个顺序（docs/backlog/023-text-editing.md「默认字号」）：
+   *   1. 接着写：从一段已有文字的下面或右边开始（隔不到一行半），字号和颜色都跟它一样；
+   *   2. 文档板的页面上：这一页正文的字号（服务端从文字层量，扫描页按行高估）；
+   *   3. 手写笔记旁边：附近手写字的高度；
+   *   4. 空白的地方：按当前缩放，新字在屏幕上大约 17 点。
+   * 2 到 4 是「中」那一档，再乘上次选的档（小、中、大、特大）。
+   * 返回 ``{ fs, color }``，color 为 null 时由 defaultColor 决定。
+   */
+  contextStyle(point, excludeId = null) {
+    const follow = this.continuing(point, excludeId);
+    if (follow) return { fs: follow.fs, color: follow.color, base: follow.fs };
+    const base = this.contextBase(point);
+    return { fs: tidy(base * SIZE_STEPS[this.prefs.step]), color: null, base };
+  }
+
+  /** 「中」那一档的字号：文档板正文、附近手写、按缩放，依次往下找。 */
+  contextBase(point) {
+    return this.pageSize(point) || this.handwritingSize(point) || tidy(SCREEN_TEXT_PX / this.scale);
+  }
+
+  /** 1. 接着写：point 在哪个文字框的正下方（一行半以内）或右边（三个字以内）。 */
+  continuing(point, excludeId) {
+    const [x, y] = point;
+    let best = null;
+    let bestD = Infinity;
+    for (const stroke of this.app.state.near(x, y, x, y, 400 / this.scale)) {
+      if (!isText(stroke) || stroke.id === excludeId || !stroke.x) continue;
+      const b = textBBox(stroke);
+      const fs = stroke.fs || 18;
+      const lh = fs * LINE_HEIGHT;
+      let d = Infinity;
+      if (y >= b.y1 - fs * PAD_Y && y <= b.y1 + 1.5 * lh && x >= b.x0 - 2 * fs && x <= b.x1) d = y - b.y1;
+      else if (x >= b.x1 - fs * PAD_X && x <= b.x1 + 3 * fs && y >= b.y0 && y <= b.y1) d = x - b.x1;
+      if (d < bestD) {
+        best = stroke;
+        bestD = d;
+      }
+    }
+    return best;
+  }
+
+  /** 2. 文档板这一页正文的字号（没有、空白页、还没量好都是 null）。 */
+  pageSize(point) {
+    const sizes = this.docSizes && this.docSizes.board === this.app.state.id ? this.docSizes.sizes : null;
+    if (!sizes || !this.app.docPageNear) return null;
+    const page = this.app.docPageNear(point);
+    const size = page ? sizes[page.index] : null;
+    return Number.isFinite(size) && size > 0 ? size : null;
+  }
+
+  /** 先把文档板每页正文的字号取回来（选文字工具、换白板时），新建时就不用等。 */
+  async loadDocSizes() {
+    const board = this.app.state.id;
+    const doc = this.app.state.meta && this.app.state.meta.data && this.app.state.meta.data.doc;
+    if (!board || !doc || (this.docSizes && this.docSizes.board === board && this.docSizes.pages === doc.pages)) return;
+    this.docSizes = { board, pages: doc.pages, sizes: null };
+    try {
+      const response = await fetch(`/api/doc/${encodeURIComponent(board)}/text-sizes`);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const { sizes } = await response.json();
+      if (this.docSizes && this.docSizes.board === board) this.docSizes.sizes = Array.isArray(sizes) ? sizes : null;
+    } catch (err) {
+      // 量不到就按缩放定字号，写字不受影响；记下来方便查
+      reportError("text-tool.loadDocSizes", err);
+    }
+  }
+
+  /**
+   * 3. 附近手写字的高度：point 周围一块地方里的笔画，去掉横线、长线和小点，剩下的高度取中位数。
+   * 至少三笔才算（一两笔可能是画的图）。
+   */
+  handwritingSize(point) {
+    const unit = SCREEN_TEXT_PX / this.scale;
+    const [x, y] = point;
+    const heights = [];
+    for (const stroke of this.app.state.near(x - 12 * unit, y - 3 * unit, x + 12 * unit, y + 3 * unit, 0)) {
+      if (isText(stroke) || stroke.tool === "highlighter") continue;
+      const b = strokeBBox(stroke);
+      const w = b.x1 - b.x0;
+      const h = b.y1 - b.y0;
+      if (h < 0.3 * unit || h > 4 * unit || w > 6 * h) continue;
+      heights.push(h);
+    }
+    if (heights.length < 3) return null;
+    heights.sort((a, b) => a - b);
+    return tidy(heights[Math.floor(heights.length / 2)]);
+  }
+
+  /**
+   * 新框的颜色：自己选过颜色就用选过的；没选过时看底下：深色（深色幻灯片、照片暗处）用白字，否则黑字。
+   */
+  defaultColor(point) {
+    if (this.prefs.picked) return this.prefs.color;
+    return this.darkUnder(point) ? "#ffffff" : TEXT_COLORS[0].value;
+  }
+
+  /** point 底下的画面是不是深色：在画布上取几点算亮度。 */
+  darkUnder(point) {
+    try {
+      const canvas = this.app.renderer.base;
+      const ctx = canvas.getContext("2d");
+      const [sx, sy] = this.app.viewport.toScreen(point[0], point[1]);
+      const ratio = canvas.width / Math.max(1, this.app.renderer.viewW);
+      let sum = 0;
+      let count = 0;
+      for (const dx of [-20, 0, 20]) {
+        for (const dy of [-8, 0, 8]) {
+          const px = Math.round((sx + dx) * ratio);
+          const py = Math.round((sy + dy) * ratio);
+          if (px < 0 || py < 0 || px >= canvas.width || py >= canvas.height) continue;
+          const [r, g, b] = ctx.getImageData(px, py, 1, 1).data;
+          sum += (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+          count += 1;
+        }
+      }
+      return count > 0 && sum / count < 0.42;
+    } catch (err) {
+      // 忽略：读不到画面（例如画布被跨域图片污染）就按浅色底，用黑字
+      return false;
+    }
   }
 
   // ------------------------------------------------------------------ 指针
@@ -553,7 +674,8 @@ export class TextTool {
    * 拖出来的框比一行字还矮：字缩小到放得下；框再大字也不变大。
    */
   create(start, end) {
-    let fs = this.defaultSize();
+    const style = this.contextStyle(start);
+    let fs = style.fs;
     let x0 = start[0];
     let y0 = start[1];
     let x1;
@@ -580,7 +702,7 @@ export class TextTool {
     const stroke = {
       id: uid(12),
       tool: "text",
-      color: this.prefs.color,
+      color: style.color || this.defaultColor(start),
       w: 1,
       p: [x0, y0, 0, x1, y1, 0],
       x: "",
@@ -918,9 +1040,11 @@ export class TextTool {
 
   // ------------------------------------------------------------------ 格式
 
-  /** 字号菜单里的四档（世界单位）：中那一档就是新框的字号。 */
+  /** 字号菜单里的四档（世界单位）：中那一档是这个框所在的地方新建框会用的字号。 */
   presets() {
-    const base = (SCREEN_TEXT_PX / this.scale);
+    const target = this.session ? this.session.stroke : this.selectedStroke();
+    const point = target ? [target.p[0], target.p[1]] : this.app.viewCenter();
+    const base = this.contextBase(point);
     return SIZE_STEPS.map((factor) => tidy(base * factor));
   }
 
@@ -960,6 +1084,7 @@ export class TextTool {
 
   applyColor(value) {
     this.prefs.color = value;
+    this.prefs.picked = true;
     this.savePrefs();
     this.changeBox({ color: value });
   }

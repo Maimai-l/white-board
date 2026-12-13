@@ -9,13 +9,15 @@ import { el } from "/inksync/util.js";
 
 // 字号的四档：在默认字号上乘这么多（text-tool.js 的 defaultSize 是「中」那一档）
 export const SIZE_STEPS = [0.75, 1, 1.5, 2.25];
-// 文字的颜色：黑、蓝、红、绿、橙（黄字在白纸上看不清，换成橙）
+// 文字的颜色：黑、蓝、红、绿、橙、白（黄字在白纸上看不清，换成橙）
 export const TEXT_COLORS = [
   { value: "#1c1c1e", name: "黑色" },
   { value: "#007aff", name: "蓝色" },
   { value: "#ff3b30", name: "红色" },
   { value: "#34c759", name: "绿色" },
   { value: "#ff9500", name: "橙色" },
+  // 深色的幻灯片、照片上写字用（新框落在深色上时默认就是白字）
+  { value: "#ffffff", name: "白色" },
 ];
 // 菜单里预览字最大画多大（屏幕像素），再大菜单就撑破了
 const PREVIEW_MAX_PX = 34;

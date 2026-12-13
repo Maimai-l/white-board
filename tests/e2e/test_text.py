@@ -6,6 +6,9 @@
 
 from __future__ import annotations
 
+import base64
+import io
+
 from e2e.support import app_constant, open_pages, wait_page_ms, wait_strokes
 
 TEXT_MAC = '#toolbar button[title="文字"]'
@@ -350,3 +353,156 @@ def test_the_lasso_picks_up_text_boxes_with_ink_and_moves_them(browser, server):
         arg=before[1] + 200 / scale(mac),
     )
     assert texts(other)[0]["x"] == "受力分析"
+
+
+# ------------------------------------------------------------------ 默认字号、颜色从周围来
+
+DROP_FILE = """([name, type, base64]) => {
+  const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+  const data = new DataTransfer();
+  data.items.add(new File([bytes], name, { type }));
+  for (const kind of ["dragover", "drop"]) {
+    window.dispatchEvent(new DragEvent(kind, { dataTransfer: data, bubbles: true, cancelable: true }));
+  }
+}"""
+
+
+def text_pdf(font_size=11, size=(595, 842)):
+    """一页有文字层的 PDF：一行标题，十行正文（字号 ``font_size``）。"""
+    ops = ["BT", f"/F1 20 Tf 1 0 0 1 72 {size[1] - 72} Tm (Title) Tj"]
+    for i in range(10):
+        ops.append(f"/F1 {font_size} Tf 1 0 0 1 72 {size[1] - 120 - i * font_size * 1.6} Tm (Body line {i}) Tj")
+    ops.append("ET")
+    stream = "\n".join(ops).encode()
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {size[0]} {size[1]}] /Contents 4 0 R "
+        "/Resources << /Font << /F1 5 0 R >> >> >>".encode(),
+        b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for number, body in enumerate(objects, 1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n" % number + body + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+    for offset in offsets:
+        out += b"%010d 00000 n \n" % offset
+    out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, xref)
+    return bytes(out)
+
+
+def drop(page, name, kind, data):
+    before = page.evaluate("() => whiteboard.state.id")
+    page.evaluate(DROP_FILE, [name, kind, base64.b64encode(data).decode()])
+    page.wait_for_function(
+        "(was) => whiteboard.state.id !== was && !!(whiteboard.state.meta.data || {}).doc", arg=before, timeout=20000
+    )
+
+
+def page_middle(page):
+    """把第一页的中间滚到屏幕中间，返回它的窗口坐标。"""
+    return page.evaluate(
+        """() => {
+          const layer = whiteboard.state.layers.find((l) => l.sheet);
+          const x = layer.x + layer.width / 2;
+          const y = layer.y + (layer.height || layer.width) / 2;
+          const v = whiteboard.viewport;
+          v.x = whiteboard.renderer.viewW / 2 - x * v.scale;
+          v.y = whiteboard.renderer.viewH / 2 - y * v.scale;
+          whiteboard.renderer.requestFull();
+          whiteboard.emit("view");
+          const rect = whiteboard.input.stage.getBoundingClientRect();
+          return [rect.left + whiteboard.renderer.viewW / 2, rect.top + whiteboard.renderer.viewH / 2];
+        }"""
+    )
+
+
+def type_at(page, x, y, text):
+    page.mouse.click(x, y)
+    page.wait_for_selector(EDITOR, state="visible")
+    page.keyboard.type(text)
+    page.keyboard.press("Escape")
+
+
+def test_text_below_a_box_continues_with_its_size_and_colour(browser, server):
+    mac, other = open_pages(browser, server.port)
+    typed_box(mac, other, "第一点", start=(300, 200), end=(600, 260))
+    mac.click(f"{BAR} .tf-size")
+    mac.locator("#ui .text-format-menu [role=menuitemradio]").nth(3).click()
+    mac.click(f"{BAR} .tf-color")
+    mac.click('#ui .text-format-menu [aria-label="蓝色"]')
+    other.wait_for_function("() => whiteboard.state.strokes[0].color === '#007aff'")
+    first = texts(other)[0]
+    mac.mouse.click(900, 650)  # 取消选中
+    _, _, _, y1 = box_on_screen(mac)
+    type_at(mac, 320, y1 + 12, "第二点")
+    wait_text(other, "第二点")
+    second = [t for t in texts(other) if t["x"] == "第二点"][0]
+    assert second["fs"] == first["fs"]
+    assert other.evaluate("() => whiteboard.state.strokes.find((s) => s.x === '第二点').color") == "#007aff"
+
+
+def test_text_on_a_pdf_page_matches_the_body_text(browser, server):
+    mac, other = open_pages(browser, server.port)
+    drop(mac, "讲义.pdf", "application/pdf", text_pdf(11))
+    mac.click(TEXT_MAC)
+    x, y = page_middle(mac)
+    mac.wait_for_function("() => { const t = whiteboard.text; return t.docSizes && t.docSizes.sizes; }")
+    type_at(mac, x, y, "答：")
+    wait_text(other, "答：")
+    assert texts(other)[0]["fs"] == 11
+
+
+def test_text_next_to_handwriting_matches_its_height(browser, server):
+    mac, other = open_pages(browser, server.port)
+    # 五个手写的「字」，每个大约 40 个单位高
+    k = 1 / scale(mac)
+    for i in range(5):
+        left = 300 + i * 50
+        draw_points = [(left, 300), (left + 20, 340), (left + 30, 300), (left + 10, 330)]
+        mac.mouse.move(*draw_points[0])
+        mac.mouse.down()
+        for point in draw_points[1:]:
+            mac.mouse.move(*point, steps=3)
+        mac.mouse.up()
+    wait_strokes(other, 5)
+    mac.click(TEXT_MAC)
+    type_at(mac, 560, 320, "x")
+    wait_text(other, "x")
+    fs = texts(other)[0]["fs"]
+    assert 30 * k <= fs <= 46 * k
+
+
+def test_zooming_in_makes_new_text_smaller_on_the_board_but_the_same_on_screen(browser, server):
+    mac, other = open_pages(browser, server.port)
+    mac.evaluate("() => { whiteboard.zoom(2); }")
+    mac.click(TEXT_MAC)
+    type_at(mac, 500, 400, "小")
+    wait_text(other, "小")
+    fs = texts(other)[0]["fs"]
+    assert 14 <= fs * scale(mac) <= 20
+
+
+def test_new_text_on_a_dark_page_is_white(browser, server):
+    from PIL import Image
+
+    mac, other = open_pages(browser, server.port)
+    buffer = io.BytesIO()
+    Image.new("RGB", (1200, 800), (24, 32, 48)).save(buffer, "PNG")
+    drop(mac, "幻灯片.png", "image/png", buffer.getvalue())
+    mac.click(TEXT_MAC)
+    x, y = page_middle(mac)
+    mac.wait_for_function(
+        "([x, y]) => { const c = whiteboard.renderer.base; const r = c.width / whiteboard.renderer.viewW; "
+        "const s = whiteboard.input.stage.getBoundingClientRect(); "
+        "const d = c.getContext('2d').getImageData(Math.round((x - s.left) * r), Math.round((y - s.top) * r), 1, 1).data; "
+        "return d[0] < 80 && d[2] < 100; }",
+        arg=[x, y],
+    )  # 页面图片画出来了
+    type_at(mac, x, y, "标题")
+    wait_text(other, "标题")
+    assert other.evaluate("() => whiteboard.state.strokes[0].color") == "#ffffff"
