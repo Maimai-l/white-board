@@ -471,12 +471,18 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
         dialog.addAction(UIAlertAction(title: "以后再说", style: .cancel) { [weak self] _ in
             self?.updates.decline()
         })
-        dialog.addAction(UIAlertAction(title: "更新", style: .default) { _ in
+        dialog.addAction(UIAlertAction(title: "更新", style: .default) { [weak self] _ in
             // 交给 TrollStore 下载并安装，需要在 TrollStore 的设置里打开 URL Scheme
             UIApplication.shared.open(mac.installURL) { opened in
-                if !opened {
-                    NSLog("白板外壳：打不开 TrollStore 的安装链接")
-                }
+                guard !opened else { return }
+                NSLog("白板外壳：打不开 TrollStore 的安装链接")
+                // 以前只记日志，用户点了「更新」什么都不发生
+                guard let self = self, self.presentedViewController == nil else { return }
+                let failed = self.alert(
+                    title: "无法打开 TrollStore",
+                    message: "在 TrollStore 的设置中打开 URL Scheme，然后再点「更新」。"
+                )
+                self.present(failed, animated: true)
             }
         })
         present(dialog, animated: true)

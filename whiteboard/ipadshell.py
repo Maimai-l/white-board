@@ -81,6 +81,70 @@ def version_info() -> Dict[str, Any]:
     return info
 
 
+# 最后一个只会比版本号的外壳（2026-11-22 dev 8bb640b 的构建）。它和更早的外壳在 alpha 之间永远不提示
+# 更新：版本号都是 1.3.0。比它新的外壳会比源码指纹（docs/ipad-shell.md 8.3 节）。
+LEGACY_LAST_BUILD = "20261122.093530"
+
+_logged: set = set()
+
+
+def _build_key(build: str) -> Tuple[int, ...]:
+    """构建号 ``YYYYMMDD.HHMMSS`` 按数字逐段比；本地编译的 ``1`` 之类也能比。"""
+    return tuple(int("".join(ch for ch in part if ch.isdigit()) or 0) for part in build.split("."))
+
+
+def shell_identity(user_agent: str, query: Dict[str, str]) -> Tuple[Optional[str], Optional[str]]:
+    """来问的外壳自己的构建号和源码指纹。新外壳在查询参数里带上两者；旧外壳只有系统默认的
+    User-Agent ``Whiteboard/<构建号> CFNetwork/… Darwin/…``，没有指纹。"""
+    build = query.get("build") or None
+    rev = query.get("rev") or None
+    if build is None and user_agent.startswith("Whiteboard/"):
+        build = user_agent.split(" ", 1)[0].split("/", 1)[1] or None
+    return build, rev
+
+
+def answer_shell(user_agent: str, query: Dict[str, str]) -> Dict[str, Any]:
+    """``GET /ipad/version`` 的回复。要不要更新由 Mac 定：Mac 跟着 Sparkle 自动更新，规则改了
+    不用先重装外壳。
+
+    - 新外壳（带 ``build`` 和 ``rev``）：回复里的 ``update`` 就是结论。
+    - 只会比版本号的旧外壳（构建号不晚于 ``LEGACY_LAST_BUILD``）：它只认 ``version`` 比自己新，
+      于是把 ``version`` 写成「版本号.附带外壳的构建号」，例如 ``1.3.0.20261213.143131``。
+    - 会比指纹、但还不带参数的外壳：原样回复，它自己比。
+    """
+    info = version_info()
+    bundled_build, bundled_rev = info.get("build"), info.get("rev")
+    build, rev = shell_identity(user_agent, query)
+    if not info["ipa"] or not bundled_build or build is None:
+        return info
+    newer = _build_key(bundled_build) > _build_key(build)
+    if rev is not None:
+        update = bool(newer and bundled_rev and bundled_rev != rev)
+        info["update"] = update
+        how = "新外壳"
+    elif _build_key(build) <= _build_key(LEGACY_LAST_BUILD):
+        update = newer
+        if update:
+            info["version"] = f"{info['version']}.{bundled_build}"
+        how = "只比版本号的旧外壳"
+    else:
+        update = None
+        how = "自己比指纹的外壳"
+    key = (build, rev, bundled_build, update)
+    if key not in _logged:
+        _logged.add(key)
+        log.info(
+            "ipadshell.answer_shell：%s %s（指纹 %s），Mac 带的是 %s（指纹 %s）：%s",
+            how,
+            build,
+            rev or "未知",
+            bundled_build,
+            bundled_rev or "未知",
+            {True: "提示更新", False: "已是最新", None: "由外壳自己比"}[update],
+        )
+    return info
+
+
 def base_url(host: str, port: int) -> str:
     return f"http://{host}:{port}"
 

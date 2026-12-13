@@ -68,8 +68,10 @@ final class UpdateChecker {
     func check(_ mac: MacAddress, found: @escaping (String) -> Void) {
         guard !declined, !inFlight else { return }
         inFlight = true
+        // 带上自己的构建号和源码指纹，要不要更新由 Mac 定：Mac 跟着 Sparkle 自动更新，
+        // 以后改判断规则不用先重装外壳（2026-12-13，用户的旧外壳就卡在这里）
         let request = URLRequest(
-            url: mac.url("/ipad/version"),
+            url: mac.url("/ipad/version?build=\(ShellVersion.build)&rev=\(ShellVersion.revision)"),
             cachePolicy: .reloadIgnoringLocalCacheData,
             timeoutInterval: 5
         )
@@ -82,7 +84,7 @@ final class UpdateChecker {
                       let info = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
                       info["ipa"] as? Bool == true,
                       let version = info["version"] as? String,
-                      ShellVersion.offers(
+                      (info["update"] as? Bool) ?? ShellVersion.offers(
                           version: version,
                           build: info["build"] as? String,
                           revision: info["rev"] as? String

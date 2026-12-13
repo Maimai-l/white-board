@@ -90,7 +90,8 @@ Run this section twice: once in the iPad shell and once from the Home Screen ico
 ### Shell and toolbar
 
 - [ ] Shell: after launch, the “有新版本” (New version available) prompt does not reappear repeatedly. When the shell needs an update, the installed shell has the same version number as the Mac app.
-- [ ] Shell updates between alphas: after the Mac installs an alpha that changes the shell's code (`ipad/`), returning the shell to the foreground shows “外壳有新版本” (A new shell is available), and “更新” installs it through TrollStore; an alpha that only changes the web page shows no prompt. If no prompt appears, check “版本” on the shell's page in the Settings app, and send the contents of `http://<Mac address>/ipad/version`.
+- [ ] Shell updates between alphas: after the Mac installs an alpha that changes the shell's code (`ipad/`), returning the shell to the foreground shows “外壳有新版本” (A new shell is available), and “更新” installs it through TrollStore; an alpha that only changes the web page shows no prompt. If no prompt appears, check “版本” on the shell's page in the Settings app, and send the lines containing `ipadshell.answer_shell` from the Mac log.
+- [ ] The 2026-11-22 shell: on an iPad that still has the shell from 22 November, open the shell after the Mac updates. It shows “可以更新到 1.3.0.<build>” (1.3.0.<build> is available), and “更新” installs the new shell through TrollStore; after reopening, no prompt appears. If tapping “更新” does nothing, a new shell shows “无法打开 TrollStore” (only new shells show it); if nothing happens at all, send the lines containing `ipadshell.answer_shell` from the Mac log.
 - [ ] The toolbar is the tool picker, including on an iPad where the tool picker was previously turned off.
 
 ### Library and chrome

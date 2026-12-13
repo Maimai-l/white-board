@@ -101,6 +101,8 @@ This file lists the notable changes to the board app and to inksync. The section
 
 ### Fixed
 
+- iPad: The iPad app from 22 November never offered a newer iPad app between alpha builds. The Mac now decides when the iPad app should update, so that app offers the update too.
+- iPad: When TrollStore cannot be opened after tapping Update, the iPad app says so instead of doing nothing.
 - Documents: Nothing could be written with the Pencil or the mouse in a strip along the right edge of a document board, because the hidden page scrubber still took the input there.
 - Documents: An Apple Pencil touching the page scrubber turned pages. The Pencil now writes there, and only fingers and the mouse drag the scrubber.
 - Mac: The window could not be moved while a dialog was open, so a dialog partly off screen could not be reached. The dimmed area behind a dialog now moves the window.
