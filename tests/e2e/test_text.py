@@ -195,3 +195,158 @@ def test_pinyin_still_being_composed_is_not_sent_to_other_devices(browser, serve
     # 整次输入撤销一步
     mac.keyboard.press("Meta+z")
     other.wait_for_function("() => !whiteboard.state.strokes.some((s) => s.tool === 'text')")
+
+
+# ------------------------------------------------------------------ 选中、挪、改大小、格式条
+
+SELECTION = "#ui .text-selection"
+BAR = "#ui .text-format"
+
+
+def box_on_screen(page):
+    """第一个文字框（含往下长的部分）在屏幕上的 [x0, y0, x1, y1]。"""
+    return page.evaluate(
+        "() => { const s = whiteboard.state.strokes.find((s) => s.tool === 'text'); const b = whiteboard.strokeBBox(s); "
+        "const [a, c] = [whiteboard.viewport.toScreen(b.x0, b.y0), whiteboard.viewport.toScreen(b.x1, b.y1)]; "
+        "const r = document.getElementById('stage').getBoundingClientRect(); return [a[0] + r.left, a[1] + r.top, c[0] + r.left, c[1] + r.top]; }"
+    )
+
+
+def typed_box(mac, other, text="牛顿第二定律", start=(300, 200), end=(600, 300)):
+    """拖一个框、打字、按 Esc：框留在选中的样子。"""
+    mac.click(TEXT_MAC)
+    drag(mac, start, end)
+    mac.wait_for_selector(EDITOR, state="visible")
+    mac.keyboard.type(text)
+    mac.keyboard.press("Escape")
+    wait_text(other, text)
+    mac.wait_for_selector(SELECTION, state="visible")
+
+
+def test_escape_leaves_the_box_selected_with_eight_handles_and_the_format_bar(browser, server):
+    mac, other = open_pages(browser, server.port)
+    typed_box(mac, other)
+    assert mac.locator(f"{SELECTION} .text-handle").count() == 8
+    bar = mac.locator(BAR).bounding_box()
+    x0, y0, _, _ = box_on_screen(mac)
+    assert bar["y"] + bar["height"] <= y0  # 格式条在框的上方
+    assert abs(bar["x"] - x0) < 2
+    assert mac.locator(f"{BAR} .tf-number").inner_text() == str(round(texts(mac)[0]["fs"]))
+    mac.mouse.click(900, 650)  # 点空白处：取消选中，不新建
+    mac.wait_for_selector(SELECTION, state="hidden")
+    assert mac.is_hidden(BAR) and len(texts(mac)) == 1
+
+
+def test_drag_a_box_to_move_it_and_undo_puts_it_back(browser, server):
+    mac, other = open_pages(browser, server.port)
+    typed_box(mac, other)
+    before = texts(other)[0]["p"]
+    drag(mac, (450, 215), (550, 415))
+    k = 1 / scale(mac)
+    other.wait_for_function(
+        "(want) => { const s = whiteboard.state.strokes.find((s) => s.tool === 'text'); return s && Math.abs(s.p[1] - want) < 1; }",
+        arg=before[1] + 200 * k,
+    )
+    after = texts(other)[0]["p"]
+    assert abs(after[0] - (before[0] + 100 * k)) < 1
+    assert texts(other)[0]["x"] == "牛顿第二定律"
+    mac.keyboard.press("Meta+z")
+    other.wait_for_function(
+        "(want) => Math.abs(whiteboard.state.strokes.find((s) => s.tool === 'text').p[1] - want) < 1", arg=before[1]
+    )
+
+
+def test_corner_resizes_like_a_window_and_keeps_the_type_size(browser, server):
+    mac, other = open_pages(browser, server.port)
+    typed_box(mac, other, "物体的加速度与所受合力成正比，与质量成反比")
+    fs = texts(other)[0]["fs"]
+    x0, y0, x1, y1 = box_on_screen(mac)
+    drag(mac, (x1, y1), (x1 - 150, y1 + 120))
+    other.wait_for_function(
+        "(w) => { const s = whiteboard.state.strokes.find((s) => s.tool === 'text'); return s.p[3] - s.p[0] < w; }",
+        arg=(x1 - x0 - 100) / scale(mac),
+    )
+    box = texts(other)[0]
+    assert box["fs"] == fs  # 字号不变
+    assert box["br"], "变窄之后重新换行"
+    assert box["p"][4] - box["p"][1] > (y1 - y0) / scale(mac)  # 也变高了
+
+
+def test_the_bottom_edge_cannot_go_above_the_last_line(browser, server):
+    mac, other = open_pages(browser, server.port)
+    typed_box(mac, other, "第一行\n第二行\n第三行", start=(300, 200), end=(600, 420))
+    x0, y0, x1, y1 = box_on_screen(mac)
+    drag(mac, ((x0 + x1) / 2, y1), ((x0 + x1) / 2, y0 + 10))
+    other.wait_for_function(
+        "(h) => { const s = whiteboard.state.strokes.find((s) => s.tool === 'text'); return s.p[4] - s.p[1] < h; }",
+        arg=(y1 - y0) / scale(mac) - 1,
+    )
+    box = texts(other)[0]
+    assert box["p"][4] - box["p"][1] >= 3 * 1.4 * box["fs"]  # 三行字还装得下
+
+
+def test_the_format_bar_changes_size_colour_and_bold(browser, server):
+    mac, other = open_pages(browser, server.port)
+    typed_box(mac, other, "加速度")
+    fs = texts(other)[0]["fs"]
+    mac.click(f"{BAR} .tf-size")
+    items = mac.locator("#ui .text-format-menu [role=menuitemradio]")
+    assert items.count() == 4
+    items.nth(2).click()  # 大那一档
+    other.wait_for_function("(fs) => whiteboard.state.strokes[0].fs > fs * 1.4", arg=fs)
+    mac.click(f"{BAR} .tf-color")
+    mac.click('#ui .text-format-menu [aria-label="红色"]')
+    other.wait_for_function("() => whiteboard.state.strokes[0].color === '#ff3b30'")
+    mac.click(f"{BAR} .tf-bold")
+    other.wait_for_function("() => JSON.stringify(whiteboard.state.strokes[0].b) === '[0,3]'")
+    assert mac.get_attribute(f"{BAR} .tf-bold", "aria-pressed") == "true"
+    # 下一次新建的框用上次选的大小和颜色
+    mac.mouse.click(900, 650)
+    mac.mouse.click(400, 600)
+    mac.keyboard.type("F")
+    mac.keyboard.press("Escape")
+    wait_text(other, "F")
+    new = [t for t in texts(other) if t["x"] == "F"][0]
+    assert new["fs"] > fs * 1.4
+    assert other.evaluate("() => whiteboard.state.strokes.find((s) => s.x === 'F').color") == "#ff3b30"
+
+
+def test_bold_while_typing_applies_to_the_selected_words_only(browser, server):
+    mac, other = open_pages(browser, server.port)
+    mac.click(TEXT_MAC)
+    mac.mouse.click(400, 300)
+    mac.keyboard.type("牛顿第二定律：F = ma")
+    for _ in range(8):
+        mac.keyboard.press("Shift+ArrowLeft")
+    mac.keyboard.press("Meta+b")
+    mac.keyboard.press("Escape")
+    other.wait_for_function("() => JSON.stringify((whiteboard.state.strokes[0] || {}).b) === '[5,13]'")
+
+
+def test_delete_removes_a_selected_box_and_undo_brings_it_back(browser, server):
+    mac, other = open_pages(browser, server.port)
+    typed_box(mac, other)
+    mac.keyboard.press("Backspace")
+    wait_strokes(other, 0)
+    mac.keyboard.press("Meta+z")
+    wait_text(other, "牛顿第二定律")
+
+
+def test_the_lasso_picks_up_text_boxes_with_ink_and_moves_them(browser, server):
+    mac, other = open_pages(browser, server.port)
+    typed_box(mac, other, "受力分析")
+    before = texts(other)[0]["p"]
+    mac.click('#toolbar button[title="套索"]')
+    ring = [(260, 180), (640, 180), (640, 330), (260, 330), (260, 180)]
+    mac.mouse.move(*ring[0])
+    mac.mouse.down()
+    for point in ring[1:]:
+        mac.mouse.move(*point, steps=4)
+    mac.mouse.up()
+    mac.wait_for_selector("#ui .lasso-outline", state="visible")
+    drag(mac, (450, 230), (450, 430))
+    other.wait_for_function(
+        "(want) => Math.abs(whiteboard.state.strokes.find((s) => s.tool === 'text').p[1] - want) < 1",
+        arg=before[1] + 200 / scale(mac),
+    )
+    assert texts(other)[0]["x"] == "受力分析"

@@ -217,6 +217,8 @@ class App extends InkPad {
       if (isTextField(event.target)) return;
       // 套索的选区在：⌘X ⌘C ⌘D ⌫ Esc 归它；拷贝过东西时 ⌘V 也归它
       if (this.lasso && this.lasso.onKey(event)) return;
+      // 选中文字框时：⌫ 删除、回车改字、⌘B、⌘+ ⌘− 归它
+      if (this.text && this.text.onKey(event)) return;
       const meta = event.metaKey || event.ctrlKey;
       // T：文字工具（和预览、Freeform 一样的键）
       if (!meta && !event.altKey && event.key.toLowerCase() === "t" && !event.repeat) {
