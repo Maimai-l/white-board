@@ -136,6 +136,10 @@ CLAUDE.md 写的是长期规则；这里记的是和用户合作中学到的东�
   渲染器耗时、浏览器的主线程耗时和画布画了几次。拖动卡的大头不在渲染器的 JS，而在整张 2 倍屏画布每帧都变一次
   （重画也好、drawImage 自己挪自己也好）。所以手势中用 CSS 挪画布、停下再补。模拟（无 GPU、降速 4 倍）只能比前后，
   真机感觉要用户看，诊断面板有「画布 整屏 / 挪图层 / 补边」一行。
+- **WebKit 能在这台容器里跑**：`python3 -m playwright install webkit` 再 `python3 -m playwright install-deps webkit`
+  （装系统库），之后 `make webkit` 或 `WB_BROWSER=webkit make e2e PYTEST_ARGS=...`。CI 的 WebKit 红了先在本地重现。
+- **WebKit 里截屏可能早一帧**：刚发的手指事件要下一帧才画出来，截屏前先等两帧 rAF；等「停下」要连着两帧视野不变，
+  不然会在惯性的两帧之间截到。用合成指针事件拖，松手时速度快、带惯性：要停在哪就松手前停住 160 ms。
 - **e2e 里笔写完马上用手指拖不动**：笔离开后 500 ms 内的手指算手掌（PALM_GRACE），测试要先等过去。
 - **要别的设备「在某个时刻」发来一笔**：在那台页面里用 setTimeout 排好事件、马上返回（test_pan_render 的
   LATER_STROKE），别在 Python 里同步画，那样手势会停下来等。

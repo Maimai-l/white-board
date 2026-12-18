@@ -673,6 +673,7 @@ export class Renderer {
     const ctx = this.baseCtx;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     // 同一块画布画到自己身上：规范要求先取一份副本再画，WebKit 和 Chromium 都照办
+    // （test_pan_render 在两边都跑）
     ctx.drawImage(this.base, Math.round(dx * this.dpr), Math.round(dy * this.dpr));
     this.drawn = { scale, x, y };
     const W = this.viewW;

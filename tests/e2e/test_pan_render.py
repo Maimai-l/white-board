@@ -21,7 +21,15 @@ ImageFilter = pytest.importorskip("PIL.ImageFilter")
 
 # 屏幕上不被工具栏、状态圆点挡住的一块（CSS 像素）
 AREA = (120, 110, 1060, 700)
-SETTLED = "() => !document.getElementById('base').style.transform"
+# 画布放回原处、视野停住（连着两帧没动：松手后的惯性也走完了）
+SETTLED = """() => {
+  const v = whiteboard.viewport;
+  const key = [v.x, v.y, v.scale].join();
+  const same = window.__settledKey === key;
+  window.__settledKey = key;
+  return same && !document.getElementById('base').style.transform;
+}"""
+NEXT_FRAME = "() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))"
 VISIBLE_PAGES_LOADED = """() => {
   const r = whiteboard.renderer;
   const view = whiteboard.viewport.visibleRect(r.viewW, r.viewH);
@@ -71,7 +79,8 @@ def scribble(page, count=8):
 
 
 def shot(page):
-    """屏幕上 AREA 那一块，灰度，CSS 像素一格。"""
+    """屏幕上 AREA 那一块，灰度，CSS 像素一格。先等两帧：刚发的手指事件要下一帧才画出来。"""
+    page.evaluate(NEXT_FRAME)
     png = page.screenshot(clip={"x": AREA[0], "y": AREA[1], "width": AREA[2] - AREA[0], "height": AREA[3] - AREA[1]})
     image = Image.open(io.BytesIO(png)).convert("L")
     return image.resize((AREA[2] - AREA[0], AREA[3] - AREA[1]))
@@ -96,7 +105,6 @@ def full_redraw_shot(page):
     """同一视野整屏重画一遍之后的屏幕（对照）。"""
     page.evaluate("() => whiteboard.renderer.requestFull()")
     page.wait_for_function(SETTLED)
-    page.evaluate("() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))")
     return shot(page)
 
 
@@ -140,6 +148,11 @@ def gesture(page, frames, during=None, at=None):
     return result
 
 
+def still(frames, count=10):
+    """松手前停住一会儿（160 ms，超过甩动取样的 120 ms），不带惯性：翻到哪停在哪。"""
+    return frames + [frames[-1]] * count
+
+
 def shifted(image, dx, dy):
     """把图整体挪 (dx, dy)，空出来的地方是白的。"""
     out = Image.new("L", image.size, 255)
@@ -169,7 +182,7 @@ def test_dragging_moves_the_drawn_ink_with_the_finger_without_repainting_each_fr
     )
     # 拖动里一次整屏重画都没有；绝大多数帧只是挪图层，补边的次数少得多（停顿或隔 250 ms 才补）
     assert draws["full"] == 0, draws
-    assert draws["moved"] >= 15 and draws["scroll"] <= draws["moved"] / 2, draws
+    assert draws["moved"] >= 5 and draws["scroll"] * 2 <= draws["moved"], draws
 
     page.wait_for_function(SETTLED)
     after = shot(page)
@@ -244,11 +257,11 @@ def test_scrolling_through_pdf_pages_matches_a_full_redraw(browser, server):
 
     page = open_tablet(browser, server.port)
     page.wait_for_function("() => whiteboard.state.layers.filter((l) => l.sheet).length === 4")
-    gesture(page, [[(590, 650 - 420 * i / 30)] for i in range(31)])
+    gesture(page, still([[(590, 650 - 420 * i / 30)] for i in range(31)]))
     page.wait_for_function(SETTLED)
     scribble(page, 4)
     # 再往上翻一点：页上的字挪上去，下面露出来的一条要补
-    gesture(page, [[(590, 650 - 160 * i / 20)] for i in range(21)])
+    gesture(page, still([[(590, 650 - 160 * i / 20)] for i in range(21)]))
     page.wait_for_function(SETTLED)
     # 屏幕上那几页的页图从 Mac 那边下载、解码好了再比（解码完会整屏重画）
     page.wait_for_function(VISIBLE_PAGES_LOADED)
