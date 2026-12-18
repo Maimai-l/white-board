@@ -148,6 +148,20 @@ REPLAYS: List[Replay] = [
         'if (!this._popKind || event.target.id !== "stage") return;',
         ["tests/e2e/test_picker.py::test_a_tap_on_the_board_closes_the_size_popover_without_drawing"],
     ),
+    Replay(
+        "pan-full-redraw",
+        "iPad 上拖动很卡：每帧拖动都整屏重画画布（用户 2026-12-18，backlog 028）",
+        "packages/inksync/inksync/web/pad.js",
+        """      onViewChange: () => {
+        this.clampView();
+        this.renderer.requestView();""",
+        """      onViewChange: () => {
+        this.clampView();
+        this.renderer.requestFull();""",
+        [
+            "tests/e2e/test_pan_render.py::test_dragging_moves_the_drawn_ink_with_the_finger_without_repainting_each_frame"
+        ],
+    ),
 ]
 
 

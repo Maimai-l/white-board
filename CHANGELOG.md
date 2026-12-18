@@ -72,6 +72,7 @@ This file lists the notable changes to the board app and to inksync. The section
 
 ### Changed
 
+- iPad: Dragging the board, scrolling through PDF pages and pinch zoom move the drawn board instead of redrawing it every frame, so they keep up with the finger on large boards.
 - Mac: The board reaches the top of the window. The board name, the tools and the buttons float in a row along the top.
 - Mac: Each tool button shows its shortcut letter, and the tool icons are redrawn thinner and lined up.
 - Mac: Interface text uses the system font at 13 pt in the regular weight, as in Finder, instead of a heavier medium weight.

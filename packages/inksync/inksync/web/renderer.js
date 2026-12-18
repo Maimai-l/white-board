@@ -12,6 +12,10 @@ const PAPER = "#ffffff";
 // 不是一个色系；改成 systemGray5 #e5e5ea，和 app.css 里的 --surface（#f2f2f7，
 // 也就是 systemGray6）同族，只差明度。
 const OUTSIDE = "#e5e5ea";
+// 拖动时画布不重画，只用 CSS 挪（见 followView）。挪动停下这么久、或者离上次补画过了
+// 这么久，就把露出来的边补上
+const SETTLE_IDLE_MS = 60;
+const SETTLE_EVERY_MS = 250;
 // 纸的边缘不描线，改成一层投影：线在高分屏上是一根硬边，纸看着像贴在底色上；
 // 投影才有纸浮在上面的意思。颜色用 iOS 分隔线那一套的基色 rgb(60,60,67)。
 const SHADOW = "rgba(60, 60, 67, .2)";
@@ -143,6 +147,8 @@ export class Renderer {
   constructor(baseCanvas, liveCanvas, state, viewport) {
     this.hidden = new Set();
     this.base = baseCanvas;
+    // 拖动、缩放时用 CSS 挪这张画布（followView），按左上角算
+    this.base.style.transformOrigin = "0 0";
     this.live = liveCanvas;
     this.baseCtx = baseCanvas.getContext("2d", { alpha: false });
     // 实时层**不要**开 desynchronized。试过，为的是「延迟低一点、慢帧上少丢指针
@@ -162,6 +168,19 @@ export class Renderer {
     this._liveDrawn = false;
     this._liveClip = null;
     this.dirty = null;
+    // 视野变了（平移、缩放）。只是平移的话不整屏重画：把画好的内容挪过去，只补露出来的边。
+    this.viewDirty = false;
+    // 底层画布现在画的是哪个视野（取整到设备像素后的），挪内容时按它算位移
+    this.drawn = null;
+    // 正在补的那一块（CSS 像素），只在 redrawScreen 里有
+    this.clipRect = null;
+    // 拖动中底层画布被 CSS 挪了多少（CSS 像素）；null 是没挪。挪着的时候画布上的内容
+    // 还是按 drawn 那个视野画的
+    this.offset = null;
+    this.movedAt = 0;
+    this.settledAt = 0;
+    // 画了几次：整屏、挪动后补边、补块，以及拖动中只用 CSS 挪的帧。测试和性能面板看
+    this.stats = { full: 0, scroll: 0, rect: 0, moved: 0 };
     // 图片层（题图、文档页）：解码完一张就重画一次
     this.images = new ImageLayers(() => this.requestFull());
     this.resize();
@@ -178,11 +197,26 @@ export class Renderer {
     }
     this._liveClip = null;
     this.fullDirty = true;
+    this.drawn = null;
+    this.setOffset(null);
+  }
+
+  /** 用 CSS 把底层画布挪到位（拖动中，见 followView）；null 是放回原处。 */
+  setOffset(offset) {
+    this.offset = offset;
+    if (!offset) this.base.style.transform = "";
+    else if (offset.k === 1) this.base.style.transform = `translate3d(${offset.x}px, ${offset.y}px, 0)`;
+    else this.base.style.transform = `translate3d(${offset.x}px, ${offset.y}px, 0) scale(${offset.k})`;
   }
 
   requestFull() {
     this.fullDirty = true;
     this.dirty = null;
+  }
+
+  /** 视野变了：平移时挪已画好的内容，缩放或挪得太远时整屏重画（见 tick）。 */
+  requestView() {
+    this.viewDirty = true;
   }
 
   /**
@@ -234,6 +268,14 @@ export class Renderer {
 
   /** 铺一张纸，四周带投影。投影是屏幕像素单位的，不跟着缩放变。 */
   paintPaper(ctx, left, top, width, height, color = PAPER) {
+    // 只补一小块、而这块整个在纸里面时，投影根本看不见：直接铺纸色。大矩形算模糊投影很贵，
+    // 文档板翻页时每帧都要补边，每一页都算一遍投影就卡了。
+    const clip = this.clipRect;
+    if (clip && clip.left >= left && clip.right <= left + width && clip.top >= top && clip.bottom <= top + height) {
+      ctx.fillStyle = color;
+      ctx.fillRect(clip.left, clip.top, clip.right - clip.left, clip.bottom - clip.top);
+      return;
+    }
     ctx.save();
     ctx.shadowColor = SHADOW;
     ctx.shadowBlur = SHADOW_BLUR;
@@ -275,8 +317,16 @@ export class Renderer {
       ctx.save();
       ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
       ctx.beginPath();
+      // 只放屏幕上（或正在补的那一块里）看得见的页。几十页的矩形拼成的裁剪区域，每次
+      // save 都要整屏算一遍蒙版：文档板翻页时这一项占了九成以上的时间。
+      const area = this.clipRect || { left: 0, top: 0, right: this.viewW, bottom: this.viewH };
       for (const layer of sheets) {
-        ctx.rect(layer.x * scale + x, layer.y * scale + y, layer.width * scale, (layer.height || layer.width) * scale);
+        const left = layer.x * scale + x;
+        const top = layer.y * scale + y;
+        const width = layer.width * scale;
+        const height = (layer.height || layer.width) * scale;
+        if (left > area.right || top > area.bottom || left + width < area.left || top + height < area.top) continue;
+        ctx.rect(left, top, width, height);
       }
       ctx.clip();
       return true;
@@ -341,11 +391,34 @@ export class Renderer {
       const img = this.images.get(index);
       if (!img) continue;
       try {
-        ctx.drawImage(img, left, top, width, height);
+        this.drawImagePart(ctx, img, left, top, width, height);
       } catch (err) {
         /* 忽略：图还没解码好，下一帧再说 */
       }
     }
+  }
+
+  /**
+   * 画一张图片，只补一小块（clipRect）时只取图上落在这块里的那部分：整页的图缩放一遍
+   * 很贵，翻页时每帧只露出一条边。源矩形四周多取几个像素，缩放时边上的取样和整张画的一样。
+   */
+  drawImagePart(ctx, img, left, top, width, height) {
+    const clip = this.clipRect;
+    const iw = img.naturalWidth || img.width;
+    const ih = img.naturalHeight || img.height;
+    if (!clip || !iw || !ih) {
+      ctx.drawImage(img, left, top, width, height);
+      return;
+    }
+    const kx = iw / width;
+    const ky = ih / height;
+    const pad = 3;
+    const sx0 = Math.max(0, Math.floor((clip.left - left) * kx) - pad);
+    const sy0 = Math.max(0, Math.floor((clip.top - top) * ky) - pad);
+    const sx1 = Math.min(iw, Math.ceil((clip.right - left) * kx) + pad);
+    const sy1 = Math.min(ih, Math.ceil((clip.bottom - top) * ky) + pad);
+    if (sx1 <= sx0 || sy1 <= sy0) return;
+    ctx.drawImage(img, sx0, sy0, sx1 - sx0, sy1 - sy0, left + sx0 / kx, top + sy0 / ky, (sx1 - sx0) / kx, (sy1 - sy0) / ky);
   }
 
   drawBackground(ctx) {
@@ -399,8 +472,20 @@ export class Renderer {
   // ------------------------------------------------------------------ 绘制
 
   fullRedraw() {
+    this.stats.full += 1;
+    this.drawn = { scale: this.viewport.scale, x: this.viewport.x, y: this.viewport.y };
+    this.setOffset(null);
+    this.settledAt = performance.now();
     const ctx = this.baseCtx;
     this.drawBackground(ctx);
+    // 拖动中画布被挪开时露出来的是它后面的底色：和这块板纸外（或纸）的颜色一致，看着
+    // 只是边上还没画上内容，不会闪一下白
+    const outside = this.state.layers.some((layer) => layer.sheet) || this.pageRect();
+    const backdrop = outside ? OUTSIDE : backgroundOf(this.state.meta).paper;
+    if (this.base.parentElement && this._backdrop !== backdrop) {
+      this._backdrop = backdrop;
+      this.base.parentElement.style.backgroundColor = backdrop;
+    }
     const clipped = this.clipToPage(ctx);
     this._applyTransform(ctx);
     const view = this.viewport.visibleRect(this.viewW, this.viewH);
@@ -417,7 +502,6 @@ export class Renderer {
 
   /** 只重画脏矩形那一块：背景和落在里面的笔画，都夹在这块里画。 */
   redrawRect(box) {
-    const ctx = this.baseCtx;
     const { scale, x, y } = this.viewport;
     const pad = 2;
     const left = Math.max(0, Math.floor(box.x0 * scale + x) - pad);
@@ -430,12 +514,33 @@ export class Renderer {
       this.fullRedraw();
       return;
     }
+    this.redrawScreen(left, top, right, bottom);
+  }
 
+  /** 重画屏幕上的一块（CSS 像素）：背景和落在里面的笔画，都夹在这块里画。 */
+  redrawScreen(left, top, right, bottom) {
+    this.stats.rect += 1;
+    const ctx = this.baseCtx;
+    const [wx0, wy0] = this.viewport.toWorld(left, top);
+    const [wx1, wy1] = this.viewport.toWorld(right, bottom);
+    const box = { x0: wx0, y0: wy0, x1: wx1, y1: wy1 };
     ctx.save();
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.beginPath();
     ctx.rect(left, top, right - left, bottom - top);
     ctx.clip();
+    // 这一块之外不会画上去：图片和纸的投影按它少画（drawImagePart、paintPaper）
+    this.clipRect = { left, top, right, bottom };
+    try {
+      this.paintScreen(ctx, box);
+    } finally {
+      this.clipRect = null;
+    }
+    ctx.restore();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+  }
+
+  paintScreen(ctx, box) {
     this.drawBackground(ctx);
     const clipped = this.clipToPage(ctx);
     this._applyTransform(ctx);
@@ -447,13 +552,20 @@ export class Renderer {
     paintStrokes(ctx, inside, (target) => this.drawBackground(target));
     if (clipped) ctx.restore();
     this.drawForeground(ctx);
-    ctx.restore();
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
   }
 
   /** 增量画一条已提交的笔画，避免整屏重绘。 */
   drawCommitted(stroke) {
     if (this.fullDirty || this.hidden.has(stroke.id)) return;
+    // 画布正被 CSS 挪着，上面的内容是按旧视野画的：记成脏块，下一帧落实挪动后再画
+    if (this.offset) {
+      this.requestRect(...strokeRect(stroke));
+      return;
+    }
+    this.snapped(() => this.paintCommitted(stroke));
+  }
+
+  paintCommitted(stroke) {
     // 笔迹上方还有图片层时不能直接往上叠，得连那一层一起重画
     if (this.state.layers.some((layer) => layer.z === "above")) {
       this.requestRect(...strokeRect(stroke));
@@ -542,7 +654,107 @@ export class Renderer {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
   }
 
+  /**
+   * 平移：把底层画布已画好的内容整体挪过去，只重画露出来的边。缩放变了、挪出大半屏、
+   * 或者之前没整屏画过，就返回 false 让调用方整屏重画。
+   *
+   * 调用前视野已经取整到设备像素（见 tick），所以位移是整数个设备像素，挪过去的笔迹和
+   * 原地重画的一模一样，不会糊、也看不出接缝。
+   */
+  scrollDrawn() {
+    const drawn = this.drawn;
+    const { scale, x, y } = this.viewport;
+    if (!drawn || drawn.scale !== scale) return false;
+    const dx = x - drawn.x;
+    const dy = y - drawn.y;
+    if (!dx && !dy) return true;
+    if (Math.abs(dx) * this.viewH + Math.abs(dy) * this.viewW > this.viewW * this.viewH * 0.6) return false;
+    this.stats.scroll += 1;
+    const ctx = this.baseCtx;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    // 同一块画布画到自己身上：规范要求先取一份副本再画，WebKit 和 Chromium 都照办
+    ctx.drawImage(this.base, Math.round(dx * this.dpr), Math.round(dy * this.dpr));
+    this.drawn = { scale, x, y };
+    const W = this.viewW;
+    const H = this.viewH;
+    // 露出来的竖条和横条；多补 1 个像素，挡住边上抗锯齿的半透明像素
+    if (dx > 0) this.redrawScreen(0, 0, Math.min(W, Math.ceil(dx) + 1), H);
+    if (dx < 0) this.redrawScreen(Math.max(0, Math.floor(W + dx) - 1), 0, W, H);
+    if (dy > 0) this.redrawScreen(0, 0, W, Math.min(H, Math.ceil(dy) + 1));
+    if (dy < 0) this.redrawScreen(0, Math.max(0, Math.floor(H + dy) - 1), W, H);
+    return true;
+  }
+
   tick() {
+    this.snapped(() => this.paintFrame());
+  }
+
+  /**
+   * 按取整到设备像素的视野画：平移时挪内容才不会落在半个像素上把笔迹挪糊。和真实视野
+   * 差不到半个设备像素；两层画布都这样画，彼此对得上。画完把视野原样还回去。
+   */
+  snapped(paint) {
+    const view = this.viewport;
+    const exactX = view.x;
+    const exactY = view.y;
+    view.x = Math.round(exactX * this.dpr) / this.dpr;
+    view.y = Math.round(exactY * this.dpr) / this.dpr;
+    try {
+      paint();
+    } finally {
+      view.x = exactX;
+      view.y = exactY;
+    }
+  }
+
+  /**
+   * 拖动和双指缩放：画布一个像素都不画，用 CSS 把已经画好的内容挪过去、放大缩小，和手指
+   * 一起走。iPad 上整屏画布每帧改一遍（重画也好、自己挪自己也好）都要整屏拷一次像素，
+   * 拖动就卡；挪图层是合成器的事，几乎不花时间。露出来的边、缩放时糊掉的笔迹留给 settle
+   * 补画。挪出大半屏、缩放超过一倍返回 false，整屏重画。
+   *
+   * 画布上的点按 drawn 画在 p = 世界 * drawn.scale + drawn.x；现在应该在
+   * 世界 * scale + x = (p - drawn.x) * k + x，k = scale / drawn.scale。
+   * 所以 CSS 是 translate(x - drawn.x * k) scale(k)，原点在左上角（构造时设好）。
+   */
+  followView() {
+    const drawn = this.drawn;
+    if (!drawn) return false;
+    const { scale, x, y } = this.viewport;
+    const k = scale / drawn.scale;
+    if (k < 0.5 || k > 2) return false;
+    const tx = x - drawn.x * k;
+    const ty = y - drawn.y * k;
+    if (k === 1 && Math.abs(tx) * this.viewH + Math.abs(ty) * this.viewW > this.viewW * this.viewH * 0.6) return false;
+    if (Math.abs(tx) > this.viewW || Math.abs(ty) > this.viewH) return false;
+    this.stats.moved += 1;
+    this.setOffset(tx || ty || k !== 1 ? { x: tx, y: ty, k } : null);
+    return true;
+  }
+
+  /**
+   * 把 CSS 挪的那段落实到画布上：只平移的话内容挪过去、补上露出来的边；缩放过就整屏重画
+   * （放大缩小过的像素是糊的）。图层放回原处。
+   */
+  settle() {
+    if (!this.scrollDrawn()) this.fullDirty = true;
+    if (!this.fullDirty) this.setOffset(null);
+    this.settledAt = performance.now();
+  }
+
+  paintFrame() {
+    const now = performance.now();
+    if (this.viewDirty) {
+      this.viewDirty = false;
+      this.movedAt = now;
+      if (!this.fullDirty && !this.followView()) this.fullDirty = true;
+    }
+    if (this.offset && !this.fullDirty) {
+      // 停下来了、挪着太久了、或者有地方要重画（它要按现在的视野画）：先把挪动落实
+      if (this.dirty || now - this.movedAt >= SETTLE_IDLE_MS || now - this.settledAt >= SETTLE_EVERY_MS) {
+        this.settle();
+      }
+    }
     if (this.fullDirty) {
       this.fullDirty = false;
       this.dirty = null;

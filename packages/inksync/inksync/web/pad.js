@@ -152,6 +152,7 @@ export class InkPad {
       hooks: this.inputHooks(),
     });
     this.perf.setInput(this.input.stats);
+    this.perf.setDraws(this.renderer.stats);
     // iPad 外壳：在外壳里时 Pencil 的采样由外壳提供，见 shell.js
     if (options.shell !== false) connectShell(this);
 
@@ -469,7 +470,7 @@ export class InkPad {
       },
       onViewChange: () => {
         this.clampView();
-        this.renderer.requestFull();
+        this.renderer.requestView();
         this.saveView();
       },
     };
@@ -1142,7 +1143,7 @@ export class InkPad {
       this.viewport.x = from.x + (target.x - from.x) * eased;
       this.viewport.y = from.y + (target.y - from.y) * eased;
       this.clampView();
-      this.renderer.requestFull();
+      this.renderer.requestView();
       if (t < 1) {
         this.viewAnim = requestAnimationFrame(step);
       } else {

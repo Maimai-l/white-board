@@ -272,7 +272,7 @@ export class PageScrubber {
     const app = this.app;
     app.stopViewAnimation();
     app.clampView();
-    app.renderer.requestFull();
+    app.renderer.requestView();
     app.saveView();
   }
 }
