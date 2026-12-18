@@ -10,6 +10,7 @@ This file lists the notable changes to the board app and to inksync. The section
 
 ### Added
 
+- Mac: P, M, H, E, L and T choose the pen, marker, highlighter, eraser, lasso and text without Command.
 - Text: A selected text box has a Delete button at the end of its format bar.
 - Text: Right-clicking text on the Mac, or holding it on a touch device, opens a menu to edit, cut, copy, duplicate or delete it.
 - Text: The Text tool can be turned off for one device in the More menu. Existing text is still shown, synced and exported.
@@ -71,6 +72,10 @@ This file lists the notable changes to the board app and to inksync. The section
 
 ### Changed
 
+- Mac: The board reaches the top of the window. The board name, the tools and the buttons float in a row along the top.
+- Mac: Each tool button shows its shortcut letter, and the tool icons are redrawn thinner and lined up.
+- Mac: Interface text uses the system font at 13 pt in the regular weight, as in Finder, instead of a heavier medium weight. The selected row in the Library sidebar is no longer bold.
+- Mac: Colors and widths are in a panel at the top left that stays open while a pen is chosen. Undo and redo are at the bottom left next to zoom.
 - Documents: Ink is written only on the pages. A stroke cannot start between pages or outside them, and ink running past a page edge is hidden, as in export.
 - Interface: On the Mac, a title bar shows the board name and its folder, with the Library, Connect iPad, Export and Board settings buttons.
 - Mac: The top bar is the window's title bar, with the window buttons at its left end. Clicking it no longer moves the window down.

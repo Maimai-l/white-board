@@ -89,13 +89,22 @@ def test_the_zoom_control_shows_the_percentage(browser, server):
     mac.wait_for_function(f"{ZOOM_TEXT} === '125%'")
 
 
-def test_the_toolbar_stays_at_the_bottom_and_more_clears_the_board(browser, server):
-    """工具栏固定在底部正中，只有工具、颜色、撤销重做和更多；更多里清空要确认。"""
+def test_the_toolbar_sits_top_center_and_more_clears_the_board(browser, server):
+    """照 Excalidraw 摆：工具在顶栏下面正中，只有六件工具和更多；撤销重做在左下角缩放旁边；
+    更多里清空要确认。"""
     mac = open_mac(browser, server.port)
     titles = mac.evaluate("() => [...document.querySelectorAll('#toolbar button')].map(b => b.title)")
-    assert titles == ["钢笔", "马克笔", "荧光笔", "橡皮擦", "套索", "文字", "颜色与粗细", "撤销", "重做", "更多"]
+    assert titles == ["钢笔", "马克笔", "荧光笔", "橡皮擦", "套索", "文字", "更多"]
     box = mac.locator("#toolbar").bounding_box()
-    assert box["width"] > box["height"] and box["y"] + box["height"] > 800 - 40
+    head = mac.locator(".top-island").bounding_box()
+    assert box["width"] > box["height"]
+    # 和左边那块（白板库、白板名）在同一行、同样高，水平居中
+    assert box["y"] == head["y"] and box["height"] == head["height"]
+    assert abs(box["x"] + box["width"] / 2 - 600) <= 1
+    history = mac.evaluate("() => [...document.querySelectorAll('#historybar button')].map(b => b.title)")
+    assert history == ["撤销", "重做"]
+    left = mac.locator("#bottomleft").bounding_box()
+    assert left["x"] < 40 and left["y"] + left["height"] > 800 - 40
 
     draw(mac, [(500, 300), (600, 360)])
     wait_strokes(mac, 1)
@@ -108,18 +117,74 @@ def test_the_toolbar_stays_at_the_bottom_and_more_clears_the_board(browser, serv
     mac.wait_for_function("() => whiteboard.state.strokes.length === 0")
 
 
-def test_the_color_panel_has_system_colors_and_five_widths(browser, server):
+def test_the_props_panel_has_system_colors_and_five_widths(browser, server):
+    """笔的颜色和粗细在左边的属性面板里，一直在，不用先点开；画出来的就是选的颜色和粗细。"""
     mac = open_mac(browser, server.port)
-    mac.click('#toolbar button[title="颜色与粗细"]')
-    assert mac.locator(".popover .swatch").count() == 8
-    widths = mac.locator(".popover .width-opt").evaluate_all("(nodes) => nodes.map(n => n.title)")
+    panel = mac.locator("#props")
+    assert panel.is_visible()
+    assert panel.locator(".prop-title").all_inner_texts() == ["颜色", "粗细"]
+    assert panel.locator(".swatch").count() == 8
+    widths = panel.locator(".width-opt").evaluate_all("(nodes) => nodes.map(n => n.title)")
     assert widths == ["极细", "细", "中", "粗", "极粗"]
-    mac.click('.popover .swatch[title="#007aff"]')
-    mac.wait_for_function("() => whiteboard.tool.color === '#007aff'")
-    mac.click('.popover .width-opt[title="粗"]')
-    mac.wait_for_function("() => whiteboard.tool.width === 8")
-    mac.keyboard.press("Escape")
-    mac.wait_for_function("() => !document.querySelector('.popover')")
+    mac.click('#props .swatch[title="#007aff"]')
+    mac.click('#props .width-opt[title="粗"]')
+    assert panel.is_visible()
+    draw(mac, [(600, 300), (700, 360)])
+    wait_strokes(mac, 1)
+    stroke = mac.evaluate("() => { const s = whiteboard.state.strokes[0]; return [s.color, s.w]; }")
+    assert stroke == ["#007aff", 8]
+
+
+def test_the_props_panel_follows_the_tool(browser, server):
+    """橡皮：面板里是擦法；套索：没有面板，工具栏下面一行提示；文字也一样。"""
+    mac = open_mac(browser, server.port)
+    mac.click('#toolbar button[title="橡皮擦"]')
+    assert mac.locator("#props .prop-title").all_inner_texts() == ["擦法"]
+    mac.click("#props .seg button:nth-child(2)")
+    mac.wait_for_function("() => whiteboard.tool.eraserMode === 'pixel'")
+    assert mac.locator("#tool-hint").is_hidden()
+    mac.click('#toolbar button[title="套索"]')
+    assert mac.locator("#props").is_hidden()
+    assert mac.locator("#tool-hint").inner_text() == "圈住笔迹来选择"
+    mac.click('#toolbar button[title="文字"]')
+    assert mac.locator("#props").is_hidden()
+    assert mac.locator("#tool-hint").inner_text() == "点一下或拖出一个框开始打字"
+    mac.click('#toolbar button[title="钢笔"]')
+    assert mac.locator("#tool-hint").is_hidden()
+    assert mac.locator("#props .prop-title").all_inner_texts() == ["颜色", "粗细"]
+
+
+def test_single_letter_keys_pick_tools_and_the_buttons_show_them(browser, server):
+    """P M H E L T 切工具，不用按 ⌘；每个工具按钮右下角标着它的字母。"""
+    mac = open_mac(browser, server.port)
+    letters = mac.locator("#toolbar .tool-key").all_inner_texts()
+    assert letters == ["P", "M", "H", "E", "L", "T"]
+    for key, tool in (
+        ("m", "marker"),
+        ("h", "highlighter"),
+        ("e", "eraser"),
+        ("l", "lasso"),
+        ("t", "text"),
+        ("p", "pen"),
+    ):
+        mac.keyboard.press(key)
+        mac.wait_for_function(f"() => whiteboard.tool.tool === '{tool}'")
+        assert mac.locator("#toolbar .icon-btn.active .tool-key").inner_text() == key.upper()
+
+
+def test_toolbar_icons_sit_in_the_middle_of_their_buttons(browser, server):
+    """用户：工具栏的图标没对齐。每个图标画出来的外接框，中心要落在按钮正中（半个像素以内）。"""
+    mac = open_mac(browser, server.port)
+    off = mac.evaluate(
+        """() => [...document.querySelectorAll('#toolbar .icon-btn, #historybar .icon-btn')].filter(b => b.querySelector('svg')).map(b => {
+            const svg = b.querySelector('svg');
+            const box = svg.getBBox();
+            const scale = svg.getBoundingClientRect().width / 24;
+            return [b.title, Math.abs(box.x + box.width / 2 - 12) * scale, Math.abs(box.y + box.height / 2 - 12) * scale];
+        })"""
+    )
+    bad = [f"{t} 偏 {dx:.2f}, {dy:.2f}" for t, dx, dy in off if dx > 0.5 or dy > 0.5]
+    assert not bad, "；".join(bad)
 
 
 def test_board_settings_open_as_a_panel(browser, server):
@@ -320,11 +385,6 @@ def test_clicking_outside_closes_the_more_menu(browser, server):
 
 def test_clicking_outside_closes_the_panels(browser, server):
     mac = native_mac(browser, server.port)
-    mac.click('#toolbar button[title="颜色与粗细"]')
-    mac.wait_for_selector(".popover")
-    mac.mouse.click(600, 300)
-    mac.wait_for_selector(".popover", state="detached")
-
     for title, panel in (("白板设置", ".panel-settings"), ("连接其他设备", ".panel-connect")):
         mac.click(f'#topbar button[title="{title}"]')
         mac.wait_for_selector(panel)
@@ -353,3 +413,18 @@ def test_clicking_outside_closes_the_menu_on_the_ipad(browser, server):
     tablet.wait_for_selector(".menu")
     tablet.tap("#stage", position={"x": 300, "y": 300})
     tablet.wait_for_selector(".menu", state="detached")
+
+
+def test_mac_interface_text_is_the_regular_system_font(browser, server):
+    """用户拿访达边栏对比：我们的字比系统的粗、大。Mac 上界面字只用系统字体，13 号常规体，
+    白板库边栏选中的那行也不加粗。"""
+    mac = open_mac(browser, server.port)
+    family = mac.evaluate("() => getComputedStyle(document.body).fontFamily")
+    assert family.startswith("system-ui") and "PingFang" not in family
+    assert mac.evaluate("() => getComputedStyle(document.querySelector('.prop-title')).fontWeight") == "400"
+    mac.click('#topbar button[title="白板库"]')
+    mac.wait_for_selector(".lib-nav")
+    styles = mac.evaluate(
+        "() => [...document.querySelectorAll('.lib-nav')].map(n => { const s = getComputedStyle(n); return [s.fontWeight, s.fontSize]; })"
+    )
+    assert styles and all(s == ["400", "13px"] for s in styles), styles

@@ -32,7 +32,17 @@ from e2e.support import (
 SHOTS = Path(__file__).resolve().parents[2] / "test-results" / "ui-states"
 
 # 常驻的条：弹出层不能压在它们上面，它们之间也不能互相压
-BARS = ["#topbar", "#toolbar", "#zoombar", "#topleft", "#topright.pill"]
+# Mac 顶上一行是透明的拖动区域，看得见的是浮在上面的几块（左边白板名、正中工具、右边三个按钮）
+BARS = [
+    ".top-island",
+    "#topbar #topright",
+    "#toolbar",
+    "#zoombar",
+    "#historybar",
+    "#props",
+    "#topleft",
+    "#topright.pill",
+]
 # 弹出层
 POPUPS = [
     ".menu",
@@ -220,13 +230,10 @@ def test_mac_editor_states(browser, server, size_name):
     blank = (w // 2, h // 2 - 40)
     problems += check(page, f"{size_name}-editor")
 
-    page.click('#toolbar button[title="颜色与粗细"]')
-    problems += check(page, f"{size_name}-color")
-    page.keyboard.press("Escape")
     page.click('#toolbar button[title="橡皮擦"]')
-    page.click('#toolbar button[title="颜色与粗细"]')
     problems += check(page, f"{size_name}-eraser")
-    page.keyboard.press("Escape")
+    page.click('#toolbar button[title="套索"]')
+    problems += check(page, f"{size_name}-lasso")
     page.click('#toolbar button[title="钢笔"]')
 
     page.click('#toolbar button[title="更多"]')
@@ -278,7 +285,6 @@ def test_mac_editor_states(browser, server, size_name):
 
     # 弹出层都能按 Esc、点外面关上
     problems += closes(page, lambda: page.click('#toolbar button[title="更多"]'), ".menu", blank, size_name)
-    problems += closes(page, lambda: page.click('#toolbar button[title="颜色与粗细"]'), ".popover", blank, size_name)
     problems += closes(page, lambda: page.click('#topbar button[title="白板设置"]'), ".panel", blank, size_name)
     problems += closes(page, lambda: page.click("#status"), ".panel", blank, size_name)
     assert not problems, "\n".join(problems)

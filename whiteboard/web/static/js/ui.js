@@ -48,6 +48,13 @@ export const ALL_TOOLS = [...INK_TOOLS, "eraser"];
 // 和文字（文字框的字号、颜色在框上的格式条里改，见 text-tool.js）
 export const PICKABLE_TOOLS = [...ALL_TOOLS, "lasso", "text"];
 const TOOL_TITLES = { pen: "钢笔", marker: "马克笔", highlighter: "荧光笔", eraser: "橡皮擦", lasso: "套索", text: "文字" };
+// 单个字母切工具（Mac 上，和 Excalidraw、Freeform 一样不用按 ⌘），工具按钮右下角标着这个字母
+export const TOOL_KEYS = { pen: "P", marker: "M", highlighter: "H", eraser: "E", lasso: "L", text: "T" };
+// 工具栏下面那行淡淡的提示：只给点下去不知道会怎样的工具（套索、文字），笔不需要
+const TOOL_HINTS = {
+  lasso: "圈住笔迹来选择",
+  text: "点一下或拖出一个框开始打字",
+};
 
 /** 每件工具各记一套颜色和粗细，换笔不会把上一支的设置带过去。 */
 function defaultTool() {
@@ -227,10 +234,12 @@ export class UI {
    * 外壳里设置还管着「换一台 Mac」，所以没有设置权限也要给。
    */
   buildChrome() {
-    for (const node of this.root.querySelectorAll("#topbar, #topleft, #topright, #zoombar, #status")) node.remove();
+    for (const node of this.root.querySelectorAll("#topbar, #topleft, #topright, #zoombar, #bottomleft, #status")) node.remove();
     this.corner = null;
     if (this.touchDevice) this.buildPills();
     else this.buildBar();
+    this.setUndoEnabled(this.undoEnabled);
+    this.setRedoEnabled(this.redoEnabled);
     this.syncTitle();
     this.setStatus(this.netStatus);
     this.syncDevices();
@@ -239,10 +248,13 @@ export class UI {
   /** Mac：顶上一条磨砂标题栏，右下角缩放。 */
   buildBar() {
     const bar = el("header", { id: "topbar", class: "pywebview-drag-region" });
-    if (this.may("manage")) bar.append(iconButton("boards", "白板库", () => this.openBoards(), "bar-lib"));
+    // 左边一块：白板库按钮和白板名（块本身也能拖窗口，见 app.css 的 .top-island）
+    const head = el("div", { class: "top-island pywebview-drag-region" });
+    if (this.may("manage")) head.append(iconButton("boards", "白板库", () => this.openBoards(), "bar-lib"));
     this.titleName = el("span", { class: "topbar-name" });
     this.titleFolder = el("span", { class: "topbar-folder" });
-    bar.append(el("div", { class: "topbar-title" }, [this.titleName, this.titleFolder]));
+    head.append(el("div", { class: "topbar-title" }, [this.titleName, this.titleFolder]));
+    bar.append(head);
     bar.append(el("div", { class: "topbar-spacer" }));
 
     const buttons = [];
@@ -275,13 +287,23 @@ export class UI {
       text: "100%",
       onclick: () => this.actions.onZoomReset(),
     });
+    // 左下角两块：缩放，旁边撤销和重做（Excalidraw 的摆法：画画用的在上面，
+    // 看哪里、退一步的在角落里）
+    this.undoButton = iconButton("undo", "撤销", () => this.actions.onUndo());
+    this.redoButton = iconButton("redo", "重做", () => this.actions.onRedo());
     this.root.append(
-      el("div", { id: "zoombar", class: "pill", role: "group", "aria-label": "缩放" }, [
-        iconButton("minus", "缩小", () => this.actions.onZoom(0.8)),
-        this.zoomLabel,
-        iconButton("add", "放大", () => this.actions.onZoom(1.25)),
-        el("div", { class: "sep" }),
-        iconButton("fit", "回到内容", () => this.actions.onFit()),
+      el("div", { id: "bottomleft" }, [
+        el("div", { id: "zoombar", class: "pill", role: "group", "aria-label": "缩放" }, [
+          iconButton("minus", "缩小", () => this.actions.onZoom(0.8)),
+          this.zoomLabel,
+          iconButton("add", "放大", () => this.actions.onZoom(1.25)),
+          el("div", { class: "sep" }),
+          iconButton("fit", "回到内容", () => this.actions.onFit()),
+        ]),
+        el("div", { id: "historybar", class: "pill", role: "group", "aria-label": "撤销和重做" }, [
+          this.undoButton,
+          this.redoButton,
+        ]),
       ])
     );
   }
@@ -366,15 +388,33 @@ export class UI {
     if (this.picker) this.mountPicker();
   }
 
-  /** 普通工具栏：五件工具（套索在橡皮后面）| 颜色与粗细 | 撤销、重做 | 更多。 */
+  /**
+   * 普通工具栏。
+   *
+   * Mac（和电脑上的浏览器）：顶上正中一块，六件工具（右下角标着快捷键）| 更多；颜色和粗细在
+   * 左边的属性面板里（见 renderProps），撤销、重做在左下角。触摸设备：底部一条，
+   * 工具 | 颜色与粗细 | 撤销、重做 | 更多。
+   */
   fillClassicBar(bar) {
+    const desk = !this.touchDevice;
     for (const key of PICKABLE_TOOLS) {
+      // 快捷键不写进 title：按钮右下角已经标着字母，读屏走 aria-keyshortcuts
       const button = iconButton(key, TOOL_TITLES[key], () => this.selectTool(key));
+      if (desk) {
+        button.setAttribute("aria-keyshortcuts", TOOL_KEYS[key]);
+        button.append(el("span", { class: "tool-key", "aria-hidden": "true", text: TOOL_KEYS[key] }));
+      }
       this.toolButtons[key] = button;
       if (key === "text") button.style.display = this.textToolOn ? "" : "none";
       bar.append(button);
     }
     bar.append(el("div", { class: "sep" }));
+    if (desk) {
+      this.moreButton = iconButton("more", "更多", (event) => this.moreMenu(event.currentTarget));
+      bar.append(this.moreButton);
+      this.buildProps();
+      return;
+    }
     this.colorButton = el("button", {
       class: "icon-btn",
       title: "颜色与粗细",
@@ -626,7 +666,39 @@ export class UI {
       button.setAttribute("aria-pressed", String(on));
     }
     if (this.colorDot) this.colorDot.style.background = this.ink.color;
+    this.renderProps();
     this.actions.onToolChange(this.toolState());
+  }
+
+  /** Mac 左边的属性面板和工具栏下面的提示：建一次，换工具时 renderProps 重填。 */
+  buildProps() {
+    for (const node of this.root.querySelectorAll("#props, #tool-hint")) node.remove();
+    this.props = el("aside", { id: "props", class: "pill", "aria-label": "笔的设置" });
+    this.toolHint = el("div", { id: "tool-hint", role: "status" });
+    this.root.append(this.props, this.toolHint);
+  }
+
+  /**
+   * 属性面板：笔是颜色和粗细，橡皮是擦法；套索和文字没有（文字的字号、颜色在框上的格式条里）。
+   * 和 Excalidraw 左边那块一样，选着工具就一直在，不用再点一下颜色按钮打开。
+   */
+  renderProps() {
+    if (!this.props) return;
+    const tool = this.tool.tool;
+    const sections = [];
+    if (INK_TOOLS.includes(tool)) {
+      sections.push(this.propSection("颜色", this.colorSwatches()), this.propSection("粗细", this.widthOptions(false)));
+    } else if (tool === "eraser") {
+      sections.push(this.propSection("擦法", this.eraserModes()));
+    }
+    this.props.replaceChildren(...sections);
+    this.props.hidden = !sections.length;
+    this.toolHint.textContent = TOOL_HINTS[tool] || "";
+    this.toolHint.hidden = !TOOL_HINTS[tool];
+  }
+
+  propSection(title, body) {
+    return el("section", { class: "prop" }, [el("h3", { class: "prop-title", text: title }), body]);
   }
 
   /**
@@ -640,6 +712,7 @@ export class UI {
     for (const key of targets) Object.assign(this.tool[key], patch);
     this.rememberTool();
     if (this.colorDot) this.colorDot.style.background = this.ink.color;
+    this.renderProps();
     this.actions.onToolChange(this.toolState());
   }
 
@@ -769,8 +842,8 @@ export class UI {
   }
 
   /** 粗细。橡皮没有这一档：它的粗细不用手动调，见 input-erase.js 的 eraserRadius。 */
-  widthOptions() {
-    const widths = el("div", { class: "widths" }, [el("span", { class: "widths-label", text: "粗细" })]);
+  widthOptions(label = true) {
+    const widths = el("div", { class: "widths" }, label ? [el("span", { class: "widths-label", text: "粗细" })] : []);
     WIDTHS.forEach((width, index) => {
       // 一道横线，越粗越厚：和设计稿一样画成笔画的样子，不画圆点
       const size = [2, 3, 4, 6, 8][index];

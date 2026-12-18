@@ -1,22 +1,30 @@
 // 线条风格图标（24×24，描边用 currentColor），界面里只用图标不用文字。
 
 const path = (d) => `<path d="${d}"/>`;
+/** 整个图标挪一点，让外接框落在 24 格正中。 */
+const shift = (dx, dy, body) => `<g transform="translate(${dx} ${dy})">${body}</g>`;
 
 export const ICONS = {
-  pen: path("M4 20l4.4-1.1L19 8.3a2.1 2.1 0 0 0-3-3L5.4 15.9 4 20z"),
-  marker: path("M4.5 19.5h4.2l10.1-10.1a2.4 2.4 0 0 0 0-3.4l-1.8-1.8L4.5 16.7v2.8z") +
-    path("M13.2 6.6l4.2 4.2"),
-  highlighter: path("M9 15.2l6.4-6.4 3.4 3.4-6.4 6.4H9v-3.4z") + path("M6 19.6h3") +
-    `<path d="M3.5 21.8h17" stroke-width="3.4" opacity=".45"/>`,
-  eraser: path("M5.2 15.2l8.4-8.4a2 2 0 0 1 2.8 0l3.1 3.1a2 2 0 0 1 0 2.8L13.4 19H8.6l-3.4-3.8z") +
-    path("M9.6 10.8l6 6") + path("M9 19h11"),
-  // 套索：一圈虚线，下面拖一条绳尾（和设计稿、iPad 笔具盘里的套索一个意思）
-  lasso: `<path d="M12 4.6c4.6 0 7.6 2.2 7.6 4.9s-3 4.9-7.6 4.9-7.6-2.2-7.6-4.9S7.4 4.6 12 4.6z" stroke-dasharray="2.6 2.2"/>` +
-    path("M7.6 13.8c-.9 1.8-.5 3.6 1.2 5"),
+  // 工具栏的几件工具和撤销、重做：同一套 24 格的线稿（照 Tabler / Excalidraw 那一路画），
+  // 每个图标按它的外接框挪到正中（shift），一排放在一起视觉上齐平。改图形后用
+  // tests/e2e/test_chrome.py 的 test_toolbar_icons_sit_in_the_middle_of_their_buttons 量一下，偏出半个像素就要调 shift。
+  pen: shift(0.37, -0.37, path("M4 20h4L18.5 9.5a2.83 2.83 0 0 0-4-4L4 16v4z") + path("M13.5 6.5l4 4")),
+  marker: shift(0.15, -0.15,
+    path("M14.2 4.8a1.8 1.8 0 0 1 2.5 0l2.5 2.5a1.8 1.8 0 0 1 0 2.5L10.3 18.7 5.3 13.7z") +
+    path("M5.3 13.7L4 20l6.3-1.3") + path("M12.4 6.6l5 5")),
+  highlighter: shift(0, 0.63,
+    path("M3 19h4L17.5 8.5a2.83 2.83 0 0 0-4-4L3 15v4") + path("M12.5 5.5l4 4") + path("M4.5 13.5l4 4") +
+    path("M21 15v4h-8l4-4z")),
+  eraser: shift(-0.5, 0,
+    path("M19 20h-10.5l-4.21-4.3a1 1 0 0 1 0-1.41l10-10a1 1 0 0 1 1.41 0l5 5a1 1 0 0 1 0 1.41l-9.2 9.3") +
+    path("M18 13.3l-6.3-6.3")),
+  // 套索：一圈绳子，左下角一个结，拖一条绳尾
+  lasso: path("M4.03 13.25C3.37 12.28 3 11.17 3 10c0-3.87 4.03-7 9-7s9 3.13 9 7-4.03 7-9 7c-1.91 0-3.69-.46-5.14-1.26") +
+    path("M5 13a2 2 0 1 0 0 4 2 2 0 1 0 0-4z") + path("M5 17c0 1.42.32 2.8 1 4"),
   // 文字：一个 T
-  text: path("M5.5 7V5h13v2") + path("M12 5v14") + path("M9.2 19h5.6"),
-  undo: path("M5 9.5h9.5a4.75 4.75 0 1 1 0 9.5H9") + path("M5 9.5L9 5.5") + path("M5 9.5l4 4"),
-  redo: path("M19 9.5H9.5a4.75 4.75 0 1 0 0 9.5H15") + path("M19 9.5L15 5.5") + path("M19 9.5l-4 4"),
+  text: path("M5 5h14") + path("M12 5v14") + path("M9.5 19h5"),
+  undo: shift(-0.5, 0, path("M9 14l-4-4 4-4") + path("M5 10h11a4 4 0 1 1 0 8h-1")),
+  redo: shift(0.5, 0, path("M15 14l4-4-4-4") + path("M19 10H8a4 4 0 1 0 0 8h1")),
   trash: path("M4.5 7h15") + path("M9.5 7V4.8h5V7") + path("M6.8 7l1 12.2h8.4L17 7") +
     path("M10.3 10.5v5.5") + path("M13.7 10.5v5.5"),
   boards: path("M4 4.5h6.2v6.2H4zM13.8 4.5H20v6.2h-6.2zM4 13.3h6.2v6.2H4zM13.8 13.3H20v6.2h-6.2z"),

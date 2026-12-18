@@ -22,7 +22,7 @@ Image = pytest.importorskip("PIL.Image")
 pdfium = pytest.importorskip("pypdfium2")
 
 SIZE = (900, 640)
-ORIGIN = (20, 20)  # 图的左上角放在画布的这个位置，比例 1
+ORIGIN = (240, 20)  # 图的左上角放在画布的这个位置，比例 1；左边让开 Mac 的属性面板，笔画才落在画布上
 
 # 白板画布上 [x, y, w, h] 这一块每个像素的 R+G+B（画布上也画着白色的页面）
 SCREEN_SUMS = """([x, y, w, h]) => {

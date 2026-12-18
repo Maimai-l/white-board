@@ -83,8 +83,10 @@ def test_the_library_lines_up_with_the_traffic_lights(browser, server):
 
 def test_double_clicking_the_title_bar_zooms_the_window(browser, server):
     mac = mac_window(browser, server.port)
-    spacer = box(mac, ".topbar-spacer")
-    mac.mouse.dblclick(spacer["x"] + spacer["width"] / 2, 26)
+    # 顶上一行正中是工具栏：双击左边那块和工具栏之间的空处
+    head = box(mac, ".top-island")
+    tools = box(mac, "#toolbar")
+    mac.mouse.dblclick((head["x"] + head["width"] + tools["x"]) / 2, 26)
     mac.wait_for_function("() => window.__zooms === 1")
     # 双击按钮是点两下按钮，不放大窗口
     mac.dblclick('#topbar button[title="白板设置"]')
