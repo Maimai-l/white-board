@@ -73,8 +73,10 @@ def test_web_page_says_hello_to_the_shell(browser, server):
         """
     )
     page.goto(f"http://127.0.0.1:{server.port}/?role=ipad")
-    page.wait_for_function("() => window.whiteboard && window.__sent.length > 0")
-    assert page.evaluate("() => window.__sent") == [{"type": "hello", "bridge": [1, 1]}]
+    # 握手只发一次；页面还会发别的命令（例如 scribbleOff，见 test_text.py），这里只看握手
+    hellos = "() => window.__sent.filter((m) => m.type === 'hello')"
+    page.wait_for_function(f"() => window.whiteboard && ({hellos})().length > 0")
+    assert page.evaluate(hellos) == [{"type": "hello", "bridge": [1, 1]}]
     assert page.evaluate("() => whiteboard.input.stats.source") == "browser"
 
     page.evaluate(HELLO, ACTIVE)
