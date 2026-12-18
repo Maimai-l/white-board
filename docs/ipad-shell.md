@@ -281,6 +281,7 @@ The page sends messages with `window.webkit.messageHandlers.whiteboard.postMessa
 |---|---|---|
 | `{"type": "hello", "bridge": [min, max]}` | On page startup (`connectShell` in `shell.js`) | Replies with the handshake result. |
 | `{"type": "rediscover"}` | The user taps “换一台 Mac” (Switch Mac) in “白板设置” (Board settings) | Searches again and lists the Macs on the network (section 4.1). No reply. |
+| `{"type": "scribbleOff"}` / `{"type": "scribbleOn"}` | `scribbleOff` when the page loads and when text editing ends; `scribbleOn` when a text box starts being edited | Turns Scribble off or on by removing or re-adding the `UIIndirectScribbleInteraction` that WebKit attaches to WKContentView. Writing with the Pencil then no longer brings up Scribble's 字 palette in the bottom-left corner, while handwriting into a text box being edited still works. Older shells ignore these. No reply. |
 
 The shell replies to `hello` with:
 

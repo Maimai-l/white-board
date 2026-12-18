@@ -418,6 +418,11 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
             startDiscovery(switching: true)
             return
         }
+        // 页面说正在 / 不再编辑文字框：只在编辑时让随手写接手（用户 2026-12-17：平时写字左下角冒出「字」）
+        if let type = body["type"] as? String, type == "scribbleOn" || type == "scribbleOff" {
+            setScribble(enabled: type == "scribbleOn")
+            return
+        }
         guard body["type"] as? String == "hello" else { return }
         let range = (body["bridge"] as? [NSNumber])?.map { $0.intValue } ?? []
         let bridge = PencilTracker.bridge
@@ -498,6 +503,31 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
 
     func scribbleInteraction(_ interaction: UIScribbleInteraction, shouldBeginAt location: CGPoint) -> Bool {
         false
+    }
+
+    /// 网页里的随手写由 WebKit 自己在 WKContentView 上挂的 UIIndirectScribbleInteraction 处理，上面那个挂在
+    /// webView 上的拦不住它。没在编辑文字框时把它摘下来，编辑时再挂回去。
+    private var parkedScribble: [UIInteraction] = []
+
+    private func setScribble(enabled: Bool) {
+        guard let content = webView.scrollView.subviews.first(where: {
+            String(describing: type(of: $0)).hasPrefix("WKContentView")
+        }) else {
+            NSLog("白板外壳：找不到 WKContentView，随手写开关不起作用")
+            return
+        }
+        if enabled {
+            for interaction in parkedScribble {
+                content.addInteraction(interaction)
+            }
+            parkedScribble = []
+        } else {
+            let scribble = content.interactions.filter { $0 is UIIndirectScribbleInteraction }
+            for interaction in scribble {
+                content.removeInteraction(interaction)
+            }
+            parkedScribble.append(contentsOf: scribble)
+        }
     }
 }
 

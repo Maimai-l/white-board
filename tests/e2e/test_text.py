@@ -10,12 +10,15 @@ import base64
 import io
 
 from e2e.support import (
+    IPAD_UA,
     app_constant,
     enable_pk_picker,
+    new_page,
     open_mac,
     open_pages,
     open_touch,
     pencil_stroke,
+    wait_online,
     wait_page_ms,
     wait_strokes,
 )
@@ -871,3 +874,25 @@ def test_right_click_on_text_on_a_document_page_shows_the_text_menu(browser, ser
     mac.mouse.click(x, y - 10, button="right")
     labels = mac.locator(".menu-layer:not(.leaving) .menu-item .menu-label").all_inner_texts()
     assert labels[0] == "编辑文字" and "删除" in labels, labels
+
+
+def test_the_ipad_app_gets_scribble_only_while_a_box_is_edited(browser, server):
+    """用户 2026-12-17：iPad 上写字时左下角冒出随手写的「字」。外壳只在编辑文字框时打开随手写：页面一打开就让外壳
+    关掉，开始编辑时打开，结束编辑时再关上。外壳就是页面里多了一个 webkit.messageHandlers.whiteboard。"""
+    ipad = new_page(browser, user_agent=IPAD_UA, touch=True)
+    ipad.add_init_script(
+        "window.__sent = []; window.webkit = { messageHandlers: { whiteboard: { postMessage: (m) => window.__sent.push(m.type) } } };"
+    )
+    ipad.goto(f"http://127.0.0.1:{server.port}/?role=ipad")
+    wait_online(ipad)
+    scribble = "() => window.__sent.filter((t) => t.startsWith('scribble'))"
+    ipad.wait_for_function(f"() => ({scribble})().length > 0")
+    assert ipad.evaluate(scribble) == ["scribbleOff"]
+    enable_pk_picker(ipad)
+    ipad.click(TEXT_PK)
+    pencil_stroke(ipad, [(400, 300)])
+    ipad.wait_for_selector(EDITOR, state="visible")
+    ipad.wait_for_function(f"() => ({scribble})().at(-1) === 'scribbleOn'")
+    ipad.keyboard.type("加速度")
+    ipad.keyboard.press("Escape")
+    ipad.wait_for_function(f"() => ({scribble})().at(-1) === 'scribbleOff'")

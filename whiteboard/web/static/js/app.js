@@ -40,6 +40,7 @@ import { ImportDialog } from "./ui-import.js";
 import { PageScrubber } from "./page-scrubber.js";
 import { Lasso } from "./lasso.js";
 import { TextTool } from "./text-tool.js";
+import { shellCommand } from "/inksync/shell.js";
 import { VIEW_REPORT_MS, deviceName, devicePlace, viewForRect } from "./devices.js";
 import { MAX_SCALE, MIN_SCALE } from "/inksync/viewport.js";
 
@@ -442,6 +443,9 @@ class App extends InkPad {
     this.on("meta", () => this.finishPendingJump());
     // 开始、结束编辑文字框马上报，别的设备尽快知道这个框有人在改
     this.on("textediting", () => this.reportView());
+    // iPad 外壳：只在编辑文字框时打开随手写，平时写字左下角不冒出随手写的「字」（用户 2026-12-17）
+    this.on("textediting", ({ id }) => shellCommand(id ? "scribbleOn" : "scribbleOff"));
+    shellCommand("scribbleOff");
     this.on("status", (status) => {
       if (status !== "online") return;
       this.viewSent = null; // 新的连接：Mac 那边还不知道这台设备在哪

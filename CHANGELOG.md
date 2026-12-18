@@ -104,6 +104,7 @@ This file lists the notable changes to the board app and to inksync. The section
 
 ### Fixed
 
+- iPad: Writing with the Pencil in the iPad app brought up the Scribble palette in the bottom-left corner. Scribble is now on only while a text box is being edited. This needs the updated iPad app.
 - iPad: After the iPad turned to portrait, the ruler could not be dragged into the lower third of the screen.
 - iPad: The buttons at the top right disappeared while the tool picker was docked along the top. They now move below the picker.
 - iPad: A tool picker panel such as the ink size could not be closed by tapping the board. A tap now closes it without drawing.
