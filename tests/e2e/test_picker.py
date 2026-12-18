@@ -114,28 +114,50 @@ def test_ipad_keeps_the_board_entries_when_the_picker_hides_the_toolbar(browser,
 
 
 def test_the_corner_group_gets_out_of_the_pickers_way(browser, server):
-    """笔具盘停到右上角那一组底下时，那一组让开；挪走再回来。"""
+    """笔具盘停到右上角那一组上面时，那一组挪开、照样点得到；笔具盘挪走它回到原处。
+    用户 2026-12-17：笔具盘停在顶上时右上角那一栏整个没了（以前是淡出）。"""
     ipad = open_touch(browser, server.port, picker=True)
+    ipad.set_viewport_size({"width": 1024, "height": 1366})  # 用户那台 iPad 竖着用
     ipad.wait_for_selector(PICKER)
     ipad.wait_for_selector("#topright")
-    shy = "() => document.querySelector('#topright').classList.contains('shy')"
-    assert ipad.evaluate(shy) is False
-
-    # 直接把笔具盘摆到右上角（拖动的手感由那份实现自己管，这里只看让位这件事）
-    ipad.evaluate(
-        """() => {
-          const pk = document.querySelector('#pk-host .pk-picker');
-          const box = document.querySelector('#topright').getBoundingClientRect();
-          pk.style.left = box.left + 'px';
-          pk.style.top = box.top + 'px';
-          pk.style.width = '80px';
-          pk.style.height = '80px';
-        }"""
+    home = ipad.evaluate(
+        "() => { const r = document.querySelector('#topright').getBoundingClientRect(); return [r.left, r.top]; }"
     )
-    ipad.wait_for_function(shy)
+    # 两边都走完过渡动画（笔具盘到了行内 style 写的位置、那一组也不再动）之后才量
+    overlap = """() => {
+      const pk = document.querySelector('#pk-host .pk-picker');
+      const a = pk.getBoundingClientRect();
+      if (Math.abs(a.top - parseFloat(pk.style.top)) > 1 || Math.abs(a.width - parseFloat(pk.style.width)) > 1) return true;
+      const b = document.querySelector('#topright').getBoundingClientRect();
+      return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+    }"""
 
-    ipad.evaluate("() => { document.querySelector('#pk-host .pk-picker').style.top = '600px'; }")
-    ipad.wait_for_function(f"() => !({shy})()")
+    # 横着停在顶边、盖住那一组（拖动的手感由那份实现自己管，这里直接停靠到顶边）
+    dock = "(side) => { const pk = whiteboard.ui.pk; pk.dock = side; pk.minCorner = null; pk._layoutBar(); pk._setState('docked'); pk._apply(pk._geom()); }"
+    ipad.evaluate(dock, "top")
+    ipad.wait_for_function(f"() => !({overlap})()")
+    corner = ipad.locator("#topright")
+    assert (
+        corner.is_visible()
+        and ipad.evaluate("() => getComputedStyle(document.querySelector('#topright')).opacity") == "1"
+    )
+    below = ipad.evaluate("() => document.querySelector('#topright').getBoundingClientRect().top")
+    assert below > 105, below
+    ipad.click("#status")  # 挪开之后照样点得到
+    ipad.wait_for_selector(".panel-status")
+    ipad.keyboard.press("Escape")
+
+    # 竖着停在右边（上下居中，够不着那一组）：那一组没被盖住、看得见
+    ipad.evaluate(dock, "right")
+    ipad.wait_for_function(f"() => !({overlap})()")
+    assert corner.is_visible()
+
+    # 挪走：回到原处
+    ipad.evaluate(dock, "bottom")
+    ipad.wait_for_function(
+        "([x, y]) => { const r = document.querySelector('#topright').getBoundingClientRect(); return Math.abs(r.left - x) < 1 && Math.abs(r.top - y) < 1; }",
+        arg=home,
+    )
 
 
 def test_the_picker_does_not_float_over_the_board_chooser(browser, server):
@@ -248,6 +270,9 @@ def test_picker_redo_and_the_more_menu_switches(browser, server):
     ipad.click(MORE)
     ipad.click("#pk-host .pk-pop [data-toggle='fingerDraws']")
     ipad.wait_for_function("() => whiteboard.input.fingerDraw === true")
+    # 菜单开着时手指点白板只关菜单、不落笔（和 iPadOS 一样），先点一下关上
+    draw(ipad, [(600, 400)], pointer_type="touch", pointer_id=4)
+    ipad.wait_for_function("() => !document.querySelector('#pk-host .pk-pop[data-open]')")
     # 抬笔后 0.5 秒内手指一律当手掌不理（手掌屏蔽），等这个窗口过去再用手指写
     ipad.wait_for_function("() => !whiteboard.input.penActive()")
     draw(ipad, [(300, 520), (380, 560), (460, 520)], pointer_type="touch", pointer_id=5)
@@ -449,3 +474,20 @@ def test_picker_expands_when_the_pointer_comes_close(browser, server):
     )
     ipad.mouse.move(left - 40, top - 30)
     wait_state(ipad, "docked")
+
+
+def test_a_tap_on_the_board_closes_the_size_popover_without_drawing(browser, server):
+    """用户 2026-12-17：点了墨迹粗细之后（还有别的笔具盘面板），点空白关不掉。手指点白板关上面板，
+    这一下不落笔、不平移。"""
+    ipad = open_touch(browser, server.port, picker=True)
+    enable_pk_picker(ipad)
+    # 选上马克笔，再点一下开粗细面板；「…」开更多
+    ipad.click('#pk-host [data-tool="marker"]')
+    for opener in ('#pk-host [data-tool="marker"]', "#pk-host button[data-act='more']"):
+        ipad.click(opener)
+        ipad.wait_for_selector("#pk-host .pk-pop[data-open]")
+        view = ipad.evaluate("() => [whiteboard.viewport.x, whiteboard.viewport.y]")
+        draw(ipad, [(500, 300), (520, 310)], pointer_type="touch", pointer_id=61)
+        ipad.wait_for_function("() => !document.querySelector('#pk-host .pk-pop[data-open]')")
+        assert ipad.evaluate("() => whiteboard.state.strokes.length") == 0
+        assert ipad.evaluate("() => [whiteboard.viewport.x, whiteboard.viewport.y]") == view

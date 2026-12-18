@@ -39,6 +39,10 @@ export class RulerView {
     this.unsubscribe = ruler.onChange(() => this.render());
     this.measure = () => ruler.setBounds(stage.clientWidth, stage.clientHeight);
     addEventListener("resize", this.measure);
+    // 画布自己的大小变了就量：转屏时 WebKit 的 resize 可能在画布换好大小之前就来了，量到的还是横屏的
+    // 高度，竖屏时尺子拖到还剩三分之一屏幕就拖不下去（用户 2026-12-17）
+    this.observer = typeof ResizeObserver === "function" ? new ResizeObserver(this.measure) : null;
+    if (this.observer) this.observer.observe(stage);
     this.measure();
     this.render();
   }
@@ -100,6 +104,7 @@ export class RulerView {
     clearTimeout(this.angleTimer);
     this.unsubscribe();
     removeEventListener("resize", this.measure);
+    if (this.observer) this.observer.disconnect();
     this.root.remove();
   }
 }

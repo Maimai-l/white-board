@@ -156,7 +156,8 @@ def test_the_angle_shows_only_while_the_ruler_turns(browser, server):
 
 
 def test_the_ruler_button_is_drawn_like_the_pens(browser, server):
-    """笔具盘里的尺子按钮和笔、橡皮一样是那份 PencilKit 复刻里画好的工具图，打开时升起来。"""
+    """笔具盘里的尺子按钮和笔、橡皮一样是那份 PencilKit 复刻里画好的工具图。尺子是开关：点一下升起来
+    再落回去，开和关都这样，不像笔那样一直升着（用户 2026-12-17）。"""
     ipad = open_touch(browser, server.port, picker=True)
     enable_pk_picker(ipad)
     art = ipad.evaluate(
@@ -169,12 +170,19 @@ def test_the_ruler_button_is_drawn_like_the_pens(browser, server):
     assert None not in art and len(art) == 2
     # 两个工具图的底边对齐（站在同一排里）
     assert abs(art[0] - art[1]) < 1
-    ipad.click(RULER_BUTTON)
-    ipad.wait_for_selector(RULER, state="visible")
-    assert ipad.get_attribute(RULER_BUTTON, "aria-pressed") == "true"
-    ipad.click(RULER_BUTTON)
-    ipad.wait_for_selector(RULER, state="hidden")
-    assert ipad.get_attribute(RULER_BUTTON, "aria-pressed") == "false"
+    bumped = "() => document.getAnimations().some((a) => a.animationName === 'pk-ruler-bump')"
+    art_bottom = (
+        '() => [...document.querySelectorAll(\'#pk-host [data-tool="eraser"], #pk-host button[title="尺子"]\')]'
+        ".map((b) => b.querySelector('img.pk-art-base').getBoundingClientRect().bottom)"
+    )
+    for shown, state in ((True, "visible"), (False, "hidden")):
+        ipad.click(RULER_BUTTON)
+        ipad.wait_for_selector(RULER, state=state)
+        assert ipad.get_attribute(RULER_BUTTON, "aria-pressed") == str(shown).lower()
+        ipad.wait_for_function(bumped)  # 升起来了
+        ipad.wait_for_function(f"() => !({bumped})()")  # 又落回去
+        eraser, ruler = ipad.evaluate(art_bottom)
+        assert abs(eraser - ruler) < 1  # 和没选中的橡皮一样高
 
 
 def test_a_stroke_along_the_ruler_is_straight_on_both_devices(browser, server):
@@ -296,3 +304,28 @@ def test_one_finger_moves_the_ruler_and_the_pen_only_snaps_near_it(browser, serv
     draw(ipad, wobble(ey - 6), pointer_type="pen")
     wait_strokes(ipad, 3)
     assert deviation(stroke_points(ipad, 2)) > 5
+
+
+def test_after_turning_the_ipad_the_ruler_reaches_the_bottom(browser, server):
+    """用户 2026-12-17：iPad 竖着用时，尺子拖到还剩三分之一屏幕就拖不下去了。尺子能去的范围只在 resize 事件里
+    量，转屏时 WebKit 的 resize 可能在画布换好大小之前就来了，量到的还是横屏的高度。
+    灰盒：拦下 resize 事件，模拟它来得太早、什么也没量到。"""
+    ipad = open_touch(browser, server.port, picker=True)
+    # 比页面自己的脚本先挂上，才能在它们之前拦下；只在打开开关之后拦
+    ipad.add_init_script(
+        "addEventListener('resize', (e) => { if (window.__lateResize) e.stopImmediatePropagation(); }, true)"
+    )
+    ipad.set_viewport_size({"width": 1180, "height": 820})
+    ipad.reload()
+    ipad.wait_for_function("() => window.whiteboard && whiteboard.net.status === 'online'")
+    show_ruler(ipad)
+    ipad.evaluate("() => { window.__lateResize = true; }")
+    ipad.set_viewport_size({"width": 820, "height": 1180})
+    ipad.wait_for_function("() => document.getElementById('stage').clientHeight > 1000")
+    # 转完屏人才会去拖：等两帧（画布量好大小之后的那一帧才轮到 ResizeObserver）
+    ipad.evaluate("() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))")
+    ruler = ruler_on_screen(ipad)
+    target = 1180 - 120
+    draw(ipad, [(ruler["cx"], ruler["cy"]), (ruler["cx"], target)], pointer_type="touch", pointer_id=51)
+    moved = ruler_on_screen(ipad)
+    assert abs(moved["cy"] - target) < 2, (ruler, moved)

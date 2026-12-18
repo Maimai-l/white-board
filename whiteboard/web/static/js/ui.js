@@ -519,20 +519,43 @@ export class UI {
       picker.removeEventListener("transitionend", check);
       removeEventListener("resize", check);
       this.corner.classList.remove("shy");
+      this.corner.style.transform = "";
+      this.cornerShift = null;
       this.clashStop = null;
     };
     check();
   }
 
-  /** 两个矩形挨上了就把右上角那一组让出去。留一点余量，贴着边也算挨上。 */
+  /**
+   * 两个矩形挨上了，右上角那一组就挪开：横着的笔具盘（停在顶边）挪到它下面，竖着的（停在右边）挪到它
+   * 左边，按钮一直点得到。用户 2026-12-17：笔具盘停在顶上时那一组整个没了。拖动笔具盘的过程中
+   * 只是淡出，免得那一组跟着手指来回跳。留一点余量，贴着边也算挨上。
+   */
   syncPickerClash(picker) {
     if (!this.corner) return;
     const gap = 8;
-    const a = picker.getBoundingClientRect();
+    // 笔具盘要去的地方写在行内 style 上；量 getBoundingClientRect 量到的是过渡动画走到一半的位置
+    const st = picker.style;
+    const host = picker.offsetParent ? picker.offsetParent.getBoundingClientRect() : { left: 0, top: 0 };
+    const [left, top, width, height] = [st.left, st.top, st.width, st.height].map(parseFloat);
+    const a = [left, top, width, height].every(Number.isFinite)
+      ? { left: host.left + left, top: host.top + top, right: host.left + left + width, bottom: host.top + top + height, width, height }
+      : picker.getBoundingClientRect();
     const b = this.corner.getBoundingClientRect();
+    const shift = this.cornerShift || { x: 0, y: 0 };
+    // 挪开之前的位置：量到的是挪过之后的，减回去
+    const home = { left: b.left - shift.x, right: b.right - shift.x, top: b.top - shift.y, bottom: b.bottom - shift.y };
     const hit =
-      a.left < b.right + gap && a.right > b.left - gap && a.top < b.bottom + gap && a.bottom > b.top - gap;
-    this.corner.classList.toggle("shy", hit);
+      a.left < home.right + gap && a.right > home.left - gap && a.top < home.bottom + gap && a.bottom > home.top - gap;
+    const moving = picker.dataset.state === "moving";
+    this.corner.classList.toggle("shy", hit && moving);
+    let next = { x: 0, y: 0 };
+    if (hit && !moving) {
+      next = a.width >= a.height ? { x: 0, y: a.bottom + gap * 1.5 - home.top } : { x: a.left - gap * 1.5 - home.right, y: 0 };
+    }
+    if (next.x === shift.x && next.y === shift.y) return;
+    this.cornerShift = next;
+    this.corner.style.transform = next.x || next.y ? `translate(${next.x}px, ${next.y}px)` : "";
   }
 
   /** 工具盘那边改了工具 / 颜色 / 粗细 / 手指书写 / 形状识别，同步到白板。 */

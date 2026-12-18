@@ -104,6 +104,10 @@ This file lists the notable changes to the board app and to inksync. The section
 
 ### Fixed
 
+- iPad: After the iPad turned to portrait, the ruler could not be dragged into the lower third of the screen.
+- iPad: The buttons at the top right disappeared while the tool picker was docked along the top. They now move below the picker.
+- iPad: A tool picker panel such as the ink size could not be closed by tapping the board. A tap now closes it without drawing.
+- iPad: The ruler button rises and drops back on each tap, like the iPad's own tool picker, instead of staying raised.
 - Sync: Go in the Settings of the library did nothing. It now closes the library and jumps, and opens the other device's board first when that device shows a different one.
 - Sync: A device that could not report where it was looking, for example while reconnecting, now reports again instead of staying shown as not looking at the board.
 - iPad: The iPad app from 22 November never offered a newer iPad app between alpha builds. The Mac now decides when the iPad app should update, so that app offers the update too.

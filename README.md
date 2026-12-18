@@ -210,7 +210,8 @@ The interface follows the system controls: frosted glass and the system blue acc
 - **Top left:** the back button 白板库 (Library).
 - **Top right:** connection status, 导出 (Export) and 白板设置 (Board settings). The status icon is blue while connected to the Mac and gray otherwise; tapping it shows 已连接 (connected) or 未连接 (not connected) with the Mac's address, in the iPad shell also 换一台 Mac (Switch Mac), and below them the other devices; see [Going to where another device is looking](#going-to-where-another-device-is-looking). Three quick taps open the diagnostics panel.
 - **Toolbar:** the tool picker on the iPad, the classic toolbar on other touch devices. Touch devices have no zoom control; pinch to zoom.
-- When the tool picker is moved over the top-right group, the group fades out until the picker moves away.
+- When the tool picker is docked over the top-right group, the group moves out of the way and stays usable: below the picker when it is docked along the top, to its left when it is docked on the right. It returns when the picker moves away, and only fades out while the picker is being dragged.
+- While a picker panel (size, color or “⋯”) is open, a finger tap on the board only closes the panel, without drawing or panning; the Pencil still writes.
 
 ### Toolbars
 
@@ -259,7 +260,7 @@ Background blur is turned off while a stroke is in progress. The tool picker is 
 
 ### Ruler
 
-The ruler button in the tool picker shows or hides a ruler on the iPad, like the ruler in the iPad's own apps. The ruler exists only on that iPad: it is neither synced nor shown on the Mac, and it is hidden again when the page reloads. Lines drawn along it sync like any other stroke.
+The ruler button in the tool picker shows or hides a ruler on the iPad, like the ruler in the iPad's own apps. The button is a toggle: each tap raises it and drops it back, both when showing and when hiding the ruler, rather than staying raised like a pen. After the iPad turns, the ruler can still be dragged anywhere on the screen. The ruler exists only on that iPad: it is neither synced nor shown on the Mac, and it is hidden again when the page reloads. Lines drawn along it sync like any other stroke.
 
 | Input | Behavior |
 | --- | --- |

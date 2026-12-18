@@ -22,6 +22,27 @@ import { clamp } from "/inksync/util.js";
 
 // 工具盘的布局，数值和 vendor 里的 PK_LAYOUT 一样（套索在橡皮和尺子之间）。vendor 那份是模块
 // 内部的常量，拿不到，所以抄一份；以前去掉套索时把尺子和后面的色块挪过一格，套索回来之后又照原样。
+/**
+ * 关面板的那一下松手时浏览器还会补一个 click：吞掉，免得它落到白板的按钮上。只吞这一下的：
+ * 下一次按下之前没来就不等了，不然紧接着点的按钮会被吞掉。
+ */
+function swallowNextClick() {
+  const eat = (event) => {
+    event.stopPropagation();
+    event.preventDefault();
+    stop();
+  };
+  const stop = () => {
+    removeEventListener("click", eat, true);
+    removeEventListener("pointerdown", stop, true);
+    clearTimeout(timer);
+  };
+  // 晚一拍再听 pointerdown：现在正处在关面板的那次 pointerdown 里
+  setTimeout(() => addEventListener("pointerdown", stop, true), 0);
+  addEventListener("click", eat, true);
+  const timer = setTimeout(stop, 400);
+}
+
 // 文字那一格占的位置：关掉文字工具时，它后面的尺子、色块、更多往回挪这么多，工具盘也短这么多
 const TEXT_SLOT = 52;
 
@@ -345,6 +366,22 @@ function makeClass(Base) {
           this._eatClick = false;
           event.stopPropagation();
           event.preventDefault();
+        },
+        true
+      );
+      // 弹出面板开着时点面板外面就关上（用户 2026-12-17：点了墨迹粗细之后点空白关不掉）。那份实现靠
+      // 它自己画布上的 pointerdown 关，画布摘掉之后就没人管了。手指和鼠标这一下只用来关面板，不落笔、
+      // 不平移，和 iPadOS 一样；Pencil 照样写字
+      this._on(
+        window,
+        "pointerdown",
+        (event) => {
+          if (!this._popKind || event.target.closest(".pk-picker, .pk-pop")) return;
+          this._closePop();
+          if (event.pointerType === "pen") return;
+          event.stopPropagation();
+          event.preventDefault();
+          swallowNextClick();
         },
         true
       );
@@ -953,6 +990,8 @@ function makeClass(Base) {
       this.hIndex = back;
       this.history = new Array(back + forward + 1).fill(null).map(() => []);
       super._renderUI(force);
+      // 尺子不像笔那样一直升着（见 setRuler）
+      if (this.el && this.el.ruler) this.el.ruler.classList.remove("is-on");
       // 文字工具开关变了：重新摆一次（_layoutBar 最后会再回到这里）
       if (this._laidText !== undefined && this._laidText !== (this.textTool !== false)) {
         this._layoutBar();
@@ -1030,6 +1069,15 @@ function makeClass(Base) {
     setRuler(on) {
       this.rulerOn = !!on;
       this._renderUI();
+      // 尺子是开关，不是笔：点一下升起来再落回去，开和关都这样，和 iPad 的笔具盘一样（用户 2026-12-17）。
+      // 开没开看屏幕上有没有尺子；按钮的 aria-pressed 照样说开关状态
+      const button = this.el && this.el.ruler;
+      if (button) {
+        button.classList.remove("pk-bump");
+        void button.offsetWidth; // 连点两下也重新播一遍
+        button.classList.add("pk-bump");
+        button.addEventListener("animationend", () => button.classList.remove("pk-bump"), { once: true });
+      }
       if (this.onRuler) this.onRuler(this.rulerOn);
     }
 
