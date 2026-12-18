@@ -2719,3 +2719,9 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
 /* 白板库边栏照访达：选中的那行不加粗，图标 16 点、线细一点（用户拿访达边栏对比过） */
 :root[data-chrome="bar"] .lib-nav.current { font-weight: inherit; }
 :root[data-chrome="bar"] .lib-nav-icon svg { width: 16px; height: 16px; stroke-width: 1.6; }
+/* 按钮里的字（工具键字母、按钮文字）也跟着系统字体：浏览器给按钮另配了字体，不继承 */
+:root[data-chrome="bar"] button { font-family: inherit; }
+/* 白板名、按钮文字和访达的文件名一样是常规体；加粗的只有标题 */
+:root[data-chrome="bar"] .board-name,
+:root[data-chrome="bar"] .lib-btn,
+:root[data-chrome="bar"] .lib-btn span { font-weight: 400; }

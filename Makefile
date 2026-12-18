@@ -34,7 +34,7 @@ WEBKIT_CASES = test_drawing_syncs_both_ways or test_undo_erase_and_clear \
   or test_a_board_can_be_filed_and_unfiled_from_the_folder_dialog_on_the_ipad \
   or test_shortcuts_do_not_reach_the_board_while_typing
 
-.PHONY: deps lock checks unit e2e webkit js inksync fast test plan e2e-durations
+.PHONY: deps lock checks unit e2e webkit js inksync fast test plan e2e-durations replay
 
 deps:
 	$(PY) -m pip install --require-hashes -r requirements-test.lock
@@ -77,6 +77,10 @@ inksync:
 	cd packages/inksync && $(PY) -m pytest tests -q --junitxml=../../$(REPORTS)/inksync.xml $(PYTEST_ARGS)
 
 fast: checks unit js
+
+# 把用户报过的 bug 放回代码里，测试必须抓住（tools/bug_replay.py）；发正式版前跑，十几分钟
+replay:
+	$(PY) tools/bug_replay.py $(REPLAY)
 
 test: checks unit js inksync e2e
 

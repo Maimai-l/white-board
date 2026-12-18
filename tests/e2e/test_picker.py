@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from e2e.support import (
+    touch_frames,
     DESKTOP_SAFARI_UA,
     GRIP,
     IPAD_UA,
@@ -490,7 +491,8 @@ def test_a_tap_on_the_board_closes_the_size_popover_without_drawing(browser, ser
         ipad.click(opener)
         ipad.wait_for_selector("#pk-host .pk-pop[data-open]")
         view = ipad.evaluate("() => [whiteboard.viewport.x, whiteboard.viewport.y]")
-        draw(ipad, [(500, 300), (520, 310)], pointer_type="touch", pointer_id=61)
+        # 真手指（CDP 触摸）：落在屏幕那一点上真正的元素上，和用户一样，不是直接往 #stage 发事件
+        touch_frames(ipad, [[(500, 300)], [(510, 305)], [(520, 310)]])
         ipad.wait_for_function("() => !document.querySelector('#pk-host .pk-pop[data-open]')")
         assert ipad.evaluate("() => whiteboard.state.strokes.length") == 0
         assert ipad.evaluate("() => [whiteboard.viewport.x, whiteboard.viewport.y]") == view

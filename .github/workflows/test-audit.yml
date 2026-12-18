@@ -1,0 +1,36 @@
+name: Test audit
+
+# 查测试还管不管用：把用户报过的 bug 放回代码里（tools/bug_replay.py），当初为它写的测试必须失败。
+# 放过去的就是测试失效了。和 ci.yml 分开：不发布任何东西，只在 dev 上跑。不定时：发正式版之前和
+# 用户要求时手动运行（docs/design/test-audit.zh-CN.md）
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+      - uses: ./.github/actions/playwright
+        id: pw
+      - run: make replay PY="${{ steps.pw.outputs.py }}" | tee replay.txt
+      - name: 摘要
+        if: always()
+        run: |
+          {
+            echo "## bug 重放"
+            echo
+            echo '```'
+            cat replay.txt 2>/dev/null || echo "没有输出"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

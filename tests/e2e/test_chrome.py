@@ -173,14 +173,19 @@ def test_single_letter_keys_pick_tools_and_the_buttons_show_them(browser, server
 
 
 def test_toolbar_icons_sit_in_the_middle_of_their_buttons(browser, server):
-    """用户：工具栏的图标没对齐。每个图标画出来的外接框，中心要落在按钮正中（半个像素以内）。"""
+    """用户：工具栏的图标没对齐。量的是画在屏幕上的图标（外接框换算到屏幕坐标）和按钮在屏幕上的中心，
+    半个像素以内：图标本身画歪、或者整个 svg 在按钮里挪了位，都算不齐。"""
     mac = open_mac(browser, server.port)
     off = mac.evaluate(
         """() => [...document.querySelectorAll('#toolbar .icon-btn, #historybar .icon-btn')].filter(b => b.querySelector('svg')).map(b => {
             const svg = b.querySelector('svg');
             const box = svg.getBBox();
-            const scale = svg.getBoundingClientRect().width / 24;
-            return [b.title, Math.abs(box.x + box.width / 2 - 12) * scale, Math.abs(box.y + box.height / 2 - 12) * scale];
+            const r = svg.getBoundingClientRect();
+            const scale = r.width / 24;
+            const cx = r.left + (box.x + box.width / 2) * scale;
+            const cy = r.top + (box.y + box.height / 2) * scale;
+            const btn = b.getBoundingClientRect();
+            return [b.title, Math.abs(cx - (btn.left + btn.width / 2)), Math.abs(cy - (btn.top + btn.height / 2))];
         })"""
     )
     bad = [f"{t} 偏 {dx:.2f}, {dy:.2f}" for t, dx, dy in off if dx > 0.5 or dy > 0.5]
@@ -416,14 +421,27 @@ def test_clicking_outside_closes_the_menu_on_the_ipad(browser, server):
 
 
 def test_mac_interface_text_is_the_regular_system_font(browser, server):
-    """用户拿访达边栏对比：我们的字比系统的粗、大。Mac 上界面字只用系统字体，13 号常规体，
-    白板库边栏选中的那行也不加粗。"""
+    """用户拿访达边栏对比：我们的字比系统的粗、大。Mac 上所有看得见的界面字（编辑界面和白板库）都是
+    系统字体、常规体；只有白板名和白板库的大标题这种标题可以加粗。"""
     mac = open_mac(browser, server.port)
-    family = mac.evaluate("() => getComputedStyle(document.body).fontFamily")
-    assert family.startswith("system-ui") and "PingFang" not in family
-    assert mac.evaluate("() => getComputedStyle(document.querySelector('.prop-title')).fontWeight") == "400"
-    mac.click('#topbar button[title="白板库"]')
-    mac.wait_for_selector(".lib-nav")
+    sweep = """() => [...document.querySelectorAll('#ui *')].filter(n => {
+        if (!n.offsetParent && getComputedStyle(n).position !== 'fixed') return false;
+        return [...n.childNodes].some(c => c.nodeType === 3 && c.nodeValue.trim());
+    }).map(n => { const s = getComputedStyle(n);
+        return [n.className || n.tagName, n.textContent.trim().slice(0, 8), s.fontFamily, s.fontWeight]; })"""
+    # 标题可以加粗：白板名、白板库的大标题、分组标题（访达边栏的「个人收藏」也是这样）
+    titles = ("topbar-name", "title", "H1", "H2", "H3")
+    bad = []
+    for label in ("编辑界面", "白板库"):
+        if label == "白板库":
+            mac.click('#topbar button[title="白板库"]')
+            mac.wait_for_selector(".lib-nav")
+        for cls, text, family, weight in mac.evaluate(sweep):
+            if not str(family).startswith("system-ui") or "PingFang" in family:
+                bad.append(f"{label} {cls}「{text}」字体 {family}")
+            if int(weight) > 400 and not any(t in str(cls) for t in titles):
+                bad.append(f"{label} {cls}「{text}」字重 {weight}")
+    assert not bad, "\n".join(bad)
     styles = mac.evaluate(
         "() => [...document.querySelectorAll('.lib-nav')].map(n => { const s = getComputedStyle(n); return [s.fontWeight, s.fontSize]; })"
     )
