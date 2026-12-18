@@ -44,6 +44,7 @@ make test      # 再加 inksync 和 e2e
 make e2e PYTEST_ARGS="-k sync -x"
 make e2e SHARD=2/3     # 只跑三份里的第二份（CI 分三台机器跑）
 make plan FILES="whiteboard/app.py"   # 这些改动在 CI 里会跑哪些 job
+make replay    # 把报过的 bug 放回代码里，测试必须抓住（发正式版前跑）
 make lock      # 改了 requirements*.txt 后重新生成锁文件（要有 uv），和输入单独成一个提交
 ```
 
@@ -54,6 +55,8 @@ make lock      # 改了 requirements*.txt 后重新生成锁文件（要有 uv�
 - 用户提的需求或报的 bug，都有一个**黑盒测试**：像用户一样操作页面，只看页面显示和发出的请求，
   并且在改动之前会失败（先确认它失败）。逻辑分支多的部分再补白盒测试。
 - 测试等条件成立，不用固定的 sleep；不靠跳过、删除或放宽测试让 CI 变绿。
+- 修用户报的 bug 时在 `tools/bug_replay.py` 加一条重放：把修复撤掉，那个测试必须失败。
+  发正式版之前和用户要求时，由别人独立审校测试（docs/design/test-audit.zh-CN.md），审出来的问题当 bug 修。
 - 用户能察觉的改动写进 `CHANGELOG.md` 的 `(unreleased)` 那一节：只用英文，写法见 docs/changelog-style.md。
 - 文档和代码在同一个提交里更新；`docs/` 下的用户文档中英两份同步（`*.md` 与 `*.zh-CN.md`）。
 - 自动化覆盖不到的（真机 Pencil、iPad 外壳、Sparkle 真正装上更新）写进发版检查表，说明看什么、失败时发回什么。
