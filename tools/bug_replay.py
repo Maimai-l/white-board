@@ -132,6 +132,22 @@ REPLAYS: List[Replay] = [
             "tests/e2e/test_export_matches_screen.py::test_the_pdf_export_draws_the_ink_where_the_screen_does",
         ],
     ),
+    Replay(
+        "icon-svg-shift",
+        "Mac 工具栏的图标没对齐：整个图标在按钮里挪了位（独立审校 2026-12-18 发现旧测试放过）",
+        "whiteboard/web/static/css/app.css",
+        ".tool-key {\n  position: absolute;",
+        "#toolbar .icon-btn svg { translate: 5px 3px; }\n.tool-key {\n  position: absolute;",
+        ["tests/e2e/test_chrome.py::test_toolbar_icons_sit_in_the_middle_of_their_buttons"],
+    ),
+    Replay(
+        "popover-real-touch",
+        "笔粗细面板点空白处关不掉：真手指点下去落在 #base 上（独立审校 2026-12-18 发现旧测试放过）",
+        "whiteboard/web/static/js/pkpicker.js",
+        'if (!this._popKind || event.target.closest(".pk-picker, .pk-pop")) return;',
+        'if (!this._popKind || event.target.id !== "stage") return;',
+        ["tests/e2e/test_picker.py::test_a_tap_on_the_board_closes_the_size_popover_without_drawing"],
+    ),
 ]
 
 
