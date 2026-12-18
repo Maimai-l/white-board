@@ -522,7 +522,13 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
             }
             parkedScribble = []
         } else {
-            let scribble = content.interactions.filter { $0 is UIIndirectScribbleInteraction }
+            // UIIndirectScribbleInteraction 在 Swift 里是泛型，不能直接 `is`：按类名认
+            let scribble = content.interactions.filter {
+                String(describing: type(of: $0)).hasPrefix("UIIndirectScribbleInteraction")
+            }
+            if scribble.isEmpty && parkedScribble.isEmpty {
+                NSLog("白板外壳：WKContentView 上没有 UIIndirectScribbleInteraction，随手写开关不起作用")
+            }
             for interaction in scribble {
                 content.removeInteraction(interaction)
             }
