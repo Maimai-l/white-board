@@ -281,6 +281,7 @@ window.whiteboardShell && window.whiteboardShell.receive(<JSON>)
 |---|---|---|
 | `{"type": "hello", "bridge": [最低版本, 最高版本]}` | 页面启动时（`shell.js` 的 `connectShell`） | 回复握手结果。 |
 | `{"type": "rediscover"}` | 用户在「白板设置」中点「换一台 Mac」 | 重新查找并列出局域网中的 Mac（4.1 节），不回复。 |
+| `{"type": "scribbleOff"}` / `{"type": "scribbleOn"}` | 页面载入时、结束编辑文字框时发 `scribbleOff`；开始编辑文字框时发 `scribbleOn` | 关掉 / 打开随手写：把 WebKit 挂在 WKContentView 上的 `UIIndirectScribbleInteraction` 摘下来或挂回去。平时用 Pencil 写字时左下角就不会出现随手写的「字」，编辑文字框时照样能手写转文字。旧外壳不认这两条，不回复。 |
 
 外壳对 `hello` 的回复：
 

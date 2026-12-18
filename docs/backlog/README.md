@@ -27,6 +27,8 @@
 
 | # | 事项 | 状态 |
 | --- | --- | --- |
+| [026](026-user-report-1217.md) | 用户 12-17 的一批反馈：前往、删字、尺子、笔具盘、随手写 | 已修，等真机验证；橡皮擦文字等用户定 |
+| [027](027-offline-and-remote-sync.md) | iPad 离线使用、远距离协作、多设备测试 | 待设计，先问用户 |
 | [023](023-text-editing.md) | 文字输入与编辑（Mac + iPad） | 已发 alpha，等真机验证 |
 | [024](024-form-field-detection.md) | 认出 PDF 上的填写线和表格 | 先做原型 |
 | [025](025-mac-ui-excalidraw.md) | Mac 端界面向 Excalidraw 看齐 | 待开始 |

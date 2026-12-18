@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+from e2e.support import LIBRARY, open_gallery
 from e2e.test_chrome import native_mac, remote_ipad
 from e2e.test_doc_pages import drop_pdf, page_point, wait_doc
 
@@ -29,7 +30,7 @@ def assert_shows(page, other):
 
 def settled(page):
     """等跳转的视野动画走完（点「前往」时同步开始，走完 viewAnim 归零）。"""
-    page.wait_for_function("() => !whiteboard.viewAnim")
+    page.wait_for_function("() => !whiteboard.pendingJump && !whiteboard.jumpQueued && !whiteboard.viewAnim")
 
 
 def test_the_ipad_jumps_to_where_the_mac_is_looking(browser, server):
@@ -74,7 +75,7 @@ def test_the_ipad_jumps_to_where_the_mac_is_looking(browser, server):
 def test_the_mac_sees_which_page_the_ipad_is_on_and_jumps_there(browser, server):
     """文档板：iPad 看着第 4 页，Mac 的「连接其他设备」里 iPad 那一行写着「第 4 页」，
     点「前往」Mac 跳到第 4 页、看到和 iPad 一样的范围。Mac 打开白板库后，iPad 上 Mac 那一行
-    改成「没有在看这块白板」，没有「前往」。"""
+    改成「没有打开白板」，没有「前往」。"""
     mac = native_mac(browser, server.port)
     ipad = remote_ipad(browser, server.port)
     before = mac.evaluate("() => whiteboard.state.id")
@@ -100,5 +101,31 @@ def test_the_mac_sees_which_page_the_ipad_is_on_and_jumps_there(browser, server)
     ipad.bring_to_front()
     ipad.click("#status")
     mac_row = ipad.locator('.panel-status .device-row:has-text("Mac")')
-    mac_row.locator('.device-place:has-text("没有在看这块白板")').wait_for()
+    mac_row.locator('.device-place:has-text("没有打开白板")').wait_for()
     assert mac_row.locator("button").count() == 0
+
+
+def test_go_from_the_library_settings_closes_the_library_and_jumps(browser, server):
+    """用户 2026-12-17 截图：白板库「设置」里「连接其他设备」那一栏，iPad 写着「第 6 页」，点「前往」没反应。
+    点了要关掉白板库，跳到 iPad 看的那一页。"""
+    mac = native_mac(browser, server.port)
+    ipad = remote_ipad(browser, server.port)
+    before = mac.evaluate("() => whiteboard.state.id")
+    drop_pdf(mac, "讲义.pdf", 6)
+    mac.wait_for_selector(".import-dialog")
+    mac.click(".import-dialog .lib-btn.primary")
+    wait_doc(mac, before)
+    wait_doc(ipad, before)
+    page_point(ipad, 5, 0.5)  # iPad 停在第 6 页
+    target = visible(ipad)
+
+    mac.bring_to_front()
+    open_gallery(mac)
+    mac.click(f'{LIBRARY} .lib-nav:has-text("设置")')
+    row = mac.locator(f'{LIBRARY} .device-row:has-text("iPad")')
+    row.locator('.device-place:has-text("第 6 页")').wait_for()
+    row.locator('button:has-text("前往")').click()
+    mac.wait_for_selector(LIBRARY, state="detached")
+    settled(mac)
+    assert mac.evaluate("() => whiteboard.currentDocPage().index") == 5
+    assert_shows(mac, target)

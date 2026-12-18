@@ -98,6 +98,15 @@ CLAUDE.md 写的是长期规则；这里记的是和用户合作中学到的东�
 - **文字工具可以按设备关掉**（2026-12-13，用户日常用时怕出 bug）：「更多」里的「文字工具」，localStorage
   `whiteboard.textTool`，默认开。关掉只是没有入口，字照常画、同步、导出，套索照样能圈。笔具盘的 applyState
   以前不给 tool 也会把工具换成钢笔，现在只改给了的字段。
+- **一个功能的每个入口都要测**（2026-12-17，用户：「这种最基本的测试你都没有做，我怎么信任你的执行能力」）：
+  「前往」只测了编辑界面的连接面板，白板库「设置」里同一个按钮点了没反应。做完一个按钮，列出它出现的所有地方，每处一个黑盒测试。
+- **`hidden` 属性会被 CSS 的 display 盖掉**：`.icon-btn`、`.tf-btn`、`.pk-el` 这些自己写了 display，设 `hidden` 没用，
+  要用 `style.display = "none"`。测试里查「看不见」才发现得了。
+- **笔具盘那份实现靠自己的画布关面板**：画布被我们摘掉了，所以点白板关面板要我们自己接（pkpicker.js 里 window 的 pointerdown）。
+  它的 `applyState` 以前不给 tool 也会把工具换成钢笔。
+- **iPad 上的随手写由 WebKit 挂在 WKContentView 上**（UIIndirectScribbleInteraction），挂在 webView 上的 UIScribbleInteraction
+  拦不住（推断，等真机确认）。外壳收 `scribbleOn` / `scribbleOff` 摘下、挂回。
+- **转屏时 resize 可能在画布换好大小之前来**：量画布大小用 ResizeObserver，不只听 resize。
 - **contenteditable 末尾垫着的换行不是字**：行尾回车后 Chromium 在 pre-wrap 里是 "hello\n\n"，WebKit 垫一个
   `<br>` 而且套在最后一个 span 里。readEditor 读的时候去掉它，open 时字以换行结尾要再垫回去。
 - **两个页面的测试里，不在最前面的那个 Chromium 不跑动画帧**：在它上面点了按钮要等动画的，先 `bring_to_front()`。

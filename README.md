@@ -157,8 +157,8 @@ In the Mac window, click 连接其他设备 (Connect other devices) on the right
 The 连接其他设备 panel in the Mac window and the connection status at the top right on the iPad list the other devices that have this board open:
 
 - Name: the Mac window is 「Mac」, an iPad is 「iPad」, and a browser is named by its system and browser, for example 「Windows 上的 Edge」 (Edge on Windows). From the second device with the same name on, a number is added, for example 「iPad 2」.
-- Under the name: on a document board, the page that device is looking at; 「没有在看这块白板」 (not looking at this board) when it is not showing the board, for example while its library is open.
-- 前往 (Go): jumps to the area that device sees. The whole area fits on your screen, centered; when the two screens have different proportions, the extra space is at the sides or at the top and bottom.
+- Under the name: on a document board, the page that device is looking at; 在看 <board name> (looking at another board) when it shows another board; 没有打开白板 (no board open) while its library is open, with no 前往.
+- 前往 (Go): jumps to the area that device sees. The whole area fits on your screen, centered; when the two screens have different proportions, the extra space is at the sides or at the top and bottom. If that device shows another board, that board opens first; clicked in the library's 设置 (Settings), it closes the library and then jumps.
 
 Where each device is looking is kept only in the Mac's memory, never in the board file.
 
@@ -210,7 +210,8 @@ The interface follows the system controls: frosted glass and the system blue acc
 - **Top left:** the back button 白板库 (Library).
 - **Top right:** connection status, 导出 (Export) and 白板设置 (Board settings). The status icon is blue while connected to the Mac and gray otherwise; tapping it shows 已连接 (connected) or 未连接 (not connected) with the Mac's address, in the iPad shell also 换一台 Mac (Switch Mac), and below them the other devices; see [Going to where another device is looking](#going-to-where-another-device-is-looking). Three quick taps open the diagnostics panel.
 - **Toolbar:** the tool picker on the iPad, the classic toolbar on other touch devices. Touch devices have no zoom control; pinch to zoom.
-- When the tool picker is moved over the top-right group, the group fades out until the picker moves away.
+- When the tool picker is docked over the top-right group, the group moves out of the way and stays usable: below the picker when it is docked along the top, to its left when it is docked on the right. It returns when the picker moves away, and only fades out while the picker is being dragged.
+- While a picker panel (size, color or “⋯”) is open, a finger tap on the board only closes the panel, without drawing or panning; the Pencil still writes.
 
 ### Toolbars
 
@@ -259,7 +260,7 @@ Background blur is turned off while a stroke is in progress. The tool picker is 
 
 ### Ruler
 
-The ruler button in the tool picker shows or hides a ruler on the iPad, like the ruler in the iPad's own apps. The ruler exists only on that iPad: it is neither synced nor shown on the Mac, and it is hidden again when the page reloads. Lines drawn along it sync like any other stroke.
+The ruler button in the tool picker shows or hides a ruler on the iPad, like the ruler in the iPad's own apps. The button is a toggle: each tap raises it and drops it back, both when showing and when hiding the ruler, rather than staying raised like a pen. After the iPad turns, the ruler can still be dragged anywhere on the screen. The ruler exists only on that iPad: it is neither synced nor shown on the Mac, and it is hidden again when the page reloads. Lines drawn along it sync like any other stroke.
 
 | Input | Behavior |
 | --- | --- |
@@ -307,6 +308,8 @@ To work without text, turn off 文字工具 (Text tool) in the 更多 (More) men
 
 A selected box is moved by dragging its outline. Its corners and edges resize it like a window: the type size stays the same and the text rewraps to the new width; the bottom edge cannot go above the last line. Return edits the box and Delete removes it.
 
+Right-click text (on the Mac, with any tool) or hold it (on touch devices) for 编辑文字 (Edit text), 剪切 (Cut) `⌘X`, 拷贝 (Copy) `⌘C`, 复制 (Duplicate) `⌘D` and 删除 (Delete). Copied text shares the clipboard with ink copied by the lasso; paste it with the lasso and `⌘V`.
+
 The format bar above the box:
 
 | Control | Description |
@@ -314,6 +317,7 @@ The format bar above the box:
 | Size (an icon and a number, such as `18`) | Four steps; the menu previews each at its own size. `⌘+` / `⌘−` step through them. The number is the real type size, so on a PDF it shows whether the text matches the body text. |
 | Bold `B` | While editing, only the selected characters (`⌘B`); with the box selected, the whole box. |
 | Color | Black, blue, red, green, orange, white. |
+| Delete (trash) | Deletes the box; undo brings it back. Shown only while the box is selected, not while typing. |
 
 The size of a new box follows what is already around it, checked in this order:
 
@@ -326,7 +330,7 @@ Rules 2 to 4 are then scaled by the size step chosen last. The color of a new bo
 
 - Every device follows, while typing. Pinyin still being composed is not sent. A box is edited on one device at a time; the others show 「<name> 正在编辑」 (<name> is editing) next to it.
 - Creating, editing, moving, resizing, formatting and deleting are each undone in one step.
-- The lasso selects text boxes together with ink. The eraser does not erase text; remove it with Delete or the lasso.
+- The lasso selects text boxes together with ink. The eraser does not erase text; remove it with the trash in the format bar, the right-click menu, Delete or the lasso.
 - iPad: Apple Pencil writing inside an open box is turned into text by iPadOS Scribble (Settings → Apple Pencil → Scribble). When the on-screen keyboard appears, the board moves up so the text being typed is not covered.
 - Export: PDFs contain real text that can be selected, copied and searched, with only the characters used embedded. The Mac uses PingFang, and the screen uses PingFang for Latin letters too, so exports match the screen. PNG export draws text the same way as PDF.
 

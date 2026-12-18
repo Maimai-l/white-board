@@ -357,6 +357,15 @@ class Hub:
         if view is None and msg.get("view") is not None:
             log.warning("hub._on_view 收到无效的视野，忽略：%r", msg.get("view"))
             return
+        was = conn.ext.get("view")
+        if (was or {}).get("board") != (view or {}).get("board") or "view" not in conn.ext:
+            # 只在换白板、开关白板库时记一行（平移缩放不记）：排查「前往」显示「没有打开白板」用
+            log.info(
+                "hub._on_view：%s（%s）%s",
+                conn.ext.get("name") or conn.id,
+                conn.id,
+                f"在看白板 {view['board']}" if view else "没有打开白板",
+            )
         conn.ext["view"] = view
         # 正在编辑的文字框：别的设备上这个框暂时不能改（一个框同一时间只给一台设备编辑）。
         # 断开的连接不在名单里，锁也就跟着放开

@@ -2509,3 +2509,17 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
 .tf-swatch { display: flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0; border: 0; background: transparent; }
 .tf-swatch span { width: 20px; height: 20px; border-radius: 10px; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .12); }
 .tf-swatch.is-on span { box-shadow: 0 0 0 2px #ffffff, 0 0 0 3.5px var(--primary); }
+
+/* 尺子按钮：点一下升起来再落回去（开、关都是），不像笔那样一直升着。升起的高度和选中的笔一样（vendor 的 DESEL） */
+@keyframes pk-ruler-bump {
+  0% { transform: translateY(18px); }
+  40% { transform: none; }
+  60% { transform: none; }
+  100% { transform: translateY(18px); }
+}
+#pk-host .pk-tool.pk-bump .pk-tool-art {
+  animation: pk-ruler-bump 0.6s cubic-bezier(0.3, 1.2, 0.45, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  #pk-host .pk-tool.pk-bump .pk-tool-art { animation: none; }
+}

@@ -570,6 +570,22 @@ export class Lasso {
     this.render();
   }
 
+  /** 把这几笔放进剪贴板（文字框的右键和 ⌘C 用：不经过套索选区）。 */
+  copyStrokes(strokes) {
+    if (!strokes.length) return;
+    this.clipboard = { strokes: strokes.map(cloneStroke), bounds: boundsOf(selectionHull(strokes)) };
+  }
+
+  /** 在旁边复制一份这几笔，返回新的 id（文字框的右键和 ⌘D 用）。 */
+  duplicateStrokes(strokes) {
+    if (!strokes.length) return [];
+    const offset = DUPLICATE_PX / (this.app.viewport.scale || 1);
+    const next = strokes.map((stroke) => ({ ...transformStroke(cloneStroke(stroke), { dx: offset, dy: offset }), id: this.input.newStrokeId() }));
+    this.app.insertStrokes(next);
+    this.render();
+    return next.map((stroke) => stroke.id);
+  }
+
   cut() {
     if (!this.selection) return;
     this.copy();

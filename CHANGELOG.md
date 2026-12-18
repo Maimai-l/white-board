@@ -10,6 +10,8 @@ This file lists the notable changes to the board app and to inksync. The section
 
 ### Added
 
+- Text: A selected text box has a Delete button at the end of its format bar.
+- Text: Right-clicking text on the Mac, or holding it on a touch device, opens a menu to edit, cut, copy, duplicate or delete it.
 - Text: The Text tool can be turned off for one device in the More menu. Existing text is still shown, synced and exported.
 - Library: The Library replaces the board picker. A sidebar lists Recent, All Boards, folders, apps and the Trash. Boards are shown as a grid or a list and sorted by date modified, by name or by hand.
 - Library: Right-clicking a board on the Mac, or holding it on the iPad, opens a menu to open, rename, move, duplicate, export or trash it.
@@ -102,6 +104,13 @@ This file lists the notable changes to the board app and to inksync. The section
 
 ### Fixed
 
+- iPad: Writing with the Pencil in the iPad app brought up the Scribble palette in the bottom-left corner. Scribble is now on only while a text box is being edited. This needs the updated iPad app.
+- iPad: After the iPad turned to portrait, the ruler could not be dragged into the lower third of the screen.
+- iPad: The buttons at the top right disappeared while the tool picker was docked along the top. They now move below the picker.
+- iPad: A tool picker panel such as the ink size could not be closed by tapping the board. A tap now closes it without drawing.
+- iPad: The ruler button rises and drops back on each tap, like the iPad's own tool picker, instead of staying raised.
+- Sync: Go in the Settings of the library did nothing. It now closes the library and jumps, and opens the other device's board first when that device shows a different one.
+- Sync: A device that could not report where it was looking, for example while reconnecting, now reports again instead of staying shown as not looking at the board.
 - iPad: The iPad app from 22 November never offered a newer iPad app between alpha builds. The Mac now decides when the iPad app should update, so that app offers the update too.
 - iPad: When TrollStore cannot be opened after tapping Update, the iPad app says so instead of doing nothing.
 - Documents: Nothing could be written with the Pencil or the mouse in a strip along the right edge of a document board, because the hidden page scrubber still took the input there.
