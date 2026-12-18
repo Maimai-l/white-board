@@ -24,6 +24,12 @@ export class PerfMonitor {
     this._lastReport = 0;
     this._reportedCancels = 0;
     this.role = "";
+    // 渲染器的计数（renderer.stats）：整屏重画、拖动时只挪图层、挪完补边各几次
+    this.draws = null;
+  }
+
+  setDraws(stats) {
+    this.draws = stats;
   }
 
   toggle(on) {
@@ -161,6 +167,8 @@ export class PerfMonitor {
       build ? `版本 ${build}  ${this.role || ""}` : "",
       `帧 ${avg ? (1000 / avg).toFixed(0) : 0}fps  最长 ${max.toFixed(0)}ms`,
       `渲染 ${this.renderMs.toFixed(1)}ms  采样 ${rate}/s`,
+      // 拖动、翻页时「挪图层」该远多于「整屏」：反过来说明还在每帧重画（backlog 028）
+      this.draws ? `画布 整屏 ${this.draws.full}  挪图层 ${this.draws.moved}  补边 ${this.draws.scroll}` : "",
       `笔 ${input.down}下 ${input.cancel}断  事件间隔 ${input.maxGap.toFixed(0)}ms`,
       // 这一行和上面的帧率直接比：笔事件和帧率一样，说明笔是跟着帧走的，
       // 那 60 就是这台设备的上限；合并恒等于 1 说明 getCoalescedEvents 没有实现。

@@ -26,6 +26,7 @@ WEBKIT_CASES = test_drawing_syncs_both_ways or test_undo_erase_and_clear \
   or test_the_editor_ignores_the_placeholder_break_webkit_puts_inside_a_span \
   or test_drag_a_box_type_and_it_appears_on_the_other_device \
   or test_menus_panels_and_dialogs_fade_out_instead_of_vanishing \
+  or test_pan_render \
   or test_a_closing_menu_does_not_get_in_the_way \
   or test_tapping_a_card_opens_that_board \
   or test_a_board_can_be_renamed_by_typing_on_the_ipad \

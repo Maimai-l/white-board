@@ -132,9 +132,23 @@ CLAUDE.md 写的是长期规则；这里记的是和用户合作中学到的东�
   逼它提示。教训：需要用户手动做一次才生效的升级，要么在 Mac 端兜底，要么核实做了，不能只告诉一声。
   判断外壳是不是旧的，看 `ipad/` 的改动和日志 User-Agent 里的构建号对应哪次 CI，不要看日期就说旧。
 
+- **性能先量再改，量主线程不只量自己的代码**（backlog 028）：`tools/pan_bench.py` 拖动、缩放、文档翻页，报帧间隔、
+  渲染器耗时、浏览器的主线程耗时和画布画了几次。拖动卡的大头不在渲染器的 JS，而在整张 2 倍屏画布每帧都变一次
+  （重画也好、drawImage 自己挪自己也好）。所以手势中用 CSS 挪画布、停下再补。模拟（无 GPU、降速 4 倍）只能比前后，
+  真机感觉要用户看，诊断面板有「画布 整屏 / 挪图层 / 补边」一行。
+- **WebKit 能在这台容器里跑**：`python3 -m playwright install webkit` 再 `python3 -m playwright install-deps webkit`
+  （装系统库），之后 `make webkit` 或 `WB_BROWSER=webkit make e2e PYTEST_ARGS=...`。CI 的 WebKit 红了先在本地重现。
+- **WebKit 里截屏可能早一帧**：刚发的手指事件要下一帧才画出来，截屏前先等两帧 rAF；等「停下」要连着两帧视野不变，
+  不然会在惯性的两帧之间截到。用合成指针事件拖，松手时速度快、带惯性：要停在哪就松手前停住 160 ms。
+- **e2e 里笔写完马上用手指拖不动**：笔离开后 500 ms 内的手指算手掌（PALM_GRACE），测试要先等过去。
+- **要别的设备「在某个时刻」发来一笔**：在那台页面里用 setTimeout 排好事件、马上返回（test_pan_render 的
+  LATER_STROKE），别在 Python 里同步画，那样手势会停下来等。
+
 ## 手上没做完的事
 
 - iPad 尺寸的导出对话框：需要先画设计稿给用户确认，还没开始。
+- iPad 拖动、翻页、缩放卡（backlog 028）：第一步（手势中 CSS 挪画布）在 claude/ipad-pan-perf；等用户真机感觉。
+  还卡就做「画布比屏幕大一圈」，补边更少。
 - 文字输入与编辑（backlog 023）：alpha 1.3.0-alpha.20261213.133823 已发布；等用户在真机上试随手写、Mac 导出 PDF
   里的苹方（日志里 `textpdf.font_chain` 那一行说明用了哪个字体文件）。
 - Mac 界面向 Excalidraw 看齐（backlog 025）：第一轮在 claude/mac-ui-excalidraw，等用户看真机截图确认再合并。

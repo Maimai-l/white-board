@@ -93,6 +93,8 @@ def test_the_diagnostics_panel_says_which_build_it_is(browser, server):
     # 打开面板就该立刻有内容，不用等下一帧
     text = ipad.inner_text("#perf")
     assert build in text, (build, text)
+    # 拖动卡不卡先看这一行：画布是整屏重画还是只挪图层（backlog 028）
+    assert "画布 整屏" in text and "挪图层" in text, text
 
 
 def test_the_panel_separates_pen_events_from_new_positions(browser, server):
