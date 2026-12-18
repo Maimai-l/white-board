@@ -248,10 +248,13 @@ export class UI {
   /** Mac：顶上一条磨砂标题栏，右下角缩放。 */
   buildBar() {
     const bar = el("header", { id: "topbar", class: "pywebview-drag-region" });
-    if (this.may("manage")) bar.append(iconButton("boards", "白板库", () => this.openBoards(), "bar-lib"));
+    // 左边一块：白板库按钮和白板名（块本身也能拖窗口，见 app.css 的 .top-island）
+    const head = el("div", { class: "top-island pywebview-drag-region" });
+    if (this.may("manage")) head.append(iconButton("boards", "白板库", () => this.openBoards(), "bar-lib"));
     this.titleName = el("span", { class: "topbar-name" });
     this.titleFolder = el("span", { class: "topbar-folder" });
-    bar.append(el("div", { class: "topbar-title" }, [this.titleName, this.titleFolder]));
+    head.append(el("div", { class: "topbar-title" }, [this.titleName, this.titleFolder]));
+    bar.append(head);
     bar.append(el("div", { class: "topbar-spacer" }));
 
     const buttons = [];

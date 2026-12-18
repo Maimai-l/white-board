@@ -2527,30 +2527,35 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
 /* ------------------------------------------- Mac：照 Excalidraw 摆的工具栏 */
 
 /*
- * 工具在顶栏下面正中一块（Excalidraw 的 App-toolbar），左边属性面板，左下角缩放和
- * 撤销重做。尺寸照它：36 点的方按钮、8 点圆角、选中是强调色浅底，按钮右下角一个
- * 小字母标快捷键；块是实色底加三层很淡的阴影，不再是磨砂胶囊。
+ * 顶上一行不再是磨砂的一条：白板一直铺到窗口顶边，上面浮着几块（Excalidraw 的摆法）。
+ * 左边一块是白板库按钮和白板名，正中一块是工具，右边一块是连接、导出、设置；三块都是
+ * 36 高、上沿离窗口顶边 8，和红绿灯在同一条中线上（titlebar.py：52 高的顶栏里居中）。
+ * 左边属性面板，左下角缩放和撤销重做。块是实色底、三层很淡的阴影；按钮 32 点、
+ * 6 点圆角，图标 18 点、线细一点；选中是强调色浅底，按钮右下角一个小字母标快捷键。
  * 触摸设备（data-chrome="touch"）还是底部那一条，见上面。
  */
 :root[data-chrome="bar"] {
   --island-bg: #ffffff;
   --island-shadow: 0 0 1px rgba(0, 0, 0, .17), 0 0 3px rgba(0, 0, 0, .08), 0 7px 14px rgba(0, 0, 0, .05);
-  --island-radius: 10px;
-  --tool-key: rgba(60, 60, 67, .45);
+  --island-radius: 8px;
+  --island-btn: rgba(120, 120, 128, .08);
+  --tool-key: rgba(60, 60, 67, .42);
 }
 @media (prefers-color-scheme: dark) {
   :root[data-chrome="bar"] {
-    --island-bg: #2a2a2d;
-    --island-shadow: 0 0 1px rgba(0, 0, 0, .5), 0 0 3px rgba(0, 0, 0, .3), 0 7px 14px rgba(0, 0, 0, .25);
-    --tool-key: rgba(235, 235, 245, .4);
+    --island-bg: #232329;
+    --island-shadow: 0 0 1px rgba(0, 0, 0, .6), 0 0 3px rgba(0, 0, 0, .3), 0 7px 14px rgba(0, 0, 0, .25);
+    --island-btn: rgba(235, 235, 245, .08);
+    --tool-key: rgba(235, 235, 245, .38);
   }
 }
+.top-island { display: flex; align-items: center; min-width: 0; }
 :root[data-chrome="bar"] #toolbar,
 :root[data-chrome="bar"] #zoombar,
 :root[data-chrome="bar"] #historybar,
-:root[data-chrome="bar"] #props {
-  padding: 4px;
-  gap: 4px;
+:root[data-chrome="bar"] #props,
+:root[data-chrome="bar"] .top-island,
+:root[data-chrome="bar"] #topbar #topright {
   border: 0;
   border-radius: var(--island-radius);
   background: var(--island-bg);
@@ -2558,37 +2563,57 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
   backdrop-filter: none;
   box-shadow: var(--island-shadow);
 }
-:root[data-chrome="bar"] #toolbar {
-  top: calc(var(--top-inset) + 12px);
-  bottom: auto;
-  left: 50%;
+:root[data-chrome="bar"] #toolbar,
+:root[data-chrome="bar"] #zoombar,
+:root[data-chrome="bar"] #historybar,
+:root[data-chrome="bar"] .top-island,
+:root[data-chrome="bar"] #topbar #topright { padding: 2px; gap: 2px; height: 36px; }
+
+/* 顶上一行：透明，只是拖动窗口的地方；块浮在白板上 */
+:root[data-chrome="bar"] #topbar {
+  background: none;
+  border-bottom: 0;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  padding: 0 12px 0 calc(12px + var(--lights));
 }
+:root[data-chrome="bar"][data-drawing] #topbar { background: none; }
+:root[data-chrome="bar"] .top-island { padding-right: 12px; }
+:root[data-chrome="bar"] .top-island .topbar-title { margin-left: 6px; }
+:root[data-chrome="bar"] #topbar .icon-btn,
 :root[data-chrome="bar"] #toolbar .icon-btn,
 :root[data-chrome="bar"] #zoombar .icon-btn,
 :root[data-chrome="bar"] #historybar .icon-btn {
-  width: 36px;
-  height: 36px;
-  border-radius: 8px;
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
   color: var(--on-surface);
 }
+:root[data-chrome="bar"] #topbar .icon-btn svg,
 :root[data-chrome="bar"] #toolbar .icon-btn svg,
-:root[data-chrome="bar"] #historybar .icon-btn svg { width: 20px; height: 20px; }
-:root[data-chrome="bar"] #zoombar .icon-btn svg { width: 18px; height: 18px; }
+:root[data-chrome="bar"] #historybar .icon-btn svg { width: 18px; height: 18px; stroke-width: 1.6; }
+:root[data-chrome="bar"] #zoombar .icon-btn svg { width: 16px; height: 16px; stroke-width: 1.6; }
+:root[data-chrome="bar"] #toolbar {
+  top: 8px;
+  bottom: auto;
+  left: 50%;
+  z-index: 2;
+}
 :root[data-chrome="bar"] #toolbar .icon-btn.active { background: var(--primary-tint); color: var(--primary); }
 :root[data-chrome="bar"] #toolbar .sep,
-:root[data-chrome="bar"] #zoombar .sep { height: 20px; margin: 0 2px; }
-:root[data-chrome="bar"] .icon-btn[disabled] { color: var(--on-surface-variant); opacity: .5; cursor: default; }
+:root[data-chrome="bar"] #zoombar .sep { height: 18px; margin: 0 3px; }
+:root[data-chrome="bar"] .icon-btn[disabled] { color: var(--on-surface-variant); opacity: .45; cursor: default; }
 .tool-key {
   position: absolute;
-  right: 3px;
+  right: 2px;
   bottom: 1px;
-  font-size: 9px;
+  font-size: 8.5px;
   line-height: 1;
-  font-weight: 500;
+  font-weight: 400;
   color: var(--tool-key);
   pointer-events: none;
 }
-:root[data-chrome="bar"] #toolbar .icon-btn.active .tool-key { color: var(--primary); opacity: .75; }
+:root[data-chrome="bar"] #toolbar .icon-btn.active .tool-key { color: var(--primary); opacity: .8; }
 @media (max-width: 1080px) {
   :root[data-chrome="bar"] #toolbar { left: 50%; }
 }
@@ -2603,54 +2628,68 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
 }
 :root[data-chrome="bar"] #bottomleft #zoombar,
 :root[data-chrome="bar"] #bottomleft #historybar { position: static; flex-direction: row; }
-:root[data-chrome="bar"] #zoombar .zoom-level { width: 52px; height: 36px; border-radius: 8px; }
+:root[data-chrome="bar"] #zoombar .zoom-level { width: 48px; height: 32px; border-radius: 6px; font-size: 12px; }
 
-/* 左边的属性面板：分组标题，下面一排同样大小的方块 */
+/* 左边的属性面板：分组标题，下面一排同样大小的小方块，没选中的是浅灰底 */
 #props {
   position: absolute;
   left: 16px;
-  top: calc(var(--top-inset) + 12px);
+  top: 60px;
   flex-direction: column;
   align-items: stretch;
-  width: 188px;
+  width: 220px;
 }
-:root[data-chrome="bar"] #props { padding: 12px; gap: 14px; }
+:root[data-chrome="bar"] #props { padding: 12px; gap: 12px; }
 #props[hidden] { display: none; }
 .prop-title {
-  margin: 0 0 8px;
+  margin: 0 0 6px;
   font-size: 12px;
   font-weight: 400;
-  color: var(--on-surface-variant);
+  color: var(--on-surface);
+  opacity: .85;
 }
-#props .swatches { display: grid; grid-template-columns: repeat(4, 32px); gap: 10px 0; justify-content: space-between; }
+#props .swatches { display: grid; grid-template-columns: repeat(8, 20px); gap: 0; justify-content: space-between; }
 #props .swatch {
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
   border: 0;
-  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .08);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .1);
 }
 @media (hover: hover) {
-  #props .swatch:hover { transform: none; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .08), 0 0 0 2px var(--fill); }
+  #props .swatch:hover { transform: none; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .1), 0 0 0 1px var(--island-bg), 0 0 0 2px var(--outline); }
 }
-#props .swatch.active { transform: none; box-shadow: 0 0 0 2px var(--island-bg), 0 0 0 4px var(--primary); }
+#props .swatch.active { transform: none; box-shadow: 0 0 0 1px var(--island-bg), 0 0 0 2.5px var(--primary); }
 #props .widths { justify-content: space-between; gap: 0; }
-#props .width-opt { width: 32px; height: 32px; border-radius: 8px; }
+#props .width-opt { width: 30px; height: 28px; border-radius: 6px; background: var(--island-btn); }
 #props .width-opt.active { background: var(--primary-tint); }
-#props .width-opt i { width: 18px; border-radius: 99px; }
-#props .seg { flex-direction: column; background: none; padding: 0; gap: 4px; }
-#props .seg button { text-align: left; padding: 7px 10px; border-radius: 8px; font-size: 13px; color: var(--on-surface); }
+#props .width-opt i { width: 14px; border-radius: 99px; background: var(--on-surface) !important; }
+#props .width-opt.active i { background: var(--primary) !important; }
+#props .seg { flex-direction: row; background: none; padding: 0; gap: 6px; }
+#props .seg button {
+  flex: 1;
+  padding: 6px 4px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--on-surface);
+  background: var(--island-btn);
+  box-shadow: none;
+}
 #props .seg button.is-on { background: var(--primary-tint); color: var(--primary); box-shadow: none; }
+@media (prefers-color-scheme: dark) {
+  #props .swatch { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16); }
+}
 
 /* 工具栏下面一行淡淡的提示 */
 #tool-hint {
   position: absolute;
-  top: calc(var(--top-inset) + 66px);
+  top: 52px;
   left: 50%;
   translate: -50% 0;
-  max-width: calc(100vw - 440px);
+  max-width: calc(100vw - 480px);
   font-size: 12px;
   color: var(--on-surface-variant);
+  opacity: .8;
   text-align: center;
   white-space: nowrap;
   overflow: hidden;
@@ -2658,11 +2697,19 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
   pointer-events: none;
 }
 #tool-hint[hidden] { display: none; }
-/* 粗细的横线用界面的字色画（黑笔在深色面板上看不见），颜色看上面的色块 */
-#props .width-opt i { background: var(--on-surface) !important; }
-@media (prefers-color-scheme: dark) {
-  #props .swatch { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16); }
-}
-/* 消息条（正在导入之类）：Mac 上工具栏占了顶上正中，消息条排在它下面；有消息时提示那行先让开 */
-:root[data-chrome="bar"] #notices { top: calc(var(--top-inset) + 64px); }
+
+/* 消息条（正在导入之类）：排在工具栏下面；有消息时提示那行先让开 */
+:root[data-chrome="bar"] #notices { top: 54px; }
 #ui:has(#notices > *) #tool-hint { visibility: hidden; }
+
+/* Mac 上界面的字：苹方常规体（不是中黑），细一点的灰度抗锯齿，和 Excalidraw、系统设置一个分量。
+   白板上打的字不在这里，见 inksync 的 text.js TEXT_FONT */
+:root[data-chrome="bar"] body {
+  font-weight: 400;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+@media (hover: hover) {
+  #props .width-opt:not(.active):hover,
+  #props .seg button:not(.is-on):hover { background: var(--fill); }
+}

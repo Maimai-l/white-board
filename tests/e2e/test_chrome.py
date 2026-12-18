@@ -96,9 +96,10 @@ def test_the_toolbar_sits_top_center_and_more_clears_the_board(browser, server):
     titles = mac.evaluate("() => [...document.querySelectorAll('#toolbar button')].map(b => b.title)")
     assert titles == ["钢笔", "马克笔", "荧光笔", "橡皮擦", "套索", "文字", "更多"]
     box = mac.locator("#toolbar").bounding_box()
-    top = mac.locator("#topbar").bounding_box()
+    head = mac.locator(".top-island").bounding_box()
     assert box["width"] > box["height"]
-    assert top["y"] + top["height"] <= box["y"] < top["y"] + top["height"] + 24
+    # 和左边那块（白板库、白板名）在同一行、同样高，水平居中
+    assert box["y"] == head["y"] and box["height"] == head["height"]
     assert abs(box["x"] + box["width"] / 2 - 600) <= 1
     history = mac.evaluate("() => [...document.querySelectorAll('#historybar button')].map(b => b.title)")
     assert history == ["撤销", "重做"]

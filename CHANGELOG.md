@@ -72,7 +72,9 @@ This file lists the notable changes to the board app and to inksync. The section
 
 ### Changed
 
-- Mac: The toolbar is at the top center, below the title bar. Each tool button shows its shortcut letter, and the tool icons are redrawn to line up.
+- Mac: The board reaches the top of the window. The board name, the tools and the buttons float in a row along the top.
+- Mac: Each tool button shows its shortcut letter, and the tool icons are redrawn thinner and lined up.
+- Mac: Interface text uses the regular weight of the system font instead of medium.
 - Mac: Colors and widths are in a panel at the top left that stays open while a pen is chosen. Undo and redo are at the bottom left next to zoom.
 - Documents: Ink is written only on the pages. A stroke cannot start between pages or outside them, and ink running past a page edge is hidden, as in export.
 - Interface: On the Mac, a title bar shows the board name and its folder, with the Library, Connect iPad, Export and Board settings buttons.

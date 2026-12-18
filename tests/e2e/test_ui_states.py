@@ -32,7 +32,17 @@ from e2e.support import (
 SHOTS = Path(__file__).resolve().parents[2] / "test-results" / "ui-states"
 
 # 常驻的条：弹出层不能压在它们上面，它们之间也不能互相压
-BARS = ["#topbar", "#toolbar", "#zoombar", "#historybar", "#props", "#topleft", "#topright.pill"]
+# Mac 顶上一行是透明的拖动区域，看得见的是浮在上面的几块（左边白板名、正中工具、右边三个按钮）
+BARS = [
+    ".top-island",
+    "#topbar #topright",
+    "#toolbar",
+    "#zoombar",
+    "#historybar",
+    "#props",
+    "#topleft",
+    "#topright.pill",
+]
 # 弹出层
 POPUPS = [
     ".menu",
