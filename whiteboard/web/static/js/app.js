@@ -347,6 +347,12 @@ class App extends InkPad {
         this.ui.contextMenu(lasso, at, "套索");
         return true;
       }
+      // 文字框：编辑、剪切、拷贝、复制、删除。Mac 上右键，触摸设备上长按；文档板上排在页面菜单前面
+      const text = this.text ? this.text.contextItems(clientX, clientY) : null;
+      if (text) {
+        this.ui.contextMenu(text, at, "文字");
+        return true;
+      }
       const page = this.ui.may("manage") && !this.locked ? this.docPageAt(clientX, clientY) : null;
       if (page) {
         this.ui.pageMenu(page, at, (action) => this.changePages(action, page.index), lasso);

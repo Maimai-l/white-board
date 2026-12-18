@@ -245,6 +245,7 @@ export class TextTool {
         step: (delta) => this.stepSize(delta),
         bold: () => this.toggleBold(),
         color: (value) => this.applyColor(value),
+        remove: () => this.removeSelected(),
       },
       this.app.role !== "mac"
     );
@@ -1081,9 +1082,13 @@ export class TextTool {
     const meta = event.metaKey || event.ctrlKey;
     if (event.key === "Backspace" || event.key === "Delete") {
       event.preventDefault();
-      if (this.lockedBy(stroke.id)) return true;
-      this.select(null);
-      this.app.deleteStrokes([stroke.id]);
+      this.removeSelected();
+      return true;
+    }
+    const clip = meta && !event.shiftKey && !event.altKey ? { x: "cut", c: "copy", d: "duplicate" }[event.key.toLowerCase()] : null;
+    if (clip) {
+      event.preventDefault();
+      this.clipboardAction(clip, stroke);
       return true;
     }
     if (event.key === "Enter" && !meta) {
@@ -1112,6 +1117,56 @@ export class TextTool {
       return true;
     }
     return false;
+  }
+
+  // ------------------------------------------------------------------ 删除、右键
+
+  /** 删除选中的框（格式条上的垃圾桶、⌫、右键的删除）。别的设备正在改的框不删。 */
+  removeSelected() {
+    const stroke = this.selectedStroke();
+    if (!stroke || this.lockedBy(stroke.id)) return;
+    this.select(null);
+    this.app.deleteStrokes([stroke.id]);
+  }
+
+  /** 剪切、拷贝、复制一个框：和套索共用剪贴板，套索拷的笔迹和这里拷的字粘贴时一样。 */
+  clipboardAction(action, stroke) {
+    const lasso = this.app.lasso;
+    if (!lasso) return;
+    if (action === "copy" || action === "cut") lasso.copyStrokes([stroke]);
+    if (action === "cut") {
+      if (this.lockedBy(stroke.id)) return;
+      this.select(null);
+      this.app.deleteStrokes([stroke.id]);
+    }
+    if (action === "duplicate") {
+      const ids = lasso.duplicateStrokes([stroke]);
+      if (ids.length && this.active) this.select(ids[0]);
+    }
+  }
+
+  /**
+   * Mac 上右键点一个文字框：编辑文字、剪切、拷贝、复制、删除。用什么工具都能点（用户 2026-12-17：
+   * 对文字右键没有反应）；关掉了文字工具时不管。返回 null 表示这里没有字。
+   */
+  contextItems(clientX, clientY) {
+    if (this.enabled === false || !this.canEdit()) return null;
+    const stroke = this.textAt(...this.toWorld(clientX, clientY));
+    if (!stroke) return null;
+    const locked = !!this.lockedBy(stroke.id);
+    const pick = () => {
+      if (this.app.ui.tool.tool !== "text") this.app.ui.selectTool("text");
+      this.select(stroke.id);
+    };
+    return [
+      { label: "编辑文字", shortcut: "↩", disabled: locked, onSelect: () => (pick(), this.edit(stroke, null)) },
+      "-",
+      { label: "剪切", shortcut: "⌘X", disabled: locked, onSelect: () => this.clipboardAction("cut", stroke) },
+      { label: "拷贝", shortcut: "⌘C", onSelect: () => this.clipboardAction("copy", stroke) },
+      { label: "复制", shortcut: "⌘D", onSelect: () => this.clipboardAction("duplicate", stroke) },
+      "-",
+      { label: "删除", shortcut: "⌫", disabled: locked, onSelect: () => (this.select(stroke.id), this.removeSelected()) },
+    ];
   }
 
   // ------------------------------------------------------------------ 选中
@@ -1188,6 +1243,7 @@ export class TextTool {
       scale: this.scale,
       color: target.color,
       bold: this.boldState(target),
+      removable: !this.session && !this.lockedBy(target.id),
     });
   }
 

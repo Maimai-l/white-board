@@ -307,6 +307,8 @@ To work without text, turn off 文字工具 (Text tool) in the 更多 (More) men
 
 A selected box is moved by dragging its outline. Its corners and edges resize it like a window: the type size stays the same and the text rewraps to the new width; the bottom edge cannot go above the last line. Return edits the box and Delete removes it.
 
+Right-click text (on the Mac, with any tool) or hold it (on touch devices) for 编辑文字 (Edit text), 剪切 (Cut) `⌘X`, 拷贝 (Copy) `⌘C`, 复制 (Duplicate) `⌘D` and 删除 (Delete). Copied text shares the clipboard with ink copied by the lasso; paste it with the lasso and `⌘V`.
+
 The format bar above the box:
 
 | Control | Description |
@@ -314,6 +316,7 @@ The format bar above the box:
 | Size (an icon and a number, such as `18`) | Four steps; the menu previews each at its own size. `⌘+` / `⌘−` step through them. The number is the real type size, so on a PDF it shows whether the text matches the body text. |
 | Bold `B` | While editing, only the selected characters (`⌘B`); with the box selected, the whole box. |
 | Color | Black, blue, red, green, orange, white. |
+| Delete (trash) | Deletes the box; undo brings it back. Shown only while the box is selected, not while typing. |
 
 The size of a new box follows what is already around it, checked in this order:
 
@@ -326,7 +329,7 @@ Rules 2 to 4 are then scaled by the size step chosen last. The color of a new bo
 
 - Every device follows, while typing. Pinyin still being composed is not sent. A box is edited on one device at a time; the others show 「<name> 正在编辑」 (<name> is editing) next to it.
 - Creating, editing, moving, resizing, formatting and deleting are each undone in one step.
-- The lasso selects text boxes together with ink. The eraser does not erase text; remove it with Delete or the lasso.
+- The lasso selects text boxes together with ink. The eraser does not erase text; remove it with the trash in the format bar, the right-click menu, Delete or the lasso.
 - iPad: Apple Pencil writing inside an open box is turned into text by iPadOS Scribble (Settings → Apple Pencil → Scribble). When the on-screen keyboard appears, the board moves up so the text being typed is not covered.
 - Export: PDFs contain real text that can be selected, copied and searched, with only the characters used embedded. The Mac uses PingFang, and the screen uses PingFang for Latin letters too, so exports match the screen. PNG export draws text the same way as PDF.
 

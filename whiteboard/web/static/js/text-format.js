@@ -40,9 +40,14 @@ export function sizeLabel(fs) {
   return fs >= 10 ? String(Math.round(fs)) : String(Math.round(fs * 10) / 10);
 }
 
+// 垃圾桶：和 SF Symbols 的 trash 一样的轮廓，线宽跟格式条上的其他图标一致
+const TRASH_ICON =
+  '<svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+  '<path d="M3 4.75h12M7.25 4.75V3.5a1 1 0 0 1 1-1h1.5a1 1 0 0 1 1 1v1.25M4.75 4.75l.7 9.6a1.25 1.25 0 0 0 1.25 1.15h4.6a1.25 1.25 0 0 0 1.25-1.15l.7-9.6M7.5 7.75v4.75M10.5 7.75v4.75"/></svg>';
+
 export class TextFormatBar {
   /**
-   * ``actions``：``size(fs)``、``bold()``、``color(value)``、``step(delta)``（放大缩小一档）。
+   * ``actions``：``size(fs)``、``bold()``、``color(value)``、``step(delta)``（放大缩小一档）、``remove()``（删除这个框）。
    */
   constructor(parent, actions, touch) {
     this.actions = actions;
@@ -63,11 +68,19 @@ export class TextFormatBar {
       el("button", { class: "tf-btn tf-color", type: "button", title: "颜色", "aria-label": "颜色", "aria-haspopup": "menu", onclick: () => this.toggleMenu("color") }, [this.colorDot])
     );
     this.colorButton.insertAdjacentHTML("beforeend", CHEVRON);
+    // 删除：只在选中框（不在打字）时出现。用户 2026-12-17：只能选中再按 delete，鼠标一个人做不完
+    this.removeSep = el("span", { class: "tf-sep tf-remove-sep" });
+    this.removeButton = keepFocus(
+      el("button", { class: "tf-btn tf-remove", type: "button", title: "删除 ⌫", "aria-label": "删除", onclick: () => this.actions.remove() })
+    );
+    this.removeButton.insertAdjacentHTML("afterbegin", TRASH_ICON);
     this.node = el("div", { class: `text-format${touch ? " is-touch" : ""}`, role: "toolbar", "aria-label": "文字格式", hidden: "" }, [
       this.sizeButton,
       el("span", { class: "tf-sep" }),
       this.boldButton,
       this.colorButton,
+      this.removeSep,
+      this.removeButton,
     ]);
     this.popover = keepFocus(el("div", { class: "text-format-menu", role: "menu", hidden: "" }));
     parent.append(this.node, this.popover);
@@ -81,6 +94,7 @@ export class TextFormatBar {
     this.boldButton.setAttribute("aria-pressed", String(!!this.state.bold));
     this.boldButton.classList.toggle("is-on", !!this.state.bold);
     this.colorDot.style.background = this.state.color;
+    for (const node of [this.removeSep, this.removeButton]) node.style.display = this.state.removable ? "" : "none";
     const node = this.node;
     node.hidden = false;
     const height = node.offsetHeight;

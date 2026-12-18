@@ -797,3 +797,77 @@ def test_the_ipad_picker_turns_the_text_tool_off_and_closes_the_gap(browser, ser
     )
     assert 0 < gap[1] - gap[0] < 70, gap
     assert mac.locator(TEXT_MAC).is_visible()  # Mac 上不受影响
+
+
+MENU_ITEM = '.menu-layer:not(.leaving) .menu-item:has(.menu-label:text-is("{}"))'
+
+
+def test_the_trash_in_the_format_bar_deletes_a_selected_box(browser, server):
+    """用户 2026-12-17：没有垃圾桶，只能选中再按 delete，鼠标一个人做不完。选中的框，格式条最后有删除；
+    打字时没有。删了能撤销。"""
+    mac, other = open_pages(browser, server.port)
+    typed_box(mac, other)
+    trash = mac.locator('.text-format button[aria-label="删除"]')
+    assert trash.is_visible()
+    trash.click()
+    other.wait_for_function("() => !whiteboard.state.strokes.some((s) => s.tool === 'text')")
+    mac.keyboard.press("Meta+Z")
+    wait_text(other, "牛顿第二定律")
+    # 打字时格式条上没有删除
+    mac.click(TEXT_MAC)
+    drag(mac, (300, 450), (600, 550))
+    mac.wait_for_selector(EDITOR, state="visible")
+    mac.keyboard.type("x")
+    assert mac.locator(".text-format").is_visible() and not trash.is_visible()
+
+
+def test_right_click_on_text_offers_edit_copy_and_delete_with_any_tool(browser, server):
+    """用户 2026-12-17：对一个文字右键删除，根本没有反应。拿着钢笔也能右键：编辑文字、剪切、拷贝、复制、删除。"""
+    mac, other = open_pages(browser, server.port)
+    typed_box(mac, other)
+    mac.click('#toolbar button[title="钢笔"]')
+    x0, y0, x1, y1 = box_on_screen(mac)
+    mac.mouse.click((x0 + x1) / 2, (y0 + y1) / 2, button="right")
+    labels = mac.locator(".menu-layer:not(.leaving) .menu-item .menu-label").all_inner_texts()
+    assert labels == ["编辑文字", "剪切", "拷贝", "复制", "删除"]
+    # 复制：旁边多一个一样的框
+    mac.click(MENU_ITEM.format("复制"))
+    other.wait_for_function("() => whiteboard.state.strokes.filter((s) => s.tool === 'text').length === 2")
+    # 删除
+    mac.mouse.click((x0 + x1) / 2, (y0 + y1) / 2, button="right")
+    mac.click(MENU_ITEM.format("删除"))
+    other.wait_for_function("() => whiteboard.state.strokes.filter((s) => s.tool === 'text').length === 1")
+    # 编辑文字：进入编辑，光标在框里
+    x0, y0, x1, y1 = box_on_screen(mac)
+    mac.mouse.click((x0 + x1) / 2, (y0 + y1) / 2, button="right")
+    mac.click(MENU_ITEM.format("编辑文字"))
+    mac.wait_for_selector(EDITOR, state="visible")
+    mac.keyboard.press("End")
+    mac.keyboard.type("!")
+    mac.keyboard.press("Escape")
+    wait_text(other, "牛顿第二定律!")
+
+
+def test_copy_a_box_with_command_c_and_paste_it(browser, server):
+    mac, other = open_pages(browser, server.port)
+    typed_box(mac, other)
+    mac.keyboard.press("Meta+C")
+    mac.click('#toolbar button[title="套索"]')
+    mac.mouse.move(700, 600)
+    mac.keyboard.press("Meta+V")
+    other.wait_for_function("() => whiteboard.state.strokes.filter((s) => s.tool === 'text').length === 2")
+
+
+def test_right_click_on_text_on_a_document_page_shows_the_text_menu(browser, server):
+    """文档板上右键点字，出的是文字的菜单，不是页面的菜单。"""
+    mac, other = open_pages(browser, server.port)
+    drop(mac, "讲义.pdf", "application/pdf", text_pdf(11))
+    mac.click(TEXT_MAC)
+    x, y = page_middle(mac)
+    drag(mac, (x - 120, y - 30), (x + 120, y + 30))
+    mac.keyboard.type("答案")
+    mac.keyboard.press("Escape")
+    wait_text(other, "答案")
+    mac.mouse.click(x, y - 10, button="right")
+    labels = mac.locator(".menu-layer:not(.leaving) .menu-item .menu-label").all_inner_texts()
+    assert labels[0] == "编辑文字" and "删除" in labels, labels
