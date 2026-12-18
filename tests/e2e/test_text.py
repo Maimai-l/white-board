@@ -109,7 +109,7 @@ def test_an_empty_box_is_not_kept_and_leaves_nothing_to_undo(browser, server):
     mac.keyboard.press("Escape")
     mac.wait_for_selector(EDITOR, state="hidden")
     assert texts(mac) == [] and texts(other) == []
-    assert mac.get_attribute('#toolbar button[title="撤销"]', "disabled") is not None
+    assert mac.get_attribute('#historybar button[title="撤销"]', "disabled") is not None
 
 
 def test_undo_removes_a_new_box_in_one_step_and_redo_brings_it_back(browser, server):
@@ -896,3 +896,15 @@ def test_the_ipad_app_gets_scribble_only_while_a_box_is_edited(browser, server):
     ipad.keyboard.type("加速度")
     ipad.keyboard.press("Escape")
     ipad.wait_for_function(f"() => ({scribble})().at(-1) === 'scribbleOff'")
+
+
+def test_tool_letters_type_into_a_text_box_instead_of_switching_tools(browser, server):
+    """P M H E L T 切工具，但在文字框里打字时这些字母就是字。"""
+    mac = open_mac(browser, server.port)
+    mac.keyboard.press("t")
+    mac.mouse.click(500, 400)
+    mac.wait_for_selector(EDITOR)
+    mac.keyboard.type("Help me plan")
+    mac.keyboard.press("Escape")
+    wait_text(mac, "Help me plan")
+    assert mac.evaluate("() => whiteboard.tool.tool") == "text"

@@ -91,7 +91,13 @@ const methods = {
     state.node.style.left = `${left}px`;
     // 顶栏比按钮高：面板从顶栏下沿往下开，不压住顶栏
     const bar = this.root.querySelector("#topbar");
-    const floor = bar ? bar.getBoundingClientRect().bottom + 6 : 0;
+    let floor = bar ? bar.getBoundingClientRect().bottom + 6 : 0;
+    // Mac 上工具栏在顶栏下面正中：窗口窄的时候面板横向会碰到它，那就从工具栏下沿开，不压住工具
+    const tools = this.root.querySelector("#toolbar:not(.hidden)");
+    if (tools && !this.touchDevice) {
+      const t = tools.getBoundingClientRect();
+      if (t.width && left < t.right + 8 && left + width > t.left - 8) floor = Math.max(floor, t.bottom + 8);
+    }
     const below = group ? group.getBoundingClientRect().bottom : box.bottom;
     state.node.style.top = `${Math.max(below + 8, floor)}px`;
   },

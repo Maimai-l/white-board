@@ -77,8 +77,11 @@ def test_picker_is_only_on_ipad(browser, server):
         page.wait_for_selector("#toolbar", state="visible")
         assert page.evaluate("() => whiteboard.ui.picker") is False
         assert page.query_selector("#pk-host") is None
-        page.click('button[title="颜色与粗细"]')
-        assert page.locator(".popover input[type=checkbox]").count() == 0
+        if page.locator("#props").count():
+            assert page.locator("#props input[type=checkbox]").count() == 0
+        else:
+            page.click('button[title="颜色与粗细"]')
+            assert page.locator(".popover input[type=checkbox]").count() == 0
 
 
 def test_ipad_keeps_the_board_entries_when_the_picker_hides_the_toolbar(browser, server):

@@ -25,6 +25,7 @@ CI runs only Chromium and WebKit on Linux. Apple Pencil input, iPadOS Safari, th
 ### Drawing and editing
 
 - [ ] Drawing with the mouse, undo, and redo work. “清空白板” (Clear board) asks for confirmation before clearing.
+- [ ] Toolbar: it sits at the top center below the title bar; the six tool icons look the same size and line up, and the letters in their corners are P M H E L T. Pressing those letters chooses the matching tool (not while typing in a text box). The properties panel at the top left follows the tool, and zoom, undo and redo are at the bottom left. Make the window as narrow as it goes: the toolbar does not cover the title bar or the panel, and the panel opened by “白板设置” (Board settings) appears below the toolbar. If an icon looks off or a letter does nothing, send a screenshot and say which key.
 - [ ] The object eraser and the pixel eraser both erase. Undo restores the erased strokes.
 - [ ] Create an infinite board and a note board. Drag a PDF into the window to create a document board, write on the PDF, and export it.
 - [ ] Drag a PDF of several pages into the window: the import dialog shows a thumbnail of every page. Type `2-3`, tick “每页后面加一页空白” (add a blank page after each page) and import: the board has 4 pages, original page 2, a blank page, page 3, a blank page. Right-click a blank page → “删除这一空白页” asks first and then removes it. Export to PDF: the PDF has the same pages, and the remaining blank page carries the board's background pattern. If the thumbnails stay empty or the pages differ, send a screenshot and the log file.

@@ -9,7 +9,7 @@ import { Recorder, mountRecorderPanel } from "./recorder.js";
 import { Renderer } from "/inksync/renderer.js";
 import { Ruler } from "/inksync/ruler.js";
 import { RulerView } from "./ruler-view.js";
-import { UI } from "./ui.js";
+import { TOOL_KEYS, UI } from "./ui.js";
 import {
   buildPath,
   strokeOutline,
@@ -224,11 +224,15 @@ class App extends InkPad {
       // 选中文字框时：⌫ 删除、回车改字、⌘B、⌘+ ⌘− 归它
       if (this.text && this.text.onKey(event)) return;
       const meta = event.metaKey || event.ctrlKey;
-      // T：文字工具（和预览、Freeform 一样的键）
-      if (!meta && !event.altKey && event.key.toLowerCase() === "t" && !event.repeat) {
-        event.preventDefault();
-        this.ui.selectTool("text");
-        return;
+      // 单个字母切工具：P 钢笔、M 马克笔、H 荧光笔、E 橡皮擦、L 套索、T 文字（工具按钮右下角标着）
+      if (!meta && !event.altKey && !event.shiftKey && !event.repeat) {
+        const key = event.key.toUpperCase();
+        const tool = Object.keys(TOOL_KEYS).find((name) => TOOL_KEYS[name] === key);
+        if (tool) {
+          event.preventDefault();
+          this.ui.selectTool(tool);
+          return;
+        }
       }
       if (meta && event.key.toLowerCase() === "z") {
         event.preventDefault();

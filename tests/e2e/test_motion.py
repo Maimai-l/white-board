@@ -106,12 +106,7 @@ def test_every_control_in_the_mac_window_answers_the_pointer(browser, server):
     mac = native_mac(browser, server.port)
     dead = []
 
-    dead += [f"编辑界面 {d}" for d in dead_controls(mac, "#topbar, #toolbar, #zoombar")]
-
-    mac.click('#toolbar button[title="颜色与粗细"]')
-    mac.wait_for_selector(".popover")
-    dead += [f"颜色与粗细 {d}" for d in dead_controls(mac, ".popover", 100)]
-    mac.keyboard.press("Escape")
+    dead += [f"编辑界面 {d}" for d in dead_controls(mac, "#topbar, #toolbar, #bottomleft, #props")]
 
     mac.click('#toolbar button[title="更多"]')
     mac.wait_for_selector(".menu")
@@ -216,12 +211,6 @@ def test_menus_panels_and_dialogs_fade_out_instead_of_vanishing(browser, server)
     mac.wait_for_selector(".panel-settings")
     mac.keyboard.press("Escape")
     assert_enters_and_leaves(mac, "白板设置")
-
-    watch(mac, ".popover")
-    mac.click('#toolbar button[title="颜色与粗细"]')
-    mac.wait_for_selector(".popover")
-    mac.mouse.click(300, 300)
-    assert_enters_and_leaves(mac, "颜色与粗细")
 
     watch(mac, ".scrim")
     mac.click('#topbar button[title="导出"]')

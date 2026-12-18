@@ -2523,3 +2523,146 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
 @media (prefers-reduced-motion: reduce) {
   #pk-host .pk-tool.pk-bump .pk-tool-art { animation: none; }
 }
+
+/* ------------------------------------------- Mac：照 Excalidraw 摆的工具栏 */
+
+/*
+ * 工具在顶栏下面正中一块（Excalidraw 的 App-toolbar），左边属性面板，左下角缩放和
+ * 撤销重做。尺寸照它：36 点的方按钮、8 点圆角、选中是强调色浅底，按钮右下角一个
+ * 小字母标快捷键；块是实色底加三层很淡的阴影，不再是磨砂胶囊。
+ * 触摸设备（data-chrome="touch"）还是底部那一条，见上面。
+ */
+:root[data-chrome="bar"] {
+  --island-bg: #ffffff;
+  --island-shadow: 0 0 1px rgba(0, 0, 0, .17), 0 0 3px rgba(0, 0, 0, .08), 0 7px 14px rgba(0, 0, 0, .05);
+  --island-radius: 10px;
+  --tool-key: rgba(60, 60, 67, .45);
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-chrome="bar"] {
+    --island-bg: #2a2a2d;
+    --island-shadow: 0 0 1px rgba(0, 0, 0, .5), 0 0 3px rgba(0, 0, 0, .3), 0 7px 14px rgba(0, 0, 0, .25);
+    --tool-key: rgba(235, 235, 245, .4);
+  }
+}
+:root[data-chrome="bar"] #toolbar,
+:root[data-chrome="bar"] #zoombar,
+:root[data-chrome="bar"] #historybar,
+:root[data-chrome="bar"] #props {
+  padding: 4px;
+  gap: 4px;
+  border: 0;
+  border-radius: var(--island-radius);
+  background: var(--island-bg);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: var(--island-shadow);
+}
+:root[data-chrome="bar"] #toolbar {
+  top: calc(var(--top-inset) + 12px);
+  bottom: auto;
+  left: 50%;
+}
+:root[data-chrome="bar"] #toolbar .icon-btn,
+:root[data-chrome="bar"] #zoombar .icon-btn,
+:root[data-chrome="bar"] #historybar .icon-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  color: var(--on-surface);
+}
+:root[data-chrome="bar"] #toolbar .icon-btn svg,
+:root[data-chrome="bar"] #historybar .icon-btn svg { width: 20px; height: 20px; }
+:root[data-chrome="bar"] #zoombar .icon-btn svg { width: 18px; height: 18px; }
+:root[data-chrome="bar"] #toolbar .icon-btn.active { background: var(--primary-tint); color: var(--primary); }
+:root[data-chrome="bar"] #toolbar .sep,
+:root[data-chrome="bar"] #zoombar .sep { height: 20px; margin: 0 2px; }
+:root[data-chrome="bar"] .icon-btn[disabled] { color: var(--on-surface-variant); opacity: .5; cursor: default; }
+.tool-key {
+  position: absolute;
+  right: 3px;
+  bottom: 1px;
+  font-size: 9px;
+  line-height: 1;
+  font-weight: 500;
+  color: var(--tool-key);
+  pointer-events: none;
+}
+:root[data-chrome="bar"] #toolbar .icon-btn.active .tool-key { color: var(--primary); opacity: .75; }
+@media (max-width: 1080px) {
+  :root[data-chrome="bar"] #toolbar { left: 50%; }
+}
+
+/* 左下角：缩放一块，撤销重做一块 */
+#bottomleft {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  display: flex;
+  gap: 8px;
+}
+:root[data-chrome="bar"] #bottomleft #zoombar,
+:root[data-chrome="bar"] #bottomleft #historybar { position: static; flex-direction: row; }
+:root[data-chrome="bar"] #zoombar .zoom-level { width: 52px; height: 36px; border-radius: 8px; }
+
+/* 左边的属性面板：分组标题，下面一排同样大小的方块 */
+#props {
+  position: absolute;
+  left: 16px;
+  top: calc(var(--top-inset) + 12px);
+  flex-direction: column;
+  align-items: stretch;
+  width: 188px;
+}
+:root[data-chrome="bar"] #props { padding: 12px; gap: 14px; }
+#props[hidden] { display: none; }
+.prop-title {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--on-surface-variant);
+}
+#props .swatches { display: grid; grid-template-columns: repeat(4, 32px); gap: 10px 0; justify-content: space-between; }
+#props .swatch {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  border: 0;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .08);
+}
+@media (hover: hover) {
+  #props .swatch:hover { transform: none; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .08), 0 0 0 2px var(--fill); }
+}
+#props .swatch.active { transform: none; box-shadow: 0 0 0 2px var(--island-bg), 0 0 0 4px var(--primary); }
+#props .widths { justify-content: space-between; gap: 0; }
+#props .width-opt { width: 32px; height: 32px; border-radius: 8px; }
+#props .width-opt.active { background: var(--primary-tint); }
+#props .width-opt i { width: 18px; border-radius: 99px; }
+#props .seg { flex-direction: column; background: none; padding: 0; gap: 4px; }
+#props .seg button { text-align: left; padding: 7px 10px; border-radius: 8px; font-size: 13px; color: var(--on-surface); }
+#props .seg button.is-on { background: var(--primary-tint); color: var(--primary); box-shadow: none; }
+
+/* 工具栏下面一行淡淡的提示 */
+#tool-hint {
+  position: absolute;
+  top: calc(var(--top-inset) + 66px);
+  left: 50%;
+  translate: -50% 0;
+  max-width: calc(100vw - 440px);
+  font-size: 12px;
+  color: var(--on-surface-variant);
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+#tool-hint[hidden] { display: none; }
+/* 粗细的横线用界面的字色画（黑笔在深色面板上看不见），颜色看上面的色块 */
+#props .width-opt i { background: var(--on-surface) !important; }
+@media (prefers-color-scheme: dark) {
+  #props .swatch { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16); }
+}
+/* 消息条（正在导入之类）：Mac 上工具栏占了顶上正中，消息条排在它下面；有消息时提示那行先让开 */
+:root[data-chrome="bar"] #notices { top: calc(var(--top-inset) + 64px); }
+#ui:has(#notices > *) #tool-hint { visibility: hidden; }

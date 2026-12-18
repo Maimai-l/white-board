@@ -282,9 +282,13 @@ def screen_of_first_stroke(page):
 def pick_pixel_eraser(page):
     """经工具栏切到像素橡皮。"""
     page.click('button[title="橡皮擦"]')
-    page.click('button[title="颜色与粗细"]')
-    page.click(".popover .seg button:nth-child(2)")
-    page.keyboard.press("Escape")
+    if page.locator("#props").count():
+        # Mac：选着橡皮时左边的属性面板里就是擦法
+        page.click("#props .seg button:nth-child(2)")
+    else:
+        page.click('button[title="颜色与粗细"]')
+        page.click(".popover .seg button:nth-child(2)")
+        page.keyboard.press("Escape")
     assert page.evaluate("() => whiteboard.tool.eraserMode") == "pixel"
 
 
