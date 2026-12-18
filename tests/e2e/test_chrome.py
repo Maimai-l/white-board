@@ -413,3 +413,18 @@ def test_clicking_outside_closes_the_menu_on_the_ipad(browser, server):
     tablet.wait_for_selector(".menu")
     tablet.tap("#stage", position={"x": 300, "y": 300})
     tablet.wait_for_selector(".menu", state="detached")
+
+
+def test_mac_interface_text_is_the_regular_system_font(browser, server):
+    """用户拿访达边栏对比：我们的字比系统的粗、大。Mac 上界面字只用系统字体，13 号常规体，
+    白板库边栏选中的那行也不加粗。"""
+    mac = open_mac(browser, server.port)
+    family = mac.evaluate("() => getComputedStyle(document.body).fontFamily")
+    assert family.startswith("system-ui") and "PingFang" not in family
+    assert mac.evaluate("() => getComputedStyle(document.querySelector('.prop-title')).fontWeight") == "400"
+    mac.click('#topbar button[title="白板库"]')
+    mac.wait_for_selector(".lib-nav")
+    styles = mac.evaluate(
+        "() => [...document.querySelectorAll('.lib-nav')].map(n => { const s = getComputedStyle(n); return [s.fontWeight, s.fontSize]; })"
+    )
+    assert styles and all(s == ["400", "13px"] for s in styles), styles

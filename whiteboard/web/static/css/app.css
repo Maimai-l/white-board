@@ -2702,9 +2702,12 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
 :root[data-chrome="bar"] #notices { top: 54px; }
 #ui:has(#notices > *) #tool-hint { visibility: hidden; }
 
-/* Mac 上界面的字：苹方常规体（不是中黑），细一点的灰度抗锯齿，和 Excalidraw、系统设置一个分量。
+/* Mac 上界面的字：只写系统字体（system-ui），不点名任何字体，系统自己决定中英文各用什么，
+   和系统设置、访达里的字一模一样；13 号常规体（AppKit 控件的默认字号），灰度抗锯齿。
    白板上打的字不在这里，见 inksync 的 text.js TEXT_FONT */
 :root[data-chrome="bar"] body {
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: 13px;
   font-weight: 400;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -2713,3 +2716,6 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
   #props .width-opt:not(.active):hover,
   #props .seg button:not(.is-on):hover { background: var(--fill); }
 }
+/* 白板库边栏照访达：选中的那行不加粗，图标 16 点、线细一点（用户拿访达边栏对比过） */
+:root[data-chrome="bar"] .lib-nav.current { font-weight: inherit; }
+:root[data-chrome="bar"] .lib-nav-icon svg { width: 16px; height: 16px; stroke-width: 1.6; }
