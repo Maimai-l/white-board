@@ -433,6 +433,7 @@ class App extends InkPad {
     this.reportViewSoon = debounce(() => this.reportView(), VIEW_REPORT_MS);
     this.on("view", this.reportViewSoon);
     this.on("meta", this.reportViewSoon);
+    this.on("meta", () => this.finishPendingJump());
     // 开始、结束编辑文字框马上报，别的设备尽快知道这个框有人在改
     this.on("textediting", () => this.reportView());
     this.on("status", (status) => {
@@ -440,10 +441,25 @@ class App extends InkPad {
       this.viewSent = null; // 新的连接：Mac 那边还不知道这台设备在哪
       this.reportViewSoon();
     });
+    // 从后台回来（浏览器切回这个标签页、iPad 回到前台）：再报一次，免得 Mac 那边的是旧的
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState !== "visible") return;
+      this.viewSent = null;
+      this.reportViewSoon();
+    });
   }
 
   reportView() {
-    if (!this.net || !this.renderer.viewW) return;
+    if (!this.net) return;
+    if (!this.renderer.viewW) {
+      // 画布还没量出大小（窗口还没摆出来）：量好了再报，不然 Mac 那边一直显示「没有打开白板」
+      if (!this.viewRetry) {
+        this.viewRetry = true;
+        addEventListener("resize", () => ((this.viewRetry = false), this.reportViewSoon()), { once: true });
+        requestAnimationFrame(() => ((this.viewRetry = false), this.reportViewSoon()));
+      }
+      return;
+    }
     const id = this.state.id;
     const rect = this.viewport.visibleRect(this.renderer.viewW, this.renderer.viewH);
     const view = this.ui.gallery || !id ? null : { board: id, ...rect };
@@ -452,15 +468,50 @@ class App extends InkPad {
     const key = JSON.stringify([view, editing]);
     if (key === this.viewSent) return;
     if (this.net.send({ t: "view", name: this.deviceName, view, editing })) this.viewSent = key;
+    else setTimeout(this.reportViewSoon, 1000); // 没发出去（连接正在重连）：过一会儿再报
   }
 
-  /** 跳到另一台设备正在看的地方：它看到的整块都放进自己的屏幕，居中。 */
+  /**
+   * 跳到另一台设备正在看的地方：它看到的整块都放进自己的屏幕，居中。它在看别的白板时先打开那块，
+   * 到了再跳；开着白板库（例如在设置里点的）时先关掉白板库。用户 2026-12-17：在设置里点「前往」没反应、
+   * 浏览器在看别的白板时只显示「没有在看」，跳不过去。
+   */
   jumpToDevice(id) {
     const device = this.devices.find((one) => one.id === id);
     const view = device && device.view;
-    if (!view || view.board !== this.state.id) return false;
-    this.animateView(viewForRect(view, this.renderer.viewW, this.renderer.viewH, MIN_SCALE, MAX_SCALE));
+    if (!view) return false;
+    if (view.board !== this.state.id) {
+      this.pendingJump = id;
+      this.ui.openBoard(view.board);
+      return true;
+    }
+    const go = () => {
+      this.jumpQueued = false;
+      const latest = (this.devices.find((one) => one.id === id) || device).view || view;
+      if (latest.board !== this.state.id) return;
+      this.animateView(viewForRect(latest, this.renderer.viewW, this.renderer.viewH, MIN_SCALE, MAX_SCALE));
+    };
+    if (!this.ui.gallery && !this.justArrived) {
+      go();
+      return true;
+    }
+    // 白板库刚关上、白板刚打开时画布可能还没量好大小：等下一帧再算
+    if (this.ui.gallery) this.ui.closeGallery();
+    this.justArrived = false;
+    this.jumpQueued = true;
+    requestAnimationFrame(go);
     return true;
+  }
+
+  /** 为「前往」打开的白板到了：接着跳到那台设备在看的地方。 */
+  finishPendingJump() {
+    const id = this.pendingJump;
+    if (!id) return;
+    const device = this.devices.find((one) => one.id === id);
+    if (!device || !device.view || device.view.board !== this.state.id) return;
+    this.pendingJump = null;
+    this.justArrived = true;
+    this.jumpToDevice(id);
   }
 
   syncZoom() {
@@ -742,7 +793,13 @@ class App extends InkPad {
   actions() {
     return {
       isNative: () => !!nativeApi(),
-      devicePlace: (device) => devicePlace(device, this.state.id, (point) => this.docPageNear(point)),
+      devicePlace: (device) =>
+        devicePlace(
+          device,
+          this.state.id,
+          (point) => this.docPageNear(point),
+          (id) => ((this.ui.boards || []).find((board) => board.id === id) || {}).name || ""
+        ),
       onJumpToDevice: (id) => this.jumpToDevice(id),
       onLibraryChange: () => this.reportViewSoon && this.reportViewSoon(),
       onToggleDebug: () => {

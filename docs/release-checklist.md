@@ -159,7 +159,7 @@ If a lasso item fails, send a screen recording and say which device and whether 
 - [ ] With both devices open, strokes drawn on the iPad appear on the Mac immediately, and strokes drawn on the Mac appear on the iPad immediately.
 - [ ] Turn off Wi-Fi, draw several strokes, and reconnect. The strokes sync without duplicates.
 - [ ] Quit and reopen the app on the Mac. The iPad reconnects automatically and no content is lost.
-- [ ] In the iPad shell, open the connection status at the top right: 其他设备 (Other devices) lists 「Mac」. Turn to another page and zoom on the Mac, then tap 前往 (Go): the iPad shows the same area as the Mac window. Clicking the iPad's 前往 in the Mac's 连接其他设备 panel does the same the other way. If they differ, send screenshots of both screens and the Mac's log file.
+- [ ] In the iPad shell, open the connection status at the top right: 其他设备 (Other devices) lists 「Mac」. Turn to another page and zoom on the Mac, then tap 前往 (Go): the iPad shows the same area as the Mac window. Clicking the iPad's 前往 in the Mac's 连接其他设备 panel does the same the other way, and so does clicking it in the library's 设置 (Settings) page, which closes the library. Open the board in a browser on another computer and leave it alone: its row on the Mac has 前往. If it shows 没有打开白板, send the lines containing `hub._on_view` from the Mac log. If they differ, send screenshots of both screens and the Mac's log file.
 
 ## 3. Read-only board (optional)
 

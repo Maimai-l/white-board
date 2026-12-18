@@ -43,10 +43,17 @@ export function deviceName({ native, role, ua }) {
   return `${system} 上的${browser ? ` ${browser}` : "浏览器"}`;
 }
 
-/** 名单里的一台设备在哪：文档板上是第几页，无限白板上不说位置；没在看这块白板时说出来。 */
-export function devicePlace(device, boardId, pageNear) {
+/**
+ * 名单里的一台设备在哪：同一块文档板上是第几页，同一块无限白板上不说位置；在看别的白板时说是哪一块，
+ * 照样能「前往」（先打开那块白板）。开着白板库、没打开白板时不能前往。
+ */
+export function devicePlace(device, boardId, pageNear, nameOf = () => "") {
   const view = device.view;
-  if (!view || view.board !== boardId) return { text: "没有在看这块白板", reachable: false };
+  if (!view) return { text: "没有打开白板", reachable: false };
+  if (view.board !== boardId) {
+    const name = nameOf(view.board);
+    return { text: name ? `在看 ${name}` : "在看另一块白板", reachable: true };
+  }
   const page = pageNear([(view.x0 + view.x1) / 2, (view.y0 + view.y1) / 2]);
   return { text: page ? `第 ${page.index + 1} 页` : "", reachable: true };
 }

@@ -157,8 +157,8 @@ In the Mac window, click 连接其他设备 (Connect other devices) on the right
 The 连接其他设备 panel in the Mac window and the connection status at the top right on the iPad list the other devices that have this board open:
 
 - Name: the Mac window is 「Mac」, an iPad is 「iPad」, and a browser is named by its system and browser, for example 「Windows 上的 Edge」 (Edge on Windows). From the second device with the same name on, a number is added, for example 「iPad 2」.
-- Under the name: on a document board, the page that device is looking at; 「没有在看这块白板」 (not looking at this board) when it is not showing the board, for example while its library is open.
-- 前往 (Go): jumps to the area that device sees. The whole area fits on your screen, centered; when the two screens have different proportions, the extra space is at the sides or at the top and bottom.
+- Under the name: on a document board, the page that device is looking at; 在看 <board name> (looking at another board) when it shows another board; 没有打开白板 (no board open) while its library is open, with no 前往.
+- 前往 (Go): jumps to the area that device sees. The whole area fits on your screen, centered; when the two screens have different proportions, the extra space is at the sides or at the top and bottom. If that device shows another board, that board opens first; clicked in the library's 设置 (Settings), it closes the library and then jumps.
 
 Where each device is looking is kept only in the Mac's memory, never in the board file.
 

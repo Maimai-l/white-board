@@ -102,6 +102,8 @@ This file lists the notable changes to the board app and to inksync. The section
 
 ### Fixed
 
+- Sync: Go in the Settings of the library did nothing. It now closes the library and jumps, and opens the other device's board first when that device shows a different one.
+- Sync: A device that could not report where it was looking, for example while reconnecting, now reports again instead of staying shown as not looking at the board.
 - iPad: The iPad app from 22 November never offered a newer iPad app between alpha builds. The Mac now decides when the iPad app should update, so that app offers the update too.
 - iPad: When TrollStore cannot be opened after tapping Update, the iPad app says so instead of doing nothing.
 - Documents: Nothing could be written with the Pencil or the mouse in a strip along the right edge of a document board, because the hidden page scrubber still took the input there.
