@@ -411,6 +411,37 @@ const methods = {
     ]);
   },
 
+  /**
+   * 外壳里手动更新：Mac 带着哪一版外壳，「更新」把它交给 TrollStore 装上。用户 2026-12-21：找不到任何
+   * 手动更新外壳的地方。链接是 apple-magnifier:// 的，新旧外壳都会把非网页链接交给系统打开
+   * （ShellViewController 的 decidePolicyFor）。Mac 没带外壳（从源码运行）时这一组不出现。
+   */
+  shellAppGroup() {
+    const group = el("div", { class: "panel-stack shell-app", hidden: "" });
+    fetch("/ipad/version", { cache: "no-store" })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((info) => {
+        if (!info || !info.ipa) return;
+        // 构建号 YYYYMMDD.HHMMSS 写成「12 月 21 日 09:17」：alpha 的版本号都一样，分得开的是构建时间
+        const m = /^\d{4}(\d{2})(\d{2})\.(\d{2})(\d{2})/.exec(info.build || "");
+        const version = m ? `${Number(m[1])} 月 ${Number(m[2])} 日 ${m[3]}:${m[4]}` : info.version;
+        group.append(
+          el("h3", { class: "group-title", text: "iPad App" }),
+          el("div", { class: "panel-row" }, [
+            el("span", { class: "panel-row-text", text: `Mac 上的版本 ${version}` }),
+            el("a", {
+              class: "lib-btn tinted small",
+              href: `apple-magnifier://install?url=${location.origin}/ipad/Whiteboard.ipa`,
+              text: "更新",
+            }),
+          ])
+        );
+        group.hidden = false;
+      })
+      .catch((err) => reportError("ui-settings.shellAppGroup 读不到 Mac 带的外壳版本", { message: String(err) }));
+    return group;
+  },
+
   statusContent() {
     const info = this.info || {};
     const online = this.netStatus === "online";
@@ -429,6 +460,7 @@ const methods = {
       );
     }
     const children = [el("h2", { class: "panel-title", text: online ? "已连接" : "未连接" }), row];
+    if (inShell() && online) children.push(this.shellAppGroup());
     if (online && this.devices.length) {
       children.push(
         el("div", { class: "panel-stack device-list" }, [

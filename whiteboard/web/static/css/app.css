@@ -1847,6 +1847,8 @@ input.board-name {
 }
 .panel-row-icon { display: flex; color: var(--on-surface-variant); }
 .panel-row-text { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 外壳里「更新」是个链接（交给 TrollStore），样子和旁边的按钮一样，不要下划线 */
+a.lib-btn { text-decoration: none; }
 .panel-row-text.addr { -webkit-user-select: text; user-select: text; }
 .panel-stack { display: flex; flex-direction: column; gap: 8px; align-self: stretch; }
 .panel-stack .link { align-self: flex-start; }
