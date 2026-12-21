@@ -47,9 +47,9 @@ REPLAYS: List[Replay] = [
         "tool-letters",
         "P M H E L T 切工具（025）",
         "whiteboard/web/static/js/app.js",
-        "const tool = Object.keys(TOOL_KEYS).find((name) => TOOL_KEYS[name] === key);",
+        'const tool = Object.keys(TOOL_KEYS).find((name) => TOOL_KEYS[name] === key) || (key === "V" ? "lasso" : null);',
         "const tool = null;",
-        ["tests/e2e/test_chrome.py::test_single_letter_keys_pick_tools_and_the_buttons_show_them"],
+        ["tests/e2e/test_chrome.py::test_single_letter_keys_pick_tools"],
     ),
     Replay(
         "mac-font-weight",
@@ -136,8 +136,8 @@ REPLAYS: List[Replay] = [
         "icon-svg-shift",
         "Mac 工具栏的图标没对齐：整个图标在按钮里挪了位（独立审校 2026-12-18 发现旧测试放过）",
         "whiteboard/web/static/css/app.css",
-        ".tool-key {\n  position: absolute;",
-        "#toolbar .icon-btn svg { translate: 5px 3px; }\n.tool-key {\n  position: absolute;",
+        ".mic { display: block;",
+        "#toolbar .tool svg { translate: 5px 3px; }\n.mic { display: block;",
         ["tests/e2e/test_chrome.py::test_toolbar_icons_sit_in_the_middle_of_their_buttons"],
     ),
     Replay(

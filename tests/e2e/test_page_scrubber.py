@@ -169,17 +169,19 @@ def test_the_pencil_writes_over_the_visible_scrubber_instead_of_turning_pages(br
     assert ipad.locator(".scrubber.dragging").count() == 0
 
 
-MENU_ITEM = '.menu-layer:not(.leaving) .menu-item:has-text("页码滑条")'
+SWITCH = '.panel-settings [role="switch"][aria-label="页码滑条"]'
+SETTINGS = '#topbar button[aria-label="白板设置"]'
 
 
-def test_the_more_menu_turns_the_scrubber_off_and_the_mac_remembers(browser, server):
-    """用户：加一个开关，可以关闭这个滑动条。和用手指绘图、形状识别一样在更多菜单里，只管这台设备，记住设置。"""
+def test_board_settings_turn_the_scrubber_off_and_the_mac_remembers(browser, server):
+    """用户：加一个开关，可以关闭这个滑动条。只管这台设备，记住设置。Mac 上在白板设置的「这台 Mac」里。"""
     mac = open_mac(browser, server.port)
     doc_board(mac)
-    mac.click('#toolbar button[title="更多"]')
-    item = mac.locator(MENU_ITEM)
-    assert item.get_attribute("aria-checked") == "true"  # 默认打开
+    mac.click(SETTINGS)
+    item = mac.locator(SWITCH)
+    assert item.is_checked()  # 默认打开
     item.click()
+    mac.keyboard.press("Escape")
     mac.wait_for_function("() => document.querySelector('.scrubber').hidden")
     # 关了之后滚动、指到右边都不出现
     mac.mouse.move(600, 400)
@@ -190,9 +192,9 @@ def test_the_more_menu_turns_the_scrubber_off_and_the_mac_remembers(browser, ser
     mac.reload()
     mac.wait_for_function(f"() => !!({DOC})()")
     assert mac.locator(SCRUBBER).is_hidden()
-    mac.click('#toolbar button[title="更多"]')
-    assert mac.locator(MENU_ITEM).get_attribute("aria-checked") == "false"
-    mac.locator(MENU_ITEM).click()
+    mac.click(SETTINGS)
+    assert not mac.locator(SWITCH).is_checked()
+    mac.locator(SWITCH).click()
     mac.wait_for_function("() => !document.querySelector('.scrubber').hidden")
 
 
@@ -215,6 +217,6 @@ def test_the_ipad_picker_turns_the_scrubber_off_for_this_device_only(browser, se
 
 def test_boards_without_pages_have_no_scrubber_switch(browser, server):
     mac = open_mac(browser, server.port)
-    mac.click('#toolbar button[title="更多"]')
-    mac.wait_for_selector(".menu-layer:not(.leaving) .menu")
-    assert mac.locator(MENU_ITEM).count() == 0
+    mac.click(SETTINGS)
+    mac.locator('.panel-settings [role="switch"][aria-label="文字工具"]').wait_for()
+    assert mac.locator(SWITCH).count() == 0

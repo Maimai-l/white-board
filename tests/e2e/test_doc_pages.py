@@ -120,7 +120,7 @@ def test_right_clicking_a_page_inserts_and_deletes_blank_pages(browser, server):
     assert menu is not None
 
     # 空白页上铺的是白板的背景纹理：白板设置里有空白页的背景一段
-    mac.click('#topbar button[title="白板设置"]')
+    mac.click('#topbar button[aria-label="白板设置"]')
     mac.wait_for_selector('.panel-settings .group-title:text-is("空白页的背景")')
     mac.keyboard.press("Escape")
     gone(mac, ".panel")
@@ -159,19 +159,6 @@ def test_a_blank_page_between_real_a4_pages_can_be_deleted(browser, server):
     mac.click('.dialog.ask button[title="删除"]')
     mac.wait_for_function(f"() => JSON.stringify(({SOURCES})()) === '[0,1,2,3,4,5,6,7,8,9,10]'")
     assert mac.locator('.notice:has-text("没能删除空白页")').count() == 0
-
-
-def test_the_more_menu_adds_a_blank_page_after_the_page_in_view(browser, server):
-    mac = open_mac(browser, server.port)
-    before = mac.evaluate("() => whiteboard.state.id")
-    drop_pdf(mac, "讲义.pdf", 3)
-    mac.wait_for_selector(".import-dialog")
-    mac.click(".import-dialog .lib-btn.primary")
-    wait_doc(mac, before)
-    page_point(mac, 1)  # 第 2 页在屏幕中间
-    mac.click('#toolbar button[title="更多"]')
-    mac.click('.menu-layer:not(.leaving) .menu-item:has-text("在这一页后面插入空白页")')
-    mac.wait_for_function(f"() => JSON.stringify(({SOURCES})()) === '[0,1,null,2]'")
 
 
 def test_a_finger_held_on_a_page_opens_the_page_menu_on_a_tablet(browser, server):
@@ -228,7 +215,7 @@ def test_the_ipad_settings_button_opens_on_a_document_board(browser, server):
     ipad = open_touch(browser, server.port, picker=True)
     enable_pk_picker(ipad)
     ipad.wait_for_function(f"() => !!({DOC})()")
-    ipad.tap('#topright button[title="白板设置"]')
+    ipad.tap('#topright button[aria-label="白板设置"]')
     ipad.wait_for_selector('.panel-settings .group-title:text-is("空白页的背景")')
     ipad.tap('.panel-settings .bg-opt[title="方格"]')
     mac.wait_for_function("() => whiteboard.state.meta.background.pattern === 'grid'")

@@ -23,7 +23,7 @@ LINE = [(200 + i * 20, 400) for i in range(30)]  # 一条横线
 def test_eraser_panel_offers_only_the_two_modes(browser, server):
     """橡皮的面板里只有模式二选一，没有粗细那一排：粗细由笔身倾角决定。"""
     ipad = open_touch(browser, server.port)
-    ipad.click('button[title="橡皮擦"]')
+    ipad.click('button[aria-label="橡皮擦"]')
     ipad.click('button[title="颜色与粗细"]')
     assert ipad.locator(".popover .seg button").count() == 2
     assert ipad.locator(".popover .width-opt").count() == 0
@@ -77,7 +77,7 @@ def test_pixel_eraser_severs_without_splitting(browser, server):
     )
     assert len(gaps) == 1, gaps  # 中间正好一个缺口
 
-    ipad.click('button[title="撤销"]')
+    ipad.click('button[aria-label="撤销"]')
     ipad.wait_for_function(mask_chains("=== 0"), arg=[original])
     mac.wait_for_function(mask_chains("=== 0"), arg=[original])
     assert ipad.evaluate("() => whiteboard.state.strokes[0].id") == original
@@ -90,7 +90,7 @@ def test_object_eraser_still_deletes_whole_strokes(browser, server):
     wait_strokes(mac, 1)
     assert ipad.evaluate("() => whiteboard.tool.eraserMode") == "object"
 
-    ipad.click('button[title="橡皮擦"]')
+    ipad.click('button[aria-label="橡皮擦"]')
     draw(ipad, [(400, 380), (400, 400), (400, 420)])
     wait_strokes(ipad, 0)
     wait_strokes(mac, 0)
@@ -116,10 +116,10 @@ def test_bite_syncs_and_undoes(browser, server):
     mac.wait_for_function(mask_chains("> 0"), arg=[ident])  # 对端也收到了
     assert ipad.evaluate("() => whiteboard.state.strokes.length") == 1  # 没被切断
 
-    ipad.click('button[title="撤销"]')
+    ipad.click('button[aria-label="撤销"]')
     ipad.wait_for_function(mask_chains("=== 0"), arg=[ident])
     mac.wait_for_function(mask_chains("=== 0"), arg=[ident])
-    ipad.click('button[title="重做"]')
+    ipad.click('button[aria-label="重做"]')
     ipad.wait_for_function(mask_chains("> 0"), arg=[ident])
 
 

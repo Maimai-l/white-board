@@ -193,7 +193,7 @@ def test_shell_pencil_on_the_toolbar_does_not_draw(browser, server):
     """外壳的采样落在界面控件上：整次落笔都不管，由控件自己的点击处理。"""
     mac, ipad = open_pages(browser, server.port)
     ipad.evaluate(HELLO, ACTIVE)
-    box = ipad.locator('button[title="橡皮擦"]').bounding_box()
+    box = ipad.locator('button[aria-label="橡皮擦"]').bounding_box()
     x = box["x"] + box["width"] / 2
     y = box["y"] + box["height"] / 2
     send(ipad, shell_batches(ipad, x0=x, y0=y, dx=0.2, dy=0.1, count=6, per_batch=2))

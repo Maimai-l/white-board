@@ -261,10 +261,10 @@ def test_zoom_buttons_and_shortcuts(browser, server):
     wait_strokes(mac, 1)
     scale = "() => whiteboard.viewport.scale"
     start = mac.evaluate(scale)
-    mac.click('button[title="放大"]')
+    mac.click('button[aria-label="放大"]')
     bigger = mac.evaluate(scale)
     assert bigger > start
-    mac.click('button[title="缩小"]')
+    mac.click('button[aria-label="缩小"]')
     assert mac.evaluate(scale) < bigger
     before_key = mac.evaluate(scale)
     mac.keyboard.press("Control+=")
@@ -276,8 +276,9 @@ def test_zoom_buttons_and_shortcuts(browser, server):
     mac.keyboard.press("Control+=")
     mac.keyboard.press("Control+0")  # 适应内容：回到把笔迹放进窗口的那个比例
     fitted = mac.evaluate(scale)
-    mac.click('button[title="放大"]')
-    mac.click('button[title="回到内容"]')
+    mac.click('button[aria-label="放大"]')
+    mac.click("#zoombar .zoom-val")
+    mac.click('.menu-layer:not(.leaving) .menu-item:has-text("回到内容")')
     assert abs(mac.evaluate(scale) - fitted) < 1e-6
 
     # ⌘Y 重做

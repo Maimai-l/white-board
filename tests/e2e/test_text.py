@@ -25,7 +25,7 @@ from e2e.support import (
     wait_strokes,
 )
 
-TEXT_MAC = '#toolbar button[title="文字"]'
+TEXT_MAC = '#toolbar button[aria-label="文字"]'
 EDITOR = "#ui .text-editor"
 
 TEXTS = "() => whiteboard.state.strokes.filter((s) => s.tool === 'text').map((s) => ({x: s.x, p: s.p, fs: s.fs, b: s.b || null, br: s.br || null}))"
@@ -80,7 +80,7 @@ def test_the_t_key_picks_text_and_a_click_types_without_a_box(browser, server):
     mac, other = open_pages(browser, server.port)
     mac.mouse.move(500, 400)
     mac.keyboard.press("t")
-    assert mac.get_attribute(TEXT_MAC, "aria-pressed") == "true"
+    assert mac.get_attribute(TEXT_MAC, "aria-checked") == "true"
     mac.mouse.click(400, 300)
     mac.wait_for_selector(EDITOR, state="visible")
     assert mac.is_hidden("#ui .text-frame")  # 编辑中没有框
@@ -111,7 +111,7 @@ def test_an_empty_box_is_not_kept_and_leaves_nothing_to_undo(browser, server):
     mac.keyboard.press("Escape")
     mac.wait_for_selector(EDITOR, state="hidden")
     assert texts(mac) == [] and texts(other) == []
-    assert mac.get_attribute('#historybar button[title="撤销"]', "disabled") is not None
+    assert mac.get_attribute('#historybar button[aria-label="撤销"]', "disabled") is not None
 
 
 def test_undo_removes_a_new_box_in_one_step_and_redo_brings_it_back(browser, server):
@@ -394,7 +394,7 @@ def test_the_lasso_picks_up_text_boxes_with_ink_and_moves_them(browser, server):
     mac, other = open_pages(browser, server.port)
     typed_box(mac, other, "受力分析")
     before = texts(other)[0]["p"]
-    mac.click('#toolbar button[title="套索"]')
+    mac.click('#toolbar button[aria-label="选择"]')
     ring = [(260, 180), (640, 180), (640, 330), (260, 330), (260, 180)]
     mac.mouse.move(*ring[0])
     mac.mouse.down()
@@ -565,7 +565,7 @@ def test_new_text_on_a_dark_page_is_white(browser, server):
 
 # ------------------------------------------------------------------- iPad
 
-TEXT_PK = '#pk-host button[title="文字"]'
+TEXT_PK = '#pk-host button[aria-label="文字"]'
 
 
 def test_the_ipad_picker_has_text_after_the_lasso_and_a_pencil_tap_starts_typing(browser, server):
@@ -740,10 +740,10 @@ def test_a_text_box_that_did_not_draw_is_reported_to_the_mac(browser, server):
     assert '"missing":1' in body and '"len":6' in body
 
 
-TEXT_SWITCH = '.menu-layer:not(.leaving) .menu-item:has(.menu-label:text-is("文字工具"))'
+TEXT_SWITCH = '.panel-settings [role="switch"][aria-label="文字工具"]'
 
 
-def test_the_more_menu_turns_the_text_tool_off_and_the_text_stays(browser, server):
+def test_board_settings_turn_the_text_tool_off_and_the_text_stays(browser, server):
     """用户 2026-12-13：加一个开关可以关掉文字编辑，日常用的时候防止出 bug。每台设备自己开关、记住；
     关掉后没有「文字」按钮、T 键不管用、点字什么也不发生，已有的字照常显示、照常同步。"""
     mac, other = open_pages(browser, server.port)
@@ -751,9 +751,10 @@ def test_the_more_menu_turns_the_text_tool_off_and_the_text_stays(browser, serve
     drag(mac, (300, 200), (600, 300))
     mac.keyboard.type("牛顿第二定律")
     mac.keyboard.press("Escape")
-    mac.click('#toolbar button[title="更多"]')
-    assert mac.get_attribute(TEXT_SWITCH, "aria-checked") == "true"  # 默认打开
+    mac.click('#topbar button[aria-label="白板设置"]')
+    assert mac.is_checked(TEXT_SWITCH)  # 默认打开
     mac.click(TEXT_SWITCH)
+    mac.keyboard.press("Escape")
     # 正在用文字工具：换回钢笔，「文字」按钮不见了
     mac.wait_for_selector(TEXT_MAC, state="hidden")
     assert mac.evaluate("() => whiteboard.tool.tool") == "pen"
@@ -773,8 +774,8 @@ def test_the_more_menu_turns_the_text_tool_off_and_the_text_stays(browser, serve
     mac.reload()
     mac.wait_for_function("() => whiteboard.state.strokes.some((s) => s.tool === 'text')")
     assert mac.locator(TEXT_MAC).is_hidden()
-    mac.click('#toolbar button[title="更多"]')
-    assert mac.get_attribute(TEXT_SWITCH, "aria-checked") == "false"
+    mac.click('#topbar button[aria-label="白板设置"]')
+    assert not mac.is_checked(TEXT_SWITCH)
     mac.click(TEXT_SWITCH)
     mac.wait_for_selector(TEXT_MAC, state="visible")
 
@@ -830,7 +831,7 @@ def test_right_click_on_text_offers_edit_copy_and_delete_with_any_tool(browser, 
     """用户 2026-12-17：对一个文字右键删除，根本没有反应。拿着钢笔也能右键：编辑文字、剪切、拷贝、复制、删除。"""
     mac, other = open_pages(browser, server.port)
     typed_box(mac, other)
-    mac.click('#toolbar button[title="钢笔"]')
+    mac.click('#toolbar button[aria-label="钢笔"]')
     x0, y0, x1, y1 = box_on_screen(mac)
     mac.mouse.click((x0 + x1) / 2, (y0 + y1) / 2, button="right")
     labels = mac.locator(".menu-layer:not(.leaving) .menu-item .menu-label").all_inner_texts()
@@ -857,7 +858,7 @@ def test_copy_a_box_with_command_c_and_paste_it(browser, server):
     mac, other = open_pages(browser, server.port)
     typed_box(mac, other)
     mac.keyboard.press("Meta+C")
-    mac.click('#toolbar button[title="套索"]')
+    mac.click('#toolbar button[aria-label="选择"]')
     mac.mouse.move(700, 600)
     mac.keyboard.press("Meta+V")
     other.wait_for_function("() => whiteboard.state.strokes.filter((s) => s.tool === 'text').length === 2")

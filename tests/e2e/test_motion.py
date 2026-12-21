@@ -106,14 +106,14 @@ def test_every_control_in_the_mac_window_answers_the_pointer(browser, server):
     mac = native_mac(browser, server.port)
     dead = []
 
-    dead += [f"编辑界面 {d}" for d in dead_controls(mac, "#topbar, #toolbar, #bottomleft, #props")]
+    dead += [f"编辑界面 {d}" for d in dead_controls(mac, "#topbar, #props")]
 
-    mac.click('#toolbar button[title="更多"]')
+    mac.click("#zoombar .zoom-val")
     mac.wait_for_selector(".menu")
-    dead += [f"更多菜单 {d}" for d in dead_controls(mac, ".menu-layer:not(.leaving) .menu", 200)]
+    dead += [f"缩放菜单 {d}" for d in dead_controls(mac, ".menu-layer:not(.leaving) .menu", 200)]
     mac.keyboard.press("Escape")
 
-    mac.click('#topbar button[title="白板设置"]')
+    mac.click('#topbar button[aria-label="白板设置"]')
     mac.wait_for_selector(".panel-settings .group-title")
     dead += [f"白板设置 {d}" for d in dead_controls(mac, ".panel-settings", 300)]
     mac.keyboard.press("Escape")
@@ -123,7 +123,7 @@ def test_every_control_in_the_mac_window_answers_the_pointer(browser, server):
     dead += [f"连接其他设备 {d}" for d in dead_controls(mac, ".panel-connect", 400)]
     mac.keyboard.press("Escape")
 
-    mac.click('#topbar button[title="导出"]')
+    mac.click('#topbar button[aria-label="导出"]')
     mac.wait_for_selector(".export-dialog .export-card")
     dead += [f"导出 {d}" for d in dead_controls(mac, ".export-dialog", 500)]
     mac.keyboard.press("Escape")
@@ -201,19 +201,19 @@ def test_menus_panels_and_dialogs_fade_out_instead_of_vanishing(browser, server)
     mac = native_mac(browser, server.port)
 
     watch(mac, ".menu-layer")
-    mac.click('#toolbar button[title="更多"]')
+    mac.click("#zoombar .zoom-val")
     mac.wait_for_selector(".menu")
     mac.keyboard.press("Escape")
-    assert_enters_and_leaves(mac, "更多菜单")
+    assert_enters_and_leaves(mac, "缩放菜单")
 
     watch(mac, ".panel")
-    mac.click('#topbar button[title="白板设置"]')
+    mac.click('#topbar button[aria-label="白板设置"]')
     mac.wait_for_selector(".panel-settings")
     mac.keyboard.press("Escape")
     assert_enters_and_leaves(mac, "白板设置")
 
     watch(mac, ".scrim")
-    mac.click('#topbar button[title="导出"]')
+    mac.click('#topbar button[aria-label="导出"]')
     mac.wait_for_selector(".export-dialog")
     mac.keyboard.press("Escape")
     assert_enters_and_leaves(mac, "导出")
@@ -235,10 +235,10 @@ def test_menus_panels_and_dialogs_fade_out_instead_of_vanishing(browser, server)
 def test_a_closing_menu_does_not_get_in_the_way(browser, server):
     """菜单淡出的那一下，紧接着再点按钮要能马上开一张新的，而且页面上只有这一张能用。"""
     mac = native_mac(browser, server.port)
-    mac.click('#toolbar button[title="更多"]')
+    mac.click("#zoombar .zoom-val")
     mac.wait_for_selector(".menu")
     mac.keyboard.press("Escape")
-    mac.click('#toolbar button[title="更多"]')
+    mac.click("#zoombar .zoom-val")
     mac.wait_for_selector(".menu-layer:not(.leaving) .menu")
     mac.locator(".menu-layer:not(.leaving) .menu-item", has_text="回到内容").click()
     mac.wait_for_function("() => !document.querySelector('.menu-layer')")
@@ -247,7 +247,7 @@ def test_a_closing_menu_does_not_get_in_the_way(browser, server):
 def test_export_and_confirm_close_with_escape(browser, server):
     """导出对话框和确认框按 Esc 等于取消，和 macOS 的表单、提醒框一样。"""
     mac = open_mac(browser, server.port)
-    mac.click('#topbar button[title="导出"]')
+    mac.click('#topbar button[aria-label="导出"]')
     mac.wait_for_selector(".export-dialog .export-card")
     mac.keyboard.press("Escape")
     mac.wait_for_function("() => !document.querySelector('.export-dialog')", timeout=3000)
@@ -266,7 +266,7 @@ def test_reduced_motion_opens_and_closes_at_once(browser, server):
     mac.goto(f"http://127.0.0.1:{server.port}/?role=mac")
     wait_online(mac)
     watch(mac, ".menu-layer")
-    mac.click('#toolbar button[title="更多"]')
+    mac.click("#zoombar .zoom-val")
     mac.wait_for_selector(".menu")
     mac.keyboard.press("Escape")
     mac.wait_for_function("() => window.__motion.some((e) => e.what === 'removed')", timeout=3000)

@@ -55,24 +55,24 @@ def test_undo_erase_and_clear(browser, server):
     draw(ipad, [(300, 500), (400, 520), (500, 500)])
     wait_strokes(mac, 2)
 
-    ipad.click('button[title="撤销"]')
+    ipad.click('button[aria-label="撤销"]')
     wait_strokes(mac, 1)
     wait_strokes(ipad, 1)
 
     # Mac 端用橡皮擦擦掉剩下那一笔
-    mac.click('button[title="橡皮擦"]')
+    mac.click('button[aria-label="橡皮擦"]')
     x, y = screen_of_first_stroke(mac)
     draw(mac, [(x, y), (x + 6, y + 4)], pointer_type="mouse")
     wait_strokes(ipad, 0)
 
     # 清屏之后再撤销，内容回来
-    mac.click('button[title="钢笔"]')
+    mac.click('button[aria-label="钢笔"]')
     draw(mac, [(300, 300), (380, 340)], pointer_type="mouse")
     wait_strokes(ipad, 1)
     more_pick(ipad, "清空白板…")
     ipad.click('.dialog button[title="清空"]')
     wait_strokes(mac, 0)
-    ipad.click('button[title="撤销"]')
+    ipad.click('button[aria-label="撤销"]')
     wait_strokes(mac, 1)
 
 
@@ -83,9 +83,9 @@ def test_undo_and_redo_round_trip(browser, server):
     draw(ipad, [(300, 420), (380, 460), (460, 420)])
     wait_strokes(mac, 2)
 
-    redo = 'button[title="重做"]'
+    redo = 'button[aria-label="重做"]'
     assert ipad.is_disabled(redo)
-    ipad.click('button[title="撤销"]')
+    ipad.click('button[aria-label="撤销"]')
     wait_strokes(mac, 1)
     wait_strokes(ipad, 1)
     assert not ipad.is_disabled(redo)
@@ -96,17 +96,17 @@ def test_undo_and_redo_round_trip(browser, server):
     assert ipad.is_disabled(redo)
 
     # 擦除也能重做
-    ipad.click('button[title="橡皮擦"]')
+    ipad.click('button[aria-label="橡皮擦"]')
     x, y = screen_of_first_stroke(ipad)
     draw(ipad, [(x, y), (x + 6, y + 4)])
     wait_strokes(mac, 1)
-    ipad.click('button[title="撤销"]')
+    ipad.click('button[aria-label="撤销"]')
     wait_strokes(mac, 2)
     ipad.click(redo)
     wait_strokes(mac, 1)
 
     # 再画一笔，重做就没得可重做了
-    ipad.click('button[title="钢笔"]')
+    ipad.click('button[aria-label="钢笔"]')
     draw(ipad, [(600, 300), (660, 340)])
     wait_strokes(mac, 2)
     assert ipad.is_disabled(redo)

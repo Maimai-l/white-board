@@ -19,6 +19,7 @@
  "test_library_back.py": 5.7,
  "test_library_settings.py": 7.0,
  "test_locked.py": 4.1,
+ "test_mac_bar.py": 10.0,
  "test_messages.py": 4.0,
  "test_motion.py": 28.1,
  "test_page_scrubber.py": 23.4,

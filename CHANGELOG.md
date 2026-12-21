@@ -10,11 +10,11 @@ This file lists the notable changes to the board app and to inksync. The section
 
 ### Added
 
-- Mac: P, M, H, E, L and T choose the pen, marker, highlighter, eraser, lasso and text without Command.
+- Mac: V, P, M, H, E and T choose select, pen, marker, highlighter, eraser and text without Command. L still chooses select.
 - Text: A selected text box has a Delete button at the end of its format bar.
 - Text: On a touch device, tapping a text box with a finger selects it with any tool, so it can be deleted or formatted without switching to the Text tool.
 - Text: Right-clicking text on the Mac, or holding it on a touch device, opens a menu to edit, cut, copy, duplicate or delete it.
-- Text: The Text tool can be turned off for one device in the More menu. Existing text is still shown, synced and exported.
+- Text: The Text tool can be turned off for one device, in Board settings on the Mac and in the More menu on touch devices. Existing text is still shown, synced and exported.
 - Library: The Library replaces the board picker. A sidebar lists Recent, All Boards, folders, apps and the Trash. Boards are shown as a grid or a list and sorted by date modified, by name or by hand.
 - Library: Right-clicking a board on the Mac, or holding it on the iPad, opens a menu to open, rename, move, duplicate, export or trash it.
 - Library: Several boards are selected with Command-click and moved or trashed together.
@@ -25,7 +25,7 @@ This file lists the notable changes to the board app and to inksync. The section
 - Mac: A message appears when an iPad connects or disconnects.
 - Mac: Check for Updates… is in the app menu, below About.
 - Mac: About is the standard macOS About window, with the full version and links to the changelog and the log file.
-- Mac: The zoom control shows the zoom percentage. Clicking the percentage sets the zoom to 100%.
+- Mac: The zoom control shows the zoom percentage. Clicking it opens a menu with zoom in, zoom out, actual size and back to content.
 - Boards: A board can be duplicated. The copy has the same ink, background and folder and is placed after the original; a document board is copied with its original file.
 - Export: The export button opens an export dialog that exports the selected pages as a PDF, one PNG file or a ZIP of PNG files.
 - Export: Infinite boards are divided into pages automatically from top to bottom. Each page is as wide as the writing in that part of the board. Note boards are cut by paper length. See README.md.
@@ -76,11 +76,12 @@ This file lists the notable changes to the board app and to inksync. The section
 - iPad: The iPad app installs a newer version from the Mac through TrollStore as soon as it finds one, instead of asking. Versions before this one ask once more.
 - iPad: The connection status in the iPad app shows the app version on the Mac, with an Update button that installs it through TrollStore. Older iPad app versions show it too.
 - iPad: Dragging the board, scrolling through PDF pages and pinch zoom move the drawn board instead of redrawing it every frame, so they keep up with the finger on large boards.
-- Mac: The board reaches the top of the window. The board name, the tools and the buttons float in a row along the top.
-- Mac: Each tool button shows its shortcut letter, and the tool icons are redrawn thinner and lined up.
+- Mac: A solid top bar holds the Library and the board name on the left, the tools with undo and redo in the middle, and zoom, devices, export and board settings on the right.
+- Mac: The tool icons are redrawn and lined up. Resting the pointer on a button shows its name and shortcut. Each pen's tip in the bar shows its color.
 - Mac: Interface text uses the system font at 13 pt in the regular weight, as in Finder, instead of a heavier medium weight.
 - Mac: The selected row in the Library sidebar, board names and button text are no longer bold.
-- Mac: Colors and widths are in a panel at the top left that stays open while a pen is chosen. Undo and redo are at the bottom left next to zoom.
+- Mac: Colors and widths are in a strip under the tools while a pen is chosen, and each pen keeps its own. The eraser's two kinds are in the same place.
+- Mac: The More menu is gone from the toolbar. Its switches and Clear Board are in Board settings, and back to content is in the zoom menu.
 - Documents: Ink is written only on the pages. A stroke cannot start between pages or outside them, and ink running past a page edge is hidden, as in export.
 - Interface: On the Mac, a title bar shows the board name and its folder, with the Library, Connect iPad, Export and Board settings buttons.
 - Mac: The top bar is the window's title bar, with the window buttons at its left end. Clicking it no longer moves the window down.

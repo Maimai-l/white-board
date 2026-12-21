@@ -196,14 +196,15 @@ Design and acceptance criteria: [docs/ipad-shell.md](docs/ipad-shell.md).
 
 ### Window
 
-The interface follows the system controls: frosted glass and the system blue accent. The chrome differs by device. Each entry appears only if the device has the matching permission: 白板库 (Library) needs Manage boards, 导出 (Export) needs Export board, and 白板设置 (Board settings) needs Board settings (it always appears in the Mac window and in the iPad shell).
+The interface follows the system controls and the system blue accent. The chrome differs by device. Each entry appears only if the device has the matching permission: 白板库 (Library) needs Manage boards, 导出 (Export) needs Export board, and 白板设置 (Board settings) needs Board settings (it always appears in the Mac window and in the iPad shell).
 
 **Mac window and desktop browsers**
 
-- **Title bar (top):** the board reaches the top of the window, and three blocks float along the top: on the left, 白板库 (Library) and the board name, with its folder under the name; in the middle, the toolbar; on the right, 连接其他设备 (Connect other devices; only in the Mac window, see [Connecting an iPad](#connecting-an-ipad)), 导出 (Export) and 白板设置 (Board settings). In the Mac window this bar is the window's title bar: the close, minimize and zoom buttons sit at its left end, dragging an empty part of it moves the window, and double-clicking an empty part zooms the window (or minimizes it, following the setting in System Settings → Desktop & Dock). The library's top bar works the same way. While a dialog (import, export, confirmation) is open, dragging the dimmed area behind it also moves the window; as with Mac sheets, clicking the dimmed area does not close the dialog, its buttons or Esc do.
-- **Toolbar (top center):** the six tools and 更多 (More); each tool button shows its shortcut letter in its bottom-right corner, see below. With the lasso or text chosen, a line of hint text appears under the toolbar.
-- **Properties panel (top left):** with the pen, marker or highlighter chosen, 8 colors and 5 widths; with the eraser chosen, the two kinds of eraser. It is hidden for the lasso and text.
-- **Bottom left:** zoom (缩小 (zoom out), the current percentage, 放大 (zoom in) and 回到内容 (back to content)), and next to it 撤销 (Undo) and 重做 (Redo). Clicking the percentage (for example `100%`) returns to actual size.
+- **Top bar:** a solid bar along the top. On the left, 白板库 (Library) and the board name, with its folder under the name; in the middle, the tools (select, pen, marker, highlighter, eraser, text) with 撤销 (Undo) and 重做 (Redo) next to them; on the right, zoom (缩小 (zoom out), the current percentage, 放大 (zoom in)), 连接其他设备 (Connect other devices; only in the Mac window, see [Connecting an iPad](#connecting-an-ipad); blue with the device name next to it while a device is connected, or “N 台设备” for several), 导出 (Export) and 白板设置 (Board settings). In the Mac window this bar is the window's title bar: the close, minimize and zoom buttons sit at its left end, dragging an empty part of it moves the window, and double-clicking an empty part zooms the window (or minimizes it, following the setting in System Settings → Desktop & Dock). The library's top bar works the same way. While a dialog (import, export, confirmation) is open, dragging the dimmed area behind it also moves the window; as with Mac sheets, clicking the dimmed area does not close the dialog, its buttons or Esc do.
+- **Options strip (under the tools):** with the pen, marker or highlighter chosen, 8 colors and 5 widths; each pen keeps its own, and its tip in the top bar shows its color. With the eraser chosen, the object and pixel erasers. It is hidden for select and text.
+- **Tooltips:** resting the pointer on a button in the top bar shows its name and shortcut under it.
+- **Zoom:** clicking the percentage (for example `100%`) opens a menu: zoom in, zoom out, actual size and 回到内容 (back to content). In a window narrower than 940 points only the percentage stays, and the devices button shows only its icon.
+- **Board settings:** the background, the 文字工具 (Text tool) switch under 这台 Mac (This Mac; 这台设备 in a desktop browser) and on document boards the 页码滑条 (page scrubber) switch, the permissions of other devices, the storage location, and 清空白板… (Clear board…) at the bottom.
 - **Connection status:** in a desktop browser, a red dot appears next to the board name while the connection to the Mac is lost, yellow while connecting, and nothing while connected. The Mac window has no dot.
 
 **iPad and other touch devices**
@@ -211,7 +212,7 @@ The interface follows the system controls: frosted glass and the system blue acc
 - **Top left:** the back button 白板库 (Library).
 - **Top right:** connection status, 导出 (Export) and 白板设置 (Board settings). The status icon is blue while connected to the Mac and gray otherwise; tapping it shows 已连接 (connected) or 未连接 (not connected) with the Mac's address, in the iPad shell also 换一台 Mac (Switch Mac), and below them the other devices; see [Going to where another device is looking](#going-to-where-another-device-is-looking). Three quick taps open the diagnostics panel.
 - **Toolbar:** the tool picker on the iPad, the classic toolbar on other touch devices. Touch devices have no zoom control; pinch to zoom.
-- When the tool picker is docked over the top-right group, the group moves out of the way and stays usable: below the picker when it is docked along the top, to its left when it is docked on the right. It returns when the picker moves away, and only fades out while the picker is being dragged.
+- The tool picker never covers the top row (the back button at the top left and the group at the top right): docked along the top or shrunk into a top corner, it stays below that row, and both groups stay where they are. The top-right group only fades out while the picker is being dragged.
 - While a picker panel (size, color or “⋯”) is open, a finger tap on the board only closes the panel, without drawing or panning; the Pencil still writes.
 
 ### Toolbars
@@ -220,13 +221,13 @@ The iPad uses the **tool picker**; every other device uses the **classic toolbar
 
 | | Tool picker (iPad) | Classic toolbar (other devices) |
 | --- | --- | --- |
-| Tools | Pen, marker, highlighter, eraser, lasso, text; each pen keeps its own color and width | Pen, marker, highlighter, eraser, lasso, text |
-| Color and width | Tap the tool in use for the width panel; tap the rainbow swatch for the color picker | Mac and desktop browsers: the properties panel at the top left, with 8 colors and 5 widths, or the object and pixel erasers when the eraser is chosen. Touch devices: the 颜色与粗细 (Color and width) button opens the same choices |
-| Other controls | Undo, redo, ruler; ⋯ menu with auto-minimize, finger drawing, shape recognition and clear board | The 更多 (More) menu; 撤销 (Undo) and 重做 (Redo) are at the bottom left on the Mac and in the toolbar on touch devices |
-| Position | Docks to any of the four edges, or shrinks to a circle in a corner | Mac and desktop browsers: top center, in the same row as the board name. Touch devices: bottom center |
-| Shortcuts | — | Mac and desktop browsers: `P` pen, `M` marker, `H` highlighter, `E` eraser, `L` lasso, `T` text, without ⌘ |
+| Tools | Pen, marker, highlighter, eraser, lasso, text; each pen keeps its own color and width | Pen, marker, highlighter, eraser, lasso (选择 (Select) on the Mac and in desktop browsers), text; on the Mac and in desktop browsers each pen keeps its own color and width |
+| Color and width | Tap the tool in use for the width panel; tap the rainbow swatch for the color picker | Mac and desktop browsers: the options strip under the tools, with 8 colors and 5 widths, or the object and pixel erasers when the eraser is chosen. Touch devices: the 颜色与粗细 (Color and width) button opens the same choices |
+| Other controls | Undo, redo, ruler; ⋯ menu with auto-minimize, finger drawing, shape recognition and clear board | Mac and desktop browsers: 撤销 (Undo), 重做 (Redo) and zoom in the top bar; switches and clearing are in 白板设置 (Board settings). Touch devices: 撤销 (Undo), 重做 (Redo) and the 更多 (More) menu in the toolbar |
+| Position | Docks to any of the four edges, or shrinks to a circle in a corner | Mac and desktop browsers: the middle of the top bar. Touch devices: bottom center |
+| Shortcuts | — | Mac and desktop browsers: `V` select (`L` also works), `P` pen, `M` marker, `H` highlighter, `E` eraser, `T` text, without ⌘ |
 
-The classic toolbar's 更多 (More) menu:
+The 更多 (More) menu of the classic toolbar on touch devices:
 
 | Item | Detail |
 | --- | --- |
@@ -414,7 +415,7 @@ The kind is chosen when a board is created and cannot change. In 新建白板 (N
 
 - On a note board, ink cannot go outside the page; dragging at the edge turns the page, and the view cannot scroll past the first page.
 - Page turns continue by inertia above about 350 px/s. When a page nearly fills the width, zoom snaps to page width on release.
-- 回到内容 (Back to content) is in the zoom control at the bottom left and in the toolbar's 更多 (More) menu.
+- 回到内容 (Back to content) is in the zoom percentage's menu, and on touch devices in the toolbar's 更多 (More) menu.
 
 ### Library
 

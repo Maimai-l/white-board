@@ -53,7 +53,7 @@ def test_the_traffic_lights_sit_in_the_title_bar(browser, server):
         hit = mac.evaluate(HIT, list(point))
         assert hit and hit["drag"], (point, hit)
     # 顶栏里第一个按钮在绿灯右边，留出和左边一样的空隙
-    first = box(mac, '#topbar button[title="白板库"]')
+    first = box(mac, '#topbar button[aria-label="白板库"]')
     assert first["x"] >= 72 + 12
     assert abs(first["y"] + first["height"] / 2 - 26) <= 1  # 和红绿灯同一条中线
 
@@ -83,13 +83,13 @@ def test_the_library_lines_up_with_the_traffic_lights(browser, server):
 
 def test_double_clicking_the_title_bar_zooms_the_window(browser, server):
     mac = mac_window(browser, server.port)
-    # 顶上一行正中是工具栏：双击左边那块和工具栏之间的空处
-    head = box(mac, ".top-island")
+    # 顶栏正中是工具：双击左边的白板名和工具之间的空处
+    head = box(mac, "#topbar .topbar-title")
     tools = box(mac, "#toolbar")
     mac.mouse.dblclick((head["x"] + head["width"] + tools["x"]) / 2, 26)
     mac.wait_for_function("() => window.__zooms === 1")
     # 双击按钮是点两下按钮，不放大窗口
-    mac.dblclick('#topbar button[title="白板设置"]')
+    mac.dblclick('#topbar button[aria-label="白板设置"]')
     mac.keyboard.press("Escape")
     gone(mac, ".panel")
     assert mac.evaluate("() => window.__zooms") == 1
@@ -98,10 +98,10 @@ def test_double_clicking_the_title_bar_zooms_the_window(browser, server):
 def test_full_screen_gives_the_space_back(browser, server):
     """全屏时红绿灯由系统收起来（本地进程把 data-window 改成 full），左边不再空着。"""
     mac = mac_window(browser, server.port)
-    before = box(mac, '#topbar button[title="白板库"]')["x"]
+    before = box(mac, '#topbar button[aria-label="白板库"]')["x"]
     mac.evaluate("() => { document.documentElement.dataset.window = 'full'; }")
     mac.wait_for_function(
-        "(x) => document.querySelector('#topbar button[title=\"白板库\"]').getBoundingClientRect().x < x - 60",
+        "(x) => document.querySelector('#topbar button[aria-label=\"白板库\"]').getBoundingClientRect().x < x - 60",
         arg=before,
     )
 
@@ -110,7 +110,7 @@ def test_a_browser_tab_leaves_no_room_for_traffic_lights(browser, server):
     """电脑上的浏览器打开 Mac 页面：窗口有自己的标题栏，顶栏左边不用留空。"""
     mac = mac_window(browser, server.port, query="")
     assert mac.evaluate("() => document.documentElement.dataset.window") is None
-    assert box(mac, '#topbar button[title="白板库"]')["x"] < 40
+    assert box(mac, '#topbar button[aria-label="白板库"]')["x"] < 40
 
 
 def test_the_dimmed_background_of_a_dialog_drags_the_window(browser, server):

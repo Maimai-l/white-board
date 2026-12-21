@@ -25,7 +25,7 @@ from e2e.support import (
     wait_strokes,
 )
 
-LASSO_MAC = '#toolbar button[title="套索"]'
+LASSO_MAC = '#toolbar button[aria-label="选择"]'
 LASSO_PK = '#pk-host button[title="套索"]'
 PEN_PK = '#pk-host [data-tool="pen"]'
 OUTLINE = "#ui .lasso-outline"
@@ -163,7 +163,7 @@ def test_a_loop_around_empty_paper_selects_nothing(browser, server):
 
 def test_choosing_another_tool_drops_the_selection(browser, server):
     mac, _ = mac_with_selection(browser, server)
-    mac.click('#toolbar button[title="钢笔"]')
+    mac.click('#toolbar button[aria-label="钢笔"]')
     mac.wait_for_selector(OUTLINE, state="detached")
 
 

@@ -106,12 +106,15 @@ function buildPanel(items, layer, depth, close) {
 }
 
 /** 放在 at 处，超出窗口就往回挪；横向放不下而给了 flipX 就翻到另一边。 */
-function place(panel, at, { flipX = null } = {}) {
+function place(panel, at, { flipX = null, avoid = null } = {}) {
   const width = panel.offsetWidth;
   const height = panel.offsetHeight;
   let x = at.x;
   if (x + width > innerWidth - 8) x = flipX !== null ? flipX - width : innerWidth - 8 - width;
   let y = at.y;
+  // 横向碰到 avoid（Mac 工具下面的选项条）就从它下沿开，不压住它
+  const block = avoid && avoid.isConnected && !avoid.hidden ? avoid.getBoundingClientRect() : null;
+  if (block && block.width && x < block.right + 6 && x + width > block.left - 6 && y < block.bottom + 6) y = block.bottom + 6;
   if (y + height > innerHeight - 8) y = Math.max(8, innerHeight - 8 - height);
   panel.style.left = `${Math.max(8, x)}px`;
   panel.style.top = `${Math.max(8, y)}px`;
@@ -121,13 +124,14 @@ function place(panel, at, { flipX = null } = {}) {
  * 弹出菜单。返回关掉它的函数。``at`` 是元素时，菜单开在它下面、左边对齐；
  * 下面放不下就开在上面（工具栏上的按钮）。
  */
-export function showMenu(items, at, { root = document.body, label = "", className = "" } = {}) {
+export function showMenu(items, at, { root = document.body, label = "", className = "", align = "left", avoid = null } = {}) {
   closeMenu();
   const layer = el("div", { class: `menu-layer${className ? ` ${className}` : ""}` });
   const close = () => {
     if (open && open.layer === layer) closeMenu();
   };
   const panel = buildPanel(items, layer, 0, close);
+  let anchor = null;
   if (label) panel.setAttribute("aria-label", label);
   layer.append(panel);
   root.append(layer);
@@ -136,7 +140,13 @@ export function showMenu(items, at, { root = document.body, label = "", classNam
     const box = at.getBoundingClientRect();
     const below = box.bottom + 6;
     const fitsBelow = below + panel.offsetHeight < innerHeight - 8;
-    place(panel, { x: box.left, y: fitsBelow ? below : box.top - 6 - panel.offsetHeight });
+    // 左对齐（默认）、居中（缩放的百分比）或右对齐
+    const x =
+      align === "center" ? box.left + box.width / 2 - panel.offsetWidth / 2 : align === "right" ? box.right - panel.offsetWidth : box.left;
+    place(panel, { x, y: fitsBelow ? below : box.top - 6 - panel.offsetHeight }, { avoid });
+    // 菜单开着时按钮保持按下的样子（.open），也不出悬停提示
+    at.classList.add("open");
+    anchor = at;
     // 进场动画从按钮那一角长出来（app.css 的 menu-in）
     if (!fitsBelow) panel.style.transformOrigin = "bottom left";
   } else {
@@ -164,6 +174,7 @@ export function showMenu(items, at, { root = document.body, label = "", classNam
   open = {
     layer,
     teardown() {
+      if (anchor) anchor.classList.remove("open");
       removeEventListener("pointerdown", outside, true);
       removeEventListener("keydown", key, true);
       removeEventListener("blur", close);

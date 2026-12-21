@@ -155,7 +155,7 @@ def test_the_picker_does_not_float_over_the_board_chooser(browser, server):
     """笔具盘自带 z-index，白板选择界面必须压在它上面，否则一进来它还浮着。"""
     mac, ipad = open_pages(browser, server.port, picker=True)
     ipad.wait_for_selector(PICKER)
-    ipad.click('button[title="白板库"]')
+    ipad.click('button[aria-label="白板库"]')
     ipad.wait_for_selector(".gallery")
 
     # 选择界面是不透明的，盖住就等于看不见：量的是同一个点上谁在上面

@@ -281,7 +281,7 @@ def screen_of_first_stroke(page):
 
 def pick_pixel_eraser(page):
     """经工具栏切到像素橡皮。"""
-    page.click('button[title="橡皮擦"]')
+    page.click('button[aria-label="橡皮擦"]')
     if page.locator("#props").count():
         # Mac：选着橡皮时左边的属性面板里就是擦法
         page.click("#props .seg button:nth-child(2)")
@@ -396,7 +396,7 @@ def pencil_stroke(page, points):
 
 def open_gallery(page):
     """点「白板库」，等白板库画出来。"""
-    page.click('button[title="白板库"]')
+    page.click('button[aria-label="白板库"]')
     page.wait_for_selector(LIBRARY)
     # 刚关掉的那个白板库还在淡出的话，等它走完：两个白板库同时在，找东西会找到两份
     gone(page, ".gallery.leaving")
@@ -460,15 +460,41 @@ def menu_pick(page, *labels):
         page.click(f'{MENU} .menu-item:has(.menu-label:text-is("{label}"))')
 
 
+# Mac 顶栏没有「更多」：开关在白板设置的「这台 Mac」那一节，回到内容在缩放菜单里，清空在白板设置最下面
+MAC_SWITCHES = ("文字工具", "页码滑条")
+
+
+def _desk(page):
+    return page.locator('#toolbar button[aria-label="更多"]').count() == 0
+
+
 def more_pick(page, label):
-    """普通工具栏：点更多，再点菜单里的一项（手指书写、形状识别、清空白板…）。"""
-    page.click('#toolbar button[title="更多"]')
-    menu_pick(page, label)
+    """「更多」里的一项（手指书写、形状识别、清空白板…）。Mac 上同样的东西挪到了白板设置和缩放菜单。"""
+    if not _desk(page):
+        page.click('#toolbar button[aria-label="更多"]')
+        menu_pick(page, label)
+    elif label in MAC_SWITCHES:
+        page.click('#topbar button[aria-label="白板设置"]')
+        page.click(f'.panel-settings [role="switch"][aria-label="{label}"]')
+        page.keyboard.press("Escape")
+        gone(page, ".panel-settings")
+    elif label == "回到内容":
+        page.click("#zoombar .zoom-val")
+        menu_pick(page, label)
+    else:
+        page.click('#topbar button[aria-label="白板设置"]')
+        page.click(f'.panel-settings button:has-text("{label}")')
 
 
 def more_checked(page, label):
-    """普通工具栏更多菜单里某个开关是不是开着（看完把菜单关上）。"""
-    page.click('#toolbar button[title="更多"]')
+    """「更多」里某个开关是不是开着（看完关上）。Mac 上看白板设置里的开关。"""
+    if _desk(page):
+        page.click('#topbar button[aria-label="白板设置"]')
+        checked = page.locator(f'.panel-settings [role="switch"][aria-label="{label}"]').is_checked()
+        page.keyboard.press("Escape")
+        gone(page, ".panel-settings")
+        return checked
+    page.click('#toolbar button[aria-label="更多"]')
     item = page.wait_for_selector(f'{MENU} .menu-item:has(.menu-label:text-is("{label}"))')
     checked = item.get_attribute("aria-checked") == "true"
     page.keyboard.press("Escape")

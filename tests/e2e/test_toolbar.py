@@ -21,9 +21,9 @@ from e2e.support import (
 def test_toolbar_still_responds_to_taps(browser, server):
     """挡掉触摸默认行为之后，iOS 仍然要能在按钮上合成 click。"""
     ipad = open_touch(browser, server.port)
-    ipad.tap('button[title="橡皮擦"]')
+    ipad.tap('button[aria-label="橡皮擦"]')
     assert ipad.evaluate("() => whiteboard.tool.tool") == "eraser"
-    ipad.tap('button[title="钢笔"]')
+    ipad.tap('button[aria-label="钢笔"]')
     assert ipad.evaluate("() => whiteboard.tool.tool") == "pen"
     ipad.tap('#toolbar button[title="更多"]')
     ipad.tap('.menu .menu-item:has-text("手指书写")')
@@ -47,7 +47,7 @@ def test_classic_toolbar_still_shares_one_colour(browser, server):
     ipad.click('button[title="颜色与粗细"]')
     ipad.click(".popover .swatch:nth-child(4)")
     picked = ipad.evaluate("() => whiteboard.tool.color")
-    ipad.click('button[title="马克笔"]')
+    ipad.click('button[aria-label="马克笔"]')
     assert ipad.evaluate("() => whiteboard.tool.color") == picked
 
 
@@ -141,7 +141,7 @@ def test_touch_devices_get_no_hover_styling(browser, server):
 def test_background_can_be_changed_from_the_ipad(browser, server):
     mac, ipad = open_pages(browser, server.port, picker=True)
     ipad.wait_for_selector("#pk-host .pk-picker", timeout=20000)
-    ipad.tap('#topright button[title="白板设置"]')
+    ipad.tap('#topright button[aria-label="白板设置"]')
     ipad.tap('.bg-opt[title="点阵"]')
     for page in (ipad, mac):
         page.wait_for_function("() => whiteboard.state.meta.background.pattern === 'dots'")
