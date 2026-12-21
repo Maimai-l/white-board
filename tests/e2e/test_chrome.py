@@ -168,7 +168,12 @@ def test_board_settings_open_as_a_panel(browser, server):
     mac = native_mac(browser, server.port)
     mac.click('#topright button[aria-label="白板设置"]')
     panel = mac.wait_for_selector(".panel-settings")
-    assert mac.locator(".panel-settings .group-title").all_inner_texts() == ["背景", "这台 Mac", "其他设备可以", "存储位置"]
+    assert mac.locator(".panel-settings .group-title").all_inner_texts() == [
+        "背景",
+        "这台 Mac",
+        "其他设备可以",
+        "存储位置",
+    ]
     assert mac.locator(".panel-settings .bg-label").all_inner_texts() == ["空白", "方格", "横线", "点阵"]
     perms = mac.locator(".panel-settings .perm-list:not(.device-switches) .perm-title").all_inner_texts()
     assert perms == ["管理白板", "设置白板", "清空白板", "导出白板"]
