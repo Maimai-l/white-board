@@ -72,6 +72,7 @@ This file lists the notable changes to the board app and to inksync. The section
 
 ### Changed
 
+- iPad: The iPad app installs a newer version from the Mac through TrollStore as soon as it finds one, instead of asking. Versions before this one ask once more.
 - iPad: Dragging the board, scrolling through PDF pages and pinch zoom move the drawn board instead of redrawing it every frame, so they keep up with the finger on large boards.
 - Mac: The board reaches the top of the window. The board name, the tools and the buttons float in a row along the top.
 - Mac: Each tool button shows its shortcut letter, and the tool icons are redrawn thinner and lined up.

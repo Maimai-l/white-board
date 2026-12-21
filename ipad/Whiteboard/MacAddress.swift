@@ -102,6 +102,20 @@ struct MacAddress: Equatable {
 }
 
 /// 本机保存的东西：上次连上的 Mac，以及「设置」App 里外壳那一页的几项。
+/// 外壳跟着 Mac 走，Mac 带着新外壳就自己装（2026-12-21 用户：「本来就应该强制做」）。
+/// 每份构建只自动装一次：装完还是旧的说明 TrollStore 没装上，回到提示，不反复跳去 TrollStore。
+enum AutoUpdate {
+    private static let triedKey = "shell_auto_update_tried"
+
+    static func alreadyTried(_ target: String) -> Bool {
+        UserDefaults.standard.string(forKey: triedKey) == target
+    }
+
+    static func markTried(_ target: String) {
+        UserDefaults.standard.set(target, forKey: triedKey)
+    }
+}
+
 enum ShellSettings {
     private static let hostKey = "mac.host"
     private static let portKey = "mac.port"
