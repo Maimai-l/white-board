@@ -117,51 +117,38 @@ def test_ipad_keeps_the_board_entries_when_the_picker_hides_the_toolbar(browser,
     assert (r, g, b) == (0, 122, 255), out
 
 
-def test_the_corner_group_gets_out_of_the_pickers_way(browser, server):
-    """笔具盘停到右上角那一组上面时，那一组挪开、照样点得到；笔具盘挪走它回到原处。
-    用户 2026-12-17：笔具盘停在顶上时右上角那一栏整个没了（以前是淡出）。"""
+def test_the_picker_stays_below_the_top_row_and_the_corner_buttons_never_move(browser, server):
+    """用户 2026-12-21：「左上角右上角，ipad会遮盖按钮，而且会有很难看的没对齐。」以前笔具盘停在顶上时，
+    右上角那一组被挤到笔具盘底下，挂在页面外面。现在顶上一行（返回、右上角那一组）是笔具盘不进的地方：
+    停在顶边、收进左上或右上角、竖着停在两边，都在这一行下面；两组按钮一直在原处、看得见、点得到。"""
     ipad = open_touch(browser, server.port, picker=True)
-    ipad.set_viewport_size({"width": 1024, "height": 1366})  # 用户那台 iPad 竖着用
     ipad.wait_for_selector(PICKER)
     ipad.wait_for_selector("#topright")
-    home = ipad.evaluate(
-        "() => { const r = document.querySelector('#topright').getBoundingClientRect(); return [r.left, r.top]; }"
-    )
-    # 两边都走完过渡动画（笔具盘到了行内 style 写的位置、那一组也不再动）之后才量
-    overlap = """() => {
-      const pk = document.querySelector('#pk-host .pk-picker');
-      const a = pk.getBoundingClientRect();
-      if (Math.abs(a.top - parseFloat(pk.style.top)) > 1 || Math.abs(a.width - parseFloat(pk.style.width)) > 1) return true;
-      const b = document.querySelector('#topright').getBoundingClientRect();
-      return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
-    }"""
-
-    # 横着停在顶边、盖住那一组（拖动的手感由那份实现自己管，这里直接停靠到顶边）
+    home = """() => ['#topleft', '#topright'].map((s) => { const r = document.querySelector(s).getBoundingClientRect();
+      return [Math.round(r.left), Math.round(r.top), Math.round(r.bottom)]; })"""
+    # 笔具盘到了行内 style 写的位置（过渡动画走完）才量
+    settled = """() => { const pk = document.querySelector('#pk-host .pk-picker'); const a = pk.getBoundingClientRect();
+      return Math.abs(a.top - parseFloat(pk.style.top)) < 1 && Math.abs(a.height - parseFloat(pk.style.height)) < 1; }"""
+    clear = """() => { const a = document.querySelector('#pk-host .pk-picker').getBoundingClientRect();
+      const row = Math.max(...['#topleft', '#topright'].map((s) => document.querySelector(s).getBoundingClientRect().bottom));
+      return a.top >= row + 4; }"""
     dock = "(side) => { const pk = whiteboard.ui.pk; pk.dock = side; pk.minCorner = null; pk._layoutBar(); pk._setState('docked'); pk._apply(pk._geom()); }"
-    ipad.evaluate(dock, "top")
-    ipad.wait_for_function(f"() => !({overlap})()")
-    corner = ipad.locator("#topright")
-    assert (
-        corner.is_visible()
-        and ipad.evaluate("() => getComputedStyle(document.querySelector('#topright')).opacity") == "1"
-    )
-    below = ipad.evaluate("() => document.querySelector('#topright').getBoundingClientRect().top")
-    assert below > 105, below
-    ipad.click("#status")  # 挪开之后照样点得到
-    ipad.wait_for_selector(".panel-status")
-    ipad.keyboard.press("Escape")
-
-    # 竖着停在右边（上下居中，够不着那一组）：那一组没被盖住、看得见
-    ipad.evaluate(dock, "right")
-    ipad.wait_for_function(f"() => !({overlap})()")
-    assert corner.is_visible()
-
-    # 挪走：回到原处
-    ipad.evaluate(dock, "bottom")
-    ipad.wait_for_function(
-        "([x, y]) => { const r = document.querySelector('#topright').getBoundingClientRect(); return Math.abs(r.left - x) < 1 && Math.abs(r.top - y) < 1; }",
-        arg=home,
-    )
+    corner = "(c) => whiteboard.ui.pk.minimize(c)"
+    for size in ({"width": 1180, "height": 820}, {"width": 820, "height": 1180}):
+        ipad.set_viewport_size(size)
+        ipad.wait_for_function(settled)
+        start = ipad.evaluate(home)
+        for how, arg in ((dock, "top"), (corner, "tl"), (corner, "tr"), (dock, "right"), (dock, "left")):
+            ipad.evaluate(how, arg)
+            ipad.wait_for_function(settled)
+            assert ipad.evaluate(clear), (size, arg)
+            assert ipad.evaluate(home) == start, (size, arg)
+            for sel in ("#topleft", "#topright"):
+                assert ipad.evaluate(f"() => getComputedStyle(document.querySelector('{sel}')).opacity") == "1"
+        ipad.click("#status")  # 停在顶上时右上角的按钮照样点得到
+        ipad.wait_for_selector(".panel-status")
+        ipad.keyboard.press("Escape")
+        ipad.evaluate(dock, "bottom")
 
 
 def test_the_picker_does_not_float_over_the_board_chooser(browser, server):
@@ -342,7 +329,7 @@ def test_picker_docks_to_the_top(browser, server):
     ipad.wait_for_function("() => whiteboard.ui.pk.dock === 'top'")
     # 贴边有动画，等它停下来再量
     ipad.wait_for_function(
-        "() => document.querySelector('#pk-host .pk-picker').getBoundingClientRect().top < 80",
+        "() => document.querySelector('#pk-host .pk-picker').getBoundingClientRect().top < 100",
         timeout=4000,
     )
     bar = picker_top(ipad)
@@ -414,11 +401,13 @@ def test_picker_only_snaps_to_the_edge_after_release(browser, server):
         ipad.wait_for_timeout(HAND_STEP_MS)
     before = picker_top(ipad)
     ipad.mouse.up()
+    # 贴到顶边：停在顶上那一行（返回、右上角那一组）下面，见 test_the_picker_stays_below_the_top_row_…
     ipad.wait_for_function(
-        "() => document.querySelector('#pk-host .pk-picker').getBoundingClientRect().top < 40",
+        "() => { const pk = document.querySelector('#pk-host .pk-picker'); const top = pk.getBoundingClientRect().top;"
+        " return whiteboard.ui.pk.state === 'docked' && whiteboard.ui.pk.dock === 'top' && Math.abs(top - parseFloat(pk.style.top)) < 1; }",
         timeout=4000,
     )
-    assert before > 60  # 松手之前没贴上去
+    assert before > picker_top(ipad) + 20  # 松手之前没贴上去
 
 
 def test_picker_fling_carries_past_the_release_point(browser, server):
