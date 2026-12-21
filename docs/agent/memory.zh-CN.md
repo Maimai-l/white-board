@@ -28,7 +28,9 @@ CLAUDE.md 写的是长期规则；这里记用户给的规则、踩过的坑、�
   虚拟环境是 `.venv`（uv 建的 Python 3.12，`uv` 在 `~/.local/bin`）。这台机器直连 PyPI、GitHub 只有几十 KB/s，
   下载一律用国内镜像：`uv pip install --index-url https://pypi.tuna.tsinghua.edu.cn/simple --require-hashes -r requirements-test.lock`
   （镜像里是同样的文件，哈希照样对得上），浏览器用 `PLAYWRIGHT_DOWNLOAD_HOST=https://npmmirror.com/mirrors/playwright`。
-  用来看只有 Mac 上才看得到的东西（系统字体、Mac 窗口、WebKit），仍要真机（用户的 iPad）才能确认的写进发版检查表。
+  用来看只有 Mac 上才看得到的东西（系统字体、导出、Mac 窗口），仍要真机（用户的 iPad）才能确认的写进发版检查表。
+  端到端测试在这台机器上用 Chromium 跑（`.venv/bin/python -m pytest tests/e2e/...`）：Playwright 1.65 给 macOS 14 的
+  WebKit（2251）能启动、开不了页面，会一直卡住。改了导出、字体、文字的，合并前在这台机器上跑一遍 test_text_export。
 - alpha 自己发，不用问：CI 绿了就合进 dev，确认 alpha 发出去，再告诉用户版本号和要在真机上看什么。
 - 测试审校（bug 重放和独立审校，docs/design/test-audit.zh-CN.md）只在发正式版前和用户要求时跑。
 
@@ -86,6 +88,10 @@ CLAUDE.md 写的是长期规则；这里记用户给的规则、踩过的坑、�
 - **CI 的浏览器测试在容器里跑**：环境变量只有列出来的才进得去，给 pytest 的设置用命令行参数。
 - **`page.wait_for_function` 不等 Promise**：等一个同步能读到的条件（例如 `!whiteboard.viewAnim`）。
 - **导出的字和屏幕用同一个字体**：Linux 上 Chrome 把 `sans-serif` 当 Arial（Liberation Sans），textpdf 照 Chrome 找；Mac 上都是苹方。
+- **苹方是按 CID 编号的 CFF**：截子集后 CID 和字形序号对不上，pdfium（导出 PNG、Chrome 打开 PDF）拿 CID 当字形序号，
+  画错字或不画；Quartz（预览）是对的。`_renumber_cids` 把子集重新编号。Linux CI 没有这种字体，
+  测试里用 fontTools 现造一份（test_textpdf 的 `_cid_keyed_font`）。只在 Linux 上测过的导出，要在测试 Mac 上再跑一遍。
+- **测试 Mac 上第一次起服务可能被系统防火墙拦一下**（新装的 Python 第一次监听端口），test_runner 的 mDNS 用例会超时一次，再跑就过。
 - **比字的像素留一个像素余地**：Skia 和 pdfium 各自取整（`test_text_export.py` 的 `missed`）。
 - **iPad 上先有的文字不显示（未解决）**：用户 iPad 是 iPadOS 15.6；Chromium、WebKit 都画得出来。日志已补
   （`hub.open` 记收到几笔几个文字框，`[诊断]` 带设备，页面自查报「载入白板后有文字框没画出来」），等真机重现看日志。

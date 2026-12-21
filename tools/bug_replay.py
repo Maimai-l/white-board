@@ -187,6 +187,14 @@ REPLAYS: List[Replay] = [
         """    if (!target || !this.active) {""",
         ["tests/e2e/test_text.py::test_a_finger_tap_selects_a_box_with_any_tool_and_its_trash_deletes_it"],
     ),
+    Replay(
+        "cid-font-pdfium",
+        "Mac 上导出的 PNG 里文字只剩几个「A」（苹方按 CID 编号，子集的 CID 和字形序号对不上）",
+        "whiteboard/textpdf.py",
+        "    _renumber_cids(font)\n",
+        "",
+        ["tests/test_textpdf.py::test_a_cid_keyed_font_draws_each_letter_with_its_own_glyph"],
+    ),
 ]
 
 
