@@ -13,11 +13,13 @@ from e2e.support import (
     IPAD_UA,
     app_constant,
     enable_pk_picker,
+    finger_hold,
     new_page,
     open_mac,
     open_pages,
     open_touch,
     pencil_stroke,
+    stroke_count,
     wait_online,
     wait_page_ms,
     wait_strokes,
@@ -908,3 +910,28 @@ def test_tool_letters_type_into_a_text_box_instead_of_switching_tools(browser, s
     mac.keyboard.press("Escape")
     wait_text(mac, "Help me plan")
     assert mac.evaluate("() => whiteboard.tool.tool") == "text"
+
+
+def test_a_finger_tap_selects_a_box_with_any_tool_and_its_trash_deletes_it(browser, server):
+    """用户 2026-12-21：「当时说不用橡皮擦擦文字，但是你至少让手指能选中文字框和删除吧。」iPad 上拿着钢笔，
+    手指点一下文字框就选中它，格式条最后的垃圾桶能删；点空白处取消选中，不新建框；之后 Pencil 照常写字。"""
+    mac, ipad = open_pages(browser, server.port, picker=True)
+    typed_box(mac, ipad)
+    mac.mouse.click(900, 650)
+    mac.wait_for_selector(SELECTION, state="hidden")
+    assert ipad.evaluate("() => whiteboard.input.tool") != "text"
+    x0, y0, x1, y1 = box_on_screen(ipad)
+    finger_hold(ipad, (x0 + x1) / 2, (y0 + y1) / 2, 80)
+    ipad.wait_for_selector(SELECTION, state="visible")
+    finger_hold(ipad, 700, 650, 80)  # 点空白处：取消选中，也不新建框
+    ipad.wait_for_selector(SELECTION, state="hidden")
+    assert len(texts(ipad)) == 1
+    finger_hold(ipad, (x0 + x1) / 2, (y0 + y1) / 2, 80)
+    trash = ipad.locator(f'{BAR} button[aria-label="删除"]')
+    trash.wait_for(state="visible")
+    trash.tap()
+    mac.wait_for_function("() => !whiteboard.state.strokes.some((s) => s.tool === 'text')")
+    ipad.wait_for_selector(SELECTION, state="hidden")
+    before = stroke_count(ipad)
+    pencil_stroke(ipad, [(400, 500), (480, 540), (560, 520)])
+    wait_strokes(ipad, before + 1)
