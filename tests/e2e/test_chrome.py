@@ -446,3 +446,47 @@ def test_mac_interface_text_is_the_regular_system_font(browser, server):
         "() => [...document.querySelectorAll('.lib-nav')].map(n => { const s = getComputedStyle(n); return [s.fontWeight, s.fontSize]; })"
     )
     assert styles and all(s == ["400", "13px"] for s in styles), styles
+
+
+SHELL_STUB = "window.webkit = { messageHandlers: { whiteboard: { postMessage() {} } } };"
+
+
+def test_the_ipad_app_can_be_updated_by_hand_from_the_connection_panel(browser, server, tmp_path, monkeypatch):
+    """用户 2026-12-21：「我没有找到任何手动更新外壳的位置。」外壳里点右上角的连接状态，有「iPad App」一行，
+    写着 Mac 带的是哪一版，「更新」交给 TrollStore 装 Mac 上的那一份。旧外壳也会把这种链接交给系统打开。
+    Mac 没带外壳（从源码运行）时没有这一行；不在外壳里（Safari）也没有。"""
+    import urllib.request
+
+    from test_ipadshell import fake_ipa
+
+    from whiteboard import ipadshell
+
+    ipad = new_page(browser, user_agent=IPAD_UA, touch=True)
+    ipad.add_init_script(SHELL_STUB)
+    ipad.goto(f"http://127.0.0.1:{server.port}/?role=ipad")
+    wait_online(ipad)
+    ipad.click("#status")
+    ipad.wait_for_selector(".panel-status")
+    ipad.wait_for_load_state("networkidle")
+    assert ipad.locator('.panel-status :text-is("iPad App")').count() == 0  # Mac 没带外壳
+
+    ipa = fake_ipa(tmp_path / "Whiteboard.ipa", "20261221.091755", "5c1d0e9a")
+    monkeypatch.setattr(ipadshell, "ipa_path", lambda: ipa)
+    ipad.click("#status")
+    gone(ipad, ".panel")
+    ipad.click("#status")
+    update = ipad.locator('.panel-status a:has-text("更新")')
+    update.wait_for(state="visible")
+    assert "Mac 上的版本 12 月 21 日 09:17" in ipad.locator(".panel-status .shell-app").inner_text()
+    href = update.get_attribute("href")
+    assert href == f"apple-magnifier://install?url=http://127.0.0.1:{server.port}/ipad/Whiteboard.ipa"
+    with urllib.request.urlopen(href.split("url=", 1)[1]) as response:  # TrollStore 来取的就是这一份
+        assert response.read() == ipa.read_bytes()
+
+    safari = new_page(browser, user_agent=IPAD_UA, touch=True)  # 不在外壳里：没有这一行
+    safari.goto(f"http://127.0.0.1:{server.port}/?role=ipad")
+    wait_online(safari)
+    safari.click("#status")
+    safari.wait_for_selector(".panel-status")
+    safari.wait_for_load_state("networkidle")
+    assert safari.locator(".panel-status .shell-app").count() == 0

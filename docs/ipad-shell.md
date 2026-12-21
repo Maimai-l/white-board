@@ -446,6 +446,8 @@ The iPad reaches the install page in the same way as the configuration profile: 
 
 The shell follows the Mac: when the IPA bundled in the Mac app is newer, it hands it to TrollStore without asking (since 2026-12-21; before, it showed a prompt and stayed on the old build until the user tapped it).
 
+Manual update: in the shell, the connection status at the top right has an “iPad App” group showing which build the Mac carries; “更新” (Update) is an `apple-magnifier://install?url=…/ipad/Whiteboard.ipa` link. The shell hands non-web links to the system, so shells older than this entry can update through it too. The Connection section of the library's Settings shows the same content. Without a bundled IPA (running from source) the group is not shown.
+
 Server endpoints (no permission required, `Cache-Control: no-store`):
 
 | Endpoint | Response |

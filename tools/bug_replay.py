@@ -163,6 +163,14 @@ REPLAYS: List[Replay] = [
         ],
     ),
     Replay(
+        "shell-manual-update",
+        "iPad 上找不到任何手动更新外壳的地方（用户 2026-12-21）",
+        "whiteboard/web/static/js/ui-settings.js",
+        """    if (inShell() && online) children.push(this.shellAppGroup());""",
+        """    if (false) children.push(this.shellAppGroup());""",
+        ["tests/e2e/test_chrome.py::test_the_ipad_app_can_be_updated_by_hand_from_the_connection_panel"],
+    ),
+    Replay(
         "picker-top-row",
         "iPad 笔具盘停在顶上时盖住左上角、右上角的按钮，右上角那组被挤到下面对不齐（用户 2026-12-21）",
         "whiteboard/web/static/js/pkpicker.js",
