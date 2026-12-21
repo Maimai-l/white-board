@@ -463,32 +463,53 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
     // MARK: - 更新（docs/ipad-shell.md 8.3 节）
 
     private func checkUpdate(_ mac: MacAddress) {
-        updates.check(mac) { [weak self] version in
-            self?.offerUpdate(version, from: mac)
+        updates.check(mac) { [weak self] version, build in
+            self?.install(version, build: build, from: mac)
         }
     }
 
-    private func offerUpdate(_ version: String, from mac: MacAddress) {
+    /// Mac 带着新外壳：不问，直接交给 TrollStore 装。只在页面载入完、回到前台时走到这里，
+    /// 不会在写字中途切走。同一份构建第二次走到这里，说明上次没装上：改成提示并说明。
+    private func install(_ version: String, build: String?, from mac: MacAddress) {
+        let target = build ?? version
+        if AutoUpdate.alreadyTried(target) {
+            NSLog("白板外壳：自动更新到 %@ 没有装上，改为提示", target)
+            offerUpdate(version, from: mac, retry: true)
+            return
+        }
+        AutoUpdate.markTried(target)
+        NSLog("白板外壳：自动更新到 %@（当前 %@）", target, ShellVersion.build)
+        openInstaller(mac)
+    }
+
+    /// 打开 TrollStore 的安装链接；打不开时说明要在 TrollStore 里打开 URL Scheme。
+    private func openInstaller(_ mac: MacAddress) {
+        UIApplication.shared.open(mac.installURL) { [weak self] opened in
+            guard !opened else { return }
+            NSLog("白板外壳：打不开 TrollStore 的安装链接")
+            guard let self = self, self.presentedViewController == nil else { return }
+            let failed = self.alert(
+                title: "无法打开 TrollStore",
+                message: "在 TrollStore 的设置中打开 URL Scheme，外壳下次回到前台时会再更新。"
+            )
+            self.present(failed, animated: true)
+            // 打不开就算没试过：用户打开 URL Scheme 之后回到外壳，直接再装
+            AutoUpdate.markTried("")
+        }
+    }
+
+    private func offerUpdate(_ version: String, from mac: MacAddress, retry: Bool) {
         guard presentedViewController == nil else { return }
         // alpha 之间版本号相同，只是外壳的源码变了：不说「更新到 1.3.0」这种和自己一样的版本号
         let title = ShellVersion.isNewer(version, than: ShellVersion.current) ? "可以更新到 \(version)" : "外壳有新版本"
-        let dialog = UIAlertController(title: title, message: nil, preferredStyle: .alert)
+        let message = retry ? "上次自动更新没有装上。点「更新」再装一次，TrollStore 里有报错的话发回截图。" : nil
+        let dialog = UIAlertController(title: title, message: message, preferredStyle: .alert)
         dialog.addAction(UIAlertAction(title: "以后再说", style: .cancel) { [weak self] _ in
             self?.updates.decline()
         })
         dialog.addAction(UIAlertAction(title: "更新", style: .default) { [weak self] _ in
             // 交给 TrollStore 下载并安装，需要在 TrollStore 的设置里打开 URL Scheme
-            UIApplication.shared.open(mac.installURL) { opened in
-                guard !opened else { return }
-                NSLog("白板外壳：打不开 TrollStore 的安装链接")
-                // 以前只记日志，用户点了「更新」什么都不发生
-                guard let self = self, self.presentedViewController == nil else { return }
-                let failed = self.alert(
-                    title: "无法打开 TrollStore",
-                    message: "在 TrollStore 的设置中打开 URL Scheme，然后再点「更新」。"
-                )
-                self.present(failed, animated: true)
-            }
+            self?.openInstaller(mac)
         })
         present(dialog, animated: true)
     }

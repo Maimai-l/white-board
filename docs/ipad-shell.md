@@ -444,7 +444,7 @@ The iPad reaches the install page in the same way as the configuration profile: 
 
 ### 8.3 Updates
 
-The shell compares its own version with the IPA bundled in the Mac app and offers to install a newer one.
+The shell follows the Mac: when the IPA bundled in the Mac app is newer, it hands it to TrollStore without asking (since 2026-12-21; before, it showed a prompt and stayed on the old build until the user tapped it).
 
 Server endpoints (no permission required, `Cache-Control: no-store`):
 
@@ -459,10 +459,11 @@ Update check:
 - **The Mac decides whether the shell should update.** The Mac updates itself through Sparkle while the shell is installed by hand, so the rule lives on the Mac and can change without reinstalling the shell first. The reply's `update` is the decision: `true` when the bundled shell's `rev` differs from the one in the request and its `build` is newer. A shell follows `update` when it is present and otherwise (an older Mac) compares by itself as in the next two items.
 - Shells from 2026-11-22 and earlier (build no later than `20261122.093530`, `ipadshell.LEGACY_LAST_BUILD`) compare only version numbers and send no parameters. The Mac recognizes them by their User-Agent (`Whiteboard/<build> CFNetwork/…`) and, when an update exists, writes `version` as the version followed by the bundled shell's build (for example `1.3.0.20261213.143131`), so that they prompt.
 - The first time each kind of shell asks, and whenever the decision changes, the Mac logs one `ipadshell.answer_shell` line: the shell's build and fingerprint, the bundled build and fingerprint, and whether it offered the update (提示更新) or found the shell up to date (已是最新).
-- If `ipa` is `true` and `version` is newer than the shell's version, the shell shows “可以更新到 X” (X is available) with the buttons “更新” (Update) and “以后再说” (Later).
-- If the versions are equal, as between alpha builds (all `1.3.0`), the shell offers the update only when `rev` differs from its own `WBShellRevision` and `build` is newer than its own `CFBundleVersion`; the title is then “外壳有新版本” (A new shell is available). `rev` is the git tree of `ipad/` (`git rev-parse --short=12 HEAD:ipad`, written by `.github/actions/ipad-shell`), so it changes only when the shell's own code changes: an alpha that only changes the web page does not prompt. A local build has `rev` `dev`.
-- “更新” opens `apple-magnifier://install?url=http://<host>.local:<port>/ipad/Whiteboard.ipa`; TrollStore downloads and installs the IPA. This URL install interface exists since TrollStore 1.3 and requires URL Scheme to be enabled in TrollStore settings. When the link cannot be opened, the shell shows “无法打开 TrollStore” (Cannot open TrollStore) and says to turn on URL Scheme in TrollStore's settings (before, it only logged this and tapping “更新” did nothing).
-- “以后再说” suppresses the prompt for the rest of the current run.
+- The shell updates when `ipa` is `true` and `version` is newer than the shell's version, or, if the versions are equal as between alpha builds (all `1.3.0`), when `rev` differs from its own `WBShellRevision` and `build` is newer than its own `CFBundleVersion`. `rev` is the git tree of `ipad/` (`git rev-parse --short=12 HEAD:ipad`, written by `.github/actions/ipad-shell`), so it changes only when the shell's own code changes: an alpha that only changes the web page does not prompt. A local build has `rev` `dev`.
+- When an update is due, the shell opens `apple-magnifier://install?url=http://<host>.local:<port>/ipad/Whiteboard.ipa` without asking: the screen switches to TrollStore, which downloads and installs the IPA, and the shell is opened again afterwards. This URL install interface exists since TrollStore 1.3 and requires URL Scheme to be enabled in TrollStore settings. The check runs only after a page load and on a return to the foreground, so it never switches away in the middle of writing.
+- Each build (the reply's `build`, or `version` from an older Mac) is installed automatically once; it is recorded as `shell_auto_update_tried` in `UserDefaults`. If the next check still asks for the same build, the install did not take, and the shell shows a prompt instead (“可以更新到 X” (X is available), or “外壳有新版本” (A new shell is available) when the versions are equal, saying the automatic update did not install) with the buttons “更新” (Update) and “以后再说” (Later); “以后再说” suppresses the prompt for the rest of the run.
+- When the link cannot be opened, the shell shows “无法打开 TrollStore” (Cannot open TrollStore), says to turn on URL Scheme in TrollStore's settings, and clears the record, so it installs again on the next return to the foreground.
+- Shells from before 2026-12-21 still ask: tapping “更新” once installs this version, and later updates are automatic.
 
 Version comparison (`ShellVersion` in `MacAddress.swift`):
 

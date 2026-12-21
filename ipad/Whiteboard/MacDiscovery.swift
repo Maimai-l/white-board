@@ -61,11 +61,12 @@ final class MacDiscovery {
 
 /// 启动时和回到前台时问一下 Mac：它带的外壳是不是比自己新（docs/ipad-shell.md 8.3 节）。
 final class UpdateChecker {
-    /// 用户点了「以后再说」：本次运行期间不再提示。
+    /// 自动安装没成功后，用户在提示里点了「以后再说」：本次运行期间不再提示。
     private var declined = false
     private var inFlight = false
 
-    func check(_ mac: MacAddress, found: @escaping (String) -> Void) {
+    /// ``found`` 拿到 Mac 带的外壳的版本号和构建号（旧版 Mac 不报构建号时为 nil）。
+    func check(_ mac: MacAddress, found: @escaping (String, String?) -> Void) {
         guard !declined, !inFlight else { return }
         inFlight = true
         // 带上自己的构建号和源码指纹，要不要更新由 Mac 定：Mac 跟着 Sparkle 自动更新，
@@ -92,7 +93,7 @@ final class UpdateChecker {
                 else {
                     return
                 }
-                found(version)
+                found(version, info["build"] as? String)
             }
         }.resume()
     }
