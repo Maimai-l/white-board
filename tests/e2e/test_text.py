@@ -80,7 +80,7 @@ def test_the_t_key_picks_text_and_a_click_types_without_a_box(browser, server):
     mac, other = open_pages(browser, server.port)
     mac.mouse.move(500, 400)
     mac.keyboard.press("t")
-    assert mac.get_attribute(TEXT_MAC, "aria-pressed") == "true"
+    assert mac.get_attribute(TEXT_MAC, "aria-checked") == "true"
     mac.mouse.click(400, 300)
     mac.wait_for_selector(EDITOR, state="visible")
     assert mac.is_hidden("#ui .text-frame")  # 编辑中没有框

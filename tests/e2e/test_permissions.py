@@ -33,10 +33,10 @@ def test_permission_switches_are_separate(browser, server):
     mac.click('#topright button[aria-label="白板设置"]')
     mac.wait_for_selector(".panel-settings .perm-row")
 
-    rows = "() => [...document.querySelectorAll('.panel-settings .perm-row input')].map(i => i.checked)"
+    rows = "() => [...document.querySelectorAll('.panel-settings .perm-list:not(.device-switches) .perm-row input')].map(i => i.checked)"
     assert mac.evaluate(rows) == [False, False, False, False]
     assert mac.evaluate(
-        "() => [...document.querySelectorAll('.panel-settings .perm-title')].map(s => s.textContent)"
+        "() => [...document.querySelectorAll('.panel-settings .perm-list:not(.device-switches) .perm-title')].map(s => s.textContent)"
     ) == [
         "管理白板",
         "设置白板",
@@ -45,7 +45,7 @@ def test_permission_switches_are_separate(browser, server):
     ]
     # 每一行只有名字和开关，不加说明（docs/ui-text.md）
     assert mac.evaluate(
-        "() => [...document.querySelectorAll('.panel-settings .perm-row')].map(r => r.innerText.trim())"
+        "() => [...document.querySelectorAll('.panel-settings .perm-list:not(.device-switches) .perm-row')].map(r => r.innerText.trim())"
     ) == [
         "管理白板",
         "设置白板",
@@ -53,7 +53,7 @@ def test_permission_switches_are_separate(browser, server):
         "导出白板",
     ]
 
-    mac.locator(".panel-settings .perm-row input").nth(3).click()
+    mac.locator(".panel-settings .perm-list:not(.device-switches) .perm-row input").nth(3).click()
     mac.wait_for_function("() => whiteboard.ui.info.remote_permissions.export === true")
     assert mac.evaluate(rows) == [False, False, False, True]
     assert mac.evaluate("() => window.__perms") == {

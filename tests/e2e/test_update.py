@@ -19,6 +19,7 @@ def test_settings_hold_no_update_or_about_entries(browser, server):
         "() => [...document.querySelectorAll('.panel-settings .group-title')].map(h => h.textContent)"
     ) == [
         "背景",
+        "这台 Mac",
         "其他设备可以",
         "存储位置",
     ]

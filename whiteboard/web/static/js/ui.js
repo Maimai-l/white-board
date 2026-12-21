@@ -332,7 +332,7 @@ export class UI {
         { label: "回到内容", onSelect: () => this.actions.onFit() },
       ],
       anchor,
-      { root: this.root, label: "缩放", align: "center" }
+      { root: this.root, label: "缩放", align: "center", avoid: this.props }
     );
   }
 
@@ -765,10 +765,16 @@ export class UI {
 
   /** 选项条和工具组居中对齐，贴不下就往回挪，离窗口边至少 8。 */
   placeStrip() {
-    if (!this.props || this.props.hidden || !this.toolbar.isConnected) return;
-    const t = this.toolbar.getBoundingClientRect();
-    const w = this.props.offsetWidth;
-    this.props.style.left = `${Math.min(Math.max(t.left + t.width / 2 - w / 2, 8), innerWidth - w - 8)}px`;
+    if (!this.props) return;
+    // 消息条排在选项条下面（Mac 上消息条在右上，窗口不宽时会碰到它）
+    const shown = !this.props.hidden && this.toolbar.isConnected;
+    if (shown) {
+      const t = this.toolbar.getBoundingClientRect();
+      const w = this.props.offsetWidth;
+      this.props.style.left = `${Math.min(Math.max(t.left + t.width / 2 - w / 2, 8), innerWidth - w - 8)}px`;
+    }
+    const bottom = shown ? this.props.getBoundingClientRect().bottom : 0;
+    document.documentElement.style.setProperty("--strip-bottom", `${Math.round(bottom)}px`);
   }
 
   propSection(title, body) {

@@ -92,10 +92,10 @@ const methods = {
     // 顶栏比按钮高：面板从顶栏下沿往下开，不压住顶栏
     const bar = this.root.querySelector("#topbar");
     let floor = bar ? bar.getBoundingClientRect().bottom + 6 : 0;
-    // Mac 上工具栏在顶栏下面正中：窗口窄的时候面板横向会碰到它，那就从工具栏下沿开，不压住工具
-    const tools = this.root.querySelector("#toolbar:not(.hidden)");
-    if (tools && !this.touchDevice) {
-      const t = tools.getBoundingClientRect();
+    // Mac 上工具下面浮着选项条：窗口窄的时候面板横向会碰到它，那就从选项条下沿开，不压住它
+    const strip = this.root.querySelector("#props:not([hidden])");
+    if (strip && !this.touchDevice) {
+      const t = strip.getBoundingClientRect();
       if (t.width && left < t.right + 8 && left + width > t.left - 8) floor = Math.max(floor, t.bottom + 8);
     }
     const below = group ? group.getBoundingClientRect().bottom : box.bottom;
@@ -207,7 +207,7 @@ const methods = {
     };
     const rows = [row("文字工具", this.textToolOn, (on) => this.setTextTool(on))];
     if (this.isDocBoard()) rows.push(row("页码滑条", this.scrubberOn, (on) => on !== this.scrubberOn && this.toggleScrubber()));
-    return el("div", { class: "perm-list" }, rows);
+    return el("div", { class: "perm-list device-switches" }, rows);
   },
 
   /** 其他设备可以：四个权限开关。 */

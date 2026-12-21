@@ -57,7 +57,7 @@ def test_board_settings_keep_their_switches_and_lead_to_all_settings(browser, se
     titles = mac.evaluate(
         "() => [...document.querySelectorAll('.panel-settings .group-title')].map((h) => h.textContent)"
     )
-    assert titles == ["背景", "其他设备可以", "存储位置"]
+    assert titles == ["背景", "这台 Mac", "其他设备可以", "存储位置"]
     mac.click('.panel-settings button:has-text("所有设置…")')
     mac.wait_for_selector(f"{LIBRARY} .lib-settings")
     gone(mac, ".panel")

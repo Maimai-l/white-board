@@ -25,7 +25,7 @@ from e2e.support import (
     wait_strokes,
 )
 
-ZOOM_TEXT = "() => document.querySelector('#zoombar .zoom-level').textContent"
+ZOOM_TEXT = "() => document.querySelector('#zoombar .zoom-val').textContent"
 
 # 本地进程的接口，多给一份地址：连接其他设备的二维码要用
 NATIVE_WITH_URL = """
@@ -168,9 +168,9 @@ def test_board_settings_open_as_a_panel(browser, server):
     mac = native_mac(browser, server.port)
     mac.click('#topright button[aria-label="白板设置"]')
     panel = mac.wait_for_selector(".panel-settings")
-    assert mac.locator(".panel-settings .group-title").all_inner_texts() == ["背景", "其他设备可以", "存储位置"]
+    assert mac.locator(".panel-settings .group-title").all_inner_texts() == ["背景", "这台 Mac", "其他设备可以", "存储位置"]
     assert mac.locator(".panel-settings .bg-label").all_inner_texts() == ["空白", "方格", "横线", "点阵"]
-    perms = mac.locator(".panel-settings .perm-title").all_inner_texts()
+    perms = mac.locator(".panel-settings .perm-list:not(.device-switches) .perm-title").all_inner_texts()
     assert perms == ["管理白板", "设置白板", "清空白板", "导出白板"]
     assert mac.locator(".panel-settings .addr").inner_text() == "~/Documents/白板"
     button = mac.locator('#topright button[aria-label="白板设置"]').bounding_box()

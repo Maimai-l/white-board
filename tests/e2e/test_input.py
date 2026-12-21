@@ -277,7 +277,8 @@ def test_zoom_buttons_and_shortcuts(browser, server):
     mac.keyboard.press("Control+0")  # 适应内容：回到把笔迹放进窗口的那个比例
     fitted = mac.evaluate(scale)
     mac.click('button[aria-label="放大"]')
-    mac.click('button[title="回到内容"]')
+    mac.click("#zoombar .zoom-val")
+    mac.click('.menu-layer:not(.leaving) .menu-item:has-text("回到内容")')
     assert abs(mac.evaluate(scale) - fitted) < 1e-6
 
     # ⌘Y 重做
