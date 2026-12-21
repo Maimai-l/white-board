@@ -170,6 +170,15 @@ REPLAYS: List[Replay] = [
         """      if (this.dock === "top") return { x: (this.W - w) / 2, y: 20, w, h, r };""",
         ["tests/e2e/test_picker.py::test_the_picker_stays_below_the_top_row_and_the_corner_buttons_never_move"],
     ),
+    Replay(
+        "finger-select-text",
+        "iPad 上手指选不中文字框，没法删（用户 2026-12-21）",
+        "whiteboard/web/static/js/text-tool.js",
+        """    // 拿着别的工具时手指也能选中框（watchTaps），格式条照样出来，删除按钮在上面
+    if (!target) {""",
+        """    if (!target || !this.active) {""",
+        ["tests/e2e/test_text.py::test_a_finger_tap_selects_a_box_with_any_tool_and_its_trash_deletes_it"],
+    ),
 ]
 
 

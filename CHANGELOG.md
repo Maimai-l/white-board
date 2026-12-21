@@ -12,6 +12,7 @@ This file lists the notable changes to the board app and to inksync. The section
 
 - Mac: P, M, H, E, L and T choose the pen, marker, highlighter, eraser, lasso and text without Command.
 - Text: A selected text box has a Delete button at the end of its format bar.
+- Text: On a touch device, tapping a text box with a finger selects it with any tool, so it can be deleted or formatted without switching to the Text tool.
 - Text: Right-clicking text on the Mac, or holding it on a touch device, opens a menu to edit, cut, copy, duplicate or delete it.
 - Text: The Text tool can be turned off for one device in the More menu. Existing text is still shown, synced and exported.
 - Library: The Library replaces the board picker. A sidebar lists Recent, All Boards, folders, apps and the Trash. Boards are shown as a grid or a list and sorted by date modified, by name or by hand.
