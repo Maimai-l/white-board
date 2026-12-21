@@ -535,11 +535,10 @@ export class UI {
   }
 
   /**
-   * 笔具盘挪到右上角那一组底下时，让那一组先躲开。
+   * 笔具盘和顶上一行（左上角的返回、右上角那一组）的关系。
    *
-   * 两条都是浮在画布上的控件，叠在一起既对不齐也不像一套东西。笔具盘的位置由
-   * 用户拖着定，能停在四条边和四个角，所以只能按它当下的位置决定躲不躲：真的
-   * 压上来才淡出，挪开就回来。
+   * 停下来的笔具盘不进顶上那一行：这里量出那一行的下沿交给笔具盘，它停在顶边、收进上面两个角、
+   * 竖着停在两边时都摆在这条线下面，两组按钮永远不动。拖动经过时那一组淡出。
    *
    * 位置是写在 .pk-picker 的行内 style 上的（left / top / width / height），
    * 动画交给 CSS 过渡，所以：改 style 时量一次（拖动过程中每帧都改），过渡结束
@@ -549,7 +548,19 @@ export class UI {
     if (!this.corner || !this.pkHost || this.clashStop) return;
     const picker = this.pkHost.querySelector(".pk-picker");
     if (!picker) return;
-    const check = () => this.syncPickerClash(picker);
+    // 顶上一行的下沿告诉笔具盘：它停靠、收角时都在这一行下面，两组按钮不用挪
+    const row = () => {
+      if (!this.pk || !this.pk.setTopRow) return;
+      const host = this.pkHost.getBoundingClientRect();
+      const bottoms = [this.root.querySelector("#topleft"), this.corner]
+        .filter((node) => node && node.offsetParent)
+        .map((node) => node.getBoundingClientRect().bottom);
+      if (bottoms.length) this.pk.setTopRow(Math.max(...bottoms) - host.top + 12);
+    };
+    const check = () => {
+      row();
+      this.syncPickerClash(picker);
+    };
     const observer = new MutationObserver(check);
     observer.observe(picker, { attributes: true, attributeFilter: ["style", "data-state"] });
     picker.addEventListener("transitionend", check);
@@ -567,9 +578,8 @@ export class UI {
   }
 
   /**
-   * 两个矩形挨上了，右上角那一组就挪开：横着的笔具盘（停在顶边）挪到它下面，竖着的（停在右边）挪到它
-   * 左边，按钮一直点得到。用户 2026-12-17：笔具盘停在顶上时那一组整个没了。拖动笔具盘的过程中
-   * 只是淡出，免得那一组跟着手指来回跳。留一点余量，贴着边也算挨上。
+   * 拖着笔具盘经过右上角那一组时让它淡出。停下来的笔具盘不进顶上那一行（pkpicker 的 setTopRow），
+   * 那一组永远在原处。cornerShift 只用来撤掉以前版本留下的位移。留一点余量，贴着边也算挨上。
    */
   syncPickerClash(picker) {
     if (!this.corner) return;
@@ -588,11 +598,9 @@ export class UI {
     const hit =
       a.left < home.right + gap && a.right > home.left - gap && a.top < home.bottom + gap && a.bottom > home.top - gap;
     const moving = picker.dataset.state === "moving";
+    // 拖着笔具盘经过时淡一下；停下来的笔具盘本来就不进顶上那一行（setTopRow），那一组不挪
     this.corner.classList.toggle("shy", hit && moving);
-    let next = { x: 0, y: 0 };
-    if (hit && !moving) {
-      next = a.width >= a.height ? { x: 0, y: a.bottom + gap * 1.5 - home.top } : { x: a.left - gap * 1.5 - home.right, y: 0 };
-    }
+    const next = { x: 0, y: 0 };
     if (next.x === shift.x && next.y === shift.y) return;
     this.cornerShift = next;
     this.corner.style.transform = next.x || next.y ? `translate(${next.x}px, ${next.y}px)` : "";

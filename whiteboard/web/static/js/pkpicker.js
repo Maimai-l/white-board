@@ -924,23 +924,49 @@ function makeClass(Base) {
         }
       });
       const horiz = this.mode === "h";
-      const avail = (horiz ? this.W : this.H) - 40;
+      const avail = horiz ? this.W - 40 : this.H - 20 - this._rowBottom();
       this._scale = Math.min(1, avail / (horiz ? L.W : L.H));
       bar.style.transform = this._scale < 1 ? `scale(${this._scale})` : "none";
       this._renderUI();
     }
 
+    /**
+     * 顶上一行（左上角的返回、右上角那一组按钮）的下沿，白板那边量好了告诉这里（setTopRow）。
+     * 笔具盘不进这一行：停在顶边、收进左上或右上角、竖着停在两边，都在它下面，两组按钮永远不动、
+     * 不被盖住。用户 2026-12-21：以前右上角那一组被挤到笔具盘底下，挂在页面外面，也和左边对不齐。
+     */
+    _rowBottom() {
+      return Math.max(20, this.topRow || 0);
+    }
+
+    setTopRow(px) {
+      const next = Math.max(0, Math.round(px || 0));
+      if (next === this.topRow) return;
+      this.topRow = next;
+      if (!this.W || this.state === "moving") return;
+      this._layoutBar();
+      this._apply(this._geom(), true);
+    }
+
     _geom(state, pt) {
       const st = state || this.state;
-      if (st !== "docked") return super._geom(state, pt);
+      const top = this._rowBottom();
+      if (st !== "docked") {
+        const g = super._geom(state, pt);
+        // 收成圆停在上面两个角：落在顶上那一行下面
+        if (st === "minimized" && this.minCorner && this.minCorner[0] === "t") g.y = Math.max(g.y, top);
+        return g;
+      }
       const L = this._layout();
       const s = this._scale;
       const w = L.W * s;
       const h = L.H * s;
       const r = 52.5 * s;
-      if (this.dock === "left") return { x: 20, y: (this.H - h) / 2, w, h, r };
-      if (this.dock === "right") return { x: this.W - w - 20, y: (this.H - h) / 2, w, h, r };
-      if (this.dock === "top") return { x: (this.W - w) / 2, y: 20, w, h, r };
+      // 竖着停在两边：在顶上那一行下沿和底边之间居中
+      const mid = top + Math.max(0, (this.H - 20 - top - h) / 2);
+      if (this.dock === "left") return { x: 20, y: mid, w, h, r };
+      if (this.dock === "right") return { x: this.W - w - 20, y: mid, w, h, r };
+      if (this.dock === "top") return { x: (this.W - w) / 2, y: top, w, h, r };
       return { x: (this.W - w) / 2, y: this.H - h - 20, w, h, r };
     }
 
