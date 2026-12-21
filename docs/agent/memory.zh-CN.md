@@ -62,6 +62,13 @@ CLAUDE.md 写的是长期规则；这里记的是和用户合作中学到的东�
 
 ## 踩过的坑
 
+- **iPad 顶上一行是笔具盘不进的地方**（用户 2026-12-21：「左上角右上角会遮盖按钮，而且很难看的没对齐」）：
+  以前笔具盘停在顶上时把右上角那组挤到它下面，挂在页面外面。现在 ui.js 量出返回按钮和右上角那组的下沿交给
+  pkpicker 的 setTopRow，笔具盘停靠、收角都在这条线下面，两组按钮永远不动。别再让按钮给笔具盘让位。
+- **手动更新外壳的入口在连接状态面板里**：「iPad App」一组 +「更新」（apple-magnifier:// 链接，新旧外壳都会交给
+  系统打开）。用户找不到手动更新的地方时，先看这里有没有出来（Mac 没带 IPA 时不出）。
+- **关掉文字工具不走换工具**：输入层的接管（setClaim）会留着，onDown 里必须先看 `this.active`，否则关掉之后
+  双击字还会进编辑。
 - **dev 上的运行没有通知。** 合并之后直接盯那次运行的结论
   （`actions/runs?head_sha=<合并提交>&branch=dev`），不要只等 appcast 出新版本：失败了只会表现为「一直没出」。
 - **GitHub Pages 部署**：刚上传的包要过一会儿才出现在列表里；按名字过滤的查询和不过滤的列表更新快慢不同。
@@ -151,6 +158,11 @@ CLAUDE.md 写的是长期规则；这里记的是和用户合作中学到的东�
 
 ## 手上没做完的事
 
+- 反馈和日志（backlog 030）：设计稿 https://claude.ai/artifact/TCvGRdJyYVjzBHWPxdGS1s 等用户确认；App 不存令牌，
+  用 Mac 上已登录的 `git` / `gh` 推到 ops-exchange 的 `whiteboard-feedback` 分支并在 #1 上评论。
+- Mac 界面重新设计：用户要拿给另一个 agent 重画。已交 standalone（仓库根目录 `whiteboard-mac-ui.html`，
+  不提交，在 .git/info/exclude；20 个状态的真实 DOM 和全部 CSS）。等那边的设计回来再照着改。
+- 在 PDF、图片页上粘贴图片、能调位置，照 Canva 的操作（用户 2026-12-21 提的，还没写 backlog，排在反馈之后）。
 - iPad 尺寸的导出对话框：需要先画设计稿给用户确认，还没开始。
 - iPad 拖动、翻页、缩放卡（backlog 028）：第一步（手势中 CSS 挪画布）在 claude/ipad-pan-perf；等用户真机感觉。
   还卡就做「画布比屏幕大一圈」，补边更少。
