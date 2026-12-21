@@ -426,10 +426,39 @@ def _subset(face: Face, chars: str) -> Tuple[bytes, Any]:
     subsetter = subset.Subsetter(options)
     subsetter.populate(unicodes=sorted({ord(c) for c in chars}))
     subsetter.subset(font)
+    _renumber_cids(font)
     buffer = io.BytesIO()
     font.save(buffer)
     data = buffer.getvalue()
     return data, TTFont(io.BytesIO(data))
+
+
+def _renumber_cids(font) -> None:
+    """按 CID 编号的 CFF（苹方）截子集后，CID 还是原字体里的（「A」是 36），字形却只剩几个。
+    规范上阅读器该按 charset 把 CID 换成字形，但 pdfium（Chrome、导出 PNG）直接拿 CID 当字形序号，
+    画出别的字或者什么都不画。这里把子集重新编号，让第 n 个字形的 CID 就是 n，哪种阅读器都对得上。
+    排版用的表（GPOS、GSUB 这些）PDF 里用不到，顺手去掉，免得还要跟着改名。"""
+    if "CFF " not in font:
+        return
+    top = font["CFF "].cff.topDictIndex[0]
+    if not hasattr(top, "ROS"):
+        return
+    order = font.getGlyphOrder()
+    names = [".notdef"] + [f"cid{index:05d}" for index in range(1, len(order))]
+    if names == order:
+        return
+    rename = dict(zip(order, names))
+    for tag in ("GPOS", "GSUB", "GDEF", "BASE", "JSTF", "MATH", "VORG", "vhea", "vmtx"):
+        if tag in font:
+            del font[tag]
+    strings = top.CharStrings
+    strings.charStrings = {rename[name]: value for name, value in strings.charStrings.items()}
+    top.charset = names
+    top.CIDCount = len(names)
+    font["hmtx"].metrics = {rename[name]: value for name, value in font["hmtx"].metrics.items()}
+    for table in font["cmap"].tables:
+        table.cmap = {code: rename[name] for code, name in table.cmap.items()}
+    font.setGlyphOrder(names)
 
 
 def _cid_of(font, glyph: str) -> int:

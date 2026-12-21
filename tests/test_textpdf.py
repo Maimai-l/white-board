@@ -184,3 +184,79 @@ def make_blank_pdf(path, pages=1, shared=False):
     out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, xref)
     path.write_bytes(bytes(out))
     return path
+
+
+def _cid_keyed_font(path, glyphs):
+    """一份按 CID 编号的 CFF 字体（苹方就是这种）：每个字一个方块，宽度各不相同；
+    CID 故意和字形序号对不上（截子集后苹方的「A」是 CID 36、字形 3）。"""
+    import io
+
+    from fontTools.cffLib import FDArrayIndex, FDSelect, FontDict
+    from fontTools.fontBuilder import FontBuilder
+    from fontTools.pens.t2CharStringPen import T2CharStringPen
+
+    def box(width):
+        pen = T2CharStringPen(width + 100, None)
+        pen.moveTo((50, 0))
+        pen.lineTo((50 + width, 0))
+        pen.lineTo((50 + width, 700))
+        pen.lineTo((50, 700))
+        pen.closePath()
+        return pen.getCharString()
+
+    names = [".notdef"] + [f"cid{cid:05d}" for cid, _ in glyphs.values()]
+    widths = {".notdef": 300, **{f"cid{cid:05d}": width for cid, width in glyphs.values()}}
+    builder = FontBuilder(1000, isTTF=False)
+    builder.setupGlyphOrder(names)
+    builder.setupCharacterMap({ord(ch): f"cid{cid:05d}" for ch, (cid, _) in glyphs.items()})
+    builder.setupCFF("TestCID", {"FullName": "TestCID"}, {name: box(widths[name]) for name in names}, {})
+    builder.setupHorizontalMetrics({name: (widths[name] + 100, 50) for name in names})
+    builder.setupHorizontalHeader(ascent=800, descent=-200)
+    builder.setupNameTable({"familyName": "TestCID", "styleName": "Regular"})
+    builder.setupOS2(sTypoAscender=800, sTypoDescender=-200, usWinAscent=800, usWinDescent=200)
+    builder.setupPost()
+    top = builder.font["CFF "].cff.topDictIndex[0]
+    top.ROS = ("Adobe", "Identity", 0)
+    top.CIDCount = 1 + max(cid for cid, _ in glyphs.values())
+    private = FontDict()
+    private.Private = top.Private
+    private.FontMatrix = [0.001, 0, 0, 0.001, 0, 0]
+    top.FDArray = FDArrayIndex()
+    top.FDArray.append(private)
+    top.FDSelect = FDSelect()
+    top.FDSelect.format = 3
+    top.FDSelect.gidArray = [0] * len(names)
+    del top.Private
+    buffer = io.BytesIO()
+    builder.font.save(buffer)
+    path.write_bytes(buffer.getvalue())
+    return path
+
+
+def test_a_cid_keyed_font_draws_each_letter_with_its_own_glyph(tmp_path, monkeypatch):
+    """Mac 上导出的 PNG 里「Acceleration」只剩几个「A」：苹方是按 CID 编号的 CFF，截子集后 CID 和字形序号对不上，
+    pdfium 画错了字（预览里看着是对的）。这里用一份同样编号的字体导出，看每个字画出来的方块宽度对不对。"""
+    from PIL import Image
+
+    from whiteboard import inkraster
+
+    font = _cid_keyed_font(tmp_path / "cid.otf", {"A": (36, 100), "c": (70, 300), "e": (72, 600)})
+    face = textpdf.Face(str(font))
+    monkeypatch.setattr(textpdf, "font_chain", lambda: (textpdf.FacePair(face, face),))
+    strokes = [text_box(0, "Ace", at=(10, 10), width=900, fs=100, br=[])]
+    canvas = Image.new("RGBA", (1000, 200), (255, 255, 255, 255))
+    inkraster.paint_strokes(canvas, strokes)
+    gray = canvas.convert("L")
+    # 方块中间那一行：从左往右数黑段的宽度（字号 100，方块高 0.7 em，坐在基线上）
+    box = Image.eval(gray, lambda v: 255 - v).getbbox()
+    assert box, "一个字都没画出来"
+    row = [gray.getpixel((x, (box[1] + box[3]) // 2)) < 128 for x in range(gray.width)]
+    runs, length = [], 0
+    for dark in row + [False]:
+        if dark:
+            length += 1
+        elif length:
+            runs.append(length)
+            length = 0
+    assert len(runs) == 3, runs
+    assert [round(run / 10) for run in runs] == [1, 3, 6], runs  # 方块宽 100、300、600 单位，字号 100

@@ -115,6 +115,7 @@ This file lists the notable changes to the board app and to inksync. The section
 
 ### Fixed
 
+- Export: On the Mac, text in exported PNG files, and in exported PDF files opened in Chrome or Edge, showed the wrong letters or none.
 - iPad: Writing with the Pencil in the iPad app brought up the Scribble palette in the bottom-left corner. Scribble is now on only while a text box is being edited. This needs the updated iPad app.
 - iPad: After the iPad turned to portrait, the ruler could not be dragged into the lower third of the screen.
 - iPad: The tool picker covered the buttons at the top left and top right when it was docked along the top or shrunk into a top corner. It now stays below them, and the buttons stay where they are.
