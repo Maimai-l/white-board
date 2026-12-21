@@ -1,190 +1,120 @@
 # 合作记忆（给 agent 看）
 
-CLAUDE.md 写的是长期规则；这里记的是和用户合作中学到的东西、踩过的坑、手上没做完的事。
-上下文压缩或新开会话之后，靠这份文件接上。**学到一条、踩到一个坑、留下一件没做完的事，当场写进来，
-和那次改动一起提交。** 过时的条目直接删，不留历史（历史在 git 里）。
+CLAUDE.md 写的是长期规则；这里记用户给的规则、踩过的坑、手上没做完的事。上下文压缩或新开会话之后，靠这份文件接上。
+学到一条、踩到一个坑、留下一件没做完的事，当场写进来，和那次改动一起提交；过时的直接删。
+
+**写法：** 只写规则和事实本身。不写用户原话，不写「用户 某日」这类出处和日期（git blame 里有），不写经过和感想。
 
 ## 接力顺序
 
 1. CLAUDE.md
 2. 本文件
 3. `docs/backlog/README.md`（每条需求的状态）和[白板需求池](https://claude.ai/artifact/SDGbJjVwBENjJ2mmUJVRuK)的「新需求」
-4. 反馈门铃 `Maimai-l/ops-exchange#1`（永不合并，backlog 030）：新会话先 `add_repo` 接上 ops-exchange、
-   `subscribe_pr_activity` 订阅它，再看上面有没有新的反馈评论。
+4. 反馈门铃 `Maimai-l/ops-exchange#1`（永不合并，backlog 030）：`add_repo` 接上 ops-exchange、
+   `subscribe_pr_activity` 订阅它，再看有没有新的反馈评论。
 5. 开着的 PR：`gh api "repos/Maimai-l/white-board/pulls?state=open" --jq '.[] | "\(.number) \(.title)"'`
 6. dev 最近一次运行和 appcast 最上面的版本：
    `gh api "repos/Maimai-l/white-board/actions/runs?branch=dev&per_page=1" --jq '.workflow_runs[0] | "\(.display_title) \(.conclusion)"'`，
    `curl -s https://maimai-l.github.io/white-board/appcast.xml | grep -o "shortVersionString>[^<]*" | head -1`
 
-## 用户的偏好（从反馈里学到的）
+## 规则
 
-- **界面照苹果的惯例。** 用户对不按惯例的界面反应很强烈：按钮背后的圆底、设计稿里没有的彩色圆点、
-  同一个界面两个地方设置同一样东西、两个弹窗叠在一起互相遮住，都被骂过。拿不准时按 macOS / iPadOS
-  系统设置和自带应用的做法。
-- **改界面先画设计稿**，用户确认再写代码，做完拿截图和设计稿对照。设计稿用 Artifact 的 Design 类型，
-  照应用自己的样子画；账号里的 ENDFIELD 设计系统是别的项目的，不用。
-- **能连白板的不只是 iPad**：局域网里任何设备的浏览器都能打开。管所有设备的地方写「其他设备」，不写 iPad。
-- **总设置和白板设置并存**，像 iPhone 的控制中心和系统设置：白板库左下角有完整的设置，白板设置面板里
-  常改的几项照样留着。
-- **需求池要看得到做了什么**（用户 2026-12-18：「需求池没有维护吗？我看不到你都做了哪些修复、改动」）。
-  需求池里有一节「最近的修复和改动」，每发一个有用户能察觉改动的 alpha，就在表的最上面加行：版本、改了什么、
-  在真机上怎么试、状态（等你试 / 已定 / 还没修好）。对话里随口提的修复也要进这张表，不只是 backlog 里的条目；
-  同时把「已转入 backlog」那张表对应行的状态改成最新的 alpha。只改文档的 alpha 不加行。
-- **Mac 界面字跟系统一模一样**（用户 2026-12-18 拿访达边栏对比）：只写 system-ui，13 号常规体，不加粗，
-  不点名苹方。这里拍的截图是 Linux 上的思源黑体，字形、字重都和 Mac 不同，不能拿来判断字体，要用户真机截图。
-- **不要用 ask_claudecode 这个 MCP**（用户 2026-12-21：「以后不要使用这个mcp。」）：不通过它请管用户电脑的会话
-  做事。**也不用远程控制接用户的电脑**（用户同日：「我不会允许你使用claudecode remote control.」）：
-  不调 request_computer_folder，不建议用户开 Remote Control。只能在 Mac 上看的东西（字体、红绿灯、打包、
-  更新）照旧写进发版检查表，等用户在真机上试。2026-12-21 已经发出的一张单（20261221-200624-ca42，请它把 M2 上的仓库开给
-  远程控制）不再跟进。
-- **alpha 自己发，不用问**（用户 2026-12-18：「你自己发alpha」）：界面改动照样先给截图，但 CI 绿了就自己合进 dev、
-  确认 alpha 发出去，再告诉用户版本号和要在真机上看什么。
-- **测试审校不要每周跑**（用户 2026-12-18）：发正式版之前、用户要求时才跑 bug 重放和独立审校
-  （docs/design/test-audit.zh-CN.md）。
-- **每台设备自己的偏好开关放在「更多」菜单**（Mac 工具栏的更多、iPad 笔具盘的「…」）：用手指绘图、形状识别、
-  页码滑条，各自记在这台设备上，只在用得上的白板上出现。
-- **iPad 上 Pencil 只用来写字**：界面控件（页码滑条）不响应 Pencil，只认手指和鼠标。
-- **Mac 窗口照 Mac 表单的惯例**：对话框后面变暗的地方能拖窗口，点暗处不关对话框。
-- **汇报用中文，先说结论**；发了 alpha 一定给版本号，并说明用户要在真机上试什么。用户在真机上验收，
-  发现问题会直接说「紧急」，紧急的先做。
-- **新功能都要有配套的测试**（用户 2026-12-10 明确说的）：不只是 bug，新功能的每个行为都要有黑盒测试。
-- **用户拿不准的交互，两种都做、用开关比较**：用户只有一台设备，「A/B 测试」就是同一台设备上切换着用。
-  开关放在「更多」菜单（每台设备自己记），用户定下来之后没选上的那种连同开关一起删掉。
-- **先当产品经理，再当工程师**（用户 2026-12-13：「你目前还是在以实现方式思考」）：新功能先写清
-  给谁用、在什么场景、现在怎么凑合、做到什么样算好（能检验的标准）、第一版做哪些不做哪些，
-  和用户对齐场景和优先级，再谈把手、算法这些做法。交互上的取舍拿场景来判断。
-- **控件要不用解释就看得懂**：用户把字号按钮上单独的「中」看成了语言。画稿时对每个控件问：第一次用的人
-  不看说明，能不能看出它是做什么的？不用单个汉字、缩写当按钮；字号显示图标和数字，鼠标停留显示名称和快捷键。
-- **设计要先想难的情况，不能只画顺利的样子**（文字输入的设计稿被退了四次才学到）：
-  - 画设计稿前先列难例清单：花背景和深色页面、扫描件、极端缩放、中文输入法组字、两台设备同时改、撤销、
-    用户手抖拖出的怪尺寸。每一条写明怎么处理，再画。
-  - 用真实材料（用户的 PDF、真实笔记）画和验证，不用专门挑的干净示范内容。
-  - 靠「认」的功能（识别线条、形状）先拿一批真实样例做原型、量乱认的比例，再决定做不做、做多大；
-    宁可漏认，不可乱认，并且给开关。
-  - 两种交互的区别要让用户一眼看出来：并排画「之前、过程中、之后」，能做成可操作的原型更好。
-  - 一次把完整规则交给用户看，不要用户挑一处改一处。
-- 需求的方式有好几种选择时先问用户选哪种（例如快速翻页选了右侧页码滑条），选定后自己定细节，在汇报里说明。
+**工具和权限**
+- 不用 ask_claudecode 这个 MCP。
+- 不用远程控制接用户的电脑：不调 request_computer_folder，不建议用户开 Remote Control。只能在 Mac 上看的东西
+  （字体、红绿灯、打包、更新）写进发版检查表，等用户在真机上试。
+- alpha 自己发，不用问：CI 绿了就合进 dev，确认 alpha 发出去，再告诉用户版本号和要在真机上看什么。
+- 测试审校（bug 重放和独立审校，docs/design/test-audit.zh-CN.md）只在发正式版前和用户要求时跑。
+
+**汇报**
+- 中文，先说结论。发了 alpha 一定给版本号和真机上要试什么。用户说「紧急」的先做。
+- 用户问进度、问问题时，先回答，再接着干活。
+- 需求池「最近的修复和改动」：每个有用户能察觉改动的 alpha 在表最上面加一行（版本、改了什么、怎么试、状态），
+  对话里顺手修的也算；同时更新「已转入 backlog」表的状态。只改文档的 alpha 不加。
+
+**产品和设计**
+- 先想产品再想做法：给谁用、什么场景、现在怎么凑合、做到什么样算好、第一版做什么不做什么，和用户对齐后再谈实现。
+- 改界面先出设计稿，确认后再写，做完拿截图对照。设计稿照应用自己的样子画，不用账号里的 ENDFIELD 设计系统。
+- 界面照苹果的惯例，拿不准时照系统设置和自带应用。不加设计稿里没有的装饰（按钮背后的圆底、彩色圆点），
+  不在两个地方设置同一样东西，弹窗不互相遮住。
+- 控件不用解释就看得懂：不用单个汉字、缩写当按钮；字号显示图标和数字；悬停显示名称和快捷键。
+- 设计先列难例再画：花背景和深色页面、扫描件、极端缩放、输入法组字、两台设备同时改、撤销、手抖拖出的怪尺寸。
+  用真实材料验证，不用挑过的干净示范。两种交互的区别并排画之前、过程中、之后。一次交出完整规则。
+- 靠「认」的功能先拿真实样例量乱认的比例再决定做不做；宁可漏认，不可乱认，并且给开关。
+- 拿不准的交互两种都做、用开关比较（用户只有一台设备），定下来后删掉没选上的那种和开关。
+- 需求有几种做法时先让用户选方向，细节自己定，在汇报里说明。
+- 能连白板的不只是 iPad：管所有设备的地方写「其他设备」。
+- 总设置（白板库里）和白板设置面板并存，常改的几项两边都有。
+- 每台设备自己的开关：Mac 在白板设置的「这台 Mac」，触摸设备在「更多」，iPad 在笔具盘「…」；只在用得上的白板上出现。
+- Mac 界面字和系统一样：只写 system-ui，13 号常规体，不加粗，不点名苹方。Linux 截图的字体不能用来判断，要真机截图。
+- Mac 窗口照表单惯例：对话框后面变暗处能拖窗口，点暗处不关对话框。
+- iPad 上 Pencil 只用来写字，界面控件只认手指和鼠标。
+- iPad 顶上一行（返回、右上角那组）笔具盘不进：ui.js 量出下沿交给 pkpicker 的 setTopRow，按钮永远不给笔具盘让位。
+- 文字框打字时没有框，只有光标，编辑完才显示框。
+- 外壳更新不问用户：Mac 有新外壳就直接交给 TrollStore 装，每份构建只自动装一次，没装上才提示。
+  手动更新在连接状态面板的「iPad App」一组。需要用户手动做一次才生效的东西，要在 Mac 端兜底或核实做了。
+
+**测试**
+- 每个新功能、每个 bug 都有黑盒测试；一个按钮出现在几处，每处都测。
+- 同步的测试看屏幕上画没画出来，不只看数据。
+- 合并前确认 e2e 三份在 PR 最新提交上都是 success。
+- 本地全套 e2e 要 30–40 分钟：改完先推到 CI（三份并行几分钟），本地只重跑失败的；跑全套时不要切换代码（stash）。
+- 只量一次的性能测试会误报，量几次取中位数。
 
 ## 踩过的坑
 
-- **iPad 顶上一行是笔具盘不进的地方**（用户 2026-12-21：「左上角右上角会遮盖按钮，而且很难看的没对齐」）：
-  以前笔具盘停在顶上时把右上角那组挤到它下面，挂在页面外面。现在 ui.js 量出返回按钮和右上角那组的下沿交给
-  pkpicker 的 setTopRow，笔具盘停靠、收角都在这条线下面，两组按钮永远不动。别再让按钮给笔具盘让位。
-- **手动更新外壳的入口在连接状态面板里**：「iPad App」一组 +「更新」（apple-magnifier:// 链接，新旧外壳都会交给
-  系统打开）。用户找不到手动更新的地方时，先看这里有没有出来（Mac 没带 IPA 时不出）。
-- **关掉文字工具不走换工具**：输入层的接管（setClaim）会留着，onDown 里必须先看 `this.active`，否则关掉之后
-  双击字还会进编辑。
-- **dev 上的运行没有通知。** 合并之后直接盯那次运行的结论
-  （`actions/runs?head_sha=<合并提交>&branch=dev`），不要只等 appcast 出新版本：失败了只会表现为「一直没出」。
-- **GitHub Pages 部署**：刚上传的包要过一会儿才出现在列表里；按名字过滤的查询和不过滤的列表更新快慢不同。
-  现在 ci.yml 等不过滤的列表、部署失败再重试（docs/design/ci-and-updates.zh-CN.md 3.3 节第 6 步）。
-- **macOS 构建机偶尔排不上**（「not acquired by Runner … even after multiple attempts」）：不是代码的问题，重跑一次。
-- **测命中、按住时长，要用真输入。** `support.FIRE` / `draw` 直接往 `#stage` 发事件，测不出盖在上面的界面
-  截走输入；Playwright 的 `tap()` 没有按住的时间。用 `finger_tap`、`finger_hold`、`finger_drag`、
-  `touch_frames`（CDP 真触摸）和 `pencil_stroke`（CDP 真笔）。
-- **iPad 会丢手指的 pointerup**（捕获被系统拿走时），手势里留下「幽灵手指」，缩放方向就乱了：
-  `input.js` 的 `dropStaleTouches` 管这个，别删。
-- **测 iPad 上 Pencil 之后紧接着用手指**：Pencil 抬起后 0.5 秒内手指算手掌（`PALM_GRACE`），测试里先等
-  `!whiteboard.input.penActive()`，不然手指被当成手掌忽略，看着像功能坏了。
-- **展开复制一条笔画（`{...stroke}`）会把 stroke.js 缓存的轮廓（`_pts` `_path` `_bbox`）一起带过去**：
-  点改了、轮廓没变，笔迹留在原处。新笔画要去掉 `_` 开头的字段（selection.js 的 `dropCache`）。
-- **`#ui > *` 给 `#ui` 的每个直接子元素都开了 `pointer-events: auto`**，权重比单个类名高：盖在白板上、平时不该接输入的
-  东西（页码滑条）要写成 `#ui > .xxx { pointer-events: none }`，否则它看不见也照样截走 Pencil 和鼠标。
-- **`el()` 的子元素会跳过 null，`node.append(null)` 却会插进一段文字「null」**：可能为空的元素
-  （例如白板库的返回按钮）先判断再 append。
-- **送进 perfect-freehand 的点不能抽稀**：轮廓是按点一路平滑出来的（streamline），少了点整条线往弯的内侧收、
-  收尾的急弯短一截。导出曾经先抽稀，和屏幕差到三十个单位。抽稀它输出的轮廓也不行（那是贝塞尔控制点）。
-- **窗口的 resize 事件不可靠**（iPad Safari 台前调度、分屏）：画布大小只在 resize 里量，窗口变了没收到就整幅拉伸。
-  pad.js 用 ResizeObserver 盯书写区域，落笔时再核对一次；测试里吞掉 resize 来模拟（test_window_resize.py）。
-- **测文档板别只用整数尺寸的纸**：真 A4 是 595.28 × 841.89，加起来有浮点尾数。服务端整块换白板时画布要原样
-  通过 inksync 的清洗（两位小数），`doc_canvas` 没取整时 11 页 A4 的空白页就删不掉。
-- **Pillow 的 `ImageDraw.polygon` 按 even-odd 填充**：笔画轮廓自己叠住的地方会破洞。要 nonzero 就交给 pdfium
-  画（inkraster.py 现在把 PDF 的内容流交给 pdfium 渲染）。
-- **macOS 机器排不到 15 分钟就取消**（2026-12-09 发 alpha 时连着两次）：`updates` 被取消不是代码问题，
-  `rerun-failed-jobs` 重跑。dev 上打包已经并进 updates，一次发布只排一次 macOS 的队。
-- **CI 的浏览器测试在容器里跑**（`docker exec`，见 `.github/actions/playwright`）：环境变量只有列出来的才进得去。
-  给 pytest 的设置用命令行参数（例如 `--shard`），别只靠环境变量；端到端分片第一次就因此每台都跑了全部。
-- **`page.wait_for_function` 不等 Promise**：函数返回 Promise 时当成真值马上返回。要等动画，等一个同步能读到的条件
-  （例如 `!whiteboard.viewAnim`）。
-- **导出的字要和屏幕用同一个字体**：Linux 上的 Chrome 把 `sans-serif` 当成 Arial（fontconfig 换成
-  Liberation Sans），不是 `fc-match sans-serif` 给的那个；textpdf 照 Chrome 的做法找。Mac 上屏幕和导出都是苹方。
-- **比字的像素要留一个像素的余地**：Skia 和 pdfium 栅格化各自取整，逐像素比文字边缘总有两三成对不上；
-  `test_text_export.py` 的 `missed` 允许差一个像素，字往下挪 4 像素就会失败（验证过）。
-- **同步的测试要看屏幕，不只看数据**：文字的同步测试以前只查对面 `whiteboard.state` 里有没有，用户在 iPad 上
-  看到的是没画出来（2026-12-13，先有的文字框 iPad 上不显示；Chromium 里重现不出来，加进了 WEBKIT_CASES）。
-- **iPad 上先有的文字不显示（2026-12-13，未解决）**：用户的 iPad 是 iPadOS 15.6，外壳是 2026-11-22 的构建
-  （从用户发回的日志的 User-Agent 看出来）。Chromium、CI 的 WebKit、后打开、重连补发、PDF 文档板都画得出来。
-  日志补上了：每行带日期；`hub.open` 记下每台设备收到几笔、几个文字框；`[诊断]` 带设备地址和 UA；事件处理里的
-  报错也上报（以前只打控制台）；页面载入后自查，整个在屏幕上却没画出来的文字框报「载入白板后有文字框没画出来」。
-  等用户在新 alpha 上重现一次，看这几行再定原因。
-- **日志要先能回答「是哪台、哪天、收到什么」**：用户问「你的日志可靠吗」时，旧日志只有时分秒、报错分不出设备、
-  页面上监听器的报错被吞掉。新加的排查记录都要带设备、日期，并且有测试证明真的写进了日志。
-- **文字工具可以按设备关掉**（2026-12-13，用户日常用时怕出 bug）：「更多」里的「文字工具」，localStorage
-  `whiteboard.textTool`，默认开。关掉只是没有入口，字照常画、同步、导出，套索照样能圈。笔具盘的 applyState
-  以前不给 tool 也会把工具换成钢笔，现在只改给了的字段。
-- **合并前看 e2e 真的在 PR 最新的提交上跑过、绿了**（2026-12-18 犯过）：最后一个提交只改文档时，CI 只跑 checks，
-  前面几个改代码的提交的运行又被后来的推送取消了，结果没跑 e2e 就合了，dev 红了、alpha 没发。合并前本地跑一遍 `make e2e`，
-  并且在 PR 最新提交的 check-runs 里确认 e2e 三份都是 success；不是就不合。
-- **一个功能的每个入口都要测**（2026-12-17，用户：「这种最基本的测试你都没有做，我怎么信任你的执行能力」）：
-  「前往」只测了编辑界面的连接面板，白板库「设置」里同一个按钮点了没反应。做完一个按钮，列出它出现的所有地方，每处一个黑盒测试。
-- **`hidden` 属性会被 CSS 的 display 盖掉**：`.icon-btn`、`.tf-btn`、`.pk-el` 这些自己写了 display，设 `hidden` 没用，
-  要用 `style.display = "none"`。测试里查「看不见」才发现得了。
-- **笔具盘那份实现靠自己的画布关面板**：画布被我们摘掉了，所以点白板关面板要我们自己接（pkpicker.js 里 window 的 pointerdown）。
-  它的 `applyState` 以前不给 tool 也会把工具换成钢笔。
-- **iPad 上的随手写由 WebKit 挂在 WKContentView 上**（UIIndirectScribbleInteraction），挂在 webView 上的 UIScribbleInteraction
-  拦不住（推断，等真机确认）。外壳收 `scribbleOn` / `scribbleOff` 摘下、挂回。
-- **转屏时 resize 可能在画布换好大小之前来**：量画布大小用 ResizeObserver，不只听 resize。
-- **contenteditable 末尾垫着的换行不是字**：行尾回车后 Chromium 在 pre-wrap 里是 "hello\n\n"，WebKit 垫一个
-  `<br>` 而且套在最后一个 span 里。readEditor 读的时候去掉它，open 时字以换行结尾要再垫回去。
-- **两个页面的测试里，不在最前面的那个 Chromium 不跑动画帧**：在它上面点了按钮要等动画的，先 `bring_to_front()`。
-- **真手指的触摸落在 `#stage` 里面的画布上**，不是 `#stage` 本身：判断用 `stage.contains(target)`。
-- **只量一次的性能测试会误报**：CI 共享机器偶尔一抖，量几次取中位数。
-- **提交说明只能写英文**（tests/test_release_notes.py 会拦），推之前跑 `make checks`；不能 force push。
-- **外壳更新不问用户**（用户 2026-12-21：「本来就应该强制做的你为什么没有做」）：外壳只跟着自己的 Mac 走，
-  Mac 有新外壳就直接交给 TrollStore 装，每份构建只自动装一次，没装上才弹提示。教训：照搬一般 App「弹窗问用户」的
-  习惯前先想这一步对用户有没有用；需要用户点一下才生效的东西，用户不点就等于没修（随手写的「字」就卡在这里）。
-- **iPad 外壳的更新由 Mac 决定**（2026-12-13 重做）：用户的外壳是 dev 8bb640b 的构建 20261122.093530，正好早于
-  指纹逻辑（4d8f94c），只会比版本号，alpha 之间永远不提示；当初「手动重装一次」用户没做，我也没核实。
-  现在外壳带 `build`、`rev` 来问，Mac 回 `update`；旧外壳靠 User-Agent 认出来，`version` 写成「1.3.0.<构建号>」
-  逼它提示。教训：需要用户手动做一次才生效的升级，要么在 Mac 端兜底，要么核实做了，不能只告诉一声。
-  判断外壳是不是旧的，看 `ipad/` 的改动和日志 User-Agent 里的构建号对应哪次 CI，不要看日期就说旧。
-
-- **性能先量再改，量主线程不只量自己的代码**（backlog 028）：`tools/pan_bench.py` 拖动、缩放、文档翻页，报帧间隔、
-  渲染器耗时、浏览器的主线程耗时和画布画了几次。拖动卡的大头不在渲染器的 JS，而在整张 2 倍屏画布每帧都变一次
-  （重画也好、drawImage 自己挪自己也好）。所以手势中用 CSS 挪画布、停下再补。模拟（无 GPU、降速 4 倍）只能比前后，
-  真机感觉要用户看，诊断面板有「画布 整屏 / 挪图层 / 补边」一行。
-- **WebKit 能在这台容器里跑**：`python3 -m playwright install webkit` 再 `python3 -m playwright install-deps webkit`
-  （装系统库），之后 `make webkit` 或 `WB_BROWSER=webkit make e2e PYTEST_ARGS=...`。CI 的 WebKit 红了先在本地重现。
-- **WebKit 里截屏可能早一帧**：刚发的手指事件要下一帧才画出来，截屏前先等两帧 rAF；等「停下」要连着两帧视野不变，
-  不然会在惯性的两帧之间截到。用合成指针事件拖，松手时速度快、带惯性：要停在哪就松手前停住 160 ms。
-- **e2e 里笔写完马上用手指拖不动**：笔离开后 500 ms 内的手指算手掌（PALM_GRACE），测试要先等过去。
-- **要别的设备「在某个时刻」发来一笔**：在那台页面里用 setTimeout 排好事件、马上返回（test_pan_render 的
-  LATER_STROKE），别在 Python 里同步画，那样手势会停下来等。
+- **dev 上的运行没有通知**：合并后盯那次运行（`actions/runs?head_sha=<合并提交>&branch=dev`），失败只表现为「一直没出新版本」。
+- **GitHub Pages 部署**：刚上传的包要过一会儿才出现在列表里，ci.yml 等不过滤的列表、失败重试。
+- **macOS 构建机排不上**（「not acquired by Runner」或排 15 分钟被取消）：不是代码问题，`rerun-failed-jobs`。
+- **测命中、按住时长要用真输入**：`support.FIRE` / `draw` 直接往 `#stage` 发事件，测不出盖在上面的界面截走输入；
+  用 `finger_tap`、`finger_hold`、`finger_drag`、`touch_frames`（CDP 真触摸）和 `pencil_stroke`（CDP 真笔）。
+- **iPad 会丢手指的 pointerup**：`input.js` 的 `dropStaleTouches` 清幽灵手指，别删。
+- **Pencil 抬起后 0.5 秒内的手指算手掌**（`PALM_GRACE`）：测试里先等 `!whiteboard.input.penActive()`。
+- **展开复制笔画（`{...stroke}`）会带上缓存的轮廓**（`_pts` `_path` `_bbox`）：新笔画去掉 `_` 开头的字段（`dropCache`）。
+- **`#ui > *` 开了 `pointer-events: auto`**：不该接输入的覆盖层写 `#ui > .xxx { pointer-events: none }`。
+- **`node.append(null)` 会插入文字「null」**（`el()` 会跳过 null）：可能为空的先判断。
+- **送进 perfect-freehand 的点不能抽稀**，它输出的轮廓也不能抽稀（是贝塞尔控制点）。
+- **resize 事件不可靠**（台前调度、分屏、转屏）：画布大小用 ResizeObserver 量，落笔时再核对。
+- **文档板测试别只用整数尺寸的纸**：A4 是 595.28 × 841.89；画布要原样通过 inksync 的两位小数清洗（`doc_canvas` 取整）。
+- **Pillow 的 `ImageDraw.polygon` 按 even-odd 填充**：要 nonzero 交给 pdfium 画（inkraster.py）。
+- **CI 的浏览器测试在容器里跑**：环境变量只有列出来的才进得去，给 pytest 的设置用命令行参数。
+- **`page.wait_for_function` 不等 Promise**：等一个同步能读到的条件（例如 `!whiteboard.viewAnim`）。
+- **导出的字和屏幕用同一个字体**：Linux 上 Chrome 把 `sans-serif` 当 Arial（Liberation Sans），textpdf 照 Chrome 找；Mac 上都是苹方。
+- **比字的像素留一个像素余地**：Skia 和 pdfium 各自取整（`test_text_export.py` 的 `missed`）。
+- **iPad 上先有的文字不显示（未解决）**：用户 iPad 是 iPadOS 15.6；Chromium、WebKit 都画得出来。日志已补
+  （`hub.open` 记收到几笔几个文字框，`[诊断]` 带设备，页面自查报「载入白板后有文字框没画出来」），等真机重现看日志。
+- **日志要能回答哪台、哪天、收到什么**，新加的排查记录要有测试证明真写进了日志。
+- **关掉文字工具不走换工具**：输入层的接管还在，`onDown` 先看 `this.active`。
+- **`hidden` 会被 CSS 的 display 盖掉**（`.icon-btn`、`.tf-btn`、`.pk-el`）：用 `style.display = "none"`。
+- **笔具盘那份实现靠自己的画布关面板**，画布被摘掉了，点白板关面板由 pkpicker.js 的 window pointerdown 接；
+  它的 `applyState` 只改给了的字段。
+- **iPad 随手写挂在 WKContentView 上**（推断，待真机确认）：外壳收 `scribbleOn` / `scribbleOff` 摘下、挂回。
+- **contenteditable 末尾垫的换行不是字**：Chromium 是多一个 `\n`，WebKit 是最后一个 span 里的 `<br>`；readEditor 去掉，open 时垫回。
+- **两个页面的测试里，后面那个 Chromium 不跑动画帧**：要等动画的先 `bring_to_front()`。
+- **真手指落在 `#stage` 里面的画布上**：用 `stage.contains(target)`。
+- **提交说明只能写英文**，推之前跑 `make checks`（含 ruff format --check）；不能 force push。
+- **外壳是不是旧的**，看 `ipad/` 的改动和日志 User-Agent 里的构建号对应哪次 CI，不看日期。
+- **性能先量再改，量主线程**：`tools/pan_bench.py`。拖动卡的大头是整张 2 倍屏画布每帧都变，手势中用 CSS 挪画布、停下再补。
+  模拟只能比前后，真机感觉看诊断面板「画布 整屏 / 挪图层 / 补边」。
+- **WebKit 能在容器里跑**：`python3 -m playwright install webkit && python3 -m playwright install-deps webkit`，再 `make webkit`。
+- **WebKit 截屏可能早一帧**：先等两帧 rAF；等「停下」要连着两帧视野不变；要停在哪就松手前停住 160 ms。
+- **要别的设备在某个时刻发来一笔**：在那台页面里用 setTimeout 排好事件（test_pan_render 的 LATER_STROKE）。
+- **Mac 顶栏下的选项条（`#props`）**：面板、缩放菜单碰到它就从它下沿开（`placePanel`、showMenu 的 `avoid`），
+  消息条在它下面（`--strip-bottom`）；导出调范围时和工具一起藏起来。
+- **e2e 的分片按 `tests/e2e/durations.json` 分**：新加测试文件要补进去，缺三个以上 `make fast` 会失败。
 
 ## 手上没做完的事
 
+- Mac 界面重新设计（backlog 025）：原型 https://claude.ai/artifact/TtFvMWJjLxX3XCedScLiWj ，
+  画面 https://claude.ai/artifact/J5creKwDbtwGtYeFdu1Zm1 。分五步，第一步（顶栏）已合进 dev；下一步是选择工具和文字。
+  原型的 `#review=0&w=1280&h=800&theme=light&state=pen` 这类地址能直接渲染每个状态，用来对照截图。
 - 反馈和日志（backlog 030）：设计稿 https://claude.ai/artifact/TCvGRdJyYVjzBHWPxdGS1s 等用户确认；App 不存令牌，
   用 Mac 上已登录的 `git` / `gh` 推到 ops-exchange 的 `whiteboard-feedback` 分支并在 #1 上评论。
-- Mac 界面重新设计（backlog 025）：设计稿回来了（原型 https://claude.ai/artifact/TtFvMWJjLxX3XCedScLiWj ，
-  画面 https://claude.ai/artifact/J5creKwDbtwGtYeFdu1Zm1 ），分五步做，见 025 的「进展」。第一步（顶栏）做完；
-  下一步是选择工具和文字，**文字框打字时没有框、只有光标，编辑完才显示框**（用户 2026-12-21 指出原型这点不优雅）。
-  对照截图的办法：原型的 `#review=0&w=1280&h=800&theme=light&state=pen` 这类地址能直接渲染每个状态。
-- 在 PDF、图片页上粘贴图片、能调位置，照 Canva 的操作（用户 2026-12-21 提的，还没写 backlog，排在反馈之后）。
-- iPad 尺寸的导出对话框：需要先画设计稿给用户确认，还没开始。
-- iPad 拖动、翻页、缩放卡（backlog 028）：第一步（手势中 CSS 挪画布）在 claude/ipad-pan-perf；等用户真机感觉。
-  还卡就做「画布比屏幕大一圈」，补边更少。
-- 文字输入与编辑（backlog 023）：alpha 1.3.0-alpha.20261213.133823 已发布；等用户在真机上试随手写、Mac 导出 PDF
-  里的苹方（日志里 `textpdf.font_chain` 那一行说明用了哪个字体文件）。
-- 认 PDF 填写线（backlog 024）：先做原型量准确率，要用户提供几份真实的作业或讲义 PDF。
-- 等用户在真机上确认的（发版检查表里有对应条目）：
-  - 白板库里点一下打开白板、长按文档页加空白页、页码滑条（含 Pencil 不拖滑条）；
-  - 双指缩放方向（幽灵手指的修复）；
-  - Mac 上导入对话框后面拖动窗口；
-  - 外壳在 alpha 之间提示更新（要先手动重装一次外壳）；
-  - 文档白板页间空隙写不上（alpha 1.3.0-alpha.20261202.042208）；
-  - 套索：圈选、拖动、拉角、双指捏合、菜单、粘贴、Mac 右键和快捷键（alpha 1.3.0-alpha.20261202.043726）。
-  - 导出和屏幕对得上：同一块白板导出 PDF 和 PNG，和屏幕上对照收尾的弯、交叉处，PNG 没有白圈白缝
-    （alpha 1.3.0-alpha.20261206.061730）；
-  - 跳到其他设备在看的地方：两端的设备名单和「前往」；空白页删得掉（用户那块 11 页 A4 的白板）；iPad 半屏 Safari
-    笔迹落在笔尖底下（不行就要「[诊断]」日志）（三项都在 alpha 1.3.0-alpha.20261209.145718）；
-  - 白板库顶上的返回按钮「‹ 白板名」：Mac 窗口里点它不拖动窗口、iPad 上手指点它回到白板（alpha 1.3.0-alpha.20261204.101621）。
+- 在 PDF、图片页上粘贴图片、能调位置，照 Canva 的操作：还没写 backlog，排在反馈之后。
+- iPad 尺寸的导出对话框：要先出设计稿。
+- iPad 拖动、翻页、缩放卡（backlog 028）：等用户真机感觉；还卡就做「画布比屏幕大一圈」。
+- 认 PDF 填写线（backlog 024）：先做原型量准确率，要用户提供真实的作业或讲义 PDF。
+- 等用户在真机上确认的（发版检查表里有对应条目）：文字输入和随手写、Mac 导出 PDF 里的字体（日志 `textpdf.font_chain`）、
+  白板库点一下打开、长按加空白页、页码滑条、双指缩放方向、导入对话框后面拖窗口、页间空隙写不上、套索、
+  导出和屏幕对得上、跳到其他设备在看的地方、空白页删得掉、iPad 半屏笔迹位置、白板库的返回按钮、
+  手指选中文字框、笔具盘不挡顶上一行、手动更新外壳、iPad 拖动性能、Mac 新顶栏。
