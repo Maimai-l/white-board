@@ -9,8 +9,10 @@ CLAUDE.md 写的是长期规则；这里记的是和用户合作中学到的东�
 1. CLAUDE.md
 2. 本文件
 3. `docs/backlog/README.md`（每条需求的状态）和[白板需求池](https://claude.ai/artifact/SDGbJjVwBENjJ2mmUJVRuK)的「新需求」
-4. 开着的 PR：`gh api "repos/Maimai-l/white-board/pulls?state=open" --jq '.[] | "\(.number) \(.title)"'`
-5. dev 最近一次运行和 appcast 最上面的版本：
+4. 反馈门铃 `Maimai-l/ops-exchange#1`（永不合并，backlog 030）：新会话先 `add_repo` 接上 ops-exchange、
+   `subscribe_pr_activity` 订阅它，再看上面有没有新的反馈评论。
+5. 开着的 PR：`gh api "repos/Maimai-l/white-board/pulls?state=open" --jq '.[] | "\(.number) \(.title)"'`
+6. dev 最近一次运行和 appcast 最上面的版本：
    `gh api "repos/Maimai-l/white-board/actions/runs?branch=dev&per_page=1" --jq '.workflow_runs[0] | "\(.display_title) \(.conclusion)"'`，
    `curl -s https://maimai-l.github.io/white-board/appcast.xml | grep -o "shortVersionString>[^<]*" | head -1`
 
