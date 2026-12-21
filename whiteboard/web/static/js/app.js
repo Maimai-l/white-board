@@ -227,7 +227,8 @@ class App extends InkPad {
       // 单个字母切工具：P 钢笔、M 马克笔、H 荧光笔、E 橡皮擦、L 套索、T 文字（工具按钮右下角标着）
       if (!meta && !event.altKey && !event.shiftKey && !event.repeat) {
         const key = event.key.toUpperCase();
-        const tool = Object.keys(TOOL_KEYS).find((name) => TOOL_KEYS[name] === key);
+        // V 也是选择（Mac 顶栏上第一件工具，现在由套索担当），L 照旧
+        const tool = Object.keys(TOOL_KEYS).find((name) => TOOL_KEYS[name] === key) || (key === "V" ? "lasso" : null);
         if (tool) {
           event.preventDefault();
           this.ui.selectTool(tool);

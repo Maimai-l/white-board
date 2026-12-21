@@ -85,7 +85,7 @@ def test_the_back_button_follows_the_board_another_device_switched_to(browser, s
     """iPad 开着白板库时 Mac 换了一块白板：按钮换成那块的名字，点它就回到那块白板。"""
     mac, ipad = open_pages(browser, server.port)
     first = ipad.evaluate("() => whiteboard.state.id")
-    ipad.tap('#topleft button[title="白板库"]')
+    ipad.tap('#topleft button[aria-label="白板库"]')
     ipad.wait_for_selector(BACK)
     second = new_board(mac, "笔记")
     assert second != first
@@ -101,7 +101,7 @@ def test_the_back_button_sits_above_the_large_title_on_the_ipad(browser, server)
     """iPad 上像系统的导航栏：返回在左上，大标题在它下面一行；按钮高 44。"""
     _mac, ipad = open_pages(browser, server.port)
     board = ipad.evaluate("() => whiteboard.state.id")
-    ipad.tap('#topleft button[title="白板库"]')
+    ipad.tap('#topleft button[aria-label="白板库"]')
     ipad.wait_for_selector(BACK)
     ipad.wait_for_function("() => document.getAnimations().every(a => a.playState !== 'running')")
     back_box, title_box = ipad.locator(BACK).bounding_box(), ipad.locator(TITLE).bounding_box()

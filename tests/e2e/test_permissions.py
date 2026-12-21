@@ -9,8 +9,9 @@ from e2e.support import TABLET_UA, as_native, open_mac, open_touch, prepare, ser
 
 # 顶栏（Mac）或左右上角（触摸设备）里的入口；触摸设备上第一个是连接状态，不算
 ENTRIES = (
-    "() => [...document.querySelectorAll('#topbar button, #topleft button, #topright button')]"
-    ".filter(b => b.id !== 'status' || document.documentElement.dataset.chrome === 'bar').map(b => b.title)"
+    "() => [...document.querySelectorAll('#topbar .bar-l button, #topleft button, #topright button')]"
+    ".filter(b => b.id !== 'status' || document.documentElement.dataset.chrome === 'bar')"
+    ".map(b => b.getAttribute('aria-label') || b.title)"
 )
 MORE_LABELS = "() => [...document.querySelectorAll('.menu .menu-label')].map(n => n.textContent)"
 
@@ -29,7 +30,7 @@ def test_permission_switches_are_separate(browser, server):
     """四项权限各一个开关，互不牵连，改的是本地进程里的配置。"""
     mac = open_mac(browser, server.port)
     as_native(mac)
-    mac.click('#topright button[title="白板设置"]')
+    mac.click('#topright button[aria-label="白板设置"]')
     mac.wait_for_selector(".panel-settings .perm-row")
 
     rows = "() => [...document.querySelectorAll('.panel-settings .perm-row input')].map(i => i.checked)"
@@ -71,13 +72,12 @@ def test_the_ui_only_draws_the_entries_it_is_allowed(browser, server):
     assert mac.evaluate(ENTRIES) == ["白板库", "导出", "白板设置"]
     as_native(mac)
     assert mac.evaluate(ENTRIES) == ["白板库", "连接其他设备", "导出", "白板设置"]
-    assert "关于白板" not in more_menu(mac)  # 在菜单栏的应用菜单里
+    assert mac.locator('#topbar button[aria-label="更多"]').count() == 0  # 关于白板在菜单栏的应用菜单里
 
     # 装成局域网里的别的设备：把服务端发下来的那份清单改成只有 export
     mac.add_init_script("delete window.pywebview;")  # 别的设备不是本地进程
     serve_with_perms(mac, "export")
     assert mac.evaluate(ENTRIES) == ["导出"]
-    assert "关于白板" not in more_menu(mac)
 
     # 没有任何权限时，一个入口都不画
     serve_with_perms(mac, "")
@@ -91,7 +91,7 @@ def test_clear_is_missing_from_the_more_menu_without_the_permission(browser, ser
 
     serve_with_perms(ipad, "export manage settings")
     assert "清空白板…" not in more_menu(ipad)
-    assert ipad.locator('#toolbar button[title="撤销"]').count() == 1  # 别的按钮照旧
+    assert ipad.locator('#toolbar button[aria-label="撤销"]').count() == 1  # 别的按钮照旧
 
 
 def test_permission_changes_update_a_connected_page(browser, server, monkeypatch):
@@ -102,7 +102,7 @@ def test_permission_changes_update_a_connected_page(browser, server, monkeypatch
     page = prepare(browser.new_context(user_agent=TABLET_UA, has_touch=True).new_page())
     page.goto(f"http://127.0.0.1:{server.port}/?role=ipad")
     wait_online(page)
-    library = 'button[title="白板库"]'
+    library = 'button[aria-label="白板库"]'
     assert page.query_selector(library) is None
     assert "清空白板…" not in more_menu(page)
 
@@ -114,4 +114,4 @@ def test_permission_changes_update_a_connected_page(browser, server, monkeypatch
 
     server.config.set_remote_permission("manage", False)
     server.refresh_permissions()
-    page.wait_for_function("() => !document.querySelector('button[title=\"白板库\"]')")
+    page.wait_for_function("() => !document.querySelector('button[aria-label=\"白板库\"]')")

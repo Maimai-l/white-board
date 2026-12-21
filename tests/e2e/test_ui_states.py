@@ -230,17 +230,17 @@ def test_mac_editor_states(browser, server, size_name):
     blank = (w // 2, h // 2 - 40)
     problems += check(page, f"{size_name}-editor")
 
-    page.click('#toolbar button[title="橡皮擦"]')
+    page.click('#toolbar button[aria-label="橡皮擦"]')
     problems += check(page, f"{size_name}-eraser")
-    page.click('#toolbar button[title="套索"]')
+    page.click('#toolbar button[aria-label="选择"]')
     problems += check(page, f"{size_name}-lasso")
-    page.click('#toolbar button[title="钢笔"]')
+    page.click('#toolbar button[aria-label="钢笔"]')
 
-    page.click('#toolbar button[title="更多"]')
-    problems += check(page, f"{size_name}-more")
+    page.click("#zoombar .zoom-val")
+    problems += check(page, f"{size_name}-zoom-menu")
     page.keyboard.press("Escape")
 
-    page.click('#topbar button[title="白板设置"]')
+    page.click('#topbar button[aria-label="白板设置"]')
     problems += check(page, f"{size_name}-settings")
     page.keyboard.press("Escape")
     page.click("#status")
@@ -256,7 +256,7 @@ def test_mac_editor_states(browser, server, size_name):
     problems += check(page, f"{size_name}-notice")
     page.evaluate("() => document.querySelectorAll('.notice').forEach(n => n.remove())")
 
-    page.click('#topbar button[title="导出"]')
+    page.click('#topbar button[aria-label="导出"]')
     page.wait_for_selector(".export-card")
     problems += check(page, f"{size_name}-export")
     page.click('.export-seg button:has-text("整张长图")')
@@ -279,13 +279,13 @@ def test_mac_editor_states(browser, server, size_name):
     page.evaluate("() => whiteboard.ui.showDrop(null)")
 
     # 按 Esc 关掉面板之后，按钮上不留焦点框
-    page.click('#topbar button[title="白板设置"]')
+    page.click('#topbar button[aria-label="白板设置"]')
     page.keyboard.press("Escape")
     assert page.evaluate("() => !document.activeElement.closest('#topbar')"), "按 Esc 之后焦点还留在顶栏按钮上"
 
     # 弹出层都能按 Esc、点外面关上
-    problems += closes(page, lambda: page.click('#toolbar button[title="更多"]'), ".menu", blank, size_name)
-    problems += closes(page, lambda: page.click('#topbar button[title="白板设置"]'), ".panel", blank, size_name)
+    problems += closes(page, lambda: page.click("#zoombar .zoom-val"), ".menu", blank, size_name)
+    problems += closes(page, lambda: page.click('#topbar button[aria-label="白板设置"]'), ".panel", blank, size_name)
     problems += closes(page, lambda: page.click("#status"), ".panel", blank, size_name)
     assert not problems, "\n".join(problems)
 
@@ -358,17 +358,17 @@ def test_ipad_states(browser, server, size_name):
     wait_online(page)
     page.wait_for_selector("#pk-host .pk-picker", timeout=20000)
     problems = check(page, f"{size_name}-editor")
-    page.tap('#topright button[title="白板设置"]')
+    page.tap('#topright button[aria-label="白板设置"]')
     problems += check(page, f"{size_name}-settings")
     page.keyboard.press("Escape")
     page.tap("#status")
     problems += check(page, f"{size_name}-status")
     page.keyboard.press("Escape")
-    page.tap('#topright button[title="导出"]')
+    page.tap('#topright button[aria-label="导出"]')
     page.wait_for_selector(".export-card")
     problems += check(page, f"{size_name}-export")
     page.tap('.export-footer button:has-text("取消")')
-    page.tap('#topleft button[title="白板库"]')
+    page.tap('#topleft button[aria-label="白板库"]')
     page.wait_for_selector(".gallery.library")
     problems += check(page, f"{size_name}-library")
     page.tap(".lib-new")

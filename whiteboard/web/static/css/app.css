@@ -2526,183 +2526,280 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
   #pk-host .pk-tool.pk-bump .pk-tool-art { animation: none; }
 }
 
-/* ------------------------------------------- Mac：照 Excalidraw 摆的工具栏 */
+/* ------------------------------------------- Mac：一条实色顶栏（2026-12-21 重新设计） */
 
 /*
- * 顶上一行不再是磨砂的一条：白板一直铺到窗口顶边，上面浮着几块（Excalidraw 的摆法）。
- * 左边一块是白板库按钮和白板名，正中一块是工具，右边一块是连接、导出、设置；三块都是
- * 36 高、上沿离窗口顶边 8，和红绿灯在同一条中线上（titlebar.py：52 高的顶栏里居中）。
- * 左边属性面板，左下角缩放和撤销重做。块是实色底、三层很淡的阴影；按钮 32 点、
- * 6 点圆角，图标 18 点、线细一点；选中是强调色浅底，按钮右下角一个小字母标快捷键。
- * 触摸设备（data-chrome="touch"）还是底部那一条，见上面。
+ * 照用户给的设计稿（mac-chrome.js 开头有链接）：52 高的实色顶栏，底下一道细线。左边红绿灯、白板库、
+ * 白板名和文件夹；正中一组工具（分段控件，选中的那格白底），右边紧挨着撤销重做；右边缩放、连接、导出、设置。
+ * 工具下面浮着选项条（颜色、粗细、擦法）。按钮 28 高、6 圆角，悬停一层很淡的灰，按下深一点。
+ * 触摸设备（data-chrome="touch"）还是底部那一条，不受影响。
  */
 :root[data-chrome="bar"] {
-  --island-bg: #ffffff;
-  --island-shadow: 0 0 1px rgba(0, 0, 0, .17), 0 0 3px rgba(0, 0, 0, .08), 0 7px 14px rgba(0, 0, 0, .05);
-  --island-radius: 8px;
-  --island-btn: rgba(120, 120, 128, .08);
-  --tool-key: rgba(60, 60, 67, .42);
+  --mac-bar: #f8f8f9;
+  --mac-line: rgba(0, 0, 0, .1);
+  --mac-fill: rgba(0, 0, 0, .05);
+  --mac-fill-2: rgba(0, 0, 0, .085);
+  --mac-track: rgba(0, 0, 0, .06);
+  --mac-seg-on: #fff;
+  --mac-seg-edge: 0 0 0 .5px rgba(0, 0, 0, .05), 0 1px 2.5px rgba(0, 0, 0, .16);
+  --mac-raised: #fff;
+  --mac-text: #1d1d1f;
+  --mac-text-2: rgba(29, 29, 31, .6);
+  --mac-text-3: rgba(29, 29, 31, .36);
+  --mac-strip-shadow: 0 0 0 .5px rgba(0, 0, 0, .13), 0 4px 14px rgba(0, 0, 0, .09), 0 1px 2px rgba(0, 0, 0, .05);
+  --mac-tip: rgba(40, 40, 44, .94);
+  --mac-ease: cubic-bezier(.2, .8, .2, 1);
 }
 @media (prefers-color-scheme: dark) {
   :root[data-chrome="bar"] {
-    --island-bg: #232329;
-    --island-shadow: 0 0 1px rgba(0, 0, 0, .6), 0 0 3px rgba(0, 0, 0, .3), 0 7px 14px rgba(0, 0, 0, .25);
-    --island-btn: rgba(235, 235, 245, .08);
-    --tool-key: rgba(235, 235, 245, .38);
+    --mac-bar: #29292c;
+    --mac-line: rgba(255, 255, 255, .11);
+    --mac-fill: rgba(255, 255, 255, .07);
+    --mac-fill-2: rgba(255, 255, 255, .11);
+    --mac-track: rgba(255, 255, 255, .07);
+    --mac-seg-on: rgba(255, 255, 255, .19);
+    --mac-seg-edge: 0 0 0 .5px rgba(255, 255, 255, .06), 0 1px 2px rgba(0, 0, 0, .3);
+    --mac-raised: #2f2f32;
+    --mac-text: #f5f5f7;
+    --mac-text-2: rgba(235, 235, 245, .62);
+    --mac-text-3: rgba(235, 235, 245, .34);
+    --mac-strip-shadow: 0 0 0 .5px rgba(0, 0, 0, .6), inset 0 0 0 .5px rgba(255, 255, 255, .1), 0 4px 14px rgba(0, 0, 0, .28);
+    --mac-tip: rgba(72, 72, 76, .96);
   }
 }
-.top-island { display: flex; align-items: center; min-width: 0; }
-:root[data-chrome="bar"] #toolbar,
-:root[data-chrome="bar"] #zoombar,
-:root[data-chrome="bar"] #historybar,
-:root[data-chrome="bar"] #props,
-:root[data-chrome="bar"] .top-island,
-:root[data-chrome="bar"] #topbar #topright {
-  border: 0;
-  border-radius: var(--island-radius);
-  background: var(--island-bg);
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-  box-shadow: var(--island-shadow);
-}
-:root[data-chrome="bar"] #toolbar,
-:root[data-chrome="bar"] #zoombar,
-:root[data-chrome="bar"] #historybar,
-:root[data-chrome="bar"] .top-island,
-:root[data-chrome="bar"] #topbar #topright { padding: 2px; gap: 2px; height: 36px; }
 
-/* 顶上一行：透明，只是拖动窗口的地方；块浮在白板上 */
+/* 顶栏：三栏，中间那栏按窗口居中 */
 :root[data-chrome="bar"] #topbar {
-  background: none;
-  border-bottom: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 12px;
+  gap: 0 12px;
+  padding: 0 10px;
+  background: var(--mac-bar);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
-  padding: 0 12px 0 calc(12px + var(--lights));
+  border-bottom: 1px solid var(--mac-line);
+  color: var(--mac-text);
 }
-:root[data-chrome="bar"][data-drawing] #topbar { background: none; }
-:root[data-chrome="bar"] .top-island { padding-right: 12px; }
-:root[data-chrome="bar"] .top-island .topbar-title { margin-left: 6px; }
-:root[data-chrome="bar"] #topbar .icon-btn,
-:root[data-chrome="bar"] #toolbar .icon-btn,
-:root[data-chrome="bar"] #zoombar .icon-btn,
-:root[data-chrome="bar"] #historybar .icon-btn {
-  width: 32px;
-  height: 32px;
-  border-radius: 6px;
-  color: var(--on-surface);
-}
-:root[data-chrome="bar"] #topbar .icon-btn svg,
-:root[data-chrome="bar"] #toolbar .icon-btn svg,
-:root[data-chrome="bar"] #historybar .icon-btn svg { width: 18px; height: 18px; stroke-width: 1.6; }
-:root[data-chrome="bar"] #zoombar .icon-btn svg { width: 16px; height: 16px; stroke-width: 1.6; }
-:root[data-chrome="bar"] #toolbar {
-  top: 8px;
-  bottom: auto;
-  left: 50%;
-  z-index: 2;
-}
-:root[data-chrome="bar"] #toolbar .icon-btn.active { background: var(--primary-tint); color: var(--primary); }
-:root[data-chrome="bar"] #toolbar .sep,
-:root[data-chrome="bar"] #zoombar .sep { height: 18px; margin: 0 3px; }
-:root[data-chrome="bar"] .icon-btn[disabled] { color: var(--on-surface-variant); opacity: .45; cursor: default; }
-.tool-key {
-  position: absolute;
-  right: 2px;
-  bottom: 1px;
-  font-size: 8.5px;
-  line-height: 1;
-  font-weight: 400;
-  color: var(--tool-key);
-  pointer-events: none;
-}
-:root[data-chrome="bar"] #toolbar .icon-btn.active .tool-key { color: var(--primary); opacity: .8; }
-@media (max-width: 1080px) {
-  :root[data-chrome="bar"] #toolbar { left: 50%; }
-}
+:root[data-chrome="bar"][data-drawing] #topbar { background: var(--mac-bar); }
+.bar-l, .bar-c, .bar-r { display: flex; align-items: center; min-width: 0; }
+/* 红绿灯让在左边那栏里，中间那栏照样按整个窗口居中 */
+.bar-l { gap: 4px; padding-left: var(--lights); }
+.bar-c { position: relative; }
+.bar-c > .grp { position: absolute; left: 100%; margin-left: 8px; }
+.bar-r { gap: 10px; justify-content: flex-end; }
+.grp { display: flex; align-items: center; gap: 1px; }
+:root[data-chrome="bar"] #topbar #topright { display: flex; gap: 1px; padding: 0; background: none; border: 0; box-shadow: none; }
+:root[data-chrome="bar"] .topbar-title { margin-left: 0; padding: 0 6px; line-height: 1.22; }
+:root[data-chrome="bar"] .topbar-name { font-weight: 600; font-size: 13px; }
+:root[data-chrome="bar"] .topbar-folder { color: var(--mac-text-2); }
 
-/* 左下角：缩放一块，撤销重做一块 */
-#bottomleft {
-  position: absolute;
-  left: 16px;
-  bottom: 16px;
-  display: flex;
-  gap: 8px;
-}
-:root[data-chrome="bar"] #bottomleft #zoombar,
-:root[data-chrome="bar"] #bottomleft #historybar { position: static; flex-direction: row; }
-:root[data-chrome="bar"] #zoombar .zoom-level { width: 48px; height: 32px; border-radius: 6px; font-size: 12px; }
-
-/* 左边的属性面板：分组标题，下面一排同样大小的小方块，没选中的是浅灰底 */
-#props {
-  position: absolute;
-  left: 16px;
-  top: 60px;
-  flex-direction: column;
-  align-items: stretch;
-  width: 220px;
-}
-:root[data-chrome="bar"] #props { padding: 12px; gap: 12px; }
-#props[hidden] { display: none; }
-.prop-title {
-  margin: 0 0 6px;
-  font-size: 12px;
-  font-weight: 400;
-  color: var(--on-surface);
-  opacity: .85;
-}
-#props .swatches { display: grid; grid-template-columns: repeat(8, 20px); gap: 0; justify-content: space-between; }
-#props .swatch {
-  width: 20px;
-  height: 20px;
-  border-radius: 4px;
+/* 顶栏和选项条上的按钮 */
+.tb {
+  height: 28px;
+  min-width: 30px;
+  padding: 0 6px;
   border: 0;
-  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .1);
+  border-radius: 6px;
+  background: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  flex: none;
+  color: var(--mac-text);
+  font: inherit;
+  cursor: default;
+  transition: background 120ms var(--mac-ease), opacity 120ms;
 }
+.tb:active, .tb.open { background: var(--mac-fill-2); }
+.tb[disabled] { opacity: .28; pointer-events: none; }
+.tb .lbl { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (hover: hover) {
-  #props .swatch:hover { transform: none; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .1), 0 0 0 1px var(--island-bg), 0 0 0 2px var(--outline); }
+  .tb:hover { background: var(--mac-fill); }
+  .tb:active, .tb.open:hover { background: var(--mac-fill-2); }
 }
-#props .swatch.active { transform: none; box-shadow: 0 0 0 1px var(--island-bg), 0 0 0 2.5px var(--primary); }
-#props .widths { justify-content: space-between; gap: 0; }
-#props .width-opt { width: 30px; height: 28px; border-radius: 6px; background: var(--island-btn); }
-#props .width-opt.active { background: var(--primary-tint); }
-#props .width-opt i { width: 14px; border-radius: 99px; background: var(--on-surface) !important; }
-#props .width-opt.active i { background: var(--primary) !important; }
-#props .seg { flex-direction: row; background: none; padding: 0; gap: 6px; }
+.mic { display: block; flex: none; fill: none; stroke: currentColor; stroke-width: 1.45; stroke-linecap: round; stroke-linejoin: round; }
+
+/* 工具：一组互斥的选择，分段控件 */
+:root[data-chrome="bar"] #toolbar.tools {
+  position: static;
+  translate: none;
+  transform: none;
+  max-width: none;
+  display: flex;
+  height: auto;
+  padding: 2px;
+  gap: 1px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--mac-track);
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.tools .tool {
+  width: 38px;
+  height: 28px;
+  border: 0;
+  border-radius: 6px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  background: none;
+  color: var(--mac-text-2);
+  cursor: default;
+  transition: background 120ms var(--mac-ease), color 120ms;
+}
+.tools .tool[aria-checked="true"] { background: var(--mac-seg-on); color: var(--mac-text); box-shadow: var(--mac-seg-edge); }
+@media (hover: hover) {
+  .tools .tool:not([aria-checked="true"]):hover { color: var(--mac-text); background: var(--mac-fill); }
+}
+.pen-tip { stroke: currentColor; }
+
+/* 缩放：减号、百分比（点开是缩放菜单）、加号；窄窗口只留百分比 */
+:root[data-chrome="bar"] #zoombar.zoom {
+  position: static;
+  display: flex;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.zoom .tb { min-width: 26px; padding: 0 4px; }
+.zoom-val { width: 46px; font-size: 12px; font-variant-numeric: tabular-nums; }
+:root[data-narrow] .zoom .tb:not(.zoom-val),
+:root[data-narrow] .tb.dev .lbl { display: none; }
+
+/* 连接其他设备：有设备连着时图标是强调色，旁边写着设备名（字还是正文颜色） */
+.tb.dev[data-peers="1"] { color: var(--primary); padding: 0 9px 0 6px; }
+.tb.dev .lbl { color: var(--mac-text); }
+:root[data-narrow] .tb.dev[data-peers="1"] { padding: 0 6px; }
+
+/* 选项条：手里的工具有什么可改都在这一条，浮在工具下面 */
+#props.strip {
+  position: absolute;
+  top: 60px;
+  left: 0;
+  z-index: 5;
+  width: auto;
+  height: 36px;
+  padding: 0 5px;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0;
+  border: 0;
+  border-radius: 10px;
+  background: var(--mac-raised);
+  box-shadow: var(--mac-strip-shadow);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  white-space: nowrap;
+  color: var(--mac-text);
+}
+#props.strip[hidden] { display: none; }
+#props.strip.enter { animation: strip-in 180ms var(--mac-ease); }
+@keyframes strip-in { from { opacity: 0; translate: 0 -5px; } }
+.strip-sep { width: 1px; height: 18px; background: var(--mac-line); margin: 0 7px; flex: none; }
+#props .swatches { display: flex; gap: 0; }
+#props .swatch {
+  width: 26px;
+  height: 28px;
+  border: 0;
+  border-radius: 6px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  background: none;
+  box-shadow: none;
+  transform: none;
+}
+#props .swatch i {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--c);
+  box-shadow: inset 0 0 0 .5px rgba(0, 0, 0, .2);
+  transition: scale 120ms var(--mac-ease);
+}
+#props .swatch.active i { box-shadow: 0 0 0 2px var(--mac-raised), 0 0 0 3.5px var(--ring, var(--c)); }
+#props .swatch[aria-label="黑色"] { --ring: var(--mac-text-3); }
+@media (hover: hover) {
+  #props .swatch:not(.active):hover i { scale: 1.14; }
+}
+@media (prefers-color-scheme: dark) {
+  #props .swatch i { box-shadow: inset 0 0 0 .5px rgba(255, 255, 255, .28); }
+  #props .swatch[aria-label="黑色"] { --ring: var(--mac-text-2); }
+}
+#props .widths { display: flex; gap: 0; }
+#props .width-opt {
+  width: 30px;
+  height: 28px;
+  border: 0;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  background: none;
+  transition: background 120ms;
+}
+#props .width-opt i { width: 16px; border-radius: 99px; background: var(--mac-text) !important; }
+#props .width-opt.active { background: var(--mac-fill-2); }
+@media (hover: hover) {
+  #props .width-opt:not(.active):hover { background: var(--mac-fill); }
+}
+#props .seg { display: inline-flex; gap: 2px; padding: 0; background: none; flex-direction: row; }
 #props .seg button {
-  flex: 1;
-  padding: 6px 4px;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  box-shadow: none;
+  font: inherit;
+  font-size: 13px;
+  color: var(--mac-text-2);
+  transition: background 120ms, color 120ms;
+}
+#props .seg button.is-on { background: var(--mac-fill-2); color: var(--mac-text); box-shadow: none; }
+@media (hover: hover) {
+  #props .seg button:not(.is-on):hover { color: var(--mac-text); background: var(--mac-fill); }
+}
+
+/* 悬停提示：深色小条，名字后面淡一点的快捷键 */
+.tipbox {
+  position: fixed;
+  z-index: 60;
+  pointer-events: none;
+  padding: 4px 8px;
   border-radius: 6px;
   font-size: 12px;
-  color: var(--on-surface);
-  background: var(--island-btn);
-  box-shadow: none;
-}
-#props .seg button.is-on { background: var(--primary-tint); color: var(--primary); box-shadow: none; }
-@media (prefers-color-scheme: dark) {
-  #props .swatch { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16); }
-}
-
-/* 工具栏下面一行淡淡的提示 */
-#tool-hint {
-  position: absolute;
-  top: 52px;
-  left: 50%;
-  translate: -50% 0;
-  max-width: calc(100vw - 480px);
-  font-size: 12px;
-  color: var(--on-surface-variant);
-  opacity: .8;
-  text-align: center;
+  line-height: 1.3;
+  background: var(--mac-tip, rgba(40, 40, 44, .94));
+  color: #fff;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  pointer-events: none;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .18);
+  animation: tip-in 100ms linear;
 }
-#tool-hint[hidden] { display: none; }
+.tipbox kbd { font: inherit; margin-left: 8px; opacity: .62; }
+@keyframes tip-in { from { opacity: 0; } }
 
-/* 消息条（正在导入之类）：排在工具栏下面；有消息时提示那行先让开 */
-:root[data-chrome="bar"] #notices { top: 54px; }
-#ui:has(#notices > *) #tool-hint { visibility: hidden; }
+/* 消息条（正在导入之类）：右上角，选项条底下 */
+:root[data-chrome="bar"] #notices { top: 62px; }
+
+/* 白板设置底部：清空白板在左，所有设置在右 */
+.panel-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.panel-foot .panel-more { margin-left: auto; }
+/* 清空白板…：白底按钮、红字（原型的 .btn.danger），不是一整块红 */
+.panel-foot .clear-btn { color: var(--error); }
+
+@media (prefers-reduced-motion: reduce) {
+  #props.strip.enter, .tipbox { animation: none; }
+}
 
 /* Mac 上界面的字：只写系统字体（system-ui），不点名任何字体，系统自己决定中英文各用什么，
    和系统设置、访达里的字一模一样；13 号常规体（AppKit 控件的默认字号），灰度抗锯齿。

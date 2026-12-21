@@ -160,16 +160,16 @@ CLAUDE.md 写的是长期规则；这里记的是和用户合作中学到的东�
 
 - 反馈和日志（backlog 030）：设计稿 https://claude.ai/artifact/TCvGRdJyYVjzBHWPxdGS1s 等用户确认；App 不存令牌，
   用 Mac 上已登录的 `git` / `gh` 推到 ops-exchange 的 `whiteboard-feedback` 分支并在 #1 上评论。
-- Mac 界面重新设计：用户要拿给另一个 agent 重画。已交 standalone（仓库根目录 `whiteboard-mac-ui.html`，
-  不提交，在 .git/info/exclude；20 个状态的真实 DOM 和全部 CSS）。等那边的设计回来再照着改。
+- Mac 界面重新设计（backlog 025）：设计稿回来了（原型 https://claude.ai/artifact/TtFvMWJjLxX3XCedScLiWj ，
+  画面 https://claude.ai/artifact/J5creKwDbtwGtYeFdu1Zm1 ），分五步做，见 025 的「进展」。第一步（顶栏）做完；
+  下一步是选择工具和文字，**文字框打字时没有框、只有光标，编辑完才显示框**（用户 2026-12-21 指出原型这点不优雅）。
+  对照截图的办法：原型的 `#review=0&w=1280&h=800&theme=light&state=pen` 这类地址能直接渲染每个状态。
 - 在 PDF、图片页上粘贴图片、能调位置，照 Canva 的操作（用户 2026-12-21 提的，还没写 backlog，排在反馈之后）。
 - iPad 尺寸的导出对话框：需要先画设计稿给用户确认，还没开始。
 - iPad 拖动、翻页、缩放卡（backlog 028）：第一步（手势中 CSS 挪画布）在 claude/ipad-pan-perf；等用户真机感觉。
   还卡就做「画布比屏幕大一圈」，补边更少。
 - 文字输入与编辑（backlog 023）：alpha 1.3.0-alpha.20261213.133823 已发布；等用户在真机上试随手写、Mac 导出 PDF
   里的苹方（日志里 `textpdf.font_chain` 那一行说明用了哪个字体文件）。
-- Mac 界面向 Excalidraw 看齐（backlog 025）：第一轮在 claude/mac-ui-excalidraw，等用户看真机截图确认再合并。
-  之后可做：选中套索 / 文字时属性面板里放它们的操作（Excalidraw 选中东西时那样）、文字工具的格式条和面板统一。
 - 认 PDF 填写线（backlog 024）：先做原型量准确率，要用户提供几份真实的作业或讲义 PDF。
 - 等用户在真机上确认的（发版检查表里有对应条目）：
   - 白板库里点一下打开白板、长按文档页加空白页、页码滑条（含 Pencil 不拖滑条）；

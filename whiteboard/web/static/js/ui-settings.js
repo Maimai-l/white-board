@@ -149,6 +149,8 @@ const methods = {
     // 点了什么都不会发生。
     const isDoc = this.meta && this.meta.kind === "doc";
     if (this.may("settings")) sections.push(this.section(isDoc ? "空白页的背景" : "背景", [this.backgroundOptions()]));
+    // Mac 顶栏没有「更多」：这台设备自己的开关（文字工具、文档板上的页码滑条）在这一段
+    if (!this.touchDevice) sections.push(this.section(this.native ? "这台 Mac" : "这台设备", [this.deviceSwitches()]));
     // 选目录要开本地文件对话框，只有 pywebview 窗口里才有；别的设备看不到这几段。
     // 像控制中心：常改的几项在这里随手改，完整的设置在白板库左下角（所有设置…）
     if (this.native) {
@@ -164,9 +166,27 @@ const methods = {
       if (index) children.push(el("div", { class: "panel-rule" }));
       children.push(node);
     });
-    if (this.may("manage")) {
+    const clear = !this.touchDevice && this.may("clear");
+    if (this.may("manage") || clear) {
       children.push(el("div", { class: "panel-rule" }));
-      children.push(el("button", { class: "link panel-more", type: "button", text: "所有设置…", onclick: () => this.openAllSettings() }));
+      children.push(
+        el("div", { class: "panel-foot" }, [
+          clear
+            ? el("button", {
+                class: "lib-btn clear-btn",
+                type: "button",
+                text: "清空白板…",
+                onclick: () => {
+                  this.closePanel();
+                  this.confirmClear();
+                },
+              })
+            : null,
+          this.may("manage")
+            ? el("button", { class: "link panel-more", type: "button", text: "所有设置…", onclick: () => this.openAllSettings() })
+            : null,
+        ])
+      );
     }
     return { label: "白板设置", children };
   },
@@ -175,6 +195,19 @@ const methods = {
   openAllSettings() {
     this.closePanel();
     this.openBoards("settings");
+  },
+
+  /** 这台设备自己的开关：文字工具；文档板上多一个页码滑条。改了马上生效，记在这台设备上。 */
+  deviceSwitches() {
+    const row = (title, on, set) => {
+      const input = el("input", { type: "checkbox", role: "switch", "aria-label": title });
+      input.checked = !!on;
+      input.addEventListener("change", () => set(input.checked));
+      return el("label", { class: "perm-row" }, [el("span", { class: "perm-text" }, [el("span", { class: "perm-title", text: title })]), input]);
+    };
+    const rows = [row("文字工具", this.textToolOn, (on) => this.setTextTool(on))];
+    if (this.isDocBoard()) rows.push(row("页码滑条", this.scrubberOn, (on) => on !== this.scrubberOn && this.toggleScrubber()));
+    return el("div", { class: "perm-list" }, rows);
   },
 
   /** 其他设备可以：四个权限开关。 */

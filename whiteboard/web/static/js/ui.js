@@ -16,6 +16,7 @@ import { loadFingerDraw, loadScrubber, loadShapeLines, loadTextTool } from "./bo
 import { loadPicker } from "./pkpicker.js";
 import { inShell } from "/inksync/shell.js";
 import { boardLabel, iconButton } from "./ui-common.js";
+import { barButton, macIcon, penIcon, watchTips } from "./mac-chrome.js";
 import { installBoards } from "./ui-boards.js";
 import { installDialogs } from "./ui-dialogs.js";
 import { installSettings } from "./ui-settings.js";
@@ -48,13 +49,13 @@ export const ALL_TOOLS = [...INK_TOOLS, "eraser"];
 // 和文字（文字框的字号、颜色在框上的格式条里改，见 text-tool.js）
 export const PICKABLE_TOOLS = [...ALL_TOOLS, "lasso", "text"];
 const TOOL_TITLES = { pen: "钢笔", marker: "马克笔", highlighter: "荧光笔", eraser: "橡皮擦", lasso: "套索", text: "文字" };
+// Mac 顶栏上工具的顺序和名字（重新设计：第一件是「选择」，现在由套索担当，V 和 L 都切到它）
+const DESK_TOOLS = ["lasso", "pen", "marker", "highlighter", "eraser", "text"];
+const DESK_TITLES = { ...TOOL_TITLES, lasso: "选择" };
+const DESK_KEYS = { pen: "P", marker: "M", highlighter: "H", eraser: "E", lasso: "V", text: "T" };
+const COLOR_NAMES = ["黑色", "灰色", "蓝色", "红色", "绿色", "橙色", "黄色", "紫色"];
 // 单个字母切工具（Mac 上，和 Excalidraw、Freeform 一样不用按 ⌘），工具按钮右下角标着这个字母
 export const TOOL_KEYS = { pen: "P", marker: "M", highlighter: "H", eraser: "E", lasso: "L", text: "T" };
-// 工具栏下面那行淡淡的提示：只给点下去不知道会怎样的工具（套索、文字），笔不需要
-const TOOL_HINTS = {
-  lasso: "圈住笔迹来选择",
-  text: "点一下或拖出一个框开始打字",
-};
 
 /** 每件工具各记一套颜色和粗细，换笔不会把上一支的设置带过去。 */
 function defaultTool() {
@@ -245,66 +246,93 @@ export class UI {
     this.syncDevices();
   }
 
-  /** Mac：顶上一条磨砂标题栏，右下角缩放。 */
+  /**
+   * Mac（和电脑上的浏览器）：一条 52 高的实色顶栏，照 2026-12-21 的重新设计（mac-chrome.js）。
+   * 左边红绿灯、白板库、白板名和文件夹；正中一组工具（分段控件），旁边撤销、重做；右边缩放、
+   * 连接其他设备、导出、白板设置。工具下面的选项条见 renderProps。顶栏的空白处能拖窗口。
+   */
   buildBar() {
     const bar = el("header", { id: "topbar", class: "pywebview-drag-region" });
-    // 左边一块：白板库按钮和白板名（块本身也能拖窗口，见 app.css 的 .top-island）
-    const head = el("div", { class: "top-island pywebview-drag-region" });
-    if (this.may("manage")) head.append(iconButton("boards", "白板库", () => this.openBoards(), "bar-lib"));
-    this.titleName = el("span", { class: "topbar-name" });
+    const left = el("div", { class: "bar-l pywebview-drag-region" });
+    if (this.may("manage")) left.append(barButton("boards", "白板库", () => this.openBoards(), { cls: "bar-lib" }));
+    this.titleName = el("b", { class: "topbar-name" });
     this.titleFolder = el("span", { class: "topbar-folder" });
-    head.append(el("div", { class: "topbar-title" }, [this.titleName, this.titleFolder]));
-    bar.append(head);
-    bar.append(el("div", { class: "topbar-spacer" }));
+    left.append(el("div", { class: "topbar-title" }, [this.titleName, this.titleFolder]));
 
+    this.undoButton = barButton("undo", "撤销", () => this.actions.onUndo(), { key: "⌘Z" });
+    this.redoButton = barButton("redo", "重做", () => this.actions.onRedo(), { key: "⇧⌘Z" });
+    const center = el("div", { class: "bar-c" }, [
+      this.toolbar,
+      el("div", { id: "historybar", class: "grp", role: "group", "aria-label": "撤销和重做" }, [this.undoButton, this.redoButton]),
+    ]);
+
+    this.zoomLabel = el("button", {
+      class: "tb zoom-val",
+      type: "button",
+      "aria-label": "缩放",
+      "aria-haspopup": "menu",
+      "data-tip": "缩放",
+      text: "100%",
+      onclick: (event) => this.zoomMenu(event.currentTarget),
+    });
+    const zoom = el("div", { id: "zoombar", class: "zoom", role: "group", "aria-label": "缩放" }, [
+      barButton("minus", "缩小", () => this.actions.onZoom(0.8), { key: "⌘−" }),
+      this.zoomLabel,
+      barButton("plus", "放大", () => this.actions.onZoom(1.25), { key: "⌘+" }),
+    ]);
     const buttons = [];
     if (this.native) {
-      // 连接其他设备：图标是蓝色说明有设备连着；连点三下打开诊断面板
-      this.status = iconButton("connect", "连接其他设备", (event) => {
-        this.countStatusTaps();
-        this.togglePanel("connect", event.currentTarget);
+      // 连接其他设备：有设备连着时图标是强调色、旁边写着设备名；连点三下打开诊断面板
+      this.status = el("button", {
+        id: "status",
+        class: "tb dev",
+        type: "button",
+        "aria-label": "连接其他设备",
+        "data-tip": "连接其他设备",
+        onclick: (event) => {
+          this.countStatusTaps();
+          this.togglePanel("connect", event.currentTarget);
+        },
       });
-      this.status.id = "status";
       buttons.push(this.status);
     } else {
       this.status = el("span", { id: "status", title: "连接状态", onclick: () => this.countStatusTaps() });
-      bar.querySelector(".topbar-title").append(this.status);
+      left.querySelector(".topbar-title").append(this.status);
     }
     if (this.may("export")) {
-      buttons.push((this.exportButton = iconButton("download", "导出", () => this.actions.onExport())));
+      buttons.push((this.exportButton = barButton("share", "导出", () => this.actions.onExport())));
     }
     if (this.may("settings") || this.native) {
-      buttons.push(iconButton("settings", "白板设置", (event) => this.togglePanel("settings", event.currentTarget)));
+      buttons.push(barButton("sliders", "白板设置", (event) => this.togglePanel("settings", event.currentTarget)));
     }
-    this.corner = el("div", { id: "topright" }, buttons);
-    bar.append(this.corner);
+    this.corner = el("div", { id: "topright", class: "grp" }, buttons);
+    bar.append(left, center, el("div", { class: "bar-r pywebview-drag-region" }, [zoom, this.corner]));
     this.root.append(bar);
+    this.watchNarrow();
+    if (!this.tipsOff) this.tipsOff = watchTips(document.body);
+  }
 
-    this.zoomLabel = el("button", {
-      class: "zoom-level",
-      title: "实际大小",
-      "aria-label": "实际大小",
-      text: "100%",
-      onclick: () => this.actions.onZoomReset(),
-    });
-    // 左下角两块：缩放，旁边撤销和重做（Excalidraw 的摆法：画画用的在上面，
-    // 看哪里、退一步的在角落里）
-    this.undoButton = iconButton("undo", "撤销", () => this.actions.onUndo());
-    this.redoButton = iconButton("redo", "重做", () => this.actions.onRedo());
-    this.root.append(
-      el("div", { id: "bottomleft" }, [
-        el("div", { id: "zoombar", class: "pill", role: "group", "aria-label": "缩放" }, [
-          iconButton("minus", "缩小", () => this.actions.onZoom(0.8)),
-          this.zoomLabel,
-          iconButton("add", "放大", () => this.actions.onZoom(1.25)),
-          el("div", { class: "sep" }),
-          iconButton("fit", "回到内容", () => this.actions.onFit()),
-        ]),
-        el("div", { id: "historybar", class: "pill", role: "group", "aria-label": "撤销和重做" }, [
-          this.undoButton,
-          this.redoButton,
-        ]),
-      ])
+  /** 窗口窄（分屏）时缩放只留百分比、设备按钮只留图标（原型里 940 以下）。 */
+  watchNarrow() {
+    if (this.narrowWatch) return;
+    const sync = () => document.documentElement.toggleAttribute("data-narrow", innerWidth < 940);
+    addEventListener("resize", sync);
+    this.narrowWatch = sync;
+    sync();
+  }
+
+  /** 点缩放的百分比：放大、缩小、实际大小、回到内容。 */
+  zoomMenu(anchor) {
+    showMenu(
+      [
+        { label: "放大", shortcut: "⌘+", onSelect: () => this.actions.onZoom(1.25) },
+        { label: "缩小", shortcut: "⌘−", onSelect: () => this.actions.onZoom(0.8) },
+        { label: "实际大小", shortcut: "⌘0", onSelect: () => this.actions.onZoomReset() },
+        "-",
+        { label: "回到内容", onSelect: () => this.actions.onFit() },
+      ],
+      anchor,
+      { root: this.root, label: "缩放", align: "center" }
     );
   }
 
@@ -397,24 +425,37 @@ export class UI {
    */
   fillClassicBar(bar) {
     const desk = !this.touchDevice;
-    for (const key of PICKABLE_TOOLS) {
-      // 快捷键不写进 title：按钮右下角已经标着字母，读屏走 aria-keyshortcuts
-      const button = iconButton(key, TOOL_TITLES[key], () => this.selectTool(key));
-      if (desk) {
-        button.setAttribute("aria-keyshortcuts", TOOL_KEYS[key]);
-        button.append(el("span", { class: "tool-key", "aria-hidden": "true", text: TOOL_KEYS[key] }));
-      }
-      this.toolButtons[key] = button;
-      if (key === "text") button.style.display = this.textToolOn ? "" : "none";
-      bar.append(button);
-    }
-    bar.append(el("div", { class: "sep" }));
     if (desk) {
-      this.moreButton = iconButton("more", "更多", (event) => this.moreMenu(event.currentTarget));
-      bar.append(this.moreButton);
+      // Mac：一组分段控件，选中的那一格是白底；三支笔的图标笔尖是它现在的颜色
+      bar.className = "tools";
+      bar.setAttribute("role", "radiogroup");
+      bar.setAttribute("aria-label", "工具");
+      for (const key of DESK_TOOLS) {
+        const button = el("button", {
+          class: "tool",
+          type: "button",
+          role: "radio",
+          "aria-label": DESK_TITLES[key],
+          "aria-keyshortcuts": DESK_KEYS[key],
+          "data-tip": DESK_TITLES[key],
+          "data-key": DESK_KEYS[key],
+          html: this.toolIcon(key),
+          onclick: () => this.selectTool(key),
+        });
+        this.toolButtons[key] = button;
+        if (key === "text") button.style.display = this.textToolOn ? "" : "none";
+        bar.append(button);
+      }
+      this.moreButton = null;
       this.buildProps();
       return;
     }
+    for (const key of PICKABLE_TOOLS) {
+      this.toolButtons[key] = iconButton(key, TOOL_TITLES[key], () => this.selectTool(key));
+      if (key === "text") this.toolButtons[key].style.display = this.textToolOn ? "" : "none";
+      bar.append(this.toolButtons[key]);
+    }
+    bar.append(el("div", { class: "sep" }));
     this.colorButton = el("button", {
       class: "icon-btn",
       title: "颜色与粗细",
@@ -664,6 +705,12 @@ export class UI {
     return this.tool[this.tool.tool] || this.tool.pen;
   }
 
+  /** Mac 顶栏上一件工具的图标：笔是笔身加它现在颜色的笔尖，别的是线稿。 */
+  toolIcon(key) {
+    if (INK_TOOLS.includes(key)) return penIcon(key, this.tool[key].color);
+    return macIcon(key === "lasso" ? "select" : key);
+  }
+
   selectTool(tool) {
     if (tool === "text" && !this.textToolOn) tool = this.tool.tool === "text" ? "pen" : this.tool.tool;
     this.tool.tool = PICKABLE_TOOLS.includes(tool) ? tool : "pen";
@@ -671,38 +718,57 @@ export class UI {
     for (const [key, button] of Object.entries(this.toolButtons)) {
       const on = key === this.tool.tool;
       button.classList.toggle("active", on);
-      button.setAttribute("aria-pressed", String(on));
+      button.setAttribute(this.touchDevice ? "aria-pressed" : "aria-checked", String(on));
     }
     if (this.colorDot) this.colorDot.style.background = this.ink.color;
     this.renderProps();
     this.actions.onToolChange(this.toolState());
   }
 
-  /** Mac 左边的属性面板和工具栏下面的提示：建一次，换工具时 renderProps 重填。 */
+  /** Mac 工具下面的选项条：建一次，换工具时 renderProps 重填。 */
   buildProps() {
     for (const node of this.root.querySelectorAll("#props, #tool-hint")) node.remove();
-    this.props = el("aside", { id: "props", class: "pill", "aria-label": "笔的设置" });
-    this.toolHint = el("div", { id: "tool-hint", role: "status" });
-    this.root.append(this.props, this.toolHint);
+    this.props = el("div", { id: "props", class: "strip", role: "toolbar", "aria-label": "选项", hidden: "" });
+    this.root.append(this.props);
+    if (!this.stripResize) {
+      this.stripResize = () => this.placeStrip();
+      addEventListener("resize", this.stripResize);
+    }
   }
 
   /**
-   * 属性面板：笔是颜色和粗细，橡皮是擦法；套索和文字没有（文字的字号、颜色在框上的格式条里）。
-   * 和 Excalidraw 左边那块一样，选着工具就一直在，不用再点一下颜色按钮打开。
+   * 选项条：手里的工具有什么可改都在这一条上，浮在工具下面、和工具居中对齐（原型的 .strip）。
+   * 笔是八种颜色和五档粗细，橡皮是两种擦法；选择和文字没有（文字的字号、颜色在框上的格式条里）。
    */
   renderProps() {
     if (!this.props) return;
     const tool = this.tool.tool;
-    const sections = [];
+    const kids = [];
     if (INK_TOOLS.includes(tool)) {
-      sections.push(this.propSection("颜色", this.colorSwatches()), this.propSection("粗细", this.widthOptions(false)));
+      kids.push(this.colorSwatches(), el("i", { class: "strip-sep" }), this.widthOptions(false));
     } else if (tool === "eraser") {
-      sections.push(this.propSection("擦法", this.eraserModes()));
+      kids.push(this.eraserModes());
     }
-    this.props.replaceChildren(...sections);
-    this.props.hidden = !sections.length;
-    this.toolHint.textContent = TOOL_HINTS[tool] || "";
-    this.toolHint.hidden = !TOOL_HINTS[tool];
+    const key = kids.length ? (tool === "eraser" ? "eraser" : "ink") : "";
+    const was = this.props.dataset.key || "";
+    this.props.replaceChildren(...kids);
+    this.props.hidden = !kids.length;
+    this.props.dataset.key = key;
+    this.placeStrip();
+    // 换了一种内容才从上面滑进来；同一种里换颜色、换笔不动
+    if (key && key !== was) {
+      this.props.classList.remove("enter");
+      void this.props.offsetWidth;
+      this.props.classList.add("enter");
+    }
+  }
+
+  /** 选项条和工具组居中对齐，贴不下就往回挪，离窗口边至少 8。 */
+  placeStrip() {
+    if (!this.props || this.props.hidden || !this.toolbar.isConnected) return;
+    const t = this.toolbar.getBoundingClientRect();
+    const w = this.props.offsetWidth;
+    this.props.style.left = `${Math.min(Math.max(t.left + t.width / 2 - w / 2, 8), innerWidth - w - 8)}px`;
   }
 
   propSection(title, body) {
@@ -716,9 +782,11 @@ export class UI {
   setInk(patch) {
     // 套索没有自己的颜色和粗细：选着套索时改的是钢笔那一支（工具栏上的色点显示的也是它）
     const own = this.tool[this.tool.tool] ? this.tool.tool : "pen";
-    const targets = this.picker ? [own] : ALL_TOOLS;
+    // 笔具盘和 Mac 顶栏：每支笔各记各的（顶栏上三支笔的笔尖各是各的颜色）；底部那条一改全改
+    const targets = this.picker || !this.touchDevice ? [own] : ALL_TOOLS;
     for (const key of targets) Object.assign(this.tool[key], patch);
     this.rememberTool();
+    if (!this.touchDevice && this.toolButtons[own]) this.toolButtons[own].innerHTML = this.toolIcon(own);
     if (this.colorDot) this.colorDot.style.background = this.ink.color;
     this.renderProps();
     this.actions.onToolChange(this.toolState());
@@ -831,19 +899,30 @@ export class UI {
 
   /** 颜色格子；橡皮擦没有颜色，调用方自己决定放不放。 */
   colorSwatches() {
-    const swatches = el("div", { class: "swatches" });
-    for (const color of COLORS) {
+    const desk = !this.touchDevice;
+    const swatches = el("div", { class: "swatches", role: desk ? "radiogroup" : null, "aria-label": desk ? "颜色" : null });
+    for (const [index, color] of COLORS.entries()) {
+      const on = color === this.ink.color.toLowerCase();
       const button = el("button", {
-        class: `swatch${color === this.ink.color.toLowerCase() ? " active" : ""}`,
-        style: { background: color },
-        title: color,
-        "aria-label": color,
+        class: `swatch${on ? " active" : ""}`,
+        style: desk ? null : { background: color },
+        title: desk ? null : color,
+        "aria-label": desk ? COLOR_NAMES[index] : color,
+        "data-tip": desk ? COLOR_NAMES[index] : null,
+        role: desk ? "radio" : null,
+        "aria-checked": desk ? String(on) : null,
         onclick: () => {
           this.setInk({ color });
-          for (const node of swatches.children) node.classList.remove("active");
-          button.classList.add("active");
+          for (const node of swatches.children) {
+            node.classList.toggle("active", node === button);
+            if (desk) node.setAttribute("aria-checked", String(node === button));
+          }
         },
       });
+      if (desk) {
+        button.style.setProperty("--c", color);
+        button.append(el("i"));
+      }
       swatches.append(button);
     }
     return swatches;
@@ -851,23 +930,37 @@ export class UI {
 
   /** 粗细。橡皮没有这一档：它的粗细不用手动调，见 input-erase.js 的 eraserRadius。 */
   widthOptions(label = true) {
-    const widths = el("div", { class: "widths" }, label ? [el("span", { class: "widths-label", text: "粗细" })] : []);
+    const desk = !this.touchDevice;
+    const widths = el(
+      "div",
+      { class: "widths", role: desk ? "radiogroup" : null, "aria-label": desk ? "粗细" : null },
+      label ? [el("span", { class: "widths-label", text: "粗细" })] : []
+    );
     WIDTHS.forEach((width, index) => {
-      // 一道横线，越粗越厚：和设计稿一样画成笔画的样子，不画圆点
-      const size = [2, 3, 4, 6, 8][index];
+      // 一道横线，越粗越厚：和设计稿一样画成笔画的样子，不画圆点。Mac 上按这支笔真实的粗细画
+      // （原型：荧光笔宽、半透明，马克笔比钢笔粗一些），最细 1.5、最粗 16
+      const tool = this.tool.tool;
+      const real = tool === "highlighter" ? width * 2.6 + 6 : tool === "marker" ? width * 1.5 : width;
+      const factor = tool === "highlighter" ? 0.42 : tool === "marker" ? 0.7 : 1;
+      const size = this.touchDevice ? [2, 3, 4, 6, 8][index] : clamp(real * factor, 1.5, 16);
       const button = el(
         "button",
         {
           class: `width-opt${index === this.ink.widthIndex ? " active" : ""}`,
-          title: WIDTH_TITLES[index],
+          title: desk ? null : WIDTH_TITLES[index],
+          "data-tip": desk ? WIDTH_TITLES[index] : null,
           "aria-label": WIDTH_TITLES[index],
+          role: desk ? "radio" : null,
+          "aria-checked": desk ? String(index === this.ink.widthIndex) : null,
           onclick: () => {
             this.setInk({ widthIndex: index });
-            for (const node of widths.querySelectorAll(".width-opt")) node.classList.remove("active");
-            button.classList.add("active");
+            for (const node of widths.querySelectorAll(".width-opt")) {
+              node.classList.toggle("active", node === button);
+              if (desk) node.setAttribute("aria-checked", String(node === button));
+            }
           },
         },
-        [el("i", { style: { height: `${size}px`, background: this.ink.color } })]
+        [el("i", { style: { height: `${size}px`, background: this.ink.color, opacity: !this.touchDevice && tool === "highlighter" ? ".45" : "" } })]
       );
       widths.append(button);
     });
@@ -1039,8 +1132,12 @@ export class UI {
     if (!this.status || this.touchDevice || !this.native) return;
     const others = this.devices.filter((device) => device.role !== "mac");
     this.status.dataset.peers = others.length ? "1" : "";
-    const label = others.length ? `${others[0].label} 已连接` : "连接其他设备";
-    this.status.title = label;
+    // 图标旁边写着连着的是谁：一台写它的名字，几台写「N 台设备」
+    const name = others.length === 1 ? others[0].label : others.length ? `${others.length} 台设备` : "";
+    this.status.replaceChildren();
+    this.status.insertAdjacentHTML("beforeend", macIcon("ipad"));
+    if (name) this.status.append(el("span", { class: "lbl", text: name }));
+    const label = others.length ? `${name} 已连接` : "连接其他设备";
     this.status.setAttribute("aria-label", label);
   }
 

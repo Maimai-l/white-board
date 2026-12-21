@@ -13,7 +13,7 @@ def test_settings_hold_no_update_or_about_entries(browser, server):
     mac = open_mac(browser, server.port)
     as_native(mac)
 
-    mac.click('#topright button[title="白板设置"]')
+    mac.click('#topright button[aria-label="白板设置"]')
     mac.wait_for_selector(".panel-settings .group-title")
     assert mac.evaluate(
         "() => [...document.querySelectorAll('.panel-settings .group-title')].map(h => h.textContent)"

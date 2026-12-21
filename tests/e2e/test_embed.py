@@ -220,7 +220,7 @@ def test_the_mac_views_app_boards_read_only(browser, demo):
     pad.wait_for_function("() => pad.status === 'online' && pad.snapshot().strokes.length === 1")
 
     mac = open_mac(browser, demo.port)
-    mac.click('button[title="白板库"]')
+    mac.click('button[aria-label="白板库"]')
     mac.click('.lib-side .lib-nav:has(.lib-nav-label:text-is("demo"))')
     mac.wait_for_selector(".board-card.app-board")
     assert mac.inner_text(".lib-title") == "demo"

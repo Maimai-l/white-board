@@ -96,7 +96,7 @@ def test_the_mac_sees_which_page_the_ipad_is_on_and_jumps_there(browser, server)
     assert mac.evaluate("() => whiteboard.currentDocPage().index") == 3
     assert_shows(mac, target)
 
-    mac.click('#topbar button[title="白板库"]')
+    mac.click('#topbar button[aria-label="白板库"]')
     mac.wait_for_selector(".gallery")
     ipad.bring_to_front()
     ipad.click("#status")

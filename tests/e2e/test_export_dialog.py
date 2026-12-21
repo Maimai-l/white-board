@@ -16,14 +16,14 @@ pypdf = pytest.importorskip("pypdf")
 pdfium = pytest.importorskip("pypdfium2")
 Image = pytest.importorskip("PIL.Image")
 
-EXPORT = '#topright button[title="导出"]'
+EXPORT = '#topright button[aria-label="导出"]'
 CARDS = ".export-card"
 
 
 def zoomed_out(page, times=6):
     """点「缩小」几次（每次 0.8 倍）：屏幕上隔开一段，白板上就隔得很远。"""
     for _ in range(times):
-        page.click('#zoombar button[title="缩小"]')
+        page.click('#zoombar button[aria-label="缩小"]')
 
 
 def scribble(page, x, y, rows=3):

@@ -36,7 +36,7 @@ SCREEN_SUMS = """([x, y, w, h]) => {
 
 def import_image(mac, path):
     """白板库 → 新建白板 → 导入 PDF 或图片 → 选这张图。"""
-    mac.click('button[title="白板库"]')
+    mac.click('button[aria-label="白板库"]')
     mac.click(".lib-new")
     with mac.expect_file_chooser() as chooser:
         mac.click('.lib-new-panel button:has-text("导入 PDF 或图片…")')
@@ -81,7 +81,7 @@ def written(browser, server, tmp_path):
         f"() => {{ const v = whiteboard.viewport; v.scale = 1; v.x = {ORIGIN[0]}; v.y = {ORIGIN[1]};"
         " whiteboard.renderer.requestFull(); }"
     )
-    mac.click('#toolbar button[title="马克笔"]')
+    mac.click('#toolbar button[aria-label="马克笔"]')
     top = mac.evaluate("() => whiteboard.input.stage.getBoundingClientRect().top")
     at = lambda x, y: (ORIGIN[0] + x, top + ORIGIN[1] + y)  # noqa: E731 - 图上坐标 → 屏幕坐标
     # 来回交叉的乱线：笔画自己叠住好几次

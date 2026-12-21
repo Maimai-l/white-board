@@ -52,7 +52,7 @@ def test_the_library_has_settings_at_the_bottom_left(browser, server):
 def test_board_settings_keep_their_switches_and_lead_to_all_settings(browser, server):
     """白板设置面板像控制中心：总设置里有了，面板里也照样能改；所有设置…直接停在设置那一页。"""
     mac = native_mac(browser, server.port)
-    mac.click('#topbar button[title="白板设置"]')
+    mac.click('#topbar button[aria-label="白板设置"]')
     mac.wait_for_selector(".panel-settings .group-title")
     titles = mac.evaluate(
         "() => [...document.querySelectorAll('.panel-settings .group-title')].map((h) => h.textContent)"
@@ -67,7 +67,7 @@ def test_board_settings_keep_their_switches_and_lead_to_all_settings(browser, se
 
 def test_the_mac_calls_every_device_another_device(browser, server):
     mac = native_mac(browser, server.port)
-    assert mac.locator('#topbar button[title="连接其他设备"]').count() == 1
+    assert mac.locator('#topbar button[aria-label="连接其他设备"]').count() == 1
     mac.click("#status")
     mac.wait_for_selector(".panel-connect")
     assert mac.locator(".panel-connect .panel-title").inner_text() == "连接其他设备"

@@ -146,7 +146,7 @@ def test_board_switch_and_settings_follow(browser, server):
     gone(mac, ".gallery")  # 新建之后直接进到新白板
 
     # 背景改动会同步到 iPad
-    mac.click('#topright button[title="白板设置"]')
+    mac.click('#topright button[aria-label="白板设置"]')
     mac.click('.bg-opt[title="点阵"]')
     ipad.wait_for_function("() => whiteboard.state.meta.background.pattern === 'dots'")
 
@@ -585,7 +585,7 @@ def ipad_with_two_boards(browser, server):
     second = new_board(mac, "笔记")
     ipad.wait_for_function("(id) => whiteboard.state.id === id", arg=second)
     ipad.wait_for_selector("#pk-host .pk-picker", timeout=20000)
-    ipad.tap('#topleft button[title="白板库"]')
+    ipad.tap('#topleft button[aria-label="白板库"]')
     ipad.wait_for_selector(f'.board-item[data-board="{first}"]')
     return mac, ipad, first, second
 
