@@ -569,7 +569,8 @@ export class TextTool {
   // ------------------------------------------------------------------ 指针
 
   onDown(event) {
-    if (!this.canEdit()) return false;
+    // 关掉文字工具时输入层可能还留着这个接管（「更多」里的开关不走换工具）：不是文字工具就不接
+    if (!this.active || !this.canEdit()) return false;
     // 手指（没开手指书写）：拖动照常平移白板，点一下由 watchTaps 处理
     if (event.pointerType === "touch" && !this.input.fingerDraw) return false;
     const from = [event.clientX, event.clientY];
@@ -672,8 +673,9 @@ export class TextTool {
     const now = performance.now();
     this.lastTap = null;
     if (!hit) {
+      // 拿着别的工具时手指点空白处只取消选中，不新建框
       if (this.selected) this.select(null);
-      else this.create(point, null);
+      else if (this.active) this.create(point, null);
       return;
     }
     const twice =
@@ -746,15 +748,22 @@ export class TextTool {
 
   /**
    * 手指点一下（没开手指书写时手指在白板上是平移，不经过 onDown）：落下、抬起之间没怎么动、
-   * 没有第二根手指，就当点了一下。
+   * 没有第二根手指，就当点了一下。拿着任何工具都算（用户 2026-12-21：手指至少要能选中文字框、删掉它），
+   * 只是拿着别的工具时点空白处不新建框。
    */
   watchTaps() {
     let tap = null;
     addEventListener(
       "pointerdown",
       (event) => {
-        if (event.pointerType !== "touch" || !this.active || this.input.fingerDraw) return;
         if (!this.input.stage.contains(event.target)) return;
+        if (event.pointerType !== "touch") {
+          // 拿着别的工具用笔或鼠标在白板上落下：手指选中的框到此为止，这一下照常写字
+          if (!this.active && this.selected && !this.session) this.select(null);
+          return;
+        }
+        if (this.input.fingerDraw || this.enabled === false) return;
+        if (!this.active && this.app.lasso && this.app.lasso.hits(event.clientX, event.clientY, "touch")) return;
         tap = tap ? null : { id: event.pointerId, x: event.clientX, y: event.clientY, at: performance.now() };
       },
       true
@@ -773,7 +782,7 @@ export class TextTool {
         const quick = performance.now() - tap.at < 500;
         const { x, y } = tap;
         tap = null;
-        if (!quick || !this.active || !this.canEdit()) return;
+        if (!quick || this.input.fingerDraw || this.enabled === false || !this.canEdit()) return;
         if (this.session) this.finish();
         else this.tap(x, y);
       },
@@ -1223,7 +1232,8 @@ export class TextTool {
       this.selFrame.hidden = true;
     }
     const target = this.session ? this.session.stroke : stroke;
-    if (!target || !this.active) {
+    // 拿着别的工具时手指也能选中框（watchTaps），格式条照样出来，删除按钮在上面
+    if (!target) {
       this.bar.hide();
       return;
     }
