@@ -21,8 +21,12 @@ CLAUDE.md 写的是长期规则；这里记用户给的规则、踩过的坑、�
 
 **工具和权限**
 - 不用 ask_claudecode 这个 MCP。
-- 不用远程控制接用户的电脑：不调 request_computer_folder，不建议用户开 Remote Control。只能在 Mac 上看的东西
-  （字体、红绿灯、打包、更新）写进发版检查表，等用户在真机上试。
+- 不用远程控制接用户的电脑：不调 request_computer_folder，不建议用户开 Remote Control。
+- Mac 测试机（连接器 Mac_Exec，mac-server，macOS 14.5，Apple 芯片，8 GB）：只在 `~/projects/whiteboard` 里工作，
+  不动别的目录；Write 传文件、Bash 跑命令、Screenshot 看界面，Playwright 的 WebKit 已装；测完停掉自己启动的进程。
+  调用超过 60 秒会超时，长命令一律 `run_in_background`，再用 TaskOutput（wait 不超过 50）查。
+  虚拟环境是 `.venv`（uv 建的 Python 3.12，`uv` 在 `~/.local/bin`）；这台机器访问 PyPI 很慢。
+  用来看只有 Mac 上才看得到的东西（系统字体、Mac 窗口、WebKit），仍要真机（用户的 iPad）才能确认的写进发版检查表。
 - alpha 自己发，不用问：CI 绿了就合进 dev，确认 alpha 发出去，再告诉用户版本号和要在真机上看什么。
 - 测试审校（bug 重放和独立审校，docs/design/test-audit.zh-CN.md）只在发正式版前和用户要求时跑。
 
