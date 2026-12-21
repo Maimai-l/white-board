@@ -169,6 +169,8 @@ REPLAYS: List[Replay] = [
         """    if (inShell() && online) children.push(this.shellAppGroup());""",
         """    if (false) children.push(this.shellAppGroup());""",
         ["tests/e2e/test_chrome.py::test_the_ipad_app_can_be_updated_by_hand_from_the_connection_panel"],
+    ),
+    Replay(
         "finger-select-text",
         "iPad 上手指选不中文字框，没法删（用户 2026-12-21）",
         "whiteboard/web/static/js/text-tool.js",
