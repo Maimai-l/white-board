@@ -64,7 +64,7 @@ Builds published from 1.3.0 on update through [Sparkle](https://sparkle-project.
 | Channel | Published | Checked |
 | --- | --- | --- |
 | `stable` | for each `v*` tag without a hyphen | once a day |
-| `alpha` | after every push to `dev` that passes all CI jobs, and for prerelease tags such as `v1.3.0-rc.1` | every hour; downloaded automatically and installed when the app quits |
+| `alpha` | for a merge into `dev` whose message contains `[alpha]`, after all CI jobs pass, and for prerelease tags such as `v1.3.0-rc.1` | every hour; downloaded automatically and installed when the app quits |
 
 - A build remembers its channel in the configuration file (`update_channel`) on first launch, so an alpha install stays on alpha after a stable release. Set `update_channel` to `stable` to leave the alpha channel.
 - The first install of a build comes from the Pages site (its index page links the newest build of each channel) or from the Release.
@@ -808,7 +808,8 @@ To add or upgrade a dependency:
 | App or inksync code | `checks`, `unit`, `e2e`, `webkit`, `package` (+ `js`, `inksync` where they apply) |
 | `ipad/` | `checks`, `ipad` |
 | CI itself, or an unknown path | all |
-| Push to `dev`, or a `v*` tag | all, then publish an update (`alpha` or `stable`) |
+| Code merged into `dev` | all tests; nothing is published |
+| A merge into `dev` whose message contains `[alpha]`, or a `v*` tag | all, then publish an update (`alpha` or `stable`) |
 
 - Pick jobs by hand with `[ci: e2e,webkit]` or `[ci: all]` in the commit message, or with the `jobs` input of a manual run.
 - Other branches rehearse the update publishing at the end of the `package` job: a delta update is generated with a temporary key, its signature is checked, and it is applied to the previous build.

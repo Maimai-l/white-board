@@ -5,6 +5,7 @@
 #   make lock    改了 requirements*.txt 之后重新生成锁文件（要有 uv）
 #   make fast    不开浏览器的检查（checks + unit + js），一分钟以内
 #   make test    全部测试（不含 webkit 和 iPad 外壳）
+#   make backlog 没做完的需求和状态
 #   make e2e PYTEST_ARGS="-k sync -x"   给 pytest 加参数
 
 PY ?= python3
@@ -35,7 +36,7 @@ WEBKIT_CASES = test_drawing_syncs_both_ways or test_undo_erase_and_clear \
   or test_a_board_can_be_filed_and_unfiled_from_the_folder_dialog_on_the_ipad \
   or test_shortcuts_do_not_reach_the_board_while_typing
 
-.PHONY: deps lock checks unit e2e webkit js inksync fast test plan e2e-durations replay
+.PHONY: backlog changelog deps lock checks unit e2e webkit js inksync fast test plan e2e-durations replay
 
 deps:
 	$(PY) -m pip install --require-hashes -r requirements-test.lock
@@ -84,6 +85,14 @@ replay:
 	$(PY) tools/bug_replay.py $(REPLAY)
 
 test: checks unit js inksync e2e
+
+# 没做完的需求（docs/backlog/）；连完成的一起看：make backlog ALL=--all
+backlog:
+	@$(PY) tools/backlog.py $(ALL)
+
+# 发正式版前：把 changelog.d/ 里的条目收进 CHANGELOG.md
+changelog:
+	$(PY) tools/changelog.py collect
 
 # 看某些改动在 CI 里会跑哪些 job：make plan FILES="whiteboard/app.py docs/a.md"
 plan:

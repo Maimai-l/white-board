@@ -1,8 +1,8 @@
 name: CI
 
 # 一个 workflow，按改动挑 job（docs/design/ci-and-updates.zh-CN.md 第 2 节）。
-# 跑哪些由 plan 决定（tools/ci_plan.py）：只改文档只跑 checks；推到 dev 或推 tag 全部跑，
-# 全部通过后发布 Sparkle 更新（dev → alpha，tag → stable）；其余分支只演练发布。
+# 跑哪些由 plan 决定（tools/ci_plan.py）：只改文档只跑 checks；合进 dev 时提交说明里写了
+# [alpha]、或者推 tag，才全部跑并发布 Sparkle 更新（dev → alpha，tag → stable）；其余只演练发布。
 # 手动运行可以指定 job；提交说明里写 [ci: e2e,webkit] 或 [ci: all] 也可以。
 on:
   push:
@@ -16,9 +16,11 @@ on:
         description: 要跑的 job，逗号分隔（checks,unit,e2e,webkit,js,inksync,ipad,package,extension），或 all
         default: all
 
+# 工作分支上新的推送取消旧的那次。dev 上每个提交各跑各的，互不取消：取消过的话，被打断的 alpha
+# 要等下一次才发得出去，紧跟着合进来的文档改动还会顶掉前一个提交的测试
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+  group: ci-${{ github.ref == 'refs/heads/dev' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' && github.ref != 'refs/heads/dev' }}
 
 permissions:
   contents: read
@@ -75,6 +77,9 @@ jobs:
           fetch-depth: 0 # 提交说明的检查要看到这次推送的每个提交
       - uses: ./.github/actions/setup-python-deps
       - run: make checks PY=python
+      - name: 正式版：更新日志的条目都要已经收进 CHANGELOG.md
+        if: github.ref_type == 'tag'
+        run: python tools/changelog.py empty
 
   unit:
     needs: plan
@@ -320,10 +325,12 @@ jobs:
           BEFORE: ${{ github.event.before }}
         run: |
           zip_name="$(basename new/*.zip)"
+          # 一次 alpha 攒了好几次合并：说明从上一次发布的那个提交写起（site/ 里取回来的记录）
+          last="$(cat site/published-commit.txt 2>/dev/null || echo "$BEFORE")"
           if [ "$GITHUB_REF_TYPE" = "tag" ]; then
             python3 packaging/release_notes.py "$GITHUB_REF_NAME" > notes.md || echo "- $VERSION" > notes.md
-          elif git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-            git log --no-merges --format='- %s' "$BEFORE..$GITHUB_SHA" | head -n 30 > notes.md
+          elif git cat-file -e "$last^{commit}" 2>/dev/null; then
+            git log --no-merges --format='- %s' "$last..$GITHUB_SHA" | head -n 60 > notes.md
           else
             git log -1 --format='- %s' > notes.md
           fi
@@ -344,6 +351,7 @@ jobs:
             --download-url-prefix "$SITE/" site
           python3 packaging/appcast.py prune site
           python3 packaging/appcast.py index site
+          echo "$GITHUB_SHA" > site/published-commit.txt
           ls -l site
 
       - name: 核对签名

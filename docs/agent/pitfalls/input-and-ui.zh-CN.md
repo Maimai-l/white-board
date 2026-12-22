@@ -1,0 +1,16 @@
+# 踩过的坑：输入、布局和界面
+
+- **iPad 会丢手指的 pointerup**：`input.js` 的 `dropStaleTouches` 清幽灵手指，别删。
+- **展开复制笔画（`{...stroke}`）会带上缓存的轮廓**（`_pts` `_path` `_bbox`）：新笔画去掉 `_` 开头的字段（`dropCache`）。
+- **`#ui > *` 开了 `pointer-events: auto`**：不该接输入的覆盖层写 `#ui > .xxx { pointer-events: none }`。
+- **`node.append(null)` 会插入文字「null」**（`el()` 会跳过 null）：可能为空的先判断。
+- **resize 事件不可靠**（台前调度、分屏、转屏）：画布大小用 ResizeObserver 量，落笔时再核对。
+- **关掉文字工具不走换工具**：输入层的接管还在，`onDown` 先看 `this.active`。
+- **`hidden` 会被 CSS 的 display 盖掉**（`.icon-btn`、`.tf-btn`、`.pk-el`）：用 `style.display = "none"`。
+- **笔具盘那份实现靠自己的画布关面板**，画布被摘掉了，点白板关面板由 pkpicker.js 的 window pointerdown 接；
+  它的 `applyState` 只改给了的字段。
+- **真手指落在 `#stage` 里面的画布上**：用 `stage.contains(target)`。
+- **性能先量再改，量主线程**：`tools/pan_bench.py`。拖动卡的大头是整张 2 倍屏画布每帧都变，手势中用 CSS 挪画布、停下再补。
+  模拟只能比前后，真机感觉看诊断面板「画布 整屏 / 挪图层 / 补边」。
+- **Mac 顶栏下的选项条（`#props`）**：面板、缩放菜单碰到它就从它下沿开（`placePanel`、showMenu 的 `avoid`），
+  消息条在它下面（`--strip-bottom`）；导出调范围时和工具一起藏起来。

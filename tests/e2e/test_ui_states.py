@@ -169,7 +169,9 @@ def check(page, label):
     # 等刚关掉的东西淡出完、刚打开的东西进场完：截图和检查看的是停下来之后的样子
     page.wait_for_function(
         "() => !document.querySelector('.leaving')"
-        " && document.getAnimations().every((a) => !(a instanceof CSSAnimation) || a.playState !== 'running')",
+        " && document.getAnimations().every((a) => !(a instanceof CSSAnimation) || a.playState !== 'running')"
+        # 笔具盘里的颜色从工具那边滑到自己的位置，走的是过渡：机器快时会在它们还盖着「尺子」时就检查
+        " && !document.getAnimations().some((a) => a instanceof CSSTransition && a.effect.target.closest('#pk-host'))",
         timeout=3000,
     )
     page.evaluate("() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)))")
