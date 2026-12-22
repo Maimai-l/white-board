@@ -102,9 +102,9 @@ REPLAYS: List[Replay] = [
     Replay(
         "icon-misaligned",
         "Mac 工具栏的图标没对齐（025，荧光笔往下偏）",
-        "whiteboard/web/static/js/icons.js",
-        "highlighter: shift(0, 0.63,",
-        "highlighter: shift(0, 3.4,",
+        "whiteboard/web/static/js/mac-chrome.js",
+        '"M7.5 11.6h7v8.1l-7-2.5z"',
+        '"M7.5 11.6h7v12.1l-7-2.5z"',
         ["tests/e2e/test_chrome.py::test_toolbar_icons_sit_in_the_middle_of_their_buttons"],
     ),
     Replay(
