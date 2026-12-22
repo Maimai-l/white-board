@@ -180,7 +180,7 @@ def test_one_click_selects_a_finished_box_and_two_clicks_edit_it(browser, server
     x0, y0, x1, y1 = box_on_screen(mac)
     mac.mouse.dblclick((x0 + x1) / 2, (y0 + y1) / 2)
     mac.wait_for_selector(EDITOR, state="visible")
-    mac.keyboard.press("End")
+    mac.keyboard.press("ControlOrMeta+ArrowRight")  # Mac 上 End 键只滚动，不移动光标
     mac.keyboard.type("a")
     mac.keyboard.press("Escape")
     wait_text(other, "加速度a")

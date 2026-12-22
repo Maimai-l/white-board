@@ -395,7 +395,7 @@ def test_picker_only_snaps_to_the_edge_after_release(browser, server):
     wait_still(ipad)
     ipad.mouse.move(*center(ipad, GRIP))
     ipad.mouse.down()
-    for spot in [(560, 410), (500, 200), (460, 150)]:
+    for spot in [(560, 410), (500, 200), (460, 160)]:
         ipad.mouse.move(*spot)
         # 这是手移动的节奏，不是在等什么：每步隔开一点，松手速度才低于 FLING_SPEED，算慢慢拖过去
         ipad.wait_for_timeout(HAND_STEP_MS)
