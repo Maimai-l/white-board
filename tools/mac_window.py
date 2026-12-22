@@ -23,8 +23,10 @@ ROOT = Path(__file__).resolve().parents[1]
 out, scenario = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
 sys.path[:0] = [str(ROOT)]
 os.chdir(ROOT)
+sys.argv[0] = str(ROOT / "run.py")  # pywebview 按它找网页根目录，相对路径在 chdir 之后就不对了
 out.mkdir(parents=True, exist_ok=True)
-import AppKit, Quartz, webview  # noqa: E402
+import AppKit  # noqa: E402
+import webview  # noqa: E402
 from PyObjCTools import AppHelper  # noqa: E402
 from whiteboard import app  # noqa: E402
 from whiteboard.config import Config  # noqa: E402
@@ -53,6 +55,7 @@ class Win:
         self.w = webview.windows[0]
         self.ns = self.w.native
         self.n = 0
+        self.target = None
         self.out = out
         self.saved = []
 
@@ -67,14 +70,17 @@ class Win:
             time.sleep(0.08)
         raise TimeoutError(code)
 
-    def _mouse(self, kind, x, y, clicks=1, flags=0):
+    def _mouse(self, method, kind, x, y, clicks=1):
+        """直接交给点中的那个视图。经 NSApp.sendEvent 的话，窗口不在最前时 AppKit 把点击只当成激活。"""
+
         def send():
-            h = self.ns.contentView().frame().size.height
+            content = self.ns.contentView()
+            point = (x, content.frame().size.height - y)
             self.n += 1
-            e = AppKit.NSEvent.mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure_(
+            event = AppKit.NSEvent.mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure_(
                 kind,
-                (x, h - y),
-                flags,
+                point,
+                0,
                 AppKit.NSProcessInfo.processInfo().systemUptime(),
                 self.ns.windowNumber(),
                 None,
@@ -82,38 +88,41 @@ class Win:
                 clicks,
                 1.0,
             )
-            AppKit.NSApp.sendEvent_(e)
+            # 拖动中的事件都归按下时那个视图
+            if method in ("mouseMoved_", "mouseDown_", "rightMouseDown_") or self.target is None:
+                self.target = content.hitTest_(point)
+            getattr(self.target, method)(event)
 
         on_main(send)
 
     def move(self, x, y):
-        self._mouse(AppKit.NSEventTypeMouseMoved, x, y, 0)
+        self._mouse("mouseMoved_", AppKit.NSEventTypeMouseMoved, x, y, 0)
         time.sleep(0.05)
 
     def click(self, x, y, clicks=1):
         self.move(x, y)
         for i in range(1, clicks + 1):
-            self._mouse(AppKit.NSEventTypeLeftMouseDown, x, y, i)
+            self._mouse("mouseDown_", AppKit.NSEventTypeLeftMouseDown, x, y, i)
             time.sleep(0.04)
-            self._mouse(AppKit.NSEventTypeLeftMouseUp, x, y, i)
+            self._mouse("mouseUp_", AppKit.NSEventTypeLeftMouseUp, x, y, i)
             time.sleep(0.06)
         time.sleep(0.25)
 
     def right(self, x, y):
         self.move(x, y)
-        self._mouse(AppKit.NSEventTypeRightMouseDown, x, y)
+        self._mouse("rightMouseDown_", AppKit.NSEventTypeRightMouseDown, x, y)
         time.sleep(0.04)
-        self._mouse(AppKit.NSEventTypeRightMouseUp, x, y)
+        self._mouse("rightMouseUp_", AppKit.NSEventTypeRightMouseUp, x, y)
         time.sleep(0.35)
 
     def drag(self, points):
         self.move(*points[0])
-        self._mouse(AppKit.NSEventTypeLeftMouseDown, *points[0])
+        self._mouse("mouseDown_", AppKit.NSEventTypeLeftMouseDown, *points[0])
         for p in points[1:]:
             time.sleep(0.016)
-            self._mouse(AppKit.NSEventTypeLeftMouseDragged, *p)
+            self._mouse("mouseDragged_", AppKit.NSEventTypeLeftMouseDragged, *p)
         time.sleep(0.03)
-        self._mouse(AppKit.NSEventTypeLeftMouseUp, *points[-1])
+        self._mouse("mouseUp_", AppKit.NSEventTypeLeftMouseUp, *points[-1])
         time.sleep(0.2)
 
     def key(self, chars, code, flags=0):
