@@ -12,6 +12,8 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from whiteboard import titlebar
+
 from e2e.screen import shot
 from e2e.support import LIBRARY, MENU, board_menu, folder_row, gone, menu_pick, open_gallery, prepare, wait_online
 
@@ -171,7 +173,10 @@ def test_the_back_button_sits_beside_the_window_buttons(browser, make_server):
     mac = library(browser, make_server(prepare=seeded(boards)), inset=True)
     back = f'{LIBRARY} [aria-label^="返回"]'
     shape = box(mac, back)
-    assert 68 <= shape["x"] <= 76 and right(shape) <= 212
+    # 绿灯画到 78，盖在网页上的标题栏那一层到 90（titlebar.py），再往左就压着绿灯、点不到
+    lights = titlebar.light_origins([(14, 16)] * 3)
+    assert lights[-1][0] + 14 == 78 and titlebar.container_width([(14, 16)] * 3) == 90
+    assert 90 <= shape["x"] <= 94 and right(shape) <= 212
     assert shape["height"] == 28 and abs(middle(shape) - 26) <= 1
     mac.hover(back)
     assert tip(mac)[0] == "返回 高二物理第三章电磁感应课堂笔记和习题讲解"

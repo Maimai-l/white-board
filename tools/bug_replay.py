@@ -68,6 +68,14 @@ REPLAYS: List[Replay] = [
         ["tests/e2e/test_mac_panels.py::test_clear_board_and_all_settings_sit_on_one_line"],
     ),
     Replay(
+        "back-under-zoom-light",
+        "Mac 白板库的返回按钮压在绿色窗口按钮上（2026-12-22 测试 Mac 上测出来的）",
+        "whiteboard/web/static/css/app.css",
+        ".lib-side-top { padding-left: calc(var(--lights) + 18px); }",
+        ".lib-side-top { padding-left: calc(var(--lights) - 4px); }",
+        ["tests/e2e/test_mac_library.py::test_the_back_button_sits_beside_the_window_buttons"],
+    ),
+    Replay(
         "panel-over-dialog",
         "Mac 面板开着时拖一个文件进来，面板浮在导入对话框上面（025 第三步）",
         "whiteboard/web/static/css/app.css",
