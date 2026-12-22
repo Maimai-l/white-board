@@ -189,7 +189,7 @@ def test_command_click_selects_several_boards(browser, server):
     go(mac, "全部白板")
     cards = mac.locator(BOARD_CARD)
     cards.nth(0).click()
-    cards.nth(1).click(modifiers=["Control"])
+    cards.nth(1).click(modifiers=["ControlOrMeta"])
     mac.wait_for_function("() => document.querySelector('.lib-note').textContent === '已选择 2 项'")
     board_menu(mac, mac.evaluate("() => whiteboard.ui.boards[0].id"))
     menu_pick(mac, "移到文件夹", folder)
@@ -231,11 +231,11 @@ def test_board_search_filters_by_name(browser, server):
     assert mac.evaluate(SHOWN_NAMES) == ["线性代数"]
 
     # 默认叫法也能搜到：另一块没起名，显示的是「白板」
-    mac.keyboard.press("Control+a")
+    mac.keyboard.press("ControlOrMeta+A")
     mac.keyboard.type("白板")
     mac.wait_for_function(f"() => ({SHOWN_NAMES})().join() === '白板'")
 
-    mac.keyboard.press("Control+a")
+    mac.keyboard.press("ControlOrMeta+A")
     mac.keyboard.type("查无此板")
     mac.wait_for_selector(".gallery-empty")
 
@@ -319,7 +319,7 @@ def test_a_folder_can_be_renamed_from_the_sidebar(browser, server):
 
     mac.dblclick(folder_row(folder))
     mac.wait_for_selector('.lib-nav-edit[data-focus-key="folder-edit"]')
-    mac.keyboard.press("Control+a")
+    mac.keyboard.press("ControlOrMeta+A")
     mac.keyboard.type("数学")
     mac.keyboard.press("Enter")
     mac.wait_for_function("() => whiteboard.ui.folders.includes('数学')")

@@ -349,7 +349,8 @@ def test_text_is_dragged_by_the_select_tool_and_two_clicks_edit_it(browser, serv
     other.wait_for_function("(want) => Math.abs(whiteboard.state.strokes[0].p[0] - want) < 1", arg=before[0] - 100 * k)
     mac.mouse.dblclick(x - 100, y + 80)
     mac.wait_for_selector(EDITOR, state="visible")
-    mac.keyboard.press("End")
+    mac.keyboard.press("ControlOrMeta+A")  # Mac 上 End 键只滚动，不移动光标
+    mac.keyboard.press("ArrowRight")
     mac.keyboard.type("！")
     # 打字时只有光标：没有框，也没有圆点
     assert mac.locator(FRAME).is_hidden() and mac.locator("#ui .text-frame").is_hidden()
