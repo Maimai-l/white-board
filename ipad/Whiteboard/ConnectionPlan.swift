@@ -136,7 +136,8 @@ struct ConnectionPlan {
         return showPage()
     }
 
-    /// 载入失败。``pageKept``：新页面一个字节都没到，原来的网页还在。
+    /// 载入失败。``pageKept``：新页面一个字节都没到，原来的网页还在。在 macOS 14.5 的 WKWebView 上试过：
+    /// 重新载入没有回音、再 stopLoading，原来的网页内容和计时器都还在，外壳发起的和网页自己发起的都一样。
     mutating func pageFailed(pageKept: Bool) -> [Action] {
         switch phase {
         case .loading:
