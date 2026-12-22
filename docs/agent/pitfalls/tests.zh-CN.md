@@ -9,6 +9,8 @@
 - **日志要能回答哪台、哪天、收到什么**，新加的排查记录要有测试证明真写进了日志。
 - **两个页面的测试里，后面那个 Chromium 不跑动画帧**：要等动画的先 `bring_to_front()`。
 - **WebKit 能在容器里跑**：`python3 -m playwright install webkit && python3 -m playwright install-deps webkit`，再 `make webkit`。
+- **`page.clock.pause_at` 收的数字是秒**，页面里的 `Date.now()` 是毫秒，要除以 1000：给错了时间一下跳到几万年后，
+  定时器全到点，测试照样绿。装了假时钟的页面里 `performance.getEntriesByType` 也是空的。
 - **WebKit 截屏可能早一帧**：先等两帧 rAF；等「停下」要连着两帧视野不变；要停在哪就松手前停住 160 ms。
 - **要别的设备在某个时刻发来一笔**：在那台页面里用 setTimeout 排好事件（test_pan_render 的 LATER_STROKE）。
 - **CI 上的字有次像素抗锯齿**：黑字左边有一溜橙色的点。截图数颜色时认准确的颜色，别用小字和固定的像素数。

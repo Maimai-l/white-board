@@ -422,4 +422,14 @@ def test_a_device_that_stopped_reading_does_not_hold_up_the_others(tmp_path):
             assert (await send_op(mac, "c1", {"op": "add", "strokes": [stroke("s1")]}))["seq"] == 1
             assert (await receive(other, "op", timeout=3))["op"]["seq"] == 1
 
+            # 醒了，连接还在：堆着的一条不少，顺序不变
+            seen = []
+            while True:
+                message = await asyncio.wait_for(asleep.receive_json(), 5)
+                if message["t"] == "live":
+                    seen.append(message["i"])
+                elif message["t"] == "op":
+                    break
+            assert seen == list(range(count)) and message["op"]["seq"] == 1
+
     run(main())

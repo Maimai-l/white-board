@@ -599,6 +599,11 @@ def test_the_settings_page_uses_the_cards_of_the_panels(browser, make_server):
     )
     open_gallery(mac)
     go(mac, "设置")
+    # 打开白板库时这台 Mac 报一次「没在看白板」，服务端回一份设备名单，这一页跟着重画：重画完再量
+    mac.wait_for_function(
+        "() => { const me = whiteboard.devices.find((d) => d.id === whiteboard.net.clientId);"
+        " return whiteboard.viewSent === '[null,null]' && me.label !== 'Mac' && !me.view; }"
+    )
     page = f"{LIBRARY} main"
     group = box(mac, f'{page} [role="switch"] >> xpath=ancestor::*[contains(@class,"perm-list")]')
     assert group["width"] == 468 and abs(group["x"] + 234 - 750) <= 1 and group["height"] == 144
