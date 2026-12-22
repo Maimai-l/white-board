@@ -2774,6 +2774,38 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
   #props .seg button:not(.is-on):hover { color: var(--mac-text); background: var(--mac-fill); }
 }
 
+/* 选项条上文字的那几项（mac-strip.js）：字号、粗体、颜色、删除；选中笔迹时是已选几项 */
+.strip-part { display: contents; }
+#props .strip-part .swatches { gap: 1px; }
+#props .size-btn { gap: 4px; padding: 0 5px 0 6px; }
+#props .size-num { min-width: 16px; text-align: center; font-size: 13px; font-variant-numeric: tabular-nums; }
+#props .size-btn .mic:last-child { color: var(--mac-text-3); stroke-width: 2.2; }
+#props .bold-btn { width: 30px; font-size: 14px; font-weight: 700; }
+#props .bold-btn[aria-pressed="true"] { background: var(--mac-fill-2); }
+#props .swatch[aria-label="白色"] { --ring: var(--mac-text-3); }
+@media (prefers-color-scheme: light) {
+  #props .swatch[aria-label="白色"]:not(.active) i { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .16); }
+}
+.strip-note { padding: 0 3px 0 8px; font-size: 12px; color: var(--mac-text-2); font-variant-numeric: tabular-nums; }
+
+/* 字号菜单：每一档用自己的大小写着「文字」，右边是数字 */
+.size-menu .menu { min-width: 168px; }
+.size-menu .menu-item.with-node { height: auto; min-height: 24px; padding-top: 2px; padding-bottom: 2px; }
+.size-sample { display: block; line-height: 1.15; font-family: "PingFang SC", system-ui, sans-serif; }
+
+/* 选择工具在 Mac 上的样子（原型的 .sel-hull、.sel-frame、.lasso-trail）：选中的一圈细虚线是强调色，圈的
+   时候淡淡一层底；选中的文字是细实线框，只有四角的圆点。触摸设备照旧 */
+:root[data-chrome="bar"] .lasso-outline { stroke: var(--primary); stroke-width: 1.2; stroke-dasharray: 5 4; }
+:root[data-chrome="bar"] .lasso-handle { stroke-width: 1.2; }
+:root[data-chrome="bar"] .lasso-trail { fill: rgba(0, 122, 255, .06); stroke: var(--primary); stroke-width: 1.2; stroke-dasharray: 4 4; }
+:root[data-chrome="bar"] .text-draft { fill: none; stroke-width: 1; stroke-dasharray: 4 3; rx: 2px; }
+:root[data-chrome="bar"] .text-selection { border-width: 1px; }
+:root[data-chrome="bar"] .text-handle { width: 9.6px; height: 9.6px; margin: -4.8px 0 0 -4.8px; border-width: 1.2px; border-radius: 50%; }
+:root[data-chrome="bar"] .text-handle:is(.h-n, .h-e, .h-s, .h-w) { display: none; }
+/* 指针指着的东西描一圈边（mac-hover.js） */
+.hover-ring { fill: none; stroke: var(--primary); stroke-linecap: round; stroke-linejoin: round; opacity: .45; }
+.hover-ring.is-box { opacity: .7; stroke-linejoin: miter; }
+
 /* 悬停提示：深色小条，名字后面淡一点的快捷键 */
 .tipbox {
   position: fixed;

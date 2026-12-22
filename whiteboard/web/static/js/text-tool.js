@@ -9,6 +9,13 @@
 //
 // 同步：边打边同步（不在组字时，每 250 毫秒最多发一次），编辑结束记一步撤销：新建的框撤销就删掉，
 // 改过的框撤销回到编辑之前。空着结束的新框直接删掉，不留下也不记撤销。
+//
+// Mac 和触摸设备不一样的地方（this.desk，docs/backlog/025-mac-ui-excalidraw.md 第 2 步）：
+//   * 字号、粗体、颜色、删除在工具下面的选项条上（mac-strip.js），不是框上方的格式条；拿着文字工具还没有框时，
+//     选项条上设的是下一个新框；
+//   * 打字时只有光标，拖出来的定宽框也不画边；
+//   * 选中时只有四角的圆点，拖它字跟着一起放大缩小；拖左右两边改宽度，重新换行；
+//   * 选择工具（lasso.js 的 deskDown）也能选中、拖动、点两下改字，选中的框还是这里的 selected。
 
 import { el, isComposing, uid } from "/inksync/util.js";
 import {
@@ -26,6 +33,7 @@ import {
   textFrame,
 } from "/inksync/text.js";
 import { reportError, reportNote } from "/inksync/report.js";
+import { transformStroke } from "/inksync/selection.js";
 import { strokeBBox } from "/inksync/stroke.js";
 import { SIZE_STEPS, TEXT_COLORS, TextFormatBar } from "./text-format.js";
 
@@ -44,6 +52,12 @@ const TEXT_KEY = "whiteboard.text";
 const HANDLES = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
 // 把手的命中半径（屏幕像素）：手指粗，鼠标准
 const HANDLE_HIT = { mouse: 8, pen: 12, touch: 22 };
+// Mac：离左右两边这么近按下是改宽度（屏幕像素）
+const SIDE_HIT_PX = 5;
+// Mac：拖角缩小时，框的对角线不短于这么多屏幕像素
+const MIN_DIAGONAL_PX = 24;
+// Mac：缩放、换内容停下这么久，再重算下一个新框的字号
+const IDLE_MS = 150;
 
 function svg(tag, attrs = {}) {
   const node = document.createElementNS(SVG, tag);
@@ -147,9 +161,14 @@ export class TextTool {
     this.app = app;
     this.input = app.input;
     this.ui = app.ui;
+    this.desk = !app.ui.touchDevice;
     this.active = false;
     this.drag = null;
     this.session = null;
+    // Mac：在选项条上给下一个新框选好的字号、颜色；idle 是没有框时选项条显示的样子（null 表示要重算）
+    this.next = {};
+    this.idle = null;
+    this.idleTimer = 0;
     // 选中（没在编辑）的文字框 id：显示蓝框、八个把手和格式条
     this.selected = null;
     this.syncTimer = 0;
@@ -166,9 +185,11 @@ export class TextTool {
     app.on("view", () => {
       this.place();
       this.renderLocks();
+      this.idleSoon();
       this.renderSelection();
     });
     app.on("change", () => {
+      this.idleSoon();
       this.onBoardChange();
       this.renderLocks();
       if (this.selected && !this.app.state.byId.has(this.selected)) this.select(null);
@@ -176,6 +197,8 @@ export class TextTool {
     });
     app.on("meta", () => {
       if (this.session && this.session.board !== app.state.id) this.finish();
+      this.next = {};
+      this.idle = null;
       this.select(null);
       if (this.active) this.loadDocSizes();
       this.auditSoon();
@@ -202,6 +225,7 @@ export class TextTool {
       if (saved && /^#[0-9a-f]{6}$/i.test(saved.color)) prefs.color = saved.color.toLowerCase();
       if (saved && [0, 1, 2, 3].includes(saved.step)) prefs.step = saved.step;
       if (saved && saved.picked === true) prefs.picked = true;
+      if (saved && saved.bold === true) prefs.bold = true;
     } catch (err) {
       // 忽略：读不了就用默认的黑字、正常大小
     }
@@ -238,17 +262,14 @@ export class TextTool {
     this.selFrame = el("div", { class: "text-selection", hidden: "" }, HANDLES.map((name) => el("i", { class: `text-handle h-${name}` })));
     this.layer = el("div", { class: "text-layer" }, [this.svg, this.locks, this.selFrame, this.frame, this.editor]);
     this.ui.root.prepend(this.layer);
-    this.bar = new TextFormatBar(
-      this.layer,
-      {
-        size: (fs) => this.applySize(fs),
-        step: (delta) => this.stepSize(delta),
-        bold: () => this.toggleBold(),
-        color: (value) => this.applyColor(value),
-        remove: () => this.removeSelected(),
-      },
-      this.app.role !== "mac"
-    );
+    const actions = {
+      size: (fs) => this.applySize(fs),
+      step: (delta) => this.stepSize(delta),
+      bold: () => this.toggleBold(),
+      color: (value) => this.applyColor(value),
+      remove: () => (this.session ? this.discard() : this.removeSelected()),
+    };
+    this.bar = this.desk ? this.ui.textOptions(actions) : new TextFormatBar(this.layer, actions, this.app.role !== "mac");
 
     const editor = this.editor;
     editor.addEventListener("beforeinput", (event) => {
@@ -297,7 +318,8 @@ export class TextTool {
       if (next && this.layer.contains(next)) return;
       setTimeout(() => {
         if (this.session && document.activeElement !== this.editor && !this.layer.contains(document.activeElement)) {
-          this.finish();
+          // Mac：点了界面上别的东西，框留在选中的样子（写完才显示框），换成笔、橡皮时再取消
+          this.finish(this.desk);
         }
       }, 0);
     });
@@ -308,18 +330,28 @@ export class TextTool {
   /** 「更多」里的文字工具开关（每台设备自己的）。关掉时收起正在编辑或选中的框；已有的字照常画出来。 */
   setEnabled(on) {
     this.enabled = !!on;
-    if (!this.enabled && this.active) this.setActive(false);
-  }
-
-  setActive(on) {
-    this.active = !!on && this.enabled !== false;
-    if (this.active) this.loadDocSizes();
-    if (!this.active) {
-      this.cancelDrag();
+    if (this.enabled) return;
+    if (this.active) this.setActive(false);
+    else if (this.desk) {
+      // 拿着选择工具时关掉：选中、正在改的框也收起来
       this.finish();
       this.select(null);
     }
+  }
+
+  /** ``keep``：换成选择工具时，正在改的、选中的那个框留在选中的样子（Mac）。 */
+  setActive(on, keep = false) {
+    this.active = !!on && this.enabled !== false;
+    this.next = {};
+    this.idle = null;
+    if (this.active) this.loadDocSizes();
+    if (!this.active) {
+      this.cancelDrag();
+      this.finish(keep);
+      if (!keep) this.select(null);
+    }
     this.layer.classList.toggle("is-active", this.active);
+    this.renderSelection();
   }
 
   claim() {
@@ -378,6 +410,32 @@ export class TextTool {
     return { fs: tidy(base * SIZE_STEPS[this.prefs.step]), color: null, base };
   }
 
+  /** Mac 选项条上没有框时显示的样子：下一个新框会用的字号、颜色、粗体。 */
+  idleState() {
+    if (!this.idle) {
+      const base = this.contextBase(this.app.viewCenter());
+      this.idle = {
+        fs: this.next.fs || tidy(base * SIZE_STEPS[this.prefs.step]),
+        presets: SIZE_STEPS.map((factor) => tidy(base * factor)),
+        color: this.next.color || (this.prefs.picked ? this.prefs.color : TEXT_COLORS[0].value),
+        bold: !!this.prefs.bold,
+        removable: false,
+        idle: true,
+      };
+    }
+    return { ...this.idle, scale: this.scale };
+  }
+
+  /** 缩放、平移、内容变了：停下来之后按新的样子重算一次（每一帧都算的话，笔迹多的白板会卡）。 */
+  idleSoon() {
+    if (!this.desk || !this.active) return;
+    clearTimeout(this.idleTimer);
+    this.idleTimer = setTimeout(() => {
+      this.idle = null;
+      if (this.active && !this.session && !this.selected) this.renderSelection();
+    }, IDLE_MS);
+  }
+
   /** 「中」那一档的字号：文档板正文、附近手写、按缩放，依次往下找。 */
   contextBase(point) {
     return this.pageSize(point) || this.handwritingSize(point) || tidy(SCREEN_TEXT_PX / this.scale);
@@ -424,6 +482,7 @@ export class TextTool {
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const { sizes } = await response.json();
       if (this.docSizes && this.docSizes.board === board) this.docSizes.sizes = Array.isArray(sizes) ? sizes : null;
+      this.idleSoon();
     } catch (err) {
       // 量不到就按缩放定字号，写字不受影响；记下来方便查
       reportError("text-tool.loadDocSizes", err);
@@ -581,19 +640,8 @@ export class TextTool {
       this.drag = { mode: "none", from, type };
       return true;
     }
-    const selected = this.selectedStroke();
-    const handle = selected ? this.handleAt(from[0], from[1], type) : null;
-    if (handle) {
-      this.drag = { mode: "resize", handle, from, type, moved: false, original: stripCache(selected) };
-      return true;
-    }
     const at = this.toWorld(from[0], from[1]);
-    const hit = this.textAt(at[0], at[1]);
-    if (hit) {
-      // 按在文字框上：点一下选中，点两下改字，拖动是挪框
-      this.drag = { mode: "press", from, type, start: at, moved: false, original: stripCache(hit) };
-      return true;
-    }
+    if (this.press(event, this.textAt(at[0], at[1]))) return true;
     if (this.selected) {
       // 选着一个框时点空白处：只是取消选中，不新建
       this.select(null);
@@ -602,6 +650,34 @@ export class TextTool {
     }
     this.drag = { mode: "create", from, start: at, end: at, type, moved: false };
     return true;
+  }
+
+  /**
+   * 按在选中框的把手上（改大小），或者按在文字框 ``hit`` 上：点一下选中，点两下改字，拖动是挪框。
+   * 都不是就返回 false。Mac 的选择工具也走这里（lasso.js 的 deskDown）。
+   */
+  press(event, hit) {
+    if (this.enabled === false) return false;
+    const from = [event.clientX, event.clientY];
+    const type = event.pointerType;
+    const selected = this.selectedStroke();
+    const handle = selected ? this.handleAt(from[0], from[1], type) : null;
+    if (handle) {
+      this.drag = { mode: "resize", handle, from, type, moved: false, original: stripCache(selected) };
+      return true;
+    }
+    const at = this.toWorld(from[0], from[1]);
+    // 选中的框里压着别的东西：拖的还是选中的这个框
+    const target = this.desk && selected && !(hit && isText(hit)) && this.contains(selected, at) ? selected : hit;
+    if (!target || !isText(target)) return false;
+    this.drag = { mode: "press", from, type, start: at, moved: false, original: stripCache(target) };
+    if (this.desk && !this.lockedBy(target.id)) this.select(target.id);
+    return true;
+  }
+
+  contains(stroke, [x, y]) {
+    const b = textBBox(stroke);
+    return x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1;
   }
 
   onMove(event) {
@@ -626,7 +702,10 @@ export class TextTool {
       const dy = world[1] - drag.start[1];
       drag.next = moved(drag.original, dx, dy);
     } else if (drag.mode === "resize") {
-      drag.next = resized(drag.original, drag.handle, world);
+      const corner = drag.handle.length === 2;
+      if (this.desk && this.lockedBy(drag.original.id)) return;
+      if (this.desk && corner) drag.next = scaled(drag.original, drag.handle, world, MIN_DIAGONAL_PX / this.scale);
+      else drag.next = resized(drag.original, drag.handle, world);
     }
     this.preview(drag.next);
   }
@@ -645,11 +724,18 @@ export class TextTool {
       this.tap(drag.from[0], drag.from[1]);
       return;
     }
+    if (this.desk && !drag.moved && this.contains(drag.original, this.toWorld(...drag.from))) {
+      // 点在框的边上，没有拖：和点在字上一样
+      this.tap(drag.from[0], drag.from[1]);
+      return;
+    }
     this.lastTap = null; // 拖过之后再点一下不算点两下
     if (!drag.moved || !drag.next) return;
     // 松手：先把本机的放回原样，再整个换成新的（发 update、记一步撤销）
     this.app.state.update([{ ...drag.original }]);
-    this.app.updateStrokes([withBreaks(drag.next)]);
+    // 整个放大缩小的定宽框分行不变，不用重新量（量出来差一点点，行就断在别处了）
+    const same = !drag.next.aw && drag.next.fs !== drag.original.fs;
+    this.app.updateStrokes([same ? stripCache(drag.next) : withBreaks(drag.next)]);
     this.select(drag.original.id);
   }
 
@@ -759,7 +845,9 @@ export class TextTool {
         if (!this.input.stage.contains(event.target)) return;
         if (event.pointerType !== "touch") {
           // 拿着别的工具用笔或鼠标在白板上落下：手指选中的框到此为止，这一下照常写字
-          if (!this.active && this.selected && !this.session) this.select(null);
+          // （Mac 的选择工具自己管选中了什么，见 lasso.js 的 deskDown）
+          const picking = this.desk && this.app.lasso.active;
+          if (!this.active && !picking && this.selected && !this.session) this.select(null);
           return;
         }
         if (this.input.fingerDraw || this.enabled === false) return;
@@ -827,6 +915,11 @@ export class TextTool {
    */
   create(start, end) {
     const style = this.contextStyle(start);
+    // Mac：刚在选项条上选好的，比跟着旁边的字走更要紧；只管这一个框
+    if (this.next.fs) style.fs = this.next.fs;
+    if (this.next.color) style.color = this.next.color;
+    this.next = {};
+    this.idle = null;
     let fs = style.fs;
     let x0 = start[0];
     let y0 = start[1];
@@ -889,6 +982,7 @@ export class TextTool {
     this.place();
     editor.focus({ preventScroll: true });
     this.placeCaret(clientPoint);
+    if (this.desk && !before && this.prefs.bold && !this.boldState(stroke)) document.execCommand("bold");
     this.renderSelection();
     this.keepVisible();
     this.app.emit("textediting", { id: stroke.id });
@@ -973,7 +1067,7 @@ export class TextTool {
     }
     // 编辑中不画框（只有光标）；拖出来的定宽框淡淡标出边，知道字会在哪里换行
     this.frame.classList.toggle("is-hint", true);
-    if (session.stroke.aw) {
+    if (this.desk || session.stroke.aw) {
       this.frame.hidden = true;
       return;
     }
@@ -1065,6 +1159,13 @@ export class TextTool {
     }
   }
 
+  /** Mac 选项条上的删除，正在打字：连框一起扔掉（以前就有的框记一步撤销）。 */
+  discard() {
+    if (!this.session) return;
+    this.editor.textContent = "";
+    this.finish();
+  }
+
   /** 别的设备删掉了正在编辑的框：不再编辑，也不把它加回来。 */
   onBoardChange() {
     const session = this.session;
@@ -1150,7 +1251,7 @@ export class TextTool {
     }
     if (action === "duplicate") {
       const ids = lasso.duplicateStrokes([stroke]);
-      if (ids.length && this.active) this.select(ids[0]);
+      if (ids.length && (this.active || (this.desk && lasso.active))) this.select(ids[0]);
     }
   }
 
@@ -1164,7 +1265,8 @@ export class TextTool {
     if (!stroke) return null;
     const locked = !!this.lockedBy(stroke.id);
     const pick = () => {
-      if (this.app.ui.tool.tool !== "text") this.app.ui.selectTool("text");
+      // Mac 的选择工具自己就能选中、改字，不用换成文字工具
+      if (this.app.ui.tool.tool !== "text" && !(this.desk && this.app.lasso.active)) this.app.ui.selectTool("text");
       this.select(stroke.id);
     };
     return [
@@ -1187,6 +1289,8 @@ export class TextTool {
   select(id) {
     this.selected = id || null;
     if (!this.selected) this.bar.closeMenu();
+    // 同一时间只有一处选中：文字框的细框，或者选择工具的选区
+    else if (this.desk && this.app.lasso.selection) this.app.lasso.clear();
     this.renderSelection();
   }
 
@@ -1199,6 +1303,7 @@ export class TextTool {
     const [x1, y1] = this.toClient(b.x1, b.y1);
     const mx = (x0 + x1) / 2;
     const my = (y0 + y1) / 2;
+    if (this.desk && type !== "touch") return deskHandle(clientX, clientY, x0, y0, x1, y1, HANDLE_HIT[type] || HANDLE_HIT.mouse);
     const spots = { nw: [x0, y0], n: [mx, y0], ne: [x1, y0], e: [x1, my], se: [x1, y1], s: [mx, y1], sw: [x0, y1], w: [x0, my] };
     const reach = HANDLE_HIT[type] || HANDLE_HIT.mouse;
     let best = null;
@@ -1234,7 +1339,9 @@ export class TextTool {
     const target = this.session ? this.session.stroke : stroke;
     // 拿着别的工具时手指也能选中框（watchTaps），格式条照样出来，删除按钮在上面
     if (!target) {
-      this.bar.hide();
+      // Mac：拿着文字工具还没有框，选项条上是下一个新框的样子
+      if (this.desk && this.active) this.bar.show(null, this.idleState());
+      else this.bar.hide();
       return;
     }
     let rect;
@@ -1253,7 +1360,7 @@ export class TextTool {
       scale: this.scale,
       color: target.color,
       bold: this.boldState(target),
-      removable: !this.session && !this.lockedBy(target.id),
+      removable: (this.desk || !this.session) && !this.lockedBy(target.id),
     });
   }
 
@@ -1301,12 +1408,22 @@ export class TextTool {
       this.prefs.step = step;
       this.savePrefs();
     }
+    if (this.setNext({ fs })) return;
     this.changeBox({ fs });
+  }
+
+  /** Mac 上没有框时改的是下一个新框。返回 false 表示有框，该改框。 */
+  setNext(patch) {
+    if (!this.desk || !this.active || this.session || this.selectedStroke()) return false;
+    Object.assign(this.next, patch);
+    this.idle = null;
+    this.renderSelection();
+    return true;
   }
 
   /** 放大、缩小一档：跳到比现在大（小）的下一档；已经是最大（小）的就按 1.25 倍再走。 */
   stepSize(delta) {
-    const target = this.session ? this.session.stroke : this.selectedStroke();
+    const target = this.session ? this.session.stroke : this.selectedStroke() || (this.desk && this.active ? this.idleState() : null);
     if (!target) return;
     const fs = target.fs;
     const presets = this.presets();
@@ -1319,6 +1436,7 @@ export class TextTool {
     this.prefs.color = value;
     this.prefs.picked = true;
     this.savePrefs();
+    if (this.setNext({ color: value })) return;
     this.changeBox({ color: value });
   }
 
@@ -1330,6 +1448,12 @@ export class TextTool {
       return;
     }
     const stroke = this.selectedStroke();
+    if (!stroke && this.desk && this.active) {
+      this.prefs.bold = !this.prefs.bold;
+      this.savePrefs();
+      this.setNext({});
+      return;
+    }
     if (!stroke || !stroke.x) return;
     const all = this.boldState(stroke);
     const patch = all ? { b: undefined } : { b: [0, stroke.x.length] };
@@ -1372,6 +1496,39 @@ function resized(stroke, handle, [px, py]) {
   }
   next.p = [x0, y0, 0, x1, y1, 0];
   return next;
+}
+
+/** Mac：屏幕上 (x, y) 在选中框的哪个角（拖它放大缩小）或左右哪条边上（拖它改宽度）。上下两边照常是挪框。 */
+function deskHandle(x, y, x0, y0, x1, y1, reach) {
+  const corners = { nw: [x0, y0], ne: [x1, y0], sw: [x0, y1], se: [x1, y1] };
+  let best = null;
+  let bestD = reach;
+  for (const [name, [cx, cy]] of Object.entries(corners)) {
+    const d = Math.hypot(x - cx, y - cy);
+    if (d <= bestD) {
+      best = name;
+      bestD = d;
+    }
+  }
+  if (best || y < y0 || y > y1) return best;
+  // 框很窄时两边的范围会盖住整个框，那就没法点它、拖它了：最多各占四分之一
+  const side = Math.min(SIDE_HIT_PX, (x1 - x0) / 4);
+  if (x >= x0 - SIDE_HIT_PX && x <= x0 + side) return "w";
+  if (x <= x1 + SIDE_HIT_PX && x >= x1 - side) return "e";
+  return null;
+}
+
+/** Mac：拖一个角，框和字一起按比例放大缩小，对角不动，分行不变。 */
+function scaled(stroke, handle, [px, py], minDiagonal) {
+  const b = textBBox(stroke);
+  const ox = handle.includes("w") ? b.x1 : b.x0;
+  const oy = handle.includes("n") ? b.y1 : b.y0;
+  const vx = (handle.includes("w") ? b.x0 : b.x1) - ox;
+  const vy = (handle.includes("n") ? b.y0 : b.y1) - oy;
+  const length = Math.hypot(vx, vy) || 1;
+  // 投影到对角线上：不变形
+  const factor = ((px - ox) * vx + (py - oy) * vy) / (length * length);
+  return transformStroke(stroke, { scale: Math.max(factor, minDiagonal / length, 1 / (stroke.fs || 18)), ox, oy });
 }
 
 function stripCache(stroke) {

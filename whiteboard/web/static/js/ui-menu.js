@@ -2,6 +2,7 @@
 //
 // showMenu(items, at) 在 at 处弹出一张菜单。items 的每一项：
 //   { label, onSelect, shortcut, danger, disabled, checked, submenu: [...] }
+//   radio: true 时 checked 是几选一（字号）；node 代替文字画在那一项里（label 仍给读屏）
 //   "-" 是分隔线
 // at 可以是 {x, y}（窗口坐标）或者一个元素（菜单贴着它开）。
 // 同一时间只有一张菜单：再开一张会先关掉上一张。点菜单外面、按 Esc、
@@ -61,14 +62,15 @@ function buildPanel(items, layer, depth, close) {
       continue;
     }
     const row = el("button", {
-      class: `menu-item${item.danger ? " danger" : ""}${marked ? " marked" : ""}`,
+      class: `menu-item${item.danger ? " danger" : ""}${marked ? " marked" : ""}${item.node ? " with-node" : ""}`,
       type: "button",
-      role: item.checked === undefined ? "menuitem" : "menuitemcheckbox",
+      role: item.checked === undefined ? "menuitem" : item.radio ? "menuitemradio" : "menuitemcheckbox",
+      "aria-label": item.node ? item.label : null,
     });
     if (item.checked !== undefined) row.setAttribute("aria-checked", String(!!item.checked));
     if (item.disabled) row.disabled = true;
     if (marked) row.append(el("span", { class: "menu-check", html: item.checked ? check() : "" }));
-    row.append(el("span", { class: "menu-label", text: item.label }));
+    row.append(el("span", { class: "menu-label", text: item.node ? "" : item.label }, item.node ? [item.node] : []));
     if (item.shortcut) row.append(el("span", { class: "menu-shortcut", text: item.shortcut }));
     if (item.submenu) {
       row.setAttribute("aria-haspopup", "menu");
@@ -122,14 +124,15 @@ function place(panel, at, { flipX = null, avoid = null } = {}) {
 
 /**
  * 弹出菜单。返回关掉它的函数。``at`` 是元素时，菜单开在它下面、左边对齐；
- * 下面放不下就开在上面（工具栏上的按钮）。
+ * 下面放不下就开在上面（工具栏上的按钮）。``keepFocus``：点菜单时焦点留在原处（正在打的字不结束）。
  */
-export function showMenu(items, at, { root = document.body, label = "", className = "", align = "left", avoid = null } = {}) {
+export function showMenu(items, at, { root = document.body, label = "", className = "", align = "left", avoid = null, keepFocus = false } = {}) {
   closeMenu();
   const layer = el("div", { class: `menu-layer${className ? ` ${className}` : ""}` });
   const close = () => {
     if (open && open.layer === layer) closeMenu();
   };
+  if (keepFocus) layer.addEventListener("mousedown", (event) => event.preventDefault());
   const panel = buildPanel(items, layer, 0, close);
   let anchor = null;
   if (label) panel.setAttribute("aria-label", label);

@@ -71,6 +71,14 @@ REPLAYS: List[Replay] = [
         ],
     ),
     Replay(
+        "typing-frame",
+        "文字框编辑的时候有框，不优雅（025，用户 2026-12-21）",
+        "whiteboard/web/static/js/text-tool.js",
+        "if (this.desk || session.stroke.aw) {",
+        "if (session.stroke.aw) {",
+        ["tests/e2e/test_mac_select.py::test_typing_in_a_dragged_box_shows_only_the_caret"],
+    ),
+    Replay(
         "text-trash",
         "没有删除文本框的选项（026）",
         "whiteboard/web/static/js/text-format.js",

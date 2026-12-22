@@ -17,6 +17,7 @@ import { loadPicker } from "./pkpicker.js";
 import { inShell } from "/inksync/shell.js";
 import { boardLabel, iconButton } from "./ui-common.js";
 import { barButton, macIcon, penIcon, watchTips } from "./mac-chrome.js";
+import { SelectionStrip, TextStrip } from "./mac-strip.js";
 import { installBoards } from "./ui-boards.js";
 import { installDialogs } from "./ui-dialogs.js";
 import { installSettings } from "./ui-settings.js";
@@ -730,6 +731,8 @@ export class UI {
     for (const node of this.root.querySelectorAll("#props, #tool-hint")) node.remove();
     this.props = el("div", { id: "props", class: "strip", role: "toolbar", "aria-label": "选项", hidden: "" });
     this.root.append(this.props);
+    this.selectionStrip = new SelectionStrip({ duplicate: () => this.actions.onDuplicate(), remove: () => this.actions.onRemove() });
+    if (this.selectionCount) this.selectionStrip.update(this.selectionCount);
     if (!this.stripResize) {
       this.stripResize = () => this.placeStrip();
       addEventListener("resize", this.stripResize);
@@ -738,18 +741,27 @@ export class UI {
 
   /**
    * 选项条：手里的工具有什么可改都在这一条上，浮在工具下面、和工具居中对齐（原型的 .strip）。
-   * 笔是八种颜色和五档粗细，橡皮是两种擦法；选择和文字没有（文字的字号、颜色在框上的格式条里）。
+   * 选中了东西先管选中的：文字是字号、粗体、颜色，笔迹是已选几项和复制、删除（mac-strip.js）。
+   * 没选中时，笔是八种颜色和五档粗细，橡皮是两种擦法，文字是下一个新框的样子，选择什么都没有。
    */
   renderProps() {
     if (!this.props) return;
     const tool = this.tool.tool;
-    const kids = [];
-    if (INK_TOOLS.includes(tool)) {
-      kids.push(this.colorSwatches(), el("i", { class: "strip-sep" }), this.widthOptions(false));
+    let kids = [];
+    let key = "";
+    if (this.textState) {
+      kids = [this.textStrip.node];
+      key = "text";
+    } else if (this.selectionCount) {
+      kids = [this.selectionStrip.node];
+      key = "selection";
+    } else if (INK_TOOLS.includes(tool)) {
+      kids = [this.colorSwatches(), el("i", { class: "strip-sep" }), this.widthOptions(false)];
+      key = "ink";
     } else if (tool === "eraser") {
-      kids.push(this.eraserModes());
+      kids = [this.eraserModes()];
+      key = "eraser";
     }
-    const key = kids.length ? (tool === "eraser" ? "eraser" : "ink") : "";
     const was = this.props.dataset.key || "";
     this.props.replaceChildren(...kids);
     this.props.hidden = !kids.length;
@@ -761,6 +773,39 @@ export class UI {
       void this.props.offsetWidth;
       this.props.classList.add("enter");
     }
+  }
+
+  /**
+   * Mac 上文字的选项（字号、粗体、颜色、删除）就在选项条上。text-tool.js 拿到的东西用法和触摸设备上浮在
+   * 框上方的格式条（TextFormatBar）一样：show(rect, state)、hide()、closeMenu()。
+   */
+  textOptions(actions) {
+    this.textStrip = new TextStrip(actions, () => ({ root: this.root }));
+    return {
+      show: (rect, state) => this.setTextState(state),
+      hide: () => this.setTextState(null),
+      closeMenu: () => this.textStrip.closeMenu(),
+    };
+  }
+
+  setTextState(state) {
+    const had = this.textState;
+    this.textState = state;
+    if (!state) {
+      if (had) this.renderProps();
+      return;
+    }
+    const changed = this.textStrip.update(state);
+    if (!had) this.renderProps();
+    else if (changed) this.placeStrip();
+  }
+
+  /** 选择工具选中了几件东西（只有一个文字框时是 0，那时是文字的选项）。 */
+  setSelectionCount(count) {
+    if (count === (this.selectionCount || 0)) return;
+    this.selectionCount = count;
+    if (count && this.selectionStrip) this.selectionStrip.update(count);
+    this.renderProps();
   }
 
   /** 选项条和工具组居中对齐，贴不下就往回挪，离窗口边至少 8。 */
