@@ -394,3 +394,32 @@ def test_every_connection_gets_acks_and_ops_in_the_order_they_were_applied(tmp_p
                 await ws.close()
 
     run(main())
+
+
+def test_a_device_that_stopped_reading_does_not_hold_up_the_others(tmp_path):
+    """iPad 睡着了，发给它的东西堆着：Mac 照常写，心跳照常有回应，另一台照常收到。"""
+
+    async def main():
+        async with serve(tmp_path) as (client, _hub):
+            asleep, _ = await hello(client, "q", {}, client_id="pad-asleep")
+            mac, _ = await hello(client, "q", {}, client_id="mac-one")
+            other, _ = await hello(client, "q", {}, client_id="pad-other")
+            # asleep 从这里起一条也不读。这些加起来装满它的收发缓冲
+            chunk, count = "x" * 1_000_000, 24
+
+            async def write():
+                for i in range(count):
+                    await mac.send_json({"t": "live", "i": i, "fill": chunk})
+                await mac.send_json({"t": "ping", "ts": 7})
+
+            async def read():
+                got = 0
+                while got < count:
+                    got += (await other.receive_json())["t"] == "live"
+
+            await asyncio.wait_for(asyncio.gather(write(), read()), 8)
+            assert (await receive(mac, "pong", timeout=3))["ts"] == 7
+            assert (await send_op(mac, "c1", {"op": "add", "strokes": [stroke("s1")]}))["seq"] == 1
+            assert (await receive(other, "op", timeout=3))["op"]["seq"] == 1
+
+    run(main())

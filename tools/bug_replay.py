@@ -294,16 +294,22 @@ REPLAYS: List[Replay] = [
             "::test_every_connection_gets_acks_and_ops_in_the_order_they_were_applied"
         ],
     ),
+    Replay(
+        "asleep-device-blocks-others",
+        "一台设备睡着了，发给它的东西堆着，别的设备跟着断线（2026-12-22 审 027 时发现）",
+        "packages/inksync/inksync/hub.py",
+        "timeout=SLOW_SEND)",
+        "timeout=None)",
+        ["packages/inksync/tests/test_protocol.py::test_a_device_that_stopped_reading_does_not_hold_up_the_others"],
+    ),
     # ---- 以下是独立审校 2026-12-18 改坏过、当时测试放过去的地方（docs/backlog/029-test-audit-1218.md）
     Replay(
         "remote-update-redraw",
         "收到别的设备的更新不重画：另一台还画在老位置（审校 14）",
         "packages/inksync/inksync/web/pad.js",
-        """        this.state.update((op.strokes || []).map((s) => ({ ...s })));
-        this.renderer.requestFull();
-        break;""",
-        """        this.state.update((op.strokes || []).map((s) => ({ ...s })));
-        break;""",
+        """        if (!context.local) this.keepPending((op.strokes || []).map((s) => s && s.id));
+        this.renderer.requestFull();""",
+        """        if (!context.local) this.keepPending((op.strokes || []).map((s) => s && s.id));""",
         [
             "tests/e2e/test_sync_on_screen.py::test_ink_moved_with_the_lasso_leaves_its_old_place_on_the_other_screen",
             "tests/e2e/test_sync_on_screen.py::test_a_moved_text_box_leaves_its_old_place_on_the_other_screen",

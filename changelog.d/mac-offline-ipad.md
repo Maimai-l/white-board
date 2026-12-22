@@ -11,3 +11,4 @@
 - Sync: When two devices changed the same text box or stroke at the same time, one of them showed a different result until the page was reloaded.
 - Documents: Pages opened while the Mac was unreachable had no background after reconnecting.
 - Library: Creating or opening a board while the Mac was unreachable had no effect and showed no message.
+- Sync: An iPad that fell asleep could disconnect the other devices for up to 30 s.
