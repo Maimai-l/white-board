@@ -3034,9 +3034,9 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
 
 /* 一页：纸，左下角页码。选中的隔一道缝再一圈强调色；没选中的不变淡，照样看得清 */
 :root[data-chrome="bar"] .export-thumb { border-radius: 6px; box-shadow: var(--mac-card); opacity: 1; }
-:root[data-chrome="bar"] .export-card.is-selected .export-thumb,
-:root[data-chrome="bar"] .export-card.is-selected:hover .export-thumb { box-shadow: 0 0 0 2px var(--mac-side), 0 0 0 4px var(--primary); }
+:root[data-chrome="bar"] .export-card.is-selected .export-thumb { box-shadow: 0 0 0 2px var(--mac-side), 0 0 0 4px var(--primary); }
 @media (hover: hover) {
+  :root[data-chrome="bar"] .export-card.is-selected:hover .export-thumb { box-shadow: 0 0 0 2px var(--mac-side), 0 0 0 4px var(--primary); }
   :root[data-chrome="bar"] .export-card:not(.is-selected):hover .export-thumb { box-shadow: 0 0 0 2px var(--mac-side), 0 0 0 4px var(--mac-fill-3); opacity: 1; }
 }
 :root[data-chrome="bar"] .export-card:active .export-thumb { opacity: .9; }

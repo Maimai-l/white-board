@@ -167,6 +167,10 @@ def test_a_selected_page_has_a_ring_and_an_unselected_one_stays_readable(browser
     gap = (thumb["x"] - 1, ring[1])
     assert pixel(mac, *ring) == (0, 122, 255)
     assert pixel(mac, *gap) == (240, 240, 242)
+    # 指上去蓝边还在
+    mac.locator(CARDS).first.hover()
+    mac.wait_for_function(QUIET)
+    assert pixel(mac, *ring) == (0, 122, 255)
     # 页码在左下角，18 高
     pill = box(mac, f"{CARDS} .export-check")
     assert abs(pill["x"] - thumb["x"] - 6) < 1 and pill["height"] == 18
