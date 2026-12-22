@@ -347,6 +347,8 @@ def _mac_substitute(ch: str, bold: bool) -> Optional[Face]:
     if url is None:
         return None
     wanted = str(found.fontName())
+    if wanted == "LastResort":  # 哪个字体都没有这个字：系统给的是画方框的占位字体
+        return None
     faces = _ttc_faces(str(url.path()))
     return next((face for face in faces if face.postscript_name() == wanted), faces[0])
 
