@@ -197,8 +197,9 @@ def test_a_loop_takes_a_stroke_when_more_than_half_of_it_is_inside(browser, serv
     mouse_path(mac, [(360, 340), (edge, 340), (edge, 460), (360, 460), (360, 342)])
     settle(mac)
     assert (mac.locator(OUTLINE).count() == 1) is picked
-    # 圈完就能拖：圈中了整笔走，没圈中就还在原处
-    mouse_drag(mac, (420, 400), (420, 560))
+    # 圈中了按 ⌫ 整笔删掉，没圈中就还在（不用拖来试：Mac 上按住没选中的笔迹也能拖走它）
+    mac.keyboard.press("Backspace")
+    settle(mac)
     left = ink_box(mac, (380, 380, 820, 420))
     assert (left is None) is picked
 

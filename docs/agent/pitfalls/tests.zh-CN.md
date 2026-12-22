@@ -11,3 +11,5 @@
 - **WebKit 能在容器里跑**：`python3 -m playwright install webkit && python3 -m playwright install-deps webkit`，再 `make webkit`。
 - **WebKit 截屏可能早一帧**：先等两帧 rAF；等「停下」要连着两帧视野不变；要停在哪就松手前停住 160 ms。
 - **要别的设备在某个时刻发来一笔**：在那台页面里用 setTimeout 排好事件（test_pan_render 的 LATER_STROKE）。
+- **CI 上的字有次像素抗锯齿**：黑字左边有一溜橙色的点。截图数颜色时认准确的颜色，别用小字和固定的像素数。
+- **机器忙时一张截图会截到画到一半的一帧**：用 `tests/e2e/screen.py` 的 `shot`，它截到连着两张一样为止。
