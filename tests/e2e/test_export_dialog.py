@@ -48,6 +48,16 @@ def open_dialog(page, pages):
     page.wait_for_function(f"() => document.querySelectorAll('{CARDS}').length === {pages}")
 
 
+PAPER = '.export-dialog button[aria-label^="纸张"]'
+
+
+def pick_paper(page, name):
+    """点开「纸张」的菜单选一种，等按钮上写着它。"""
+    page.click(PAPER)
+    page.click(f'.menu[aria-label="纸张"] .menu-item:has-text("{name}")')
+    page.locator(f'{PAPER}:has-text("{name}")').wait_for()
+
+
 def download(page, label):
     with page.expect_download() as info:
         page.click(f'.export-footer button:has-text("{label}")')
@@ -78,7 +88,7 @@ def test_the_export_button_opens_the_dialog_with_the_auto_pages(browser, server)
     mac = board_with_groups(browser, server, [(150, 200), (1000, 600)])
     open_dialog(mac, 2)
     assert mac.locator(".export-title").inner_text() == "导出"
-    assert mac.locator(".export-count").inner_text() == "已选 2 页"
+    assert mac.locator(".export-count").inner_text() == "已选 2 / 2 页"
     assert mac.locator(".export-caption").all_inner_texts() == ["1 / 2", "2 / 2"]
     assert mac.locator(".export-paging").inner_text().startswith("自动分成 2 页")
     assert mac.locator(".export-footer .primary").inner_text() == "导出 PDF"
@@ -91,7 +101,7 @@ def test_deselected_pages_are_left_out_of_the_pdf(browser, server):
     mac = board_with_groups(browser, server, [(550, 100), (550, 400), (550, 700)])
     open_dialog(mac, 3)
     mac.locator(CARDS).nth(1).click()
-    assert mac.locator(".export-count").inner_text() == "已选 2 页"
+    assert mac.locator(".export-count").inner_text() == "已选 2 / 3 页"
     name, body = download(mac, "导出 PDF")
     assert name.endswith(".pdf")
     assert pdf_pages(body) == 2
@@ -104,13 +114,13 @@ def test_deselected_pages_are_left_out_of_the_pdf(browser, server):
         mac.locator(CARDS).nth(index).click()
     assert mac.locator(".export-footer .primary").is_disabled()
     mac.click('.text-btn:has-text("全选")')
-    assert mac.locator(".export-count").inner_text() == "已选 3 页"
+    assert mac.locator(".export-count").inner_text() == "已选 3 / 3 页"
 
 
 def test_png_gives_one_image_for_one_page_and_a_zip_for_several(browser, server):
     mac = board_with_groups(browser, server, [(150, 200), (1000, 600)])
     open_dialog(mac, 2)
-    mac.select_option(".export-popup select", "a4")
+    pick_paper(mac, "A4")
     mac.click('.export-seg button:has-text("PNG")')
     assert mac.locator(".export-footer .primary").inner_text() == "导出 PNG"
     # 清晰度默认「高」（300 dpi），A4 横放就是 3508 × 2480
@@ -135,9 +145,9 @@ def test_changing_the_paper_fetches_new_pages(browser, server):
     mac = board_with_groups(browser, server, [(550, 400)])
     open_dialog(mac, 1)
     mac.click('.export-seg button:has-text("PNG")')
-    assert mac.locator(".export-popup > span").first.inner_text() == "跟随内容"
-    mac.select_option(".export-popup select", "letter")
-    assert mac.locator(".export-popup > span").first.inner_text() == "Letter"
+    assert mac.locator(PAPER).inner_text().strip() == "跟随内容"
+    pick_paper(mac, "Letter")
+    assert mac.locator(PAPER).inner_text().strip() == "Letter"
     # Letter 是 8.5 × 11 英寸：300 dpi 下 2550 × 3300
     mac.wait_for_function(
         "() => ['每页 2550 × 3300 像素', '每页 3300 × 2550 像素']"
@@ -156,8 +166,8 @@ def test_current_page_selects_the_page_in_the_middle_of_the_view(browser, server
         " whiteboard.renderer.requestFull(); }"
     )
     open_dialog(mac, 2)
-    mac.click('.text-btn:has-text("当前页")')
-    assert mac.locator(".export-count").inner_text() == "已选 1 页"
+    mac.check('.export-radio:has-text("当前页") input')
+    assert mac.locator(".export-count").inner_text() == "已选 1 / 2 页"
     _, body = download(mac, "导出 PDF")
     assert pdf_pages(body) == 1
 
@@ -268,7 +278,7 @@ def test_document_boards_have_no_paging_row(browser, server, tmp_path):
     open_doc_board(mac, make_doc(tmp_path, pages=((595, 842), (595, 842), (595, 842))))
     open_dialog(mac, 3)
     assert mac.locator(".export-paging").count() == 0
-    assert mac.locator(".export-popup").count() == 0
+    assert mac.locator(PAPER).count() == 0
     mac.locator(CARDS).nth(0).click()
     _, body = download(mac, "导出 PDF")
     assert pdf_pages(body) == 2

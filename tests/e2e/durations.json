@@ -25,6 +25,7 @@
  "test_locked.py": 4.1,
  "test_mac_bar.py": 10.0,
  "test_mac_offline.py": 118.0,
+ "test_mac_export.py": 30.0,
  "test_mac_panels.py": 40.0,
  "test_mac_select.py": 33.0,
  "test_messages.py": 4.0,

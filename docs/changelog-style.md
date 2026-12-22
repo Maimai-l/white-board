@@ -136,6 +136,8 @@ The app interface is in Chinese. Entries refer to controls by these English name
 | 按页 | By page |
 | 整张长图 | One long image |
 | 所选的页 | Selected pages |
+| 当前页 | Current page |
+| 页码 | Page numbers |
 | 拷贝为图片 | Copy as image |
 | 管理白板 | Manage boards (permission) |
 | 存储目录 | Storage directory |
