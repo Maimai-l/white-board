@@ -5,7 +5,9 @@
 * 分行以笔画里存的 ``br``（自动换行的位置）和字里的换行符为准，不在这里重新量；
 * 行高、留白、基线位置和 text.js 的常数一致（tests/test_textpdf.py 把两边对起来）；
 * 字体和屏幕上用的一样：Mac 上是苹方，其他系统按 text.js 的 ``TEXT_FONT`` 顺序找，
-  都没有就和浏览器一样用系统的无衬线字体，中文缺字再落到系统的中文字体上。
+  都没有就和浏览器一样用系统的无衬线字体，中文缺字再落到系统的中文字体上；
+* 主字体里没有的字（苹方没有韩文，也没有 ⇒ ⊂ ✓ 这些符号）问系统用哪个字体补，和浏览器
+  补的是同一个。彩色表情没有轮廓，导出还是空白，日志里有一行。
 
 每一页只嵌入这一页用到的字（fontTools 截子集），所以一页几十个字也就几十 KB。字体
 是 TrueType 轮廓的写成 CIDFontType2，CFF 轮廓的写成 CIDFontType0（OpenType 封装），
@@ -197,6 +199,16 @@ class Face:
         name = self.font["name"]
         return str(name.getDebugName(17) or name.getDebugName(2) or "")
 
+    def postscript_name(self) -> str:
+        return str(self.font["name"].getDebugName(6) or "")
+
+    def is_bold(self) -> bool:
+        return "OS/2" in self.font and self.font["OS/2"].usWeightClass >= 600
+
+    def has_outlines(self) -> bool:
+        """有没有能嵌进 PDF 的轮廓：彩色表情的字体里是图片，没有。"""
+        return self.is_cff or ("glyf" in self.font and "sbix" not in self.font)
+
 
 class FacePair(NamedTuple):
     regular: Face
@@ -306,6 +318,62 @@ def font_chain() -> Tuple[FacePair, ...]:
     return tuple(chain)
 
 
+@lru_cache(maxsize=1)
+def _core_text() -> Dict[str, Any]:
+    """CoreText 的两个函数。requirements 里没有 pyobjc 的 CoreText 包，直接从系统框架里取。"""
+    import objc
+    from Foundation import NSBundle
+
+    bundle = NSBundle.bundleWithPath_("/System/Library/Frameworks/CoreText.framework")
+    functions: Dict[str, Any] = {}
+    objc.loadBundleFunctions(
+        bundle,
+        functions,
+        [("CTFontCreateForString", b"@@@{_NSRange=QQ}"), ("CTFontCopyAttribute", b"@@@")],
+    )
+    return functions
+
+
+def _mac_substitute(ch: str, bold: bool) -> Optional[Face]:
+    """系统用哪个字体补苹方里没有的字：和 WebKit 问的是同一个接口，所以和屏幕上是同一个字体。"""
+    import AppKit
+
+    functions = _core_text()
+    base = AppKit.NSFont.fontWithName_size_("PingFangSC-Semibold" if bold else "PingFangSC-Regular", 16)
+    if base is None:
+        base = AppKit.NSFont.systemFontOfSize_(16)
+    found = functions["CTFontCreateForString"](base, ch, (0, len(ch.encode("utf-16-le")) // 2))
+    url = functions["CTFontCopyAttribute"](found, "NSCTFontFileURLAttribute")
+    if url is None:
+        return None
+    wanted = str(found.fontName())
+    faces = _ttc_faces(str(url.path()))
+    return next((face for face in faces if face.postscript_name() == wanted), faces[0])
+
+
+@lru_cache(maxsize=2048)
+def _substitute(ch: str, bold: bool) -> Optional[Face]:
+    """主字体里没有的字用哪个字体；找不到、或者那个字体没有轮廓（彩色表情）时是 None。"""
+    try:
+        if sys.platform == "darwin":
+            face = _mac_substitute(ch, bold)
+        else:
+            weight = ":weight=demibold" if bold else ""
+            face = _fc_match(f"sans-serif:charset={ord(ch):x}{weight}")
+        if face is None or ord(ch) not in face.cmap or not face.has_outlines():
+            return None
+        return _shared_face(face.path, face.index)
+    except Exception as exc:  # noqa: BLE001 - 找不到补字的字体不能让整份导出失败
+        log.warning("textpdf._substitute：给 U+%04X 找字体失败：%s", ord(ch), exc)
+        return None
+
+
+@lru_cache(maxsize=64)
+def _shared_face(path: str, index: int) -> Face:
+    """同一个字体只留一份：一页里用到它的字才会截进同一个子集。"""
+    return Face(path, index)
+
+
 def baseline_ratio(chain: Sequence[FacePair]) -> float:
     """基线在一行里的位置（相对行顶，按字号的比例），和 text.js 的 baselineRatio 一样算。"""
     if not chain:
@@ -351,6 +419,9 @@ def _face_for(chain: Sequence[FacePair], ch: str, bold: bool) -> Tuple[Face, boo
                     return pair.bold, False
                 return pair.regular, True
             return pair.regular, False
+    face = _substitute(ch, bold)
+    if face is not None:
+        return face, bold and not face.is_bold()
     pair = chain[0]
     if bold and pair.bold is not None:
         return pair.bold, False

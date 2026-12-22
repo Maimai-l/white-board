@@ -36,6 +36,14 @@ class Replay:
 
 REPLAYS: List[Replay] = [
     Replay(
+        "export-missing-glyphs",
+        "导出的 PDF 和 PNG 里 ⇒ ⊂ ✓ 和韩文是空白（2026-12-22 测试 Mac 上测出来的）",
+        "whiteboard/textpdf.py",
+        "    face = _substitute(ch, bold)\n",
+        "    face = None\n",
+        ["tests/test_textpdf.py"],
+    ),
+    Replay(
         "icon-misaligned",
         "Mac 工具栏的图标没对齐（025，荧光笔往下偏）",
         "whiteboard/web/static/js/icons.js",
