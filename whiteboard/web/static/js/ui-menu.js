@@ -125,8 +125,13 @@ function place(panel, at, { flipX = null, avoid = null } = {}) {
 /**
  * 弹出菜单。返回关掉它的函数。``at`` 是元素时，菜单开在它下面、左边对齐；
  * 下面放不下就开在上面（工具栏上的按钮）。``keepFocus``：点菜单时焦点留在原处（正在打的字不结束）。
+ * ``toggle``：菜单开着时再点一次那个按钮就收起（Mac 顶栏和选项条）。
  */
-export function showMenu(items, at, { root = document.body, label = "", className = "", align = "left", avoid = null, keepFocus = false } = {}) {
+export function showMenu(items, at, { root = document.body, label = "", className = "", align = "left", avoid = null, keepFocus = false, toggle = false } = {}) {
+  if (toggle && open && open.anchor === at) {
+    closeMenu();
+    return () => {};
+  }
   closeMenu();
   const layer = el("div", { class: `menu-layer${className ? ` ${className}` : ""}` });
   const close = () => {
@@ -150,8 +155,11 @@ export function showMenu(items, at, { root = document.body, label = "", classNam
     // 菜单开着时按钮保持按下的样子（.open），也不出悬停提示
     at.classList.add("open");
     anchor = at;
-    // 进场动画从按钮那一角长出来（app.css 的 menu-in）
-    if (!fitsBelow) panel.style.transformOrigin = "bottom left";
+    // 进场动画从按钮那一角长出来（app.css 的 menu-in）；居中的菜单从按钮正中的下面长出来
+    if (align === "center") {
+      const origin = box.left + box.width / 2 - parseFloat(panel.style.left);
+      panel.style.transformOrigin = `${origin}px ${fitsBelow ? "top" : "bottom"}`;
+    } else if (!fitsBelow) panel.style.transformOrigin = "bottom left";
   } else {
     place(panel, at);
   }
@@ -159,6 +167,8 @@ export function showMenu(items, at, { root = document.body, label = "", classNam
   // 落在任何一张菜单（含子菜单）以外就关；这一下本身照常落到底下的东西上
   const outside = (event) => {
     const target = event.target instanceof Element ? event.target : null;
+    // 按在打开它的那个按钮上：留给接下来的 click 收起；在这里关掉的话，click 又会把它打开
+    if (toggle && anchor && target && anchor.contains(target)) return;
     if (!target || !target.closest(".menu") || !layer.contains(target)) close();
   };
   const key = (event) => {
@@ -176,6 +186,7 @@ export function showMenu(items, at, { root = document.body, label = "", classNam
   addEventListener("blur", close);
   open = {
     layer,
+    anchor,
     teardown() {
       if (anchor) anchor.classList.remove("open");
       removeEventListener("pointerdown", outside, true);

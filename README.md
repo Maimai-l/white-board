@@ -142,9 +142,9 @@ In the Mac window, click 连接其他设备 (Connect other devices) on the right
 
 | Part | Content |
 | --- | --- |
-| QR code | The board's address. Scan it with the iPad camera to open the board in Safari. |
+| 已连接 (Connected) | At the top while other devices have the board open; lists them, see [Going to where another device is looking](#going-to-where-another-device-is-looking). |
+| QR code | The board's address. Scan it with the iPad camera to open the board in Safari. It is smaller while devices are connected. |
 | Address | For example `your-mac-name.local:8848`; 拷贝 (Copy) next to it copies the full address. |
-| 已连接 (Connected) | Other devices that have the board open; see [Going to where another device is looking](#going-to-where-another-device-is-looking). 没有连接的设备 (no connected devices) when there are none. |
 | 在 iPad 上安装白板 (Install on iPad) | Switches the QR code to the install page of the [iPad shell](#ipad-shell); 扫码连接白板 (scan to connect) switches back. |
 | 存储描述文件 (Save profile) | Saves the [home screen profile](#home-screen-profile). |
 

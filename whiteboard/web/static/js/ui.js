@@ -333,7 +333,7 @@ export class UI {
         { label: "回到内容", onSelect: () => this.actions.onFit() },
       ],
       anchor,
-      { root: this.root, label: "缩放", align: "center", avoid: this.props }
+      { root: this.root, label: "缩放", align: "center", avoid: this.props, toggle: true }
     );
   }
 

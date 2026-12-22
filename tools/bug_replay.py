@@ -36,6 +36,30 @@ class Replay:
 
 REPLAYS: List[Replay] = [
     Replay(
+        "settings-foot-misaligned",
+        "Mac 白板设置最下面「所有设置…」比旁边的「清空白板…」偏上（025 第三步）",
+        "whiteboard/web/static/css/app.css",
+        ':root[data-chrome="bar"] .panel .link { align-self: center;',
+        ':root[data-chrome="bar"] .panel .link { align-self: flex-start;',
+        ["tests/e2e/test_mac_panels.py::test_clear_board_and_all_settings_sit_on_one_line"],
+    ),
+    Replay(
+        "panel-over-dialog",
+        "Mac 面板开着时拖一个文件进来，面板浮在导入对话框上面（025 第三步）",
+        "whiteboard/web/static/css/app.css",
+        "  z-index: 1; /* 和选项条一样，在白板库（2）和对话框（3）下面；它在页面里排在选项条后面，压得住选项条 */",
+        "  z-index: 6;",
+        ["tests/e2e/test_mac_panels.py::test_a_dialog_covers_an_open_panel"],
+    ),
+    Replay(
+        "menu-reopens",
+        "Mac 缩放菜单开着时再点一次百分比，关了马上又弹出来（025 第三步）",
+        "whiteboard/web/static/js/ui-menu.js",
+        "  if (toggle && open && open.anchor === at) {",
+        "  if (false) {",
+        ["tests/e2e/test_mac_panels.py::test_a_second_click_on_the_button_closes_its_menu"],
+    ),
+    Replay(
         "strip-over-library",
         "Mac 打开白板库或对话框，颜色条还浮在上面（2026-12-22 测试 Mac 上测出来的）",
         "whiteboard/web/static/css/app.css",

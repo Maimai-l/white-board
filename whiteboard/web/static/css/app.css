@@ -1830,15 +1830,11 @@ input.board-name {
   font-weight: 400;
   animation: pop var(--motion);
 }
-/* Mac 上面板底下还有工具栏和缩放：高度到工具栏上沿为止，放不下就在面板里滚 */
-:root[data-chrome="bar"] .panel { max-height: calc(100vh - var(--top-inset) - 14px - 96px); }
-.panel-connect { width: 300px; padding: 18px; align-items: center; gap: 12px; }
 .panel-status { width: 320px; gap: 12px; }
 .panel-section { display: flex; flex-direction: column; gap: 10px; align-self: stretch; }
 .panel-rule { align-self: stretch; height: 1px; background: var(--hairline-soft); }
 .panel-title { margin: 0; font-size: 15px; font-weight: 600; }
 .panel-note { margin: 0; font-size: 12px; color: var(--on-surface-variant); }
-.panel-note.center { margin-top: -4px; text-align: center; }
 .panel-row { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; }
 .panel-row.boxed {
   align-self: stretch;
@@ -1965,7 +1961,7 @@ a.lib-btn { text-decoration: none; }
 }
 :root[data-chrome="bar"] #notices { left: auto; right: 60px; translate: none; align-items: flex-end; }
 #notices:empty { display: none; }
-#notices > .notice { position: relative; top: auto; left: auto; transform: none; pointer-events: auto; }
+#notices > .notice { position: relative; top: auto; left: auto; right: auto; transform: none; pointer-events: auto; }
 .notice {
   top: calc(var(--top-inset) + 10px + env(safe-area-inset-top));
   height: auto;
@@ -2551,6 +2547,13 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
   --mac-text-3: rgba(29, 29, 31, .36);
   --mac-strip-shadow: 0 0 0 .5px rgba(0, 0, 0, .13), 0 4px 14px rgba(0, 0, 0, .09), 0 1px 2px rgba(0, 0, 0, .05);
   --mac-tip: rgba(40, 40, 44, .94);
+  --mac-danger: #e0352b;
+  --mac-line-2: rgba(0, 0, 0, .06);
+  --mac-fill-3: rgba(0, 0, 0, .15);
+  --mac-group: #f5f5f7;
+  --mac-btn: #fff;
+  --mac-btn-edge: 0 0 0 .5px rgba(0, 0, 0, .14), 0 .5px 1.5px rgba(0, 0, 0, .14);
+  --mac-pop-shadow: 0 0 0 .5px rgba(0, 0, 0, .16), 0 12px 36px rgba(0, 0, 0, .17), 0 2px 8px rgba(0, 0, 0, .07);
   --mac-ease: cubic-bezier(.2, .8, .2, 1);
 }
 @media (prefers-color-scheme: dark) {
@@ -2568,6 +2571,13 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
     --mac-text-3: rgba(235, 235, 245, .34);
     --mac-strip-shadow: 0 0 0 .5px rgba(0, 0, 0, .6), inset 0 0 0 .5px rgba(255, 255, 255, .1), 0 4px 14px rgba(0, 0, 0, .28);
     --mac-tip: rgba(72, 72, 76, .96);
+    --mac-danger: #ff453a;
+    --mac-line-2: rgba(255, 255, 255, .07);
+    --mac-fill-3: rgba(255, 255, 255, .2);
+    --mac-group: #29292c;
+    --mac-btn: rgba(255, 255, 255, .13);
+    --mac-btn-edge: 0 0 0 .5px rgba(255, 255, 255, .08), 0 .5px 1px rgba(0, 0, 0, .3);
+    --mac-pop-shadow: 0 0 0 .5px rgba(0, 0, 0, .7), inset 0 0 0 .5px rgba(255, 255, 255, .12), 0 14px 40px rgba(0, 0, 0, .5), 0 2px 8px rgba(0, 0, 0, .3);
   }
 }
 
@@ -2824,14 +2834,172 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
 .tipbox kbd { font: inherit; margin-left: 8px; opacity: .62; }
 @keyframes tip-in { from { opacity: 0; } }
 
-/* 消息条（正在导入之类）：右上角，选项条底下 */
-:root[data-chrome="bar"] #notices { top: max(62px, calc(var(--strip-bottom, 0px) + 8px)); right: 12px; }
+/* 消息条（正在导入之类）：右上角，选项条底下；面板开着时排在面板左边（placeBarPanel 设 --notices-right） */
+:root[data-chrome="bar"] #notices { top: max(62px, calc(var(--strip-bottom, 0px) + 8px)); right: var(--notices-right, 12px); }
 
-/* 白板设置底部：清空白板在左，所有设置在右 */
+/* 弹出来的面板和菜单：实色底、很细的一圈边、一层大阴影，从按钮正中的下面长出来（原型的 .pop 和 .menu） */
+:root[data-chrome="bar"] .panel,
+:root[data-chrome="bar"] .menu {
+  border: 0;
+  background: var(--mac-raised);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: var(--mac-pop-shadow);
+  color: var(--mac-text);
+}
+:root[data-chrome="bar"] .panel {
+  z-index: 1; /* 和选项条一样，在白板库（2）和对话框（3）下面；它在页面里排在选项条后面，压得住选项条 */
+  width: 300px;
+  padding: 14px;
+  border-radius: 12px;
+  line-height: 1.35;
+  animation-name: pop-in;
+}
+@keyframes pop-in { from { opacity: 0; scale: .96; } 40% { opacity: 1; } }
+
+:root[data-chrome="bar"] .menu { min-width: 168px; border-radius: 9px; }
+:root[data-chrome="bar"] .menu-item { height: 24px; color: var(--mac-text); }
+:root[data-chrome="bar"] .menu-item.marked { padding-left: 6px; }
+:root[data-chrome="bar"] .menu-check { width: 12px; }
+:root[data-chrome="bar"] .menu-shortcut { margin-left: 22px; color: var(--mac-text-3); }
+:root[data-chrome="bar"] .menu-item.danger { color: var(--mac-danger); }
+:root[data-chrome="bar"] .menu-item:disabled { color: var(--mac-text-3); opacity: 1; }
+:root[data-chrome="bar"] .menu-sep { margin: 5px 10px; background: var(--mac-line); }
+@media (hover: hover) {
+  :root[data-chrome="bar"] .menu-item:not(:disabled):hover,
+  :root[data-chrome="bar"] .menu-item.open { background: var(--primary); color: var(--on-primary); }
+  :root[data-chrome="bar"] .menu-item.danger:not(:disabled):hover { background: var(--mac-danger); }
+  :root[data-chrome="bar"] .menu-item:not(:disabled):hover .menu-shortcut,
+  :root[data-chrome="bar"] .menu-item.open .menu-shortcut { color: rgba(255, 255, 255, .78); }
+}
+
+/* 面板里的字和按钮 */
+:root[data-chrome="bar"] .panel .group-title { font-size: 11px; color: var(--mac-text-2); }
+:root[data-chrome="bar"] .panel .panel-title { font-size: 13px; }
+:root[data-chrome="bar"] .panel .panel-note { color: var(--mac-text-2); }
+:root[data-chrome="bar"] .panel .link { align-self: center; font-size: 13px; line-height: inherit; cursor: default; }
+:root[data-chrome="bar"] .panel .lib-btn {
+  height: 24px;
+  padding: 0 11px;
+  border-radius: 6px;
+  background: var(--mac-btn);
+  box-shadow: var(--mac-btn-edge);
+  color: var(--mac-text);
+}
+:root[data-chrome="bar"] .panel .lib-btn.small { height: 22px; padding: 0 9px; }
+:root[data-chrome="bar"] .panel .lib-btn.clear-btn { color: var(--mac-danger); }
+
+/* 白板设置：每段一张浅灰的卡，一行 36，行和行之间一道从文字开始的细线 */
+:root[data-chrome="bar"] .panel-section { gap: 7px; }
+:root[data-chrome="bar"] .panel .perm-list,
+:root[data-chrome="bar"] .panel .store-list,
+:root[data-chrome="bar"] .panel-section > .home-row {
+  gap: 0;
+  border-radius: 9px;
+  background: var(--mac-group);
+  box-shadow: inset 0 0 0 1px var(--mac-line-2);
+}
+:root[data-chrome="bar"] .panel .perm-row,
+:root[data-chrome="bar"] .panel .store-list .panel-row,
+:root[data-chrome="bar"] .panel .home-row { position: relative; height: 36px; padding: 0 12px; gap: 10px; cursor: default; }
+:root[data-chrome="bar"] .panel :is(.perm-row + .perm-row, .store-list .panel-row + .panel-row)::before {
+  content: "";
+  position: absolute;
+  left: 12px;
+  right: 0;
+  top: 0;
+  height: 1px;
+  background: var(--mac-line-2);
+}
+:root[data-chrome="bar"] .panel .perm-title { color: var(--mac-text); }
+:root[data-chrome="bar"] .panel .panel-row-icon { color: var(--mac-text-2); }
+:root[data-chrome="bar"] .panel .perm-row input[type="checkbox"] {
+  width: 32px;
+  height: 19px;
+  border-radius: 10px;
+  background: var(--mac-fill-3);
+  box-shadow: none;
+  cursor: default;
+}
+:root[data-chrome="bar"] .panel .perm-row input[type="checkbox"]:checked { background: var(--primary); }
+:root[data-chrome="bar"] .panel .perm-row input[type="checkbox"]::after {
+  left: 2px;
+  top: 2px;
+  width: 15px;
+  height: 15px;
+  box-shadow: 0 .5px 2px rgba(0, 0, 0, .3);
+}
+:root[data-chrome="bar"] .panel .perm-row input[type="checkbox"]:checked::after { transform: translateX(13px); }
+
+/* 背景的样张：4:3 的小纸，深色外观下也是白的；选中的隔一道缝再一圈强调色 */
+:root[data-chrome="bar"] .panel .bg-opts { gap: 8px; }
+:root[data-chrome="bar"] .panel .bg-opt { gap: 5px; color: var(--mac-text-2); transform: none; translate: none; }
+:root[data-chrome="bar"] .panel .bg-opt.active { color: var(--mac-text); }
+@media (hover: hover) {
+  :root[data-chrome="bar"] .panel .bg-opt:hover { color: var(--mac-text); }
+}
+:root[data-chrome="bar"] .panel .bg-swatch {
+  height: auto;
+  aspect-ratio: 4 / 3;
+  border: 0;
+  border-radius: 6px;
+  background-color: #fff;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .14);
+}
+:root[data-chrome="bar"] .panel .bg-opt.active .bg-swatch {
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .1), 0 0 0 2px var(--mac-raised), 0 0 0 4px var(--primary);
+}
+:root[data-chrome="bar"] .panel .bg-grid {
+  background-image: linear-gradient(rgba(32, 52, 110, .16) 1px, transparent 1px), linear-gradient(90deg, rgba(32, 52, 110, .16) 1px, transparent 1px);
+  background-position: 4px 4px;
+}
+:root[data-chrome="bar"] .panel .bg-lines {
+  background-image: linear-gradient(rgba(32, 52, 110, .18) 1px, transparent 1px);
+  background-size: 9px 9px;
+  background-position: 0 6px;
+}
+:root[data-chrome="bar"] .panel .bg-dots {
+  background-image: radial-gradient(rgba(32, 52, 110, .4) .9px, transparent 1.1px);
+  background-position: 2px 2px;
+}
+
+/* 白板设置底部：清空白板在左，所有设置在右，同一条中线 */
 .panel-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .panel-foot .panel-more { margin-left: auto; }
-/* 清空白板…：白底按钮、红字（原型的 .btn.danger），不是一整块红 */
-.panel-foot .clear-btn { color: var(--error); }
+:root[data-chrome="bar"] .panel-foot { margin-top: -2px; }
+
+/* 连接其他设备 */
+:root[data-chrome="bar"] .panel-connect { width: 292px; gap: 0; }
+.panel-connect .panel-title + .panel-note { margin: 2px 0 12px; }
+.connect-devices { margin: 3px 0 10px; }
+:root[data-chrome="bar"] .panel-connect .device-row { min-height: 44px; color: var(--mac-text); }
+.panel-connect .device-row + .device-row { border-top: 1px solid var(--mac-line-2); }
+:root[data-chrome="bar"] .panel-connect .device-text { gap: 0; line-height: 1.3; }
+:root[data-chrome="bar"] .panel-connect .device-icon { color: var(--mac-text-2); }
+:root[data-chrome="bar"] .panel-connect .device-place { font-size: 11px; color: var(--mac-text-2); }
+/* 二维码的图自带两格空白，不用再留白 */
+:root[data-chrome="bar"] .panel-connect .connect-qr {
+  box-sizing: border-box;
+  flex: none;
+  align-self: center;
+  width: 148px;
+  height: 148px;
+  margin-bottom: 12px;
+  padding: 0;
+  border-radius: 10px;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .1);
+}
+.connect-code { display: flex; align-items: center; gap: 12px; padding: 12px 0 10px; border-top: 1px solid var(--mac-line-2); }
+:root[data-chrome="bar"] .panel-connect .connect-code .connect-qr { width: 96px; height: 96px; margin: 0; border-radius: 8px; }
+:root[data-chrome="bar"] .panel-connect .panel-row.boxed {
+  height: 28px;
+  padding: 0 3px 0 9px;
+  border-radius: 7px;
+  background: var(--mac-fill);
+  box-shadow: none;
+  font-variant-numeric: tabular-nums;
+}
+.panel-connect .panel-links { gap: 16px; margin-top: 12px; padding-top: 11px; border-top: 1px solid var(--mac-line-2); }
 
 @media (prefers-reduced-motion: reduce) {
   #props.strip.enter, .tipbox { animation: none; }

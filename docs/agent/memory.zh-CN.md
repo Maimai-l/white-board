@@ -89,7 +89,8 @@ CLAUDE.md 写的是长期规则；这里记用户给的规则、踩过的坑、�
 ## 手上没做完的事
 
 - Mac 界面重新设计（backlog 025）：原型 https://claude.ai/artifact/TtFvMWJjLxX3XCedScLiWj ，
-  画面 https://claude.ai/artifact/J5creKwDbtwGtYeFdu1Zm1 。分五步，第一步（顶栏）已合进 dev；下一步是选择工具和文字。
+  画面 https://claude.ai/artifact/J5creKwDbtwGtYeFdu1Zm1 。分五步，第一步（顶栏）已合进 dev；第二步（选择工具和文字）、第三步（弹出面板）做好了；
+  下一步是导出对话框。
   原型的 `#review=0&w=1280&h=800&theme=light&state=pen` 这类地址能直接渲染每个状态，用来对照截图。
 - 反馈和日志（backlog 030）：设计稿 https://claude.ai/artifact/TCvGRdJyYVjzBHWPxdGS1s 等用户确认；App 不存令牌，
   用 Mac 上已登录的 `git` / `gh` 推到 ops-exchange 的 `whiteboard-feedback` 分支并在 #1 上评论。

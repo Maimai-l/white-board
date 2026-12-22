@@ -106,7 +106,7 @@ export class TextStrip {
         { label: "缩小", shortcut: idle ? null : "⌘−", onSelect: () => this.actions.step(-1) },
       ],
       this.size,
-      { ...this.menuOptions(), label: "字号", className: "size-menu", keepFocus: true }
+      { ...this.menuOptions(), label: "字号", className: "size-menu", keepFocus: true, toggle: true }
     );
   }
 }
