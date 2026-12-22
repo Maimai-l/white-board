@@ -14,3 +14,5 @@
   发送都走 `Hub.send`，它最多等一秒。
 - **红绿灯和标题栏那层归系统管**：换深浅外观、改窗口标题、改窗口大小都会把它们放回默认位置，有时就在我们摆的过程中。
   摆放都走 `titlebar.keep_traffic_lights`；改这里要在真窗口里把这几种情况都试一遍。
+- **测试 Mac 上 Playwright 的 WebKit 打开页面就卡住**（mac14 的旧构建，2026-12-22）：那里只跑 Chromium，WebKit 看 CI；
+  要看 Mac 应用里的行为就用 `tools/mac_window.py` 开真窗口。macOS 没有 `timeout`，限时用 `perl -e 'alarm N; exec @ARGV' 命令`。
