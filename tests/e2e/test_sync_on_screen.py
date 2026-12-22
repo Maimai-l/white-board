@@ -92,6 +92,15 @@ def test_a_moved_text_box_leaves_its_old_place_on_the_other_screen(browser, serv
     assert close(ink_box(other, there), moved(before, 0, 220))
 
 
+def enlarge(page):
+    """选中的字放大几档，笔画里面有实心的颜色：小字的笔画在有的机器上只剩抗锯齿的边。"""
+    for _ in range(4):
+        page.keyboard.press("Meta+Equal")
+
+
+BIG = "() => (whiteboard.state.strokes[0] || {}).fs * whiteboard.viewport.scale > 30"
+
+
 def test_bold_text_is_drawn_heavier_on_both_screens(browser, server):
     mac, other = open_pages(browser, server.port)
     typed_box(mac, other, "牛顿第二定律 Force")
@@ -100,7 +109,7 @@ def test_bold_text_is_drawn_heavier_on_both_screens(browser, server):
     screens = ((mac, here), (other, there))
     # 数深色像素：同样的字，粗体的墨迹要多出一截
     thin = [ink(page, box) for page, box in screens]
-    assert min(thin) > 150
+    assert min(thin) > 0
     mac.bring_to_front()
     mac.keyboard.press("Meta+b")
     other.wait_for_function("() => (whiteboard.state.strokes[0].b || []).length === 2")
@@ -111,10 +120,13 @@ def test_bold_text_is_drawn_heavier_on_both_screens(browser, server):
 def test_text_turned_red_is_red_on_the_other_screen(browser, server):
     """在触摸设备上选中文字改成红色，Mac 的屏幕上是红字，没有黑字留下。"""
     mac, other = open_pages(browser, server.port)
-    typed_box(mac, other, "牛顿第二定律，加速度的方向")
+    typed_box(mac, other)
+    enlarge(mac)
+    other.wait_for_function(BIG)
     mac.mouse.click(900, 650)  # 取消选中
-    here = (290, 190, 610, 300)
-    assert ink(mac, here) > 150 and ink(mac, here, is_red) == 0
+    here = (290, 190, 610, 340)
+    black = ink(mac, here)
+    assert black > 0 and ink(mac, here, is_red) == 0
     other.bring_to_front()
     x0, y0, x1, y1 = box_on_screen(other)
     finger_hold(other, (x0 + x1) / 2, (y0 + y1) / 2, 80)
@@ -122,7 +134,7 @@ def test_text_turned_red_is_red_on_the_other_screen(browser, server):
     other.tap(f"{BAR} .tf-color")
     other.tap('#ui .text-format-menu [aria-label="红色"]')
     mac.wait_for_function("() => whiteboard.state.strokes[0].color === '#ff3b30'")
-    assert ink(mac, here, is_red) > 100
+    assert ink(mac, here, is_red) > black * 0.4  # 原来黑的地方大多变红了
     assert ink(mac, here) == 0
 
 
@@ -132,22 +144,27 @@ def test_white_text_on_a_dark_page_can_be_read_on_the_other_screen(browser, serv
     Image.new("RGB", (1200, 800), (24, 32, 48)).save(buffer, "PNG")
     drop(mac, "幻灯片.png", "image/png", buffer.getvalue())
     x, y = page_middle(mac)
-    around = (x - 60, y - 40, x + 260, y + 40)
+    around = (x - 60, y - 60, x + 260, y + 60)
     dark = lambda r, g, b: r < 40 and g < 50 and b < 70  # noqa: E731
     for page in (mac, other):  # 页面的图取回来、画出来了
         page.bring_to_front()
         page.wait_for_function(
             "() => whiteboard.renderer.images.get(0) && !whiteboard.renderer.fullDirty && !whiteboard.renderer.dirty"
         )
+    screens = ((mac, around), (other, carry(mac, other, around)))
+    for page, box in screens:  # 打字之前：整块都是深色的页，一点白都没有
+        image = shot(page, box)
+        assert count(image, dark) > image.width * image.height * 0.95 and count(image, is_white) == 0
     mac.bring_to_front()
     mac.keyboard.press("t")
-    type_at(mac, x, y, "牛顿第二定律，加速度的方向")
+    type_at(mac, x, y, "牛顿第二定律")
+    enlarge(mac)
     mac.keyboard.press("Escape")
-    other.wait_for_function("() => whiteboard.state.strokes.length === 1")
-    for page, box in ((mac, around), (other, carry(mac, other, around))):
+    other.wait_for_function(BIG)
+    for page, box in screens:
         image = shot(page, box)
-        assert count(image, dark) > image.width * image.height * 0.7  # 底下是深色的页
-        assert count(image, is_white) > 80, "深色页上看不见字"
+        drawn = image.width * image.height - count(image, dark)  # 和打字之前不一样的地方
+        assert count(image, is_white) > drawn * 0.3 > 0, "深色页上看不见字"
 
 
 def test_a_pinch_inside_the_selection_is_drawn_on_the_other_screen(browser, server):

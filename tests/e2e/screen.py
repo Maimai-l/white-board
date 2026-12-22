@@ -38,7 +38,8 @@ def is_dark(r, g, b):
 
 
 def is_red(r, g, b):
-    return r > 180 and g < 130 and b < 130
+    """界面上的红色 #ff3b30。黑字开了次像素抗锯齿时，笔画左边有一溜橙色的点（例如 198,127,72），不能算红。"""
+    return r > 220 and g < 100 and b < 100
 
 
 def is_white(r, g, b):
