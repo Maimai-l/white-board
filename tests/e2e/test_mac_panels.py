@@ -302,7 +302,7 @@ def test_the_install_code_stays_when_a_device_connects(browser, server):
 # ------------------------------------------------------------------- 缩放菜单
 
 
-def test_the_zoom_menu_hangs_under_the_percentage_and_closes_on_a_second_click(browser, server):
+def test_the_zoom_menu_hangs_centered_under_the_percentage(browser, server):
     mac = open_mac(browser, server.port)
     mac.click(".zoom-val")
     menu = mac.wait_for_selector('.menu[aria-label="缩放"]')
