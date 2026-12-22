@@ -31,7 +31,13 @@ class Rect:
 class View:
     def __init__(self, frame, parent=None):
         self._frame, self._parent = frame, parent
+        self._children = []
+        if parent is not None:
+            parent._children.append(self)
         self.hidden = True
+
+    def subviews(self):
+        return self._children
 
     def frame(self):
         return self._frame
@@ -56,6 +62,9 @@ class Window:
     def __init__(self, fullscreen=False):
         self.container = View(Rect(0, 832, 1280, 28))
         inner = View(Rect(0, 0, 1280, 28), self.container)
+        self.outline = View(Rect(0, 0, 1280, 28), self.container)
+        inner.hidden = self.outline.hidden = False
+        self.titlebar = inner
         self.buttons = [View(Rect(7 + 20 * i, 6, 14, 16), inner) for i in range(3)]
         self.mask = titlebar.FULLSCREEN_MASK if fullscreen else 0
         self.calls = []
@@ -99,6 +108,15 @@ def test_the_lights_are_centred_in_the_title_bar(monkeypatch):
     assert frame.size.height == titlebar.BAR_HEIGHT
     assert frame.origin.y == 860 - titlebar.BAR_HEIGHT  # 贴着窗口顶边
     assert frame.size.width == 64 + 14 + titlebar.CONTAINER_PAD  # 只盖到绿灯右边
+
+
+def test_the_system_outline_is_hidden(monkeypatch):
+    """系统的描边跟着收窄的那层画圆角，在左上角留下一块亮边（对话框压暗时露出来）。"""
+    fake_appkit(monkeypatch)
+    window = Window()
+    titlebar.place_traffic_lights(window)
+    assert window.outline.hidden
+    assert not window.titlebar.hidden  # 红绿灯就在这一层里
 
 
 def test_the_lights_go_back_when_the_system_moves_them(monkeypatch):

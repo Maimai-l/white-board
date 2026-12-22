@@ -334,6 +334,14 @@ REPLAYS: List[Replay] = [
         "        def moved(_note: Any) -> None:\n            return\n",
         ["tests/test_titlebar.py::test_the_lights_go_back_when_the_system_moves_them"],
     ),
+    Replay(
+        "bright-corner-behind-dialogs",
+        "Mac 上打开对话框时，窗口左上角留着一小块没压暗的亮边（2026-12-22 在测试 Mac 上测出来的）",
+        "whiteboard/titlebar.py",
+        "                view.setHidden_(True)\n",
+        "                pass\n",
+        ["tests/test_titlebar.py::test_the_system_outline_is_hidden"],
+    ),
     # ---- 以下是独立审校 2026-12-18 改坏过、当时测试放过去的地方（docs/backlog/029-test-audit-1218.md）
     Replay(
         "remote-update-redraw",

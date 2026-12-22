@@ -75,7 +75,13 @@ def place_traffic_lights(ns_window: Any) -> bool:
         sizes = [(b.frame().size.width, b.frame().size.height) for b in buttons]
         # 按钮所在的标题栏那层（NSTitlebarContainerView），默认 28 高、和窗口一样宽。
         # 拉到顶栏那么高，按钮挪下去才不会被裁掉；宽度只留到绿灯右边，不挡网页顶栏里的按钮。
-        container = buttons[0].superview().superview()
+        titlebar = buttons[0].superview()
+        container = titlebar.superview()
+        # 那层里还有系统画的一圈描边，按它的宽度画圆角：收窄以后成了左上角一小块亮边，对话框压暗时
+        # 尤其明显。窗口自己的圆角和描边不归它画，藏起来就行
+        for view in container.subviews():
+            if view is not titlebar:
+                view.setHidden_(True)
         frame = container.frame()
         frame.size.height = BAR_HEIGHT
         frame.size.width = container_width(sizes)
