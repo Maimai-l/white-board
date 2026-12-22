@@ -266,8 +266,8 @@ def test_the_paper_menu_opens_above_the_dialog(browser, server):
     menu = mac.wait_for_selector('.menu[aria-label="纸张"]')
     mac.wait_for_function(QUIET)
     items = mac.locator(".menu .menu-item")
-    assert items.all_inner_texts() == ["跟随内容", "A4", "Letter"]
-    assert [i.get_attribute("aria-checked") for i in items.all()] == ["true", "false", "false"]
+    assert items.all_inner_texts() == ["跟随内容", "A4", "A3", "Letter"]
+    assert [i.get_attribute("aria-checked") for i in items.all()] == ["true", "false", "false", "false"]
     m, b = menu.bounding_box(), box(mac, PAPER)
     assert abs(m["x"] - b["x"]) < 1 and abs(m["y"] - (b["y"] + b["height"] + 6)) < 1
     assert mac.evaluate(UNDER, [m["x"] + 40, middle_y(m), ".menu"])

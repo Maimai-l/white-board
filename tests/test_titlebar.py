@@ -45,6 +45,9 @@ class View:
     def superview(self):
         return self._parent
 
+    def setPostsFrameChangedNotifications_(self, on):
+        pass
+
     def setHidden_(self, hidden):
         self.hidden = hidden
 
@@ -96,6 +99,36 @@ def test_the_lights_are_centred_in_the_title_bar(monkeypatch):
     assert frame.size.height == titlebar.BAR_HEIGHT
     assert frame.origin.y == 860 - titlebar.BAR_HEIGHT  # 贴着窗口顶边
     assert frame.size.width == 64 + 14 + titlebar.CONTAINER_PAD  # 只盖到绿灯右边
+
+
+def test_the_lights_go_back_when_the_system_moves_them(monkeypatch):
+    """切换深浅外观、改标题时系统会把红绿灯放回默认位置：中线从 26 跳到 2，被窗口顶边切掉。"""
+    fake_appkit(monkeypatch)
+    watchers = []
+    center = types.SimpleNamespace(
+        addObserverForName_object_queue_usingBlock_=lambda _name, view, _queue, block: watchers.append((view, block))
+    )
+    module = sys.modules["AppKit"]
+    module.NSNotificationCenter = types.SimpleNamespace(defaultCenter=lambda: center)
+    module.NSViewFrameDidChangeNotification = "frame"
+    window = Window()
+    titlebar.keep_traffic_lights(window)
+
+    def system_moves(view, frame):
+        view.setFrame_(frame)
+        for watched, block in watchers:
+            if watched is view:
+                block(None)
+
+    def places():
+        return [(b.frame().origin.x, b.frame().origin.y) for b in window.buttons], window.container.frame().size.height
+
+    placed = places()
+    system_moves(window.container, Rect(0, 832, 1280, 28))
+    assert places() == placed
+    for index, button in enumerate(window.buttons):
+        system_moves(button, Rect(7 + 20 * index, 6, 14, 16))
+        assert places() == placed
 
 
 def test_full_screen_is_left_to_the_system(monkeypatch):

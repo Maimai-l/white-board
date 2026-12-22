@@ -48,7 +48,7 @@ const DPI = [
   ["高", 300],
   ["最高", 600],
 ];
-const PAPER_NAMES = { content: "跟随内容", a4: "A4", letter: "Letter" };
+const PAPER_NAMES = { content: "跟随内容", a4: "A4", a3: "A3", letter: "Letter" };
 // 文档板的页图按这一档取，和白板上显示的档位共用缓存（layers.js 的 BUCKETS）
 const DOC_THUMB_BUCKET = 640;
 const FILE_ICON = `<svg width="72" height="88" viewBox="0 0 72 88" aria-hidden="true"><path d="M8 4h38l18 18v58a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4z" fill="#ffffff" stroke="rgba(60,60,67,.3)" stroke-width="1.5"/><path d="M46 4v14a4 4 0 0 0 4 4h14" fill="none" stroke="rgba(60,60,67,.3)" stroke-width="1.5"/><path d="M16 46c6-8 10 6 16-2s10-6 14 0 6 4 10-2" fill="none" stroke="#1c1c1e" stroke-width="2.2" stroke-linecap="round"/><path d="M16 58c8-4 14 4 22 0s10-2 16 2" fill="none" stroke="#1c1c1e" stroke-width="2.2" stroke-linecap="round"/></svg>`;

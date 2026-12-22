@@ -326,6 +326,14 @@ REPLAYS: List[Replay] = [
         "timeout=None)",
         ["packages/inksync/tests/test_protocol.py::test_a_device_that_stopped_reading_does_not_hold_up_the_others"],
     ),
+    Replay(
+        "lights-jump-on-appearance",
+        "Mac 开着时切换深浅外观，红绿灯跳到窗口顶边、被切掉一半（2026-12-22 在测试 Mac 上测出来的）",
+        "whiteboard/titlebar.py",
+        "        def moved(_note: Any) -> None:\n",
+        "        def moved(_note: Any) -> None:\n            return\n",
+        ["tests/test_titlebar.py::test_the_lights_go_back_when_the_system_moves_them"],
+    ),
     # ---- 以下是独立审校 2026-12-18 改坏过、当时测试放过去的地方（docs/backlog/029-test-audit-1218.md）
     Replay(
         "remote-update-redraw",

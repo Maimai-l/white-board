@@ -9,8 +9,9 @@
 系统标题栏时网页在标题栏下面，点一下拖动区域窗口就往下跳一个标题栏的高度。frameless 之后
 网页和窗口同一个原点，这个算法就对了。
 
-系统会在改变窗口大小、退出全屏后把红绿灯放回默认位置，所以每次都要重新摆。全屏时红绿灯
-由系统管，网页那边把让出的空白收回来（``data-window="full"``）。
+系统会在改变窗口大小、退出全屏、切换深浅外观、改窗口标题后把红绿灯放回默认位置，所以盯着它们的
+位置（``keep_traffic_lights``），一被挪动就摆回来。全屏时红绿灯由系统管，网页那边把让出的空白收回来
+（``data-window="full"``）。
 
 只在 macOS 的 pywebview 窗口里有意义；别处调用这里的函数什么也不做。所有 AppKit 调用都在
 主线程上，出错只记日志：红绿灯摆不好也不影响用。
@@ -89,6 +90,42 @@ def place_traffic_lights(ns_window: Any) -> bool:
         return False
 
 
+def keep_traffic_lights(ns_window: Any) -> List[Any]:
+    """在主线程调用：摆好红绿灯，以后系统挪动它们（或它们所在的那层）就马上摆回来。返回通知的凭据。"""
+    if not place_traffic_lights(ns_window):
+        return []
+    try:
+        import AppKit
+
+        placing = [False]
+
+        def moved(_note: Any) -> None:
+            # 自己摆放也会发通知：正在摆的时候不理
+            if placing[0]:
+                return
+            placing[0] = True
+            try:
+                place_traffic_lights(ns_window)
+            finally:
+                placing[0] = False
+
+        kinds = (AppKit.NSWindowCloseButton, AppKit.NSWindowMiniaturizeButton, AppKit.NSWindowZoomButton)
+        buttons = [ns_window.standardWindowButton_(kind) for kind in kinds]
+        center = AppKit.NSNotificationCenter.defaultCenter()
+        tokens = []
+        for view in [buttons[0].superview().superview(), *buttons]:
+            view.setPostsFrameChangedNotifications_(True)
+            tokens.append(
+                center.addObserverForName_object_queue_usingBlock_(
+                    AppKit.NSViewFrameDidChangeNotification, view, None, moved
+                )
+            )
+        return tokens
+    except Exception:  # noqa: BLE001 - 盯不住就只在改变窗口大小时摆
+        log.exception("titlebar.keep_traffic_lights：没能盯住红绿灯的位置")
+        return []
+
+
 def zoom_on_double_click(ns_window: Any) -> str:
     """在主线程调用：双击标题栏空白处，按系统设置放大或最小化（系统设置 → 桌面与程序坞）。"""
     import AppKit
@@ -120,7 +157,7 @@ def install(window: Any) -> None:
 
     def on_before_show() -> None:
         # 在主线程同步执行：窗口显示的时候红绿灯已经在位置上
-        place_traffic_lights(window.native)
+        keep_traffic_lights(window.native)
 
     def on_resized(width: int, height: int) -> None:
         place()

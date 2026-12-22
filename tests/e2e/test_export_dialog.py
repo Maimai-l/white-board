@@ -157,6 +157,24 @@ def test_changing_the_paper_fetches_new_pages(browser, server):
     assert sorted(Image.open(io.BytesIO(body)).size) == [2550, 3300]
 
 
+def test_a3_paper_makes_a3_files(browser, server):
+    mac = board_with_groups(browser, server, [(550, 400)])
+    open_dialog(mac, 1)
+    pick_paper(mac, "A3")
+    _, body = download(mac, "导出 PDF")
+    page = pdfium.PdfDocument(body)[0]
+    assert [round(side) for side in sorted(page.get_size())] == [842, 1191]
+    open_dialog(mac, 1)
+    mac.click('.export-seg button:has-text("PNG")')
+    pick_paper(mac, "A3")
+    mac.wait_for_function(
+        "() => ['每页 3508 × 4961 像素', '每页 4961 × 3508 像素']"
+        ".includes(document.querySelector('.export-hint').textContent)"
+    )
+    _, body = download(mac, "导出 PNG")
+    assert sorted(Image.open(io.BytesIO(body)).size) == [3508, 4961]
+
+
 def test_current_page_selects_the_page_in_the_middle_of_the_view(browser, server):
     mac = board_with_groups(browser, server, [(150, 200), (1000, 600)])
     # 视口中心移到第二组上
