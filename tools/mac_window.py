@@ -146,8 +146,27 @@ class Win:
         time.sleep(0.12)
 
     def cmd(self, ch):
-        self.key(ch, {"a": 0, "x": 7, "c": 8, "v": 9, "b": 11, "d": 2, "z": 6}[ch], AppKit.NSEventModifierFlagCommand)
-        time.sleep(0.25)
+        """⌘ 组合键，按 AppKit 派发的顺序：先问窗口里的视图（网页），再问菜单栏。窗口不在最前也送得到。"""
+        code = {"a": 0, "x": 7, "c": 8, "v": 9, "b": 11, "d": 2, "z": 6}[ch]
+
+        def send():
+            event = AppKit.NSEvent.keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode_(
+                AppKit.NSEventTypeKeyDown,
+                (0, 0),
+                AppKit.NSEventModifierFlagCommand,
+                AppKit.NSProcessInfo.processInfo().systemUptime(),
+                self.ns.windowNumber(),
+                None,
+                ch,
+                ch,
+                False,
+                code,
+            )
+            if not self.ns.performKeyEquivalent_(event):
+                AppKit.NSApp.mainMenu().performKeyEquivalent_(event)
+
+        on_main(send)
+        time.sleep(0.35)
 
     def type(self, text):
         # 走输入法那条路（NSTextInputClient），中文和系统输入法送进来的一样
