@@ -195,6 +195,284 @@ REPLAYS: List[Replay] = [
         "",
         ["tests/test_textpdf.py::test_a_cid_keyed_font_draws_each_letter_with_its_own_glyph"],
     ),
+    # ---- 以下是独立审校 2026-12-18 改坏过、当时测试放过去的地方（docs/backlog/029-test-audit-1218.md）
+    Replay(
+        "remote-update-redraw",
+        "收到别的设备的更新不重画：另一台还画在老位置（审校 14）",
+        "packages/inksync/inksync/web/pad.js",
+        """        this.state.update((op.strokes || []).map((s) => ({ ...s })));
+        this.renderer.requestFull();
+        break;""",
+        """        this.state.update((op.strokes || []).map((s) => ({ ...s })));
+        break;""",
+        [
+            "tests/e2e/test_sync_on_screen.py::test_ink_moved_with_the_lasso_leaves_its_old_place_on_the_other_screen",
+            "tests/e2e/test_sync_on_screen.py::test_a_moved_text_box_leaves_its_old_place_on_the_other_screen",
+        ],
+    ),
+    Replay(
+        "text-never-bold",
+        "屏幕上的文字永远不加粗（审校 9）",
+        "packages/inksync/inksync/web/text.js",
+        "      ctx.font = fontFor(fs, run.bold);",
+        "      ctx.font = fontFor(fs, false);",
+        ["tests/e2e/test_sync_on_screen.py::test_bold_text_is_drawn_heavier_on_both_screens"],
+    ),
+    Replay(
+        "text-always-black",
+        "屏幕上的文字永远是黑色：红字不红，深色页上的白字消失（审校 10）",
+        "packages/inksync/inksync/web/text.js",
+        '  ctx.fillStyle = stroke.color || "#1b1b1f";',
+        '  ctx.fillStyle = "#1b1b1f";',
+        ["tests/e2e/test_sync_on_screen.py::test_text_turned_red_is_red_on_the_other_screen"],
+    ),
+    Replay(
+        "text-white-on-dark",
+        "深色页上的白字画成黑的，看不见（审校 10）",
+        "packages/inksync/inksync/web/text.js",
+        '  ctx.fillStyle = stroke.color || "#1b1b1f";',
+        '  ctx.fillStyle = "#1b1b1f";',
+        ["tests/e2e/test_sync_on_screen.py::test_white_text_on_a_dark_page_can_be_read_on_the_other_screen"],
+    ),
+    Replay(
+        "deleted-page-still-drawn",
+        "删掉的空白页还画在屏幕上：页面层和画布没跟着变（审校 4）",
+        "whiteboard/doc_pages.py",
+        """    del sources[index]
+    return _with_doc(meta, {**doc, "pages": pages, "src": sources}), kept""",
+        """    del sources[index]
+    new = _with_doc(meta, {**doc, "pages": pages, "src": sources})
+    return {**new, "layers": meta["layers"], "canvas": meta["canvas"]}, kept""",
+        [
+            "tests/e2e/test_pages_on_screen.py::test_a_deleted_blank_page_is_gone_from_the_screen_and_the_ink_stays_on_its_page"
+        ],
+    ),
+    Replay(
+        "ink-left-behind",
+        "删掉空白页后，后面几页的笔迹没有跟着往上挪（审校 5，当时只有单元测试抓住）",
+        "whiteboard/doc_pages.py",
+        "kept.append(_shift(stroke, -dy) if owner > index else stroke)",
+        "kept.append(stroke)",
+        [
+            "tests/e2e/test_pages_on_screen.py::test_a_deleted_blank_page_is_gone_from_the_screen_and_the_ink_stays_on_its_page"
+        ],
+    ),
+    Replay(
+        "jump-no-redraw",
+        "跳到其他设备在看的地方之后不重画：iPad 屏幕中间还是白的（审校 6）",
+        "packages/inksync/inksync/web/pad.js",
+        """      this.viewport.y = from.y + (target.y - from.y) * eased;
+      this.clampView();
+      this.renderer.requestView();""",
+        """      this.viewport.y = from.y + (target.y - from.y) * eased;
+      this.clampView();""",
+        ["tests/e2e/test_pages_on_screen.py::test_go_draws_what_the_mac_is_looking_at_on_the_ipad"],
+    ),
+    Replay(
+        "jump-no-redraw-page",
+        "Mac 点「前往」跳到 iPad 在看的那一页，屏幕没有重画（审校 6）",
+        "packages/inksync/inksync/web/pad.js",
+        """      this.viewport.y = from.y + (target.y - from.y) * eased;
+      this.clampView();
+      this.renderer.requestView();""",
+        """      this.viewport.y = from.y + (target.y - from.y) * eased;
+      this.clampView();""",
+        ["tests/e2e/test_pages_on_screen.py::test_go_draws_the_page_the_ipad_was_swiped_to_on_the_mac"],
+    ),
+    Replay(
+        "lasso-duplicate-on-top",
+        "套索复制的那份和原来叠在一起，看不出来（审校 13）",
+        "whiteboard/web/static/js/lasso.js",
+        "const DUPLICATE_PX = 24;",
+        "const DUPLICATE_PX = 0;",
+        ["tests/e2e/test_lasso_on_screen.py::test_a_duplicate_is_drawn_beside_the_original_not_on_top_of_it"],
+    ),
+    Replay(
+        "lasso-pick-threshold",
+        "套索圈中的门槛从一半改成两成（审校 15）",
+        "packages/inksync/inksync/web/selection.js",
+        "export const PICK_FRACTION = 0.5;",
+        "export const PICK_FRACTION = 0.2;",
+        ["tests/e2e/test_lasso_on_screen.py::test_a_loop_takes_a_stroke_when_more_than_half_of_it_is_inside"],
+    ),
+    Replay(
+        "lasso-scale-center",
+        "套索拖角以中心缩放，对角也跟着动（审校 16）",
+        "whiteboard/web/static/js/lasso.js",
+        "const anchor = corners[3 - hit];",
+        "const anchor = [(corners[0][0] + corners[3][0]) / 2, (corners[0][1] + corners[3][1]) / 2];",
+        ["tests/e2e/test_lasso_on_screen.py::test_the_opposite_corner_stays_put_while_a_corner_is_dragged"],
+    ),
+    Replay(
+        "lasso-paste-spot",
+        "⌘V 不贴在指针处，贴到屏幕中间（审校 029 第 4 项）",
+        "whiteboard/web/static/js/lasso.js",
+        "this.pasteAt(this.mouseAt ? this.toWorld(...this.mouseAt) : this.app.viewCenter(), false);",
+        "this.pasteAt(this.app.viewCenter(), false);",
+        ["tests/e2e/test_lasso_on_screen.py::test_command_v_pastes_under_the_pointer"],
+    ),
+    Replay(
+        "lasso-finger-loop",
+        "打开手指书写之后，手指还是圈不了（审校 029 第 7 项）",
+        "whiteboard/web/static/js/lasso.js",
+        'if (type === "touch" && !this.input.fingerDraw) {',
+        'if (type === "touch") {',
+        ["tests/e2e/test_lasso_on_screen.py::test_a_finger_draws_the_loop_when_draw_with_finger_is_on"],
+    ),
+    Replay(
+        "lasso-paste-other-board",
+        "换一块白板之后剪贴板就空了，粘不过去（审校 029 第 7 项）",
+        "whiteboard/web/static/js/lasso.js",
+        "if (this.boardId !== app.state.id) this.clear();",
+        "if (this.boardId !== app.state.id) this.clear(), (this.clipboard = null);",
+        ["tests/e2e/test_lasso_on_screen.py::test_ink_copied_on_one_board_pastes_on_another"],
+    ),
+    Replay(
+        "lasso-undo-redraw",
+        "撤销套索的缩放之后屏幕不重画（审校 029 第 7 项）",
+        "packages/inksync/inksync/web/pad.js",
+        """      this.sendOp({ op: "update", strokes });
+      this.renderer.requestFull();""",
+        '      this.sendOp({ op: "update", strokes });',
+        ["tests/e2e/test_lasso_on_screen.py::test_each_lasso_action_is_undone_in_one_step"],
+    ),
+    Replay(
+        "export-no-pressure",
+        "导出时钢笔不看压感，整笔一样粗（审校 3）",
+        "whiteboard/inkpdf.py",
+        "return half * (PEN_FLOOR + (1 - PEN_FLOOR) * pen_force(pressure) ** PEN_GAMMA)",
+        "return half",
+        ["tests/e2e/test_export_pens_on_screen.py::test_the_export_draws_pens_like_the_screen_does"],
+    ),
+    Replay(
+        "export-highlighter-solid",
+        "导出的荧光笔不透明，盖住底下的字（审校 029 第 5 项）",
+        "whiteboard/inkpdf.py",
+        '"highlighter": 0.3}',
+        '"highlighter": 1.0}',
+        ["tests/e2e/test_export_pens_on_screen.py::test_the_export_draws_pens_like_the_screen_does"],
+    ),
+    Replay(
+        "export-ignores-eraser",
+        "像素橡皮擦掉的地方导出后又出来了（审校 029 第 5 项）",
+        "whiteboard/inkpdf.py",
+        'chains = stroke.get("m") or []',
+        "chains = []",
+        ["tests/e2e/test_export_pens_on_screen.py::test_the_export_draws_pens_like_the_screen_does"],
+    ),
+    Replay(
+        "export-never-bold",
+        "导出的 PDF 里文字永远不加粗（审校 11）",
+        "whiteboard/textpdf.py",
+        "for run_start, run_end, bold in runs(stroke, start, end):",
+        "for run_start, run_end, bold in ((a, b, False) for a, b, _ in runs(stroke, start, end)):",
+        ["tests/e2e/test_export_pens_on_screen.py::test_bold_text_is_bold_in_the_export"],
+    ),
+    Replay(
+        "resize-observer-gone",
+        "窗口变了却没收到 resize 时，画面不会自己改对（审校 7）",
+        "packages/inksync/inksync/web/pad.js",
+        "if (observer) observer.observe(this.renderer.base);",
+        "",
+        ["tests/e2e/test_resize_guards.py::test_the_screen_is_redrawn_at_the_new_size_without_touching_it"],
+    ),
+    Replay(
+        "stale-canvas-gone",
+        "落笔时发现画布大小不对，却不改（审校 8）",
+        "packages/inksync/inksync/web/pad.js",
+        """        reportError("pad 落笔时画布大小不对", stale);
+        this.renderer.resize();""",
+        """        reportError("pad 落笔时画布大小不对", stale);
+""",
+        ["tests/e2e/test_resize_guards.py::test_pen_down_repairs_the_canvas_when_nothing_reported_the_resize"],
+    ),
+    Replay(
+        "diagnostics-not-logged",
+        "页面报来的诊断没有写进 Mac 的日志（审校 029 第 6 项）",
+        "whiteboard/server.py",
+        'log.warning("[诊断] %s", json.dumps(fields, ensure_ascii=False)[:1500])',
+        "pass",
+        ["tests/e2e/test_resize_guards.py::test_the_screen_is_redrawn_at_the_new_size_without_touching_it"],
+    ),
+    Replay(
+        "text-erased-with-ink",
+        "像素橡皮擦掉写在字上的笔迹，屏幕上的字也没了（审校 029 补测试时发现）",
+        "packages/inksync/inksync/web/renderer.js",
+        """    if (isText(stroke)) texts.push(stroke);
+    if (!masked) continue;""",
+        "    if (!masked) continue;",
+        ["tests/e2e/test_text_on_screen.py::test_the_eraser_takes_the_ink_and_leaves_the_text"],
+    ),
+    Replay(
+        "text-object-eraser",
+        "整笔橡皮碰到文字框会把字删掉（审校 029 第 7 项）",
+        "packages/inksync/inksync/web/stroke.js",
+        "  if (isText(stroke)) return false; // 橡皮不擦文字框：删字用文字框自己的删除",
+        "  if (isText(stroke)) return true;",
+        ["tests/e2e/test_text_on_screen.py::test_the_eraser_takes_the_ink_and_leaves_the_text"],
+    ),
+    Replay(
+        "text-side-west",
+        "拖文字框的左边，宽度不变（审校 029 第 7 项）",
+        "whiteboard/web/static/js/text-tool.js",
+        'if (handle.includes("w")) x0 = Math.min(px, x1 - minWidth);',
+        "",
+        ["tests/e2e/test_text_on_screen.py::test_dragging_a_side_changes_the_width_and_rewraps_the_text"],
+    ),
+    Replay(
+        "text-side-east",
+        "拖文字框的右边，宽度不变（审校 029 第 7 项）",
+        "whiteboard/web/static/js/text-tool.js",
+        'if (handle.includes("e")) x1 = Math.max(px, x0 + minWidth);',
+        "",
+        ["tests/e2e/test_text_on_screen.py::test_dragging_a_side_changes_the_width_and_rewraps_the_text"],
+    ),
+    Replay(
+        "text-command-minus",
+        "打字时按 ⌘− 字反而变大（审校 029 第 7 项）",
+        "whiteboard/web/static/js/text-tool.js",
+        """        event.preventDefault();
+        this.stepSize(-1);""",
+        """        event.preventDefault();
+        this.stepSize(1);""",
+        ["tests/e2e/test_text_on_screen.py::test_command_plus_and_minus_change_the_size_on_both_screens"],
+    ),
+    Replay(
+        "text-cut-without-copy",
+        "右键剪切文字之后粘不出来（审校 029 第 7 项）",
+        "whiteboard/web/static/js/text-tool.js",
+        'if (action === "copy" || action === "cut") lasso.copyStrokes([stroke]);',
+        'if (action === "copy") lasso.copyStrokes([stroke]);',
+        ["tests/e2e/test_text_on_screen.py::test_right_click_cut_or_copy_text_and_paste_it"],
+    ),
+    Replay(
+        "format-bar-off-screen",
+        "文字框贴着屏幕顶边时，格式条跑出屏幕（审校 029 第 7 项）",
+        "whiteboard/web/static/js/text-format.js",
+        """    if (top < 8) top = rect.bottom + GAP;
+""",
+        "",
+        ["tests/e2e/test_text_on_screen.py::test_the_format_bar_goes_below_a_box_at_the_top_of_the_screen"],
+    ),
+    Replay(
+        "edit-lock-stuck",
+        "编辑文字的设备没声没响地掉线，别的设备要等半分钟才能改（审校 029 补测试时发现）",
+        "whiteboard/hub.py",
+        "EDITING_TTL = 10.0",
+        "EDITING_TTL = 300.0",
+        ["tests/e2e/test_edit_lock.py::test_a_device_that_silently_drops_off_gives_up_the_lock_within_ten_seconds"],
+    ),
+    Replay(
+        "edit-lock-lost",
+        "编辑时停下来想一会儿，文字框就被别的设备抢走（审校 029 补测试时发现）",
+        "whiteboard/web/static/js/app.js",
+        """        this.editReport = setInterval(() => {
+          this.viewSent = null;
+          this.reportView();
+        }, EDIT_REPORT_MS);""",
+        "        this.editReport = 0;",
+        ["tests/e2e/test_edit_lock.py::test_a_device_that_silently_drops_off_gives_up_the_lock_within_ten_seconds"],
+    ),
 ]
 
 
