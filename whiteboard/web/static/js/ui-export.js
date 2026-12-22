@@ -284,21 +284,22 @@ export class ExportDialog {
 
   /**
    * Mac：点进页码框就换到「页码」。框里先写上现在选的页并且全选，直接打字就换掉。
-   * 全选要等这一下点完，否则浏览器会把光标放到点的位置。
+   * 鼠标点进来时拦下按下的默认动作、自己给焦点：不拦的话浏览器会把光标放到点的位置，
+   * WebKit 还放得比 click 更晚，在 click 里全选也会被它取消。
    */
   watchPageField() {
-    let entered = false;
-    this.pageField.addEventListener("focus", () => {
+    const enter = () => {
       if (this.pageMode === "custom") return;
-      entered = true;
       this.setPageMode("custom");
       this.pageField.select();
+    };
+    this.pageField.addEventListener("focus", enter);
+    this.pageField.addEventListener("mousedown", (event) => {
+      if (this.pageMode === "custom") return;
+      event.preventDefault();
+      if (document.activeElement === this.pageField) enter();
+      else this.pageField.focus();
     });
-    this.pageField.addEventListener("click", () => {
-      if (entered) this.pageField.select();
-      entered = false;
-    });
-    this.pageField.addEventListener("blur", () => (entered = false));
   }
 
   async open() {

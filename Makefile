@@ -52,6 +52,7 @@ WEBKIT_MAC_CASES = or test_a_click_selects_one_stroke_and_a_click_on_paper_lets_
   or test_a_permission_can_be_turned_off_again \
   or test_the_dialog_has_the_size_and_columns_of_the_prototype \
   or test_the_paper_menu_opens_above_the_dialog \
+  or test_clicking_the_page_field_switches_to_it_and_typing_replaces \
   or test_shortcuts_do_not_reach_the_board_behind_the_dialog \
   or test_a_card_can_be_reached_and_opened_from_the_keyboard \
   or test_the_list_has_four_columns_and_alternating_rows \
