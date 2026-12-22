@@ -33,9 +33,33 @@ WEBKIT_CASES = test_drawing_syncs_both_ways or test_undo_erase_and_clear \
   or test_a_board_can_be_renamed_by_typing_on_the_ipad \
   or test_ipad_follows_a_sketch_and_returns \
   or test_sketch_page_starts_over_when_the_sketch_is_ended_elsewhere \
-  or test_a_board_can_be_filed_and_unfiled_from_the_folder_dialog_on_the_ipad \
+  or test_a_finger_can_drag_a_board_onto_a_sidebar_folder \
   or test_shortcuts_do_not_reach_the_board_while_typing \
-  or test_mac_offline or test_devices
+  or test_mac_offline or test_devices \
+  $(WEBKIT_MAC_CASES)
+
+# Mac 应用的窗口也是 WebKit（WKWebView）：选择、文字、面板、导出、白板库各挑几条
+WEBKIT_MAC_CASES = or test_a_click_selects_one_stroke_and_a_click_on_paper_lets_go \
+  or test_pointing_at_ink_or_text_outlines_it \
+  or test_dragging_inside_a_group_moves_it_all_and_a_click_picks_one \
+  or test_the_strip_copies_and_deletes_the_selection \
+  or test_a_right_click_selects_what_is_under_the_pointer \
+  or test_every_corner_of_the_text_scales_it_from_the_opposite_one \
+  or test_dragging_a_side_of_the_text_only_changes_where_it_wraps \
+  or test_text_is_dragged_by_the_select_tool_and_two_clicks_edit_it \
+  or test_changing_options_while_typing_does_not_end_the_typing \
+  or test_a_short_window_scrolls_the_panel_instead_of_cutting_it \
+  or test_a_permission_can_be_turned_off_again \
+  or test_the_dialog_has_the_size_and_columns_of_the_prototype \
+  or test_the_paper_menu_opens_above_the_dialog \
+  or test_shortcuts_do_not_reach_the_board_behind_the_dialog \
+  or test_a_card_can_be_reached_and_opened_from_the_keyboard \
+  or test_the_list_has_four_columns_and_alternating_rows \
+  or test_new_boards_come_from_a_popover_with_three_rows \
+  or test_the_menu_of_several_boards_moves_or_trashes_them_all \
+  or test_the_library_shortcuts_find_import_and_trash \
+  or test_files_dropped_on_the_library_land_in_the_right_folder \
+  or test_a_board_shows_its_ink_in_the_library
 
 .PHONY: backlog changelog deps lock checks unit e2e webkit js inksync fast test plan e2e-durations replay
 
