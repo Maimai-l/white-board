@@ -2,6 +2,7 @@
 
 import asyncio
 import re
+import subprocess
 import sys
 import threading
 import urllib.request
@@ -59,7 +60,20 @@ def test_the_page_can_ask_the_shell_to_switch_macs():
     assert 'shellCommand("rediscover")' in ui_js
     assert 'body["type"] as? String == "rediscover"' in swift
     # 只找到一台也要列出来，否则「换一台」会直接又连回原来那台
-    assert "startDiscovery(switching: true)" in swift
+    assert "plan.search(switching: true)" in swift
+
+
+def test_the_shell_connection_steps_are_tested_when_the_shell_is_built():
+    """Mac 没开时外壳每一步怎么走，用例用 Swift 写（ipad/Tests），CI 编译外壳时先跑。这里保证它没被漏掉。"""
+    project = (ROOT / "ipad/project.yml").read_text("utf-8")
+    assert "preBuildScripts" in project and "Tests/run.sh" in project
+    assert "ConnectionPlan.swift" in (ROOT / "ipad/Tests/run.sh").read_text("utf-8")
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="要 Mac 上的 swiftc")
+def test_shell_connection_steps():
+    result = subprocess.run(["sh", str(ROOT / "ipad/Tests/run.sh")], capture_output=True, text=True, timeout=300)
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_version_needs_no_permission_and_reports_no_ipa_from_source(tmp_path):

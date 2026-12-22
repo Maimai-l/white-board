@@ -69,6 +69,8 @@ struct ConnectionPlan {
     private(set) var pageAlive = false
     /// 用户在页面里要换一台：只有一台也列出来，不自动连
     private var switching = false
+    /// 刚找到一台，等一下就去问它
+    private var settling = false
     private var committed = false
     private var slowLoads = 0
     private var found: [MacAddress] = []
@@ -172,6 +174,7 @@ struct ConnectionPlan {
                 return list()
             }
             // 只有一台：先问它有没有回音再连。Mac 睡着之后 Bonjour 还会报上一阵子
+            settling = true
             return [.timer(.probe, ConnectionPlan.settleDelay)]
         default:
             return []
@@ -184,7 +187,8 @@ struct ConnectionPlan {
     }
 
     mutating func silent() -> [Action] {
-        guard phase == .searching || phase == .notFound, !switching else { return [] }
+        // 正等着问新找到的那台：原来的地址没有回音，不能把它往后推
+        guard phase == .searching || phase == .notFound, !switching, !settling else { return [] }
         return [.timer(.probe, ConnectionPlan.probeInterval)]
     }
 
@@ -203,6 +207,7 @@ struct ConnectionPlan {
             phase = .notFound
             return [.show(.notFound, cancel: canCancel)]
         case (.probe, .searching), (.probe, .notFound):
+            settling = false
             return ask()
         default:
             return []
@@ -229,6 +234,7 @@ struct ConnectionPlan {
         // 重新开始查找：以前找到的可能已经不在了，还在的会再报一次
         found = []
         matches = []
+        settling = false
         return [.browse, .show(.searching, cancel: canCancel), .timer(.probe, nil), .timer(.step, limit)] + ask()
     }
 

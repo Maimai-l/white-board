@@ -56,7 +56,9 @@ struct Shell {
             probing = []
             run { $0.silent() }
         }
-        guard let next = timers.min(by: { $0.value < $1.value }) else { return }
+        // 同时到点的先走 step：字典没有顺序，不定下来结果会时好时坏
+        guard let next = timers.min(by: { ($0.value, $0.key == .step ? 0 : 1) < ($1.value, $1.key == .step ? 0 : 1) })
+        else { return }
         clock += next.value
         for key in timers.keys { timers[key]! -= next.value }
         timers[next.key] = nil
