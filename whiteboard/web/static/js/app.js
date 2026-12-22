@@ -42,7 +42,7 @@ import { Lasso } from "./lasso.js";
 import { MacHover } from "./mac-hover.js";
 import { TextTool } from "./text-tool.js";
 import { shellCommand } from "/inksync/shell.js";
-import { VIEW_REPORT_MS, deviceName, devicePlace, viewForRect } from "./devices.js";
+import { EDIT_REPORT_MS, VIEW_REPORT_MS, deviceName, devicePlace, viewForRect } from "./devices.js";
 import { MAX_SCALE, MIN_SCALE } from "/inksync/viewport.js";
 
 export { reportError };
@@ -458,7 +458,17 @@ class App extends InkPad {
     this.on("meta", this.reportViewSoon);
     this.on("meta", () => this.finishPendingJump());
     // 开始、结束编辑文字框马上报，别的设备尽快知道这个框有人在改
-    this.on("textediting", () => this.reportView());
+    // 编辑期间隔一会儿再报一次，让 Mac 知道这台设备还在；停了（断网、睡着了）Mac 就放开这个框
+    this.on("textediting", ({ id }) => {
+      clearInterval(this.editReport);
+      if (id) {
+        this.editReport = setInterval(() => {
+          this.viewSent = null;
+          this.reportView();
+        }, EDIT_REPORT_MS);
+      }
+      this.reportView();
+    });
     // iPad 外壳：只在编辑文字框时打开随手写，平时写字左下角不冒出随手写的「字」（用户 2026-12-17）
     this.on("textediting", ({ id }) => shellCommand(id ? "scribbleOn" : "scribbleOff"));
     shellCommand("scribbleOff");

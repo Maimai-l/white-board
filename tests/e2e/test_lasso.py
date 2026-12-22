@@ -1,9 +1,8 @@
 """套索（docs/backlog/017-lasso.md）：圈住写好的笔迹，拖动、拉角放大缩小、剪切 / 拷贝 / 删除 / 复制、粘贴。
 
-前半是黑盒测试：像用户一样在工具栏或笔具盘里选套索，用鼠标、Pencil、手指圈、拖、点菜单，
+黑盒测试：像用户一样在工具栏或笔具盘里选套索，用鼠标、Pencil、手指圈、拖、点菜单，
 看屏幕上的虚线轮廓、四角圆点、菜单，以及另一台设备上的笔迹（同步出去的结果）。
-最后两个是接口层的测试：直接调用白板的 updateStrokes / insertStrokes / deleteStrokes，
-测同步和一步撤销。
+墨迹在屏幕上画在哪里，见 test_lasso_on_screen.py。
 """
 
 from __future__ import annotations
@@ -12,7 +11,6 @@ import math
 
 from e2e.support import (
     MENU,
-    draw,
     enable_pk_picker,
     finger_drag,
     finger_tap,
@@ -255,38 +253,30 @@ def test_ipad_tap_on_empty_paper_after_copy_offers_paste(browser, server):
     assert abs(center[0] + rect[0] - 800) < 8 and abs(center[1] + rect[1] - 600) < 8
 
 
-# ------------------------------------------------------------------- 接口层
-
-
-def moved(page, dx):
-    return page.evaluate(
-        """(dx) => whiteboard.state.strokes.map((s) => ({ ...s, p: s.p.map((v, i) => (i % 3 === 0 ? v + dx : v)) }))""",
-        dx,
-    )
+# ------------------------------------------------------------------- 撤销、重做
 
 
 def test_moving_strokes_syncs_and_undoes_in_one_step(browser, server):
-    mac, ipad = open_pages(browser, server.port)
-    draw(mac, [(300, 300), (360, 330), (420, 300)], pointer_type="mouse")
-    wait_strokes(ipad, 1)
-    start = ipad.evaluate(FIRST_X)
-    mac.evaluate("(strokes) => whiteboard.updateStrokes(strokes)", moved(mac, 100))
-    ipad.wait_for_function(f"(want) => Math.abs(({FIRST_X})() - want) < 0.01", arg=start + 100)
-    mac.evaluate("() => whiteboard.undo()")
-    ipad.wait_for_function(f"(want) => Math.abs(({FIRST_X})() - want) < 0.01", arg=start)
-    mac.evaluate("() => whiteboard.redo()")
-    ipad.wait_for_function(f"(want) => Math.abs(({FIRST_X})() - want) < 0.01", arg=start + 100)
-    assert ipad.evaluate("() => whiteboard.state.strokes.length") == 1
+    mac, other = mac_with_selection(browser, server)
+    start = first_x(other)
+    step = 100 / mac.evaluate(SCALE)
+    mouse_drag(mac, (480, 315), (580, 315))
+    wait_first_x(other, start + step)
+    mac.keyboard.press("Meta+z")
+    wait_first_x(other, start, 0.01)
+    mac.keyboard.press("Meta+Shift+z")
+    wait_first_x(other, start + step)
+    assert other.evaluate("() => whiteboard.state.strokes.length") == 1
 
 
 def test_copied_strokes_and_deleted_strokes_sync(browser, server):
-    mac, ipad = open_pages(browser, server.port)
-    draw(mac, [(300, 300), (360, 330), (420, 300)], pointer_type="mouse")
-    wait_strokes(ipad, 1)
-    copy = mac.evaluate("() => whiteboard.state.strokes.map((s) => ({ ...s, id: s.id + '-copy' }))")
-    mac.evaluate("(strokes) => whiteboard.insertStrokes(strokes)", copy)
-    wait_strokes(ipad, 2)
-    mac.evaluate("() => whiteboard.deleteStrokes(whiteboard.state.strokes.map((s) => s.id))")
-    wait_strokes(ipad, 0)
-    mac.evaluate("() => whiteboard.undo()")
-    wait_strokes(ipad, 2)
+    mac, other = mac_with_selection(browser, server)
+    mac.keyboard.press("Meta+c")
+    mac.mouse.move(520, 355)
+    mac.keyboard.press("Meta+v")
+    wait_strokes(other, 2)
+    mouse_path(mac, ring(500, 335, 180))  # 两笔一起圈住
+    mac.keyboard.press("Backspace")
+    wait_strokes(other, 0)
+    mac.keyboard.press("Meta+z")
+    wait_strokes(other, 2)
