@@ -112,7 +112,8 @@ def test_the_lights_go_back_when_the_system_moves_them(monkeypatch):
     module.NSNotificationCenter = types.SimpleNamespace(defaultCenter=lambda: center)
     module.NSViewFrameDidChangeNotification = "frame"
     window = Window()
-    titlebar.keep_traffic_lights(window)
+    queue = []
+    titlebar.keep_traffic_lights(window, queue.append)
 
     def system_moves(view, frame):
         view.setFrame_(frame)
@@ -129,6 +130,11 @@ def test_the_lights_go_back_when_the_system_moves_them(monkeypatch):
     for index, button in enumerate(window.buttons):
         system_moves(button, Rect(7 + 20 * index, 6, 14, 16))
         assert places() == placed
+    # 改标题时，系统在我们摆的过程中挪走了最后一个，没有再通知：等它忙完再摆一次
+    window.buttons[2].setFrame_(Rect(47, 6, 14, 16))
+    assert len(queue) == 1  # 这一轮不管动了几次，只排一次
+    queue.pop()()
+    assert places() == placed
 
 
 def test_full_screen_is_left_to_the_system(monkeypatch):

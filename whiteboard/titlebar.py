@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import logging
 import sys
-from typing import Any, List, Sequence, Tuple
+from typing import Any, Callable, List, Sequence, Tuple
 
 log = logging.getLogger(__name__)
 
@@ -90,24 +90,38 @@ def place_traffic_lights(ns_window: Any) -> bool:
         return False
 
 
-def keep_traffic_lights(ns_window: Any) -> List[Any]:
-    """在主线程调用：摆好红绿灯，以后系统挪动它们（或它们所在的那层）就马上摆回来。返回通知的凭据。"""
+def keep_traffic_lights(ns_window: Any, later: Callable[[Callable[[], None]], None]) -> List[Any]:
+    """在主线程调用：摆好红绿灯，以后系统挪动它们（或它们所在的那层）就马上摆回来。返回通知的凭据。
+
+    ``later`` 把一个函数排到主线程这一轮之后：系统会在我们摆的过程中又挪动别的按钮，等它忙完再摆一次。
+    """
     if not place_traffic_lights(ns_window):
         return []
     try:
         import AppKit
 
         placing = [False]
+        waiting = [False]
 
-        def moved(_note: Any) -> None:
-            # 自己摆放也会发通知：正在摆的时候不理
-            if placing[0]:
-                return
+        def put_back() -> None:
             placing[0] = True
             try:
                 place_traffic_lights(ns_window)
             finally:
                 placing[0] = False
+
+        def settle() -> None:
+            waiting[0] = False
+            put_back()
+
+        def moved(_note: Any) -> None:
+            # 自己摆放也会发通知：正在摆的时候不理
+            if placing[0]:
+                return
+            put_back()  # 马上摆，画面上看不到它们跳一下
+            if not waiting[0]:
+                waiting[0] = True
+                later(settle)
 
         kinds = (AppKit.NSWindowCloseButton, AppKit.NSWindowMiniaturizeButton, AppKit.NSWindowZoomButton)
         buttons = [ns_window.standardWindowButton_(kind) for kind in kinds]
@@ -157,7 +171,7 @@ def install(window: Any) -> None:
 
     def on_before_show() -> None:
         # 在主线程同步执行：窗口显示的时候红绿灯已经在位置上
-        keep_traffic_lights(window.native)
+        keep_traffic_lights(window.native, AppHelper.callAfter)
 
     def on_resized(width: int, height: int) -> None:
         place()
