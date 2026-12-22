@@ -17,3 +17,5 @@
 - **工作分支连着推两次，后一次没动 `ipad/`，前一次的 `ipad` job 会被取消，自己也不跑**：在后一个提交说明里写 `[ci: ipad]`。
 - **Mac 上 `End` 键只滚动，不移动光标**：CI 是 Linux，看不出来。要把光标放到末尾，按 `ControlOrMeta+A` 再按 `ArrowRight`。
 - **测试里按系统的快捷键用 `ControlOrMeta`**：全选、多选点击在 Mac 上是 ⌘，写死 `Control` 时 CI 过、测试 Mac 上失败。
+- **截图脚本里的触摸设备要用 `role=ipad`**（安卓平板也是，和 `open_touch` 一样）：Playwright 的 `has_touch` 只给一个触点，
+  `touchDevice` 要两个以上；写成别的 role 画出来的是 Mac 外框，逐像素比就比错了对象。

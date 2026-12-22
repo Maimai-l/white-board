@@ -428,14 +428,14 @@ const methods = {
       el("section", { class: "settings-section" }, [el("h2", { class: "settings-title", text: title }), ...children]);
     const sections = [];
     if (this.native) {
-      const parts = this.connectParts(() => this.renderMain());
+      const parts = this.connectParts(() => this.renderMain(), this.touchDevice ? undefined : macIcon);
       sections.push(
         section("连接其他设备", [
           card([parts.qr, el("div", { class: "settings-connect" }, [el("p", { class: "panel-note", text: parts.note }), parts.address, parts.devices, parts.links])], "connect"),
         ])
       );
       sections.push(section("其他设备可以", [card([this.permissionList()], "list")]));
-      sections.push(section("存储位置", [card([this.dataDirCard()])]));
+      sections.push(section("存储位置", [card([this.touchDevice ? this.dataDirCard() : this.dataDirCard(macIcon("folder", 16))])]));
       const apps = (this.info && this.info.apps) || [];
       if (apps.length) {
         sections.push(

@@ -130,6 +130,8 @@ The app interface is in Chinese. Entries refer to controls by these English name
 | 最近 | Recent |
 | 全部白板 | All Boards |
 | 手动排列 | Arrange manually |
+| 今天 / 本周 / 更早 | Today / This Week / Earlier |
+| 新建白板 | New Board |
 | 白板设置 | Board settings |
 | 连接 iPad | Connect iPad |
 | 关于白板 | About |

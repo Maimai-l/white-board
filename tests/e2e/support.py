@@ -423,7 +423,7 @@ def new_board(page, kind="笔记"):
 def new_folder(page, name=None):
     """点边栏的「新建文件夹」：最后多一行，名字框直接进入编辑、默认名全选；输入名字
     （或保留默认名）后回车。要已经在白板库里。"""
-    page.click('.lib-side button[title="新建文件夹"]')
+    page.click('.lib-side button[aria-label="新建文件夹"]')
     field = page.wait_for_selector('.lib-nav-edit[data-focus-key="folder-edit"]')
     page.wait_for_function("() => document.activeElement && document.activeElement.dataset.focusKey === 'folder-edit'")
     if name is not None:
@@ -455,8 +455,11 @@ def board_menu(page, board_id=None):
 
 
 def menu_pick(page, *labels):
-    """在打开的菜单里一层层点下去，例如 ``menu_pick(page, "移到文件夹", "fs")``。"""
+    """在打开的菜单里一层层点下去，例如 ``menu_pick(page, "移到文件夹", "fs")``。
+    Mac 上文件夹不多时直接列在菜单里，「移到文件夹」只是它们上面的小标题，不用点。"""
     for label in labels:
+        if page.locator(f'{MENU} .menu-cap:text-is("{label}")').count():
+            continue
         page.click(f'{MENU} .menu-item:has(.menu-label:text-is("{label}"))')
 
 

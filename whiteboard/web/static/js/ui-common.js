@@ -3,7 +3,8 @@
 import { icon } from "./icons.js";
 import { el } from "/inksync/util.js";
 
-const KIND_NAMES = { board: "白板", note: "笔记", doc: "文档" };
+/** 三种白板的叫法：没起名的白板用它当名字，Mac 列表里的「种类」一列也是它。 */
+export const KIND_NAMES = { board: "白板", note: "笔记", doc: "文档" };
 
 /** 卡片上显示的名字。没起名就按延伸方式给个默认，文档板退回原件的文件名。 */
 export function boardLabel(board) {

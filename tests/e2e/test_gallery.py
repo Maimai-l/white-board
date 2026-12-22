@@ -203,7 +203,7 @@ def test_board_cards_show_names_and_dates_and_rename_from_the_menu(browser, serv
     open_gallery(mac)
 
     assert mac.evaluate(SHOWN_NAMES) == ["笔记", "白板"]  # 没名字就按延伸方式给默认
-    kinds = "() => [...document.querySelectorAll('.board-kind')].map(k => k.title)"
+    kinds = "() => [...document.querySelectorAll('.board-kind')].map(k => k.getAttribute('aria-label'))"
     assert mac.evaluate(kinds) == ["向下延伸", "四向延伸"]
     assert mac.evaluate("() => document.querySelectorAll('.board-date').length") == 2
 
@@ -253,10 +253,10 @@ def test_list_view_and_sorting_are_remembered(browser, server):
     mac.wait_for_function("() => whiteboard.ui.boards.some(b => b.name === '阿尔法')")
     go(mac, "全部白板")
 
-    mac.click('.lib-seg button[title="列表"]')
+    mac.click('.lib-seg button[aria-label="以列表显示"]')
     mac.wait_for_selector(".lib-table")
     headers = mac.locator('.lib-row.head [role="columnheader"]').all_inner_texts()
-    assert headers == ["名称", "文件夹", "修改时间"]
+    assert headers == ["名称", "修改时间", "文件夹", "种类"]
     mac.click(".lib-sort")
     menu_pick(mac, "名称")
     mac.wait_for_function(f"() => ({SHOWN_NAMES})().join() === '阿尔法,白板'")
@@ -266,7 +266,7 @@ def test_list_view_and_sorting_are_remembered(browser, server):
     open_gallery(mac)
     go(mac, "全部白板")
     mac.wait_for_selector(".lib-table")
-    assert mac.locator(".lib-sort").inner_text() == "名称"
+    assert mac.locator(".lib-sort").get_attribute("aria-label") == "排序方式 名称"
 
 
 # ----------------------------------------------------------------- 文件夹
@@ -333,7 +333,7 @@ def test_a_new_folder_is_named_right_away_like_finder(browser, server):
     draft = '.lib-nav-edit[data-focus-key="folder-edit"]'
 
     def start_new_folder():
-        mac.click('.lib-side button[title="新建文件夹"]')
+        mac.click('.lib-side button[aria-label="新建文件夹"]')
         mac.wait_for_selector(draft)
         mac.wait_for_function("() => document.activeElement.dataset.focusKey === 'folder-edit'")
 

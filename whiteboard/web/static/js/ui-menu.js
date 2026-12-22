@@ -3,7 +3,7 @@
 // showMenu(items, at) 在 at 处弹出一张菜单。items 的每一项：
 //   { label, onSelect, shortcut, danger, disabled, checked, submenu: [...] }
 //   radio: true 时 checked 是几选一（字号）；node 代替文字画在那一项里（label 仍给读屏）
-//   "-" 是分隔线
+//   { caption } 是一行灰色的小标题，不能点；"-" 是分隔线
 // at 可以是 {x, y}（窗口坐标）或者一个元素（菜单贴着它开）。
 // 同一时间只有一张菜单：再开一张会先关掉上一张。点菜单外面、按 Esc、
 // 窗口失焦都会关上。
@@ -59,6 +59,10 @@ function buildPanel(items, layer, depth, close) {
     if (!item) continue;
     if (item === "-") {
       panel.append(el("div", { class: "menu-sep", role: "separator" }));
+      continue;
+    }
+    if (item.caption) {
+      panel.append(el("div", { class: `menu-cap${marked ? " marked" : ""}`, role: "presentation", text: item.caption }));
       continue;
     }
     const row = el("button", {
