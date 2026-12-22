@@ -6,6 +6,9 @@
 
 // 停下多久之后报一次视野（毫秒）：手势进行中每帧都变，没必要每帧都发
 export const VIEW_REPORT_MS = 300;
+// 编辑文字框期间每隔这么久再报一次（毫秒）：Mac 10 秒没收到就当这台设备掉线了，放开它占着的框
+// （hub.py 的 EDITING_TTL）
+export const EDIT_REPORT_MS = 3000;
 
 /**
  * 这台设备在别的设备上显示的名字：Mac 窗口叫 Mac，iPad 叫 iPad，浏览器按系统和浏览器

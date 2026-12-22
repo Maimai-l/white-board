@@ -60,6 +60,9 @@ DEVICE_LABELS = {"mac": "Mac", "ipad": "iPad", "browser": "浏览器"}
 DEVICE_NAME_MAX = 40
 # 视野矩形的坐标不能超过这个数（世界坐标），防止乱报的数把别的设备带到天边
 VIEW_LIMIT = 1e7
+# 正在编辑文字框的页面每 3 秒再报一次 view（devices.js 的 EDIT_REPORT_MS）；这么久没再报就放开这个框（秒）。
+# Wi-Fi 断了、设备睡着了时连接不会马上断开，光等连接断开要半分钟
+EDITING_TTL = 10.0
 
 
 def parse_view(raw: Any) -> Optional[Dict[str, Any]]:
@@ -368,9 +371,22 @@ class Hub:
             )
         conn.ext["view"] = view
         # 正在编辑的文字框：别的设备上这个框暂时不能改（一个框同一时间只给一台设备编辑）。
-        # 断开的连接不在名单里，锁也就跟着放开
+        # 断开的连接不在名单里，锁也就跟着放开；连接没断却没了消息的，EDITING_TTL 之后放开
         conn.ext["editing"] = parse_editing(msg.get("editing")) if view is not None else None
+        timer = conn.ext.pop("editing_timer", None)
+        if timer is not None:
+            timer.cancel()
+        if conn.ext["editing"]:
+            loop = asyncio.get_running_loop()
+            conn.ext["editing_timer"] = loop.call_later(EDITING_TTL, self._expire_editing, conn)
         await self.broadcast_devices()
+
+    def _expire_editing(self, conn: Conn) -> None:
+        """编辑文字框的设备太久没有消息：放开它占着的框。它再报 ``view`` 时又会占上。"""
+        conn.ext.pop("editing_timer", None)
+        log.info("hub._expire_editing：%s %g 秒没有消息，放开它在编辑的文字框", conn.id, EDITING_TTL)
+        conn.ext["editing"] = None
+        self._spawn(self.broadcast_devices(), "broadcast_devices")
 
     def _spawn(self, coro, what: str) -> None:
         """事件回调是同步的：把要发消息的协程放进事件循环，出错记日志。"""
@@ -426,6 +442,9 @@ class Hub:
         return [c for c in self.core.connections() if c.board == SKETCH_ID and not c.ext.get("follow")]
 
     def _on_detached(self, conn: Conn) -> None:
+        timer = conn.ext.pop("editing_timer", None)
+        if timer is not None:
+            timer.cancel()
         if conn.ext.get("follow"):
             self._spawn(self.broadcast_devices(), "broadcast_devices")
         if conn.board != SKETCH_ID or conn.ext.get("follow") or not self.sketch_active:
