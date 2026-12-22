@@ -30,6 +30,10 @@ An entry describes an effect a user can observe or an action a user must take. R
 | stuff, things | name the object |
 | hopefully, should now | (omit; state what the release does) |
 
+### 2.1 Where entries are written
+
+During development, each branch adds one file, `changelog.d/<short branch name>.md`, that contains only the subsections of section 3 and their entries. `make changelog` moves the entries into the `(unreleased)` section of `CHANGELOG.md` before a release and deletes the files. The rules below apply to both.
+
 ## 3. Version sections
 
 ```

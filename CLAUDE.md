@@ -18,18 +18,28 @@
 - **需求从需求池来**：[白板需求池](https://claude.ai/artifact/SDGbJjVwBENjJ2mmUJVRuK)（Claude Docs 文档，用 Docs 工具读写）。
   开工先读「新需求」，和用户对齐后整理成 `docs/backlog/` 里的一个文件（格式见 docs/backlog/README.md），
   再把它从「新需求」移到「已转入 backlog」，写上文件名和状态。做完回写状态。
-- **迭代按 agent 的速度走**：一个需求一个工作分支，CI 全绿就合进 `dev`，`dev` 会自动发 alpha 更新到 Mac
-  （docs/design/ci-and-updates.zh-CN.md）。一天可以有很多轮。
+- **随时接新需求**：用户一说就用 `/intake` 整理好排上队，不等手上的做完。
+- **一个需求一个工作分支，CI 全绿就合进 `dev`**；alpha 攒一批再发，发之前自己在测试 Mac 上测过。
+- **四个流程有现成的 skill**（`.claude/skills/`）：`/intake` 接需求、`/fix-bug` 修 bug、`/ship` 合并和发 alpha、`/release` 发正式版。
 - **合进 `dev` 之后确认 alpha 真的发出去了**：`dev` 上的运行不属于任何 PR，失败了没有人会收到通知。
-  合并后等那次运行结束，看 `updates` 是否成功、https://maimai-l.github.io/white-board/appcast.xml
+  合并后等那次运行结束；这次要发 alpha 的话（`[alpha]`），看 `updates` 是否成功、https://maimai-l.github.io/white-board/appcast.xml
   最上面是不是这次的版本；没发出去就当成红的 CI 处理。
+
+## 几个 agent 一起做
+
+- 主会话接需求、分工、审 diff、合并、发版和汇报；同时最多三个 agent，各用自己的 git worktree 和 `claude/*` 分支。
+- 能不能并行看动到的文件：改同一批文件的（例如 Mac 界面的几步都动 `ui.js` 和 `app.css`）按顺序做，其余并行。
+- 派活时写清：做哪条 backlog、先读什么、分支名、不许碰哪些文件、怎样算完、报告里要什么。agent 不合并、不发版。
+- 容易撞的文件这样避开：更新日志写 `changelog.d/<分支短名>.md`；需求状态只写在自己的 backlog 文件里；
+  踩到的坑写进 `docs/agent/pitfalls/` 对应的那份。
+- agent 说做完了不算完：主会话自己看 diff 和 CI 结果。
 
 ## 分支和发布
 
 | 分支 / tag | 用途 |
 | --- | --- |
 | `claude/*` | 工作分支。推送后 CI 按改动跑相关的 job，打包时只演练发布 |
-| `dev` | 合入即跑全部 job，全部通过后发布 alpha（Sparkle，GitHub Pages） |
+| `dev` | 合入代码就跑全部测试，不发布；合并的提交说明里写了 `[alpha]` 才打包并发布 alpha（Sparkle，GitHub Pages） |
 | `stable` | 发版用。在这里打 `vX.Y.Z` tag 发正式版，`vX.Y.Z-rc.N` 只进 alpha 通道 |
 
 发正式版前按 docs/release-checklist.zh-CN.md 在真机上过一遍。
@@ -44,6 +54,7 @@ make test      # 再加 inksync 和 e2e
 make e2e PYTEST_ARGS="-k sync -x"
 make e2e SHARD=2/3     # 只跑三份里的第二份（CI 分三台机器跑）
 make plan FILES="whiteboard/app.py"   # 这些改动在 CI 里会跑哪些 job
+make backlog   # 没做完的需求和状态
 make replay    # 把报过的 bug 放回代码里，测试必须抓住（发正式版前跑）
 make lock      # 改了 requirements*.txt 后重新生成锁文件（要有 uv），和输入单独成一个提交
 ```
@@ -57,7 +68,8 @@ make lock      # 改了 requirements*.txt 后重新生成锁文件（要有 uv�
 - 测试等条件成立，不用固定的 sleep；不靠跳过、删除或放宽测试让 CI 变绿。
 - 修用户报的 bug 时在 `tools/bug_replay.py` 加一条重放：把修复撤掉，那个测试必须失败。
   发正式版之前和用户要求时，由别人独立审校测试（docs/design/test-audit.zh-CN.md），审出来的问题当 bug 修。
-- 用户能察觉的改动写进 `CHANGELOG.md` 的 `(unreleased)` 那一节：只用英文，写法见 docs/changelog-style.md。
+- 用户能察觉的改动写一个 `changelog.d/<分支短名>.md`（`### Added` 这样的小节加条目），只用英文，
+  写法见 docs/changelog-style.md。`CHANGELOG.md` 只在发正式版时由 `make changelog` 改。
 - 文档和代码在同一个提交里更新；`docs/` 下的用户文档中英两份同步（`*.md` 与 `*.zh-CN.md`）。
 - 自动化覆盖不到的（真机 Pencil、iPad 外壳、Sparkle 真正装上更新）写进发版检查表，说明看什么、失败时发回什么。
 - 改界面先画设计稿给用户确认，再写代码，做完用截图和设计稿对照。

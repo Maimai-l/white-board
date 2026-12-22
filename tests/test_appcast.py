@@ -174,6 +174,22 @@ def test_fetch_keeps_every_file_the_live_appcast_names(tmp_path, monkeypatch):
         assert (tmp_path / name).read_bytes() == body
 
 
+@pytest.mark.parametrize("body, kept", [(b"a" * 40 + b"\n", True), (b"<html>Not found</html>", False)])
+def test_the_commit_of_the_last_build_survives_a_republish(tmp_path, monkeypatch, body, kept):
+    """一次 alpha 攒了几次合并，更新说明要从上一次发布的提交写起：记录要取得回来、不能被 prune 删掉。"""
+
+    def fake_get(url, timeout=60.0):
+        if "/appcast.xml" in url:
+            return FEED.encode()
+        return body if "/published-commit.txt" in url else b"zip"
+
+    monkeypatch.setattr(appcast, "_get", fake_get)
+    assert appcast.fetch(SITE, tmp_path) == 0
+    (tmp_path / "appcast.xml").write_text(FEED, "utf-8")
+    appcast.prune(tmp_path)
+    assert (tmp_path / appcast.COMMIT_FILE).exists() is kept
+
+
 def test_prune_drops_delta_entries_whose_files_generate_appcast_removed(tmp_path):
     """generate_appcast 删掉了从已不保留的版本出发的增量包文件，旧条目却还列着它们
     （2026-11-20 dev 上的 updates 报缺文件）。这种条目去掉；客户端照样能用完整包更新。"""

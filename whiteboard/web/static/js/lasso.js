@@ -9,13 +9,19 @@
 //   * Pencil、鼠标左键：在别处是圈选；落在选区里拖动，落在圆点上放大缩小；
 //   * 手指：落在选区里拖动，两根手指在选区里捏合放大缩小；落在别处照常拖动白板
 //     （打开「手指书写」时手指也能圈）。
+//
+// Mac 上它就是「选择」工具（docs/backlog/025-mac-ui-excalidraw.md 第 2 步，deskDown）：点一下选中笔迹或
+// 文字，按住直接拖，按住 Shift 加选、减选，在空白处拖是圈选。复制、删除在工具下面的选项条上。
+// 只选中一个文字框时，选中的是 text-tool.js 的 selected（细框、文字的选项），这里没有选区。
 // 拖动、缩放中只改本机的笔迹（每帧一次），松手时发一次 update，撤销一步回去（pad.js 的 updateStrokes）。
 //
 // 剪贴板只在这个页面里：可以贴到另一块白板；重新载入、换一台设备就没了。
 
+import { isText } from "/inksync/text.js";
 import { insideLoop, lassoPick, padHull, selectionHull, transformStroke } from "/inksync/selection.js";
 import { el, plainStroke } from "/inksync/util.js";
 import { reportError } from "/inksync/report.js";
+import { pickAt } from "./mac-hover.js";
 
 const SVG = "http://www.w3.org/2000/svg";
 // 移动不到这么多屏幕像素算点了一下
@@ -24,6 +30,8 @@ const TAP_PX = 6;
 const HANDLE_HIT = { mouse: 10, pen: 16, touch: 26 };
 // 圆点画多大
 const HANDLE_R = { mac: 5, ipad: 7 };
+// Mac 的选择工具（原型的尺寸）：圆点小一点，虚线离笔迹再远一点点
+const DESK = { handle: 4.2, pad: 9 };
 // 虚线离笔迹多远（屏幕像素）
 const OUTLINE_PAD = 8;
 // 缩小到选区最长的一边不小于这么多屏幕像素，再小就点不中了
@@ -98,6 +106,8 @@ export class Lasso {
     this.app = app;
     this.input = app.input;
     this.ui = app.ui;
+    // Mac（和电脑上的浏览器）：点选、拖动这一套，样子也不同
+    this.desk = !app.ui.touchDevice;
     this.active = false;
     // 选区：ids 是选中的笔画，hull 是它们的轮廓（世界坐标），bubble 是要不要出那条菜单（触摸设备）
     this.selection = null;
@@ -130,7 +140,7 @@ export class Lasso {
   build() {
     this.trail = svg("path", { class: "lasso-trail" });
     this.outline = svg("path", { class: "lasso-outline" });
-    this.handles = [0, 1, 2, 3].map(() => svg("circle", { class: "lasso-handle", r: HANDLE_R[this.app.role] || 6 }));
+    this.handles = [0, 1, 2, 3].map(() => svg("circle", { class: "lasso-handle", r: this.desk ? DESK.handle : HANDLE_R[this.app.role] || 6 }));
     this.svg = svg("svg", { class: "lasso-svg", "aria-hidden": "true" });
     this.svg.append(this.trail);
     this.bubble = el("div", { class: "lasso-menu", role: "menu", hidden: "" });
@@ -192,6 +202,7 @@ export class Lasso {
       this.clear();
       return;
     }
+    if (this.desk && this.app.text.selected) this.app.text.select(null);
     this.selection = { ids, hull: [], bubble: !!bubble, menu: !!bubble };
     this.selection.hull = selectionHull(this.strokes());
     this.render();
@@ -203,12 +214,39 @@ export class Lasso {
     this.render();
   }
 
+  /** 选中的都有哪些：选区里的，或者文字工具那边选中的那一个框（Mac）。 */
+  chosen() {
+    if (this.selection) return this.selection.ids;
+    const text = this.app.text.selected;
+    return this.desk && text ? [text] : [];
+  }
+
+  /**
+   * Mac 上选中这些：只有一个文字框就交给文字工具（细框、选项条上是文字的选项），否则是这里的选区。
+   * 关掉了文字工具时，字和笔迹一样对待。
+   */
+  choose(ids) {
+    const text = this.app.text;
+    const only = ids.length === 1 ? this.app.state.byId.get(ids[0]) : null;
+    if (only && isText(only) && text.enabled !== false) {
+      this.clear();
+      text.select(only.id);
+      return;
+    }
+    text.select(null);
+    this.select(ids, false);
+  }
+
   /** 白板内容变了（撤销、别的设备删了其中几笔）：选区里只留还在的，轮廓按现在的笔迹重算。 */
   refresh() {
     if (!this.selection || this.drag) return;
     const strokes = this.strokes();
     if (!strokes.length) {
       this.clear();
+      return;
+    }
+    if (this.desk && strokes.length < this.selection.ids.length && this.active) {
+      this.choose(strokes.map((s) => s.id));
       return;
     }
     this.selection.ids = strokes.map((s) => s.id);
@@ -226,7 +264,7 @@ export class Lasso {
       const [x, y] = t ? mapPoint(t, selection.hull[i], selection.hull[i + 1]) : [selection.hull[i], selection.hull[i + 1]];
       out.push(...this.toClient(x, y));
     }
-    return padHull(out, OUTLINE_PAD);
+    return padHull(out, this.desk ? DESK.pad : OUTLINE_PAD);
   }
 
   /** 四个圆点（窗口坐标），左上、右上、左下、右下。 */
@@ -284,6 +322,8 @@ export class Lasso {
       for (const handle of this.handles) handle.remove();
     }
     this.renderBubble(hull);
+    // 选项条：已选几项、复制、删除
+    if (this.desk) this.ui.setSelectionCount(selection ? selection.ids.length : 0);
   }
 
   renderTrail() {
@@ -365,32 +405,12 @@ export class Lasso {
   onDown(event) {
     if (!this.canEdit()) return false;
     const type = event.pointerType;
+    if (this.desk && type !== "touch") return this.deskDown(event);
     const at = [event.clientX, event.clientY];
     const hit = this.hitTest(at[0], at[1], type);
     this.pasteSpot = null;
     if (hit !== null) {
-      const points = new Map([[event.pointerId, at]]);
-      const base = { ...IDENTITY };
-      if (hit === "inside") {
-        this.drag = { mode: "move", type, points, from: at, base, transform: base, moved: false, originals: this.originals() };
-      } else {
-        // 对角那个圆点不动，拖的这个跟着手走
-        const corners = this.corners();
-        const anchor = corners[3 - hit];
-        this.drag = {
-          mode: "scale",
-          type,
-          points,
-          from: at,
-          anchor,
-          corner: corners[hit],
-          base,
-          transform: base,
-          moved: false,
-          originals: this.originals(),
-        };
-      }
-      this.render();
+      this.grab(event, hit);
       return true;
     }
     // 手指在选区外：照常拖动白板（开了手指书写才圈）
@@ -402,6 +422,127 @@ export class Lasso {
     this.render();
     this.renderTrail();
     return true;
+  }
+
+  /** 开始拖选区（``hit`` 是 "inside"）或者拖它的一个圆点（0–3）。 */
+  grab(event, hit) {
+    const at = [event.clientX, event.clientY];
+    const type = event.pointerType;
+    const points = new Map([[event.pointerId, at]]);
+    const base = { ...IDENTITY };
+    if (hit === "inside") {
+      this.drag = { mode: "move", type, points, from: at, base, transform: base, moved: false, originals: this.originals() };
+    } else {
+      // 对角那个圆点不动，拖的这个跟着手走
+      const corners = this.corners();
+      const anchor = corners[3 - hit];
+      this.drag = {
+        mode: "scale",
+        type,
+        points,
+        from: at,
+        anchor,
+        corner: corners[hit],
+        base,
+        transform: base,
+        moved: false,
+        originals: this.originals(),
+      };
+    }
+    this.render();
+  }
+
+  // ------------------------------------------------------------------ Mac 的选择工具
+
+  /** 窗口坐标 (x, y) 指着哪一笔或哪个文字框，没有就是 null。 */
+  under(clientX, clientY) {
+    const [x, y] = this.toWorld(clientX, clientY);
+    return pickAt(this.app.state, x, y, this.app.viewport.scale || 1);
+  }
+
+  /**
+   * Mac 上按下：圆点和文字框的边是改大小；按在已经选中的东西上是拖它们；按在没选中的东西上，选中它，
+   * 接着就能拖；按在空白处取消选中，拖出去是圈选。按住 Shift 时已经选中的都留着：点一下加进来或拿掉
+   * 一个，拖是再圈一些进来。
+   */
+  deskDown(event) {
+    const text = this.app.text;
+    const at = [event.clientX, event.clientY];
+    // 正在打字，点了编辑器外面：写完的框不再选中，这一下照常算
+    text.finish();
+    const under = this.under(...at);
+    if (event.shiftKey) {
+      this.startLoop(event, { keep: this.chosen().slice(), toggle: under ? under.id : null });
+      return true;
+    }
+    const hit = this.hitTest(at[0], at[1], event.pointerType);
+    if (typeof hit === "number") {
+      this.grab(event, hit);
+      return true;
+    }
+    if (hit === "inside" || (under && this.selection && this.selection.ids.includes(under.id))) {
+      this.grab(event, "inside");
+      this.drag.under = under;
+      return true;
+    }
+    if (text.press(event, under)) {
+      this.clear();
+      this.drag = { mode: "text", from: at, under };
+      return true;
+    }
+    if (under) {
+      this.choose([under.id]);
+      this.grab(event, "inside");
+      this.drag.under = under;
+      return true;
+    }
+    text.select(null);
+    this.selection = null;
+    this.startLoop(event, { keep: [], toggle: null });
+    return true;
+  }
+
+  startLoop(event, extra) {
+    const at = [event.clientX, event.clientY];
+    this.drag = { mode: "loop", type: event.pointerType, from: at, trail: [...this.toWorld(at[0], at[1])], moved: false, ...extra };
+    this.render();
+    this.renderTrail();
+  }
+
+  /** Mac 上圈完（或者只点了一下）。 */
+  endDeskLoop(drag) {
+    if (drag.moved) {
+      const picked = lassoPick(this.app.state.strokes, drag.trail).map((stroke) => stroke.id);
+      this.choose([...new Set([...drag.keep, ...picked])]);
+    } else if (drag.toggle) {
+      const rest = drag.keep.filter((id) => id !== drag.toggle);
+      this.choose(rest.length < drag.keep.length ? rest : [...rest, drag.toggle]);
+    } else {
+      this.render();
+    }
+  }
+
+  /** Mac 上在选区里点了一下（没有拖）：只选中点到的那一个；点在它们之间的空白上就取消选中。 */
+  deskClick(drag) {
+    const under = drag.under && this.app.state.byId.get(drag.under.id);
+    if (!under) this.clear();
+    else if (isText(under) && this.app.text.enabled !== false) {
+      this.clear();
+      this.app.text.tap(drag.from[0], drag.from[1]); // 记着这一下，很快再点一下就是改字
+    } else this.choose([under.id]);
+  }
+
+  /** 右键之前：指着没选中的东西就先选中它，指着空白处就取消选中（Mac）。 */
+  aim(clientX, clientY) {
+    if (!this.desk || !this.active || !this.canEdit()) return;
+    this.app.text.finish();
+    const under = this.under(clientX, clientY);
+    if (under ? this.chosen().includes(under.id) : this.hits(clientX, clientY, "mouse")) return;
+    if (under) this.choose([under.id]);
+    else {
+      this.app.text.select(null);
+      this.clear();
+    }
   }
 
   originals() {
@@ -436,6 +577,10 @@ export class Lasso {
   onMove(event) {
     const drag = this.drag;
     if (!drag) return;
+    if (drag.mode === "text") {
+      this.app.text.onMove(event);
+      return;
+    }
     const at = [event.clientX, event.clientY];
     if (Math.hypot(at[0] - drag.from[0], at[1] - drag.from[1]) >= TAP_PX) drag.moved = true;
     if (drag.mode === "loop") {
@@ -498,13 +643,28 @@ export class Lasso {
   onEnd(event) {
     const drag = this.drag;
     if (!drag) return;
+    if (drag.mode === "text") {
+      this.drag = null;
+      const still = !event || Math.hypot(event.clientX - drag.from[0], event.clientY - drag.from[1]) < TAP_PX;
+      if (still && drag.under && !isText(drag.under)) {
+        // 选中的文字框上面压着一笔，点的是那一笔：换成选中它
+        this.app.text.cancelDrag();
+        this.choose([drag.under.id]);
+      } else this.app.text.onEnd(event);
+      return;
+    }
     if (event && drag.mode !== "loop") drag.points.set(event.pointerId, [event.clientX, event.clientY]);
     cancelAnimationFrame(this.frame);
     this.frame = 0;
-    const bubble = drag.type !== "mouse";
+    const desk = this.desk && drag.type !== "touch";
+    const bubble = !desk && drag.type !== "mouse";
     if (drag.mode === "loop") {
       this.drag = null;
       this.renderTrail();
+      if (desk) {
+        this.endDeskLoop(drag);
+        return;
+      }
       if (!drag.moved) {
         // 点了一下空白处：拷贝过东西就在这里出「粘贴」（触摸设备；Mac 上用右键或 ⌘V）
         if (bubble && this.clipboard) this.pasteSpot = this.toWorld(drag.from[0], drag.from[1]);
@@ -518,6 +678,10 @@ export class Lasso {
     if (!drag.moved && drag.mode !== "pinch") {
       // 点了一下选区：收起的菜单再出来
       this.drag = null;
+      if (desk && drag.mode === "move") {
+        this.deskClick(drag);
+        return;
+      }
       if (this.selection) this.selection.menu = bubble;
       this.render();
       return;
@@ -533,7 +697,7 @@ export class Lasso {
     this.app.state.update(drag.originals);
     this.app.updateStrokes(next);
     if (this.selection) {
-      this.selection.menu = drag.type !== "mouse";
+      this.selection.menu = !this.desk && drag.type !== "mouse";
       this.refresh();
     }
   }
@@ -544,6 +708,7 @@ export class Lasso {
     cancelAnimationFrame(this.frame);
     this.frame = 0;
     this.drag = null;
+    if (drag.mode === "text") this.app.text.cancelDrag();
     if (drag.originals) {
       this.app.state.update(drag.originals);
       this.app.renderer.requestFull();
@@ -635,8 +800,10 @@ export class Lasso {
   insert(strokes, move, bubble) {
     const next = strokes.map((stroke) => ({ ...transformStroke(stroke, move), id: this.input.newStrokeId() }));
     this.app.insertStrokes(next);
-    if (this.active) this.select(next.map((stroke) => stroke.id), bubble);
-    else this.render();
+    const ids = next.map((stroke) => stroke.id);
+    if (!this.active) this.render();
+    else if (this.desk) this.choose(ids);
+    else this.select(ids, bubble);
   }
 
   // ------------------------------------------------------------------ Mac：右键和快捷键

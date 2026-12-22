@@ -22,6 +22,10 @@ const MAC_ICONS = {
   sliders:
     '<path d="M3.4 6.4h5.2M12.8 6.4h3.8M3.4 13.6h2.4M10 13.6h6.6"/><circle cx="10.7" cy="6.4" r="2.1"/><circle cx="7.9" cy="13.6" r="2.1"/>',
   ipad: '<rect x="4.6" y="2.6" width="10.8" height="14.8" rx="2"/><path d="M8.8 15h2.4"/>',
+  mac: '<rect x="4" y="4.4" width="12" height="8.2" rx="1.4"/><path d="M2.2 15.4h15.6"/>',
+  browser: '<rect x="2.8" y="3.8" width="14.4" height="9.8" rx="1.6"/><path d="M7.4 16.6h5.2M10 13.6v3"/>',
+  folder:
+    '<path d="M2.8 6.2a1.6 1.6 0 0 1 1.6-1.6h3l1.7 1.9h6.5a1.6 1.6 0 0 1 1.6 1.6v6.5a1.6 1.6 0 0 1-1.6 1.6H4.4a1.6 1.6 0 0 1-1.6-1.6z"/>',
   minus: '<path d="M5.6 10h8.8"/>',
   plus: '<path d="M5.6 10h8.8M10 5.6v8.8"/>',
   trash:

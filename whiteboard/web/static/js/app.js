@@ -39,9 +39,10 @@ import { reportError, reportUncaughtErrors, setReportURL } from "/inksync/report
 import { ImportDialog } from "./ui-import.js";
 import { PageScrubber } from "./page-scrubber.js";
 import { Lasso } from "./lasso.js";
+import { MacHover } from "./mac-hover.js";
 import { TextTool } from "./text-tool.js";
 import { shellCommand } from "/inksync/shell.js";
-import { VIEW_REPORT_MS, deviceName, devicePlace, viewForRect } from "./devices.js";
+import { EDIT_REPORT_MS, VIEW_REPORT_MS, deviceName, devicePlace, viewForRect } from "./devices.js";
 import { MAX_SCALE, MIN_SCALE } from "/inksync/viewport.js";
 
 export { reportError };
@@ -118,6 +119,8 @@ class App extends InkPad {
     // 文字：对角拖出文字框、打字，见 text-tool.js
     this.text = new TextTool(this);
     this.text.setEnabled(loadTextTool());
+    // Mac：指针指着的东西描一圈边
+    if (!this.ui.touchDevice) this.hover = new MacHover(this, this.lasso, this.text);
     this.setTool(this.tool);
 
     this.uploadThumbSoon = debounce(() => {
@@ -236,7 +239,13 @@ class App extends InkPad {
     const text = tool.tool === "text";
     if (lasso === this.lasso.active && text === this.text.active) return;
     if (lasso !== this.lasso.active) this.lasso.setActive(lasso);
-    if (text !== this.text.active) this.text.setActive(text);
+    // Mac：在选择和文字之间换，选中的那个文字框还选着；从选择换成笔、橡皮就收起来
+    const desk = !this.ui.touchDevice;
+    if (text !== this.text.active) this.text.setActive(text, lasso && desk);
+    else if (desk && !lasso) {
+      this.text.finish();
+      this.text.select(null);
+    }
     if (!this.exportAdjusting) this.input.setClaim(this.toolClaim());
   }
 
@@ -401,6 +410,8 @@ class App extends InkPad {
     };
     const open = (clientX, clientY) => {
       const at = { x: clientX, y: clientY };
+      // Mac 的选择工具：右键先选中指着的东西
+      this.lasso.aim(clientX, clientY);
       // 套索：落在选区里是选区的菜单（剪切、拷贝、复制、删除）；拷贝过东西时别处多一项粘贴
       const lasso = this.lasso.contextItems(clientX, clientY);
       if (lasso && this.lasso.hits(clientX, clientY, "mouse")) {
@@ -501,7 +512,17 @@ class App extends InkPad {
     this.on("meta", this.reportViewSoon);
     this.on("meta", () => this.finishPendingJump());
     // 开始、结束编辑文字框马上报，别的设备尽快知道这个框有人在改
-    this.on("textediting", () => this.reportView());
+    // 编辑期间隔一会儿再报一次，让 Mac 知道这台设备还在；停了（断网、睡着了）Mac 就放开这个框
+    this.on("textediting", ({ id }) => {
+      clearInterval(this.editReport);
+      if (id) {
+        this.editReport = setInterval(() => {
+          this.viewSent = null;
+          this.reportView();
+        }, EDIT_REPORT_MS);
+      }
+      this.reportView();
+    });
     // iPad 外壳：只在编辑文字框时打开随手写，平时写字左下角不冒出随手写的「字」（用户 2026-12-17）
     this.on("textediting", ({ id }) => shellCommand(id ? "scribbleOn" : "scribbleOff"));
     shellCommand("scribbleOff");
@@ -799,6 +820,7 @@ class App extends InkPad {
       this.lasso.clear();
       this.text.cancelDrag();
       this.text.finish();
+      this.text.select(null);
     }
     this.input.setClaim(this.exportAdjusting ? claim : this.toolClaim());
     this.updateReadOnly();
@@ -895,6 +917,9 @@ class App extends InkPad {
       onToolChange: (tool) => this.setTool(tool),
       onRuler: (shown) => this.showRuler(shown),
       onUndo: () => this.undo(),
+      // Mac 选项条上「已选几项」旁边的复制、删除
+      onDuplicate: () => this.lasso.run("duplicate"),
+      onRemove: () => this.lasso.run("delete"),
       onRedo: () => this.redo(),
       onClear: () => this.clearBoard(),
       onZoom: (factor) => {

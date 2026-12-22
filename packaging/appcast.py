@@ -32,7 +32,8 @@ from typing import Dict, List, Optional, Sequence
 
 SPARKLE_NS = "http://www.andymatuschak.org/xml-namespaces/sparkle"
 NS = {"sparkle": SPARKLE_NS}
-KEEP = {"appcast.xml", "index.html", ".nojekyll"}
+COMMIT_FILE = "published-commit.txt"  # 上一次发布用的提交，下一次的更新说明从它写起
+KEEP = {"appcast.xml", "index.html", ".nojekyll", COMMIT_FILE}
 SAFE_NAME = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9._-]*$")  # 不以点开头：排除 . 和 ..
 
 
@@ -125,6 +126,9 @@ def fetch(site: str, folder: Path) -> int:
         print("线上还没有 appcast.xml：这是第一次发布")
         return 0
     (folder / "appcast.xml").write_bytes(data)
+    commit = _get(f"{site}/{COMMIT_FILE}?t={int(time.time())}")
+    if commit and re.fullmatch(rb"[0-9a-f]{40}\s*", commit):
+        (folder / COMMIT_FILE).write_bytes(commit)
     items = parse(data.decode("utf-8"))
     print(f"线上的 appcast 有 {len(items)} 个版本")
     # 完整包和增量包都要取：generate_appcast 会保留旧条目里的增量包，文件不在就发布不了

@@ -9,7 +9,7 @@ CLAUDE.md 写的是长期规则；这里记用户给的规则、踩过的坑、�
 
 1. CLAUDE.md
 2. 本文件
-3. `docs/backlog/README.md`（每条需求的状态）和[白板需求池](https://claude.ai/artifact/SDGbJjVwBENjJ2mmUJVRuK)的「新需求」
+3. `make backlog`（没做完的需求和状态）和[白板需求池](https://claude.ai/artifact/SDGbJjVwBENjJ2mmUJVRuK)的「新需求」
 4. 反馈门铃 `Maimai-l/ops-exchange#1`（永不合并，backlog 030）：`add_repo` 接上 ops-exchange、
    `subscribe_pr_activity` 订阅它，再看有没有新的反馈评论。
 5. 开着的 PR：`gh api "repos/Maimai-l/white-board/pulls?state=open" --jq '.[] | "\(.number) \(.title)"'`
@@ -25,17 +25,22 @@ CLAUDE.md 写的是长期规则；这里记用户给的规则、踩过的坑、�
 - Mac 测试机（连接器 Mac_Exec，mac-server，macOS 14.5，Apple 芯片，8 GB）：只在 `~/projects/whiteboard` 里工作，
   不动别的目录；Write 传文件、Bash 跑命令、Screenshot 看界面，Playwright 的 WebKit 已装；测完停掉自己启动的进程。
   调用超过 60 秒会超时，长命令一律 `run_in_background`，再用 TaskOutput（wait 不超过 50）查。
-  虚拟环境是 `.venv`（uv 建的 Python 3.12，`uv` 在 `~/.local/bin`）。这台机器直连 PyPI、GitHub 只有几十 KB/s，
+  虚拟环境是 `.venv`（uv 建的 Python 3.12）。这台机器直连 PyPI、GitHub 只有几十 KB/s，
   下载一律用国内镜像：`uv pip install --index-url https://pypi.tuna.tsinghua.edu.cn/simple --require-hashes -r requirements-test.lock`
   （镜像里是同样的文件，哈希照样对得上），浏览器用 `PLAYWRIGHT_DOWNLOAD_HOST=https://npmmirror.com/mirrors/playwright`。
   用来看只有 Mac 上才看得到的东西（系统字体、导出、Mac 窗口），仍要真机（用户的 iPad）才能确认的写进发版检查表。
   端到端测试在这台机器上用 Chromium 跑（`.venv/bin/python -m pytest tests/e2e/...`）：Playwright 1.65 给 macOS 14 的
   WebKit（2251）能启动、开不了页面，会一直卡住。改了导出、字体、文字的，合并前在这台机器上跑一遍 test_text_export。
-- alpha 自己发，不用问：CI 绿了就合进 dev，确认 alpha 发出去，再告诉用户版本号和要在真机上看什么。
+- 用户让少发 alpha：CI 绿了照样合进 dev，攒成一批、自己在测试 Mac 上测过，再发一个 alpha（`/ship`）。不用问。
+- 「等你试」的都由 agent 自己在测试 Mac 上测，不推给用户。只有用户手里的 iPad 才有的（Pencil、TrollStore、iPadOS 15.6）
+  才列给用户，合并成一张短清单，每次最多三条。
+- 缺工具自己装，别停下来说没有。
+- 测试 Mac 上没有 Xcode：App Store 里现在的版本要 macOS 26.6，旧版要登录 Apple 开发者网站才能下载，sudo 要密码，
+  agent 没有这两样。要 iPad 模拟器先用 GitHub 的 macOS 机器（CI 编译外壳用的就是它）。
 - 测试审校（bug 重放和独立审校，docs/design/test-audit.zh-CN.md）只在发正式版前和用户要求时跑。
 
 **汇报**
-- 中文，先说结论。发了 alpha 一定给版本号和真机上要试什么。用户说「紧急」的先做。
+- 中文，先说结论。发了 alpha 一定给版本号和自己测过什么。用户说「紧急」的先做。
 - 用户问进度、问问题时，先回答，再接着干活。
 - 需求池「最近的修复和改动」：每个有用户能察觉改动的 alpha 在表最上面加一行（版本、改了什么、怎么试、状态），
   对话里顺手修的也算；同时更新「已转入 backlog」表的状态。只改文档的 alpha 不加。
@@ -71,54 +76,21 @@ CLAUDE.md 写的是长期规则；这里记用户给的规则、踩过的坑、�
 
 ## 踩过的坑
 
-- **dev 上的运行没有通知**：合并后盯那次运行（`actions/runs?head_sha=<合并提交>&branch=dev`），失败只表现为「一直没出新版本」。
-- **GitHub Pages 部署**：刚上传的包要过一会儿才出现在列表里，ci.yml 等不过滤的列表、失败重试。
-- **macOS 构建机排不上**（「not acquired by Runner」或排 15 分钟被取消）：不是代码问题，`rerun-failed-jobs`。
-- **测命中、按住时长要用真输入**：`support.FIRE` / `draw` 直接往 `#stage` 发事件，测不出盖在上面的界面截走输入；
-  用 `finger_tap`、`finger_hold`、`finger_drag`、`touch_frames`（CDP 真触摸）和 `pencil_stroke`（CDP 真笔）。
-- **iPad 会丢手指的 pointerup**：`input.js` 的 `dropStaleTouches` 清幽灵手指，别删。
-- **Pencil 抬起后 0.5 秒内的手指算手掌**（`PALM_GRACE`）：测试里先等 `!whiteboard.input.penActive()`。
-- **展开复制笔画（`{...stroke}`）会带上缓存的轮廓**（`_pts` `_path` `_bbox`）：新笔画去掉 `_` 开头的字段（`dropCache`）。
-- **`#ui > *` 开了 `pointer-events: auto`**：不该接输入的覆盖层写 `#ui > .xxx { pointer-events: none }`。
-- **`node.append(null)` 会插入文字「null」**（`el()` 会跳过 null）：可能为空的先判断。
-- **送进 perfect-freehand 的点不能抽稀**，它输出的轮廓也不能抽稀（是贝塞尔控制点）。
-- **resize 事件不可靠**（台前调度、分屏、转屏）：画布大小用 ResizeObserver 量，落笔时再核对。
-- **文档板测试别只用整数尺寸的纸**：A4 是 595.28 × 841.89；画布要原样通过 inksync 的两位小数清洗（`doc_canvas` 取整）。
-- **Pillow 的 `ImageDraw.polygon` 按 even-odd 填充**：要 nonzero 交给 pdfium 画（inkraster.py）。
-- **CI 的浏览器测试在容器里跑**：环境变量只有列出来的才进得去，给 pytest 的设置用命令行参数。
-- **`page.wait_for_function` 不等 Promise**：等一个同步能读到的条件（例如 `!whiteboard.viewAnim`）。
-- **导出的字和屏幕用同一个字体**：Linux 上 Chrome 把 `sans-serif` 当 Arial（Liberation Sans），textpdf 照 Chrome 找；Mac 上都是苹方。
-- **苹方是按 CID 编号的 CFF**：截子集后 CID 和字形序号对不上，pdfium（导出 PNG、Chrome 打开 PDF）拿 CID 当字形序号，
-  画错字或不画；Quartz（预览）是对的。`_renumber_cids` 把子集重新编号。Linux CI 没有这种字体，
-  测试里用 fontTools 现造一份（test_textpdf 的 `_cid_keyed_font`）。只在 Linux 上测过的导出，要在测试 Mac 上再跑一遍。
-- **测试 Mac 上第一次起服务可能被系统防火墙拦一下**（新装的 Python 第一次监听端口），test_runner 的 mDNS 用例会超时一次，再跑就过。
-- **比字的像素留一个像素余地**：Skia 和 pdfium 各自取整（`test_text_export.py` 的 `missed`）。
-- **iPad 上先有的文字不显示（未解决）**：用户 iPad 是 iPadOS 15.6；Chromium、WebKit 都画得出来。日志已补
-  （`hub.open` 记收到几笔几个文字框，`[诊断]` 带设备，页面自查报「载入白板后有文字框没画出来」），等真机重现看日志。
-- **日志要能回答哪台、哪天、收到什么**，新加的排查记录要有测试证明真写进了日志。
-- **关掉文字工具不走换工具**：输入层的接管还在，`onDown` 先看 `this.active`。
-- **`hidden` 会被 CSS 的 display 盖掉**（`.icon-btn`、`.tf-btn`、`.pk-el`）：用 `style.display = "none"`。
-- **笔具盘那份实现靠自己的画布关面板**，画布被摘掉了，点白板关面板由 pkpicker.js 的 window pointerdown 接；
-  它的 `applyState` 只改给了的字段。
-- **iPad 随手写挂在 WKContentView 上**（推断，待真机确认）：外壳收 `scribbleOn` / `scribbleOff` 摘下、挂回。
-- **contenteditable 末尾垫的换行不是字**：Chromium 是多一个 `\n`，WebKit 是最后一个 span 里的 `<br>`；readEditor 去掉，open 时垫回。
-- **两个页面的测试里，后面那个 Chromium 不跑动画帧**：要等动画的先 `bring_to_front()`。
-- **真手指落在 `#stage` 里面的画布上**：用 `stage.contains(target)`。
-- **提交说明只能写英文**，推之前跑 `make checks`（含 ruff format --check）；不能 force push。
-- **外壳是不是旧的**，看 `ipad/` 的改动和日志 User-Agent 里的构建号对应哪次 CI，不看日期。
-- **性能先量再改，量主线程**：`tools/pan_bench.py`。拖动卡的大头是整张 2 倍屏画布每帧都变，手势中用 CSS 挪画布、停下再补。
-  模拟只能比前后，真机感觉看诊断面板「画布 整屏 / 挪图层 / 补边」。
-- **WebKit 能在容器里跑**：`python3 -m playwright install webkit && python3 -m playwright install-deps webkit`，再 `make webkit`。
-- **WebKit 截屏可能早一帧**：先等两帧 rAF；等「停下」要连着两帧视野不变；要停在哪就松手前停住 160 ms。
-- **要别的设备在某个时刻发来一笔**：在那台页面里用 setTimeout 排好事件（test_pan_render 的 LATER_STROKE）。
-- **Mac 顶栏下的选项条（`#props`）**：面板、缩放菜单碰到它就从它下沿开（`placePanel`、showMenu 的 `avoid`），
-  消息条在它下面（`--strip-bottom`）；导出调范围时和工具一起藏起来。
-- **e2e 的分片按 `tests/e2e/durations.json` 分**：新加测试文件要补进去，缺三个以上 `make fast` 会失败。
+按主题放在 `docs/agent/pitfalls/`，动到哪一块就先读哪一份，新踩的坑写进对应那份：
+
+| 文件 | 什么时候读 |
+| --- | --- |
+| [ci](pitfalls/ci.zh-CN.md) | 改 CI、合并、发布 |
+| [tests](pitfalls/tests.zh-CN.md) | 写或改端到端测试 |
+| [input-and-ui](pitfalls/input-and-ui.zh-CN.md) | 改输入、手势、工具栏、面板、性能 |
+| [text-and-export](pitfalls/text-and-export.zh-CN.md) | 改文字、笔画绘制、导出 |
+| [devices](pitfalls/devices.zh-CN.md) | 改 iPad 外壳，用测试 Mac |
 
 ## 手上没做完的事
 
 - Mac 界面重新设计（backlog 025）：原型 https://claude.ai/artifact/TtFvMWJjLxX3XCedScLiWj ，
-  画面 https://claude.ai/artifact/J5creKwDbtwGtYeFdu1Zm1 。分五步，第一步（顶栏）已合进 dev；下一步是选择工具和文字。
+  画面 https://claude.ai/artifact/J5creKwDbtwGtYeFdu1Zm1 。分五步，第一步（顶栏）已合进 dev；第二步（选择工具和文字）、第三步（弹出面板）做好了；
+  下一步是导出对话框。
   原型的 `#review=0&w=1280&h=800&theme=light&state=pen` 这类地址能直接渲染每个状态，用来对照截图。
 - 反馈和日志（backlog 030）：设计稿 https://claude.ai/artifact/TCvGRdJyYVjzBHWPxdGS1s 等用户确认；App 不存令牌，
   用 Mac 上已登录的 `git` / `gh` 推到 ops-exchange 的 `whiteboard-feedback` 分支并在 #1 上评论。

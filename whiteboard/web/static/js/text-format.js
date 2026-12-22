@@ -23,6 +23,8 @@ export const TEXT_COLORS = [
 const PREVIEW_MAX_PX = 34;
 const PREVIEW_MIN_PX = 11;
 const GAP = 8;
+// 格式条不能盖住的东西：角上的两组按钮、工具栏、笔具盘
+const CHROME = "#topleft, #topright, #toolbar, #pk-host .pk-picker";
 
 const CHEVRON =
   '<svg aria-hidden="true" width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.5l3 3 3-3"/></svg>';
@@ -100,12 +102,30 @@ export class TextFormatBar {
     const height = node.offsetHeight;
     const width = node.offsetWidth;
     const parent = node.parentElement.getBoundingClientRect();
-    let top = rect.top - GAP - height;
-    if (top < 8) top = rect.bottom + GAP;
     const left = Math.max(8, Math.min(rect.left, parent.width - width - 8));
+    const top = this.clearTop(rect, left, width, height, parent);
     node.style.left = `${left}px`;
     node.style.top = `${top}px`;
     if (this.menu) this.renderMenu();
+  }
+
+  /**
+   * 格式条的上沿：框的上方；那里出了屏幕、或者会盖住角上的按钮和工具栏，就放到框下面。两边都不行（框占满
+   * 了屏幕）就紧挨着上面那些按钮的下沿。
+   */
+  clearTop(rect, left, width, height, parent) {
+    const root = this.node.closest("#ui") || document;
+    const blocks = [...root.querySelectorAll(CHROME)]
+      .map((node) => node.getBoundingClientRect())
+      .filter((r) => r.width && r.height && r.left - parent.left < left + width && r.right - parent.left > left)
+      .map((r) => ({ top: r.top - parent.top, bottom: r.bottom - parent.top }));
+    const fits = (top) => top >= 8 && top + height <= parent.height - 8 && blocks.every((b) => top >= b.bottom || top + height <= b.top);
+    const above = rect.top - GAP - height;
+    if (fits(above)) return above;
+    const below = rect.bottom + GAP;
+    if (fits(below)) return below;
+    const upper = blocks.filter((b) => b.top < parent.height / 2).map((b) => b.bottom);
+    return Math.max(above, 8, ...upper.map((bottom) => bottom + GAP));
   }
 
   hide() {

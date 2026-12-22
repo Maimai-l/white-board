@@ -12,6 +12,7 @@ import io
 from e2e.support import (
     IPAD_UA,
     app_constant,
+    draw,
     enable_pk_picker,
     finger_hold,
     new_page,
@@ -26,6 +27,7 @@ from e2e.support import (
 )
 
 TEXT_MAC = '#toolbar button[aria-label="文字"]'
+STRIP = "#props"  # Mac 工具下面的选项条
 EDITOR = "#ui .text-editor"
 
 TEXTS = "() => whiteboard.state.strokes.filter((s) => s.tool === 'text').map((s) => ({x: s.x, p: s.p, fs: s.fs, b: s.b || null, br: s.br || null}))"
@@ -148,7 +150,7 @@ def test_click_a_box_to_change_its_text_and_undo_goes_back_to_before(browser, se
 
 
 def test_one_click_selects_a_finished_box_and_two_clicks_edit_it(browser, server):
-    """写完之后点一下框：只选中（边框、把手、格式条），可以直接拖；点两下才进入编辑（用户 2026-12-13）。"""
+    """写完之后点一下框：只选中（边框、圆点、选项条上的删除），可以直接拖；点两下才进入编辑（用户 2026-12-13）。"""
     mac, other = open_pages(browser, server.port)
     mac.click(TEXT_MAC)
     mac.mouse.click(400, 300)
@@ -162,7 +164,7 @@ def test_one_click_selects_a_finished_box_and_two_clicks_edit_it(browser, server
     mac.mouse.click(*middle)
     mac.wait_for_selector("#ui .text-selection", state="visible")
     assert mac.is_hidden(EDITOR), "点一下不进入编辑"
-    assert mac.is_visible("#ui .text-format")
+    assert mac.is_visible(f'{STRIP} button[aria-label="删除"]')
     # 选中之后过一会儿再点一下，还是选中，不进入编辑
     wait_page_ms(mac, 500)  # 超过算点两下的间隔（text-tool.js 的 DOUBLE_TAP_MS，400 毫秒）
     mac.mouse.click(*middle)
@@ -180,7 +182,7 @@ def test_one_click_selects_a_finished_box_and_two_clicks_edit_it(browser, server
     x0, y0, x1, y1 = box_on_screen(mac)
     mac.mouse.dblclick((x0 + x1) / 2, (y0 + y1) / 2)
     mac.wait_for_selector(EDITOR, state="visible")
-    mac.keyboard.press("End")
+    mac.keyboard.press("ControlOrMeta+ArrowRight")  # Mac 上 End 键只滚动，不移动光标
     mac.keyboard.type("a")
     mac.keyboard.press("Escape")
     wait_text(other, "加速度a")
@@ -270,10 +272,21 @@ def box_on_screen(page):
     )
 
 
-def typed_box(mac, other, text="牛顿第二定律", start=(300, 200), end=(600, 300)):
-    """拖一个框、打字、按 Esc：框留在选中的样子。"""
+def pen_drag(page, start, end, steps=8):
+    """触摸设备上用 Pencil 拖。"""
+    draw(
+        page,
+        [
+            (start[0] + (end[0] - start[0]) * i / steps, start[1] + (end[1] - start[1]) * i / steps)
+            for i in range(steps + 1)
+        ],
+    )
+
+
+def typed_box(mac, other, text="牛顿第二定律", start=(300, 200), end=(600, 300), pull=drag):
+    """拖一个框、打字、按 Esc：框留在选中的样子。触摸设备上 ``pull`` 用 :func:`pen_drag`。"""
     mac.click(TEXT_MAC)
-    drag(mac, start, end)
+    pull(mac, start, end)
     mac.wait_for_selector(EDITOR, state="visible")
     mac.keyboard.type(text)
     mac.keyboard.press("Escape")
@@ -282,17 +295,18 @@ def typed_box(mac, other, text="牛顿第二定律", start=(300, 200), end=(600,
 
 
 def test_escape_leaves_the_box_selected_with_eight_handles_and_the_format_bar(browser, server):
-    mac, other = open_pages(browser, server.port)
-    typed_box(mac, other)
-    assert mac.locator(f"{SELECTION} .text-handle").count() == 8
-    bar = mac.locator(BAR).bounding_box()
-    x0, y0, _, _ = box_on_screen(mac)
+    """触摸设备（Mac 上的样子在 test_mac_select.py）。"""
+    other, tablet = open_pages(browser, server.port)
+    typed_box(tablet, other, pull=pen_drag)
+    assert tablet.locator(f"{SELECTION} .text-handle:visible").count() == 8
+    bar = tablet.locator(BAR).bounding_box()
+    x0, y0, _, _ = box_on_screen(tablet)
     assert bar["y"] + bar["height"] <= y0  # 格式条在框的上方
     assert abs(bar["x"] - x0) < 2
-    assert mac.locator(f"{BAR} .tf-number").inner_text() == str(round(texts(mac)[0]["fs"]))
-    mac.mouse.click(900, 650)  # 点空白处：取消选中，不新建
-    mac.wait_for_selector(SELECTION, state="hidden")
-    assert mac.is_hidden(BAR) and len(texts(mac)) == 1
+    assert tablet.locator(f"{BAR} .tf-number").inner_text() == str(round(texts(tablet)[0]["fs"]))
+    draw(tablet, [(900, 650)])  # 点空白处：取消选中，不新建
+    tablet.wait_for_selector(SELECTION, state="hidden")
+    assert tablet.is_hidden(BAR) and len(texts(tablet)) == 1
 
 
 def test_drag_a_box_to_move_it_and_undo_puts_it_back(browser, server):
@@ -315,54 +329,56 @@ def test_drag_a_box_to_move_it_and_undo_puts_it_back(browser, server):
 
 
 def test_corner_resizes_like_a_window_and_keeps_the_type_size(browser, server):
-    mac, other = open_pages(browser, server.port)
-    typed_box(mac, other, "物体的加速度与所受合力成正比，与质量成反比")
+    """触摸设备上拖角是改框的大小（Mac 上拖角连字一起放大，见 test_mac_select.py）。"""
+    other, tablet = open_pages(browser, server.port)
+    typed_box(tablet, other, "物体的加速度与所受合力成正比，与质量成反比", pull=pen_drag)
     fs = texts(other)[0]["fs"]
-    x0, y0, x1, y1 = box_on_screen(mac)
-    drag(mac, (x1, y1), (x1 - 150, y1 + 120))
+    x0, y0, x1, y1 = box_on_screen(tablet)
+    pen_drag(tablet, (x1, y1), (x1 - 150, y1 + 120))
     other.wait_for_function(
         "(w) => { const s = whiteboard.state.strokes.find((s) => s.tool === 'text'); return s.p[3] - s.p[0] < w; }",
-        arg=(x1 - x0 - 100) / scale(mac),
+        arg=(x1 - x0 - 100) / scale(tablet),
     )
     box = texts(other)[0]
     assert box["fs"] == fs  # 字号不变
     assert box["br"], "变窄之后重新换行"
-    assert box["p"][4] - box["p"][1] > (y1 - y0) / scale(mac)  # 也变高了
+    assert box["p"][4] - box["p"][1] > (y1 - y0) / scale(tablet)  # 也变高了
 
 
 def test_the_bottom_edge_cannot_go_above_the_last_line(browser, server):
-    mac, other = open_pages(browser, server.port)
-    typed_box(mac, other, "第一行\n第二行\n第三行", start=(300, 200), end=(600, 420))
-    x0, y0, x1, y1 = box_on_screen(mac)
-    drag(mac, ((x0 + x1) / 2, y1), ((x0 + x1) / 2, y0 + 10))
+    other, tablet = open_pages(browser, server.port)
+    typed_box(tablet, other, "第一行\n第二行\n第三行", start=(300, 200), end=(600, 420), pull=pen_drag)
+    x0, y0, x1, y1 = box_on_screen(tablet)
+    pen_drag(tablet, ((x0 + x1) / 2, y1), ((x0 + x1) / 2, y0 + 10))
     other.wait_for_function(
         "(h) => { const s = whiteboard.state.strokes.find((s) => s.tool === 'text'); return s.p[4] - s.p[1] < h; }",
-        arg=(y1 - y0) / scale(mac) - 1,
+        arg=(y1 - y0) / scale(tablet) - 1,
     )
     box = texts(other)[0]
     assert box["p"][4] - box["p"][1] >= 3 * 1.4 * box["fs"]  # 三行字还装得下
 
 
 def test_the_format_bar_changes_size_colour_and_bold(browser, server):
-    mac, other = open_pages(browser, server.port)
-    typed_box(mac, other, "加速度")
+    """触摸设备：框上方的格式条（Mac 上这些在选项条里，见 test_mac_select.py）。"""
+    other, tablet = open_pages(browser, server.port)
+    typed_box(tablet, other, "加速度", pull=pen_drag)
     fs = texts(other)[0]["fs"]
-    mac.click(f"{BAR} .tf-size")
-    items = mac.locator("#ui .text-format-menu [role=menuitemradio]")
+    tablet.click(f"{BAR} .tf-size")
+    items = tablet.locator("#ui .text-format-menu [role=menuitemradio]")
     assert items.count() == 4
     items.nth(2).click()  # 大那一档
     other.wait_for_function("(fs) => whiteboard.state.strokes[0].fs > fs * 1.4", arg=fs)
-    mac.click(f"{BAR} .tf-color")
-    mac.click('#ui .text-format-menu [aria-label="红色"]')
+    tablet.click(f"{BAR} .tf-color")
+    tablet.click('#ui .text-format-menu [aria-label="红色"]')
     other.wait_for_function("() => whiteboard.state.strokes[0].color === '#ff3b30'")
-    mac.click(f"{BAR} .tf-bold")
+    tablet.click(f"{BAR} .tf-bold")
     other.wait_for_function("() => JSON.stringify(whiteboard.state.strokes[0].b) === '[0,3]'")
-    assert mac.get_attribute(f"{BAR} .tf-bold", "aria-pressed") == "true"
+    assert tablet.get_attribute(f"{BAR} .tf-bold", "aria-pressed") == "true"
     # 下一次新建的框用上次选的大小和颜色
-    mac.mouse.click(900, 650)
-    mac.mouse.click(400, 600)
-    mac.keyboard.type("F")
-    mac.keyboard.press("Escape")
+    draw(tablet, [(900, 650)])
+    draw(tablet, [(400, 600)])
+    tablet.keyboard.type("F")
+    tablet.keyboard.press("Escape")
     wait_text(other, "F")
     new = [t for t in texts(other) if t["x"] == "F"][0]
     assert new["fs"] > fs * 1.4
@@ -392,6 +408,7 @@ def test_delete_removes_a_selected_box_and_undo_brings_it_back(browser, server):
 
 def test_the_lasso_picks_up_text_boxes_with_ink_and_moves_them(browser, server):
     mac, other = open_pages(browser, server.port)
+    drag(mac, (320, 270), (500, 290))  # 字下面画一道
     typed_box(mac, other, "受力分析")
     before = texts(other)[0]["p"]
     mac.click('#toolbar button[aria-label="选择"]')
@@ -408,6 +425,8 @@ def test_the_lasso_picks_up_text_boxes_with_ink_and_moves_them(browser, server):
         arg=before[1] + 200 / scale(mac),
     )
     assert texts(other)[0]["x"] == "受力分析"
+    line = other.evaluate("() => whiteboard.state.strokes.find((s) => s.tool !== 'text').p[1]")
+    assert line > before[1] + 200 / scale(mac)  # 那一道也跟着挪了
 
 
 # ------------------------------------------------------------------ 默认字号、颜色从周围来
@@ -486,10 +505,9 @@ def type_at(page, x, y, text):
 def test_text_below_a_box_continues_with_its_size_and_colour(browser, server):
     mac, other = open_pages(browser, server.port)
     typed_box(mac, other, "第一点", start=(300, 200), end=(600, 260))
-    mac.click(f"{BAR} .tf-size")
-    mac.locator("#ui .text-format-menu [role=menuitemradio]").nth(3).click()
-    mac.click(f"{BAR} .tf-color")
-    mac.click('#ui .text-format-menu [aria-label="蓝色"]')
+    mac.click(f'{STRIP} button[aria-label^="字号"]')
+    mac.locator("[role=menu] [role=menuitemradio]").nth(3).click()
+    mac.click(f'{STRIP} [aria-label="蓝色"]')
     other.wait_for_function("() => whiteboard.state.strokes[0].color === '#007aff'")
     first = texts(other)[0]
     mac.mouse.click(900, 650)  # 取消选中
@@ -758,7 +776,7 @@ def test_board_settings_turn_the_text_tool_off_and_the_text_stays(browser, serve
     # 正在用文字工具：换回钢笔，「文字」按钮不见了
     mac.wait_for_selector(TEXT_MAC, state="hidden")
     assert mac.evaluate("() => whiteboard.tool.tool") == "pen"
-    assert mac.locator(".text-format").count() == 0 or mac.locator(".text-format").is_hidden()
+    assert mac.locator(f'{STRIP} button[aria-label^="字号"]').count() == 0
     # T 键不管用
     mac.mouse.click(900, 650)
     mac.keyboard.press("t")
@@ -810,21 +828,22 @@ MENU_ITEM = '.menu-layer:not(.leaving) .menu-item:has(.menu-label:text-is("{}"))
 
 def test_the_trash_in_the_format_bar_deletes_a_selected_box(browser, server):
     """用户 2026-12-17：没有垃圾桶，只能选中再按 delete，鼠标一个人做不完。选中的框，格式条最后有删除；
-    打字时没有。删了能撤销。"""
-    mac, other = open_pages(browser, server.port)
-    typed_box(mac, other)
-    trash = mac.locator('.text-format button[aria-label="删除"]')
+    打字时没有。删了能撤销。
+    触摸设备上的样子；Mac 上在选项条里，见 test_mac_select.py。"""
+    other, tablet = open_pages(browser, server.port)
+    typed_box(tablet, other, pull=pen_drag)
+    trash = tablet.locator('.text-format button[aria-label="删除"]')
     assert trash.is_visible()
     trash.click()
     other.wait_for_function("() => !whiteboard.state.strokes.some((s) => s.tool === 'text')")
-    mac.keyboard.press("Meta+Z")
+    tablet.keyboard.press("Meta+Z")
     wait_text(other, "牛顿第二定律")
     # 打字时格式条上没有删除
-    mac.click(TEXT_MAC)
-    drag(mac, (300, 450), (600, 550))
-    mac.wait_for_selector(EDITOR, state="visible")
-    mac.keyboard.type("x")
-    assert mac.locator(".text-format").is_visible() and not trash.is_visible()
+    tablet.click(TEXT_MAC)
+    pen_drag(tablet, (300, 450), (600, 550))
+    tablet.wait_for_selector(EDITOR, state="visible")
+    tablet.keyboard.type("x")
+    assert tablet.locator(".text-format").is_visible() and not trash.is_visible()
 
 
 def test_right_click_on_text_offers_edit_copy_and_delete_with_any_tool(browser, server):
@@ -936,3 +955,44 @@ def test_a_finger_tap_selects_a_box_with_any_tool_and_its_trash_deletes_it(brows
     before = stroke_count(ipad)
     pencil_stroke(ipad, [(400, 500), (480, 540), (560, 520)])
     wait_strokes(ipad, before + 1)
+
+
+OVERLAPS = """(selectors) => {
+  const bar = document.querySelector('#ui .text-format').getBoundingClientRect();
+  return selectors.filter((selector) => {
+    const r = document.querySelector(selector).getBoundingClientRect();
+    return r.width && bar.left < r.right && bar.right > r.left && bar.top < r.bottom && bar.bottom > r.top;
+  });
+}"""
+
+
+def test_the_format_bar_never_covers_the_buttons_at_the_top_of_the_ipad(browser, server):
+    """文字框靠近屏幕顶边时，框上方的格式条不能盖住左上角的返回按钮、右上角那组按钮：上面不够就放到框下面。"""
+    ipad = open_touch(browser, server.port, picker=True)
+    enable_pk_picker(ipad)
+    corners = ["#topleft", "#topright"]
+    ipad.click(TEXT_PK)
+    # 上面还有地方放格式条，但那里是返回按钮
+    pen_drag(ipad, (30, 80), (300, 130))
+    ipad.wait_for_selector(EDITOR, state="visible")
+    ipad.keyboard.type("加速度")
+    assert ipad.is_visible(BAR)
+    assert ipad.evaluate(OVERLAPS, corners) == []
+    ipad.keyboard.press("Escape")
+    ipad.wait_for_selector(SELECTION, state="visible")
+    assert ipad.evaluate(OVERLAPS, corners) == []
+    # 右上角：一段字往右写到那组按钮底下
+    draw(ipad, [(600, 600)])
+    ipad.wait_for_selector(SELECTION, state="hidden")
+    pen_drag(ipad, (900, 80), (1150, 130))
+    ipad.wait_for_selector(EDITOR, state="visible")
+    assert ipad.evaluate(OVERLAPS, corners) == []
+    ipad.keyboard.type("力")
+    ipad.keyboard.press("Escape")
+    # 离顶边够远时照旧在框的上方
+    draw(ipad, [(600, 600)])
+    ipad.wait_for_selector(SELECTION, state="hidden")
+    pen_drag(ipad, (30, 220), (300, 270))
+    ipad.wait_for_selector(EDITOR, state="visible")
+    bar = ipad.locator(BAR).bounding_box()
+    assert bar["y"] + bar["height"] <= 220

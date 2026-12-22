@@ -27,7 +27,7 @@ Whiteboard is a Mac app that serves a handwriting board to the local network. Th
 - **Shape recognition.** With it turned on, a stroke whose pen stays still for half a second at the end becomes a straight line; one undo brings back the handwriting. It is off by default and turned on per device next to finger drawing.
 - **Two erasers.** The object eraser deletes the stroke it touches; the pixel eraser removes only the swept area and keeps the ink as vectors.
 - **Lasso.** Ink selected with a loop can be dragged, scaled by its corners, cut, copied, deleted, duplicated and pasted. Every device follows, and each action is undone in one step.
-- **Text.** Click to type, or drag diagonally for a box of fixed width; size, bold and color are changed in the format bar above the box. Every device follows, and exported PDFs contain text that can be selected and searched. See [Text](#text).
+- **Text.** Click to type, or drag diagonally for a box of fixed width; size, bold and color are changed in the options strip under the tools on the Mac, and in the format bar above the box on touch devices. Every device follows, and exported PDFs contain text that can be selected and searched. See [Text](#text).
 - **Three board kinds**, including document boards for annotating a PDF or an image and exporting it with the ink.
 - **Library.** Folders, search, sorting, duplicating and a trash; right-click menus, multiple selection and shortcuts on the Mac, long-press menus on the iPad.
 - **Offline writing.** Strokes queue locally and in IndexedDB and are sent in order when the connection returns.
@@ -64,7 +64,7 @@ Builds published from 1.3.0 on update through [Sparkle](https://sparkle-project.
 | Channel | Published | Checked |
 | --- | --- | --- |
 | `stable` | for each `v*` tag without a hyphen | once a day |
-| `alpha` | after every push to `dev` that passes all CI jobs, and for prerelease tags such as `v1.3.0-rc.1` | every hour; downloaded automatically and installed when the app quits |
+| `alpha` | for a merge into `dev` whose message contains `[alpha]`, after all CI jobs pass, and for prerelease tags such as `v1.3.0-rc.1` | every hour; downloaded automatically and installed when the app quits |
 
 - A build remembers its channel in the configuration file (`update_channel`) on first launch, so an alpha install stays on alpha after a stable release. Set `update_channel` to `stable` to leave the alpha channel.
 - The first install of a build comes from the Pages site (its index page links the newest build of each channel) or from the Release.
@@ -142,9 +142,9 @@ In the Mac window, click 连接其他设备 (Connect other devices) on the right
 
 | Part | Content |
 | --- | --- |
-| QR code | The board's address. Scan it with the iPad camera to open the board in Safari. |
+| 已连接 (Connected) | At the top while other devices have the board open; lists them, see [Going to where another device is looking](#going-to-where-another-device-is-looking). |
+| QR code | The board's address. Scan it with the iPad camera to open the board in Safari. It is smaller while devices are connected. |
 | Address | For example `your-mac-name.local:8848`; 拷贝 (Copy) next to it copies the full address. |
-| 已连接 (Connected) | Other devices that have the board open; see [Going to where another device is looking](#going-to-where-another-device-is-looking). 没有连接的设备 (no connected devices) when there are none. |
 | 在 iPad 上安装白板 (Install on iPad) | Switches the QR code to the install page of the [iPad shell](#ipad-shell); 扫码连接白板 (scan to connect) switches back. |
 | 存储描述文件 (Save profile) | Saves the [home screen profile](#home-screen-profile). |
 
@@ -275,14 +275,31 @@ The ruler button in the tool picker shows or hides a ruler on the iPad, like the
 
 The ruler stays in place on the screen when the board is panned or zoomed, and it holds still while a stroke along it is in progress. With finger drawing on, a finger stroke near an edge snaps the same way.
 
+### Select (Mac)
+
+On the Mac and in desktop browsers the lasso is called 选择 (Select). It is the first tool in the top bar, and `V` (or `L`) also chooses it. Pointing at ink or text shows an outline around it: that is what a click selects.
+
+| Action | Result |
+| --- | --- |
+| Click ink or text | Selects it. Ink gets a blue dashed outline and text a thin blue frame, each with a dot at every corner. |
+| Drag | Moves it. Something not yet selected can be dragged straight away. |
+| Drag a corner dot | Scales in proportion from the opposite corner, line width and type size included. |
+| Drag the left or right side of a text box | Changes the width of the box. The type size stays the same and the text rewraps. |
+| `Shift`-click | Adds to the selection, or takes away what is already selected. A loop drawn with `Shift` held adds to the selection. |
+| Drag on empty paper | Draws a loop, with the same rule as the lasso. |
+| Double-click text, or press return with it selected | Edits it. |
+| Click empty paper, or press Esc | Clears the selection. |
+
+While something is selected, the options strip under the tools shows how many items are selected, with 复制 (Duplicate) `⌘D` and 删除 (Delete) `⌫`; for a single text box it shows the size, bold, color and delete controls of the text. A right-click selects what is under the pointer before the menu opens. The clipboard, syncing and undo work as for the lasso, in the next section.
+
 ### Lasso
 
-The lasso is after the eraser in the classic toolbar, and between the eraser and the ruler in the tool picker. With the lasso chosen, draw a loop around ink: a stroke with more than half of its points inside the loop is selected. A gray dashed outline goes round the selected ink, with a dot at each corner.
+On touch devices the lasso is after the eraser in the classic toolbar, and between the eraser and the ruler in the tool picker. With the lasso chosen, draw a loop around ink: a stroke with more than half of its points inside the loop is selected. A gray dashed outline goes round the selected ink, with a dot at each corner.
 
 | Input | Behavior |
 | --- | --- |
-| Pencil or mouse outside the selection | Draws a loop. A tap on empty paper clears the selection. |
-| Pencil, mouse or finger dragging inside the selection | Moves the selected ink. |
+| Pencil outside the selection | Draws a loop. A tap on empty paper clears the selection. |
+| Pencil or finger dragging inside the selection | Moves the selected ink. |
 | Dragging a corner dot | Scales the ink in proportion from the opposite corner, line width included. |
 | Two fingers pinching inside the selection (touch devices) | Scales and moves the selected ink. |
 | Finger outside the selection | Pans and zooms the canvas as usual. With finger drawing on, a finger draws a loop too. |
@@ -296,31 +313,36 @@ On touch devices a menu above the selection offers 剪切 (Cut), 拷贝 (Copy), 
 
 ### Text
 
-Text follows the lasso in both the classic toolbar and the tool picker. On the Mac, `T` also chooses it.
+Text follows the lasso in the toolbar and the tool picker of touch devices. On the Mac it is the last tool in the top bar, and `T` also chooses it.
 
-To work without text, turn off 文字工具 (Text tool) in the 更多 (More) menu, or the tool picker's “…” menu on the iPad. The toolbar then has no Text button, `T` does nothing, and clicking text neither selects nor edits it. Existing text is still shown, synced and exported, and the lasso still picks it up. The setting applies to this device only and is remembered.
+To work without text, turn off 文字工具 (Text tool) in the board settings on the Mac, in the 更多 (More) menu on touch devices, or in the tool picker's “…” menu on the iPad. The toolbar then has no Text button, `T` does nothing, and text cannot be edited. Existing text is still shown, synced and exported, and the select tool and the lasso can still select, move and delete it. The setting applies to this device only and is remembered.
 
 | Action | Result |
 | --- | --- |
 | Click or tap | A caret appears there; type straight away. There is no box: the text grows to the right and wraps only at return, which suits labels of unknown length. |
 | Drag diagonally | The dragged width is the box width and text wraps at its edge; the box grows down with more text and never covers it. A drag narrower than two characters counts as a click. |
-| Click existing text | Selects it: outline, eight handles and the format bar; it can be dragged right away. An unselected box can also be dragged straight away. |
+| Click existing text | Selects it: a frame with handles; it can be dragged right away. An unselected box can also be dragged straight away. |
 | Double-click existing text | Edits it, with the caret where you clicked. |
-| Esc | Ends editing and leaves the box selected, with a blue outline, eight handles and the format bar. |
+| Esc | Ends editing and leaves the box selected, with a blue frame and handles. While typing there is only the caret and no frame (on touch devices, a dragged box has a faint edge). |
 | Click elsewhere | Ends editing or clears the selection. An empty box is not kept. |
 
-A selected box is moved by dragging its outline. Its corners and edges resize it like a window: the type size stays the same and the text rewraps to the new width; the bottom edge cannot go above the last line. Return edits the box and Delete removes it.
+A selected box is moved by dragging it. Return edits it and Delete removes it. To resize it:
 
-Right-click text (on the Mac, with any tool) or hold it (on touch devices) for 编辑文字 (Edit text), 剪切 (Cut) `⌘X`, 拷贝 (Copy) `⌘C`, 复制 (Duplicate) `⌘D` and 删除 (Delete). Copied text shares the clipboard with ink copied by the lasso; paste it with the lasso and `⌘V`.
+- Mac: a corner dot scales the box and its text in proportion; the left and right sides change only the width, and the text rewraps.
+- Touch devices: eight handles at the corners and edges resize the box like a window. The type size stays the same, and the bottom edge cannot go above the last line.
 
-The format bar above the box:
+Right-click text (on the Mac, with any tool) or hold it (on touch devices) for 编辑文字 (Edit text), 剪切 (Cut) `⌘X`, 拷贝 (Copy) `⌘C`, 复制 (Duplicate) `⌘D` and 删除 (Delete). Copied text shares the clipboard with ink copied by the lasso; paste it with `⌘V`.
+
+The text options are in the strip under the tools on the Mac, and in the format bar above the box on touch devices:
 
 | Control | Description |
 | --- | --- |
 | Size (an icon and a number, such as `18`) | Four steps; the menu previews each at its own size. `⌘+` / `⌘−` step through them. The number is the real type size, so on a PDF it shows whether the text matches the body text. |
 | Bold `B` | While editing, only the selected characters (`⌘B`); with the box selected, the whole box. |
-| Color | Black, blue, red, green, orange, white. |
-| Delete (trash) | Deletes the box; undo brings it back. Shown only while the box is selected, not while typing. |
+| Color | Black, white, red, orange, green, blue. |
+| Delete (trash) | Deletes the box; undo brings it back. Shown while the box is selected; on the Mac also while typing, on touch devices not. |
+
+On the Mac, with the text tool chosen and no box yet, the strip sets the size, bold and color of the next box.
 
 The size of a new box follows what is already around it, checked in this order:
 
@@ -333,7 +355,7 @@ Rules 2 to 4 are then scaled by the size step chosen last. The color of a new bo
 
 - Every device follows, while typing. Pinyin still being composed is not sent. A box is edited on one device at a time; the others show 「<name> 正在编辑」 (<name> is editing) next to it.
 - Creating, editing, moving, resizing, formatting and deleting are each undone in one step.
-- The lasso selects text boxes together with ink. The eraser does not erase text; remove it with the trash in the format bar, the right-click menu, Delete or the lasso.
+- The select tool and the lasso select text boxes together with ink. The eraser does not erase text; remove it with the trash in the strip or the format bar, the right-click menu, Delete or the lasso.
 - iPad: Apple Pencil writing inside an open box is turned into text by iPadOS Scribble (Settings → Apple Pencil → Scribble). When the on-screen keyboard appears, the board moves up so the text being typed is not covered.
 - Export: PDFs contain real text that can be selected, copied and searched, with only the characters used embedded. The Mac uses PingFang, and the screen uses PingFang for Latin letters too, so exports match the screen. PNG export draws text the same way as PDF.
 
@@ -787,7 +809,8 @@ To add or upgrade a dependency:
 | App or inksync code | `checks`, `unit`, `e2e`, `webkit`, `package` (+ `js`, `inksync` where they apply) |
 | `ipad/` | `checks`, `ipad` |
 | CI itself, or an unknown path | all |
-| Push to `dev`, or a `v*` tag | all, then publish an update (`alpha` or `stable`) |
+| Code merged into `dev` | all tests; nothing is published |
+| A merge into `dev` whose message contains `[alpha]`, or a `v*` tag | all, then publish an update (`alpha` or `stable`) |
 
 - Pick jobs by hand with `[ci: e2e,webkit]` or `[ci: all]` in the commit message, or with the `jobs` input of a manual run.
 - Other branches rehearse the update publishing at the end of the `package` job: a delta update is generated with a temporary key, its signature is checked, and it is applied to the previous build.

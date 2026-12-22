@@ -278,14 +278,16 @@ Every device shows which devices have the board open and where each is looking; 
 | `role` | `ipad` if the page reported `device: "ipad"` in `hello` (or `role` on a 1.0.x page); otherwise `mac` for a connection from this machine (`netinfo.is_local_request`) and `browser` for the rest |
 | `label` | Display name: the `name` the page sent in `view`, or by `role` `Mac`, `iPad` or `浏览器` until it does. A repeated name gets a number from the second one on, for example `iPad 2` |
 | `view` | Optional. The view the device last reported: `{board, x0, y0, x1, y1}`, the visible rectangle in world coordinates |
+| `editing` | Optional. The ID of the text box the device is editing; other devices do not edit that box meanwhile |
 
 - The list contains the connections that follow the current board, in the order they connected, each client ID once. Connections that open a specific board instead of following (the sketch page, embedded apps, the viewer of app boards) are not listed.
 - A connection receives the message only when its own copy of the list changes: never before its `init`, and not when a page reconnects with the same client ID before its old connection closes. 1.0.x pages never receive it.
 
-A page sends `{"t":"view","name":"…","view":{…}|null}` to report its name and view:
+A page sends `{"t":"view","name":"…","view":{…}|null,"editing":"…"|null}` to report its name, its view and the text box it is editing:
 
 - `name`: at most 40 characters, with runs of whitespace collapsed to one space. The board app's page reports `Mac` in the Mac window, `iPad` on an iPad, and in a browser its system and browser, for example `Windows 上的 Edge`.
 - `view`: `board` is the page's board; the coordinates are finite numbers no larger than 10⁷ in absolute value (`hub.VIEW_LIMIT`), with `x1 > x0` and `y1 > y0`, rounded to 2 decimals. `null` means the page is not showing a board (for example while the library is open). An invalid `view` is logged and ignored.
+- `editing`: a stroke ID, or `null` when no text box is being edited. While editing, the page repeats the message every 3 s; 10 s after the last one (`hub.EDITING_TTL`) the box is released, so a device that dropped off without closing its connection does not keep it. Closing the connection releases it at once.
 - Views are kept only in memory, never in the board file. The page reports 300 ms after panning or zooming stops, when the board changes, when it reconnects and when the library opens or closes, and only when something changed.
 
 ### Spaces of installed apps

@@ -48,8 +48,8 @@ def typed(browser, server, tmp_path):
     mac.keyboard.press("Escape")
     mac.wait_for_selector(SELECTION, state="visible")
     # 大一档，屏幕上的字大一些，比起来更稳
-    mac.click("#ui .text-format .tf-size")
-    mac.locator("#ui .text-format-menu [role=menuitemradio]").nth(3).click()
+    mac.click('#props button[aria-label^="字号"]')
+    mac.locator("[role=menu] [role=menuitemradio]").nth(3).click()
     mac.wait_for_function("() => whiteboard.state.strokes[0].fs > 30")
     mac.mouse.click(ORIGIN[0] + 800, top + ORIGIN[1] + 600)  # 取消选中
     mac.wait_for_selector(SELECTION, state="hidden")
