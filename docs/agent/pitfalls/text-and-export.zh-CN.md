@@ -1,0 +1,11 @@
+# 踩过的坑：文字、墨迹和导出
+
+- **送进 perfect-freehand 的点不能抽稀**，它输出的轮廓也不能抽稀（是贝塞尔控制点）。
+- **Pillow 的 `ImageDraw.polygon` 按 even-odd 填充**：要 nonzero 交给 pdfium 画（inkraster.py）。
+- **导出的字和屏幕用同一个字体**：Linux 上 Chrome 把 `sans-serif` 当 Arial（Liberation Sans），textpdf 照 Chrome 找；Mac 上都是苹方。
+- **苹方是按 CID 编号的 CFF**：截子集后 CID 和字形序号对不上，pdfium（导出 PNG、Chrome 打开 PDF）拿 CID 当字形序号，
+  画错字或不画；Quartz（预览）是对的。`_renumber_cids` 把子集重新编号。Linux CI 没有这种字体，
+  测试里用 fontTools 现造一份（test_textpdf 的 `_cid_keyed_font`）。只在 Linux 上测过的导出，要在测试 Mac 上再跑一遍。
+- **iPad 上先有的文字不显示（未解决）**：用户 iPad 是 iPadOS 15.6；Chromium、WebKit 都画得出来。日志已补
+  （`hub.open` 记收到几笔几个文字框，`[诊断]` 带设备，页面自查报「载入白板后有文字框没画出来」），等真机重现看日志。
+- **contenteditable 末尾垫的换行不是字**：Chromium 是多一个 `\n`，WebKit 是最后一个 span 里的 `<br>`；readEditor 去掉，open 时垫回。
