@@ -5,6 +5,7 @@
 
 import { ImageLayers, layerBox } from "./layers.js";
 import { addMaskPath, drawStroke, maskBounds, strokeBBox } from "./stroke.js";
+import { isText } from "./text.js";
 import { TAU } from "./util.js";
 
 const PAPER = "#ffffff";
@@ -109,17 +110,24 @@ function overlaps(a, b) {
  * 一起擦到了，盖住是对的；它上面的笔画是擦完之后才画的，不能盖。所以遇到一条压在
  * 待补区域上、自己又没有遮罩的笔画时，先把背景补上再画它。
  *
+ * 文字框例外：橡皮不擦文字，压在下面的字没有一起被擦到，补完背景要在同一块里再画一遍，
+ * 不然擦掉写在字上的批注，屏幕上的字也跟着没了（数据和导出里都还在）。
+ *
  * 同一下橡皮擦到的那些笔画在层叠顺序上通常是连着的，所以这里攒成一批补一次，
  * 而不是每条笔画补一次。
  */
 function paintStrokes(ctx, strokes, repaintBackground) {
   let path = null;
   let box = null;
+  const texts = []; // 已经画过的文字框
   const flush = () => {
     if (!path) return;
     ctx.save();
     ctx.clip(path);
+    ctx.save();
     repaintBackground(ctx);
+    ctx.restore();
+    for (const text of texts) if (overlaps(strokeBBox(text), box)) drawStroke(ctx, text);
     ctx.restore();
     path = null;
     box = null;
@@ -128,6 +136,7 @@ function paintStrokes(ctx, strokes, repaintBackground) {
     const masked = stroke.m && stroke.m.length;
     if (box && !masked && overlaps(strokeBBox(stroke), box)) flush();
     drawStroke(ctx, stroke);
+    if (isText(stroke)) texts.push(stroke);
     if (!masked) continue;
     if (!path) path = new Path2D();
     addMaskPath(path, stroke);

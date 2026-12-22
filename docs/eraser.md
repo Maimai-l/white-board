@@ -245,6 +245,7 @@ The screen renderer paints the background again over the union of mask capsules 
 - Subtraction cannot express a union of overlapping capsules. With `even-odd`, overlaps at shared chain end points count twice and remain unerased; with `nonzero`, doubly covered areas have winding −2 and also remain.
 - Filling the union is exact: all capsule subpaths use the same winding direction, and `nonzero` fills their union.
 - Order: a stroke's mask covers that stroke and the strokes below it. Before drawing an unmasked stroke that overlaps the pending area, the renderer repaints the background, so later strokes are never covered.
+- Text boxes are the exception: the eraser does not erase text, so after repainting the background the renderer draws the text boxes below again within the same area.
 - Consecutive masked strokes are collected and repainted in one batch.
 - The repainted background is the board background: paper and pattern, the note page, or the document page. PNG export uses the same function; with a transparent background it clears the area instead.
 
