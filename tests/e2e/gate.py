@@ -15,13 +15,11 @@ import socket
 import struct
 import threading
 
-from e2e.support import free_port
-
 
 class Gate:
     def __init__(self, target):
         self.target = target
-        self.port = free_port()
+        self.port = 0  # 第一次听的时候由系统给。先问一个空闲端口再去占，中间会被别的连接拿走
         self.mode = "open"
         self.freeze_on = None  # 请求这个路径时进入 frozen（请求本身也不回应）
         self.requests = []
@@ -81,6 +79,7 @@ class Gate:
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         listener.bind(("127.0.0.1", self.port))
         listener.listen(64)
+        self.port = listener.getsockname()[1]
         self._listener = listener
 
     def _unlisten(self):

@@ -190,7 +190,7 @@ def test_a_box_changed_on_two_devices_while_one_was_offline_ends_up_the_same(fou
     browser_page.wait_for_function("() => whiteboard.net.status === 'offline'")
     for page, text in ((browser_page, "断线时写的"), (mac, "别人写的")):
         edit_box(page)
-        page.keyboard.press("Control+a")
+        page.keyboard.press("ControlOrMeta+a")
         page.keyboard.type(text)
         page.keyboard.press("Escape")
         page.wait_for_selector("#ui .text-editor", state="hidden")
