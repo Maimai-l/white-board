@@ -10,9 +10,10 @@ description: 把做好的工作分支合进 dev，需要时发一个 alpha，确
 ## 合并（每个分支都做）
 
 1. 把最新的 `origin/dev` 合进分支，推上去，等这个提交的 CI 全绿：`gh api "$R/commits/<sha>/check-runs"`，
-   e2e 三份都要是 success。红了就修，不跳过、不放宽测试。
+   e2e 三份都要是 success。CI 只看最后一次推送改了什么：前一次运行被新推送取消过的话，e2e 会显示 skipped，
+   在下一个提交的说明里写 `[ci: all]` 补跑。红了就修，不跳过、不放宽测试。
 2. 看一遍 diff。改了同步、存储、导出、更新这几处的，另找一个没参与的 agent 审（只给它代码，不给结论）。
-3. 开 PR 到 `dev` 并合并（merge，不 squash）。合并的提交说明**默认不带** `[alpha]`。
+3. 开 PR 到 `dev` 并合并（merge，不 squash；云端会话里直接调 `merges` 接口会被代理拒绝）。合并的提交说明**默认不带** `[alpha]`。
 4. 盯合并后 `dev` 上的那次运行（`actions/runs?branch=dev&head_sha=<合并提交>`），那里失败没有人会收到通知。
 
 ## 发 alpha（攒一批再发）
