@@ -64,7 +64,7 @@
 | 通道 | 何时发布 | 检查频率 |
 | --- | --- | --- |
 | `stable` | 每个不带连字符的 `v*` tag | 每天一次 |
-| `alpha` | 每次推送到 `dev` 且所有 CI job 通过；预发布 tag（例如 `v1.3.0-rc.1`） | 每小时一次；自动下载，退出应用时安装 |
+| `alpha` | 合进 `dev` 的提交说明里写了 `[alpha]` 且所有 CI job 通过；预发布 tag（例如 `v1.3.0-rc.1`） | 每小时一次；自动下载，退出应用时安装 |
 
 - 构建第一次启动时把自己的通道写进配置文件（`update_channel`），所以装了 alpha 的 Mac 在正式版发布后仍留在 alpha。把 `update_channel` 改成 `stable` 即可离开 alpha 通道。
 - 第一次安装从 Pages 站点下载（首页列出每个通道最新的构建），或从 Release 下载。
@@ -785,7 +785,8 @@ make plan FILES="whiteboard/app.py docs/sketch.md"   # 这些改动在 CI 里会
 | 应用或 inksync 的代码 | `checks`、`unit`、`e2e`、`webkit`、`package`（涉及时加上 `js`、`inksync`） |
 | `ipad/` | `checks`、`ipad` |
 | CI 本身，或无法识别的路径 | 全部 |
-| 推送到 `dev`，或 `v*` tag | 全部，然后发布更新（`alpha` 或 `stable`） |
+| 代码合进 `dev` | 全部测试，不发布 |
+| 合进 `dev` 且提交说明里有 `[alpha]`，或 `v*` tag | 全部，然后发布更新（`alpha` 或 `stable`） |
 
 - 可以在提交说明里写 `[ci: e2e,webkit]` 或 `[ci: all]` 手动指定，也可以在手动运行时填写 `jobs`。
 - 其他分支在 `package` job 的最后演练更新发布：用临时密钥生成增量包、核对签名，并把增量包应用到上一个构建上。

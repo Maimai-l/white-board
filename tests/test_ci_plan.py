@@ -35,9 +35,28 @@ def test_mac_window_and_bundled_resources_run_packaging():
         assert jobs([path]) == {"checks", "unit", "e2e", "webkit", "package", "ipad"}, path
 
 
-def test_dev_always_packages_and_publishes():
-    result = ci_plan.plan("push", "refs/heads/dev", ["whiteboard/server.py"])
-    assert result.jobs == ALL and result.publish == "alpha"
+def test_dev_publishes_an_alpha_only_when_the_merge_asks_for_it():
+    asked = ci_plan.plan("push", "refs/heads/dev", ["whiteboard/server.py"], "Merge pull request #9\n\n[alpha]")
+    assert asked.jobs == ALL and asked.publish == "alpha"
+    plain = ci_plan.plan("push", "refs/heads/dev", ["whiteboard/server.py"], "Merge pull request #9")
+    assert plain.publish == "none"
+    # 合在一起的代码照样全测，只是不占 macOS 机器打包
+    assert plain.jobs == ALL - {"package", "ipad"}
+
+
+def test_an_alpha_marker_outside_dev_does_not_publish():
+    result = ci_plan.plan("push", "refs/heads/claude/x", ["whiteboard/server.py"], "Try it [alpha]")
+    assert result.publish == "none" and "package" not in result.jobs
+
+
+def test_documents_merged_into_dev_run_only_the_checks():
+    result = ci_plan.plan("push", "refs/heads/dev", ["docs/agent/memory.zh-CN.md", "changelog.d/x.md"])
+    assert result.jobs == {"checks"} and result.publish == "none"
+
+
+def test_packaging_changes_merged_into_dev_are_rehearsed():
+    result = ci_plan.plan("push", "refs/heads/dev", ["packaging/whiteboard.spec"])
+    assert result.jobs == ALL and result.publish == "dry-run"
 
 
 def test_front_end_code_also_runs_the_js_tests():
@@ -87,8 +106,8 @@ def test_new_branch_without_a_previous_commit_runs_everything():
     assert jobs(None) == ALL
 
 
-def test_dev_and_tags_always_run_everything():
-    assert jobs(["docs/sketch.md"], ref="refs/heads/dev") == ALL
+def test_alphas_and_tags_always_run_everything():
+    assert jobs(["docs/sketch.md"], ref="refs/heads/dev", message="[alpha]") == ALL
     assert jobs(["docs/sketch.md"], ref="refs/tags/v1.3.0") == ALL
 
 
@@ -108,7 +127,8 @@ def test_unknown_job_names_are_rejected():
 
 
 def test_publish_mode_follows_the_ref():
-    assert ci_plan.plan("push", "refs/heads/dev", []).publish == "alpha"
+    assert ci_plan.plan("push", "refs/heads/dev", [], "[alpha]").publish == "alpha"
+    assert ci_plan.plan("push", "refs/heads/dev", []).publish == "none"
     assert ci_plan.plan("push", "refs/tags/v1.3.0", []).publish == "stable"
     # 预发布 tag 只给 alpha 通道，正式版用户收不到
     assert ci_plan.plan("push", "refs/tags/v1.3.0-rc.1", []).publish == "alpha"

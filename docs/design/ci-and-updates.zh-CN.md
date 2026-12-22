@@ -52,16 +52,21 @@ plan ───────┼─ webkit                  plan ──────
 | 认不出的路径 | 全部（宁可多跑） |
 
 工作分支上改了应用代码不打包（2026-12-09 起）：打包 job 在 macOS 机器上，排队常常比测试本身还久，
-而打包坏掉很少见。dev 每次都打包，坏了在合进 dev 后的那次运行里发现，按红的 CI 处理。
+而打包坏掉很少见。发 alpha 时总会打包，坏了在那次运行里发现，按红的 CI 处理。
 
 新分支的第一次推送没有上一个提交可比，和 `origin/dev` 的分叉点比。
 
 覆盖规则，优先级从高到低：
 
-1. 推到 `dev` 或推 tag：全部。alpha 和正式版都必须过完整门禁。预发布 tag 只发到 alpha 通道，和以前「预发布版不推给用户」一致。
+1. 推到 `dev` 的提交说明里有 `[alpha]`，或推 tag：全部，然后发布。alpha 和正式版都必须过完整门禁。预发布 tag 只发到 alpha 通道，和以前「预发布版不推给用户」一致。
 2. 手动运行时填的 `jobs`（如 `e2e,webkit` 或 `all`）。
 3. 提交说明里的 `[ci: e2e,webkit]` 或 `[ci: all]`。
 4. 按改动的文件。新分支第一次推送拿不到前一个提交，跑全部。
+   推到 `dev`、没有标 `[alpha]` 的：只改文档的只跑 checks；动了代码的再加上所有不用 macOS 机器的 job
+   （几个分支各自是绿的，合在一起不一定），不发布。
+
+2026-12-22 起 alpha 不再每次合并都发：71 次合并里 13 次只改文档，也各发了一个没有变化的 alpha；
+用户也试不过来。现在攒一批、在测试 Mac 上测过再发。
 
 checks 总是跑。package 需要 iPad 外壳，所以 package 跑时 ipad 也跑。
 
@@ -84,7 +89,8 @@ checks 总是跑。package 需要 iPad 外壳，所以 package 跑时 ipad 也�
 ### 2.3 触发、并发和缓存
 
 - 触发：推送到 `dev` 和 `claude/**`、推 tag `v*`、手动。不监听 PR：PR 都来自本仓库的分支，push 那次运行已经覆盖，检查结果显示在 PR 上；两个都监听时同一个提交跑两遍，macOS 机器要排两份队。`stable` 只接收已经在 dev 通过的提交，不再单独跑。
-- 并发：同一个分支上新的推送会取消正在跑的那次（`cancel-in-progress`），tag 除外。发布到 Pages 的步骤用一个独立的并发组排队，不取消。
+- 并发：工作分支上新的推送会取消正在跑的那次（`cancel-in-progress`）。tag 和 `dev` 不取消，`dev` 上每个提交各跑各的：
+  以前会取消，2026-12-21 有个改动合并后被后面两次合并连着打断，37 分钟才发出去。发布到 Pages 的步骤用一个独立的并发组排队，不取消。
 - 依赖和缓存：一律从锁文件安装（`pip install --require-hashes -r …lock`），缓存用 `setup-python` 的 pip 缓存，键是锁文件。测试装 `requirements-test.lock`（本地 `make deps` 和 CI 同一份），打包和发布装 `requirements.lock`（应用依赖 + PyInstaller + cryptography）。锁文件由 `make lock`（`tools/lock_deps.py`，`uv pip compile --universal --generate-hashes`）从 `requirements*.txt` 生成，一份锁覆盖 macOS arm64 和 Linux x86_64；第一行记着输入的指纹，输入改了没重新生成时 checks 失败（`tests/test_dependency_lock.py`）。package 把 `pip freeze` 写进运行摘要，同一个提交两次打包可以直接对比（docs/backlog/006）。
 - 浏览器测试（e2e、webkit）在 `mcr.microsoft.com/playwright/python:v<版本>-noble` 容器里跑（`.github/actions/playwright`）：浏览器和系统依赖都在镜像里。GitHub 机器上 apt 只有 60–220 kB/s，WebKit 要装 126 MB 系统包，第一次运行时装不完。make 仍在机器上跑，`PY` 换成容器里的 python。镜像版本取自 `requirements-test.lock` 里的 `playwright==` 版本；升级只改 `requirements-test.txt` 里那一行，再跑 `make lock`。
 - 共用的安装步骤放在 `.github/actions/setup-python-deps`，每个 job 只写自己跑什么。
@@ -112,7 +118,7 @@ checks 总是跑。package 需要 iPad 外壳，所以 package 跑时 ipad 也�
 
 | 通道 | 何时发布 | 谁会收到 |
 | --- | --- | --- |
-| alpha | `dev` 每次 CI 全部通过；预发布 tag `vX.Y.Z-rc.N` | 装着 alpha 构建的 Mac（开发者自己） |
+| alpha | 合进 `dev` 的提交说明里有 `[alpha]`，CI 全部通过；预发布 tag `vX.Y.Z-rc.N` | 装着 alpha 构建的 Mac（开发者自己） |
 | stable | 推 tag `vX.Y.Z`（不带 `-`） | 所有用户；alpha 用户也会收到更新的正式版 |
 
 两个通道共用一个 `appcast.xml`。alpha 的条目带 `sparkle:channel=alpha`，正式版的不带。
@@ -132,13 +138,13 @@ checks 总是跑。package 需要 iPad 外壳，所以 package 跑时 ipad 也�
 
 - 用构建时间而不是 workflow 的运行编号：workflow 改名或重建时编号会从 1 开始，而时间只会增长。同一个提交先出 alpha 再打 tag，正式版的时间更晚，会被当作更新。
 - 显示版本里带着构建时间，Sparkle 的对话框和「关于」面板里一眼能看出是哪一次构建，不需要另写版本显示器。
-- `whiteboard/__init__.py` 里的版本号是下一个要发布的版本。发版后在 dev 上改成下一个版本号，并在 CHANGELOG 里加上 `(unreleased)` 那一节。
+- `whiteboard/__init__.py` 里的版本号是下一个要发布的版本。发版后在 dev 上改成下一个版本号，并在 CHANGELOG 里加上 `(unreleased)` 那一节。平时的条目写在 `changelog.d/`，打 tag 之前用 `make changelog` 收进去，没收干净 tag 的 checks 会失败。
 
 ### 3.3 发布流程（publish job）
 
 1. 打包（`.github/actions/package`），得到 `Whiteboard-<版本>.zip`。
 2. 从 Pages 取当前的 `appcast.xml`（URL 带时间戳，绕过 CDN 缓存），下载它列出的完整包和增量包。
-3. 写更新说明：dev 上的 alpha 用这次推送包含的提交标题，tag（正式版和预发布）用 CHANGELOG 里那个版本的一节（`packaging/release_notes.py`）。
+3. 写更新说明：dev 上的 alpha 用上一次发布以来的提交标题（站点上的 `published-commit.txt` 记着上次发布的提交），tag（正式版和预发布）用 CHANGELOG 里那个版本的一节（`packaging/release_notes.py`）。
 4. `generate_appcast --channel alpha（正式版不加）--maximum-versions 3 --maximum-deltas 3 --embed-release-notes --download-url-prefix <站点>/`，
    私钥从 Secret 经标准输入传入（`--ed-key-file -`），不落盘，也不进日志。
 5. 去掉文件已经不在的增量包条目：generate_appcast 会删掉从已不保留的版本出发的增量包文件，旧条目却还列着
@@ -206,4 +212,4 @@ checks 总是跑。package 需要 iPad 外壳，所以 package 跑时 ipad 也�
 | 各 job 能跑通 | 推到工作分支，看每个 job 的结果 |
 | 打出来的应用带着能加载的 Sparkle | package 里的冒烟测试：`--check-updater` 输出加载结果和配置 |
 | 增量包能用 | publish 演练：BinaryDelta 应用后逐字节相同 |
-| 真机上自动更新 | 只能在 Mac 上：装一个 alpha，dev 再合一个改动，一小时内应收到更新；写进发版检查表 |
+| 真机上自动更新 | 只能在 Mac 上：装一个 alpha，再发一个，一小时内应收到更新；写进发版检查表 |
