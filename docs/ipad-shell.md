@@ -78,8 +78,8 @@ The shell finds the Mac without any manual entry of host name or port. It tries 
 
 | Step | Method | Behavior |
 |---|---|---|
-| 1 | Saved address | If an address is saved on the device, the shell loads it directly. If loading fails (for example, the Mac's port moved to the next free port), the shell continues with step 2. |
-| 2 | Bonjour discovery | The shell browses for `_whiteboard._tcp` with `NWBrowser` (registration: section 8.4). One Mac found: the shell waits 1 s for further Macs, then connects. Several Macs found: the shell lists their names for the user to choose. No Mac within 5 s: the shell shows the instructions for step 3. |
+| 1 | Saved address | If an address is saved on the device, the shell loads it directly. If loading fails or nothing arrives within 5 s (for example, the Mac is asleep, or its port moved to the next free port), the shell continues with step 2 and also asks this address again every few seconds. |
+| 2 | Bonjour discovery | The shell browses for `_whiteboard._tcp` with `NWBrowser` (registration: section 8.4). One Mac found: the shell waits 1 s for further Macs, asks the Mac for a response and connects only if it answers (a Bonjour record stays around for a while after the Mac falls asleep). Several Macs found: the shell lists their names for the user to choose. No Mac within 5 s (2 s if the address of step 1 was just tried): the shell shows “找不到 Mac” (Mac not found). |
 | 3 | One-tap link | The shell registers the URL scheme `whiteboard-shell`. On the install page (section 8.2) in Safari, “打开外壳” (Open shell) opens `whiteboard-shell://connect?host=<host>.local&port=<port>`. The shell saves the address and connects. This step covers networks where the router blocks Bonjour. |
 
 The shell saves an address after the page finishes loading and uses it on the next launch. The host name accepts only letters, digits, `.` and `-`; the port must be 1 to 65535.
@@ -91,7 +91,7 @@ There are two ways to switch to another Mac:
 | iOS Settings app, shell page, switch “重新查找 Mac” (Find Mac again) | On the next launch or return to the foreground, the shell forgets the saved address, resets the switch and starts Bonjour discovery. |
 | Board page, “白板设置” (Board settings), group “Mac”, button “换一台 Mac” (Switch Mac) | The page sends `rediscover` to the shell (section 5.2). |
 
-When the user asks to switch, the shell lists the Macs found even if there is only one, so that it does not reconnect to the same Mac automatically. While the board page is still loaded, the list also has a “取消” (Cancel) button.
+When the user asks to switch, the shell lists the Macs found even if there is only one, so that it does not reconnect to the same Mac automatically. While the board page is still loaded, the status page has a “取消” (Cancel) button the whole time, while searching, in the list and when nothing is found; it returns to the board.
 
 The Settings app page of the shell also shows “版本” (Version) and “当前 Mac” (Current Mac; “未连接” when no Mac is saved).
 
@@ -109,17 +109,20 @@ Besides the whiteboard, other projects can register the same Bonjour service (se
 | One with the wanted name | Connects after 1 s, as above. |
 | Several with the wanted name | Lists them. |
 | None with the wanted name after 5 s, but others found | Lists all services found, so that the user can pick one. |
-| None at all | Shows the step 3 instructions. |
+| None at all | Shows “找不到 Mac” (Mac not found). |
 
 Names follow `^[a-z0-9-]{1,32}$`; a leading `@` is ignored. Services from other projects are listed as `@<name> · <computer name>（<host>:<port>）`.
 
 Page loading:
 
 - The page URL is `http://<host>.local:<port><path>`, where `path` comes from the TXT record and defaults to `/?role=ipad`. `role=ipad` makes the whiteboard server return the iPad interface (`detect_role` in `whiteboard/server.py`). The host and port come from the TXT record of the Bonjour service (section 8.4).
-- Each load ignores the local cache and times out after 8 s.
-- When loading fails, the shell shows the error and two buttons, “重试” (Retry) and “重新查找 Mac” (Find Mac again).
-- When a new navigation starts, the shell stops sending samples until the page completes the handshake again (section 5.2).
-- When the web content process terminates, the shell reloads the page.
+- Each load ignores the local cache. The shell keeps its own time limits: it stops loading when the first byte of the page does not arrive within 5 s, or when the page is not running 10 s after that. The second limit doubles after each timeout, up to 40 s, so that the page also loads on a very slow network. The limit of `WKWebView` is not usable: when the page has arrived but its scripts get no answer, it reports nothing for 60 s (measured on macOS 14.5).
+- The status page disappears when the page finishes loading or sends the handshake (section 5.2).
+- When loading fails or no Mac is found, the shell shows “找不到 Mac” (Mac not found) and a “重试” (Retry) button, and writes the reason to the log. It keeps browsing and asks the previous address every few seconds, and connects by itself when the Mac is back. Returning to the foreground tries again at once. If the shell has never connected to a Mac, the text explains step 3 instead.
+- Once the page is open, the shell leaves the connection to it: the page reconnects by itself and stays writable while it is offline (docs/protocol.md). If the page reloads itself and the load fails, the previous page is still usable and the shell does not cover it.
+- When a new page starts to arrive, the shell stops sending samples until the page completes the handshake again (section 5.2).
+- When the web content process terminates (usually because of low memory while the shell is in the background), the shell shows “正在连接” (Connecting) and loads the same page again, with the limits and failure handling above.
+- `ConnectionPlan.swift` decides each of these steps without touching the interface or the network. Its test cases are in `ipad/Tests/main.swift`; they run on the build machine before the shell is compiled (`preBuildScripts` in `ipad/project.yml`), or on any Mac with `sh ipad/Tests/run.sh`.
 - Links with a scheme other than `http`, `https`, `about`, `blob` or `data` open in the system. `window.open` opens the URL in Safari.
 - On iPadOS 16.4 or later, the WKWebView is inspectable (`isInspectable = true`).
 
@@ -614,7 +617,7 @@ Q2 findings and measures:
 
 | Part | Location |
 |---|---|
-| Shell (section 4) | `ipad/Whiteboard/`: `AppDelegate.swift` (window, URL scheme, foreground), `PencilCapture.swift` (4.2, 5.1), `ShellViewController.swift` (4.1, 4.1.1, 4.3, 5.2, 8.3), `StatusView.swift` (search, list, error screens), `MacDiscovery.swift` (Bonjour browsing, update check), `MacAddress.swift` (address, saved settings, version comparison), `Settings.bundle` (“重新查找 Mac”, version, current Mac), `Info.plist`; `ipad/project.yml`, `ipad/make_icon.py` |
+| Shell (section 4) | `ipad/Whiteboard/`: `AppDelegate.swift` (window, URL scheme, foreground), `PencilCapture.swift` (4.2, 5.1), `ConnectionPlan.swift` (the steps of 4.1; tests in `ipad/Tests/`), `ShellViewController.swift` (4.1, 4.1.1, 4.3, 5.2, 8.3), `StatusView.swift` (search, list, error screens), `MacDiscovery.swift` (Bonjour browsing, update check), `MacAddress.swift` (address, saved settings, version comparison), `Settings.bundle` (“重新查找 Mac”, version, current Mac), `Info.plist`; `ipad/project.yml`, `ipad/make_icon.py` |
 | Web page (section 7) | `input.js` shell input section (input source, coordinate deviation, estimate updates, prediction), `shell-fallback.js` (fallback for 0.9.43 shells), `shell.js` (handshake), `recorder.js` (7.3), `perf.js` (7.4), `ui.js` (tool picker, settings button in the shell), `ui-settings.js` (“Mac” section, install page QR code in the Connect iPad panel, connection status and “换一台 Mac” on the iPad), `exporter.js` (4.1.1) |
 | Mac server (section 8) | `whiteboard/ipadshell.py` (`/ipad`, `/ipad/version`, `/ipad/Whiteboard.ipa`), routes in `whiteboard/server.py`, `netinfo.BonjourService` (8.4), `runner.py`, `run.py` (`--no-bonjour`) |
 | Build (section 8.1) | `ipad` and `package` jobs in `.github/workflows/ci.yml`; `packaging/whiteboard.spec`; `packaging/smoke_ipad.py` (checks that the packaged app serves the IPA and the install page) |

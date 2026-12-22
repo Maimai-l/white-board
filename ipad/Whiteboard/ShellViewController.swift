@@ -17,23 +17,19 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
     private let discovery = MacDiscovery()
     private let updates = UpdateChecker()
 
-    /// 正在加载或已经加载的那台 Mac。
-    private var current: MacAddress?
-    /// 这次加载用的是本机保存的地址：失败时自动转去 Bonjour 查找，而不是报错。
-    private var fromSaved = false
-    private var loaded = false
+    private let reach = ReachabilityProbe()
+
+    /// 连接走到哪一步、接着做什么（ConnectionPlan.swift）。这里只照它说的做。
+    private var plan = ConnectionPlan()
+    /// 网页进程被系统收走时开着的那一页
+    private var resumeURL: URL?
+    private var timers: [ConnectionPlan.Timer: DispatchWorkItem] = [:]
     /// 网页握手成功、接口版本对得上：此后才发送采样。
     private var bridgeActive = false
     private var warnedIncompatible = false
 
-    private var found: [MacAddress] = []
-    private var listing = false
-    /// 这次查找是用户在页面里主动要求换一台：只有一台也要列出来，并且可以取消。
-    private var switching = false
     /// 正在下载的导出文件，下载完了交给分享面板。
     private var downloads: [WKDownload: URL] = [:]
-    private var searchTimeout: DispatchWorkItem?
-    private var settle: DispatchWorkItem?
 
     private var evalStats = EvalStats()
 
@@ -97,7 +93,7 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
 
     /// 启动之后还什么都没做（例如由一条认不出的链接启动）：照常启动。
     func startIfIdle() {
-        if current == nil && discovery.onChange == nil {
+        if plan.phase == .idle {
             start()
         }
     }
@@ -111,9 +107,9 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
         }
         // 保存的服务不是「设置」里要的那个来源时，重新查找
         if let saved = ShellSettings.savedMac(), ShellSettings.accepts(saved) {
-            connect(to: saved, saved: true)
+            connect(to: saved)
         } else {
-            startDiscovery()
+            perform(plan.search())
         }
     }
 
@@ -121,184 +117,159 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
     func rediscover() {
         loadViewIfNeeded()
         ShellSettings.forget()
-        startDiscovery()
+        perform(plan.search())
     }
 
-    /// 回到前台：检查「设置」里的「重新查找 Mac」，以及外壳有没有更新。
+    /// 回到前台：检查「设置」里的「重新查找 Mac」，以及外壳有没有更新。上次没找到 Mac 的话马上再试。
     func didEnterForeground() {
         guard isViewLoaded else { return }
         if ShellSettings.takeRediscover() {
             ShellSettings.forget()
-            startDiscovery()
+            perform(plan.search())
             return
         }
-        if let mac = current, !ShellSettings.accepts(mac) {
+        if let mac = plan.target ?? plan.opened, !ShellSettings.accepts(mac) {
             rediscover()
             return
         }
-        if loaded, let mac = current {
+        if plan.phase == .open, let mac = plan.opened {
             checkUpdate(mac)
         }
+        perform(plan.retry())
     }
 
-    func connect(to mac: MacAddress, saved: Bool = false) {
+    func connect(to mac: MacAddress) {
         loadViewIfNeeded()
-        stopDiscovery()
-        current = mac
-        fromSaved = saved
-        loaded = false
-        bridgeActive = false
-        status.showConnecting(mac)
-        webView.load(URLRequest(url: mac.pageURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8))
+        perform(plan.open(mac))
     }
 
-    func startDiscovery(switching: Bool = false) {
-        loadViewIfNeeded()
-        stopDiscovery()
-        found = []
-        listing = false
-        self.switching = switching
-        status.showSearching()
-        discovery.onChange = { [weak self] macs in
-            self?.discovered(macs)
-        }
-        discovery.start()
-        let timeout = DispatchWorkItem { [weak self] in
-            guard let self = self, self.candidates().isEmpty else { return }
-            if self.found.isEmpty {
-                self.status.showNotFound(retry: { [weak self] in self?.startDiscovery() })
-            } else {
-                // 没有「设置」里要的那个来源：把找到的服务都列出来，让用户自己选
-                self.showList()
-            }
-        }
-        searchTimeout = timeout
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: timeout)
-    }
-
-    private func stopDiscovery() {
-        discovery.stop()
-        discovery.onChange = nil
-        searchTimeout?.cancel()
-        searchTimeout = nil
-        settle?.cancel()
-        settle = nil
-    }
-
-    /// 找到的服务里符合「设置」中来源的那些；没设来源时就是全部。
-    private func candidates() -> [MacAddress] {
-        found.filter(ShellSettings.accepts)
-    }
-
-    /// 找到一台就直接连；多台就列出来让用户点选。第一台出现之后稍等一下，
-    /// 看还有没有别的服务跟着出现，免得有两台时直接连上了先报到的那一台。
-    private func discovered(_ macs: [MacAddress]) {
-        found = macs
-        if macs.isEmpty {
-            return
-        }
-        let matches = candidates()
-        if listing {
-            showList()
-            return
-        }
-        if matches.isEmpty {
-            return
-        }
-        if switching || matches.count > 1 {
-            showList()
-            return
-        }
-        if settle == nil {
-            let work = DispatchWorkItem { [weak self] in
-                guard let self = self else { return }
-                self.settle = nil
-                let matches = self.candidates()
-                if matches.count == 1 && !self.switching {
-                    self.connect(to: matches[0])
-                } else if !matches.isEmpty {
-                    self.showList()
+    /// 照着做 ``plan`` 给出的每一步。
+    private func perform(_ actions: [ConnectionPlan.Action]) {
+        for action in actions {
+            switch action {
+            case let .load(mac):
+                // 网页进程被系统收走之后回到原来那一页（可能是另一个应用的页面），不是回到首页
+                let resume = resumeURL.flatMap { $0.host == mac.host && $0.port == mac.port ? $0 : nil }
+                let request = URLRequest(
+                    url: resume ?? mac.pageURL,
+                    cachePolicy: .reloadIgnoringLocalCacheData,
+                    timeoutInterval: ConnectionPlan.pageLimitMax
+                )
+                webView.load(request)
+            case .stopLoading:
+                NSLog("白板外壳：等不到 %@ 的页面，停止载入", plan.target?.label ?? "-")
+                webView.stopLoading()
+            case .browse:
+                discovery.onChange = { [weak self] macs in
+                    guard let self = self else { return }
+                    self.perform(self.plan.discovered(macs, matches: macs.filter(ShellSettings.accepts)))
                 }
+                discovery.start()
+            case .stopBrowsing:
+                discovery.stop()
+                discovery.onChange = nil
+                reach.cancel()
+            case let .probe(macs):
+                reach.ask(macs) { [weak self] mac in
+                    guard let self = self else { return }
+                    self.perform(mac.map { self.plan.answered($0) } ?? self.plan.silent())
+                }
+            case let .timer(timer, delay):
+                setTimer(timer, after: delay)
+            case let .show(screen, cancel):
+                show(screen, cancel: cancel)
             }
-            settle = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: work)
         }
     }
 
-    private func showList() {
-        listing = true
-        settle?.cancel()
-        settle = nil
-        // 换一台的时候页面还开着，不选也能退回去；第一次连接时没有可退的地方
-        let cancel: (() -> Void)? = (switching && loaded) ? { [weak self] in
+    private func setTimer(_ timer: ConnectionPlan.Timer, after delay: TimeInterval?) {
+        timers.removeValue(forKey: timer)?.cancel()
+        guard let delay = delay else { return }
+        let work = DispatchWorkItem { [weak self] in
             guard let self = self else { return }
-            self.stopDiscovery()
-            self.switching = false
-            self.status.isHidden = true
+            self.timers[timer] = nil
+            self.perform(self.plan.fired(timer))
+        }
+        timers[timer] = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func show(_ screen: ConnectionPlan.Screen, cancel: Bool) {
+        let back: (() -> Void)? = cancel ? { [weak self] in
+            guard let self = self else { return }
+            self.perform(self.plan.cancel())
         } : nil
-        // 有符合来源的就只列它们，一个都没有时列出全部
-        let matches = candidates()
-        status.showList(
-            matches.isEmpty ? found : matches,
-            onPick: { [weak self] mac in
-                self?.switching = false
+        switch screen {
+        case .page:
+            status.isHidden = true
+        case let .connecting(mac):
+            status.showConnecting(mac)
+        case .searching:
+            status.showSearching(cancel: back)
+        case .notFound:
+            // 从没连上过这台时多说一句怎么用安装页连：路由器可能屏蔽了 Bonjour
+            let known = plan.target != nil
+            status.showNotFound(known: known, retry: { [weak self] in
+                guard let self = self else { return }
+                self.perform(self.plan.retry())
+            }, cancel: back)
+        case let .list(macs):
+            status.showList(macs, onPick: { [weak self] mac in
                 self?.connect(to: mac)
-            },
-            cancel: cancel
-        )
+            }, cancel: back)
+        }
     }
 
     // MARK: - 页面加载
 
-    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-        // 新页面要重新握手，握手之前不发采样
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        // 新页面要重新握手，握手之前不发采样。导航刚开始时还不停：没连上的话原来的页面还在，
+        // 停了就没有东西再把它打开，Pencil 从此写不上
         bridgeActive = false
+        perform(plan.pageCommitted())
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        guard let mac = current else { return }
-        loaded = true
-        fromSaved = false
+        pageReady()
+    }
+
+    /// 页面能用了：载入完成，或者网页先来握手了（还有小图没到也不用等）。
+    private func pageReady() {
+        guard plan.phase == .loading else { return }
+        perform(plan.pageReady())
+        resumeURL = nil
+        guard let mac = plan.opened else { return }
         ShellSettings.save(mac)
-        status.isHidden = true
         checkUpdate(mac)
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        failed(error)
+        failed(error, pageKept: true)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        failed(error)
+        failed(error, pageKept: false)
     }
 
-    private func failed(_ error: Error) {
+    private func failed(_ error: Error, pageKept: Bool) {
         let nsError = error as NSError
         if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled {
             return
         }
-        loaded = false
-        // 保存的地址连不上（例如 Mac 的端口因为被占用而顺延了）：转去 Bonjour 查找
-        if fromSaved {
-            fromSaved = false
-            startDiscovery()
+        // 点了下载之后导航会以「被策略中断」收场（WebKitErrorDomain 102），页面没动
+        if nsError.domain == "WebKitErrorDomain" && nsError.code == 102 {
             return
         }
-        status.showError(
-            error.localizedDescription,
-            retry: { [weak self] in
-                guard let self = self, let mac = self.current else { return }
-                self.connect(to: mac)
-            },
-            rediscover: { [weak self] in
-                self?.startDiscovery()
-            }
-        )
+        // 界面上只说找不到 Mac（docs/ui-text.md），原因进日志
+        NSLog("白板外壳：载入 %@ 失败 %@", plan.target?.label ?? "-", String(describing: nsError))
+        perform(plan.pageFailed(pageKept: pageKept))
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        NSLog("白板外壳：网页的进程被系统收走，重新载入")
         bridgeActive = false
-        webView.reload()
+        resumeURL = webView.url
+        perform(plan.pageTerminated())
     }
 
     /// 页面里点到非 http 的链接（例如安装页）交给系统打开。
@@ -415,7 +386,7 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
         guard let body = message.body as? [String: Any] else { return }
         // 页面上的「换一台 Mac」：重新查找，这次即便只有一台也列出来让用户确认
         if body["type"] as? String == "rediscover" {
-            startDiscovery(switching: true)
+            perform(plan.search(switching: true))
             return
         }
         // 页面说正在 / 不再编辑文字框：只在编辑时让随手写接手（用户 2026-12-17：平时写字左下角冒出「字」）
@@ -424,6 +395,7 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
             return
         }
         guard body["type"] as? String == "hello" else { return }
+        pageReady()
         let range = (body["bridge"] as? [NSNumber])?.map { $0.intValue } ?? []
         let bridge = PencilTracker.bridge
         let supported = range.count == 2 && range[0] <= bridge && bridge <= range[1]
@@ -455,7 +427,7 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
             alert(title: "外壳需要更新", message: "更新之前 Pencil 按 Safari 的方式输入"),
             animated: true
         )
-        if let mac = current {
+        if let mac = plan.opened {
             checkUpdate(mac)
         }
     }

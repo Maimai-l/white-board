@@ -53,8 +53,10 @@ final class StatusView: UIView, UITableViewDataSource, UITableViewDelegate {
 
     // MARK: - 几种状态
 
-    func showSearching() {
-        show(title: "正在查找 Mac", message: "Mac 上的白板需要打开并和这台 iPad 在同一网络", busy: true)
+    /// 从开着的网页来换一台的，多给一个取消，找不到也能退回去。
+    func showSearching(cancel: (() -> Void)? = nil) {
+        show(title: "正在查找 Mac", message: StatusView.needs, busy: true)
+        addCancel(cancel)
     }
 
     func showConnecting(_ mac: MacAddress) {
@@ -72,25 +74,29 @@ final class StatusView: UIView, UITableViewDataSource, UITableViewDelegate {
         self.onPick = onPick
         table.isHidden = false
         table.reloadData()
+        addCancel(cancel)
+    }
+
+    /// 找不到 Mac。后台一直在试，找到就自动连上，按钮只是让它马上再试一次。
+    /// 以前没连过的（``known`` 为 false）：路由器可能屏蔽了 Bonjour，改走安装页的「打开外壳」。
+    func showNotFound(known: Bool, retry: @escaping () -> Void, cancel: (() -> Void)? = nil) {
+        show(
+            title: "找不到 Mac",
+            message: known
+                ? "\(StatusView.needs)\n找到后会自动连接"
+                : "用这台 iPad 的 Safari 打开 Mac 白板窗口里显示的安装页地址\n外壳会在后台继续查找",
+            busy: false
+        )
+        addButton("重试", action: retry)
+        addCancel(cancel)
+    }
+
+    private static let needs = "Mac 上的白板需要打开并和这台 iPad 在同一网络"
+
+    private func addCancel(_ cancel: (() -> Void)?) {
         if let cancel = cancel {
             addButton("取消", action: cancel)
         }
-    }
-
-    /// 5 秒内一台都没找到：路由器可能屏蔽了 Bonjour，改走安装页的「打开外壳」。
-    func showNotFound(retry: @escaping () -> Void) {
-        show(
-            title: "没有找到 Mac",
-            message: "用这台 iPad 的 Safari 打开 Mac 白板窗口里显示的安装页地址\n外壳会在后台继续查找",
-            busy: false
-        )
-        addButton("重新查找", action: retry)
-    }
-
-    func showError(_ text: String, retry: @escaping () -> Void, rediscover: @escaping () -> Void) {
-        show(title: "连不上白板", message: text, busy: false)
-        addButton("重试", action: retry)
-        addButton("重新查找 Mac", action: rediscover)
     }
 
     private func show(title text: String, message detail: String, busy: Bool) {
