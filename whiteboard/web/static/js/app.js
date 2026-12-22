@@ -37,6 +37,7 @@ import {
 import { ExportDialog } from "./ui-export.js";
 import { reportError, reportUncaughtErrors, setReportURL } from "/inksync/report.js";
 import { ImportDialog } from "./ui-import.js";
+import { dialogOpen } from "./ui-dialogs.js";
 import { PageScrubber } from "./page-scrubber.js";
 import { Lasso } from "./lasso.js";
 import { MacHover } from "./mac-hover.js";
@@ -227,6 +228,7 @@ class App extends InkPad {
     if (Array.isArray(msg.devices)) {
       this.devices = msg.devices;
       if (this.text) this.text.onDevices();
+      if (this.lasso) this.lasso.onDevices();
       this.ui.setDevices(msg.devices.filter((device) => device.id !== this.net.clientId));
     }
   }
@@ -280,6 +282,9 @@ class App extends InkPad {
 
   bindKeys() {
     addEventListener("keydown", (event) => {
+      // 白板被白板库、对话框盖着：看不见的笔迹不能动，快捷键都不收。已经有人处理过的也不收：
+      // 按 Esc 或回车关上白板库的那一下，到这里时白板库已经不在了
+      if (event.defaultPrevented || this.ui.gallery || dialogOpen() || this.appViewer) return;
       // 在输入框里打字时这些键归输入框：⌘Z 撤销的是打的字，⌘+ ⌘- 也不该缩放白板
       if (isTextField(event.target)) return;
       // 套索的选区在：⌘X ⌘C ⌘D ⌫ Esc 归它；拷贝过东西时 ⌘V 也归它
@@ -837,6 +842,7 @@ class App extends InkPad {
     this.ui.closeGallery();
     const { createInkPad } = await import("/inksync/inkpad.js");
     const close = () => {
+      this.appViewer = null;
       pad.destroy();
       overlay.remove();
       removeEventListener("keydown", onKey, true);

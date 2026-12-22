@@ -17,6 +17,7 @@ import { icon } from "./icons.js";
 import { startCardDrag } from "./dragsort.js";
 import { closeMenu, dropChromeFocus, menuOpen, showMenu } from "./ui-menu.js";
 import { leave } from "./motion.js";
+import { dialogOpen } from "./ui-dialogs.js";
 import { KIND_NAMES, boardLabel, iconButton } from "./ui-common.js";
 import { boardDate, dayStart, recentGroup } from "./library-days.js";
 import { barButton, macIcon } from "./mac-chrome.js";
@@ -95,10 +96,14 @@ const methods = {
       this.folderEdit = { name: this.pendingFolderEdit };
       this.pendingFolderEdit = null;
     }
-    if (this.gallery) this.renderBoards({ opening: false });
+    // 输入法正在选词：这时重建会把没上屏的字打断，等选完再画
+    if (this.composing) this.boardsStale = true;
+    else if (this.gallery) this.renderBoards({ opening: false });
   },
 
   closeGallery() {
+    this.composing = false;
+    this.boardsStale = false;
     this.opening = null;
     clearTimeout(this.openingTimer);
     // 正在起名的新文件夹，关界面就按当前输入的名字建好（和点别处一样）
@@ -251,6 +256,16 @@ const methods = {
       "data-side": this.sidebarHidden ? "hidden" : "",
     });
     this.gallery = gallery;
+    gallery.addEventListener("compositionstart", () => (this.composing = true));
+    gallery.addEventListener("compositionend", () => {
+      this.composing = false;
+      // 晚一步：有的浏览器先发 compositionend，再把字放进输入框
+      setTimeout(() => {
+        if (!this.boardsStale || this.composing || !this.gallery) return;
+        this.boardsStale = false;
+        this.renderBoards({ opening: false });
+      }, 0);
+    });
     if (!wasOpen) this.actions.onLibraryChange?.(); // 开着白板库时别的设备看到「没有在看这块白板」
     this.libSide = this.renderSidebar();
     this.libMain = el("main", { class: "lib-main" });
@@ -938,7 +953,8 @@ const methods = {
     const input = el("input", {
       class: "board-name editing",
       type: "text",
-      value: board.name || "",
+      // 打字途中名单变了会重建这一格：接着用已经打的字
+      value: this.renameText ?? (board.name || ""),
       placeholder: boardLabel(board),
       "aria-label": "白板名称",
       spellcheck: "false",
@@ -946,6 +962,9 @@ const methods = {
       "data-focus-key": `name:${board.id}`,
       onclick: (event) => event.stopPropagation(),
       ondblclick: (event) => event.stopPropagation(),
+      oninput: () => {
+        this.renameText = input.value;
+      },
       onkeydown: (event) => {
         if (isComposing(event)) return; // 输入法选词的回车不是「改完了」
         if (event.key === "Enter") {
@@ -977,6 +996,7 @@ const methods = {
   startRename(board) {
     closeMenu();
     this.renaming = board.id;
+    this.renameText = null;
     this.fillBoardGrid();
     const input = this.gallery && this.gallery.querySelector(`[data-focus-key="name:${CSS.escape(board.id)}"]`);
     if (input) {
@@ -1460,7 +1480,7 @@ const methods = {
   bindLibraryKeys() {
     if (this._libraryKeys) return;
     this._libraryKeys = (event) => {
-      if (!this.gallery || isComposing(event) || menuOpen()) return;
+      if (!this.gallery || isComposing(event) || menuOpen() || dialogOpen()) return;
       const field = event.target && event.target.closest && event.target.closest("input, textarea, select");
       const meta = event.metaKey || event.ctrlKey;
       const key = event.key.toLowerCase();

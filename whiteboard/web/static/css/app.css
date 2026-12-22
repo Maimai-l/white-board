@@ -1224,6 +1224,9 @@ input.board-name {
 .dialog.ask.locked { max-width: min(420px, calc(100vw - 48px)); }
 .ask-note { margin: 0; font-size: 12px; line-height: 1.5; color: var(--on-surface-variant); }
 
+/* 对话框打开时焦点在它身上（后面的按钮收不到回车），这不是走到某个按钮上，不描圈 */
+.dialog:focus { outline: none; }
+
 /* 居中不用 transform（进场动画 pop 也在改 transform，见 .export-dialog） */
 .dialog {
   position: absolute; inset: 0; margin: auto;

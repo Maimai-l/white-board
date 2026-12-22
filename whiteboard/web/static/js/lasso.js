@@ -234,7 +234,45 @@ export class Lasso {
       return;
     }
     text.select(null);
-    this.select(ids, false);
+    this.select(this.withoutLocked(ids), false);
+  }
+
+  /**
+   * 去掉别的设备正在编辑的文字框：它们不能挪、不能删，圈在一起也不行。去掉了就说一声是谁在改。
+   */
+  withoutLocked(ids) {
+    let holder = null;
+    const free = ids.filter((id) => {
+      const other = this.app.text.lockedBy(id);
+      holder = holder || other;
+      return !other;
+    });
+    if (holder) this.ui.message(`${holder.label} 正在编辑这个文字框`, "info", 2500);
+    return free;
+  }
+
+  /** 设备名单变了：选区里有框被别的设备开始编辑，就把它放开；正在拖的话那个框先回到原处。 */
+  onDevices() {
+    if (!this.selection) return;
+    const drag = this.drag;
+    if (drag) {
+      if (!drag.originals) return;
+      const held = drag.originals.filter((stroke) => this.app.text.lockedBy(stroke.id));
+      if (!held.length) return;
+      this.app.state.update(held);
+      this.app.renderer.requestFull();
+      drag.originals = drag.originals.filter((stroke) => !held.includes(stroke));
+      this.selection.ids = this.withoutLocked(this.selection.ids);
+      if (!drag.originals.length) {
+        this.cancelDrag();
+        this.clear();
+      }
+      return;
+    }
+    const ids = this.withoutLocked(this.selection.ids);
+    if (ids.length === this.selection.ids.length) return;
+    if (this.desk) this.choose(ids);
+    else this.select(ids, this.selection.bubble);
   }
 
   /** 白板内容变了（撤销、别的设备删了其中几笔）：选区里只留还在的，轮廓按现在的笔迹重算。 */
@@ -671,8 +709,8 @@ export class Lasso {
         this.render();
         return;
       }
-      const picked = lassoPick(this.app.state.strokes, drag.trail);
-      this.select(picked.map((stroke) => stroke.id), bubble);
+      const picked = lassoPick(this.app.state.strokes, drag.trail).map((stroke) => stroke.id);
+      this.select(this.withoutLocked(picked), bubble);
       return;
     }
     if (!drag.moved && drag.mode !== "pinch") {

@@ -28,3 +28,7 @@
   Mac 上侧栏、顶栏、右边是分开更新的，加东西时看 `syncNav`、`updateHead`、`renderMain` 各管哪块。
 - **Mac 顶栏左边 x < 80 的地方归窗口按钮**：绿灯画到 78，网页的按钮放进去就压着它、点不到。标题栏那一层虽然宽到 90，
   80 往右的点击照样落到网页上（在真窗口里用 `hitTest_` 和真点击试过）。浏览器里没有红绿灯，要在真窗口里看。
+- **盖在白板上的东西都要管键盘**：快捷键挂在 window 上，画面盖住了照样收得到。新加盖住白板的界面时，`app.js` 的
+  `bindKeys` 要认得它；在 window 捕获阶段听的几处互相拦不住（`stopPropagation` 对同一个目标没用），先挂上的先收到，
+  靠 `menuOpen()`、`dialogOpen()` 让开。关掉界面的那一下还会冒泡到白板，所以处理过的键都 `preventDefault`。
+- **白板库重画会换掉正在打字的输入框**：打了的字存在 `this.renameText`、`folderEdit.value`，输入法选词时（`composing`）先不重画。
