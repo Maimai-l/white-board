@@ -26,6 +26,14 @@ const MAC_ICONS = {
   browser: '<rect x="2.8" y="3.8" width="14.4" height="9.8" rx="1.6"/><path d="M7.4 16.6h5.2M10 13.6v3"/>',
   folder:
     '<path d="M2.8 6.2a1.6 1.6 0 0 1 1.6-1.6h3l1.7 1.9h6.5a1.6 1.6 0 0 1 1.6 1.6v6.5a1.6 1.6 0 0 1-1.6 1.6H4.4a1.6 1.6 0 0 1-1.6-1.6z"/>',
+  search: '<circle cx="8.8" cy="8.8" r="5"/><path d="m12.6 12.6 3.9 3.9"/>',
+  clock: '<circle cx="10" cy="10" r="7"/><path d="M10 6v4.2l2.8 1.6"/>',
+  list: '<path d="M4 5.6h12M4 10h12M4 14.4h12"/>',
+  back: '<path d="M12.2 4.4 6.6 10l5.6 5.6"/>',
+  sort: '<path d="M6.4 15.6V4.4M3.6 7.2l2.8-2.8 2.8 2.8M13.6 4.4v11.2M10.8 12.8l2.8 2.8 2.8-2.8"/>',
+  board: '<path d="M10 3.2v13.6M3.2 10h13.6M8 5.2l2-2 2 2M8 14.8l2 2 2-2M5.2 8l-2 2 2 2M14.8 8l2 2-2 2"/>',
+  note: '<path d="M5 4.6h10M5 8.2h10M10 11.4v5.4M7.6 14.6l2.4 2.4 2.4-2.4"/>',
+  doc: '<path d="M5.4 3h6.2L15 6.4V17H5.4zM11.4 3.2v3.4h3.4M7.8 10h4.6M7.8 13h4.6"/>',
   minus: '<path d="M5.6 10h8.8"/>',
   plus: '<path d="M5.6 10h8.8M10 5.6v8.8"/>',
   trash:
@@ -58,24 +66,25 @@ export function penIcon(kind, color) {
 
 /**
  * 顶栏和选项条上的按钮：没有 title（悬停提示是 watchTips 画的，带快捷键），aria-label 给读屏。
- * ``key`` 是快捷键，写在提示里。
+ * ``key`` 是快捷键，写在提示里；``label`` 是图标后面的字，``size`` 是图标的大小。
  */
-export function barButton(name, tip, onClick, { key = null, cls = "" } = {}) {
+export function barButton(name, tip, onClick, { key = null, cls = "", label = "", size = 20 } = {}) {
   return el("button", {
     class: `tb ${cls}`.trim(),
     type: "button",
     "aria-label": tip,
     "data-tip": tip,
     "data-key": key || undefined,
-    html: macIcon(name),
+    html: macIcon(name, size),
     onclick: onClick,
-  });
+  }, label ? [el("span", { class: "lbl", text: label })] : []);
 }
 
 /**
  * 悬停提示：指针停在带 data-tip 的东西上 0.6 秒，在它下面出一个深色小条（名字和快捷键）。
  * 刚收起一个提示的半秒内移到下一个，0.06 秒就出来，顺着一排按钮扫过去不用每个都等。
- * 手指、按下、离开窗口都收起；弹出了菜单的按钮（.open）不出提示。
+ * 手指、按下、离开窗口都收起；弹出了菜单的按钮（.open）不出提示。带 data-tip-cut 的（白板名）只在字被
+ * 截断时才出：名字全看得见，再说一遍是多余的。
  */
 export function watchTips(root) {
   let timer = 0;
@@ -100,6 +109,7 @@ export function watchTips(root) {
     timer = setTimeout(
       () => {
         if (!hit.isConnected || hit.classList.contains("open") || hit.disabled) return;
+        if (hit.dataset.tipCut !== undefined && hit.scrollWidth <= hit.clientWidth) return;
         node = el("div", { class: "tipbox", role: "tooltip" }, [
           document.createTextNode(hit.dataset.tip),
           hit.dataset.key ? el("kbd", { text: hit.dataset.key }) : null,

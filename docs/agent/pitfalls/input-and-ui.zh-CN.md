@@ -22,3 +22,7 @@
 - **Mac 的缩略图画布要和样式里的宽度一样**（一列 183、两列 85）：差一个像素，非高分屏上整张发虚。
 - **Mac 顶栏下的选项条（`#props`）**：面板、缩放菜单碰到它就从它下沿开（`placePanel`、showMenu 的 `avoid`），
   消息条在它下面（`--strip-bottom`）；导出调范围时和工具一起藏起来。
+- **`:is()` 的优先级取里面最高的那个**：往 `:is(.panel, .export-dialog)` 里加 `.dialog.ask`，整条规则压过了后面的
+  `.export-footer .lib-btn`，导出的按钮矮了 4 点。只往里加单类。
+- **白板库别处一变就整个重画**（`renderBoards`）：挂在某个按钮上的弹层，重画后要重新认按钮；
+  Mac 上侧栏、顶栏、右边是分开更新的，加东西时看 `syncNav`、`updateHead`、`renderMain` 各管哪块。

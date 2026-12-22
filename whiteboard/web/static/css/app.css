@@ -625,10 +625,7 @@ select:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
   transition: margin-left var(--motion);
 }
 .gallery.library[data-side="hidden"] .lib-side { margin-left: -232px; }
-/* Mac 窗口的红绿灯落在这一条里，所以它只是一块能拖动窗口的空白 */
 .lib-side-top { flex: none; height: 40px; display: flex; align-items: center; }
-/* Mac 上红绿灯浮在边栏顶上这一条里，和右边白板库的顶栏同高、同一条中线 */
-:root[data-chrome="bar"] .lib-side-top { height: 52px; margin: 0 -10px; }
 .lib-side-title { margin: 0; font-size: 30px; font-weight: 700; letter-spacing: -.02em; }
 .lib-nav-list { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 2px; overflow-y: auto; }
 .lib-nav {
@@ -697,8 +694,6 @@ select:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .lib-title { margin: 0; min-width: 0; font-size: 15px; font-weight: 600; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lib-note { white-space: nowrap; }
 .lib-head > * { flex-shrink: 0; }
-/* Mac 上顶栏 52 高，和编辑界面的顶栏、边栏顶上红绿灯那一条同高 */
-:root[data-chrome="bar"] .lib-head { height: 52px; min-height: 52px; padding-top: 0; padding-bottom: 0; }
 .lib-head > .lib-heading { flex-shrink: 1; }
 .lib-note { font-size: 12px; color: var(--on-surface-variant); }
 .lib-show-side { display: none; }
@@ -2534,6 +2529,7 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
  * 触摸设备（data-chrome="touch"）还是底部那一条，不受影响。
  */
 :root[data-chrome="bar"] {
+  --mac-win: #fff;
   --mac-bar: #f8f8f9;
   --mac-line: rgba(0, 0, 0, .1);
   --mac-fill: rgba(0, 0, 0, .05);
@@ -2562,6 +2558,7 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
 }
 @media (prefers-color-scheme: dark) {
   :root[data-chrome="bar"] {
+    --mac-win: #1d1d1f;
     --mac-bar: #29292c;
     --mac-line: rgba(255, 255, 255, .11);
     --mac-fill: rgba(255, 255, 255, .07);
@@ -2881,12 +2878,12 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
   :root[data-chrome="bar"] .menu-item.open .menu-shortcut { color: rgba(255, 255, 255, .78); }
 }
 
-/* 面板和导出、导入对话框里的字和按钮 */
-:root[data-chrome="bar"] .panel .group-title { font-size: 11px; color: var(--mac-text-2); }
+/* 面板、对话框、白板库和它的设置页里的字和按钮 */
+:root[data-chrome="bar"] :is(.panel, .lib-settings) .group-title { font-size: 11px; color: var(--mac-text-2); }
 :root[data-chrome="bar"] .panel .panel-title { font-size: 13px; }
-:root[data-chrome="bar"] .panel .panel-note { color: var(--mac-text-2); }
-:root[data-chrome="bar"] .panel .link { align-self: center; font-size: 13px; line-height: inherit; cursor: default; }
-:root[data-chrome="bar"] :is(.panel, .export-dialog) .lib-btn {
+:root[data-chrome="bar"] :is(.panel, .lib-settings) .panel-note { color: var(--mac-text-2); }
+:root[data-chrome="bar"] :is(.panel, .lib-settings) .link { align-self: center; font-size: 13px; line-height: inherit; cursor: default; }
+:root[data-chrome="bar"] :is(.panel, .export-dialog, .lib-settings, .lib-scroll, .ask) .lib-btn {
   height: 24px;
   padding: 0 11px;
   border-radius: 6px;
@@ -2894,23 +2891,23 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
   box-shadow: var(--mac-btn-edge);
   color: var(--mac-text);
 }
-:root[data-chrome="bar"] :is(.panel, .export-dialog) .lib-btn.small { height: 22px; padding: 0 9px; }
+:root[data-chrome="bar"] :is(.panel, .export-dialog, .lib-settings, .lib-scroll, .ask) .lib-btn.small { height: 22px; padding: 0 9px; }
 :root[data-chrome="bar"] .panel .lib-btn.clear-btn { color: var(--mac-danger); }
 
-/* 白板设置：每段一张浅灰的卡，一行 36，行和行之间一道从文字开始的细线 */
+/* 白板设置和白板库的设置页：每段一张浅灰的卡，一行 36，行和行之间一道从文字开始的细线 */
 :root[data-chrome="bar"] .panel-section { gap: 7px; }
-:root[data-chrome="bar"] .panel .perm-list,
-:root[data-chrome="bar"] .panel .store-list,
+:root[data-chrome="bar"] :is(.panel, .lib-settings) .perm-list,
+:root[data-chrome="bar"] :is(.panel, .lib-settings) .store-list,
 :root[data-chrome="bar"] .panel-section > .home-row {
   gap: 0;
   border-radius: 9px;
   background: var(--mac-group);
   box-shadow: inset 0 0 0 1px var(--mac-line-2);
 }
-:root[data-chrome="bar"] .panel .perm-row,
-:root[data-chrome="bar"] .panel .store-list .panel-row,
-:root[data-chrome="bar"] .panel .home-row { position: relative; height: 36px; padding: 0 12px; gap: 10px; cursor: default; }
-:root[data-chrome="bar"] .panel :is(.perm-row + .perm-row, .store-list .panel-row + .panel-row)::before {
+:root[data-chrome="bar"] :is(.panel, .lib-settings) .perm-row,
+:root[data-chrome="bar"] :is(.panel, .lib-settings) .store-list .panel-row,
+:root[data-chrome="bar"] :is(.panel, .lib-settings) .home-row { position: relative; height: 36px; padding: 0 12px; gap: 10px; cursor: default; }
+:root[data-chrome="bar"] :is(.panel, .lib-settings) :is(.perm-row + .perm-row, .store-list .panel-row + .panel-row)::before {
   content: "";
   position: absolute;
   left: 12px;
@@ -2919,9 +2916,9 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
   height: 1px;
   background: var(--mac-line-2);
 }
-:root[data-chrome="bar"] .panel .perm-title { color: var(--mac-text); }
-:root[data-chrome="bar"] .panel .panel-row-icon { color: var(--mac-text-2); }
-:root[data-chrome="bar"] .panel .perm-row input[type="checkbox"] {
+:root[data-chrome="bar"] :is(.panel, .lib-settings) .perm-title { color: var(--mac-text); }
+:root[data-chrome="bar"] :is(.panel, .lib-settings) .panel-row-icon { color: var(--mac-text-2); }
+:root[data-chrome="bar"] :is(.panel, .lib-settings) .perm-row input[type="checkbox"] {
   width: 32px;
   height: 19px;
   border-radius: 10px;
@@ -2929,15 +2926,15 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
   box-shadow: none;
   cursor: default;
 }
-:root[data-chrome="bar"] .panel .perm-row input[type="checkbox"]:checked { background: var(--primary); }
-:root[data-chrome="bar"] .panel .perm-row input[type="checkbox"]::after {
+:root[data-chrome="bar"] :is(.panel, .lib-settings) .perm-row input[type="checkbox"]:checked { background: var(--primary); }
+:root[data-chrome="bar"] :is(.panel, .lib-settings) .perm-row input[type="checkbox"]::after {
   left: 2px;
   top: 2px;
   width: 15px;
   height: 15px;
   box-shadow: 0 .5px 2px rgba(0, 0, 0, .3);
 }
-:root[data-chrome="bar"] .panel .perm-row input[type="checkbox"]:checked::after { transform: translateX(13px); }
+:root[data-chrome="bar"] :is(.panel, .lib-settings) .perm-row input[type="checkbox"]:checked::after { transform: translateX(13px); }
 
 /* 背景的样张：4:3 的小纸，深色外观下也是白的；选中的隔一道缝再一圈强调色 */
 :root[data-chrome="bar"] .panel .bg-opts { gap: 8px; }
@@ -3008,6 +3005,205 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
   font-variant-numeric: tabular-nums;
 }
 .panel-connect .panel-links { gap: 16px; margin-top: 12px; padding-top: 11px; border-top: 1px solid var(--mac-line-2); }
+
+/* 白板库（原型的 .lib）：侧栏 220、浅灰，选中的那行一层灰底；顶上一条和白板的顶栏同高同色；下面是格子或列表。
+   触摸设备用上面那一份，不受影响。卡片拖起来时会挪到界面根节点上（dragsort.js），所以它的规则不带 .gallery */
+:root[data-chrome="bar"] .gallery.library { background: var(--mac-win); color: var(--mac-text); line-height: 1.35; }
+:root[data-chrome="bar"] .gallery.opening { animation: fade 160ms linear; }
+:root[data-chrome="bar"] .gallery.leaving { animation-timing-function: linear; }
+:root[data-chrome="bar"] .lib-side { box-sizing: border-box; flex-basis: 220px; min-width: 0; padding: 0 10px 10px; background: var(--mac-side); border-right-color: var(--mac-line); }
+/* 红绿灯落在这一条里，返回按钮挨着它；其余的地方能拖动窗口 */
+:root[data-chrome="bar"] .lib-side-top { height: 52px; margin: 0 -10px; padding: 0 8px 0 max(10px, calc(var(--lights) - 4px)); }
+:root[data-chrome="bar"] .lib-back { flex: 0 1 auto; min-width: 0; max-width: none; margin: 0; padding: 0 8px 0 3px; gap: 1px; color: var(--mac-text); }
+:root[data-chrome="bar"] .lib-back .mic { stroke-width: 1.8; color: var(--mac-text-2); }
+:root[data-chrome="bar"] :is(.lib-back, .lib-new) .lbl { font-size: 13px; }
+:root[data-chrome="bar"] .lib-back:active { opacity: 1; }
+:root[data-chrome="bar"] .lib-nav-list { gap: 0; margin: 0 -10px; padding: 0 10px; }
+:root[data-chrome="bar"] .lib-nav { height: 28px; padding: 0 8px; gap: 7px; color: var(--mac-text); }
+:root[data-chrome="bar"] .lib-nav.current { background: var(--mac-fill-2); color: var(--mac-text); font-weight: inherit; }
+:root[data-chrome="bar"] .lib-nav-icon { width: 16px; height: 16px; }
+:root[data-chrome="bar"] :is(.lib-nav-count, .lib-nav.current .lib-nav-count) { color: var(--mac-text-3); }
+:root[data-chrome="bar"] .lib-nav.drop-target { background: var(--primary); color: var(--on-primary); }
+:root[data-chrome="bar"] .lib-nav.drop-target :is(.lib-nav-icon, .lib-nav-count) { color: var(--on-primary); }
+:root[data-chrome="bar"] .lib-nav.editing { background: none; }
+:root[data-chrome="bar"] .lib-nav-edit { height: 20px; background: var(--mac-field); color: var(--mac-text); }
+:root[data-chrome="bar"] .lib-side-head { height: 20px; margin: 18px 0 4px; padding: 0 2px 0 8px; }
+:root[data-chrome="bar"] .lib-side-head h2 { font-size: 11px; color: var(--mac-text-3); }
+:root[data-chrome="bar"] .lib-side-add { height: 20px; min-width: 20px; padding: 0; color: var(--mac-text-2); }
+:root[data-chrome="bar"] .lib-side-spacer { min-height: 18px; }
+
+:root[data-chrome="bar"] .lib-head {
+  box-sizing: border-box;
+  height: 52px;
+  min-height: 52px;
+  gap: 10px;
+  padding: 0 12px 0 20px;
+  background: var(--mac-bar);
+  border-bottom-color: var(--mac-line);
+}
+:root[data-chrome="bar"] .lib-title { letter-spacing: 0; }
+:root[data-chrome="bar"] .lib-note { color: var(--mac-text-2); font-variant-numeric: tabular-nums; }
+:root[data-chrome="bar"] .lib-seg { gap: 1px; padding: 0; background: none; }
+:root[data-chrome="bar"] .lib-seg button { height: 28px; border-radius: 6px; padding: 0; color: var(--mac-text-2); }
+:root[data-chrome="bar"] .lib-seg button[aria-checked="true"] { background: var(--mac-fill-2); color: var(--mac-text); }
+:root[data-chrome="bar"] .lib-sort { gap: 0; padding: 0; color: var(--mac-text); }
+:root[data-chrome="bar"] .lib-new { padding: 0 9px 0 5px; }
+:root[data-chrome="bar"] .lib-head .search-box { flex: 0 1 190px; box-sizing: border-box; padding: 0 8px; background: var(--mac-fill); color: var(--mac-text-2); }
+:root[data-chrome="bar"] .lib-head .search-box:focus-within {
+  background: var(--mac-field);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 34%, transparent);
+}
+:root[data-chrome="bar"] .board-search { padding: 0; color: var(--mac-text); }
+:root[data-chrome="bar"] .board-search::placeholder { color: var(--mac-text-3); }
+@media (hover: hover) {
+  :root[data-chrome="bar"] .lib-nav:not(.current, .editing, .drop-target):hover { background: var(--mac-fill); }
+  :root[data-chrome="bar"] :is(.lib-back, .lib-sort):hover { background: var(--mac-fill); }
+  :root[data-chrome="bar"] .lib-seg button:not([aria-checked="true"]):hover { background: var(--mac-fill); color: var(--mac-text); }
+}
+:root[data-chrome="bar"] :is(.lib-back, .lib-sort):is(:active, .open),
+:root[data-chrome="bar"] .lib-nav:active { background: var(--mac-fill-2); }
+
+/* 一段一个小标题（今天、本周、更早），没有小标题的格子离顶上一条远一些 */
+:root[data-chrome="bar"] .lib-scroll { gap: 0; padding: 4px 20px 28px; }
+:root[data-chrome="bar"] :is(.lib-section-title, .lib-row-group) { margin: 18px 0 11px; padding: 0; font-size: 11px; font-weight: 600; color: var(--mac-text-2); }
+:root[data-chrome="bar"] .gallery-grid { grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 22px 20px; }
+:root[data-chrome="bar"] .lib-section > .gallery-grid:first-child,
+:root[data-chrome="bar"] .lib-scroll > .gallery-grid { padding-top: 18px; }
+
+:root[data-chrome="bar"] .board-item { color: var(--mac-text); line-height: 1.35; outline: none; }
+/* 缩略图里已经留了边，铺满 4:3 的一格；文档是灰底上放着一页纸 */
+:root[data-chrome="bar"] .board-card {
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background-color: #fff;
+  box-shadow: var(--mac-card);
+  transition: translate var(--t-hover) var(--ease-out), box-shadow var(--t-hover);
+}
+:root[data-chrome="bar"] .board-card.doc { padding: 12px 0; background-color: #ececf0; }
+:root[data-chrome="bar"] .board-card.selected:not(.mini) { box-shadow: 0 0 0 2px var(--mac-win), 0 0 0 4.5px var(--primary); }
+:root[data-chrome="bar"] .board-item:focus-visible > .board-card:not(.mini, .selected) { box-shadow: 0 0 0 2px var(--mac-win), 0 0 0 4px var(--mac-text-3); }
+:root[data-chrome="bar"] .board-card.add { background: var(--mac-fill); color: var(--mac-text-2); }
+:root[data-chrome="bar"] .board-meta { align-items: flex-start; gap: 0; margin-top: 8px; }
+:root[data-chrome="bar"] .board-name { max-width: 100%; margin-left: -1px; padding: 1px 6px; border-radius: 4px; font-weight: 400; }
+:root[data-chrome="bar"] .board-item.selected > .board-meta > .board-name:not(input) { background: var(--primary); color: var(--on-primary); }
+:root[data-chrome="bar"] input.board-name { box-sizing: border-box; height: 20px; margin: 0 0 0 -1px; padding: 0 5px; background: var(--mac-field); color: var(--mac-text); }
+:root[data-chrome="bar"] .board-sub { gap: 5px; padding: 1px 5px 0; font-size: 11px; color: var(--mac-text-2); font-variant-numeric: tabular-nums; }
+:root[data-chrome="bar"] .board-kind { width: 12px; height: 12px; color: var(--mac-text-3); }
+@media (hover: hover) {
+  :root[data-chrome="bar"] .board-item:hover .board-card:not(.mini) { transform: none; }
+  :root[data-chrome="bar"] .board-item:not(.selected):hover > .board-card:not(.mini) { translate: 0 -1px; box-shadow: 0 0 0 .5px rgba(0, 0, 0, .16), 0 4px 12px rgba(0, 0, 0, .12); }
+}
+
+/* 列表：一行 30，隔行一道淡灰，选中的整行是强调色 */
+:root[data-chrome="bar"] .lib-row {
+  box-sizing: border-box;
+  grid-template-columns: minmax(180px, 1fr) 150px 120px 90px;
+  height: 30px;
+  padding: 0 8px;
+}
+:root[data-narrow][data-chrome="bar"] .lib-row { grid-template-columns: minmax(120px, 1fr) 96px 96px 36px; }
+:root[data-chrome="bar"] .lib-row.head { height: 26px; margin: 10px 0 4px; padding: 0 8px; font-size: 11px; color: var(--mac-text-2); border-bottom-color: var(--mac-line); }
+:root[data-chrome="bar"] .lib-row.board-item:nth-child(odd) { background: var(--mac-fill); }
+:root[data-chrome="bar"] .lib-cell-name { gap: 9px; }
+:root[data-chrome="bar"] .lib-cell { color: var(--mac-text-2); font-variant-numeric: tabular-nums; }
+:root[data-chrome="bar"] .lib-row .board-name { margin: 0; padding: 0; }
+:root[data-chrome="bar"] .lib-row input.board-name { flex: 1; min-width: 0; margin-left: -5px; padding: 0 5px; }
+:root[data-chrome="bar"] .board-card.mini { box-sizing: border-box; width: 26px; height: 20px; border-radius: 3px; }
+:root[data-chrome="bar"] .board-card.mini.doc { padding: 2px 0; }
+:root[data-chrome="bar"] .lib-row.board-item.selected { background: var(--primary); color: var(--on-primary); }
+:root[data-chrome="bar"] .lib-row.selected .lib-cell { color: rgba(255, 255, 255, .8); }
+:root[data-chrome="bar"] .lib-row.board-item:focus-visible { box-shadow: inset 0 0 0 2px var(--mac-text-3); }
+@media (hover: hover) {
+  :root[data-chrome="bar"] .lib-row.board-item:not(.selected):hover { background: var(--mac-fill-2); }
+}
+
+/* 空的：一句话在正中间，下面一个普通按钮 */
+:root[data-chrome="bar"] .lib-scroll > .gallery-empty { flex: none; height: 70%; margin: 0; justify-content: center; gap: 12px; font-size: 13px; font-weight: 400; color: var(--mac-text-2); }
+:root[data-chrome="bar"] .lib-scroll > .gallery-empty .lib-btn { height: 28px; padding: 0 14px; }
+/* 回收站顶上：说明在左，清空在右 */
+.lib-trash-note { flex: none; display: flex; align-items: center; justify-content: space-between; margin-top: 14px; padding-bottom: 12px; border-bottom: 1px solid var(--mac-line-2); }
+:root[data-chrome="bar"] .lib-hint { margin: 0; color: var(--mac-text-2); }
+
+/* 新建白板：弹出面板里三行，左边一张小纸，右边名字和一句说明 */
+:root[data-chrome="bar"] .lib-new-panel {
+  box-sizing: border-box;
+  width: 236px;
+  padding: 6px;
+  gap: 0;
+  border: 0;
+  border-radius: 12px;
+  background: var(--mac-raised);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: var(--mac-pop-shadow);
+  color: var(--mac-text);
+  line-height: 1.3;
+}
+:root[data-chrome="bar"] .lib-new-panel:not(.leaving) { animation-name: pop-in; }
+:root[data-chrome="bar"] .kind-tile { flex-direction: row; gap: 11px; padding: 7px 9px; border-radius: 7px; color: var(--mac-text); font-size: 13px; text-align: left; }
+.kind-pic { flex: none; width: 34px; height: 26px; border-radius: 4px; background: #fff; box-shadow: var(--mac-card); display: grid; place-items: center; color: #8e8e93; }
+.kind-text { display: flex; flex-direction: column; }
+.kind-note { font-size: 11px; color: var(--mac-text-2); }
+.kind-sep { height: 1px; margin: 5px 9px; background: var(--mac-line); }
+@media (hover: hover) {
+  :root[data-chrome="bar"] .kind-tile:hover { background: var(--mac-fill); }
+}
+:root[data-chrome="bar"] .kind-tile:active { background: var(--mac-fill-2); }
+
+/* 白板库的设置页（原型的 .prefs）：每段一张卡，行和开关用的是面板那一份 */
+:root[data-chrome="bar"] .lib-settings { box-sizing: border-box; width: 100%; max-width: 468px; padding: 8px 0 20px; gap: 0; }
+:root[data-chrome="bar"] .settings-section { gap: 7px; margin-top: 22px; }
+:root[data-chrome="bar"] .settings-title { margin: 0 0 0 12px; font-size: 11px; color: var(--mac-text-2); }
+:root[data-chrome="bar"] .settings-card { gap: 0; padding: 0; border-radius: 9px; background: var(--mac-group); box-shadow: inset 0 0 0 1px var(--mac-line-2); }
+:root[data-chrome="bar"] .settings-card > :is(.perm-list, .store-list, .home-row) { background: none; box-shadow: none; }
+:root[data-chrome="bar"] .settings-card > .panel-title,
+:root[data-chrome="bar"] .settings-card > .panel-row:not(.home-row) { margin: 0; padding: 8px 12px; }
+:root[data-chrome="bar"] .settings-card.connect { gap: 16px; padding: 14px; align-items: stretch; }
+:root[data-chrome="bar"] .settings-card.connect .connect-qr { box-sizing: border-box; padding: 0; border-radius: 8px; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .1); }
+:root[data-chrome="bar"] .settings-connect { gap: 8px; }
+:root[data-chrome="bar"] .settings-connect .panel-row.boxed { box-sizing: border-box; height: 28px; padding: 0 3px 0 9px; border-radius: 7px; background: var(--mac-fill); box-shadow: none; font-variant-numeric: tabular-nums; }
+:root[data-chrome="bar"] .settings-connect .panel-links { gap: 16px; margin-top: auto; padding: 0; }
+/* 小标题「已连接」只给读屏：下面不是设备就是「没有连接的设备」，看得出来 */
+:root[data-chrome="bar"] .settings-connect .group-title { position: absolute; pointer-events: none; clip-path: inset(50%); }
+:root[data-chrome="bar"] .settings-connect .device-row { min-height: 34px; color: var(--mac-text); }
+:root[data-chrome="bar"] .settings-connect .device-icon { color: var(--mac-text-2); }
+:root[data-chrome="bar"] .settings-connect .device-text { gap: 0; line-height: 1.3; }
+:root[data-chrome="bar"] .settings-connect .device-place { font-size: 11px; color: var(--mac-text-2); }
+
+/* 确认框（原型的 .sheet.confirm）：260 宽，只有字和两个一样宽的按钮 */
+:root[data-chrome="bar"] .dialog.ask {
+  box-sizing: border-box;
+  gap: 5px;
+  width: 260px;
+  padding: 20px 16px 16px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--mac-raised);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: var(--mac-pop-shadow);
+  color: var(--mac-text);
+  line-height: 1.35;
+  animation-name: pop-in;
+}
+:root[data-chrome="bar"] .dialog.ask.locked { width: 300px; }
+:root[data-chrome="bar"] .ask-text { color: inherit; }
+:root[data-chrome="bar"] .ask-note { line-height: inherit; color: var(--mac-text-2); }
+:root[data-chrome="bar"] .ask-actions { margin-top: 11px; }
+:root[data-chrome="bar"] .dialog.ask .lib-btn { height: 28px; }
+:root[data-chrome="bar"] .dialog.ask .lib-btn:is(.primary, .danger) { box-shadow: 0 .5px 1.5px rgba(0, 0, 0, .2); }
+:root[data-chrome="bar"] .dialog.ask .lib-btn.primary { background: var(--primary); color: var(--on-primary); }
+:root[data-chrome="bar"] .dialog.ask .lib-btn.danger { background: var(--mac-danger); color: #fff; }
+
+/* 菜单里的灰色小标题；放不下的菜单在里面滚 */
+.menu-cap { height: 20px; padding: 0 10px; display: flex; align-items: center; font-size: 11px; font-weight: 600; color: var(--mac-text-3); }
+.menu-cap.marked { padding-left: 24px; }
+:root[data-chrome="bar"] .menu { box-sizing: border-box; max-height: calc(100vh - 16px); overflow-y: auto; }
+:root[data-chrome="bar"] .menu > * { flex-shrink: 0; }
+
+/* 拖着文件经过白板库：盖一层半透的窗口底色，深色外观下也是深的 */
+:root[data-chrome="bar"] .drop-zone.in-library { background: color-mix(in srgb, var(--primary) 6%, color-mix(in srgb, var(--mac-win) 80%, transparent)); }
 
 /* 调整页框时蒙的那一层不盖顶栏：深色外观下蒙过的顶栏是灰白色的，图标看不清 */
 :root[data-chrome="bar"] .export-veil { clip-path: inset(var(--top-inset) 0 0 0); }
@@ -3174,12 +3370,8 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
   #props .width-opt:not(.active):hover,
   #props .seg button:not(.is-on):hover { background: var(--fill); }
 }
-/* 白板库边栏照访达：选中的那行不加粗，图标 16 点、线细一点（用户拿访达边栏对比过） */
-:root[data-chrome="bar"] .lib-nav.current { font-weight: inherit; }
-:root[data-chrome="bar"] .lib-nav-icon svg { width: 16px; height: 16px; stroke-width: 1.6; }
 /* 按钮里的字（工具键字母、按钮文字）也跟着系统字体：浏览器给按钮另配了字体，不继承 */
 :root[data-chrome="bar"] button { font-family: inherit; }
-/* 白板名、按钮文字和访达的文件名一样是常规体；加粗的只有标题 */
-:root[data-chrome="bar"] .board-name,
+/* 按钮文字是常规体；加粗的只有标题 */
 :root[data-chrome="bar"] .lib-btn,
 :root[data-chrome="bar"] .lib-btn span { font-weight: 400; }

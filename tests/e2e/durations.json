@@ -24,6 +24,7 @@
  "test_library_settings.py": 7.0,
  "test_locked.py": 4.1,
  "test_mac_bar.py": 10.0,
+ "test_mac_library.py": 40.0,
  "test_mac_offline.py": 118.0,
  "test_mac_export.py": 30.0,
  "test_mac_panels.py": 40.0,

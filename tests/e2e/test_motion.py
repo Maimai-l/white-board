@@ -26,7 +26,7 @@ NATIVE = """
 TAG = """([root, start]) => {
   const roots = [...document.querySelectorAll(root)];
   const picks = 'button, select, input[type=checkbox], input[type=radio], .board-item, label.export-radio';
-  const skip = '.active, .is-on, .current, .selected, :disabled, [aria-current], [aria-pressed=true], .lib-nav-edit';
+  const skip = '.active, .is-on, .current, .selected, :disabled, [aria-current], [aria-pressed=true], [aria-checked=true], .lib-nav-edit';
   const found = [];
   for (const scope of roots) {
     for (const node of scope.querySelectorAll(picks)) {

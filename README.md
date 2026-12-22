@@ -443,13 +443,13 @@ The kind is chosen when a board is created and cannot change. In 新建白板 (N
 
 白板库 (Library; on the left of the title bar on the Mac, at the top left on the iPad) opens the library. It needs the Manage boards permission. It opens at the folder that holds the current board (or at 最近, Recent, when the board is in no folder), with the current board selected.
 
-The back button at the left end of the top bar shows the name of the board being edited (for example 「‹ 物理笔记」). Clicking or tapping it closes the library and returns to that board; a long name is cut short. If another device switches boards while the library is open, the button switches to that board. On the iPad it sits on its own row above the large title, like the system navigation bar.
+The back button shows the name of the board being edited (for example 「‹ 物理笔记」). Clicking or tapping it closes the library and returns to that board; a long name is cut short. If another device switches boards while the library is open, the button switches to that board. On the Mac it is at the top of the sidebar, next to the window buttons; its tooltip shows the full name. On the iPad it sits on its own row above the large title, like the system navigation bar.
 
 **Sidebar**
 
 | Item | Content |
 | --- | --- |
-| 最近 (Recent) | Every board by modification time, grouped into 今天 (Today), 本周 (This week) and 更早 (Earlier). |
+| 最近 (Recent) | Every board by modification time, grouped into 今天 (Today), 本周 (This week) and 更早 (Earlier). The groups follow the date and time zone of the device: 今天 starts at midnight, 本周 is the six days before today (seven days with today, not the calendar week), and everything before that is 更早. On the Mac, the groups move on at midnight while the library stays open. |
 | 全部白板 (All boards) | Every board, with the count. |
 | 文件夹 (Folders) | One row per folder with its count, sorted by name. |
 | 应用 (Apps) | One row per installed app; lists the app's boards page by page and opens them read-only. Shown only when apps are installed. |
@@ -460,10 +460,10 @@ On the iPad, the button at the top left hides and shows the sidebar. On a narrow
 **Header**
 
 - The title, followed by 已选择 N 项 (N selected) when several boards are selected.
-- View: icons (thumbnail grid) or list (name, folder and modification time columns). Remembered on the device.
-- Sort: 修改时间 (Date modified), 名称 (Name) or 手动排列 (Manual), remembered on the device. 最近 and the trash have no sort menu.
+- View: icons (thumbnail grid) or list. On the Mac, the list has name, modification time (deletion time in the trash), folder and kind columns; on the iPad, name, folder and modification time. Remembered on the device.
+- Sort: 修改时间 (Date modified), 名称 (Name) or 手动排列 (Manual), remembered on the device. 最近 and the trash have no sort menu. On the Mac, the sort order is behind an icon button, and search results are always sorted by modification time.
 - Search: matches the name, the default name, the folder and the document's original file name across all boards, and shows a flat list. Escape clears the search.
-- 新建白板 (New board): a popover with 向下延伸, which creates a note board, and 四向延伸, which creates an infinite board. A board created inside a folder goes into that folder. In the trash, the button is 清空回收站 (Empty trash) instead.
+- 新建白板 (New board): a popover with 向下延伸, which creates a note board, 四向延伸, which creates an infinite board, and 导入 PDF 或图片… (Import PDF or image). On the Mac, the two kinds are labeled 笔记 (Note) and 白板 (Board). A board created inside a folder goes into that folder. The trash has 清空回收站 (Empty trash) instead: on the Mac at the top of the list while the trash is not empty, on the iPad in place of the button.
 
 **Board cards** show the thumbnail, the name, a kind icon (extends downward, extends in four directions, or document) and the time of the last stroke: today shows only the time, yesterday shows 昨天 (yesterday) and the time, and this year omits the year. Unnamed boards show a default name (白板, 笔记). Boards created from a PDF or an image are named after the file, without the extension.
 
@@ -480,7 +480,7 @@ The board menu:
 | --- | --- |
 | 打开 (Open) | Opens the board. |
 | 重命名 (Rename) | Turns the name into a text field. Return or clicking elsewhere commits, Escape cancels, and an empty name returns to the default. Return and Escape during IME composition are left to the input method. |
-| 移到文件夹 ▸ (Move to folder) | Submenu: 不放在文件夹中 (not in a folder), each folder, and 新建文件夹 (New folder), which creates a folder, moves the board into it and starts editing the folder's name. |
+| 移到文件夹 (Move to folder) | Each folder, 不放在文件夹中 (not in a folder), and 新建文件夹 (New folder), which creates a folder, moves the board into it and starts editing the folder's name. On the Mac, up to 8 folders are listed directly in the menu under this heading; with more folders, and on the iPad, they are in a submenu. |
 | 复制 (Duplicate) | Makes a copy with the same ink, background and folder, right after the original. Its name is the original's name followed by 「 副本」 (copy), for example 「讲义 副本」; a document board is copied with its original file. The current board does not change. |
 | 导出… (Export) | Switches to the board and opens the export dialog; needs the Export board permission. |
 | 移到回收站 (Move to Trash) | Does not ask for confirmation. |
@@ -492,6 +492,7 @@ Right-clicking the background opens a menu with 新建白板 (New board, ⌘N), 
 | Key | Action |
 | --- | --- |
 | Return, ⌘O, ⌘↓ | Opens the selected board |
+| Tab | Moves the focus through the sidebar, the header and the boards; Return opens the focused board |
 | ⌘⌫ | Moves the selected boards to the trash |
 | ⌘F | Moves to the search field |
 | Esc | Clears the selection; pressed again, closes the library |
