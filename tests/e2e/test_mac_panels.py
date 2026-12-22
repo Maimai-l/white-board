@@ -203,6 +203,25 @@ def test_the_storage_path_shows_whole_when_pointed_at(browser, server):
     assert tip.inner_text() == "/Users/me/Documents/白板"
 
 
+def test_the_home_choice_is_a_named_row_in_its_own_card(browser, server):
+    """装了应用时多一段「首页」：名字在左、下拉框在右，和别的段一样是一张卡。"""
+    mac = prepare(new_page(browser, viewport=(1180, 820)))
+    mac.add_init_script(NATIVE_WITH_URL.replace("apps: []", "apps: ['物理', '错题本']"))
+    mac.goto(f"http://127.0.0.1:{server.port}/?role=mac")
+    wait_online(mac)
+    mac.wait_for_function("() => whiteboard.ui.info && whiteboard.ui.info.native === true")
+    panel = open_settings(mac)
+    section = panel.locator('section:has(> .group-title:text-is("首页"))')
+    card = section.locator(":scope > :not(.group-title)").bounding_box()
+    name = section.locator(':text-is("其他设备打开时进入")').bounding_box()
+    choice = section.locator("select")
+    assert choice.locator("option").all_inner_texts() == ["白板", "物理", "错题本"]
+    c = choice.bounding_box()
+    assert (round(card["width"]), round(card["height"])) == (272, 36)
+    assert abs(name["x"] - card["x"] - 12) < 1 and abs(card["x"] + card["width"] - c["x"] - c["width"] - 12) < 1
+    assert abs(middle_y(name) - middle_y(c)) < 1
+
+
 # ------------------------------------------------------------------- 连接其他设备
 
 
