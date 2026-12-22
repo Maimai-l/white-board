@@ -36,6 +36,30 @@ class Replay:
 
 REPLAYS: List[Replay] = [
     Replay(
+        "keys-behind-export",
+        "Mac 导出对话框开着时按 ⌘Z，撤销的是后面白板上看不见的笔迹（025 第四步）",
+        "whiteboard/web/static/js/ui-export.js",
+        "        if (this.desk) event.stopPropagation();\n",
+        "",
+        ["tests/e2e/test_mac_export.py::test_shortcuts_do_not_reach_the_board_behind_the_dialog"],
+    ),
+    Replay(
+        "keys-behind-import",
+        "Mac 导入对话框开着时按 ⌘Z，撤销的是后面白板上看不见的笔迹（025 第四步）",
+        "whiteboard/web/static/js/ui-import.js",
+        "        // 和导出对话框一样：后面的白板不收快捷键\n        event.stopPropagation();\n",
+        "",
+        ["tests/e2e/test_mac_export.py::test_shortcuts_do_not_reach_the_board_behind_the_import_dialog"],
+    ),
+    Replay(
+        "adjust-veil-over-bar",
+        "Mac 深色外观下调整页框时，顶栏被蒙成灰白色（025 第四步）",
+        "whiteboard/web/static/css/app.css",
+        ':root[data-chrome="bar"] .export-veil { clip-path: inset(var(--top-inset) 0 0 0); }',
+        "",
+        ["tests/e2e/test_mac_export.py::test_adjusting_the_pages_leaves_the_title_bar_as_it_is"],
+    ),
+    Replay(
         "settings-foot-misaligned",
         "Mac 白板设置最下面「所有设置…」比旁边的「清空白板…」偏上（025 第三步）",
         "whiteboard/web/static/css/app.css",

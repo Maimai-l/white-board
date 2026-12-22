@@ -10,6 +10,7 @@ import { icon } from "./icons.js";
 import { formatPages, parsePages } from "./page-range.js";
 import { el } from "/inksync/util.js";
 import { leave } from "./motion.js";
+import { countText, thumbSize } from "./ui-common.js";
 
 // 缩略图宽度（像素，两列）和从服务端要的图宽（高分屏上也清楚）
 const THUMB_WIDTH = 98;
@@ -23,6 +24,7 @@ export class ImportDialog {
   /** ``staged``：/api/doc/stage 的回复（stage、name、total、pages）。 */
   constructor(ui, staged) {
     this.ui = ui;
+    this.desk = !ui.touchDevice;
     this.staged = staged;
     this.total = staged.pages.length;
     this.selected = new Set(staged.pages.map((_page, index) => index));
@@ -61,13 +63,13 @@ export class ImportDialog {
     this.pageErrorLine = el("div", { class: "export-range-error", role: "alert" });
     const pages = el("div", { class: "export-range", role: "radiogroup", "aria-label": "页面" }, [
       el("label", { class: "export-radio" }, [this.allRadio, el("span", { text: `全部 ${this.total} 页` })]),
-      el("label", { class: "export-radio" }, [this.customRadio, el("span", { text: "范围" }), this.pageField]),
+      el("label", { class: "export-radio" }, [this.customRadio, el("span", { text: this.desk ? "页码" : "范围" }), this.pageField]),
       this.pageErrorLine,
       el("label", { class: "export-radio top" }, [
         this.pickedRadio,
         el("span", { class: "export-radio-text" }, [
           el("span", { text: "所选的页" }),
-          el("span", { class: "export-radio-note", text: "从边栏选择页面" }),
+          this.desk ? null : el("span", { class: "export-radio-note", text: "从边栏选择页面" }),
         ]),
       ]),
     ]);
@@ -107,6 +109,9 @@ export class ImportDialog {
       } else if (event.key === "Enter" && !this.primary.disabled && event.target !== this.pageField) {
         event.preventDefault();
         this.finish(true);
+      } else if (this.desk) {
+        // 和导出对话框一样：后面的白板不收快捷键
+        event.stopPropagation();
       }
     };
   }
@@ -124,7 +129,7 @@ export class ImportDialog {
         height: String(thumbHeight),
         src: `/api/doc/stage/${encodeURIComponent(this.staged.stage)}/${index}?w=${THUMB_FETCH}`,
       });
-      const thumb = el("div", { class: "export-thumb", style: { width: `${THUMB_WIDTH}px`, height: `${thumbHeight}px` } }, [image]);
+      const thumb = el("div", { class: "export-thumb", style: thumbSize(this.desk, THUMB_WIDTH, thumbHeight) }, [image]);
       const check = el("span", { class: "export-check" }, [
         el("span", { class: "export-check-box", html: icon("check", 10) }),
         el("span", { class: "export-caption", text: String(index + 1) }),
@@ -195,7 +200,7 @@ export class ImportDialog {
       card.classList.toggle("is-selected", on);
       card.setAttribute("aria-pressed", String(on));
     });
-    this.count.textContent = `已选 ${count} 页`;
+    this.count.textContent = countText(this.desk, count, this.total);
     this.allLink.textContent = count === this.total ? "取消全选" : "全选";
     const boardPages = count * (this.blanks ? 2 : 1);
     const tooMany = boardPages > MAX_BOARD_PAGES;

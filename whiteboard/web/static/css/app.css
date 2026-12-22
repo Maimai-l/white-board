@@ -2554,6 +2554,10 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
   --mac-btn: #fff;
   --mac-btn-edge: 0 0 0 .5px rgba(0, 0, 0, .14), 0 .5px 1.5px rgba(0, 0, 0, .14);
   --mac-pop-shadow: 0 0 0 .5px rgba(0, 0, 0, .16), 0 12px 36px rgba(0, 0, 0, .17), 0 2px 8px rgba(0, 0, 0, .07);
+  --mac-side: #f0f0f2;
+  --mac-field: #fff;
+  --mac-card: 0 0 0 .5px rgba(0, 0, 0, .14), 0 1px 3px rgba(0, 0, 0, .07);
+  --scrim: rgba(0, 0, 0, .2);
   --mac-ease: cubic-bezier(.2, .8, .2, 1);
 }
 @media (prefers-color-scheme: dark) {
@@ -2575,6 +2579,10 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
     --mac-line-2: rgba(255, 255, 255, .07);
     --mac-fill-3: rgba(255, 255, 255, .2);
     --mac-group: #29292c;
+    --mac-side: #232325;
+    --mac-field: rgba(255, 255, 255, .06);
+    --mac-card: 0 0 0 .5px rgba(255, 255, 255, .1), 0 1px 3px rgba(0, 0, 0, .4);
+    --scrim: rgba(0, 0, 0, .45);
     --mac-btn: rgba(255, 255, 255, .13);
     --mac-btn-edge: 0 0 0 .5px rgba(255, 255, 255, .08), 0 .5px 1px rgba(0, 0, 0, .3);
     --mac-pop-shadow: 0 0 0 .5px rgba(0, 0, 0, .7), inset 0 0 0 .5px rgba(255, 255, 255, .12), 0 14px 40px rgba(0, 0, 0, .5), 0 2px 8px rgba(0, 0, 0, .3);
@@ -2873,12 +2881,12 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
   :root[data-chrome="bar"] .menu-item.open .menu-shortcut { color: rgba(255, 255, 255, .78); }
 }
 
-/* 面板里的字和按钮 */
+/* 面板和导出、导入对话框里的字和按钮 */
 :root[data-chrome="bar"] .panel .group-title { font-size: 11px; color: var(--mac-text-2); }
 :root[data-chrome="bar"] .panel .panel-title { font-size: 13px; }
 :root[data-chrome="bar"] .panel .panel-note { color: var(--mac-text-2); }
 :root[data-chrome="bar"] .panel .link { align-self: center; font-size: 13px; line-height: inherit; cursor: default; }
-:root[data-chrome="bar"] .panel .lib-btn {
+:root[data-chrome="bar"] :is(.panel, .export-dialog) .lib-btn {
   height: 24px;
   padding: 0 11px;
   border-radius: 6px;
@@ -2886,7 +2894,7 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
   box-shadow: var(--mac-btn-edge);
   color: var(--mac-text);
 }
-:root[data-chrome="bar"] .panel .lib-btn.small { height: 22px; padding: 0 9px; }
+:root[data-chrome="bar"] :is(.panel, .export-dialog) .lib-btn.small { height: 22px; padding: 0 9px; }
 :root[data-chrome="bar"] .panel .lib-btn.clear-btn { color: var(--mac-danger); }
 
 /* 白板设置：每段一张浅灰的卡，一行 36，行和行之间一道从文字开始的细线 */
@@ -3000,6 +3008,153 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
   font-variant-numeric: tabular-nums;
 }
 .panel-connect .panel-links { gap: 16px; margin-top: 12px; padding-top: 11px; border-top: 1px solid var(--mac-line-2); }
+
+/* 调整页框时蒙的那一层不盖顶栏：深色外观下蒙过的顶栏是灰白色的，图标看不清 */
+:root[data-chrome="bar"] .export-veil { clip-path: inset(var(--top-inset) 0 0 0); }
+
+/* 导出对话框（原型的 .sheet.export），导入 PDF 用的是同一套：左栏 212 放页，右边一行一个选项，
+   名字靠右对齐，按钮条 56 高 */
+:root[data-chrome="bar"] .export-dialog {
+  width: min(700px, calc(100vw - 40px));
+  height: min(476px, calc(100vh - 40px));
+  grid-template-columns: 212px minmax(0, 1fr);
+  border-radius: 12px;
+  background: var(--mac-raised);
+  box-shadow: var(--mac-pop-shadow);
+  color: var(--mac-text);
+  line-height: 1.35;
+  animation-name: pop-in;
+}
+:root[data-chrome="bar"] .export-side { background: var(--mac-side); border-right-color: var(--mac-line); }
+:root[data-chrome="bar"] .export-pages-head { box-sizing: border-box; height: 44px; padding: 0 12px 0 14px; }
+:root[data-chrome="bar"] .export-count { color: var(--mac-text-2); font-variant-numeric: tabular-nums; }
+:root[data-chrome="bar"] .export-cards { align-items: stretch; gap: 12px; padding: 6px 14px 14px; }
+:root[data-chrome="bar"] .export-cards.is-grid { align-items: start; justify-items: stretch; gap: 12px 13px; }
+:root[data-chrome="bar"] .export-card { flex: none; align-items: stretch; border-radius: 6px; }
+
+/* 一页：纸，左下角页码。选中的隔一道缝再一圈强调色；没选中的不变淡，照样看得清 */
+:root[data-chrome="bar"] .export-thumb { border-radius: 6px; box-shadow: var(--mac-card); opacity: 1; }
+:root[data-chrome="bar"] .export-card.is-selected .export-thumb,
+:root[data-chrome="bar"] .export-card.is-selected:hover .export-thumb { box-shadow: 0 0 0 2px var(--mac-side), 0 0 0 4px var(--primary); }
+@media (hover: hover) {
+  :root[data-chrome="bar"] .export-card:not(.is-selected):hover .export-thumb { box-shadow: 0 0 0 2px var(--mac-side), 0 0 0 4px var(--mac-fill-3); opacity: 1; }
+}
+:root[data-chrome="bar"] .export-card:active .export-thumb { opacity: .9; }
+:root[data-chrome="bar"] .export-cards .export-check {
+  left: 6px;
+  bottom: 6px;
+  transform: none;
+  gap: 4px;
+  height: 18px;
+  padding: 0 7px 0 4px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, .92);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: 0 0 0 .5px rgba(0, 0, 0, .16);
+  color: #1d1d1f;
+}
+:root[data-chrome="bar"] .export-caption { font-size: 11px; }
+:root[data-chrome="bar"] .export-cards .export-check-box { width: 12px; height: 12px; background: none; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .3); }
+:root[data-chrome="bar"] .export-check-box svg { width: 9px; height: 9px; }
+:root[data-chrome="bar"] .export-card.is-selected .export-check-box { background: var(--primary); box-shadow: none; }
+:root[data-chrome="bar"] .export-whole-thumb { border-radius: 6px; box-shadow: var(--mac-card); }
+:root[data-chrome="bar"] .export-whole-caption { color: var(--mac-text-2); }
+
+/* 右边：标题，然后一行一个选项，每行 26 高 */
+:root[data-chrome="bar"] .export-main { gap: 0; padding: 0; }
+:root[data-chrome="bar"] .export-title { flex: none; gap: 4px; padding: 20px 24px 0; }
+:root[data-chrome="bar"] .export-title > :first-child { flex: none; }
+:root[data-chrome="bar"] .export-board-name { font-weight: inherit; color: inherit; }
+/* 名字那一栏按最长的（清晰度）留宽，换格式时右边的控件不会左右跳 */
+:root[data-chrome="bar"] .export-options { grid-template-columns: 3em minmax(0, 1fr); gap: 14px; align-items: start; padding: 18px 24px; }
+:root[data-chrome="bar"] .export-options > .export-label { align-self: start; padding: 0; line-height: 26px; text-align: right; white-space: nowrap; color: var(--mac-text-2); }
+:root[data-chrome="bar"] .export-stack { flex-flow: row wrap; align-items: center; gap: 0 10px; }
+:root[data-chrome="bar"] .export-hint { color: var(--mac-text-2); font-variant-numeric: tabular-nums; }
+:root[data-chrome="bar"] .export-note { font-size: 12px; line-height: 26px; color: var(--mac-text-2); }
+:root[data-chrome="bar"] .export-paging { gap: 8px; min-height: 26px; }
+
+:root[data-chrome="bar"] .export-seg { gap: 1px; background: var(--mac-track); }
+:root[data-chrome="bar"] .export-seg button { height: 22px; padding: 0 11px; color: var(--mac-text); cursor: default; }
+:root[data-chrome="bar"] .export-seg button.is-on { background: var(--mac-seg-on); box-shadow: var(--mac-seg-edge); font-weight: inherit; }
+@media (hover: hover) {
+  :root[data-chrome="bar"] .export-seg button:not(.is-on):hover { color: var(--mac-text); background: var(--mac-fill); }
+}
+
+/* 页面：第一行和左边的名字同一条中线，所以上面留 2 */
+:root[data-chrome="bar"] .export-range { gap: 7px; padding-top: 2px; }
+:root[data-chrome="bar"] .export-options > .export-radio { min-height: 26px; }
+:root[data-chrome="bar"] .export-radio { gap: 7px; min-height: 22px; align-items: center; }
+:root[data-chrome="bar"] .export-range .export-radio { justify-self: start; align-self: flex-start; }
+:root[data-chrome="bar"] .export-radio.top input { margin-top: 0 !important; }
+:root[data-chrome="bar"] .export-radio input[type="checkbox"] { width: 14px; height: 14px; }
+:root[data-chrome="bar"] .export-radio input[type="radio"] {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: none;
+  box-sizing: border-box;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--mac-field);
+  box-shadow: inset 0 0 0 1px var(--mac-fill-3);
+}
+:root[data-chrome="bar"] .export-radio input[type="radio"]:checked {
+  background: radial-gradient(circle, #fff 2.2px, transparent 2.8px) var(--primary);
+  box-shadow: none;
+}
+:root[data-chrome="bar"] .export-range-field {
+  width: 118px;
+  height: 22px;
+  margin-left: 1px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 5px;
+  background: var(--mac-field);
+  box-shadow: inset 0 0 0 1px var(--mac-fill-3);
+  color: var(--mac-text);
+}
+/* 文档板页多，框里的例子也长 */
+:root[data-chrome="bar"] .is-doc .export-range-field { width: 150px; }
+:root[data-chrome="bar"] .export-range-field::placeholder { color: var(--mac-text-3); }
+:root[data-chrome="bar"] .export-range-field:focus {
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--primary), 0 0 0 3px color-mix(in srgb, var(--primary) 30%, transparent);
+}
+:root[data-chrome="bar"] .export-range-field[aria-invalid] { box-shadow: inset 0 0 0 1px var(--mac-danger); }
+:root[data-chrome="bar"] .export-range-field[aria-invalid]:focus {
+  box-shadow: inset 0 0 0 1px var(--mac-danger), 0 0 0 3px color-mix(in srgb, var(--mac-danger) 25%, transparent);
+}
+:root[data-chrome="bar"] .export-range-error { margin: -3px 0 0 22px; color: var(--mac-danger); }
+
+/* 纸张：和小按钮一样高的一块，右边上下两个箭头，点开是应用自己的菜单 */
+.export-select {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  height: 22px;
+  margin: 2px 0;
+  padding: 0 5px 0 9px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--mac-btn);
+  box-shadow: var(--mac-btn-edge);
+  color: var(--mac-text);
+  font-size: 13px;
+  transition: filter var(--t-hover) var(--ease-out);
+}
+.export-select .chevron { color: var(--mac-text-2); }
+.export-select .mic { stroke-width: 1.8; }
+@media (hover: hover) {
+  .export-select:hover { filter: var(--hover-filter); }
+}
+.export-select:active,
+.export-select.open { filter: var(--press-filter); }
+
+:root[data-chrome="bar"] .export-footer { box-sizing: border-box; height: 56px; align-items: center; gap: 8px; padding: 0 20px; border-top-color: var(--mac-line-2); }
+:root[data-chrome="bar"] .export-footer .lib-btn { justify-content: center; min-width: 68px; height: 28px; padding: 0 14px; }
+:root[data-chrome="bar"] .export-footer .lib-btn.primary { background: var(--primary); color: var(--on-primary); box-shadow: 0 .5px 1.5px rgba(0, 0, 0, .2); }
 
 @media (prefers-reduced-motion: reduce) {
   #props.strip.enter, .tipbox { animation: none; }

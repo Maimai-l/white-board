@@ -73,7 +73,7 @@ def test_dropping_a_long_pdf_lets_you_choose_pages_and_add_blank_pages(browser, 
     mac.wait_for_function("() => document.querySelector('.import-dialog .export-thumb-image')?.naturalWidth > 0")
 
     mac.fill(".import-dialog .export-range-field", "3-5")
-    assert mac.locator(".import-dialog .export-count").inner_text() == "已选 3 页"
+    assert mac.locator(".import-dialog .export-count").inner_text() == "已选 3 / 6 页"
     mac.check('.import-dialog .export-radio:has-text("每页后面加一页空白") input')
     mac.click('.import-dialog .lib-btn.primary:has-text("导入 3 页")')
     wait_doc(mac, before)

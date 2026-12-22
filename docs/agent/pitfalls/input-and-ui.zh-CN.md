@@ -16,5 +16,9 @@
   让到面板左边。
 - **`.panel`、`.menu`、`.lib-btn` 几处共用**：改 Mac 面板的样子只写 `:root[data-chrome="bar"] .panel …`，
   改完把触摸设备的面板和白板库的设置页前后各截一张逐像素比。
+- **导出和导入对话框共用 `.export-*` 的样式，Mac 和触摸设备共用一份 DOM**：Mac 的差别在 JS 里看 `this.desk`，
+  样式只写 `:root[data-chrome="bar"] .export-…`。对话框里再开菜单时，对话框自己的 Esc 要先让给菜单（`menuOpen()`）：
+  两边都在 window 的捕获阶段听，先挂上的对话框会先收到。
+- **Mac 的缩略图画布要和样式里的宽度一样**（一列 183、两列 85）：差一个像素，非高分屏上整张发虚。
 - **Mac 顶栏下的选项条（`#props`）**：面板、缩放菜单碰到它就从它下沿开（`placePanel`、showMenu 的 `avoid`），
   消息条在它下面（`--strip-bottom`）；导出调范围时和工具一起藏起来。
