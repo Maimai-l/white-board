@@ -79,6 +79,14 @@ REPLAYS: List[Replay] = [
         ["tests/e2e/test_mac_select.py::test_typing_in_a_dragged_box_shows_only_the_caret"],
     ),
     Replay(
+        "format-bar-top",
+        "文字框靠近屏幕顶边时，格式条盖住 iPad 左上角的返回按钮（审校 029 补测试时发现）",
+        "whiteboard/web/static/js/text-format.js",
+        "if (fits(above)) return above;",
+        "if (above >= 8) return above;",
+        ["tests/e2e/test_text.py::test_the_format_bar_never_covers_the_buttons_at_the_top_of_the_ipad"],
+    ),
+    Replay(
         "text-trash",
         "没有删除文本框的选项（026）",
         "whiteboard/web/static/js/text-format.js",

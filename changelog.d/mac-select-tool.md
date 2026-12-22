@@ -10,3 +10,7 @@
 - Text: On the Mac, a corner of a selected box scales the text with the box. The left and right sides change the width and rewrap the text.
 - Text: On the Mac, only the caret is visible while typing. The frame appears when editing ends.
 - Mac: A right-click with the select tool selects the item under the pointer before the menu opens.
+
+### Fixed
+
+- Text: On the iPad, the format bar of a text box near the top of the screen covered the buttons in the top corners.

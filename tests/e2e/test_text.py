@@ -955,3 +955,44 @@ def test_a_finger_tap_selects_a_box_with_any_tool_and_its_trash_deletes_it(brows
     before = stroke_count(ipad)
     pencil_stroke(ipad, [(400, 500), (480, 540), (560, 520)])
     wait_strokes(ipad, before + 1)
+
+
+OVERLAPS = """(selectors) => {
+  const bar = document.querySelector('#ui .text-format').getBoundingClientRect();
+  return selectors.filter((selector) => {
+    const r = document.querySelector(selector).getBoundingClientRect();
+    return r.width && bar.left < r.right && bar.right > r.left && bar.top < r.bottom && bar.bottom > r.top;
+  });
+}"""
+
+
+def test_the_format_bar_never_covers_the_buttons_at_the_top_of_the_ipad(browser, server):
+    """文字框靠近屏幕顶边时，框上方的格式条不能盖住左上角的返回按钮、右上角那组按钮：上面不够就放到框下面。"""
+    ipad = open_touch(browser, server.port, picker=True)
+    enable_pk_picker(ipad)
+    corners = ["#topleft", "#topright"]
+    ipad.click(TEXT_PK)
+    # 上面还有地方放格式条，但那里是返回按钮
+    pen_drag(ipad, (30, 80), (300, 130))
+    ipad.wait_for_selector(EDITOR, state="visible")
+    ipad.keyboard.type("加速度")
+    assert ipad.is_visible(BAR)
+    assert ipad.evaluate(OVERLAPS, corners) == []
+    ipad.keyboard.press("Escape")
+    ipad.wait_for_selector(SELECTION, state="visible")
+    assert ipad.evaluate(OVERLAPS, corners) == []
+    # 右上角：一段字往右写到那组按钮底下
+    draw(ipad, [(600, 600)])
+    ipad.wait_for_selector(SELECTION, state="hidden")
+    pen_drag(ipad, (900, 80), (1150, 130))
+    ipad.wait_for_selector(EDITOR, state="visible")
+    assert ipad.evaluate(OVERLAPS, corners) == []
+    ipad.keyboard.type("力")
+    ipad.keyboard.press("Escape")
+    # 离顶边够远时照旧在框的上方
+    draw(ipad, [(600, 600)])
+    ipad.wait_for_selector(SELECTION, state="hidden")
+    pen_drag(ipad, (30, 220), (300, 270))
+    ipad.wait_for_selector(EDITOR, state="visible")
+    bar = ipad.locator(BAR).bounding_box()
+    assert bar["y"] + bar["height"] <= 220

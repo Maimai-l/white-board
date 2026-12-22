@@ -435,12 +435,13 @@ export class Lasso {
     } else {
       // 对角那个圆点不动，拖的这个跟着手走
       const corners = this.corners();
+      const anchor = corners[3 - hit];
       this.drag = {
         mode: "scale",
         type,
         points,
         from: at,
-        anchor: corners[3 - hit],
+        anchor,
         corner: corners[hit],
         base,
         transform: base,
