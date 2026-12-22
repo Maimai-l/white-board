@@ -36,6 +36,14 @@ class Replay:
 
 REPLAYS: List[Replay] = [
     Replay(
+        "strip-over-library",
+        "Mac 打开白板库或对话框，颜色条还浮在上面（2026-12-22 测试 Mac 上测出来的）",
+        "whiteboard/web/static/css/app.css",
+        "  z-index: 1; /* 和笔具盘一样，在白板库（2）和对话框（3）下面 */",
+        "  z-index: 5;",
+        ["tests/e2e/test_mac_bar.py::test_the_strip_does_not_float_over_the_library_or_a_dialog"],
+    ),
+    Replay(
         "export-missing-glyphs",
         "导出的 PDF 和 PNG 里 ⇒ ⊂ ✓ 和韩文是空白（2026-12-22 测试 Mac 上测出来的）",
         "whiteboard/textpdf.py",

@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from e2e.support import open_mac
+from e2e.support import center, open_gallery, open_mac
 from e2e.test_chrome import native_mac, remote_ipad
 
 TOOL = '#toolbar [role="radio"][aria-label="{}"]'
@@ -57,6 +57,27 @@ def test_the_strip_under_the_tools_shows_what_the_current_tool_can_change(browse
 
     mac.click(TOOL.format("选择"))
     strip.wait_for(state="hidden")
+
+
+def test_the_strip_does_not_float_over_the_library_or_a_dialog(browser, server):
+    """2026-12-22 在测试 Mac 的真窗口里看到的：拿着笔打开白板库，颜色条还浮在上面，盖住「连接其他设备」；
+    对话框打开时也一样。"""
+    mac = open_mac(browser, server.port)
+    mac.keyboard.press("p")
+    mac.wait_for_selector("#props.strip")
+    spot = center(mac, "#props.strip")
+    inside = "([x, y, sel]) => !!document.elementFromPoint(x, y).closest(sel)"
+    assert mac.evaluate(inside, [*spot, "#props.strip"])
+
+    mac.click('button[aria-label="导出"]')
+    mac.wait_for_selector(".scrim")
+    mac.wait_for_function(inside, arg=[*spot, ".scrim"], timeout=4000)
+    mac.keyboard.press("Escape")
+    mac.wait_for_selector(".scrim", state="detached")
+    mac.wait_for_function(inside, arg=[*spot, "#props.strip"], timeout=4000)
+
+    open_gallery(mac)
+    mac.wait_for_function(inside, arg=[*spot, ".gallery.library"], timeout=4000)
 
 
 def test_each_pen_keeps_its_own_colour_and_its_button_shows_it(browser, server):

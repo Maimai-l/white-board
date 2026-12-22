@@ -2688,7 +2688,7 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
   position: absolute;
   top: 60px;
   left: 0;
-  z-index: 5;
+  z-index: 1; /* 和笔具盘一样，在白板库（2）和对话框（3）下面 */
   width: auto;
   height: 36px;
   padding: 0 5px;
