@@ -3,8 +3,8 @@
 审校（docs/test-audits/2026-12-18.md）发现大多数同步测试只比两边的数据：数据到了、屏幕没重画，
 测试照样过。这里的函数都从截图上取像素。
 
-写法：先等数据到了（``wait_strokes`` 之类），再调这里的函数。它们先等画面停下来，只截一次图：
-数据到了而画面没跟上，量出来的就是旧的，测试失败。
+写法：先等数据到了（``wait_strokes`` 之类），再调这里的函数。它们等画面停下来再量，
+不等到量出来的数对为止：数据到了而画面没跟上，量出来的就是旧的，测试失败。
 """
 
 from __future__ import annotations
@@ -24,13 +24,24 @@ def settle(page):
 
 
 def shot(page, box=None):
-    """截图（RGB）。``box`` 是窗口坐标 ``(x0, y0, x1, y1)``，不给就是整个窗口。"""
+    """截图（RGB）。``box`` 是窗口坐标 ``(x0, y0, x1, y1)``，不给就是整个窗口。
+
+    机器忙的时候，一张截图会截到画到一半的一帧（2026-12-22 在测试 Mac 上遇到），所以截到连着两张一样为止。
+    画面没有跟上数据时，两张都是旧的，测试照样失败。
+    """
     settle(page)
     clip = None
     if box is not None:
         x0, y0, x1, y1 = (round(v) for v in box)
         clip = {"x": x0, "y": y0, "width": x1 - x0, "height": y1 - y0}
-    return Image.open(BytesIO(page.screenshot(clip=clip) if clip else page.screenshot())).convert("RGB")
+    last = None
+    for _ in range(20):
+        image = Image.open(BytesIO(page.screenshot(clip=clip) if clip else page.screenshot())).convert("RGB")
+        if last is not None and image.tobytes() == last.tobytes():
+            return image
+        last = image
+        settle(page)
+    raise AssertionError("截了 20 张，画面一直在变")
 
 
 def is_dark(r, g, b):
