@@ -195,6 +195,49 @@ REPLAYS: List[Replay] = [
         "",
         ["tests/test_textpdf.py::test_a_cid_keyed_font_draws_each_letter_with_its_own_glyph"],
     ),
+    Replay(
+        "mac-asleep-unnoticed",
+        "如果电脑没开 ipad 上就卡死：Mac 睡着之后开着的白板发现不了（用户 2026-12-17，027）",
+        "packages/inksync/inksync/web/net.js",
+        "const SILENCE_LIMIT = 10000;",
+        "const SILENCE_LIMIT = 600000;",
+        ["tests/e2e/test_mac_offline.py::test_a_mac_that_goes_silent_is_noticed_and_the_ink_is_sent_when_it_is_back"],
+    ),
+    Replay(
+        "mac-back-still-offline",
+        "如果电脑没开 ipad 上就卡死：Mac 回来了，卡在一次没有回音的重连上（027）",
+        "packages/inksync/inksync/web/net.js",
+        "const CONNECT_TIMEOUT = 5000;",
+        "const CONNECT_TIMEOUT = 600000;",
+        ["tests/e2e/test_mac_offline.py::test_it_connects_soon_after_the_mac_is_back_even_in_the_middle_of_an_attempt"],
+    ),
+    Replay(
+        "half-loaded-page-blank",
+        "如果电脑没开 ipad 上就卡死：页面载入到一半 Mac 没了，一直空白（027）",
+        "whiteboard/web/index.html",
+        "  var STALL = 6000;",
+        "  var STALL = 600000;",
+        ["tests/e2e/test_mac_offline.py::test_a_page_that_stops_loading_halfway_says_so_and_comes_back_by_itself"],
+    ),
+    Replay(
+        "same-box-two-devices",
+        "两台设备同时改同一个文字框，后改的那台停在别人的样子上（027 的多设备测试）",
+        "packages/inksync/inksync/web/pad.js",
+        "        if (!context.local) this.keepPending((op.strokes || []).map((s) => s && s.id));\n",
+        "",
+        ["tests/e2e/test_devices.py::test_two_devices_moving_the_same_box_at_once_agree_with_everyone"],
+    ),
+    Replay(
+        "ack-before-earlier-op",
+        "两台设备的改动挨得很近，有的设备收到的先后和 Mac 上的不一样（027 的多设备测试）",
+        "packages/inksync/inksync/hub.py",
+        "        await self._after_op(board_id, runtime, op, source=conn, ack=ack)\n",
+        "        await conn.send(ack)\n        await self._after_op(board_id, runtime, op, source=conn)\n",
+        [
+            "packages/inksync/tests/test_protocol.py"
+            "::test_every_connection_gets_acks_and_ops_in_the_order_they_were_applied"
+        ],
+    ),
 ]
 
 

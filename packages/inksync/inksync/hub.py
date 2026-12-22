@@ -828,17 +828,26 @@ class Hub:
             return
         ack["seq"] = op["seq"]
         ack["op"] = op
-        await conn.send(ack)
-        await self._after_op(board_id, runtime, op, source=conn)
+        await self._after_op(board_id, runtime, op, source=conn, ack=ack)
 
-    async def _after_op(self, board_id: str, runtime: BoardRuntime, op: Dict[str, Any], source: Optional[Conn]) -> None:
+    async def _after_op(
+        self,
+        board_id: str,
+        runtime: BoardRuntime,
+        op: Dict[str, Any],
+        source: Optional[Conn],
+        ack: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        # 回执和广播一次排好，从 apply 到这里中间不能有 await：每条连接收到的顺序就是 seq 的顺序。
+        # 先等回执发完再广播的话，两台同时改一个东西时，后一步的回执会赶在前一步的广播前面，
+        # 那台设备就停在前一步的样子上，和别的设备不一样
+        message = {"t": "op", "op": op, "src": source.id if source else "", "board": board_id}
+        others = [c for c in self.connections() if c.board == board_id and (source is None or c.id != source.id)]
+        sends = [self.send(source, ack)] if source and ack else []
+        sending = asyncio.gather(*sends, *(self.send(c, message) for c in others))
         if op["op"] == "meta" and board_id not in self._transient:
             self.storage.put_meta(runtime.meta)
-        await self.broadcast_board(
-            board_id,
-            {"t": "op", "op": op, "src": source.id if source else "", "board": board_id},
-            exclude=source.id if source else None,
-        )
+        await sending
         self._emit("changed", board_id, _copy_meta(runtime.meta), op)
 
     # ------------------------------------------------------------ 发送

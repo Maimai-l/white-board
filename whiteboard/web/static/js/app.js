@@ -70,6 +70,22 @@ function nativeApi() {
 }
 
 
+/** Mac 现在有没有回音：取一个很小的文件，等不到就算没有。 */
+async function macAnswers() {
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), 3000);
+  try {
+    return (await fetch("/inksync/version.js", { cache: "no-store", signal: abort.signal })).ok;
+  } catch (err) {
+    console.warn("macAnswers Mac 没有回音", err);
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// 断线多久还没连上才提示（毫秒）：切一下后台、Mac 上重开应用这类一两秒就好的不打扰
+const LOST_NOTICE_MS = 3000;
 // 文档板上手指按住一页多久弹出页面菜单（毫秒），和白板库里长按卡片一样
 const PAGE_HOLD_MS = 500;
 class App extends InkPad {
@@ -118,7 +134,7 @@ class App extends InkPad {
   /** 把手写板的事件接到界面上。 */
   bindPad() {
     const root = document.documentElement;
-    this.on("status", (status) => this.ui.setStatus(status));
+    this.on("status", (status) => this.showStatus(status));
     this.on("history", ({ undo, redo }) => {
       this.ui.setUndoEnabled(undo);
       this.ui.setRedoEnabled(redo);
@@ -160,6 +176,39 @@ class App extends InkPad {
     this.on("change", () => this.uploadThumbSoon());
   }
 
+  /**
+   * 连接状态写到界面上。每写一笔都有一小会儿在等回执（syncing），那时连接是好的，照样算连着；
+   * 正在重连的不算。断了一阵还没连上就说一声，每次断线只说一次。
+   */
+  showStatus(status) {
+    const connected = status === "online" || (status === "syncing" && this.net.joined);
+    const shown = connected ? "online" : "offline";
+    const changed = shown !== this.ui.netStatus;
+    this.ui.setStatus(shown);
+    if (changed && this.ui.panel && this.ui.panel.kind === "status") this.ui.refreshPanel();
+    if (connected) {
+      clearTimeout(this.lostTimer);
+      this.lostTimer = 0;
+      if (this.lostMessage) this.lostMessage();
+      this.lostMessage = null;
+    } else if (!this.lostTimer) {
+      this.lostTimer = setTimeout(() => this.sayMacIsLost(["找不到 Mac", "写的内容会在连上后同步"]), LOST_NOTICE_MS);
+    }
+  }
+
+  sayMacIsLost(text = "找不到 Mac") {
+    if (this.lostMessage) this.lostMessage();
+    this.lostMessage = this.ui.message(text, "connect", 5000);
+  }
+
+  /** 要 Mac 来做的事（换白板、新建、删除）发给它；没连着就说出来，不让点了没有反应。 */
+  askMac(msg) {
+    if (this.net.send(msg)) return true;
+    this.sayMacIsLost();
+    this.net.connect();
+    return false;
+  }
+
   /** 白板应用的扩展消息：白板列表（也随快照一起来）和权限。 */
   onMessage(msg) {
     super.onMessage(msg);
@@ -199,17 +248,22 @@ class App extends InkPad {
   reloadWhenIdle(build) {
     try {
       if (sessionStorage.getItem("inksync.reloaded") === build) return; // 同一个版本只重新载入一次
-      sessionStorage.setItem("inksync.reloaded", build);
     } catch (err) {
       // 忽略：sessionStorage 用不了时记不住重新载入过没有，干脆不自动重新载入，免得反复刷新
       return;
     }
-    const attempt = () => {
-      if (this.input.draw || this.input.erase) {
+    const attempt = async () => {
+      // 重新载入要从 Mac 取页面：这时 Mac 又没了的话，开着的白板就换成一页打不开，什么都写不了
+      if (this.input.draw || this.input.erase || !(await macAnswers())) {
         setTimeout(attempt, 1000);
         return;
       }
       this.persist();
+      try {
+        sessionStorage.setItem("inksync.reloaded", build);
+      } catch (err) {
+        return; // 忽略：同上，记不住就不自动重新载入
+      }
       setTimeout(() => location.reload(), 300);
     };
     attempt();
@@ -847,6 +901,7 @@ class App extends InkPad {
         this.zoom(factor);
         this.syncZoom();
       },
+      onReconnect: () => this.net.connect(true),
       onZoomReset: () => {
         this.zoom(1 / (this.viewport.scale || 1));
         this.syncZoom();
@@ -862,37 +917,41 @@ class App extends InkPad {
       onBoardsOpen: () => uploadThumb(this.state, this.state.id),
       onSelectBoard: async (boardId) => {
         if (boardId === this.state.id) return;
+        if (!this.net.online) {
+          this.askMac({ t: "sel", board: boardId });
+          return;
+        }
         // 图趁现在画（白板一换就画不了这块了），传等 sel 发出去之后再传，不拦着切换
         const sendThumb = await prepareThumb(this.state, this.state.id);
-        this.net.send({ t: "sel", board: boardId });
+        this.askMac({ t: "sel", board: boardId });
         if (sendThumb) sendThumb();
       },
       onNewBoard: async (kind, folder = "") => {
-        await uploadThumb(this.state, this.state.id);
-        this.net.send({ t: "newboard", kind, folder });
+        if (this.net.online) await uploadThumb(this.state, this.state.id);
+        this.askMac({ t: "newboard", kind, folder });
       },
       // 删除是移进回收站；回收站里的再删才是永久删除（purge）
-      onDeleteBoard: (boardId) => this.net.send({ t: "delboard", board: boardId }),
-      onRestoreBoard: (boardId) => this.net.send({ t: "restore", board: boardId }),
-      onPurgeBoard: (boardId) => this.net.send({ t: "purge", board: boardId }),
-      onEmptyTrash: () => this.net.send({ t: "emptytrash" }),
-      onDuplicateBoard: (boardId) => this.net.send({ t: "duplicate", board: boardId }),
+      onDeleteBoard: (boardId) => this.askMac({ t: "delboard", board: boardId }),
+      onRestoreBoard: (boardId) => this.askMac({ t: "restore", board: boardId }),
+      onPurgeBoard: (boardId) => this.askMac({ t: "purge", board: boardId }),
+      onEmptyTrash: () => this.askMac({ t: "emptytrash" }),
+      onDuplicateBoard: (boardId) => this.askMac({ t: "duplicate", board: boardId }),
       onExportBoard: async (boardId) => {
         if (boardId === this.state.id) {
           this.openExport();
           return;
         }
         // 导出别的白板：先切过去，切换到了再开导出（见 bindPad 里的 meta）
+        if (this.net.online) await uploadThumb(this.state, this.state.id);
         this.pendingExport = boardId;
-        await uploadThumb(this.state, this.state.id);
-        this.net.send({ t: "sel", board: boardId });
+        if (!this.askMac({ t: "sel", board: boardId })) this.pendingExport = null;
       },
-      onRenameBoard: (boardId, name) => this.net.send({ t: "rename", board: boardId, name }),
-      onMoveBoard: (boardId, folder) => this.net.send({ t: "folder", board: boardId, folder }),
-      onReorderBoards: (ids) => this.net.send({ t: "order", ids }),
-      onNewFolder: (name) => this.net.send({ t: "newfolder", name }),
-      onDeleteFolder: (name) => this.net.send({ t: "delfolder", name }),
-      onRenameFolder: (name, to) => this.net.send({ t: "renamefolder", name, to }),
+      onRenameBoard: (boardId, name) => this.askMac({ t: "rename", board: boardId, name }),
+      onMoveBoard: (boardId, folder) => this.askMac({ t: "folder", board: boardId, folder }),
+      onReorderBoards: (ids) => this.askMac({ t: "order", ids }),
+      onNewFolder: (name) => this.askMac({ t: "newfolder", name }),
+      onDeleteFolder: (name) => this.askMac({ t: "delfolder", name }),
+      onRenameFolder: (name, to) => this.askMac({ t: "renamefolder", name, to }),
       onRemotePermission: async (name, enabled) => {
         const api = nativeApi();
         if (!api || !api.set_remote_permission) return null;

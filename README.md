@@ -629,11 +629,12 @@ To check your boards before upgrading, run `python tools/check_boards.py`.
 
 - Strokes drawn while offline queue locally and in IndexedDB, so a page reload does not lose them. They are sent in order on reconnect, and the server deduplicates by stroke id.
 - A reconnecting client sends its epoch and sequence number. A restarted server has a new epoch and sends the whole board, so the iPad never keeps stale or blank content.
+- When the Mac is off, asleep or on another network, an open board shows 找不到 Mac (Mac not found) within about 10 s and stays writable. It reconnects by itself; 重试 (Retry) in the connection status at the top right tries at once. A page that was only partly loaded shows the same message and loads again when the Mac is back.
 - Resizing or rotating repaints everything; panning and zooming repaint only the strokes in view.
 - Thumbnails frame the content with a margin.
 
 > **Note**
-> `http://*.local` is not a secure context, so Service Workers are unavailable and the iPad cannot open the page while the server is not running. A server restart while the page is open is handled.
+> `http://*.local` is not a secure context, so Service Workers are unavailable and the iPad cannot open the page while the server is not running. The iPad shell then shows 找不到 Mac (Mac not found) and connects by itself when the Mac is back; Safari shows its own error page. A server restart while the page is open is handled.
 
 ## Troubleshooting
 

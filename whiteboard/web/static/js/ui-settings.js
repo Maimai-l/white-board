@@ -480,6 +480,16 @@ const methods = {
     const online = this.netStatus === "online";
     const host = info.hostname ? `${info.hostname}:${info.port || ""}` : "";
     const row = el("div", { class: "panel-row" }, [el("span", { class: "panel-row-text", text: host || "Mac" })]);
+    if (!online) {
+      row.append(
+        el("button", {
+          class: "lib-btn tinted small",
+          type: "button",
+          text: "重试",
+          onclick: () => this.actions.onReconnect(),
+        })
+      );
+    }
     if (inShell()) {
       row.append(
         el("button", {

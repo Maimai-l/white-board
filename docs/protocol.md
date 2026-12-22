@@ -99,14 +99,18 @@ A connection shows one board at a time. `open` switches to another board on the 
 
 ### Client keepalive and reconnection
 
-The web client (`net.js`) detects dead connections itself, because mobile browsers often suspend a socket without closing it.
+The web client (`net.js`) detects dead connections itself. When the peer is asleep or the network is gone, a socket neither fails nor closes: Chromium reports a dead connection after about 80 s, `WKWebView` on macOS did not fire `onclose` within 150 s, and a connection attempt takes 60 s or more to fail.
 
 | Setting | Value |
 | --- | --- |
-| `ping` interval | 10 s |
-| Connection considered dead | No `pong` for 12 s; the client closes the socket and reconnects |
-| Reconnect delays | 400, 800, 1500, 3000, 5000, 8000 ms (the last value repeats) |
-| Reconnect triggers | Socket closed, browser `online` event, window `focus`, page becomes visible |
+| Connection attempt limit | 5 s; then the attempt is abandoned |
+| `ping` interval | 4 s |
+| Connection considered dead | No message for 10 s, or 20 s before the first board content arrives. The client does not wait for `onclose`; it drops the old connection and reconnects |
+| Reconnect delays | 400, 800, 1500, 3000 ms (the last value repeats) |
+| Reconnect at once | Browser `online` event; window `focus` or page becomes visible while not connected |
+| Check at once | Window `focus`, page becomes visible, or timers were suspended (for example, iPad locked) while connected: one `ping` is sent, and the client reconnects if no message arrives within 3 s |
+
+The page stays writable and pages can be turned while it is offline. After reconnecting, the client sends the outbox and requests again the image layers it could not get while offline.
 
 ### Outbox
 
@@ -324,6 +328,7 @@ Stroke fields and limits: [format.md](format.md#stroke-fields). Mask format: [fo
 - **Stacking order.** The server assigns `n` in increasing order; clients draw in ascending `n`. `restore` keeps the original `n`, so undoing an erase restores the previous stacking.
 - **Undo.** Undo and redo run on the client. The client applies the change locally at once and sends the equivalent `remove`, `restore` or `mask`. Undo therefore works offline. Undoing `clear` sends `restore`.
 - **Shape recognition.** A straightened stroke is committed as an ordinary `add` with the same `id` as its live ink; its points lie on the line from the first to the last sample and keep their pressure. The handwritten stroke is never sent unless the user undoes: the client records two undo steps, "added the handwritten stroke" and "replaced it with the line". The first undo sends `remove` for the line and `restore` for the handwritten stroke (new `id`, the line's `n`); the second sends `remove`. No new operation is needed, so older clients follow along.
+- **Order.** Each connection receives `ack` and `op` messages in increasing `seq` order. When an `update` or `mask` from another device arrives, local changes to the same stroke that have no `ack` yet are therefore later in the order: the client applies the received operation and then its own changes again, so that all devices end up equal.
 - **Duplicates.** `add` and `restore` ignore stroke IDs that already exist and still send `ack`, so resending after a reconnect is safe.
 - **Invalid data.** Invalid values are dropped or clamped (see [format.md](format.md#stroke-fields)). One invalid message never closes the connection.
 - **Long strokes.** A stroke over 20000 points is dropped as a whole, not truncated. The client splits a longer stroke at commit (`stroke.js` `splitLongStroke`, `MAX_STROKE_POINTS` = 20000): adjacent pieces share one sample point, all ends are round, no `cut` is set, the pieces are sent in one `add` and undone as one step.

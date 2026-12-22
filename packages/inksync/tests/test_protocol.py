@@ -365,3 +365,32 @@ def test_update_replaces_strokes_in_place_and_is_safe_to_repeat(tmp_path):
                 await ws.close()
 
     run(main())
+
+
+def test_every_connection_gets_acks_and_ops_in_the_order_they_were_applied(tmp_path):
+    """两台同时改一个东西：后一步的回执不能赶在前一步的广播前面，不然那台设备停在前一步的样子上。"""
+
+    async def main():
+        async with serve(tmp_path) as (client, _hub):
+            names = ["pad-aaa", "pad-bbb", "pad-ccc"]
+            pads = [(await hello(client, "q", {}, client_id=name))[0] for name in names]
+            await send_op(pads[0], "c0", {"op": "add", "strokes": [stroke("s1")]})
+            for ws in pads[1:]:
+                assert await receive(ws, "op")
+            rounds = 30
+            for i in range(rounds):
+                for ws, name in zip(pads, names):
+                    moved = {**stroke("s1"), "w": 1 + i + names.index(name) / 10}  # 每次都不一样，不然不算改动
+                    await ws.send_json({"t": "op", "cid": f"{name}-{i}", "op": {"op": "update", "strokes": [moved]}})
+            for ws in pads:
+                seen = []
+                while len(seen) < rounds * len(pads):
+                    msg = await ws.receive_json(timeout=5)
+                    if msg["t"] == "ack":
+                        seen.append(msg["seq"])
+                    elif msg["t"] == "op":
+                        seen.append(msg["op"]["seq"])
+                assert seen == sorted(seen)
+                await ws.close()
+
+    run(main())
