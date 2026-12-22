@@ -13,3 +13,4 @@
 - **要别的设备在某个时刻发来一笔**：在那台页面里用 setTimeout 排好事件（test_pan_render 的 LATER_STROKE）。
 - **CI 上的字有次像素抗锯齿**：黑字左边有一溜橙色的点。截图数颜色时认准确的颜色，别用小字和固定的像素数。
 - **机器忙时一张截图会截到画到一半的一帧**：用 `tests/e2e/screen.py` 的 `shot`，它截到连着两张一样为止。
+- **Mac 上 `End` 键只滚动，不移动光标**：CI 是 Linux，看不出来。要把光标放到末尾，按 `ControlOrMeta+A` 再按 `ArrowRight`。
