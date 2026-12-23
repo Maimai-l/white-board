@@ -122,11 +122,18 @@ def _reader_class():
                 if holder in self._deleted:  # 装着它的对象流删掉了
                     del self.xref_objStm[number]
                     self._delete(number)
-            latest = {number: generation for generation in sorted(self.xref) for number in self.xref[generation]}
-            # 都是 0 代的不记，绝大多数文件一个也没有
-            self._generations = {
-                n: generation for n, generation in latest.items() if generation and n not in self._deleted
-            }
+            # 都是 0 代的不记，绝大多数文件一个也没有。写坏的表格会读出乱七八糟的世代，那里真有这个对象才算
+            for generation in sorted(self.xref):
+                for number, start in self.xref[generation].items() if generation else ():
+                    if number not in self._deleted and self._is_at(number, start):
+                        self._generations[number] = generation
+
+        def _is_at(self, number: int, start: int) -> bool:
+            self.stream.seek(start)
+            try:
+                return self.read_object_header(self.stream)[0] == number
+            except (ValueError, pypdf.errors.PyPdfError):
+                return False
 
         def get_object(self, indirect_reference):
             ref = indirect_reference
