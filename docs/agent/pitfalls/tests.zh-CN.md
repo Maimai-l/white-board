@@ -16,7 +16,7 @@
 - **CI 上的字有次像素抗锯齿**：黑字左边有一溜橙色的点。截图数颜色时认准确的颜色，别用小字和固定的像素数。
 - **机器忙时一张截图会截到画到一半的一帧**：用 `tests/e2e/screen.py` 的 `shot`，它截到连着两张一样为止。
 - **页面冻住（断网、Mac 睡着）时 Playwright 截图会卡在等字体**：这类用例看文字，别截图。
-- **工作分支连着推两次，后一次没动 `ipad/`，前一次的 `ipad` job 会被取消，自己也不跑**：在后一个提交说明里写 `[ci: ipad]`。
+- **要在 WebKit 上也跑的用例，上面加 `@pytest.mark.webkit`**（整个文件都要就写 `pytestmark = pytest.mark.webkit`）。
 - **Mac 上 `End` 键只滚动，不移动光标**：CI 是 Linux，看不出来。要把光标放到末尾，按 `ControlOrMeta+A` 再按 `ArrowRight`。
 - **测试里按系统的快捷键用 `ControlOrMeta`**：全选、多选点击在 Mac 上是 ⌘，写死 `Control` 时 CI 过、测试 Mac 上失败。
 - **截图脚本里的触摸设备要用 `role=ipad`**（安卓平板也是，和 `open_touch` 一样）：Playwright 的 `has_touch` 只给一个触点，

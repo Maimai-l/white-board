@@ -96,6 +96,7 @@ def test_object_eraser_still_deletes_whole_strokes(browser, server):
     wait_strokes(mac, 0)
 
 
+@pytest.mark.webkit
 def test_bite_syncs_and_undoes(browser, server):
     """啃出来的遮罩要同步到对端，撤销要把它收回去。"""
     mac, ipad = open_pages(browser, server.port)

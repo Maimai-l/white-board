@@ -301,6 +301,7 @@ def test_a_selected_card_has_a_ring_and_a_blue_name(browser, make_server, theme)
     assert close_to(pixel(mac, name["x"] + 3, middle(name)), window)
 
 
+@pytest.mark.webkit
 def test_a_card_can_be_reached_and_opened_from_the_keyboard(browser, make_server):
     server = make_server(prepare=seeded())
     mac = library(browser, server, nav="全部白板")
@@ -334,6 +335,7 @@ def test_return_presses_the_button_that_has_the_focus(browser, make_server):
 # ------------------------------------------------------------------- 列表
 
 
+@pytest.mark.webkit
 @pytest.mark.parametrize("theme", ["light", "dark"])
 def test_the_list_has_four_columns_and_alternating_rows(browser, make_server, theme):
     mac = library(browser, make_server(prepare=seeded()), nav="全部白板", theme=theme)
@@ -448,6 +450,7 @@ def test_midnight_does_not_interrupt_a_name_being_typed(browser, make_server):
 # ------------------------------------------------------------------- 新建白板
 
 
+@pytest.mark.webkit
 def test_new_boards_come_from_a_popover_with_three_rows(browser, make_server):
     mac = library(browser, make_server(prepare=seeded()))
     mac.click(NEW)
@@ -526,6 +529,7 @@ def test_the_menu_of_a_board_lists_the_folders(browser, make_server):
     mac.wait_for_function(f"() => document.querySelector('{folder_row('数学')} .lib-nav-count').textContent === '3'")
 
 
+@pytest.mark.webkit
 def test_the_menu_of_several_boards_moves_or_trashes_them_all(browser, make_server):
     mac = library(browser, make_server(prepare=seeded()), nav="全部白板")
     mac.click(card("力学笔记"))

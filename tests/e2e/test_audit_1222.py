@@ -141,6 +141,7 @@ def corner(frame, name):
     return frame[x], frame[y]
 
 
+@pytest.mark.webkit
 @pytest.mark.parametrize("name", list(CORNERS))
 def test_every_corner_of_the_text_scales_it_from_the_opposite_one(browser, server, name):
     mac, other = with_text(browser, server)
@@ -257,6 +258,7 @@ def test_turning_the_text_tool_off_lets_go_of_the_selected_text(browser, server)
 # ------------------------------------------------------------------- 白板库
 
 
+@pytest.mark.webkit
 @pytest.mark.parametrize("view", ["grid", "list"])
 def test_a_board_shows_its_ink_in_the_library(browser, make_server, view):
     """卡片和列表里那一格是白板的缩略图：写了字的看得见墨迹，空白的没有。"""
@@ -280,6 +282,7 @@ def test_a_board_shows_its_ink_in_the_library(browser, make_server, view):
     assert inked("力学笔记") > inked("苯的硝化") + 20
 
 
+@pytest.mark.webkit
 def test_the_library_shortcuts_find_import_and_trash(browser, make_server):
     mac = library(browser, make_server(prepare=seeded()), nav="全部白板")
     with mac.expect_file_chooser():
@@ -352,6 +355,7 @@ def test_only_a_name_that_is_cut_short_is_repeated_in_a_tip(browser, make_server
 # ------------------------------------------------------------------- 权限开关
 
 
+@pytest.mark.webkit
 @pytest.mark.parametrize("place", ["panel", "library"])
 def test_a_permission_can_be_turned_off_again(browser, server, place):
     mac = native_mac(browser, server.port)

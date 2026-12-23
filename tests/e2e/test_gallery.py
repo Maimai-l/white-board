@@ -134,6 +134,7 @@ def rename_from_menu(page, board_id, name):
 # ----------------------------------------------------------------- 打开、新建、切换
 
 
+@pytest.mark.webkit
 def test_board_switch_and_settings_follow(browser, server):
     mac, ipad = open_pages(browser, server.port)
     draw(ipad, [(300, 300), (400, 350)])
@@ -368,6 +369,7 @@ def test_a_new_folder_is_named_right_away_like_finder(browser, server):
     assert sorted(mac.evaluate("() => whiteboard.ui.folders")) == sorted(["数学", "未命名文件夹", "化学"])
 
 
+@pytest.mark.webkit
 def test_files_dropped_on_the_library_land_in_the_right_folder(browser, server):
     """白板库停在文件夹里时把图片拖进窗口，新白板留在这个文件夹里；拖到边栏的另一个
     文件夹上就进那个文件夹。白板库关着时落在当前白板所在的文件夹。"""
@@ -568,6 +570,7 @@ def test_a_long_press_opens_the_menu_instead_of_the_board(browser, server):
     assert ipad.query_selector(".gallery") is not None
 
 
+@pytest.mark.webkit
 def test_a_finger_can_drag_a_board_onto_a_sidebar_folder(browser, server):
     mac, ipad = open_pages(browser, server.port)
     folder = gallery_with_folder(mac)
@@ -624,6 +627,7 @@ def test_a_finger_tap_of_normal_length_opens_the_board_it_was_on(browser, server
     mac.wait_for_function("(id) => whiteboard.state.id === id", arg=first)
 
 
+@pytest.mark.webkit
 def test_tapping_a_card_opens_that_board(browser, server):
     mac, ipad, first, _second = ipad_with_two_boards(browser, server)
     ipad.tap(f'.board-item[data-board="{first}"] .board-card')
@@ -647,6 +651,7 @@ def test_a_new_folder_can_be_named_on_the_ipad(browser, server):
         page.wait_for_function("() => whiteboard.ui.folders.join() === '英语'")
 
 
+@pytest.mark.webkit
 def test_a_board_can_be_renamed_by_typing_on_the_ipad(browser, server):
     mac, ipad, first, _second = ipad_with_two_boards(browser, server)
     ipad.evaluate(LONG_PRESS, [f'.board-item[data-board="{first}"] .board-card', HOLD])

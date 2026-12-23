@@ -784,7 +784,7 @@ make fast      # checks + unit + js，不开浏览器
 make format    # 用 ruff format 整理 Python 格式
 make test      # checks、unit、js、inksync 和 e2e
 make e2e PYTEST_ARGS="-k sync -x"
-make webkit    # 在 WebKit 上运行冒烟用例（WB_BROWSER=webkit）
+make webkit    # 在 WebKit 上运行带 @pytest.mark.webkit 的用例（WB_BROWSER=webkit）
 make plan FILES="whiteboard/app.py docs/sketch.md"   # 这些改动在 CI 里会跑哪些 job
 ```
 
@@ -815,7 +815,7 @@ make plan FILES="whiteboard/app.py docs/sketch.md"   # 这些改动在 CI 里会
 
 ### 持续集成
 
-测试和发布都在 `.github/workflows/ci.yml`；`release-tag.yml` 在 `stable` 更新时打标签并启动它。其中的 `plan` job（`tools/ci_plan.py`）按改动的文件挑选要跑的 job，运行摘要里列出每个 job 以及是哪个文件让它运行的。完整规则见 [docs/design/ci-and-updates.zh-CN.md](docs/design/ci-and-updates.zh-CN.md)。
+测试和发布都在 `.github/workflows/ci.yml`；`release-tag.yml` 在 `stable` 更新时打标签并启动它。其中的 `plan` job（`tools/ci_plan.py`）按改动的文件挑选要跑的 job（工作分支上算从 `dev` 分叉以来的全部改动），最后的 `checks completed` 在该跑的 job 没跑或没通过时失败，运行摘要里列出每个 job 以及是哪个文件让它运行的。完整规则见 [docs/design/ci-and-updates.zh-CN.md](docs/design/ci-and-updates.zh-CN.md)。
 
 | 改动 | 运行的 job |
 | --- | --- |
