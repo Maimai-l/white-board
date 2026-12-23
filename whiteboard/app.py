@@ -18,6 +18,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from . import RELEASES_URL, __version__, appmenu, backup, netinfo, profile, resources, sparkle, startup, titlebar
 from .config import Config
+from .page import HAS_BOARDS, Page, PageError, page_url
 from .runner import ServerThread
 from .server import list_apps, running_build
 
@@ -42,7 +43,7 @@ class NativeApi:
         self.server = server
         self.window = None
         self._changing = threading.Lock()  # 换存储目录期间拿着
-        self._unsaid: List[Any] = []  # 等页面载入后显示的消息
+        self._page = Page()
         # 更新全由 Sparkle 负责（打包好的应用才有）；从源码运行时用 git 更新
         self.sparkle = sparkle.Updater(config)
 
@@ -52,14 +53,6 @@ class NativeApi:
         """现在用着的服务端。正在换存储目录时等它换完；谁都不要把返回值留着以后用。"""
         with self._changing:
             return self.server
-
-    def _say(self, text: Any) -> None:
-        """页面载入之后显示一条消息。``text`` 是一句，或者几行的列表。"""
-        self._unsaid.append(text)
-
-    def _on_loaded(self) -> None:
-        while self._unsaid:
-            _message(self.window, self._unsaid.pop(0))
 
     # ------------------------------------------------------------------ 信息
 
@@ -254,6 +247,7 @@ class NativeApi:
         old_dir = self.config.data_dir
         advertise, bonjour = self.server.advertise, self.server.bonjour
         self.server.stop()
+        messages: List[Any] = []
         for data_dir in (new_dir, old_dir):
             self.config.data_dir = data_dir
             server = ServerThread(self.config, advertise=advertise, bonjour=bonjour)
@@ -264,19 +258,17 @@ class NativeApi:
                     "app._change_data_dir：在 %s 起不来，%s", data_dir, "退回原来的" if data_dir is new_dir else "放弃"
                 )
                 reason = startup.explain("app._change_data_dir", exc)
-                self._say(reason.splitlines())
+                messages.append(reason.splitlines())
                 continue
             self.server = server
-            for text in server.notices:
-                self._say(text)
-            if self.window is not None:
-                self.window.load_url(page_url(server.port))
+            self._page.load(server.port)
+            for text in messages + server.notices:
+                self._page.say(text)
             if data_dir is old_dir:
                 return None
             # 新目录真的用上了才写进配置
             self.config.save()
             return str(self.config.data_dir)
-        self._unsaid.clear()
         self.window.load_html(_error_page(reason, main=True))
         return None
 
@@ -308,24 +300,30 @@ class FileOpener:
     再按顺序打开。每个文件都放进网页当前所在的文件夹，和拖进窗口相同。
     """
 
-    def __init__(self, current_server: Callable[[], ServerThread]):
+    def __init__(self, current_server: Callable[[], ServerThread], page: Page):
         # 每次用的时候再问：换了存储目录就是另一个服务端（033 的 B6）
         self.current_server = current_server
-        self.window = None
+        self.page = page
         self._pending: list = []
         self._ready = False
+        self._opening = False  # 同时只有一个线程在打开，文件才按顺序来
         self._lock = threading.Lock()
 
     def open(self, paths) -> None:
         with self._lock:
             self._pending.extend(str(path) for path in paths)
-            ready = self._ready
-        if ready:
-            threading.Thread(target=self._flush, name="open-files", daemon=True).start()
+        self._start()
 
     def on_loaded(self) -> None:
         with self._lock:
             self._ready = True
+        self._start()
+
+    def _start(self) -> None:
+        with self._lock:
+            if not self._ready or self._opening or not self._pending:
+                return
+            self._opening = True
         threading.Thread(target=self._flush, name="open-files", daemon=True).start()
 
     def _flush(self) -> None:
@@ -334,49 +332,48 @@ class FileOpener:
         while True:
             with self._lock:
                 if not self._pending:
+                    self._opening = False
                     return
                 path = self._pending.pop(0)
             log.info("打开文件：%s", path)
             try:
-                if Path(path).suffix.lower() == ".pdf" and self._choose_pages(path):
+                server, folder = self._where()
+                if Path(path).suffix.lower() == ".pdf" and self._choose_pages(server, path, folder):
                     continue
-                self.current_server().open_file(path, self._folder())
+                server.open_file(path, folder)
             except OpenFileError as exc:
                 log.warning("app.FileOpener 打不开 %s：%s", path, exc)
-                self._message(f"打不开 {Path(path).name}")
+                self.page.say(f"打不开 {Path(path).name}")
             except Exception:  # noqa: BLE001 - 一个文件出错不该挡住后面的
                 log.exception("打开文件出错：%s", path)
-                self._message(f"打不开 {Path(path).name}")
+                self.page.say(f"打不开 {Path(path).name}")
 
-    def _choose_pages(self, path: str) -> bool:
+    def _where(self) -> tuple:
+        """现在的服务端，和网页当前所在的文件夹。正在换存储目录时等它换完、新页面准备好。"""
+        while True:
+            loads = self.page.loads
+            server = self.current_server()
+            folder = self._folder()
+            if loads == self.page.loads:
+                return server, folder
+
+    def _choose_pages(self, server: ServerThread, path: str, folder: str) -> bool:
         """多于一页的 PDF：在服务端暂存，让页面弹出导入对话框选页（和拖进窗口一样）。
-        交给页面了返回 True；只有一页、或者页面不在时返回 False，照旧直接建板。"""
-        staged = self.current_server().stage_file(path)
-        if len(staged.get("pages") or []) <= 1 or self.window is None:
+        交给页面了返回 True；只有一页时返回 False，照旧直接建板。"""
+        staged = server.stage_file(path)
+        if len(staged.get("pages") or []) <= 1:
             return False
-        folder = self._folder()
-        script = f"whiteboard.importStaged({json.dumps(staged, ensure_ascii=False)}, {json.dumps(folder, ensure_ascii=False)})"
-        self.window.evaluate_js(script)
+        args = f"{json.dumps(staged, ensure_ascii=False)}, {json.dumps(folder, ensure_ascii=False)}"
+        self.page.ask(f"(app.importStaged({args}), null)", HAS_BOARDS)
         return True
 
     def _folder(self) -> str:
         try:
-            folder = self.window.evaluate_js("whiteboard.ui.dropFolder(whiteboard.state.id)")
-        except Exception as exc:  # noqa: BLE001 - 网页没准备好就放在最外层
+            folder = self.page.ask("app.ui.dropFolder(app.state.id)", HAS_BOARDS)
+        except PageError as exc:
             log.warning("app._folder：问不到网页当前的文件夹，放在最外层：%s", exc)
             return ""
         return folder if isinstance(folder, str) else ""
-
-    def _message(self, text: str) -> None:
-        _message(self.window, text)
-
-
-def _message(window: Any, text: Any) -> None:
-    """在页面上显示一条消息：一句，或者几行的列表。"""
-    try:
-        window.evaluate_js(f"whiteboard.ui.message({json.dumps(text, ensure_ascii=False)}, 'close', 6000)")
-    except Exception as exc:  # noqa: BLE001 - 页面没准备好，至少留在日志里
-        log.warning("app._message：没能显示 %s：%s", text, exc)
 
 
 def install_open_files_handler(callback) -> bool:
@@ -416,7 +413,7 @@ def _page(title: str, lines: List[str], main: bool) -> str:
     top = titlebar.BAR_HEIGHT if main else 28
     return (
         f"<!doctype html><meta charset='utf-8'>{body} style='margin:0;min-height:100vh;box-sizing:border-box;"
-        f"font:15px -apple-system,sans-serif;padding:{top}px 28px 28px;color:#1b1b1f;background:#fdfbff'>"
+        f"overflow-wrap:anywhere;font:15px -apple-system,sans-serif;padding:{top}px 28px 28px;color:#1b1b1f;background:#fdfbff'>"
         f"<h3 style='margin-top:0'>{html.escape(title)}</h3>"
         + "".join(f"<p>{html.escape(line)}</p>" for line in lines)
         + "</body>"
@@ -438,11 +435,6 @@ def _decode_data_url(data_url: str) -> Optional[bytes]:
     except ValueError as exc:
         log.warning("app._decode_data_url：网页传来的图片解不开：%s", exc)
         return None
-
-
-def page_url(port: int, platform: str = sys.platform) -> str:
-    """主窗口里打开的地址。Mac 上 window=inset 让页面给红绿灯让出位置。"""
-    return f"http://127.0.0.1:{port}/?role=mac" + ("&window=inset" if platform == "darwin" else "")
 
 
 def window_options(port: int, platform: str = sys.platform) -> Dict[str, Any]:
@@ -485,11 +477,12 @@ def run(
         ready = server.ready_within(PATIENCE)
     except Exception as exc:  # noqa: BLE001 - 不管什么原因，都要让用户看到
         reason = startup.explain("app.run", exc)
-        webview.create_window("白板", html=_error_page(reason), width=520, height=260)
+        webview.create_window("白板", html=_error_page(reason), width=520, height=300)
         webview.start()
         return
     api = NativeApi(config, server)
-    opener = FileOpener(api._current_server)
+    page = api._page
+    opener = FileOpener(api._current_server, page)
     install_open_files_handler(opener.open)
 
     if sys.platform == "darwin":
@@ -503,14 +496,14 @@ def run(
     window = webview.create_window("白板", js_api=api, **options)
     titlebar.install(window)
     api.window = window
-    opener.window = window
+    page.window = window
     api.sparkle.remember_channel()
 
     def _on_ready() -> None:
         config.save()
         for text in server.notices:
-            api._say(text)
-        window.events.loaded += api._on_loaded
+            page.say(text)
+        window.events.loaded += page.speak
         window.events.loaded += opener.on_loaded
 
     def _wait_until_ready() -> None:
@@ -521,10 +514,8 @@ def run(
         except Exception as exc:  # noqa: BLE001 - 同上
             window.load_html(_error_page(startup.explain("app.run", exc), main=True))
             return
-        # 说明页自己的 loaded 过去以后再挂，不然会当成白板的页面
-        window.events.loaded.wait(10)
         _on_ready()
-        window.load_url(page_url(server.port))
+        page.load(server.port)
 
     if ready:
         _on_ready()
@@ -560,6 +551,7 @@ def run(
             menu=appmenu.build_menu(api._menu_check_update),
         )
     finally:
+        page.close()
         try:
             api.server.save_now()
         except (RuntimeError, TimeoutError) as exc:

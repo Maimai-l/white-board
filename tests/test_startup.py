@@ -20,7 +20,8 @@ from pathlib import Path
 import pytest
 
 import run as run_py
-from whiteboard import app, backup, runner, startup
+from fake_page import FakePage
+from whiteboard import app, backup, page, runner, startup
 from whiteboard.config import Config
 from whiteboard.runner import ServerThread
 
@@ -53,7 +54,8 @@ class Window:
         self.options = options
         self.native = None
         self.shown = []  # 依次显示过的地址或 HTML
-        self.messages = []
+        self.page = FakePage()
+        self.messages = self.page.messages
         self.answer = None  # 下一次选文件夹对话框的结果
         self.events = types.SimpleNamespace(loaded=Event(), closing=Event())
         self.changed = threading.Condition()
@@ -61,6 +63,7 @@ class Window:
     def _show(self, content):
         with self.changed:
             self.shown.append(content)
+            self.page.load(content)
             self.changed.notify_all()
         self.events.loaded.set()
 
@@ -71,10 +74,10 @@ class Window:
 
     def evaluate_js(self, script):
         with self.changed:
-            if script.startswith("whiteboard.ui.message("):
-                self.messages.append(script)
-            self.changed.notify_all()
-        return "" if "dropFolder" in script else None
+            try:
+                return self.page.evaluate(script)
+            finally:
+                self.changed.notify_all()
 
     def create_file_dialog(self, *args, **kwargs):
         return self.answer
@@ -306,7 +309,7 @@ def test_a_skipped_backup_is_mentioned_once_the_page_is_there(tmp_path, desktop,
     monkeypatch.setattr(backup, "backup_if_upgraded", skip)
     desktop.use = lambda window: window.until(lambda: window.messages, "没有备份的消息")
     start_app(make_config(tmp_path, 8513))
-    assert "因磁盘空间不足没有备份白板" in desktop.windows[0].messages[0]
+    assert desktop.windows[0].messages == ["因磁盘空间不足没有备份白板"]
 
 
 # ------------------------------------------------------------------ 换存储目录
@@ -389,7 +392,8 @@ def test_a_folder_that_cannot_be_used_keeps_the_old_one_and_says_so(tmp_path, de
     def use(window):
         window.answer = [str(tmp_path / "file")]
         assert window.options["js_api"].choose_data_dir() is None
-        assert any("打不开" in message for message in window.messages)
+        window.until(lambda: window.messages, "目录打不开的说明")
+        assert window.messages == [["存储目录打不开", str(tmp_path / "file"), "接好磁盘或检查权限后重新打开白板"]]
         finder(picture)
         wait_for_open_files()
         assert has_board(window.shown[-1], "照片")
@@ -402,16 +406,122 @@ def test_a_folder_that_cannot_be_used_keeps_the_old_one_and_says_so(tmp_path, de
 
 def test_the_page_keeps_room_for_the_window_buttons_after_changing_the_folder(tmp_path, desktop, monkeypatch):
     """Mac 窗口的地址里有 window=inset；换目录后重新载入的地址以前没带，红绿灯盖在顶栏上。"""
-    address = app.page_url
-    monkeypatch.setattr(app, "page_url", lambda port, platform="darwin": address(port, "darwin"))
+    address = page.page_url
+    monkeypatch.setattr(page, "page_url", lambda port, load=0: address(port, "darwin", load))
 
     def use(window):
         window.answer = [str(tmp_path / "新目录")]
         window.options["js_api"].choose_data_dir()
-        assert window.shown[-1].endswith("/?role=mac&window=inset")
+        assert window.shown[-1].endswith("/?role=mac&window=inset&load=1")
 
     desktop.use = use
     start_app(make_config(tmp_path, 8517))
+
+
+def test_files_go_to_the_folder_on_screen_while_the_page_is_still_loading(tmp_path, desktop, finder, monkeypatch):
+    """换目录后页面正在重新载入时交来的文件，等页面能用了问到文件夹再打开；连续换两次也一样。"""
+    picture = a_picture(tmp_path)
+    opened, open_file = [], ServerThread.open_file
+
+    def record(server, path, folder=""):
+        opened.append((Path(path).name, folder))
+        return open_file(server, path, folder)
+
+    monkeypatch.setattr(ServerThread, "open_file", record)
+
+    def use(window):
+        window.page.folder = "课件"
+        for name in ("第二个", "第三个"):
+            window.answer = [str(tmp_path / name)]
+            window.options["js_api"].choose_data_dir()
+        finder(picture, tmp_path / "没有.png")
+        wait_for_open_files()
+        assert opened == [("照片.png", "课件"), ("没有.png", "课件")]
+        assert has_board(window.shown[-1], "照片")
+        window.until(lambda: window.messages, "打不开的消息")
+        assert window.messages == ["打不开 没有.png"]
+
+    desktop.use = use
+    start_app(make_config(tmp_path, 8524))
+
+
+# ------------------------------------------------------------------ 等页面准备好
+
+
+class Loading:
+    """只有一个页面的窗口，``page`` 载入后要问几次才准备好。"""
+
+    def __init__(self, late):
+        self.page = FakePage(late=late)
+        self.asked = threading.Event()
+        self.shown = []
+
+    def load_url(self, url):
+        self.shown.append(url)
+        self.page.load(url)
+
+    def evaluate_js(self, script):
+        self.asked.set()
+        return self.page.evaluate(script)
+
+
+def wait_for_messages():
+    for thread in [t for t in threading.enumerate() if t.name == "page-messages"]:
+        thread.join(20)
+        assert not thread.is_alive()
+
+
+def test_a_message_waits_for_the_next_load_when_the_page_never_gets_ready(monkeypatch, caplog):
+    monkeypatch.setattr(page, "LIMIT", 0.05)
+    monkeypatch.setattr(page, "STEP", 0.01)
+    mac = page.Page()
+    mac.window = window = Loading(late=10**9)
+    mac.say("第一条")
+    mac.say(["第二条", "第二行"])
+    wait_for_messages()
+    assert window.page.messages == []
+    assert "page._say_all" in caplog.text and "第一条" in caplog.text
+
+    window.page.late = 0
+    mac.load(8848)
+    wait_for_messages()
+    assert window.page.messages == ["第一条", ["第二条", "第二行"]]
+
+
+def test_a_message_is_shown_once_on_the_last_page_when_loading_twice():
+    mac = page.Page()
+    mac.window = window = Loading(late=10**9)
+    mac.load(8848)
+    mac.say("退回原来的目录")
+    assert window.asked.wait(20)
+    window.page.late = 2
+    mac.load(8848)
+    mac.speak()  # 两次 loaded 事件
+    mac.speak()
+    wait_for_messages()
+    assert window.page.messages == ["退回原来的目录"]
+    assert [url[-7:] for url in window.shown] == ["&load=1", "&load=2"]
+
+
+def test_nothing_is_asked_of_the_page_that_is_about_to_go(monkeypatch):
+    """换页面时，上一个页面可能还在回答：地址里的次数不对就不算准备好。"""
+    monkeypatch.setattr(page, "LIMIT", 0.05)
+    monkeypatch.setattr(page, "STEP", 0.01)
+    mac = page.Page()
+    mac.window = Loading(late=0)
+    mac.window.load_url = lambda url: None  # 新页面还没来
+    mac.load(8848)
+    with pytest.raises(page.PageError):
+        mac.ask("app.ui.dropFolder(app.state.id)")
+
+
+def test_waiting_ends_when_the_window_closes():
+    mac = page.Page()
+    mac.window = window = Loading(late=10**9)
+    mac.say("来不及说的")
+    assert window.asked.wait(20)
+    mac.close()
+    wait_for_messages()
 
 
 def wait_for_open_files():

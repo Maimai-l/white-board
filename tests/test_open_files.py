@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from fake_page import FakePage
 from whiteboard import models
 from whiteboard.config import Config
 from whiteboard.hub import Hub
@@ -204,32 +205,32 @@ class _FakeServer:
         return {}
 
 
-class _FakeWindow:
-    def __init__(self, folder="课件"):
-        self.folder = folder
-        self.scripts = []
+def _opener(server):
+    """接着一个假页面的 FileOpener；页面现在在「课件」文件夹里。"""
+    from types import SimpleNamespace
 
-    def evaluate_js(self, script):
-        self.scripts.append(script)
-        return self.folder if "dropFolder" in script else None
+    from whiteboard.app import FileOpener
+    from whiteboard.page import Page
+
+    screen, page = FakePage("课件"), Page()
+    page.window = SimpleNamespace(evaluate_js=screen.evaluate)
+    return FileOpener(lambda: server, page), screen
 
 
 def _drain(opener):
-    """等后台的 open-files 线程跑完：线程把排队的文件取空才退出。"""
+    """等后台打开文件、显示消息的线程跑完：线程把排队的取空才退出。"""
     import threading
 
-    for thread in [t for t in threading.enumerate() if t.name == "open-files"]:
-        thread.join(timeout=5)
-        assert not thread.is_alive(), "open-files 线程 5 秒内没跑完"
+    for name in ("open-files", "page-messages"):
+        for thread in [t for t in threading.enumerate() if t.name == name]:
+            thread.join(timeout=5)
+            assert not thread.is_alive(), f"{name} 线程 5 秒内没跑完"
     assert not opener._pending
 
 
 def test_files_opened_before_the_page_loads_wait_for_it(tmp_path, caplog):
-    from whiteboard.app import FileOpener
-
     server = _FakeServer(fail={"/tmp/b.pdf"})
-    opener = FileOpener(lambda: server)
-    opener.window = _FakeWindow()
+    opener, screen = _opener(server)
     opener.open(["/tmp/a.png", "/tmp/b.pdf", "/tmp/c.wbz"])
     assert server.opened == []  # 网页还没加载完，先排队
 
@@ -237,24 +238,19 @@ def test_files_opened_before_the_page_loads_wait_for_it(tmp_path, caplog):
     _drain(opener)
     assert server.opened == [("/tmp/a.png", "课件"), ("/tmp/c.wbz", "课件")]
     # 出错的那个给网页一条提示，不挡住后面的文件；原因写进日志，界面上只说打不开哪个
-    assert any('"打不开 b.pdf"' in script for script in opener.window.scripts)
-    assert not any("坏了" in script for script in opener.window.scripts)
+    assert screen.messages == ["打不开 b.pdf"]
     assert "坏了" in caplog.text
 
 
 def test_a_pdf_of_several_pages_from_finder_opens_the_import_dialog():
     """访达里用打开方式交过来的多页 PDF 和拖进窗口一样，先弹出导入对话框选页。"""
-    from whiteboard.app import FileOpener
-
     server = _FakeServer(pages={"/tmp/书.pdf": 12})
-    opener = FileOpener(lambda: server)
-    opener.window = _FakeWindow()
+    opener, screen = _opener(server)
     opener.on_loaded()
     opener.open(["/tmp/书.pdf", "/tmp/单页.pdf"])
     _drain(opener)
     assert server.opened == [("/tmp/单页.pdf", "课件")]  # 一页的照旧直接建板
-    calls = [script for script in opener.window.scripts if script.startswith("whiteboard.importStaged(")]
-    assert len(calls) == 1 and '"total": 12' in calls[0] and calls[0].endswith(', "课件")')
+    assert [(staged["total"], folder) for staged, folder in screen.staged] == [(12, "课件")]
 
 
 def test_the_open_files_handler_is_only_installed_on_macos(monkeypatch):
