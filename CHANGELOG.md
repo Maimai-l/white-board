@@ -61,7 +61,7 @@ This version adds text, selection, a ruler and an export dialog, and has a new i
 - Mac: The menu bar is in Chinese, and About is the standard macOS window with the full version and links to the changelog and the log file.
 - Boards: Deleting a board moves it to the Trash, where it can be restored. Boards in the Trash for more than 30 days are deleted permanently.
 - Updates: The Mac app updates with Sparkle and downloads only the changed parts of the app when updating from one of the three previous versions.
-- iPad: Dragging the board, scrolling through PDF pages and pinch zoom keep up with the finger on large boards.
+- iPad: Dragging and pinch zoom are smoother on boards with much ink.
 - iPad: The Library button is at the top left, and the color of the connection button at the top right shows the connection state.
 - iPad: The connection panel shows the version of the iPad app on the Mac, with a button that installs it through TrollStore.
 - Sync: While the Mac is unreachable, open boards stay writable, show that the Mac was not found within about 10 s, and reconnect automatically when it is back.
