@@ -28,7 +28,7 @@ log = logging.getLogger(__name__)
 # 菜单栏的「检查更新…」交不给 Sparkle 时，在窗口里说一句
 UPDATE_MESSAGES = {
     "source": "源码运行时用 git pull 更新",
-    "unavailable": "这个版本不能自动更新",
+    "unavailable": "这个版本不支持自动更新",
 }
 
 # 启动超过这么多秒还没好（在备份很大的白板库、存储目录正被另一个应用占着），先开窗口说一声
@@ -248,6 +248,8 @@ class NativeApi:
 
     def _change_data_dir(self, new_dir: str) -> Optional[str]:
         advertise, bonjour = self.server.advertise, self.server.bonjour
+        # 停下要先等连接断开，最多两秒：先存一次，这期间退出、断电也不丢刚写的
+        save_now(self.server, "app._change_data_dir：换目录之前")
         self.server.stop()
         messages: List[Any] = []
 
@@ -334,6 +336,13 @@ class NativeApi:
         return webbrowser.open(url)
 
 
+def save_now(server: ServerThread, where: str) -> None:
+    try:
+        server.save_now()
+    except (RuntimeError, TimeoutError) as exc:
+        log.warning("%s保存失败：%s", where, exc)
+
+
 class FileOpener:
     """Finder 交给应用的文件（「打开方式」、双击、拖到程序坞图标上）。
 
@@ -381,10 +390,10 @@ class FileOpener:
                 self._open(path)
             except OpenFileError as exc:
                 log.warning("app.FileOpener 打不开 %s：%s", path, exc)
-                self.page.say(f"打不开 {Path(path).name}")
+                self.page.say(f"无法打开 {Path(path).name}")
             except Exception:  # noqa: BLE001 - 一个文件出错不该挡住后面的
                 log.exception("打开文件出错：%s", path)
-                self.page.say(f"打不开 {Path(path).name}")
+                self.page.say(f"无法打开 {Path(path).name}")
 
     def _open(self, path: str) -> None:
         from .server import OpenFileError  # noqa: WPS433
@@ -484,7 +493,7 @@ def _waiting_page(server: ServerThread) -> str:
 
 
 def _error_page(message: str, main: bool = False) -> str:
-    return _page("白板没有启动", message.splitlines(), main)
+    return _page("白板无法启动", message.splitlines(), main)
 
 
 def _decode_data_url(data_url: str) -> Optional[bytes]:
@@ -584,10 +593,8 @@ def run(
         _on_ready()
 
     def _on_closing() -> None:
-        try:
-            api.server.save_now()
-        except (RuntimeError, TimeoutError) as exc:
-            log.warning("退出前保存失败：%s", exc)
+        # 按 Cmd+Q 时这个函数一返回进程就没了，后面的都不会执行；正在换目录的话，等原来的存完
+        save_now(api.server, "app._on_closing：退出之前")
 
     window.events.closing += _on_closing
 
@@ -616,9 +623,6 @@ def run(
     finally:
         page.close()
         api._close()
-        try:
-            api.server.save_now()
-        except (RuntimeError, TimeoutError) as exc:
-            log.warning("app.run：窗口关闭后保存失败：%s", exc)
+        save_now(api.server, "app.run：窗口关闭之后")
         api.server.stop()
         config.save()

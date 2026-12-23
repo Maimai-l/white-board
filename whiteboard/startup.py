@@ -37,11 +37,11 @@ def open_data_dir(data_dir: Path) -> dirlock.DirLock:
 
 def storage_error(data_dir: Path, exc: Exception) -> StartupError:
     """存储目录用不了：外置盘没接、没有权限、磁盘满了。"""
-    log.error("startup.storage_error：存储目录 %s 打不开：%r", data_dir, exc)
+    log.error("startup.storage_error：存储目录 %s 无法打开：%r", data_dir, exc)
     full = getattr(exc, "errno", None) == errno.ENOSPC or (isinstance(exc, sqlite3.Error) and "full" in str(exc))
     if full:
         return StartupError(f"存储目录所在的磁盘已满\n{data_dir}\n腾出空间后重新打开白板")
-    return StartupError(f"存储目录打不开\n{data_dir}\n接好磁盘或检查权限后重新打开白板")
+    return StartupError(f"无法打开存储目录\n{data_dir}\n接好磁盘或检查权限后重新打开白板")
 
 
 def explain(where: str, exc: BaseException) -> str:
@@ -50,4 +50,4 @@ def explain(where: str, exc: BaseException) -> str:
         log.error("%s：服务端没有启动：%s", where, exc)
         return str(exc)
     log.error("%s：服务端没有启动", where, exc_info=exc)
-    return f"启动时出错\n原因在日志里\n{resources.log_path()}"
+    return f"启动时出错\n详细信息见日志\n{resources.log_path()}"

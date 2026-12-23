@@ -84,7 +84,7 @@ def main(argv: list[str] | None = None) -> int:
             server.stop()
             return 130
         except Exception as exc:  # noqa: BLE001 - 不管什么原因，都说清楚
-            print("白板没有启动\n" + startup.explain("run.main", exc), file=sys.stderr)
+            print("白板无法启动\n" + startup.explain("run.main", exc), file=sys.stderr)
             return 1
         for notice in server.notices:
             print(notice, file=sys.stderr)

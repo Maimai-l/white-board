@@ -32,17 +32,20 @@ from __future__ import annotations
 
 import ctypes
 import errno
+import itertools
 import json
 import logging
+import math
 import os
 import re
 import shutil
 import socket
 import sys
 import time
+import unicodedata
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Set
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Set, Tuple
 
 from .config import Config
 from .startup import StartupError
@@ -53,8 +56,10 @@ log = logging.getLogger(__name__)
 RECENT, DAYS, WEEKS = 5, 7, 8
 # 磁盘不能共用同样的文件时每份都是完整的一遍，少留些
 RECENT_FULL, DAYS_FULL, WEEKS_FULL = 5, 0, 3
-# 复制之后磁盘至少还要剩这么多，否则之后写白板都存不下
-RESERVE = 200 * 1024 * 1024
+# 复制之后磁盘至少还要剩这么多：备份白板时只留一点，够转换格式和接着写；原件不急，多留些给白板
+MARGIN, RESERVE = 20 * 1024 * 1024, 200 * 1024 * 1024
+# 复制时每这么多字节问一次要不要停下，每这么多字节真正写进磁盘一次（不攒到最后，否则停不下来）
+BLOCK, FLUSH = 4 << 20, 64 << 20
 # 除 boards/ 以外要备份的文件
 FILES = ("index.json", "index.sqlite", "index.sqlite-wal", "space.json")
 # 正在写的和正在删的备份：以它们开头的都不是可用的备份
@@ -88,6 +93,14 @@ class _Unreadable(OSError):
     """不能缺的文件读不出来，``filename`` 是哪个。"""
 
 
+class _NoRoom(OSError):
+    """磁盘放不下，``needed`` 是一共要有多少可用空间（字节）。"""
+
+    def __init__(self, needed: int, path: Path):
+        super().__init__(errno.ENOSPC, os.strerror(errno.ENOSPC), str(path))
+        self.needed = needed
+
+
 def needs_conversion(data_dir: Path) -> bool:
     """1.0.x 的存储目录：有 index.json，还没有 1.1 的 index.sqlite。"""
     return (data_dir / "index.json").exists() and not (data_dir / "index.sqlite").exists()
@@ -103,13 +116,13 @@ def backup_if_upgraded(
 
     备份失败时不记下新版本号，下次启动再试；存储目录还需要从 1.0.x 转换时抛
     :class:`BackupError`，调用方不能继续启动。其余情况记日志，并用 ``tell`` 告诉用户一句。
-    ``cancelled`` 在每个文件之前问一次，返回 True 就停下并抛 :class:`BackupCancelled`。
+    ``cancelled`` 复制途中不断地问，返回 True 就停下并抛 :class:`BackupCancelled`。
     """
     data_dir = config.data_dir
     convert = needs_conversion(data_dir)
     previous = _previous_version(config, version)
     if previous is None and not convert:
-        if opened_by(data_dir) is None:  # 只在配置里记过
+        if opened_by(data_dir) != version:  # 只在配置里记过，或者另一台电脑用别的版本打开过
             _remember_version(config, version)
         return None
     boards = data_dir / "boards"
@@ -123,7 +136,7 @@ def backup_if_upgraded(
             if convert:
                 # 显示在启动失败的窗口里（docs/ui-text.md），原因已经记在上面的日志里
                 raise BackupError(_cannot_convert(exc)) from exc
-            tell(f"{_reason(exc)}没有备份白板")
+            tell(_not_backed_up("白板", exc))
             return None
         log.info(
             "版本 %s → %s，白板已备份到 %s（%.1f 秒）",
@@ -136,14 +149,26 @@ def backup_if_upgraded(
     return target
 
 
-def _reason(exc: OSError) -> str:
-    return "因磁盘空间不足" if exc.errno in NO_SPACE else "因文件读写出错"
+def _not_backed_up(what: str, exc: OSError) -> str:
+    """要告诉用户的话，一行一句。"""
+    text = f"因{'磁盘空间不足' if exc.errno in NO_SPACE else '文件读写出错'}没有备份{what}"
+    return f"{text}\n需要 {_size(exc.needed)} 可用空间" if isinstance(exc, _NoRoom) else text
 
 
 def _cannot_convert(exc: OSError) -> str:
     if isinstance(exc, _Unreadable):
-        return f"升级前没能备份读不出来的文件\n{exc.filename}\n修好或移走它后重新打开白板"
-    return "升级前没能备份白板\n请检查存储目录所在磁盘的空间后重新打开"
+        name = os.fsencode(exc.filename).decode("utf-8", "replace")
+        return f"升级前无法备份以下文件\n{name}\n修好或移走它后重新打开白板"
+    if isinstance(exc, _NoRoom):
+        return f"升级前无法备份白板\n存储目录所在的磁盘需要 {_size(exc.needed)} 可用空间"
+    return "升级前无法备份白板\n请检查存储目录所在磁盘的空间后重新打开"
+
+
+def _size(count: int) -> str:
+    """和访达一样按 1000 进位；往上取，照着腾出来一定够。"""
+    if count > 999_000_000:
+        return f"{math.ceil(count / 1e8) / 10:.1f} GB"
+    return f"{math.ceil(count / 1e6)} MB"
 
 
 # ------------------------------------------------------------------ 上次的版本
@@ -167,14 +192,32 @@ def _previous_version(config: Config, version: str) -> Optional[str]:
     记在存储目录里：配置里的 ``last_version`` 整个应用只有一个，先打开过别的目录就不准了。
     以前的版本只写配置里的那个，所以它管的是配置里存的目录时也要看：从旧版本升上来、
     中间退回过旧版本，都靠它认出来。
+
+    同步盘上的目录可能由几台电脑用不同的版本轮流打开，每次都备份会把以前的挤掉：这台电脑没换过版本、
+    又已经有一份为这个版本做的备份时，不再做。这台电脑真的换了版本，配置里的就不一样，照常备份。
     """
     recorded = opened_by(config.data_dir)
+    if config.uses_saved_data_dir and config.last_version == version and _backed_up_for(config.data_dir, version):
+        return None
     known = [] if recorded is None else [recorded]
     if config.uses_saved_data_dir and (config.last_version or not known):
         known.append(config.last_version)
     if not known:
         return ""
     return next((seen for seen in known if seen != version), None)
+
+
+def _backed_up_for(data_dir: Path, version: str) -> bool:
+    """已经有一份换到 ``version`` 时做的备份。"""
+    made = re.compile(rf"_to_{re.escape(_safe(version))}(-\d+)?$")
+    try:
+        names = os.listdir(data_dir / "backups" / "upgrade")
+    except FileNotFoundError:  # 忽略：还没有备份过
+        return False
+    except OSError as exc:
+        log.warning("backup._backed_up_for：列不出以前的备份，当作没有：%s", exc)
+        return False
+    return any(_stamp(name) and made.search(name) for name in names)
 
 
 def _remember_version(config: Config, version: str) -> None:
@@ -216,6 +259,7 @@ def _copy(
     tmp = root / f"{PARTIAL}{target.name}"
     tmp.mkdir()
     _writing.add(tmp)
+    copy: Optional[_Copy] = None
     try:
         _note_writer(tmp)
         copy = _Copy(data_dir, tmp, target.name, cancelled)
@@ -226,6 +270,8 @@ def _copy(
         tmp.rename(target)
     except BaseException:
         _remove(tmp)
+        if copy is not None:
+            copy.take_back()
         raise
     finally:
         _writing.discard(tmp)
@@ -235,7 +281,7 @@ def _copy(
         told = f"有 {len(copy.missing)} 个文件没有备份"
     if told:
         tell(told)
-    _prune(data_dir, root, target.name, copy.shares)
+    _tidy(data_dir, root, target.name, copy.shares)
     return target
 
 
@@ -247,13 +293,19 @@ class _Copy:
         self.tmp = tmp
         self.name = name
         self.cancelled = cancelled
-        self.shares = _can_share(tmp)
+        self.links, self.clones = _abilities(tmp)
+        self.shares = self.links or self.clones
         self.earlier = sorted((p for p in tmp.parent.iterdir() if _stamp(p.name) and p.is_dir()), reverse=True)
         self.placed: Dict[Path, int] = {}  # 放好的文件和大小，改名之前核对
         self.missing: List[str] = []  # 读不出来的文件
         self.lost_boards = 0
         self._folders = {tmp}
         self._made_room = False
+        self._leave = MARGIN  # 复制之后磁盘还要剩多少
+        self._needed = 0  # 这一批（白板或者原件）一共要有多少可用空间
+        self._board_size = 0
+        self._used: Dict[str, str] = {}  # docs/ 里的名字 → 共用文件夹里的名字
+        self._added: List[Path] = []  # 这次放进共用文件夹的
 
     # -------------------------------------------------------------- 白板
 
@@ -263,10 +315,18 @@ class _Copy:
         for folder in ("boards", "spaces"):
             sources.extend(_files(self.data_dir / folder))
         failed: Optional[OSError] = None
+
+        def earlier(source: Path) -> Optional[Path]:
+            # 索引由 SQLite 原地改写，只有整个替换的白板文件能和上一份备份共用
+            return last / source.relative_to(self.data_dir) if last is not None and source.suffix == ".wbz" else None
+
+        self._board_size = sum(map(_length, sources))
+        if not self.clones:
+            linked = [source for source in sources if self.links and _unchanged(earlier(source), source)]
+            self._expect(self._board_size - sum(map(_length, linked)))
         for source in sources:
             relative = source.relative_to(self.data_dir)
-            # 索引由 SQLite 原地改写，只有整个替换的白板文件能和上一份备份共用
-            shared = last / relative if last is not None and source.suffix == ".wbz" else None
+            shared = earlier(source)
             try:
                 self._place(source, self.tmp / relative, shared)
             except OSError as exc:
@@ -298,6 +358,9 @@ class _Copy:
             log.info("backup：没有 %s，这份备份不带原件", folder)
             return ""
         lost = len(self.missing)
+        self._needed = 0
+        # 白板比原件要紧：磁盘上每份备份都是完整的一遍时，给下一次的白板留出地方
+        self._leave = RESERVE + (0 if self.shares else self._board_size)
         try:
             # docs/staging/ 是还没建成板的，不备份
             sources = [path for path in _files(folder) if path.parent == folder]
@@ -317,69 +380,109 @@ class _Copy:
             (self.tmp / ORIGINALS).unlink(missing_ok=True)
             if (self.tmp / "docs").exists():
                 raise
+            self.take_back()
             del self.missing[lost:]
-            return f"{_reason(exc)}没有备份 PDF 原件"
+            return _not_backed_up(" PDF 原件", exc)
         lost = len(self.missing) - lost
         return f"有 {lost} 份 PDF 原件没有备份" if lost else ""
 
     def _own_originals(self, sources: List[Path]) -> None:
-        last = next((path for path in self.earlier if (path / "docs").is_dir()), None)
+        last = next((path for path in self.earlier if os.path.isdir(path / "docs")), None)
         self._folder(self.tmp / "docs")
-        for source in sources:
+
+        def put(source: Path) -> None:
             shared = last / "docs" / source.name if last is not None else None
-            try:
-                self._place(source, self.tmp / "docs" / source.name, shared, original=True)
-            except OSError as exc:
-                self._give_up(source, exc)
+            self._place(source, self.tmp / "docs" / source.name, shared, original=True)
+
+        self._each_original(sources, put)
 
     def _shared_originals(self, sources: List[Path]) -> None:
         """没有硬链接的磁盘：原件放进共用的文件夹，备份里只写清单。"""
         pool = _pool(self.tmp.parent)
         pool.mkdir(exist_ok=True)
-        used: Dict[str, str] = {}
+        # 先算放不放得下：不要复制了几 GB 才发现，又全部删掉
+        self._expect(sum(_length(source) for source in sources if not _stored(pool, source)))
+
+        def put(source: Path) -> None:
+            self._used[source.name] = self._share(source, pool)
+
+        self._each_original(sources, put)
+        for name in self._used.values():
+            self.placed[pool / name] = (pool / name).stat().st_size
+        _write_json(self.tmp / ORIGINALS, self._used)
+
+    def _each_original(self, sources: List[Path], put: Callable[[Path], None]) -> None:
+        failed: Optional[OSError] = None
+        done = 0
         for source in sources:
             try:
-                used[source.name] = self._share(source, pool)
+                put(source)
+                done += 1
             except OSError as exc:
-                self._give_up(source, exc)
-        for name in used.values():
-            self.placed[pool / name] = (pool / name).stat().st_size
-        _write_json(self.tmp / ORIGINALS, used)
+                if self._give_up(source, exc):
+                    failed = exc
+        if failed is not None and not done:
+            raise failed  # 一份都读不出来：算没带原件，不能当成「当时没有原件」
 
     def _share(self, source: Path, pool: Path) -> str:
         """``source`` 在共用文件夹里的名字；还没有内容一样的就放一份进去，不碰原有的。"""
         incoming = self.tmp / f".incoming-{source.name}"
-        counter = 1
-        while True:
-            name = source.name if counter == 1 else f"{source.stem}~{counter}{source.suffix}"
-            if (pool / name).exists():
-                if self._same_content(pool / name, source):
+        for name in _names(source):
+            while True:
+                if os.path.lexists(pool / name):
+                    if not self._same_content(pool / name, source):
+                        break  # 换下一个名字
                     _remove_file(incoming)
                     return name
-                counter += 1
-            elif incoming.exists():
-                incoming.rename(pool / name)
-                return name
-            else:
+                if incoming.exists():
+                    incoming.rename(pool / name)
+                    self._added.append(pool / name)
+                    return name
                 # 先在自己的临时文件夹里写完整。写的时候别的进程可能放好了同样的，回头再看一遍
                 self._place(source, incoming, None)
                 del self.placed[incoming]
+        raise AssertionError("名字用不完")
+
+    def take_back(self) -> None:
+        """原件没有备份成：这次放进共用文件夹的拿出来，别占着磁盘，让下次连白板都放不下。"""
+        root = self.tmp.parent
+        added, self._added, self._used = self._added, [], {}
+        if not added:
+            return
+        if _others_writing(root, self.tmp):
+            log.info("backup.take_back：别的进程也在备份，可能要用刚放进去的原件，下次再清")
+            return
+        used = _listed_originals(root) or set()
+        for path in added:
+            if _key(path.name) not in used:
+                _remove_file(path)
 
     def _same_content(self, copy: Path, source: Path) -> bool:
-        old, new = copy.stat(), source.stat()
-        if old.st_size != new.st_size:
+        new = source.stat()
+        try:
+            old = copy.stat()
+            mine = open(copy, "rb")  # noqa: SIM115 - 下面的 with 关掉它
+        except OSError as exc:
+            log.warning("backup._same_content：%s 读不出来，另存一份：%s", copy, exc)
             return False
-        if abs(old.st_mtime_ns - new.st_mtime_ns) <= MTIME_SLACK:
-            return True
-        # 只是修改时间变了（同步盘重新下载、复制时没有保留）：比内容，不要又存一份
-        with open(copy, "rb") as mine, open(source, "rb") as theirs:
-            while True:
-                self._check()
-                block = mine.read(1 << 20)
-                if block != theirs.read(1 << 20):
-                    return False
-                if not block:
-                    return True
+        with mine:
+            if old.st_size != new.st_size:
+                return False
+            if abs(old.st_mtime_ns - new.st_mtime_ns) <= MTIME_SLACK:
+                return True
+            # 只是修改时间变了（同步盘重新下载、复制时没有保留）：比内容，不要又存一份
+            with open(source, "rb") as theirs:
+                while True:
+                    self._check()
+                    try:
+                        block = mine.read(1 << 20)
+                    except OSError as exc:
+                        log.warning("backup._same_content：%s 读不出来，另存一份：%s", copy, exc)
+                        return False
+                    if block != theirs.read(1 << 20):
+                        return False
+                    if not block:
+                        return True
 
     # -------------------------------------------------------------- 放一个文件
 
@@ -406,22 +509,30 @@ class _Copy:
 
     def _write(self, source: Path, target: Path) -> None:
         stat = source.stat()
-        needed = stat.st_size + RESERVE
-        if shutil.disk_usage(target.parent).free < needed and not self._made_room:
-            self._made_room = True
-            log.warning("backup：磁盘快满了，先清掉该淘汰的旧备份")
-            _prune(self.data_dir, self.tmp.parent, self.name, self.shares)
-        if shutil.disk_usage(target.parent).free < needed:
-            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), str(target))
+        self._make_room(stat.st_size)
         try:
-            shutil.copyfile(source, target)
-            # 改名之前内容要真的在磁盘上：不然断电之后名字是完整的，内容却是空的
-            with open(target, "r+b") as handle:
-                os.fsync(handle.fileno())
+            _copy_file(source, target, self._check)
             os.utime(target, ns=(stat.st_atime_ns, stat.st_mtime_ns))
         except OSError:
             target.unlink(missing_ok=True)
             raise
+
+    def _expect(self, size: int) -> None:
+        """这一批要写这么多字节：先看放不放得下，放不下时能说出一共要多少。"""
+        if size:
+            self._needed = size + self._leave
+            self._make_room(size)
+
+    def _make_room(self, size: int) -> None:
+        """保证还放得下 ``size`` 字节，不够时先清一次旧备份，还不够就抛 :class:`_NoRoom`。"""
+        needed = size + self._leave
+        root = self.tmp.parent
+        if shutil.disk_usage(root).free < needed and not self._made_room:
+            self._made_room = True
+            log.warning("backup：磁盘快满了，先清掉该淘汰的旧备份")
+            _tidy(self.data_dir, root, self.name, self.shares, self.tmp, self._used.values())
+        if shutil.disk_usage(root).free < needed:
+            raise _NoRoom(max(needed, self._needed), self.tmp)
 
     def finish(self) -> None:
         """核对放好的文件都在，写下缺哪些。"""
@@ -448,9 +559,40 @@ def _raise(exc: OSError) -> None:
     raise exc
 
 
+def _length(path: Path) -> int:
+    try:
+        return path.stat().st_size
+    except OSError as exc:
+        log.debug("backup._length：%s 读不出来，轮到它时再处理：%s", path, exc)
+        return 0
+
+
+def _copy_file(source: Path, target: Path, check: Callable[[], None]) -> None:
+    """复制内容，每一块之前调用 ``check``（要停下时它抛异常）。返回时内容真的在磁盘上：
+    不然断电之后名字是完整的，内容却是空的。"""
+    with open(source, "rb") as reader, open(target, "wb") as writer:
+        unflushed = 0
+        while True:
+            check()
+            block = reader.read(BLOCK)
+            if block:
+                writer.write(block)
+                unflushed += len(block)
+            if not block or unflushed >= FLUSH:
+                writer.flush()
+                os.fsync(writer.fileno())
+                unflushed = 0
+            if not block:
+                return
+
+
 def _write_json(path: Path, value: Any) -> None:
-    with open(path, "w", encoding="utf-8") as handle:
-        json.dump(value, handle, ensure_ascii=False, indent=1)
+    try:
+        data = json.dumps(value, ensure_ascii=False, indent=1).encode("utf-8")
+    except UnicodeEncodeError:  # 忽略：有的文件名不是合法的 UTF-8，写成 \\udcff 这样，读回来还是原来的名字
+        data = json.dumps(value, indent=1).encode("ascii")
+    with open(path, "wb") as handle:
+        handle.write(data)
         handle.flush()
         os.fsync(handle.fileno())
 
@@ -461,8 +603,20 @@ def _same(copy: Path, source: Path) -> bool:
         old = copy.stat()
     except FileNotFoundError:  # 忽略：上一份备份之后才有的文件
         return False
+    except OSError as exc:  # 上一份备份坏了，不是正在用的文件坏了
+        log.warning("backup._same：以前的备份 %s 读不出来，重新复制：%s", copy, exc)
+        return False
     new = source.stat()
     return old.st_size == new.st_size and old.st_mtime_ns == new.st_mtime_ns
+
+
+def _unchanged(copy: Optional[Path], source: Path) -> bool:
+    """估算要写多少时用：读不出来的先当作要写。"""
+    try:
+        return copy is not None and _same(copy, source)
+    except OSError as exc:
+        log.debug("backup._unchanged：%s 读不出来，轮到它时再处理：%s", source, exc)
+        return False
 
 
 def _link(source: Path, target: Path) -> bool:
@@ -474,15 +628,15 @@ def _link(source: Path, target: Path) -> bool:
     return True
 
 
-def _can_share(folder: Path) -> bool:
-    """这个磁盘上同样的文件能只存一次：有硬链接，或者能克隆。"""
-    probe, copy = folder / ".share-probe", folder / ".share-probe-2"
+def _abilities(folder: Path) -> Tuple[bool, bool]:
+    """这个磁盘有没有硬链接，能不能克隆：有一样，同样的文件就能只存一次。"""
+    probe, linked, cloned = (folder / f".share-probe-{i}" for i in range(3))
     probe.write_bytes(b"")
     try:
-        return _link(probe, copy) or _clone(probe, copy)
+        return _link(probe, linked), _clone(probe, cloned)
     finally:
-        probe.unlink()
-        copy.unlink(missing_ok=True)
+        for path in (probe, linked, cloned):
+            _remove_file(path)
 
 
 def _clone(source: Path, target: Path) -> bool:
@@ -535,56 +689,132 @@ def to_keep(names: Iterable[str], shares: bool = True) -> Set[str]:
     return keep
 
 
-def _prune(data_dir: Path, root: Path, newest: str, shares: bool) -> None:
-    """淘汰旧备份。``newest`` 是刚做好（或者正在做）的一份，时钟错了排在最前面也留着；
-    带原件的最近一份也留着，不管后来的几份为什么没带。"""
+def _tidy(
+    data_dir: Path,
+    root: Path,
+    newest: str,
+    shares: bool,
+    tmp: Optional[Path] = None,
+    mine: Iterable[str] = (),
+) -> None:
+    """淘汰旧备份，清掉没有备份用到的共用原件。出了错只记日志：清理不成不影响新的备份。
+
+    ``newest`` 是刚做好（或者正在做）的一份；正在做的话 ``tmp`` 是它的临时文件夹，``mine`` 是它已经
+    用到的共用原件。"""
+    try:
+        _prune(root, newest, shares)
+        _clear_leftovers(root)
+        _drop_unused_originals(data_dir, root, shares, tmp, mine)
+    except Exception:  # noqa: BLE001 - 见上
+        log.exception("backup._tidy：旧备份没有清理完，下次备份时再清")
+
+
+def _prune(root: Path, newest: str, shares: bool) -> None:
+    """淘汰旧备份。``newest`` 时钟错了排在最前面也留着；带全了原件的最近一份也留着，
+    不管后来的几份为什么没带、没带全。"""
     folders = {path.name: path for path in root.iterdir() if path.is_dir() and not path.name.startswith(".")}
     keep = to_keep({*folders, newest}, shares) | {newest}
-    keep.update([name for name in sorted(folders) if _stamp(name) and _has_originals(folders[name])][-1:])
+    carrying = [name for name in sorted(folders) if _stamp(name) and _has_originals(folders[name])]
+    complete = [name for name in carrying if not _lacks_originals(folders[name])]
+    keep.update((complete or carrying)[-1:])
     for name in sorted(folders.keys() - keep):
         try:
             # 先改名再删：删到一半被中断，剩下的不会被当成完整的备份
             folders[name].rename(root / f"{DELETING}{name}")
         except OSError as exc:
             log.warning("backup._prune：旧备份 %s 删不掉：%s", folders[name], exc)
-    _clear_leftovers(root)
-    _drop_unused_originals(data_dir, root, shares)
 
 
 def _has_originals(folder: Path) -> bool:
-    return (folder / "docs").is_dir() or (folder / ORIGINALS).exists()
+    return os.path.isdir(folder / "docs") or os.path.exists(folder / ORIGINALS)
+
+
+def _lacks_originals(folder: Path) -> bool:
+    """这份备份带的原件不全，有的当时读不出来。"""
+    try:
+        missing = json.loads((folder / MISSING).read_text("utf-8"))
+        return any(name.startswith("docs/") for name in missing)
+    except FileNotFoundError:  # 忽略：什么都没缺
+        return False
+    except (OSError, ValueError, AttributeError, TypeError) as exc:
+        log.warning("backup._lacks_originals：不知道 %s 缺了什么，当作原件不全：%s", folder, exc)
+        return True
+
+
+# ------------------------------------------------------------------ 共用的原件
 
 
 def _pool(root: Path) -> Path:
     return root.parent / "originals"
 
 
-def _drop_unused_originals(data_dir: Path, root: Path, shares: bool) -> None:
-    """清掉留下的备份都用不到的共用原件。拿不准就留着。"""
+def _names(source: Path) -> Iterator[str]:
+    """``source`` 在共用文件夹里能用的名字：自己的，被内容不同的占了就 ``~2``、``~3``……"""
+    yield source.name
+    for counter in itertools.count(2):
+        yield f"{source.stem}~{counter}{source.suffix}"
+
+
+def _stored(pool: Path, source: Path) -> bool:
+    """共用文件夹里多半已经有它了（只比大小，用来估算要写多少）。"""
+    for name in _names(source):
+        if not os.path.lexists(pool / name):
+            return False
+        if _length(pool / name) == _length(source):
+            return True
+    return False
+
+
+def _key(name: str) -> str:
+    """比较文件名用：有的磁盘不分大小写，也不分重音字母的两种写法。"""
+    return unicodedata.normalize("NFC", name).casefold()
+
+
+def _listed_originals(root: Path) -> Optional[Set[str]]:
+    """各份备份（包括正在做的）的清单里用到的共用原件；有一份清单读不出来就不知道，返回 None。"""
+    used: Set[str] = set()
+    for folder in root.iterdir():
+        if folder.name.startswith(DELETING):
+            continue
+        try:
+            listed = json.loads((folder / ORIGINALS).read_text("utf-8"))
+            used.update(_key(name) for name in listed.values())
+        except (FileNotFoundError, NotADirectoryError):  # 忽略：没带原件，或者原件在自己的 docs/ 里
+            continue
+        except (OSError, ValueError, AttributeError, TypeError) as exc:
+            log.warning("backup._listed_originals：%s 的清单读不出来：%s", folder, exc)
+            return None
+    return used
+
+
+def _drop_unused_originals(
+    data_dir: Path, root: Path, shares: bool, tmp: Optional[Path] = None, mine: Iterable[str] = ()
+) -> None:
+    """清掉没有备份用到的共用原件，包括上次放到一半被杀掉时留下的。拿不准就留着。"""
     pool = _pool(root)
     if not pool.is_dir():
         return
-    used: Set[str] = set()
-    for folder in root.iterdir():
-        manifest = folder / ORIGINALS
-        if folder.name.startswith(DELETING) or not manifest.exists():
-            continue
-        try:
-            used.update(json.loads(manifest.read_text("utf-8")).values())
-        except (OSError, ValueError, AttributeError) as exc:
-            log.warning("backup._drop_unused_originals：%s 读不出来，共用的原件一份都不删：%s", manifest, exc)
-            return
+    used = _listed_originals(root)
+    if used is None:
+        log.warning("backup._drop_unused_originals：共用的原件一份都不删")
+        return
+    used.update(map(_key, mine))
     docs = data_dir / "docs"
     if not shares and not docs.is_dir():
         log.warning("backup._drop_unused_originals：%s 不在，共用的原件一份都不删", docs)
         return
+    if not shares and _others_writing(root, tmp):
+        # 另一个进程正在做的备份还没写清单，存储目录里还有的那些它可能刚要用到
+        used.update(_key(name) for path in docs.iterdir() for name in _variants(pool, path))
     for path in pool.iterdir():
-        # 存储目录里还有的那些，另一个进程正在做的备份可能刚要用到
-        in_use = not shares and (docs / re.sub(r"~\d+(?=\.[^.]*$|$)", "", path.name)).exists()
-        if path.name.startswith("._") or path.name in used or in_use:
+        if path.name.startswith("._") or _key(path.name) in used:
             continue
         log.info("backup._drop_unused_originals：没有备份用到 %s 了，删掉", path.name)
         _remove_file(path)
+
+
+def _variants(pool: Path, source: Path) -> Iterator[str]:
+    return itertools.takewhile(lambda name: os.path.lexists(pool / name), _names(source))
 
 
 # ------------------------------------------------------------------ 临时文件夹
@@ -599,6 +829,11 @@ def _clear_leftovers(root: Path) -> None:
     for path in sorted(root.iterdir()):
         if path.name.startswith(DELETING) or (path.name.startswith(PARTIAL) and _abandoned(path)):
             _remove(path)
+
+
+def _others_writing(root: Path, tmp: Optional[Path]) -> bool:
+    """除了 ``tmp``，还有别人正在备份。"""
+    return any(path.name.startswith(PARTIAL) and path != tmp and not _abandoned(path) for path in root.iterdir())
 
 
 def _abandoned(tmp: Path) -> bool:

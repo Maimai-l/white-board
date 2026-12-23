@@ -35,9 +35,9 @@ def test_the_page_is_asked_only_once_its_script_has_run(browser, server):
     mac = Page()
     mac.window = window = Window(tab)
     mac.load(server.port)
-    mac.ask("(app.ui.message(['存储目录打不开', '/Volumes/外置盘/白板'], 'close', 6000), null)")
+    mac.ask("(app.ui.message(['无法打开存储目录', '/Volumes/外置盘/白板'], 'close', 6000), null)")
     assert window.questions >= 3
-    assert "存储目录打不开" in tab.locator("#notices").inner_text()
+    assert "无法打开存储目录" in tab.locator("#notices").inner_text()
     assert mac.ask("app.ui.dropFolder(app.state.id)", HAS_BOARDS) == ""
 
     # 换了存储目录重新载入：同样等新页面，不问旧的

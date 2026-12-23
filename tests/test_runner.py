@@ -1,5 +1,8 @@
 """服务端线程的启动 / 退出，重点是 mDNS 绝不能拖累启动。"""
 
+import shutil
+import socket
+import threading
 import time
 import urllib.request
 
@@ -132,3 +135,42 @@ def test_stopping_logs_changes_to_the_space_that_were_never_saved(tmp_path, capl
     finally:
         server.stop()
     assert "KeyValue.close" in caplog.text and "没有存上：order" in caplog.text
+
+
+def draw(server) -> None:
+    stroke = {"id": "last", "p": [0, 0, 0.5, 1, 1, 0.5], "color": "#000000"}
+    server.hub.board().apply({"op": "add", "strokes": [stroke]})
+
+
+def busy(server) -> socket.socket:
+    """上传到一半的请求：停服务端时要等它两秒，之后才保存。"""
+    sock = socket.create_connection(("127.0.0.1", server.port))
+    sock.sendall(b"POST /api/doc?name=a.pdf HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 1000000\r\n\r\nabc")
+    return sock
+
+
+def drawn_in(copy) -> list:
+    """``copy`` 是存储目录这一刻的样子。"""
+    from whiteboard.store import BoardStore
+
+    store = BoardStore(copy)
+    return [stroke["id"] for stroke in store.load_board(store.current_id)[1]]
+
+
+def test_saving_while_the_server_is_stopping_waits_until_everything_is_saved(tmp_path):
+    """停的途中退出应用：最后写的几笔要等存完。"""
+    server = ServerThread(make_config(tmp_path, 8499), advertise=False)
+    server.start()
+    sock = busy(server)
+    draw(server)
+    stopping = threading.Thread(target=server.stop)
+    stopping.start()
+    try:
+        while not server._closed:
+            time.sleep(0.01)
+        server.save_now()
+        shutil.copytree(tmp_path / "data", tmp_path / "copy", ignore=shutil.ignore_patterns(".lock"))
+        assert drawn_in(tmp_path / "copy") == ["last"]
+    finally:
+        stopping.join(20)
+        sock.close()

@@ -92,7 +92,9 @@ class Page:
     # ------------------------------------------------------------------ 消息
 
     def say(self, text: Any) -> None:
-        """页面准备好之后显示一条消息：一句，或者几行的列表。不等它显示出来。"""
+        """页面准备好之后显示一条消息，一行一句（换行分开，或者列表）。不等它显示出来。"""
+        if isinstance(text, str) and "\n" in text:
+            text = text.splitlines()
         with self._lock:
             self._unsaid.append(text)
         self.speak()

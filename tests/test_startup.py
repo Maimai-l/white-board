@@ -9,11 +9,13 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
 import signal
 import socket
 import subprocess
 import sys
 import threading
+import time
 import types
 import urllib.request
 from pathlib import Path
@@ -22,6 +24,7 @@ import pytest
 
 import run as run_py
 from fake_page import FakePage
+from test_runner import busy, draw, drawn_in
 from whiteboard import app, backup, page, runner, startup
 from whiteboard import server as server_module
 from whiteboard.config import Config
@@ -150,7 +153,7 @@ def test_an_unusable_storage_folder_is_explained_in_a_window(tmp_path, desktop, 
     config = make_config(tmp_path, 8501, "disk/白板")
     start_app(config)
     page = only_window(desktop)
-    assert "白板没有启动" in page and "接好磁盘或检查权限后重新打开白板" in page
+    assert "白板无法启动" in page and "接好磁盘或检查权限后重新打开白板" in page
     assert str(config.data_dir) in page
     assert "startup.storage_error" in caplog.text
 
@@ -182,7 +185,7 @@ def test_an_unexpected_failure_points_to_the_log(tmp_path, desktop, monkeypatch,
     monkeypatch.setattr(runner, "create_app", broken)
     start_app(make_config(tmp_path, 8504))
     page = only_window(desktop)
-    assert "启动时出错" in page and "Whiteboard.log" in page
+    assert "启动时出错" in page and "详细信息见日志" in page and "Whiteboard.log" in page
     assert "想不到的错" not in page and "想不到的错" in caplog.text
 
 
@@ -292,7 +295,7 @@ def test_a_broken_menu_does_not_keep_the_boards_from_opening(tmp_path, desktop, 
 
 
 def test_a_failure_after_a_long_backup_is_explained_in_the_same_window(tmp_path, desktop, monkeypatch):
-    go = slow_backup(monkeypatch, backup.BackupError("升级前没能备份白板\n第二行"))
+    go = slow_backup(monkeypatch, backup.BackupError("升级前无法备份白板\n第二行"))
 
     def use(window):
         go.set()
@@ -300,7 +303,7 @@ def test_a_failure_after_a_long_backup_is_explained_in_the_same_window(tmp_path,
 
     desktop.use = use
     start_app(make_config(tmp_path, 8512))
-    assert "升级前没能备份白板" in only_window(desktop)
+    assert "升级前无法备份白板" in only_window(desktop)
 
 
 def test_a_skipped_backup_is_mentioned_once_the_page_is_there(tmp_path, desktop, monkeypatch):
@@ -394,7 +397,7 @@ def test_a_folder_that_cannot_be_used_keeps_the_old_one_and_says_so(tmp_path, de
         window.answer = [str(tmp_path / "file")]
         assert window.options["js_api"].choose_data_dir() is None
         window.until(lambda: window.messages, "目录打不开的说明")
-        assert window.messages == [["存储目录打不开", str(tmp_path / "file"), "接好磁盘或检查权限后重新打开白板"]]
+        assert window.messages == [["无法打开存储目录", str(tmp_path / "file"), "接好磁盘或检查权限后重新打开白板"]]
         finder(picture)
         wait_for_open_files()
         assert has_board(window.shown[-1], "照片")
@@ -442,7 +445,7 @@ def test_files_go_to_the_folder_on_screen_while_the_page_is_still_loading(tmp_pa
         assert opened == [("照片.png", "课件"), ("没有.png", "课件")]
         assert has_board(window.shown[-1], "照片")
         window.until(lambda: window.messages, "打不开的消息")
-        assert window.messages == ["打不开 没有.png"]
+        assert window.messages == ["无法打开 没有.png"]
 
     desktop.use = use
     start_app(make_config(tmp_path, 8524))
@@ -504,6 +507,34 @@ def test_closing_the_window_while_changing_the_folder_stops_the_backup(tmp_path,
     assert not [t for t in threading.enumerate() if t.name == "whiteboard-server" and t not in before]
     assert Config(path=config.path).data_dir == tmp_path / "data"
     assert len(desktop.windows[0].shown) == 2  # 也没有再打开原来的
+
+
+@pytest.mark.parametrize("wait", [False, True], ids=["马上退出", "停的途中退出"])
+@pytest.mark.parametrize("folder", ["新目录", "旧库"], ids=["正常的目录", "要备份很久的目录"])
+def test_quitting_while_changing_the_folder_keeps_the_last_strokes(tmp_path, desktop, monkeypatch, wait, folder):
+    """写完立刻换目录，再按 Cmd+Q：退出前的那个函数一返回进程就没了，这时笔迹已经在文件里。"""
+    slow_backup_of("旧库", monkeypatch)
+    config, threads, copy = make_config(tmp_path, 8531), [], tmp_path / "copy"
+
+    def use(window):
+        old = window.options["js_api"].server
+        threads.append(busy(old))
+        draw(old)
+        threads.append(changing(window, tmp_path / folder))
+        assert old._stopping.wait(10)
+        while wait and not old._closed:
+            time.sleep(0.01)
+
+        def process_ends():
+            shutil.copytree(tmp_path / "data", copy, ignore=shutil.ignore_patterns(".lock"))
+
+        window.events.closing += process_ends
+
+    desktop.use = use
+    start_app(config)
+    threads[1].join(20)
+    threads[0].close()
+    assert drawn_in(copy) == ["last"]
 
 
 def test_a_folder_from_the_command_line_stays_out_of_the_config(tmp_path, desktop):

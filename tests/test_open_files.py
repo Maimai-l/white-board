@@ -238,7 +238,7 @@ def test_files_opened_before_the_page_loads_wait_for_it(tmp_path, caplog):
     _drain(opener)
     assert server.opened == [("/tmp/a.png", "课件"), ("/tmp/c.wbz", "课件")]
     # 出错的那个给网页一条提示，不挡住后面的文件；原因写进日志，界面上只说打不开哪个
-    assert screen.messages == ["打不开 b.pdf"]
+    assert screen.messages == ["无法打开 b.pdf"]
     assert "坏了" in caplog.text
 
 

@@ -7,7 +7,7 @@ import errno
 import logging
 import sqlite3
 import threading
-from concurrent.futures import Future
+from concurrent.futures import CancelledError, Future
 from pathlib import Path
 from typing import List, Optional, Set
 
@@ -273,8 +273,15 @@ class ServerThread:
             from .server import SPACES_KEY  # noqa: WPS433
 
             spaces = self.app.get(SPACES_KEY) if self.app is not None else None
-            future = self.run_coroutine(_call_save(hub, spaces))
-            future.result(timeout=10)
+            try:
+                self.run_coroutine(_call_save(hub, spaces)).result(timeout=10)
+            except (RuntimeError, CancelledError):
+                if not self._closed or self._thread is None:
+                    raise
+                # 正在停：停的过程会保存，等它存完
+                self._thread.join(10)
+                if self._thread.is_alive():
+                    raise TimeoutError("10 秒还没有停下") from None
 
 
 async def _call_save(hub, spaces=None) -> None:

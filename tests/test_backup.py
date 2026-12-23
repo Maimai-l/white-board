@@ -512,6 +512,131 @@ def test_old_backups_are_deleted_whole_on_exfat(tmp_path, monkeypatch, caplog):
     assert "删不掉" not in caplog.text
 
 
+def small_disk(monkeypatch, config: Config, size: int) -> None:
+    """一个不支持硬链接、``size`` 字节的小磁盘，上面只有这个白板库。留的余量也按比例缩小。"""
+    without_links(monkeypatch)
+    usage = shutil.disk_usage("/")
+
+    def free(path):
+        files = [found for found in config.data_dir.rglob("*") if found.is_file()]
+        return usage._replace(free=max(0, size - sum(found.stat().st_size for found in files)))
+
+    monkeypatch.setattr(backup.shutil, "disk_usage", free)
+    monkeypatch.setattr(backup, "RESERVE", 200_000)
+    monkeypatch.setattr(backup, "MARGIN", 20_000, raising=False)
+
+
+def documents_and_boards(config: Config) -> None:
+    """20 块板共 200 KB，20 份原件共 2 MB。"""
+    many_boards(config)
+    for i in range(20):
+        (config.data_dir / "boards" / f"b{i}.wbz").write_bytes(b"b" * 10_000)
+        (config.data_dir / "docs").mkdir(exist_ok=True)
+        (config.data_dir / "docs" / f"b{i}.pdf").write_bytes(bytes([i]) * 100_000)
+
+
+def shared(config: Config) -> list[str]:
+    pool = config.data_dir / "backups" / "originals"
+    return sorted(path.name for path in pool.iterdir()) if pool.exists() else []
+
+
+def test_originals_that_do_not_fit_never_take_the_room_of_the_boards(tmp_path, monkeypatch):
+    config = make_config(tmp_path)
+    documents_and_boards(config)
+    small_disk(monkeypatch, config, 4_000_000)
+    for version in ("2", "3", "4"):
+        told = []
+        made = backup.backup_if_upgraded(config, version, tell=told.append)
+        assert made is not None and len(list((made / "boards").iterdir())) == 20
+        assert originals(made) is None and [text.split("\n")[0] for text in told] == ["因磁盘空间不足没有备份 PDF 原件"]
+        assert shared(config) == []
+
+
+def test_originals_that_stop_fitting_half_way_are_taken_out_again(tmp_path, monkeypatch):
+    """事先看放得下，复制途中磁盘被别的应用写满。"""
+    config = make_config(tmp_path)
+    documents_and_boards(config)
+    small_disk(monkeypatch, config, 100_000_000)
+    room = backup.shutil.disk_usage
+    monkeypatch.setattr(
+        backup.shutil, "disk_usage", lambda path: room(path)._replace(free=0 if len(shared(config)) > 5 else 10**9)
+    )
+    assert originals(backup.backup_if_upgraded(config, "2")) is None
+    assert shared(config) == []
+
+
+@pytest.mark.parametrize("room", [100_000, 0], ids=["还放得下白板", "先清掉才放得下白板"])
+def test_originals_left_behind_by_a_killed_backup_make_room_for_the_boards(tmp_path, monkeypatch, room):
+    """上一次放了一半原件就被杀掉：没有清单列着它们，docs/ 里又都有同名的。"""
+    config = make_config(tmp_path)
+    documents_and_boards(config)
+    pool = config.data_dir / "backups" / "originals"
+    pool.mkdir(parents=True)
+    for i in range(10):
+        shutil.copy2(config.data_dir / "docs" / f"b{i}.pdf", pool)
+    small_disk(monkeypatch, config, 2_200_000 + 1_000_000 + 200_000 + room)
+    made = backup.backup_if_upgraded(config, "2")
+    assert made is not None and len(list((made / "boards").iterdir())) == 20
+    assert shared(config) == []
+
+
+def test_boards_still_fit_next_time_when_the_originals_nearly_filled_the_disk(tmp_path, monkeypatch):
+    config = make_config(tmp_path)
+    documents_and_boards(config)
+    small_disk(monkeypatch, config, 100_000_000)
+    first = backup.backup_if_upgraded(config, "2")
+    assert len(originals(first)) == 20
+    small_disk(monkeypatch, config, sum(p.stat().st_size for p in config.data_dir.rglob("*") if p.is_file()) + 230_000)
+    second = backup.backup_if_upgraded(config, "3")
+    assert second is not None and len(list((second / "boards").iterdir())) == 20
+    assert len(originals(first)) == 20
+
+
+def test_originals_leave_room_for_the_boards_of_the_next_backup(tmp_path, monkeypatch):
+    config = make_config(tmp_path)
+    documents_and_boards(config)
+    # 白板两份、原件两份、余量都放得下，只差下一次的白板
+    small_disk(monkeypatch, config, 2 * 2_200_000 + 200_000 + 100_000)
+    assert originals(backup.backup_if_upgraded(config, "2")) is None
+    assert backup.backup_if_upgraded(config, "3") is not None
+
+
+def test_a_backup_stopped_while_storing_originals_takes_them_out_again(tmp_path, monkeypatch):
+    config = make_config(tmp_path)
+    documents_and_boards(config)
+    without_links(monkeypatch)
+    with pytest.raises(backup.BackupCancelled):
+        backup.backup_if_upgraded(config, "2", cancelled=lambda: len(shared(config)) > 5)
+    assert shared(config) == []
+
+
+def test_an_original_whose_name_changed_case_stays(tmp_path, monkeypatch):
+    """磁盘不分大小写时，清单里写的是 abc.PDF，共用文件夹里的文件叫 abc.pdf。"""
+    config = make_config(tmp_path)
+    library_with_a_big_original(config, 1000)
+    without_links(monkeypatch)
+    first = backup.backup_if_upgraded(config, "1")
+    (first / "originals.json").write_text('{"abc.PDF": "abc.PDF"}')
+    (config.data_dir / "docs" / "abc.pdf").unlink()
+    backup.backup_if_upgraded(config, "2")
+    assert shared(config) == ["abc.pdf"]
+
+
+def test_a_file_name_that_is_not_utf8_does_not_stop_the_start(tmp_path, monkeypatch):
+    config = make_config(tmp_path)
+    library_with_a_big_original(config, 1000)
+    strange = os.fsdecode(b"a\xff.pdf")
+    try:
+        (config.data_dir / "docs" / strange).write_bytes(b"strange")
+    except OSError:
+        pytest.skip("这个文件系统不收这样的名字")
+    without_links(monkeypatch)
+    with running(config) as server:
+        get(server, "/api/boards")
+    made = upgrades(config)[0]
+    assert originals(made)[strange] == b"strange"
+
+
 # ------------------------------------------------------------------ 几个进程、几个目录
 
 
@@ -526,16 +651,16 @@ def start_a_slow_backup(config: Config, tmp_path: Path) -> subprocess.Popen:
             from whiteboard import backup
             from whiteboard.config import Config
 
-            count, real = [], shutil.copyfile
+            count, real = [], backup._copy_file
 
-            def copyfile(source, target, **kwargs):
+            def copy(source, target, check):
                 count.append(source)
                 if len(count) == 5:
                     print("half", flush=True)
                     sys.stdin.readline()
-                return real(source, target, **kwargs)
+                return real(source, target, check)
 
-            shutil.copyfile = copyfile
+            backup._copy_file = copy
             backup._clone = lambda source, target: False
             print(backup.backup_if_upgraded(Config(path=Path(sys.argv[1])), "9.9.9"), flush=True)
             """
@@ -602,15 +727,15 @@ def test_a_file_that_disappears_from_the_unfinished_backup_is_noticed(tmp_path, 
     config = make_config(tmp_path)
     many_boards(config)
     without_clone(monkeypatch)
-    real, copied = shutil.copyfile, []
+    real, copied = backup._copy_file, []
 
-    def copyfile(source, target, **kwargs):
-        real(source, target, **kwargs)
+    def copy(source, target, check):
+        real(source, target, check)
         copied.append(Path(target))
         if len(copied) == 5:
             copied[0].unlink()
 
-    monkeypatch.setattr(shutil, "copyfile", copyfile)
+    monkeypatch.setattr(backup, "_copy_file", copy)
     assert backup.backup_if_upgraded(config, "2") is None
     assert upgrades(config) == []
 
@@ -660,7 +785,103 @@ def test_going_back_to_a_version_that_only_knows_the_config_is_noticed(tmp_path)
     assert backup.backup_if_upgraded(config, "3") is not None
 
 
+def test_two_computers_with_different_versions_do_not_back_up_every_time(tmp_path):
+    """同步盘上的目录，两台电脑的版本不同，轮流打开。"""
+    config = make_config(tmp_path)
+    many_boards(config)
+    ours, theirs = tmp_path / "a.json", tmp_path / "b.json"
+    for path in (ours, theirs):
+        shutil.copyfile(config.path, path)
+    for _ in range(6):
+        backup.backup_if_upgraded(Config(path=ours), "2")
+        backup.backup_if_upgraded(Config(path=theirs), "3")
+    assert len(upgrades(config)) == 2
+
+    # 其中一台真的升级了，照常备份；退回去再升上来也是
+    assert backup.backup_if_upgraded(Config(path=ours), "4") is not None
+    assert backup.backup_if_upgraded(Config(path=ours), "2") is not None
+    assert backup.backup_if_upgraded(Config(path=ours), "4") is not None
+
+
+def test_another_disk_with_the_same_path_is_still_backed_up(tmp_path):
+    """两个同名的移动硬盘轮流接：配置里的目录一样，第二个上次是由旧版本打开的。"""
+    config = make_config(tmp_path)
+    many_boards(config)
+    assert backup.backup_if_upgraded(config, "2") is not None
+    shutil.rmtree(config.data_dir)
+    (config.data_dir / "boards").mkdir(parents=True)
+    (config.data_dir / "boards" / "other.wbz").write_bytes(b"other")
+    (config.data_dir / ".last-version").write_text("1\n")
+    assert backup.backup_if_upgraded(Config(path=config.path), "2") is not None
+
+
 # ------------------------------------------------------------------ 个别文件读不出来
+
+
+def break_the_last_backup(config: Config) -> None:
+    """上一份备份坏了：里面的 boards、docs 读不出来（用 root 跑测试时去掉权限没有用）。"""
+    last = config.data_dir / "backups" / "upgrade" / "20250101-000000.000000001_0.9_to_1.0"
+    last.mkdir(parents=True)
+    for name in ("boards", "docs"):
+        (last / name).write_bytes(b"damaged")
+
+
+def test_a_damaged_earlier_backup_does_not_count_as_unreadable_boards(tmp_path):
+    config = make_config(tmp_path)
+    many_boards(config, 3)
+    break_the_last_backup(config)
+    told = []
+    made = backup.backup_if_upgraded(config, "2", tell=told.append)
+    assert len(list((made / "boards").iterdir())) == 3
+    assert told == []
+
+
+def test_a_damaged_earlier_backup_does_not_stop_the_conversion(tmp_path):
+    config = make_config(tmp_path)
+    many_boards(config, 3)
+    (config.data_dir / "index.json").write_text("{}")
+    break_the_last_backup(config)
+    assert len(list((backup.backup_if_upgraded(config, "2") / "boards").iterdir())) == 3
+
+
+def test_an_error_while_cleaning_up_does_not_undo_the_backup(tmp_path, monkeypatch, caplog):
+    config = make_config(tmp_path)
+    many_boards(config, 3)
+
+    def denied(folder):
+        raise PermissionError(13, "Permission denied", str(folder))
+
+    monkeypatch.setattr(backup, "_has_originals", denied)
+    told = []
+    assert backup.backup_if_upgraded(config, "2", tell=told.append) == upgrades(config)[0]
+    assert told == []
+    assert Config(path=config.path).last_version == "2"
+    assert "Permission denied" in caplog.text
+
+
+@pytest.mark.parametrize("lost", ["全部", "大部分"])
+@pytest.mark.parametrize("links", [True, False], ids=["有硬链接", "没有硬链接"])
+def test_backups_without_readable_originals_do_not_push_out_the_good_one(tmp_path, monkeypatch, lost, links):
+    config = make_config(tmp_path)
+    library_with_a_big_original(config, 1000)
+    (config.data_dir / "docs" / "other.pdf").write_bytes(b"other")
+    without_links(monkeypatch) if not links else without_clone(monkeypatch)
+    clock = Clock(monkeypatch)
+    first = backup.backup_if_upgraded(config, "0")
+    good = originals(first)
+    for name in ["abc.pdf", "other.pdf"][: 2 if lost == "全部" else 1]:
+        (config.data_dir / "docs" / name).unlink()
+        (config.data_dir / "docs" / name).symlink_to("/没有/这个")
+    for version in range(1, 80):
+        clock.forward(days=1)
+        told = []
+        made = backup.backup_if_upgraded(config, str(version), tell=told.append)
+    if lost == "全部":
+        assert originals(made) is None
+        assert told == ["因文件读写出错没有备份 PDF 原件"]
+    else:
+        assert told == ["有 1 份 PDF 原件没有备份"]
+    assert len(good) == 2 and originals(first) == good
 
 
 def test_one_unreadable_board_does_not_stop_the_others_from_being_backed_up(tmp_path, caplog):
@@ -683,7 +904,7 @@ def test_converting_needs_every_board_in_the_backup(tmp_path):
     broken.symlink_to("/没有/这个")
     with pytest.raises(backup.BackupError) as raised:
         backup.backup_if_upgraded(config, "2")
-    assert str(raised.value) == f"升级前没能备份读不出来的文件\n{broken}\n修好或移走它后重新打开白板"
+    assert str(raised.value) == f"升级前无法备份以下文件\n{broken}\n修好或移走它后重新打开白板"
     assert upgrades(config) == []
 
 
@@ -705,16 +926,16 @@ def test_a_backup_killed_half_way_leaves_nothing_that_looks_complete(tmp_path):
             from whiteboard.config import Config
 
             done = []
-            real = shutil.copyfile
+            real = backup._copy_file
 
-            def slow(source, target, *args, **kwargs):
+            def slow(source, target, check):
                 if done:
                     print("half", flush=True)
                     time.sleep(600)
                 done.append(target)
-                return real(source, target, *args, **kwargs)
+                return real(source, target, check)
 
-            shutil.copyfile = slow
+            backup._copy_file = slow
             backup._clone = lambda source, target: False  # APFS 上也走一个个复制的路
             backup.backup_if_upgraded(Config(path=Path(sys.argv[1])), "9.9.9")
             """
@@ -759,7 +980,7 @@ def test_a_full_disk_skips_the_backup_and_says_so(tmp_path, monkeypatch, caplog)
     with caplog.at_level(logging.ERROR, logger="whiteboard.backup"):
         with running(config) as server:
             assert json.loads(get(server, "/api/boards"))["boards"]
-            assert server.notices == ["因磁盘空间不足没有备份白板"]
+            assert server.notices == ["因磁盘空间不足没有备份白板\n需要 21 MB 可用空间"]
     assert "备份" in caplog.text
     assert not list((config.data_dir / "backups" / "upgrade").iterdir())
 
@@ -783,8 +1004,30 @@ def test_originals_that_do_not_fit_do_not_stop_the_boards_from_being_backed_up(t
         made = backup.backup_if_upgraded(config, "1", tell=told.append)
     assert (made / "boards" / "abc.wbz").read_bytes() == b"board"
     assert originals(made) is None
-    assert told == ["因磁盘空间不足没有备份 PDF 原件"]
+    assert told == ["因磁盘空间不足没有备份 PDF 原件\n需要 213 MB 可用空间"]
     assert "原件" in caplog.text
+
+
+@pytest.mark.parametrize("convert", [False, True], ids=["升级", "1.0.x 转换格式"])
+def test_boards_are_backed_up_when_little_but_enough_space_is_left(tmp_path, monkeypatch, convert):
+    config = make_config(tmp_path)
+    many_boards(config)
+    if convert:
+        (config.data_dir / "index.json").write_text("{}")
+    full_disk(monkeypatch, free=100_000_000)
+    assert len(list((backup.backup_if_upgraded(config, "2") / "boards").iterdir())) == 20
+
+
+def test_the_conversion_says_how_much_space_it_needs(tmp_path, monkeypatch):
+    config = make_config(tmp_path)
+    many_boards(config)
+    (config.data_dir / "index.json").write_text("{}")
+    (config.data_dir / "boards" / "big.wbz").write_bytes(b"b" * 30_000_000)
+    full_disk(monkeypatch, free=40_000_000)
+    with pytest.raises(backup.BackupError) as raised:
+        backup.backup_if_upgraded(config, "2")
+    assert str(raised.value) == "升级前无法备份白板\n存储目录所在的磁盘需要 51 MB 可用空间"
+    assert upgrades(config) == []
 
 
 def test_originals_that_do_not_fit_leave_the_earlier_backup_complete(tmp_path, monkeypatch):
@@ -831,20 +1074,35 @@ def test_the_backup_does_not_count_towards_the_startup_limit(tmp_path, monkeypat
     config = make_config(tmp_path)
     make_library(config)
     config.last_version = "1.0.0"
-    real = shutil.copyfile
+    real = backup._copy_file
     limit, slow = 3.0, [3.5]
 
-    def copyfile(*args, **kwargs):
+    def copy(*args):
         time.sleep(slow.pop() if slow else 0)
-        return real(*args, **kwargs)
+        return real(*args)
 
-    monkeypatch.setattr(shutil, "copyfile", copyfile)
+    monkeypatch.setattr(backup, "_copy_file", copy)
     without_clone(monkeypatch)
     started = time.monotonic()
     with running(config, timeout=limit) as server:
         assert time.monotonic() - started > limit
         assert json.loads(get(server, "/api/boards"))["boards"]
     assert len(upgrades(config)) == 1
+
+
+def test_stopping_does_not_wait_for_a_big_file(tmp_path, monkeypatch):
+    """几 GB 的原件复制到一半关窗口：不等它复制完。"""
+    config = make_config(tmp_path)
+    data = library_with_a_big_original(config, 30_000_000)
+    without_links(monkeypatch)
+
+    def half_way() -> bool:
+        written = [path.stat().st_size for path in (config.data_dir / "backups").rglob("*abc.pdf")]
+        return any(0 < size < len(data) for size in written)
+
+    with pytest.raises(backup.BackupCancelled):
+        backup.backup_if_upgraded(config, "2", cancelled=half_way)
+    assert upgrades(config) == [] and shared(config) == []
 
 
 def test_stopping_during_the_backup_gives_up_quickly(tmp_path, monkeypatch):
@@ -855,17 +1113,17 @@ def test_stopping_during_the_backup_gives_up_quickly(tmp_path, monkeypatch):
         (config.data_dir / "boards" / f"b{i}.wbz").write_bytes(b"x")
     server = ServerThread(config, advertise=False, bonjour=False)
     copied = []
-    real = shutil.copyfile
+    real = backup._copy_file
 
-    def copyfile(source, target, **kwargs):
+    def copy(source, target, check):
         copied.append(target)
         if len(copied) == 2:
             stopper = threading.Thread(target=server.stop, kwargs={"timeout": 0})  # 用户在这时关了窗口
             stopper.start()
             stopper.join()
-        return real(source, target, **kwargs)
+        return real(source, target, check)
 
-    monkeypatch.setattr(shutil, "copyfile", copyfile)
+    monkeypatch.setattr(backup, "_copy_file", copy)
     without_clone(monkeypatch)
     with pytest.raises(backup.BackupCancelled):
         server.start()
