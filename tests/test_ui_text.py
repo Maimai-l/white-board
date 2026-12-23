@@ -1,7 +1,7 @@
-"""界面文字按 docs/ui-text.md 写：不用全角括号和引号，短语里不加标点。
+"""界面文字按 docs/ui-text.md 写：不用全角括号和引号，短语里不加标点，不用口语。
 
-扫描页面脚本里的字符串字面量和 HTML 页面里的文字，找出 docs/ui-text.md 不允许的全角符号。
-注释、以及 reportError(…) / console.*(…) 的参数是给开发者看的日志，不算界面文字。
+扫描页面脚本里的字符串字面量和 HTML 页面里的文字，找出 docs/ui-text.md 不允许的全角符号和明确的口语。
+注释、以及 reportError(…) / reportNote(…) / console.*(…) 的参数是给开发者看的日志，不算界面文字。
 """
 
 from __future__ import annotations
@@ -23,7 +23,32 @@ PAGES = sorted(WEB.glob("*.html"))
 FORBIDDEN = re.compile("[「」『』《》（）：，。]")
 
 # 参数是日志、不显示在界面上的调用
-LOG_CALLS = re.compile(r"^(reportError|console\.\w+)$")
+LOG_CALLS = re.compile(r"^(reportError|reportNote|console\.\w+)$")
+
+# 明确是口语的词，和该用的标准说法（docs/ui-text.md 第 8 条）。只收不会误伤的：拿不准的不放进来
+COLLOQUIAL = {
+    "打不开": "无法打开",
+    "连不上": "无法连接",
+    "连接不到": "无法连接",
+    "连上": "连接",
+    "读不出": "无法读取",
+    "没能": "无法",
+    "还没有": "暂无",
+    "已经有": "已存在",
+    "不对": "不正确",
+    "一起换": "同步切换",
+}
+
+# 还没改的口语：(文件, 那一处完整的文字) → 为什么先放过。改掉之后测试会提醒把那一行从这里删掉
+LOST_INK = "claude/lost-ink 正在改 app.js，等它合进 dev 再改"
+WAIVED = {
+    ("whiteboard/web/static/js/app.js", "写的内容会在连上后同步"): LOST_INK,
+    ("whiteboard/web/static/js/app.js", "没能删除空白页"): LOST_INK + "；test_doc_pages.py 等着这句话，要一起改",
+    ("whiteboard/web/static/js/app.js", "没能插入空白页"): LOST_INK,
+    ("whiteboard/web/static/js/app.js", "打不开"): LOST_INK
+    + "；test_messages.py、test_documents.py 等着这句话，要一起改",
+    ("whiteboard/web/static/js/app.js", "打不开这块白板"): LOST_INK,
+}
 
 # 正则字面量不扫（page-range.js 的分隔符要认用户敲的全角逗号和顿号），所以不需要例外名单。
 
@@ -161,29 +186,78 @@ class _Text(HTMLParser):
             self.items.append((self.getpos()[0], data))
 
 
-def violations() -> list[str]:
+def interface_texts() -> list[tuple[str, int, str]]:
+    """界面上的每一处文字：(文件, 行号, 文字)。"""
     found = []
     for path in SCRIPTS:
-        for line, text, logged in js_strings(path.read_text(encoding="utf-8")):
-            if logged:
-                continue
-            if FORBIDDEN.search(text):
-                found.append(f"{path.relative_to(ROOT)}:{line}: {text!r}")
+        name = str(path.relative_to(ROOT))
+        found += [(name, line, text.strip()) for line, text in script_texts(path.read_text(encoding="utf-8"))]
     for path in PAGES:
         parser = _Text()
         parser.feed(path.read_text(encoding="utf-8"))
         texts = list(parser.items)
         for line, script in parser.scripts:
-            texts += [(line + ln - 1, t) for ln, t, logged in js_strings(script) if not logged]
-        for line, text in texts:
-            if FORBIDDEN.search(text):
-                found.append(f"{path.relative_to(ROOT)}:{line}: {text.strip()!r}")
+            texts += [(line + ln - 1, t) for ln, t in script_texts(script)]
+        found += [(str(path.relative_to(ROOT)), line, text.strip()) for line, text in texts]
     return found
 
 
+def script_texts(source: str) -> list[tuple[int, str]]:
+    """脚本里不是日志的字符串：(行号, 文字)。"""
+    return [(line, text) for line, text, logged in js_strings(source) if not logged]
+
+
+def colloquial(texts, waived) -> tuple[list[str], list[tuple[str, str]]]:
+    """``texts`` 里的口语（``waived`` 里的不算），和 ``waived`` 里已经用不着的那几条。"""
+    found, used = [], set()
+    for name, line, text in texts:
+        words = [word for word in COLLOQUIAL if word in text]
+        if words and (name, text) in waived:
+            used.add((name, text))
+        elif words:
+            found.append(f"{name}:{line}: {text!r}（{'，'.join(f'{w} 改成 {COLLOQUIAL[w]}' for w in words)}）")
+    return found, [key for key in waived if key not in used]
+
+
 def test_interface_text_has_no_full_width_brackets_or_sentence_punctuation():
-    found = violations()
+    found = [f"{name}:{line}: {text!r}" for name, line, text in interface_texts() if FORBIDDEN.search(text)]
     assert not found, "界面文字不合 docs/ui-text.md：\n" + "\n".join(found)
+
+
+def test_interface_text_uses_standard_wording():
+    found, unused = colloquial(interface_texts(), WAIVED)
+    assert not found, "界面文字里有口语，见 docs/ui-text.md 第 8 条：\n" + "\n".join(found)
+    assert not unused, f"这些口语已经改掉了，从 WAIVED 里删掉：{unused}"
+
+
+@pytest.mark.parametrize("word", COLLOQUIAL)
+def test_each_colloquial_word_is_caught_and_its_replacement_is_not(word):
+    source = f'message("{word}了");\nmessage(`{word} ${{name}}`);\nmessage("{COLLOQUIAL[word]}");'
+    texts = [("a.js", line, text) for line, text in script_texts(source)]
+    found, _ = colloquial(texts, {})
+    assert [entry.split(":")[1] for entry in found] == ["1", "2"]
+
+
+def test_logs_and_comments_may_be_colloquial():
+    source = """// 打不开就算了
+    /* 连不上 */ reportError("app 打不开", { m: "没能" }); reportNote("还没有", {}); console.warn(`连不上 ${x}`);
+    message("无法打开");"""
+    texts = [("a.js", line, text) for line, text in script_texts(source)]
+    assert "无法打开" in [text for _, _, text in texts]
+    assert colloquial(texts, {}) == ([], [])
+
+
+def test_a_waiver_covers_one_text_in_one_file_and_is_reported_once_it_is_unused():
+    waived = {("a.js", "打不开"): "原因"}
+    assert colloquial([("a.js", 1, "打不开"), ("a.js", 9, "打不开")], waived) == ([], [])
+    # 别的文件、别的文字不放过；放过的那处已经改掉，名单里就该删
+    found, unused = colloquial([("b.js", 1, "打不开"), ("a.js", 2, "打不开白板"), ("a.js", 3, "无法打开")], waived)
+    assert [entry.split(": ")[0] for entry in found] == ["b.js:1", "a.js:2"]
+    assert unused == [("a.js", "打不开")]
+
+
+def test_the_waivers_say_why():
+    assert all(reason.strip() for reason in WAIVED.values())
 
 
 @pytest.mark.parametrize(

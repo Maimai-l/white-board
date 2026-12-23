@@ -460,7 +460,7 @@ export class UI {
         label: "删除这一空白页",
         danger: true,
         onSelect: () =>
-          this.confirm("trash", "删除这一空白页", () => run("delete"), { verb: "删除", note: "上面写的会一起删除" }),
+          this.confirm("trash", "删除这一空白页", () => run("delete"), { verb: "删除", note: "页面上的内容会一并删除" }),
       });
     }
     this.closePopover();
@@ -504,7 +504,7 @@ export class UI {
     } catch (err) {
       reportError("ui.mountPicker 笔具盘没能载入", { message: String(err) });
       this.picker = false;
-      this.message("笔具盘没能载入", "close", 5000);
+      this.message("无法载入笔具盘", "close", 5000);
     } finally {
       this.pkLoading = false;
     }

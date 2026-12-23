@@ -502,7 +502,7 @@ def test_a_picker_that_fails_to_load_leaves_the_same_entries(browser, server):
     ipad.route("**/pencilkit-picker.js", lambda route: route.abort())
     ipad.goto(f"http://127.0.0.1:{server.port}/?role=ipad")
     wait_online(ipad)
-    ipad.wait_for_selector("text=笔具盘没能载入")
+    ipad.wait_for_selector("text=无法载入笔具盘")
     items = more_items(ipad)
     assert "导出…" in items and "背景" in items and "自动最小化" not in items
 
