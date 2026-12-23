@@ -89,7 +89,7 @@ cd ipad && xcodegen generate
 | 入口 | 行为 |
 |---|---|
 | iOS「设置」App 中外壳页面的「重新查找 Mac」开关 | 外壳下次启动或回到前台时，清除已保存的地址，复位该开关，并开始 Bonjour 查找。 |
-| 白板页面「白板设置」中「Mac」一组的「换一台 Mac」按钮 | 网页向外壳发送 `rediscover`（5.2 节）。 |
+| 白板页面右上角连接状态面板中的「换一台 Mac」按钮（白板库「设置」的「连接」中也有） | 网页向外壳发送 `rediscover`（5.2 节）。 |
 
 用户主动要求切换时，即使只找到一台 Mac，外壳也会列出来由用户确认，以免自动连回原来的 Mac。白板页面仍在加载状态时，从开始查找到列出、找不到，状态页上一直有「取消」按钮，点按回到原来的白板。
 
@@ -283,7 +283,7 @@ window.whiteboardShell && window.whiteboardShell.receive(<JSON>)
 | 消息 | 发送时机 | 外壳的处理 |
 |---|---|---|
 | `{"type": "hello", "bridge": [最低版本, 最高版本]}` | 页面启动时（`shell.js` 的 `connectShell`） | 回复握手结果。 |
-| `{"type": "rediscover"}` | 用户在「白板设置」中点「换一台 Mac」 | 重新查找并列出局域网中的 Mac（4.1 节），不回复。 |
+| `{"type": "rediscover"}` | 用户在连接状态面板中点「换一台 Mac」 | 重新查找并列出局域网中的 Mac（4.1 节），不回复。 |
 | `{"type": "scribbleOff"}` / `{"type": "scribbleOn"}` | 页面载入时、结束编辑文字框时发 `scribbleOff`；开始编辑文字框时发 `scribbleOn` | 关掉 / 打开随手写：把 WebKit 挂在 WKContentView 上的 `UIIndirectScribbleInteraction` 摘下来或挂回去。平时用 Pencil 写字时左下角就不会出现随手写的「字」，编辑文字框时照样能手写转文字。旧外壳不认这两条，不回复。 |
 
 外壳对 `hello` 的回复：
@@ -343,7 +343,7 @@ window.whiteboardShell && window.whiteboardShell.hello({"shellVersion": "1.3.0",
 - 外壳处于 `active` 状态时，`#stage` 上 Safari 的 `pointerType === "pen"` 事件不参与书写。这些事件仍用于更新手掌屏蔽的计时、作为坐标偏差的对比基准（7.4 节），以及驱动 0.9.43 版外壳的补救逻辑（12 节 Q2）。手指和鼠标的 pointer 事件照常处理。
 - `down` 时，网页用 `document.elementFromPoint` 判断落点。落点元素不在 `#stage` 内时，整次落笔都不处理，由界面控件自己的点击事件处理。因此 Pencil 仍可以点击工具栏和笔具盘上的按钮。
 - 预测采样点只绘制在实时层上，不写入笔画，也不发送给其他设备。
-- 在外壳中，页面按 iPad 处理：显示笔具盘；即使没有「设置白板」权限，也始终显示「白板设置」按钮，因为「换一台 Mac」位于其中。
+- 在外壳中，页面按 iPad 处理：显示笔具盘；右上角的连接状态面板中另有「换一台 Mac」，不需要任何权限。「白板设置」按钮和在浏览器中一样，只在有「设置白板」权限时显示。
 
 ### 7.2 压感
 
@@ -563,7 +563,7 @@ dns-sd -L "<服务名>" _whiteboard._tcp          # TXT 记录包含 host、port
 
 - 推送 tag 后，Release 中同时出现 Mac 的 zip 和 iPad 的 IPA，Mac 应用中包含同版本的 IPA。
 - 在 iPad 的 Safari 中打开安装页，点「安装白板外壳」，能通过 TrollStore 完成安装。
-- Mac 端版本比外壳新时，外壳在启动时提示更新；确认后通过 TrollStore 完成安装，重新打开后外壳显示新版本号。
+- Mac 端版本比外壳新时，外壳在启动时自动交给 TrollStore 安装，不弹提示；装完重新打开后外壳显示新版本号。
 
 ## 10. 第二阶段：原生绘制正在书写的笔画
 
@@ -618,7 +618,7 @@ Q2 的结论与措施：
 | 部分 | 位置 |
 |---|---|
 | 外壳（第 4 节） | `ipad/Whiteboard/`：`AppDelegate.swift`（窗口、URL scheme、回到前台），`PencilCapture.swift`（4.2、5.1），`ConnectionPlan.swift`（4.1 的每一步怎么走，用例在 `ipad/Tests/`），`ShellViewController.swift`（4.1、4.1.1、4.3、5.2、8.3），`StatusView.swift`（查找、列表、错误页面），`MacDiscovery.swift`（Bonjour 查找、更新检查），`MacAddress.swift`（地址、本机保存、版本比较），`Settings.bundle`（「重新查找 Mac」、版本号、当前 Mac），`Info.plist`；`ipad/project.yml`、`ipad/make_icon.py` |
-| 网页（第 7 节） | `input.js` 的外壳输入部分（输入来源、坐标偏差、估计属性更新、预测），`shell-fallback.js`（0.9.43 版外壳的补救逻辑），`shell.js`（握手），`recorder.js`（7.3），`perf.js`（7.4），`ui.js`（外壳中的笔具盘和「白板设置」按钮），`ui-settings.js`（「Mac」一段、「连接其他设备」面板中的安装页二维码、iPad 上的连接状态和「换一台 Mac」），`exporter.js`（4.1.1） |
+| 网页（第 7 节） | `input.js` 的外壳输入部分（输入来源、坐标偏差、估计属性更新、预测），`shell-fallback.js`（0.9.43 版外壳的补救逻辑），`shell.js`（握手），`recorder.js`（7.3），`perf.js`（7.4），`ui.js`（外壳中的笔具盘），`ui-settings.js`（「连接其他设备」面板中的安装页二维码、iPad 上的连接状态和「换一台 Mac」），`exporter.js`（4.1.1） |
 | Mac 端服务（第 8 节） | `whiteboard/ipadshell.py`（`/ipad`、`/ipad/version`、`/ipad/Whiteboard.ipa`），`whiteboard/server.py` 中的路由，`netinfo.BonjourService`（8.4），`runner.py`，`run.py`（`--no-bonjour`） |
 | 构建（8.1 节） | `.github/workflows/ci.yml` 的 `ipad` 和 `package` 任务；`packaging/whiteboard.spec`；`packaging/smoke_ipad.py`（检查打包后的应用能提供 IPA 和安装页） |
 | 测试 | `tests/e2e/test_shell_input.py`（网页端，含 A2、A4），`tests/test_ipadshell.py`（安装页、版本接口、Bonjour 注册、接口版本范围、下载处理） |
