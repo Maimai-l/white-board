@@ -438,14 +438,14 @@ def test_ipad_editor_with_hard_content(browser, make_server, size_name):
     tour("notices")
     page.evaluate("() => __t.hush()")
 
-    pencil_stroke(page, [(300, 300), (340, 330), (380, 300)])
+    pencil_stroke(page, [(120, 300), (160, 330), (200, 300)])
     wait_strokes(page, 1)
     page.click('#pk-host button[title="套索"]')
-    pencil_stroke(page, [(260, 260), (420, 260), (420, 370), (260, 370), (260, 262)])
+    pencil_stroke(page, [(80, 260), (240, 260), (240, 370), (80, 370), (80, 262)])
     page.wait_for_selector("#ui .lasso-menu", state="visible")
     tour("lasso")
     finger_tap(page, '#ui .lasso-menu button:has-text("拷贝")', hold_ms=80)
-    pencil_stroke(page, [(500, 600)])
+    pencil_stroke(page, [(TOUCH_SIZES[size_name][0] * 0.6, 600)])
     page.wait_for_selector('#ui .lasso-menu button:has-text("粘贴")')
     tour("lasso-paste")
     page.click('#pk-host button[title="尺子"]')
@@ -497,7 +497,9 @@ def test_ipad_library_with_hard_content(browser, make_server, size_name):
     tour("sort")
     page.tap('.menu .menu-item:has-text("名称")')
     tour("list")
-    tops = [page.locator(f".lib-head {one}").bounding_box()["y"] for one in (".lib-seg", ".search-box", ".lib-new")]
+    # 分屏时分成几行：显示方式、排序和新建一行，搜索自己一行
+    same = (".lib-seg", ".search-box", ".lib-new") if size[0] > 600 else (".lib-seg", ".lib-sort", ".lib-new")
+    tops = [page.locator(f".lib-head {one}").bounding_box()["y"] for one in same]
     assert max(tops) - min(tops) < 8, f"顶上的按钮和搜索不在一行：{tops}"
     page.tap('.lib-seg button[title="图标"]')
     page.fill(".board-search", EN)

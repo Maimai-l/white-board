@@ -17,6 +17,14 @@ export function boardLabel(board) {
   return KIND_NAMES[board.kind] || KIND_NAMES.board;
 }
 
+// 中文照拼音，数字按大小：「第 2 章」在「第 10 章」前面，和访达一样
+const names = new Intl.Collator("zh", { numeric: true });
+
+/** 按名称排两个名字：文件夹、白板，边栏、菜单、列表都用这一个。 */
+export function byName(a, b) {
+  return names.compare(a, b);
+}
+
 export function iconButton(name, title, onClick, extraClass = "") {
   return el("button", {
     class: `icon-btn ${extraClass}`.trim(),

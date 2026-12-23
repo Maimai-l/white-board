@@ -322,7 +322,7 @@ select:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
    不加 [data-open] 的话，它会一直挡在上次打开的位置，那块画布就写不上字。 */
 #pk-host .pk-picker,
 #pk-host .pk-pop[data-open] { pointer-events: auto; }
-/* 白板选择界面或者设置抽屉开着：笔具盘整条收起来，见 ui.js 的 watchOverlays */
+/* 白板选择界面开着：笔具盘整条收起来，见 ui.js 的 watchOverlays */
 #ui[data-overlay="1"] #pk-host { display: none; }
 /*
  * 工具盘的底色跟着白板的配色走，但**始终是实的**，不磨砂。
@@ -542,22 +542,6 @@ select:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 @keyframes scrim-in { from { background-color: transparent; } }
 @keyframes fade { from { opacity: 0; } }
 
-.sheet {
-  position: absolute;
-  top: 0; right: 0; bottom: 0;
-  width: min(420px, 92vw);
-  padding: 16px calc(16px + env(safe-area-inset-right)) 16px 16px;
-  background: var(--surface);
-  box-shadow: var(--shadow-3);
-  border-radius: 20px 0 0 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-  overflow-y: auto;
-  animation: slide var(--motion);
-}
-@keyframes slide { from { transform: translateX(24px); opacity: 0; } }
-.sheet-head { display: flex; justify-content: flex-end; }
 .group { display: flex; flex-direction: column; gap: 10px; }
 .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
@@ -918,7 +902,7 @@ input.board-name {
 .lib-new-panel {
   position: fixed;
   z-index: 6;
-  width: 340px;
+  width: min(340px, calc(100vw - 24px));
   padding: 16px;
   display: flex;
   flex-direction: column;
@@ -1005,7 +989,7 @@ input.board-name {
 .menu {
   position: fixed;
   min-width: 200px;
-  max-width: 320px;
+  max-width: min(320px, calc(100vw - 16px));
   padding: 5px;
   display: flex;
   flex-direction: column;
@@ -1068,7 +1052,7 @@ input.board-name {
   place-items: center;
   animation: fade 150ms ease-out;
 }
-.drop-zone.in-library { inset: 66px 14px 14px; background: color-mix(in srgb, var(--primary) 6%, rgba(255, 255, 255, .7)); }
+.drop-zone.in-library { inset: 66px 14px 14px; background: color-mix(in srgb, var(--primary) 6%, var(--surface-1)); }
 .drop-zone.in-board { position: fixed; inset: calc(var(--top-inset, 0px) + 10px) 10px 10px; background: color-mix(in srgb, var(--primary) 4%, transparent); }
 .drop-zone-card { display: flex; flex-direction: column; align-items: center; gap: 10px; }
 .drop-zone.in-board .drop-zone-card {
@@ -1140,8 +1124,8 @@ input.board-name {
   white-space: pre;
   pointer-events: none;
 }
-/* 触摸设备上让开左上角一条 */
-:root[data-chrome="touch"] #perf { top: calc(76px + env(safe-area-inset-top)); left: calc(20px + env(safe-area-inset-left)); }
+/* 触摸设备上让开左上角一条，和它下面的录制条（#rec） */
+:root[data-chrome="touch"] #perf { top: calc(120px + env(safe-area-inset-top)); left: calc(20px + env(safe-area-inset-left)); }
 
 /* 文字链接：在访达中显示、导入、存储描述文件 */
 .link {
@@ -1268,8 +1252,7 @@ input.board-name {
   .btn.primary:hover { filter: brightness(1.06); }
 }
 
-/* 录制输入：跟着诊断面板一起显示。放左下角——诊断面板占着左上，两条工具栏都在
-   下方居中，Mac 的白板列表在右上、缩放在右下，只有这个角是空的 */
+/* 录制输入：跟着诊断面板一起显示。Mac 上放左下角：诊断面板占着左上，缩放在右下，只有这个角是空的 */
 #rec {
   position: absolute;
   bottom: calc(12px + env(safe-area-inset-bottom));
@@ -1281,6 +1264,15 @@ input.board-name {
   border-radius: var(--radius-m);
   background: rgba(0, 0, 0, .72);
   font: 500 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+/* 触摸设备上笔具盘停在哪边都可能占到底下：放在左上角一条和诊断面板之间，停在左右时也够不着这里。
+   停在上面、收成圆放在这里时叠在笔具盘（1）上面 */
+:root[data-chrome="touch"] #rec {
+  z-index: 2;
+  top: calc(76px + env(safe-area-inset-top));
+  bottom: auto;
+  left: calc(20px + env(safe-area-inset-left));
+  max-width: calc(100vw - 40px);
 }
 /* display: flex 会盖掉 hidden 自带的 display: none，得自己写回来 */
 #rec[hidden] { display: none; }
@@ -1311,7 +1303,7 @@ input.board-name {
 .app-viewer-body { flex: 1; margin: 0 14px 14px; border-radius: 12px; overflow: hidden; }
 .gallery-title { flex: 1; font-size: 17px; font-weight: 600; }
 .board-card.app-board { background: #fff; }
-.board-card.add.more { font-size: 14px; }
+.board-card.add.more { width: 100%; font-size: 14px; }
 
 /* ------------------------------------------------------------- 导出对话框 */
 
@@ -1887,6 +1879,7 @@ a.lib-btn { text-decoration: none; }
 .panel-row-text.addr { -webkit-user-select: text; user-select: text; }
 .panel-stack { display: flex; flex-direction: column; gap: 8px; align-self: stretch; }
 .panel-stack .link { align-self: flex-start; }
+.device-row > .link { align-self: center; }
 .panel-links { align-self: stretch; display: flex; gap: 18px; }
 .lib-btn.small { height: 24px; padding: 0 10px; font-size: 12px; }
 .panel .group-title { letter-spacing: 0; }
@@ -2092,11 +2085,15 @@ a.lib-btn { text-decoration: none; }
   pointer-events: none;
 }
 :root[data-chrome="bar"] #notices { left: auto; right: 60px; translate: none; align-items: flex-end; }
+/* 确认框（260 宽，在正中）开着时收窄到它右边，窗口再小也不盖住它的按钮 */
+:root[data-chrome="bar"] #ui:has(> .scrim > .dialog) .notice { max-width: min(520px, calc(50vw - 154px)); }
 /* iPad 竖着、分屏时一条长消息会压到左上角那一条：排在它下面 */
 @media (max-width: 1170px) {
   :root:not([data-chrome="bar"]) #notices { top: calc(74px + env(safe-area-inset-top)); }
 }
 #notices:empty { display: none; }
+/* 窄窗口（iPad 分屏）里按整个窗口的宽度折行，不是右半边 */
+:root[data-chrome="touch"] #notices { left: 16px; right: 16px; translate: none; }
 #notices > .notice { position: relative; top: auto; left: auto; right: auto; transform: none; pointer-events: auto; }
 .notice {
   top: calc(var(--top-inset) + 10px + env(safe-area-inset-top));
@@ -2111,6 +2108,8 @@ a.lib-btn { text-decoration: none; }
   overflow-wrap: anywhere; /* 没有空格的长文件名也折行，不伸出去 */
 }
 .notice > :not(svg) { min-width: 0; }
+/* 名字很长时最多三行，动词在最前面，看得到出了什么事 */
+.notice > span:not(.notice-lines) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 :root[data-chrome="bar"] .notice { left: auto; right: 60px; transform: none; }
 .notice svg { width: 18px; height: 18px; }
 
@@ -2268,11 +2267,9 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
 .scrim.leaving { animation: scrim-out var(--t-leave) var(--ease-in) forwards; }
 .scrim.leaving > .dialog,
 .scrim.leaving > .export-dialog { animation: shrink-out var(--t-leave) var(--ease-in) forwards; }
-.scrim.leaving > .sheet { animation: slide-out var(--t-leave) var(--ease-in) forwards; }
 @keyframes fade-out { to { opacity: 0; } }
 @keyframes shrink-out { to { opacity: 0; scale: .97; } }
 @keyframes scrim-out { to { background-color: transparent; } }
-@keyframes slide-out { to { opacity: 0; translate: 24px 0; } }
 
 /* 减弱动态效果：不放进场和退场，悬停的变化直接到位（leave() 也直接拿掉） */
 @media (prefers-reduced-motion: reduce) {
@@ -2285,7 +2282,6 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
   .toast,
   .notice,
   .scrim,
-  .sheet,
   .gallery,
   .leaving,
   .leaving * { animation: none !important; }
@@ -3347,8 +3343,8 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
 .menu { box-sizing: border-box; max-height: calc(100vh - 16px); overflow: hidden auto; overscroll-behavior: contain; }
 .menu > * { flex-shrink: 0; }
 
-/* 拖着文件经过白板库：盖一层半透的窗口底色，深色外观下也是深的 */
-:root[data-chrome="bar"] .drop-zone.in-library { background: color-mix(in srgb, var(--primary) 6%, color-mix(in srgb, var(--mac-win) 80%, transparent)); }
+/* 拖着文件经过白板库：盖一层窗口底色，深色外观下也是深的。不透：提示的字会和底下的白板名叠在一起 */
+:root[data-chrome="bar"] .drop-zone.in-library { background: color-mix(in srgb, var(--primary) 6%, var(--mac-win)); }
 
 /* 调整页框时蒙的那一层不盖顶栏：深色外观下蒙过的顶栏是灰白色的，图标看不清 */
 :root[data-chrome="bar"] .export-veil { clip-path: inset(var(--top-inset) 0 0 0); }
@@ -3520,3 +3516,58 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
 /* 按钮文字是常规体；加粗的只有标题 */
 :root[data-chrome="bar"] .lib-btn,
 :root[data-chrome="bar"] .lib-btn span { font-weight: 400; }
+
+/* ------------------------------------------------------------- iPad 分屏 */
+
+/* 分屏时窗口只有 320（侧拉、三分之一）到 507（一半）宽，照 iPhone 的样子排：边栏占满，选了就让给内容；
+   对话框的页排成上面一横条，选项在下面 */
+@media (max-width: 600px) {
+  :root[data-chrome="touch"] #toolbar .icon-btn { flex: 1 1 0; width: auto; min-width: 0; }
+  :root[data-chrome="touch"] #toolbar .sep { flex: none; margin: 0 2px; }
+  :root[data-chrome="touch"] #perf { max-width: calc(100vw - 40px); white-space: pre-wrap; }
+
+  .gallery.library[data-touch="1"] { padding: 0; overflow: hidden; }
+  .gallery.library[data-touch="1"] .lib-side { flex-basis: 100%; }
+  .gallery.library[data-touch="1"] .lib-main { flex: 0 0 100%; }
+  .gallery.library[data-touch="1"]:not([data-side="hidden"]) .lib-main { visibility: hidden; }
+  .gallery.library[data-touch="1"][data-side="hidden"] .lib-side { margin-left: -100%; visibility: hidden; transition: margin-left var(--motion), visibility var(--motion); }
+  /* 三行：返回；显示方式、排序、新建；搜索。标题在最下面 */
+  .gallery.library[data-touch="1"] .lib-back { flex: 1 0 calc(100% - 60px); max-width: none; }
+  .gallery.library[data-touch="1"] .lib-head { row-gap: 8px; padding-right: 12px; }
+  .gallery.library[data-touch="1"] :is(.lib-sort, .lib-new) { padding: 0 10px; }
+  .gallery.library[data-touch="1"] .lib-head > .lib-seg { margin-left: 0; }
+  .gallery.library[data-touch="1"] .lib-head > .lib-action { margin-left: auto; }
+  .gallery.library[data-touch="1"] .lib-head .search-box { order: 1; flex: 1 0 100%; max-width: none; }
+  .gallery.library[data-touch="1"] .lib-head > .lib-heading { order: 2; }
+  .gallery.library[data-touch="1"] .lib-settings { width: 100%; padding: 12px 0 24px; }
+  .gallery.library[data-touch="1"] .lib-scroll { padding-left: 20px; padding-right: 20px; }
+  /* 列表放不下三列：文件夹那一列不要 */
+  .gallery.library[data-touch="1"] .lib-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .gallery.library[data-touch="1"] .lib-row > :nth-child(2) { display: none; }
+
+  :root[data-chrome="touch"] .export-dialog {
+    width: calc(100vw - 24px);
+    height: min(640px, calc(100vh - 48px));
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+  }
+  :root[data-chrome="touch"] .export-side { grid-row: auto; border-right: 0; border-bottom: 1px solid var(--hairline); }
+  :root[data-chrome="touch"] .export-cards,
+  :root[data-chrome="touch"] .export-cards.is-grid {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    height: 168px;
+    overflow: auto hidden;
+    touch-action: pan-x;
+    gap: 14px;
+    padding: 2px 16px 12px;
+  }
+  :root[data-chrome="touch"] .export-card { flex: none; }
+  :root[data-chrome="touch"] .export-panel { height: 150px; }
+  :root[data-chrome="touch"] .export-radio-note { display: none; } /* 「从边栏选择页面」：没有边栏了 */
+  :root[data-chrome="touch"] .export-main { padding: 16px 16px; gap: 16px; }
+  :root[data-chrome="touch"] .export-options { grid-template-columns: 40px minmax(0, 1fr); column-gap: 12px; }
+}
+.export-radio > span { white-space: nowrap; }
+.export-radio > .export-radio-text { white-space: normal; }
