@@ -10,6 +10,7 @@ import io
 import json
 import logging
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -524,6 +525,8 @@ def small_disk(monkeypatch, config: Config, size: int) -> None:
     monkeypatch.setattr(backup.shutil, "disk_usage", free)
     monkeypatch.setattr(backup, "RESERVE", 200_000)
     monkeypatch.setattr(backup, "MARGIN", 20_000, raising=False)
+    monkeypatch.setattr(backup, "SPARE", 5_000, raising=False)
+    monkeypatch.setattr(backup, "_cluster", lambda folder: 1, raising=False)
 
 
 def documents_and_boards(config: Config) -> None:
@@ -599,6 +602,182 @@ def test_originals_leave_room_for_the_boards_of_the_next_backup(tmp_path, monkey
     small_disk(monkeypatch, config, 2 * 2_200_000 + 200_000 + 100_000)
     assert originals(backup.backup_if_upgraded(config, "2")) is None
     assert backup.backup_if_upgraded(config, "3") is not None
+
+
+CLUSTER = 128 * 1024  # 大的 exFAT 磁盘一个文件最少占这么多
+
+
+class ExFat:
+    """一个大的 exFAT 磁盘，上面只有这个白板库：没有硬链接，文件和文件夹都按整簇占地方。"""
+
+    def __init__(self, monkeypatch, config: Config):
+        without_links(monkeypatch)
+        self.folder, self.usage = config.data_dir, shutil.disk_usage("/")
+        self.size = 0
+        monkeypatch.setattr(backup.shutil, "disk_usage", lambda path: self.usage._replace(free=max(0, self.free())))
+        monkeypatch.setattr(backup, "_cluster", lambda folder: CLUSTER, raising=False)
+
+    def used(self) -> int:
+        return sum(
+            (-(-path.stat().st_size // CLUSTER) if path.is_file() else 1) * CLUSTER for path in self.folder.rglob("*")
+        )
+
+    def free(self) -> int:
+        return self.size - self.used()
+
+    def leave(self, free: int) -> None:
+        self.size = self.used() + free
+
+
+def small_boards_and_big_originals(config: Config) -> None:
+    """30 块板各 20 KB（在大的 exFAT 上占 4 MB），3 份原件共 12 MB。"""
+    for folder in ("boards", "docs"):
+        (config.data_dir / folder).mkdir(parents=True)
+    for i in range(30):
+        (config.data_dir / "boards" / f"b{i}.wbz").write_bytes(bytes([i]) * 20_000)
+    for i in range(3):
+        (config.data_dir / "docs" / f"b{i}.pdf").write_bytes(bytes([i]) * 4_000_000)
+
+
+def asked_for(text: str) -> int:
+    """提示里说要多少可用空间，字节。"""
+    return int(re.search(r"需要 (\d+) MB 可用空间", text)[1]) * 1_000_000
+
+
+@pytest.mark.parametrize("room", [13, 24, 36, 60])
+def test_every_later_upgrade_still_backs_up_the_boards(tmp_path, monkeypatch, room):
+    """不管一开始剩多少（MB）、带没带原件，以后每次升级白板都备份得了。"""
+    config = make_config(tmp_path)
+    monkeypatch.setattr(backup, "MARGIN", 2_000_000)
+    monkeypatch.setattr(backup, "RESERVE", 6_000_000)
+    small_boards_and_big_originals(config)
+    ExFat(monkeypatch, config).leave(room * 1_000_000)
+    clock = Clock(monkeypatch)
+    for version in range(14):
+        clock.forward(days=4)
+        told = []
+        made = backup.backup_if_upgraded(config, str(version), tell=told.append)
+        assert made is not None and len(list((made / "boards").iterdir())) == 30, (version, told)
+        assert not told or "没有备份 PDF 原件" in told[0]
+
+
+def test_older_backups_give_way_when_the_boards_do_not_fit(tmp_path, monkeypatch):
+    """别的文件占掉了留的地方：多淘汰几份旧的，够了就停；带原件的最近一份还在，原件也没丢。"""
+    config = make_config(tmp_path)
+    small_boards_and_big_originals(config)
+    disk, clock = ExFat(monkeypatch, config), Clock(monkeypatch)
+    disk.leave(1_000_000_000)
+    for version in range(5):
+        clock.forward(days=1)
+        backup.backup_if_upgraded(config, str(version))
+    before = upgrades(config)
+    disk.leave(24_000_000)
+    told = []
+    made = backup.backup_if_upgraded(config, "new", tell=told.append)
+    assert upgrades(config) == [*before[1:], made] and told == []
+    assert len(list((made / "boards").iterdir())) == 30 and len(originals(made)) == 3
+
+
+def test_older_backups_give_way_where_unchanged_boards_are_shared(tmp_path, monkeypatch):
+    """有硬链接、不能克隆的磁盘：每次全部白板都改过，就也是一份份完整的。没变的 docs/ 不占地方。"""
+    config = make_config(tmp_path)
+    small_boards_and_big_originals(config)
+    without_clone(monkeypatch)
+    clock, usage = Clock(monkeypatch), shutil.disk_usage("/")
+    monkeypatch.setattr(
+        backup.shutil, "disk_usage", lambda path: usage._replace(free=37_000_000 - disk_use(config.data_dir))
+    )
+    monkeypatch.setattr(backup, "MARGIN", 20_000_000)
+    for version in range(20):
+        clock.forward(days=1)
+        for board in (config.data_dir / "boards").iterdir():
+            board.write_bytes(bytes([version]) * 20_000)
+        made = backup.backup_if_upgraded(config, str(version))
+        assert made is not None and len(originals(made)) == 3
+        assert {path.read_bytes()[0] for path in (made / "boards").iterdir()} == {version}
+    assert 2 < len(upgrades(config)) < 12
+
+
+def test_backups_that_would_not_make_enough_room_all_stay(tmp_path, monkeypatch):
+    config = make_config(tmp_path)
+    small_boards_and_big_originals(config)
+    disk, clock = ExFat(monkeypatch, config), Clock(monkeypatch)
+    disk.leave(1_000_000_000)
+    for version in range(3):
+        clock.forward(days=1)
+        backup.backup_if_upgraded(config, str(version))
+    before = upgrades(config)
+    disk.leave(5_000_000)
+    told = []
+    assert backup.backup_if_upgraded(config, "new", tell=told.append) is None
+    assert upgrades(config) == before
+    # 照提示的数字腾出来，下一次就成
+    disk.leave(asked_for(told.pop()))
+    assert backup.backup_if_upgraded(config, "new", tell=told.append) is not None and told == []
+
+
+def test_the_last_backup_with_all_boards_never_gives_way(tmp_path, monkeypatch):
+    """后来的几份都缺板：再挤也留着白板齐全的最近一份。"""
+    config = make_config(tmp_path)
+    many_boards(config)
+    without_links(monkeypatch)
+    clock = Clock(monkeypatch)
+    good = []
+    for version in range(4):
+        clock.forward(days=1)
+        good.append(backup.backup_if_upgraded(config, str(version)))
+        if version >= 1:
+            (good.pop() / "missing.json").write_text('["boards/b1.wbz"]')
+    usage = shutil.disk_usage("/")
+    monkeypatch.setattr(
+        backup.shutil,
+        "disk_usage",
+        lambda path: usage._replace(free=10**9 if len(upgrades(config)) < 2 else 0),
+    )
+    monkeypatch.setattr(backup, "_freed_by", lambda *args: 10**9, raising=False)
+    made = backup.backup_if_upgraded(config, "new")
+    assert upgrades(config) == [*good, made]
+
+
+@pytest.mark.parametrize("convert", [False, True], ids=["升级", "1.0.x 转换格式"])
+def test_the_space_asked_for_the_boards_is_enough(tmp_path, monkeypatch, convert):
+    config = make_config(tmp_path)
+    small_boards_and_big_originals(config)
+    shutil.rmtree(config.data_dir / "docs")
+    for i in range(300):
+        (config.data_dir / "boards" / f"small{i}.wbz").write_bytes(b"x")
+    if convert:
+        (config.data_dir / "index.json").write_text("{}")
+    disk, told = ExFat(monkeypatch, config), []
+    disk.leave(20_000_000)
+    if convert:
+        with pytest.raises(backup.BackupError) as raised:
+            backup.backup_if_upgraded(config, "2")
+        told.append(str(raised.value))
+    else:
+        assert backup.backup_if_upgraded(config, "2", tell=told.append) is None
+    disk.leave(asked_for(told.pop()))
+    assert backup.backup_if_upgraded(config, "2", tell=told.append) is not None and told == []
+
+
+@pytest.mark.parametrize("earlier", [0, 3, 12], ids=["第一次", "有几份", "攒够了"])
+def test_the_space_asked_for_the_originals_is_enough(tmp_path, monkeypatch, earlier):
+    config = make_config(tmp_path)
+    small_boards_and_big_originals(config)
+    disk, clock, told = ExFat(monkeypatch, config), Clock(monkeypatch), []
+    originals_away = config.data_dir / "docs"
+    originals_away.rename(tmp_path / "docs")
+    disk.leave(1_000_000_000)
+    for version in range(earlier):
+        clock.forward(days=7)
+        backup.backup_if_upgraded(config, str(version))
+    (tmp_path / "docs").rename(originals_away)
+    disk.leave(100_000_000)
+    clock.forward(days=7)
+    assert originals(backup.backup_if_upgraded(config, "a", tell=told.append)) is None
+    disk.leave(asked_for(told.pop()))
+    clock.forward(days=7)
+    assert len(originals(backup.backup_if_upgraded(config, "b", tell=told.append))) == 3 and told == []
 
 
 def test_a_backup_stopped_while_storing_originals_takes_them_out_again(tmp_path, monkeypatch):
@@ -851,12 +1030,60 @@ def test_an_error_while_cleaning_up_does_not_undo_the_backup(tmp_path, monkeypat
     def denied(folder):
         raise PermissionError(13, "Permission denied", str(folder))
 
-    monkeypatch.setattr(backup, "_has_originals", denied)
+    monkeypatch.setattr(backup, "_last_with_originals", denied)
     told = []
     assert backup.backup_if_upgraded(config, "2", tell=told.append) == upgrades(config)[0]
     assert told == []
     assert Config(path=config.path).last_version == "2"
     assert "Permission denied" in caplog.text
+
+
+@pytest.mark.parametrize("convert", [False, True], ids=["升级", "1.0.x 转换格式"])
+def test_a_pipe_among_the_boards_does_not_keep_the_app_waiting(tmp_path, monkeypatch, caplog, convert):
+    """打开管道读会一直等到有人往里写：跳过它，说一声。"""
+    config = make_config(tmp_path)
+    many_boards(config, 3)
+    without_clone(monkeypatch)
+    pipe = config.data_dir / "boards" / "pipe.wbz"
+    os.mkfifo(pipe)
+    if convert:
+        (config.data_dir / "index.json").write_text("{}")
+    made, told = [], []
+    thread = threading.Thread(target=lambda: made.append(backup.backup_if_upgraded(config, "2", told.append)))
+    thread.start()
+    thread.join(10)
+    waited = thread.is_alive()
+    if waited:
+        os.close(os.open(pipe, os.O_WRONLY | os.O_NONBLOCK))  # 让它读完，测试才能结束
+        thread.join(10)
+    assert not waited, "备份一直等着读管道"
+    assert sorted(path.name for path in (made[0] / "boards").iterdir()) == ["b0.wbz", "b1.wbz", "b2.wbz"]
+    assert told == ["有 1 个文件没有备份"]
+    assert "pipe.wbz" in caplog.text
+
+
+def cannot_write(monkeypatch, name: str) -> None:
+    """备份里的 ``name`` 写不进去（磁盘有坏块）；读原来的文件没有问题。"""
+
+    def opening(path, mode="r", *args, **kwargs):
+        if "w" in mode and backup.PARTIAL in str(path) and Path(path).name == name:
+            raise OSError(5, "Input/output error", str(path))
+        return open(path, mode, *args, **kwargs)
+
+    without_links(monkeypatch)
+    monkeypatch.setattr(backup, "open", opening, raising=False)
+
+
+def test_a_backup_that_cannot_be_written_does_not_blame_a_good_board(tmp_path, monkeypatch, caplog):
+    config = make_config(tmp_path)
+    many_boards(config, 3)
+    (config.data_dir / "index.json").write_text("{}")
+    cannot_write(monkeypatch, "b1.wbz")
+    with pytest.raises(backup.BackupError) as raised:
+        backup.backup_if_upgraded(config, "2")
+    assert str(raised.value) == "升级前无法备份白板\n请检查存储目录所在的磁盘后重新打开"
+    assert upgrades(config) == []
+    assert "备份写不进去" in caplog.text and "读不出来" not in caplog.text
 
 
 @pytest.mark.parametrize("lost", ["全部", "大部分"])
@@ -980,7 +1207,7 @@ def test_a_full_disk_skips_the_backup_and_says_so(tmp_path, monkeypatch, caplog)
     with caplog.at_level(logging.ERROR, logger="whiteboard.backup"):
         with running(config) as server:
             assert json.loads(get(server, "/api/boards"))["boards"]
-            assert server.notices == ["因磁盘空间不足没有备份白板\n需要 21 MB 可用空间"]
+            assert server.notices == ["因磁盘空间不足没有备份白板\n需要 27 MB 可用空间"]
     assert "备份" in caplog.text
     assert not list((config.data_dir / "backups" / "upgrade").iterdir())
 
@@ -1004,7 +1231,7 @@ def test_originals_that_do_not_fit_do_not_stop_the_boards_from_being_backed_up(t
         made = backup.backup_if_upgraded(config, "1", tell=told.append)
     assert (made / "boards" / "abc.wbz").read_bytes() == b"board"
     assert originals(made) is None
-    assert told == ["因磁盘空间不足没有备份 PDF 原件\n需要 213 MB 可用空间"]
+    assert told == ["因磁盘空间不足没有备份 PDF 原件\n需要 219 MB 可用空间"]
     assert "原件" in caplog.text
 
 
@@ -1026,7 +1253,7 @@ def test_the_conversion_says_how_much_space_it_needs(tmp_path, monkeypatch):
     full_disk(monkeypatch, free=40_000_000)
     with pytest.raises(backup.BackupError) as raised:
         backup.backup_if_upgraded(config, "2")
-    assert str(raised.value) == "升级前无法备份白板\n存储目录所在的磁盘需要 51 MB 可用空间"
+    assert str(raised.value) == "升级前无法备份白板\n存储目录所在的磁盘需要 57 MB 可用空间"
     assert upgrades(config) == []
 
 
