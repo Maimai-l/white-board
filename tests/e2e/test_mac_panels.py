@@ -342,6 +342,6 @@ def test_the_ipad_panels_keep_their_own_look(browser, server):
     ipad.tap("#status")
     ipad.wait_for_selector(".panel-status")
     ipad.wait_for_function(QUIET)
-    assert round(box(ipad, ".panel-status")["width"]) == 320
-    group, panel = box(ipad, "#topright"), box(ipad, ".panel-status")
-    assert abs(panel["x"] + panel["width"] - (group["x"] + group["width"])) < 1
+    corner, panel = box(ipad, "#topleft"), box(ipad, ".panel-status")
+    assert round(panel["width"]) == 216  # 设计稿（036）的最小宽度，内容长才更宽
+    assert abs(panel["x"] - corner["x"]) < 1

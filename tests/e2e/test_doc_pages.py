@@ -11,6 +11,7 @@ import io
 
 import pytest
 
+from e2e.more import more_pick, open_more
 from e2e.support import TABLET_UA, enable_pk_picker, finger_hold, gone, new_page, open_mac, open_touch, wait_online
 
 DROP_FILE = """([name, type, base64]) => {
@@ -199,14 +200,13 @@ def test_the_ipad_picker_more_menu_adds_a_blank_page(browser, server):
     enable_pk_picker(ipad)
     ipad.wait_for_function(f"() => !!({DOC})()")
     page_point(ipad, 0)
-    ipad.click("#pk-host button[data-act='more']")
-    ipad.click("#pk-host .pk-pop [data-wb='blank']")
+    more_pick(ipad, "在这一页后面插入空白页")
     mac.wait_for_function(f"() => JSON.stringify(({SOURCES})()) === '[0,null,1]'")
 
 
-def test_the_ipad_settings_button_opens_on_a_document_board(browser, server):
+def test_the_ipad_can_choose_the_background_of_blank_pages_on_a_document_board(browser, server):
     """用户反馈：iPad 右上角的设置按钮点了没有任何反应。文档板没有空白页时面板里一段也没有，
-    按钮就什么都不做。现在文档板上有空白页的背景这一段（加空白页之前就能选好）。"""
+    按钮就什么都不做。背景现在在「更多」里：文档板上叫空白页的背景，加空白页之前就能选好。"""
     mac = open_mac(browser, server.port)
     before = mac.evaluate("() => whiteboard.state.id")
     drop_pdf(mac, "讲义.pdf", 1)
@@ -215,7 +215,7 @@ def test_the_ipad_settings_button_opens_on_a_document_board(browser, server):
     ipad = open_touch(browser, server.port, picker=True)
     enable_pk_picker(ipad)
     ipad.wait_for_function(f"() => !!({DOC})()")
-    ipad.tap('#topright button[aria-label="白板设置"]')
-    ipad.wait_for_selector('.panel-settings .group-title:text-is("空白页的背景")')
-    ipad.tap('.panel-settings .bg-opt[title="方格"]')
+    more = open_more(ipad)
+    assert more.locator(".more-title").inner_text() == "空白页的背景"
+    more.locator('.bg-opt[title="方格"]').tap()
     mac.wait_for_function("() => whiteboard.state.meta.background.pattern === 'grid'")

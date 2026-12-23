@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from e2e.more import more_items, more_pick, more_switch
 from e2e.support import (
     touch_frames,
     DESKTOP_SAFARI_UA,
@@ -70,8 +71,7 @@ def test_picker_is_only_on_ipad(browser, server):
     for ipad in (open_as(IPAD_UA, True, "ipad"), open_as(IPAD_UA, True, "ipad", legacy_off=True)):
         ipad.wait_for_selector(PICKER, timeout=20000)
         assert ipad.is_hidden("#toolbar")
-        ipad.click(MORE)
-        assert ipad.query_selector("#pk-host .pk-pop [data-wb='leave']") is None
+        assert not any("工具栏" in label for label in more_items(ipad))
 
     # iPadOS 的 Safari 默认报桌面版 UA（Macintosh），靠有触摸点认出来
     open_as(DESKTOP_SAFARI_UA, True, "ipad", max_touch=True).wait_for_selector(PICKER, timeout=20000)
@@ -89,69 +89,58 @@ def test_picker_is_only_on_ipad(browser, server):
 
 
 def test_ipad_keeps_the_board_entries_when_the_picker_hides_the_toolbar(browser, server):
-    """iPad 开了笔具盘之后，管理白板、白板设置、导出仍然要有入口。
+    """iPad 开了笔具盘之后，白板库、连接、导出、背景、清空仍然要有入口。
 
-    笔具盘一挂上，普通工具栏整条 `.hidden`。清空在笔具盘的「更多」里；白板库在左上角，
-    连接状态、导出、白板设置在右上角。样式照 iOS 的做法：同一条磨砂底，图标用强调色。
+    笔具盘一挂上，普通工具栏整条 `.hidden`。白板库和连接在左上角一条，别的都在笔具盘的「更多」里；
+    右上角什么都没有。
     """
     ipad = open_touch(browser, server.port, picker=True)
     # 笔具盘是动态载入的，挂上之后才会把普通工具栏收起来
     ipad.wait_for_selector(PICKER, timeout=20000)
-    out = ipad.evaluate("""() => {
-      const group = document.getElementById('topright');
-      const toolbar = document.getElementById('toolbar');
-      const dot = document.getElementById('status');
-      return {
-        左上: [...document.querySelectorAll('#topleft button')].map((b) => b.title),
-        条目: group ? [...group.querySelectorAll('button')].filter((b) => b !== dot).map((b) => b.title) : null,
-        类名: group ? group.className : null,
-        图标颜色: group ? getComputedStyle(group.querySelector('.icon-btn:not(#status)')).color : null,
-        工具栏隐藏: toolbar.classList.contains('hidden'),
-        状态点可见: !!dot && getComputedStyle(dot).display !== 'none',
-      };
-    }""")
-    assert out["工具栏隐藏"], out  # 笔具盘模式，普通工具栏收起来了
-    assert out["左上"] == ["白板库"], out
-    assert out["条目"] == ["导出", "白板设置"], out
-    assert "tinted" in out["类名"], out
-    assert out["状态点可见"], out  # 诊断和录制的入口还在
-    # 图标用强调色，不是默认的灰色
-    r, g, b = [int(v) for v in out["图标颜色"].replace("rgb(", "").rstrip(")").split(",")]
-    assert (r, g, b) == (0, 122, 255), out
+    assert ipad.locator("#toolbar").is_hidden()
+    buttons = ipad.locator("#topleft button")
+    assert [b.get_attribute("aria-label") for b in buttons.all()][0] == "白板库"
+    assert buttons.count() == 2 and ipad.locator("#topleft #status").is_visible()
+    assert ipad.locator("#topright").count() == 0
+    items = more_items(ipad)
+    assert "导出…" in items and "背景" in items and "清空白板…" in items, items
+    # 返回是灰的，连接图标说明连没连上，连着是蓝的
+    colors = buttons.evaluate_all("(all) => all.map((b) => getComputedStyle(b).color)")
+    assert colors == ["rgb(99, 99, 104)", "rgb(0, 122, 255)"]
 
 
-def test_the_picker_stays_below_the_top_row_and_the_corner_buttons_never_move(browser, server):
-    """用户 2026-12-21：「左上角右上角，ipad会遮盖按钮，而且会有很难看的没对齐。」以前笔具盘停在顶上时，
-    右上角那一组被挤到笔具盘底下，挂在页面外面。现在顶上一行（返回、右上角那一组）是笔具盘不进的地方：
-    停在顶边、收进左上或右上角、竖着停在两边，都在这一行下面；两组按钮一直在原处、看得见、点得到。"""
+def test_the_picker_floats_over_the_corner_without_moving_it(browser, server):
+    """用户 2026-12-21：「左上角右上角，ipad会遮盖按钮，而且会有很难看的没对齐。」以前两边互相让：右上角那一组
+    被挤到笔具盘底下，后来笔具盘又停在顶上一行的下面。现在（036）左上角一条永远在原处，笔具盘浮在它上面，
+    四面都离边 20：哪一边都不为对方挪位置、变淡或缩小。"""
     ipad = open_touch(browser, server.port, picker=True)
     ipad.wait_for_selector(PICKER)
-    ipad.wait_for_selector("#topright")
-    home = """() => ['#topleft', '#topright'].map((s) => { const r = document.querySelector(s).getBoundingClientRect();
-      return [Math.round(r.left), Math.round(r.top), Math.round(r.bottom)]; })"""
-    # 笔具盘到了行内 style 写的位置（过渡动画走完）才量
-    settled = """() => { const pk = document.querySelector('#pk-host .pk-picker'); const a = pk.getBoundingClientRect();
-      return Math.abs(a.top - parseFloat(pk.style.top)) < 1 && Math.abs(a.height - parseFloat(pk.style.height)) < 1; }"""
-    clear = """() => { const a = document.querySelector('#pk-host .pk-picker').getBoundingClientRect();
-      const row = Math.max(...['#topleft', '#topright'].map((s) => document.querySelector(s).getBoundingClientRect().bottom));
-      return a.top >= row + 4; }"""
+    home = """() => { const node = document.querySelector('#topleft'); const r = node.getBoundingClientRect();
+      const s = getComputedStyle(node); return [r.left, r.top, r.width, r.height, s.opacity, s.transform]; }"""
     dock = "(side) => { const pk = whiteboard.ui.pk; pk.dock = side; pk.minCorner = null; pk._layoutBar(); pk._setState('docked'); pk._apply(pk._geom()); }"
     corner = "(c) => whiteboard.ui.pk.minimize(c)"
-    for size in ({"width": 1180, "height": 820}, {"width": 820, "height": 1180}):
-        ipad.set_viewport_size(size)
-        ipad.wait_for_function(settled)
+    for width, height in ((1180, 820), (820, 1180), (1133, 744)):
+        ipad.set_viewport_size({"width": width, "height": height})
+        wait_still(ipad)
         start = ipad.evaluate(home)
+        assert start[:2] == [20, 20]
         for how, arg in ((dock, "top"), (corner, "tl"), (corner, "tr"), (dock, "right"), (dock, "left")):
             ipad.evaluate(how, arg)
-            ipad.wait_for_function(settled)
-            assert ipad.evaluate(clear), (size, arg)
-            assert ipad.evaluate(home) == start, (size, arg)
-            for sel in ("#topleft", "#topright"):
-                assert ipad.evaluate(f"() => getComputedStyle(document.querySelector('{sel}')).opacity") == "1"
-        ipad.click("#status")  # 停在顶上时右上角的按钮照样点得到
-        ipad.wait_for_selector(".panel-status")
-        ipad.keyboard.press("Escape")
-        ipad.evaluate(dock, "bottom")
+            wait_still(ipad)
+            pk = ipad.locator(PICKER).bounding_box()
+            gaps = {
+                "top": pk["y"],
+                "left": pk["x"],
+                "right": width - pk["x"] - pk["width"],
+                "bottom": height - pk["y"] - pk["height"],
+            }
+            edges = {"tl": ("top", "left"), "tr": ("top", "right")}.get(arg, (arg,))
+            assert all(abs(gaps[edge] - 20) < 0.5 for edge in edges), (width, arg, gaps)
+            if arg == "top":
+                assert abs(gaps["left"] - gaps["right"]) < 0.5, (width, gaps)
+            if arg in ("left", "right"):
+                assert abs(gaps["top"] - gaps["bottom"]) < 0.5, (width, gaps)
+            assert ipad.evaluate(home) == start, (width, arg)
 
 
 def test_the_picker_does_not_float_over_the_board_chooser(browser, server):
@@ -237,14 +226,12 @@ def test_pencilkit_picker_undo_and_clear(browser, server):
     # 更多菜单里的清屏
     draw(ipad, [(320, 420), (400, 460)])
     wait_strokes(mac, 1)
-    ipad.click(MORE)
-    ipad.click("#pk-host .pk-pop [data-wb='clear']")
+    more_pick(ipad, "清空白板…")
     ipad.click('.dialog button[title="清空"]')
     wait_strokes(mac, 0)
 
     # 触摸设备上这条笔具盘就是唯一的工具栏，更多菜单里没有换回普通工具栏那一行
-    ipad.click(MORE)
-    assert ipad.query_selector("#pk-host .pk-pop [data-wb='leave']") is None
+    assert not any("工具栏" in label for label in more_items(ipad))
 
 
 def test_picker_redo_and_the_more_menu_switches(browser, server):
@@ -262,8 +249,7 @@ def test_picker_redo_and_the_more_menu_switches(browser, server):
 
     # 用手指绘图：打开之后手指落笔就是画线
     assert ipad.evaluate("() => whiteboard.input.fingerDraw") is False
-    ipad.click(MORE)
-    ipad.click("#pk-host .pk-pop [data-toggle='fingerDraws']")
+    more_switch(ipad, "用手指绘图").click()
     ipad.wait_for_function("() => whiteboard.input.fingerDraw === true")
     # 菜单开着时手指点白板只关菜单、不落笔（和 iPadOS 一样），先点一下关上
     draw(ipad, [(600, 400)], pointer_type="touch", pointer_id=4)
@@ -275,10 +261,7 @@ def test_picker_redo_and_the_more_menu_switches(browser, server):
 
     # 自动最小化：打开之后一落笔工具盘就收起来。点的必须是打开着的菜单里的开关：
     # 关上的面板只是透明，不能再接点击（见 test_a_closed_picker_panel_does_not_block_the_pencil）
-    if not ipad.query_selector("#pk-host .pk-pop[data-open]"):
-        ipad.click(MORE)
-        ipad.wait_for_selector("#pk-host .pk-pop[data-open]")
-    ipad.click("#pk-host .pk-pop[data-open] [data-toggle='autoMin']")
+    more_switch(ipad, "自动最小化").click()
     ipad.wait_for_function("() => whiteboard.ui.pk.autoMin === true")
     ipad.click(MORE)
     ipad.wait_for_function("() => !document.querySelector('#pk-host .pk-pop[data-open]')")
@@ -317,7 +300,7 @@ def test_pencilkit_picker_docks_and_minimizes(browser, server):
 
     drag(ipad, *settled_center(ipad), 1130, 770)
     ipad.wait_for_function(f"() => ({dataset})()[0] === 'minimized'")
-    # 用手指点那个圆（鼠标会先悬停，一靠近就自己展开了，见 test_picker_expands_when_the_pointer_comes_close）。
+    # 用手指点那个圆（鼠标会先悬停，指到圆上就自己展开了，见 test_picker_expands_when_the_pointer_is_over_the_circle）。
     # 收起来是带动画的，等它停稳再点，否则点的是半路上的位置。
     wait_still(ipad)
     ipad.touchscreen.tap(*center(ipad, PICKER))
@@ -405,7 +388,7 @@ def test_picker_only_snaps_to_the_edge_after_release(browser, server):
         ipad.wait_for_timeout(HAND_STEP_MS)
     before = picker_top(ipad)
     ipad.mouse.up()
-    # 贴到顶边：停在顶上那一行（返回、右上角那一组）下面，见 test_the_picker_stays_below_the_top_row_…
+    # 贴到顶边：离屏幕边 20，浮在左上角一条的上面，见 test_the_picker_floats_over_the_corner_…
     ipad.wait_for_function(
         "() => { const pk = document.querySelector('#pk-host .pk-picker'); const top = pk.getBoundingClientRect().top;"
         " return whiteboard.ui.pk.state === 'docked' && whiteboard.ui.pk.dock === 'top' && Math.abs(top - parseFloat(pk.style.top)) < 1; }",
@@ -454,8 +437,8 @@ def test_picker_takes_a_tap_right_after_a_drag(browser, server):
     assert ipad.evaluate("() => whiteboard.ui.pk.state") == "minimized"
 
 
-def test_picker_expands_when_the_pointer_comes_close(browser, server):
-    """收进角落之后，指针靠近就展开，不用非得点中那个圆。"""
+def test_picker_expands_when_the_pointer_is_over_the_circle(browser, server):
+    """收进角落之后，指针指到圆上就展开，不用点；只是靠近不展开，圆旁边可能就是返回按钮。"""
     ipad = open_touch(browser, server.port, picker=True)
     enable_pk_picker(ipad)
     minimize_picker(ipad, "br")
@@ -463,13 +446,11 @@ def test_picker_expands_when_the_pointer_comes_close(browser, server):
     ipad.mouse.move(600, 400)  # 离得远，不动
     # 收进角落是带动画的，等它停稳再看、再量，否则量到的是半路上的坐标
     wait_still(ipad)
+    circle = ipad.locator(PICKER).bounding_box()
+    y = circle["y"] + circle["height"] / 2
+    ipad.mouse.move(circle["x"] - 6, y)
     assert ipad.evaluate("() => whiteboard.ui.pk.state") == "minimized"
-
-    left, top = ipad.evaluate(
-        "() => { const r = document.querySelector('#pk-host .pk-picker').getBoundingClientRect();"
-        " return [r.left, r.top]; }"
-    )
-    ipad.mouse.move(left - 40, top - 30)
+    ipad.mouse.move(circle["x"] + 6, y)
     wait_state(ipad, "docked")
 
 

@@ -2,7 +2,7 @@
 
 审校改坏了几处，测试都放过去了：复制的那份和原来叠在一起、拖角以中心缩放、圈中的门槛从一半改成两成。
 这里像用户一样圈、拖、按快捷键，在截图上量墨迹落在哪里；再补上原来没有测试的：每种操作撤销一步、
-粘到另一块白板、打开手指书写后用手指圈。
+粘到另一块白板、打开用手指绘图后用手指圈。
 """
 
 from __future__ import annotations
@@ -10,6 +10,7 @@ from __future__ import annotations
 import pytest
 
 from e2e.screen import carry, close, ink, ink_box, settle
+from e2e.more import more_pick
 from e2e.support import (
     LIBRARY,
     MENU,
@@ -17,7 +18,6 @@ from e2e.support import (
     finger_tap,
     gone,
     menu_pick,
-    more_pick,
     new_board,
     open_gallery,
     open_mac,
@@ -257,10 +257,9 @@ def test_each_lasso_action_is_undone_in_one_step(browser, server):
 
 
 def test_a_finger_draws_the_loop_when_draw_with_finger_is_on(browser, server):
-    """默认手指在白板上是拖动；打开「手指书写」之后，拿着套索手指也能圈，圈中了照样出菜单。"""
+    """默认手指在白板上是拖动；打开「用手指绘图」之后，拿着套索手指也能圈，圈中了照样出菜单。"""
     pad = open_touch(browser, server.port)
-    more_pick(pad, "手指书写")
-    gone(pad, ".menu")
+    more_pick(pad, "用手指绘图")
     touch_frames(pad, [((x, y),) for x, y in INK], gap_ms=20)
     wait_strokes(pad, 1)
     pad.tap('#toolbar button[aria-label="套索"], #toolbar button[aria-label="选择"]')
