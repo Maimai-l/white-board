@@ -6,7 +6,7 @@ import ImageIO
 import Metal
 
 /// 一张图，每像素 B G R A 四个字节。
-public struct Picture {
+public struct Picture: Equatable {
     public var width: Int
     public var height: Int
     public var bytes: [UInt8]

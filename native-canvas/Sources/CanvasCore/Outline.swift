@@ -55,6 +55,37 @@ public enum Outline {
 
     /// 轮廓点列。cut 的第 0、1 位：起笔、收笔是平口。
     public static func points(_ stroke: [InkPoint], tool: Tool, width: Double, cut: Int = 0) -> [Point] {
+        var out = trace(stroke, tool: tool, width: width, cut: cut, once: false).points
+        for i in out.indices { out[i] /= inkScale }
+        return out
+    }
+
+    /// 给显卡累加覆盖率用的轮廓：盖住的地方和 points 一样，但每一段边界只走一遍。
+    ///
+    /// points 在收笔处绕一圈半、在急转弯处同一段弧走两遍。画路径时没有关系（绕几圈都算盖住），累加时
+    /// 边上半透明的像素会加两次，笔尖和拐角就有锯齿。收笔只走外面那半圈；那一圈有露在笔身外面的，再单独加一圈。
+    public static func contours(_ stroke: [InkPoint], tool: Tool, width: Double) -> [[Point]] {
+        var (body, end) = trace(stroke, tool: tool, width: width, cut: 0, once: true)
+        for i in body.indices { body[i] /= inkScale }
+        guard let (center, radius) = end.map({ ($0.center / inkScale, $0.radius / inkScale) }) else { return [body] }
+        let circle = (0..<24).map { center + Point(cos(Double($0) / 12 * .pi), sin(Double($0) / 12 * .pi)) * radius }
+        let shows = circle.contains { !surrounds(body, center + ($0 - center) * 0.97) }
+        return shows ? [body, circle] : [body]
+    }
+
+    /// 闭合折线绕没绕住一点。
+    static func surrounds(_ line: [Point], _ at: Point) -> Bool {
+        var turns = 0
+        var a = line[line.count - 1]
+        for b in line {
+            if (a.y <= at.y) != (b.y <= at.y), a.x + (b.x - a.x) * (at.y - a.y) / (b.y - a.y) < at.x { turns += a.y < b.y ? 1 : -1 }
+            a = b
+        }
+        return turns != 0
+    }
+
+    private static func trace(_ stroke: [InkPoint], tool: Tool, width: Double, cut: Int,
+                              once: Bool) -> (points: [Point], end: (center: Point, radius: Double)?) {
         let unit = max(width, 1e-6)
         var input = [InkPoint]()
         input.reserveCapacity(stroke.count + 4)
@@ -62,9 +93,7 @@ public enum Outline {
             input.append(InkPoint(p.at.x * inkScale, p.at.y * inkScale, radius(tool, width, p.pressure) / unit))
         }
         let spine = Self.spine(input, startNoise: startNoise * inkScale)
-        var out = outline(spine, size: max(width, 0.6) * inkScale, capStart: cut & 1 == 0, capEnd: cut & 2 == 0)
-        for i in out.indices { out[i] /= inkScale }
-        return out
+        return outline(spine, size: max(width, 0.6) * inkScale, capStart: cut & 1 == 0, capEnd: cut & 2 == 0, once: once)
     }
 
     struct SpinePoint {
@@ -121,8 +150,9 @@ public enum Outline {
     static func across(_ a: Point) -> Point { Point(a.y, -a.x) }
     static func dot(_ a: Point, _ b: Point) -> Double { a.x * b.x + a.y * b.y }
 
-    static func outline(_ pts: [SpinePoint], size: Double, capStart: Bool, capEnd: Bool) -> [Point] {
-        guard let first = pts.first, let last = pts.last, size > 0 else { return [] }
+    static func outline(_ pts: [SpinePoint], size: Double, capStart: Bool, capEnd: Bool,
+                        once: Bool) -> (points: [Point], end: (center: Point, radius: Double)?) {
+        guard let first = pts.first, let last = pts.last, size > 0 else { return ([], nil) }
         let gap = (size * smoothing) * (size * smoothing)
         var left = [Point](), right = [Point]()
         left.reserveCapacity(pts.count * 2 + 64)
@@ -153,9 +183,11 @@ public enum Outline {
                     a = turn(p.at - offset, around: p.at, by: pi * t)
                     left.append(a)
                     b = turn(p.at + offset, around: p.at, by: pi * -t)
-                    right.append(b)
+                    if !once { right.append(b) }
                     t += 1.0 / 13
                 }
+                // 右侧的弧和左侧的是同一段，换成直接穿过去；点重复一次，曲线才在那里拐成尖角
+                if once { right += [p.at + offset, p.at + offset, b, b] }
                 prevLeft = a
                 prevRight = b
                 if sharpNext { sharpBefore = true }
@@ -190,13 +222,13 @@ public enum Outline {
                 dotPoints.append(turn(start, around: first.at, by: pi * 2 * t))
                 t += 1.0 / 13
             }
-            return dotPoints
+            return (dotPoints, nil)
         }
 
         if capEnd {
             let start = last.at + across(-last.vector) * radius
             var t = 1.0 / 29
-            while t < 1 {
+            while t < (once ? 1.0 / 3 : 1) {
                 left.append(turn(start, around: last.at, by: pi * 3 * t))
                 t += 1.0 / 29
             }
@@ -217,6 +249,6 @@ public enum Outline {
             let corners = firstLeft - firstRight
             left += [first.at - corners * 0.5, first.at - corners * 0.51, first.at + corners * 0.51, first.at + corners * 0.5]
         }
-        return left
+        return (left, capEnd ? (last.at, radius) : nil)
     }
 }

@@ -47,7 +47,7 @@ final class OutlineTests: XCTestCase {
     func testCuttingTheOutlineIntoBlocksChangesNothing() throws {
         for one in try Self.samples().cases {
             let outline = Outline.points(Self.points(one.p), tool: Tool(rawValue: one.tool)!, width: one.w, cut: one.cut)
-            let shape = try XCTUnwrap(Shape(outline: outline), one.name)
+            let shape = try XCTUnwrap(Shape(contours: [outline]), one.name)
             var whole = [outline[0]]
             for i in 1..<(outline.count - 1) { whole.append((outline[i] + outline[i + 1]) / 2) }
             for step in 0..<400 {
@@ -62,6 +62,39 @@ final class OutlineTests: XCTestCase {
                 XCTAssertEqual(got, want, "\(one.name) \(at)")
             }
         }
+    }
+
+    /// 边界只走一遍的那份，盖住的地方和标准轮廓一样。
+    func testGoingAroundOnceCoversTheSamePlaces() throws {
+        for one in try Self.samples().cases where one.cut == 0 {
+            let points = Self.points(one.p), tool = Tool(rawValue: one.tool)!
+            let whole = Outline.points(points, tool: tool, width: one.w)
+            let once = Outline.contours(points, tool: tool, width: one.w)
+            let box = Box.around(whole)!, before = Self.curve(whole), after = once.map(Self.curve)
+            var random = SystemRandomNumberGenerator()
+            var off = 0
+            for _ in 0..<500 {
+                let at = Point(.random(in: box.min.x...box.max.x, using: &random), .random(in: box.min.y...box.max.y, using: &random))
+                let covered = after.contains { Outline.surrounds($0, at) }
+                if Outline.surrounds(before, at) != covered { off += 1 }
+            }
+            // 圆弧取的点不同，边上差一线
+            XCTAssertLessThan(off, 6, one.name)
+        }
+    }
+
+    /// 画出来的曲线，每段取四个点。
+    static func curve(_ p: [Point]) -> [Point] {
+        var out = [p[0]]
+        for i in 1..<(p.count - 1) {
+            let from = out[out.count - 1], to = (p[i] + p[i + 1]) / 2
+            for k in 1...4 {
+                let t = Double(k) / 4
+                let ab = from + (p[i] - from) * t, bc = p[i] + (to - p[i]) * t
+                out.append(ab + (bc - ab) * t)
+            }
+        }
+        return out
     }
 
     static func winding(_ lines: [(Point, Point)], _ at: Point) -> Int {

@@ -60,13 +60,18 @@ public struct Shape {
     /// 显卡按「每条边右边的面积」累加覆盖率，一条边要画到它所在的闭合路径的最右边。整笔算一条路径的话，
     /// 画满屏的一笔每条边都要画到屏幕那头。所以沿着笔迹每隔一段横着切一刀，切成一个个小的闭合块：
     /// 切口在相邻两块里方向相反，加起来正好抵消，结果和不切完全一样。
-    public init?(outline p: [Point]) {
-        guard p.count >= 4, let box = Box.around(p) else { return nil }
+    public init?(contours: [[Point]]) {
+        let contours = contours.filter { $0.count >= 4 }
+        guard let box = Box.around(contours.flatMap { $0 }) else { return nil }
         self.box = box
         bend = 0
         edges = []
+        for contour in contours { add(contour) }
+    }
+
+    private mutating func add(_ p: [Point]) {
         let curves = p.count - 2
-        edges.reserveCapacity(curves + curves / 5 + 4)
+        edges.reserveCapacity(edges.count + curves + curves / 5 + 4)
         let origin = box.min
         func near(_ q: Point) -> SIMD2<Float> { SIMD2<Float>(q - origin) }
         // node(i) 是第 i 段曲线的终点，node(0) 是起点
@@ -135,5 +140,5 @@ public struct Stroke {
         self.width = width
     }
 
-    public func shape() -> Shape? { Shape(outline: Outline.points(points, tool: tool, width: width)) }
+    public func shape() -> Shape? { Shape(contours: Outline.contours(points, tool: tool, width: width)) }
 }
