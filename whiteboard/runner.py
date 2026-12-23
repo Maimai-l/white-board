@@ -24,6 +24,10 @@ log = logging.getLogger(__name__)
 PORT_ATTEMPTS = 20
 
 
+class NotSaved(RuntimeError):
+    """有白板没存进文件，每一块的原因都在日志里。"""
+
+
 class ServerThread:
     """启动 / 停止服务端，并暴露实际使用的端口。"""
 
@@ -89,6 +93,11 @@ class ServerThread:
     def backing_up(self) -> bool:
         return self._locked.is_set() and not self._prepared.is_set()
 
+    def backing_up_after(self, seconds: float) -> bool:
+        """等到开始备份，再过 ``seconds`` 秒还没做完返回 True；不用备份、启动失败时返回 False。"""
+        self._locked.wait()
+        return not self._prepared.wait(seconds)
+
     def _raise_failure(self) -> None:
         if self._error is not None:
             raise self._error
@@ -114,6 +123,7 @@ class ServerThread:
                 # 失败时先收拾完再报告：换存储目录失败后，主线程马上会用原来的目录再起一个
                 self._error = error
                 self._prepared.set()
+                self._locked.set()
                 self._ready.set()
 
     async def _serve(self) -> None:
@@ -155,9 +165,8 @@ class ServerThread:
             break
         else:
             log.error("runner._serve：端口 %s 到 %s 都用不了：%s", wanted, port, last_error)
-            raise startup.StartupError(
-                f"端口 {wanted} 到 {port} 都被占用\n退出占用它们的应用后重新打开白板"
-            ) from last_error
+            taken = f"端口 {wanted} 到 {port} 都被占用"
+            raise startup.StartupError(f"{taken}\n退出占用它们的应用后重新打开白板", taken) from last_error
 
         self._give_up_if_stopping()
         log.info("服务端已就绪：http://0.0.0.0:%s", self.port)
@@ -278,7 +287,17 @@ class ServerThread:
         if self.app is not None:
             self.run_coroutine(refresh_permissions(self.app)).result(timeout=10)
 
+    def try_save(self, where: str) -> bool:
+        """马上保存，返回是不是都存好了。没存好只记日志：调用方还有别的事要做完。"""
+        try:
+            self.save_now()
+        except Exception:  # noqa: BLE001 - 不管什么原因
+            log.exception("%s保存失败", where)
+            return False
+        return True
+
     def save_now(self) -> None:
+        """马上保存全部白板。有没存上的抛 :class:`NotSaved`。"""
         hub = self.hub
         if hub is not None:
             from .server import SPACES_KEY  # noqa: WPS433
@@ -297,6 +316,26 @@ class ServerThread:
 
 async def _call_save(hub, spaces=None) -> None:
     hub.save_all()
+    # save_all 对存不上的白板只记日志。存完马上看，中间不能让别的协程又写进新的笔画
+    unsaved = _unsaved(hub.core)
     for name, space in spaces.hubs().items() if spaces is not None else ():
         if name:
-            await space.flush()
+            try:
+                await space.flush()
+            except Exception:  # noqa: BLE001 - 一个空间存不了不影响别的
+                log.exception("runner._call_save：空间 %r 没有存完", name)
+                unsaved.append(name)
+            else:
+                unsaved += _unsaved(space)
+    if unsaved:
+        raise NotSaved(f"{len(unsaved)} 块白板没有保存：{', '.join(unsaved)}")
+
+
+def _unsaved(core) -> List[str]:
+    """该存进文件、却还没存上的白板。只读的、临时的、删掉的本来就不存。"""
+    loaded = [(board_id, core.runtime(board_id)) for board_id in core.loaded()]
+    return [
+        board_id
+        for board_id, runtime in loaded
+        if runtime.dirty and not (runtime.locked or core.is_transient(board_id) or core.is_deleted(board_id))
+    ]
