@@ -198,7 +198,6 @@ def test_a_damaged_file_is_reported_and_left_alone(open_at, tmp_path):
     assert path.read_bytes() == broken
 
 
-@todo("033 的 A6：文件不在时当成空白板")
 def test_a_file_that_is_missing_for_a_while_is_not_an_empty_board(open_at, tmp_path):
     store = open_at(tmp_path)
     store.commit(B, new_meta(), INK, None)
@@ -206,7 +205,6 @@ def test_a_file_that_is_missing_for_a_while_is_not_an_empty_board(open_at, tmp_p
     assert store.read(B).problem
 
 
-@todo("033 的 A7：启动时读不出来的那一次，空的元数据留在索引里")
 def test_a_file_that_was_unreadable_at_start_is_read_again_later(open_at, tmp_path):
     store = open_at(tmp_path)
     store.commit(B, new_meta(), INK, None)
@@ -218,7 +216,6 @@ def test_a_file_that_was_unreadable_at_start_is_read_again_later(open_at, tmp_pa
     assert same_meta(open_at(tmp_path).boards()[B], new_meta())
 
 
-@todo("034 存储「不露路径」：打不开的原因里带着这台电脑上的完整路径，会随快照发给每台设备（033 的 C6）")
 def test_the_reason_a_board_cannot_be_read_does_not_show_a_path(open_at, tmp_path):
     store = open_at(tmp_path)
     store.commit(B, new_meta(), INK, None)
@@ -242,7 +239,6 @@ def commits_then_someone_else_writes(open_at, root):
     return store, mine
 
 
-@todo("033 的 A5：开着时文件被外部改了，下次保存直接盖掉")
 def test_a_file_changed_by_someone_else_is_not_written_over(open_at, tmp_path):
     store, mine = commits_then_someone_else_writes(open_at, tmp_path / "data")
     done = store.commit(B, new_meta(), [stroke("old", n=0), stroke("mine", n=1)], mine.version)
@@ -265,7 +261,6 @@ def test_a_new_board_does_not_replace_one_that_is_there(open_at, tmp_path):
 # ------------------------------------------------------------ 独占目录锁
 
 
-@todo("033 的 A4：两个进程能同时开一个目录，后存的盖掉先存的")
 def test_a_second_program_cannot_open_the_same_directory(adapter, tmp_path):
     with held_elsewhere(adapter, tmp_path) as (_child, said):
         assert said == "opened"

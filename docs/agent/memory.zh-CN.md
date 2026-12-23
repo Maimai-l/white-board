@@ -90,6 +90,7 @@ CLAUDE.md 写的是长期规则；这里记用户给的规则、踩过的坑、�
 | [input-and-ui](pitfalls/input-and-ui.zh-CN.md) | 改输入、手势、工具栏、面板、性能 |
 | [text-and-export](pitfalls/text-and-export.zh-CN.md) | 改文字、笔画绘制、导出 |
 | [devices](pitfalls/devices.zh-CN.md) | 改 iPad 外壳，用测试 Mac |
+| [storage](pitfalls/storage.zh-CN.md) | 改存储、目录锁、索引 |
 
 ## 手上没做完的事
 
