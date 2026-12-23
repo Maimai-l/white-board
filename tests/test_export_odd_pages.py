@@ -38,6 +38,11 @@ def raw_pdf(*pages, tree=b"", root=b"", more=(), content=CONTENT, common=b"/Reso
         objects[10 + i] = b"<</Type/Page/Parent 2 0 R%s%s>>" % (common, page)
     for i, body in enumerate(more):
         objects[100 + i] = body
+    return numbered(objects)
+
+
+def numbered(objects):
+    """``{编号: 内容}`` 写成一份 PDF，1 号是目录。"""
     out, offsets = b"%PDF-1.7\n", {}
     for number, body in objects.items():
         offsets[number] = len(out)

@@ -277,7 +277,7 @@ async def handle_doc_text_sizes(request: web.Request) -> web.Response:
 
 
 async def handle_doc_page(request: web.Request) -> web.StreamResponse:
-    """渲染文档板的某一页。原件不会变，所以可以长期缓存。"""
+    """渲染文档板的某一页。原件不会变，画法变了地址里的版本也变（models.DOC_RENDER），所以可以长期缓存。"""
     from .. import docs
 
     hub: Hub = request.app[HUB_KEY]
@@ -298,7 +298,7 @@ async def handle_doc_page(request: web.Request) -> web.StreamResponse:
         raise web.HTTPBadRequest()
 
     width = max(docs.MIN_RENDER_WIDTH, min(docs.MAX_RENDER_WIDTH, width))
-    etag = f'"{board_id}-{index}-{width}"'
+    etag = f'"{board_id}-{index}-{width}-{models.DOC_RENDER}"'
     if request.headers.get("If-None-Match") == etag:
         return web.Response(status=304, headers={"ETag": etag})
 

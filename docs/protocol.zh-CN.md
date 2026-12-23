@@ -583,11 +583,12 @@ inksync 的每条连接有一个身份（`Principal`：`id`、`local`、`address
 | `POST /api/doc/stage` | 请求体和错误与 `POST /api/doc` 相同。响应为 `{"stage", "name", "type", "total", "pages"}`：`total` 是 PDF 的总页数，`pages` 是前 5000 页每页的 `[宽, 高]`。暂存的文件放在 `docs/staging/`，一小时没有建板就删掉，服务端启动时清空。 |
 | `POST /api/doc/stage/{stage}` | 请求体为 `{"pages": [原件页码，从 0 起], "blanks": 布尔值, "folder": "…"}`。`blanks` 为 true 时每个选中的页后面跟一页同样大的空白页。白板最多 400 页。暂存不存在或已过期、页码不对时返回 `400`。响应为 `{"board": <meta>}`，随后服务端向所有跟随的连接发送 `switch`。 |
 | `POST /api/board/{board}/pages` | 请求体为 `{"action": "insert-after" \| "insert-before" \| "delete", "page": <白板上的页码>}`。空白页和插入位置旁边那一页一样大；`delete` 只删空白页，连同上面的笔迹。后面的笔画移动一页高度加页间距。白板的元数据和笔画整体替换并换一个新的 `epoch`，这块白板上的每个连接都收到 `reply` 为 `switch` 的 `open`，并清空撤销记录。动作或页码不对、已到 400 页、不是文档板时返回 `400`。响应为 `{"board": <meta>}`。 |
-| `GET /api/doc/{board}/{页码}` | `w` 默认为 1200，限制在 160～2600 之间。PDF 页面和不透明图片返回 JPEG（质量 82），带透明度的图片返回 PNG。`ETag` 为 `"<board>-<页码>-<宽度>"`，`If-None-Match` 匹配时返回 `304`。`Cache-Control: private, max-age=31536000, immutable`，因为原件不会改变。白板不是文档板、原件丢失或页码超出范围时返回 `404`。 |
+| `GET /api/doc/{board}/{页码}` | `w` 默认为 1200，限制在 160～2600 之间。PDF 页面和不透明图片返回 JPEG（质量 82），带透明度的图片返回 PNG。`v` 是画法的版本（`whiteboard/models.py` 的 `DOC_RENDER`），服务端不看。`ETag` 为 `"<board>-<页码>-<宽度>-<版本>"`，`If-None-Match` 匹配时返回 `304`。`Cache-Control: private, max-age=31536000, immutable`，因为原件不会改变，画法变了地址也变。白板不是文档板、原件丢失或页码超出范围时返回 `404`。 |
 | `GET /api/export/{board}` | 不带 `format` 时仅限文档板（否则返回 `404`）。`Content-Type: application/octet-stream`，`Content-Disposition: attachment; filename*=UTF-8''<文件名>`，`Cache-Control: no-store`。文件名为 `<原文件名>-批注<扩展名>`。 |
 | `POST /api/recording` | 保存为 `recordings/<YYYYmmdd-HHMMSS>[-<名称>].json`；`name` 只保留字母、数字、`-` 和 `_`，最长 40 个字符。响应为 `{"ok": true, "path": ..., "events": <条数>}`。 |
 
 - 页面图片层的 `src` 带 `{w}`，前端只按 640、1024、1600、2400 这几个宽度请求（见 [format.zh-CN.md](format.zh-CN.md#meta-字段)），浏览器缓存因此可以长期有效。
+- 发给页面的消息（`board`、`meta` 操作）里，PDF 文档板的页图地址由服务端加上 `&v=<版本>`：应用更新后画法变了，每台设备都会取新图。白板文件、`boards` 列表和 HTTP 接口的回复里没有这个版本；客户端发来的 `layers` 里带着的，服务端去掉。1.0.x 页面自己拼地址，没有 `v`。
 - 同一时间最多渲染 2 页（`server.RENDER_LIMIT`）。所有 pdfium 调用由同一把锁串行执行（`docs._PDFIUM_LOCK`），因为 pdfium 不是线程安全的，并发调用会导致进程崩溃。
 - 页面使用带 `download` 属性的 `<a>` 链接触发下载，不给 `location.href` 赋值。在 iPad 外壳（WKWebView）中，给 `location.href` 赋值会离开当前页面并关闭 WebSocket，见 [ipad-shell.md](ipad-shell.md)。
 
