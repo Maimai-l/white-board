@@ -92,9 +92,8 @@ def moved(box, dx, dy):
 
 def carry(source, target, box):
     """``source`` 这台设备窗口上的 ``box``，在 ``target`` 那台设备的窗口上是哪一块（两边看同一处白板）。"""
-    to_world = "([x, y]) => whiteboard.toWorld(x, y)"
-    to_client = """([x, y]) => { const r = document.getElementById('stage').getBoundingClientRect();
-      const [sx, sy] = whiteboard.viewport.toScreen(x, y); return [sx + r.left, sy + r.top]; }"""
+    to_world = "([x, y]) => __t.toBoard(x, y)"
+    to_client = "([x, y]) => __t.toWindow(x, y)"
     x0, y0 = target.evaluate(to_client, source.evaluate(to_world, [box[0], box[1]]))
     x1, y1 = target.evaluate(to_client, source.evaluate(to_world, [box[2], box[3]]))
     return (x0, y0, x1, y1)
