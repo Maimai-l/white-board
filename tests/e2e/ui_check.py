@@ -39,6 +39,9 @@ BARS = [
     "#props",
     "#topleft",
 ]
+# 停在底下的笔具盘：弹出层也不能压住它（停在左边、上面时面板盖住它是有意的，036）。不进 BLOCKS：里面的笔
+# 本来就只露出半截
+PICKER_BAR = '#pk-host .pk-picker[data-dock="bottom"]:not([data-state="minimized"])'
 # 弹出层
 POPUPS = [
     ".menu",
@@ -72,7 +75,7 @@ BLOCKS = [
 ]
 
 MAC_SIZES = {"mac-min": (800, 560), "mac": (1440, 900)}
-TOUCH_SIZES = {"ipad": (1180, 820), "ipad-portrait": (820, 1180)}
+TOUCH_SIZES = {"ipad": (1180, 820), "ipad-portrait": (820, 1180), "ipad-half": (507, 820), "ipad-third": (320, 820)}
 
 STOPPED = """() => !document.querySelector('.leaving, .lifted')
   && document.getAnimations().every((a) => !(a instanceof CSSAnimation) || a.playState !== 'running')
@@ -88,7 +91,7 @@ def look(page, label, shoot=True):
     shot = SHOTS / f"{label}.png"
     if shoot:
         page.screenshot(path=str(shot))
-    problems = page.evaluate(SCRIPT, {"bars": BARS, "popups": POPUPS, "blocks": ",".join(BLOCKS)})
+    problems = page.evaluate(SCRIPT, {"bars": [*BARS, PICKER_BAR], "popups": POPUPS, "blocks": ",".join(BLOCKS)})
     if problems and not shoot:
         page.screenshot(path=str(shot))
     return [f"{label}：{p}" for p in problems]

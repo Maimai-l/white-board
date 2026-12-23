@@ -10,7 +10,10 @@ import io
 
 import pytest
 
-from e2e.support import open_mac, open_touch
+from e2e.more import more_pick
+from e2e.support import draw, enable_pk_picker, open_mac, open_touch, pencil_stroke, wait_strokes
+from e2e.test_ui_hard import open_on_ipad
+from e2e.ui_check import MAC_SIZES, TOUCH_SIZES, look, mac_window
 
 DROP_FILE = """([name, type, base64]) => {
   const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
@@ -100,3 +103,114 @@ def test_a_pdf_over_the_page_limit_asks_which_pages_to_import(browser, server):
     )
     assert mac.evaluate("() => whiteboard.state.meta.data.doc.src.slice(0, 2)") == [10, 11]
     assert mac.evaluate("() => whiteboard.state.meta.data.doc.pages.length") == 400
+
+
+SHOWN = """() => [...document.querySelectorAll('.notice:not(.leaving)')].map((n) => n.innerText)"""
+
+
+def shows(page, *texts):
+    """屏幕上正好是这几条，从上到下。"""
+    page.wait_for_function(
+        "(want) => JSON.stringify([...document.querySelectorAll('.notice:not(.leaving)')].map((n) => n.innerText))"
+        " === JSON.stringify(want)",
+        arg=list(texts),
+        timeout=5000,
+    )
+
+
+def say(page, text, icon="info"):
+    page.evaluate("([text, icon]) => __t.say(text, icon)", [text, icon])
+
+
+def test_at_most_three_messages_and_ordinary_ones_give_way(browser, server):
+    page = mac_window(browser, server.port, (800, 560))
+    page.evaluate("() => __t.hush()")
+    for text in ("一", "二", "三", "四"):
+        say(page, text)
+    shows(page, "二", "三", "四")  # 最早的普通消息让位
+
+    say(page, "正在导入 讲义.pdf…", "doc")
+    say(page, "打不开 坏掉的.pdf", "close")
+    shows(page, "四", "正在导入 讲义.pdf…", "打不开 坏掉的.pdf")
+    say(page, "五")
+    say(page, "六")  # 只顶掉普通的，进行中的和出错的留着
+    shows(page, "正在导入 讲义.pdf…", "打不开 坏掉的.pdf", "六")
+
+    say(page, "导出失败", "close")
+    say(page, "无法拷贝", "close")  # 三条都要看到：等着，不丢
+    say(page, "七")
+    shows(page, "正在导入 讲义.pdf…", "打不开 坏掉的.pdf", "导出失败")
+    page.click('.notice:has-text("打不开")')
+    shows(page, "正在导入 讲义.pdf…", "导出失败", "无法拷贝")  # 出错的先于普通的
+    page.click('.notice:has-text("导出失败")')
+    shows(page, "正在导入 讲义.pdf…", "无法拷贝", "七")
+
+
+def test_the_result_of_an_import_is_not_lost_behind_other_messages(browser, server):
+    """进行中的那条自己变成结果；它还在等位置时出的结果，轮到它时显示的是结果。"""
+    page = mac_window(browser, server.port, (800, 560))
+    page.evaluate("() => __t.hush()")
+    for text in ("第一个错误", "第二个错误", "第三个错误"):
+        say(page, text, "close")
+    page.evaluate("() => { window.importing = __t.saying('正在导入 讲义.pdf…', 'doc'); }")
+    page.evaluate("() => void importing.update('打不开 讲义.pdf', 'close', 600000)")
+    page.click('.notice:has-text("第一个错误")')
+    shows(page, "第二个错误", "第三个错误", "打不开 讲义.pdf")
+
+
+def phones(count):
+    return [{"label": f"教室里的第 {n} 台 iPad"} for n in range(1, count + 1)]
+
+
+def test_many_devices_leaving_at_once_are_one_message(browser, server):
+    page = mac_window(browser, server.port, (800, 560))
+    page.evaluate("(list) => { __t.devicesSeen(list); __t.hush(); }", phones(12))
+    page.evaluate("(list) => __t.devicesSeen(list)", phones(11))
+    shows(page, "教室里的第 12 台 iPad 已断开")
+    for left in (9, 4, 0):  # 服务端一台一台地报
+        page.evaluate("(list) => __t.devicesSeen(list)", phones(left))
+    shows(page, "12 台设备已断开")
+    page.evaluate("(list) => __t.devicesSeen(list)", phones(2))
+    shows(page, "10 台设备已断开", "2 台设备已连接")
+    page.evaluate("() => __t.hush()")
+    page.evaluate("(list) => __t.devicesSeen(list)", phones(1))
+    page.evaluate("(list) => __t.devicesSeen(list)", phones(2))
+    shows(page, "教室里的第 2 台 iPad 已连接")  # 断开又连回来：不再说它断开了
+
+
+LONG = "打不开 " + "二〇二六年秋季学期高等数学期中复习提纲和历年真题" * 2 + ".pdf"
+
+
+@pytest.mark.parametrize("dialog", ["confirm", "export"])
+@pytest.mark.parametrize("where", ["mac-min", "ipad", "ipad-portrait", "ipad-third"])
+def test_messages_never_cover_the_buttons_of_a_dialog(browser, server, where, dialog):
+    sizes = {**MAC_SIZES, **TOUCH_SIZES}
+    if where == "mac-min":
+        page = mac_window(browser, server.port, sizes[where])
+        opener = {
+            "confirm": lambda: (
+                page.click('#topbar button[aria-label="白板设置"]'),
+                page.click(".panel-settings .clear-btn"),
+            ),
+            "export": lambda: page.click('#topbar button[aria-label="导出"]'),
+        }[dialog]
+    else:
+        page = open_on_ipad(browser, server.port, sizes[where])
+        enable_pk_picker(page)
+        opener = {"confirm": lambda: more_pick(page, "清空白板…"), "export": lambda: more_pick(page, "导出…")}[dialog]
+    if where == "mac-min":
+        draw(page, [(300, 300), (420, 360)], pointer_type="mouse")
+        wait_strokes(page, 1)
+    else:
+        pencil_stroke(page, [(200, 400), (240, 440)])
+        wait_strokes(page, 1)
+    opener()
+    page.wait_for_selector(".dialog, .export-dialog")
+    for _ in range(4):
+        say(page, LONG, "close")
+    look(page, f"{where}-notices-over-{dialog}")  # 留一张截图
+    assert len(page.evaluate(SHOWN)) == 3
+    buttons = page.locator(".dialog button, .export-footer button")
+    assert buttons.count() >= 2
+    for button in buttons.all():
+        button.click(trial=True, timeout=3000)  # 被盖住就点不到

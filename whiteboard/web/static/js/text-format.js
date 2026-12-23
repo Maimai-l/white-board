@@ -165,7 +165,7 @@ export class TextFormatBar {
     const height = popover.offsetHeight;
     let top = a.bottom - parent.top + 6;
     if (top + height > parent.height - 8) top = a.top - parent.top - 6 - height;
-    popover.style.left = `${Math.max(8, a.left - parent.left)}px`;
+    popover.style.left = `${Math.max(8, Math.min(a.left - parent.left, parent.width - popover.offsetWidth - 8))}px`;
     popover.style.top = `${top}px`;
   }
 
