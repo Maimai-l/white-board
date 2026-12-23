@@ -117,11 +117,23 @@ def test_the_exported_pdf_breaks_lines_and_bolds_like_the_screen_around_emoji(br
     """定宽的框里表情出现在行首、行尾、连着几个，后面的字照样在同一处换行，粗体在同样的字上。"""
     mac, at = paper(browser, server, tmp_path)
     mac.keyboard.press("t")
-    drag(mac, at(100, 100), at(270, 160))
+    drag(mac, at(100, 100), at(230, 160))
     mac.wait_for_selector(EDITOR, state="visible")
-    words = ["😀😃", "Force", "mass", THUMB, "speed", FAMILY, "energy", "work", "🎉🎉🎉", "power", "torque"]
+    # 长的词和五个连着的表情各占一行，哪种字体的宽度都一样；短的跟在表情后面，同一行
+    words = [
+        "😀😃😄😁😆",
+        "acceleration",
+        THUMB,
+        "Go",
+        "displacement",
+        "🎉🎉🎉🎉🎉",
+        "temperature",
+        FAMILY,
+        "an",
+        "experiments",
+    ]
     for word in words:
-        heavy = word in ("mass", "energy", "torque")
+        heavy = word in ("acceleration", "Go", "an", "experiments")
         if heavy:
             mac.keyboard.press("Meta+b")
         mac.keyboard.type(word)
@@ -133,9 +145,17 @@ def test_the_exported_pdf_breaks_lines_and_bolds_like_the_screen_around_emoji(br
     mac.wait_for_selector(EDITOR, state="hidden")
     wait_text(mac, " ".join(words))
     screen = mac.evaluate(ROWS)
-    assert len(screen) >= 4, screen
-    assert any(row["text"][0] > "\u2fff" for row in screen[1:]), "有一行以表情开头"
-    assert [part for row in screen for part in row["bold"]] == ["mass", "energy", "torque"]
+    assert [seen(row["text"]) for row in screen] == [
+        "😀😃😄😁😆",
+        "acceleration",
+        THUMB + "Go",
+        "displacement",
+        "🎉🎉🎉🎉🎉",
+        "temperature",
+        seen(FAMILY) + "an",
+        "experiments",
+    ]
+    assert [part for row in screen for part in row["bold"]] == ["acceleration", "Go", "an", "experiments"]
     mac.click(EXPORT)
     mac.wait_for_selector(".export-card")
     _name, body = download(mac, "导出 PDF")
