@@ -610,17 +610,17 @@ CLUSTER = 128 * 1024  # 大的 exFAT 磁盘一个文件最少占这么多
 class ExFat:
     """一个大的 exFAT 磁盘，上面只有这个白板库：没有硬链接，文件和文件夹都按整簇占地方。"""
 
-    def __init__(self, monkeypatch, config: Config):
+    def __init__(self, monkeypatch, config: Config, cluster: int = CLUSTER):
         without_links(monkeypatch)
+        self.cluster = cluster
         self.folder, self.usage = config.data_dir, shutil.disk_usage("/")
         self.size = 0
         monkeypatch.setattr(backup.shutil, "disk_usage", lambda path: self.usage._replace(free=max(0, self.free())))
-        monkeypatch.setattr(backup, "_cluster", lambda folder: CLUSTER, raising=False)
+        monkeypatch.setattr(backup, "_cluster", lambda folder: cluster, raising=False)
 
     def used(self) -> int:
-        return sum(
-            (-(-path.stat().st_size // CLUSTER) if path.is_file() else 1) * CLUSTER for path in self.folder.rglob("*")
-        )
+        files = [path.stat().st_size if path.is_file() else 1 for path in self.folder.rglob("*")]
+        return sum(-(-size // self.cluster) for size in files) * self.cluster
 
     def free(self) -> int:
         return self.size - self.used()
@@ -764,7 +764,7 @@ def test_the_space_asked_for_the_boards_is_enough(tmp_path, monkeypatch, convert
 def test_the_space_asked_for_the_originals_is_enough(tmp_path, monkeypatch, earlier):
     config = make_config(tmp_path)
     small_boards_and_big_originals(config)
-    disk, clock, told = ExFat(monkeypatch, config), Clock(monkeypatch), []
+    disk, clock, told = ExFat(monkeypatch, config, 1024 * 1024), Clock(monkeypatch), []  # 一份白板 30 MB
     originals_away = config.data_dir / "docs"
     originals_away.rename(tmp_path / "docs")
     disk.leave(1_000_000_000)
