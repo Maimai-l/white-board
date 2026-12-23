@@ -940,8 +940,7 @@ class Hub:
         # 从这里到应用完没有 await：同一条不会在中间又到一次
         if self._seen(conn, cid):
             log.info("hub.handle_op：%s 重发的 %s 已经收过，不再做", conn.id, kind)
-            ack["seq"] = runtime.seq if runtime is not None else 0
-            await conn.send(ack)
+            await conn.send(ack)  # seq 留 0：别人的改动可能还在路上，报现在的 seq 设备会以为都收到了
             return
         if self._stale(conn, cid):
             await self._reject(conn, ack, kind, "stale")

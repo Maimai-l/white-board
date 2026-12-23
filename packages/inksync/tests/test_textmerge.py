@@ -274,6 +274,7 @@ def test_the_same_operation_twice_counts_once(tmp_path):
             for cid, op in (("b0", {"op": "clear"}), ("a1", {"op": "add", "strokes": [stroke("mine")]})):
                 ack = await send_op(b, cid, op)
                 assert "rejected" not in ack and "op" not in ack
+                assert ack["seq"] == 0, "重发的回执不能说「到这一步都有了」：别人的改动可能还在路上"
             assert [s["id"] for s in await hub.strokes("q")] == ["new"]
             # 没收下的不算，改好了还能再来
             assert (await send_op(a, "a2", {"op": "add", "strokes": "坏的"}))["rejected"] == "invalid"

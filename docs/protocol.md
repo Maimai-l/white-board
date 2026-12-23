@@ -395,11 +395,12 @@ The server answers every `op` message with exactly one `ack` to the sender; `boa
 | Case | `ack` |
 | --- | --- |
 | Accepted | `{"t":"ack","cid":…,"board":…,"seq":<new seq>,"op":<normalized op with seq>}` |
-| Duplicate or no change | `{"t":"ack","cid":…,"board":…,"seq":<current seq>}` |
+| No change | `{"t":"ack","cid":…,"board":…,"seq":<current seq>}` |
+| This `cid` was already applied | The same with `seq` 0, because changes by others may still be on their way |
 | Invalid | The same plus `"rejected":"invalid"` |
 | Not allowed by the policy, or read-only connection | The same plus `"rejected":"denied"` |
 | Read-only board | The same plus `"rejected":"locked"` |
-| Being resent by the client on another connection | The same plus `"rejected":"stale"` |
+| Being resent by the client on another connection | The same with `seq` 0, plus `"rejected":"stale"` |
 | Deleted board | The same plus `"rejected":"deleted"`; the deleted board is not loaded or written back because of it |
 | Server error while handling | The same plus `"rejected":"error"` |
 
