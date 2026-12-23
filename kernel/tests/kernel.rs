@@ -50,7 +50,7 @@ fn text(id: &str, words: &str) -> Value {
 }
 
 fn add(kernel: &Kernel, board: &str, one: Value) {
-    let receipt = kernel.apply(board, "", &json!({"op": "add", "strokes": [one]}).to_string());
+    let receipt = kernel.apply(board, "", &json!({"op": "add", "strokes": [one]}).to_string(), "");
     assert!(matches!(receipt, Receipt::Applied { .. }), "{receipt:?}");
 }
 
@@ -72,7 +72,7 @@ fn what_was_saved_is_there_after_opening_again() {
     kernel.open_board("b", Some(&json!({"name": "数学"}))).unwrap().unwrap();
     add(&kernel, "b", pen("s"));
     add(&kernel, "b", text("t", "买牛奶"));
-    kernel.apply("b", "c1", r#"{"op":"remove","ids":["s"]}"#);
+    kernel.apply("b", "c1", r#"{"op":"remove","ids":["s"]}"#, "");
     let before = shown(&kernel, "b");
     assert!(kernel.flush().is_empty());
     assert_eq!(kernel.take_events().last(), Some(&Event::Saved("b".into(), 3)));
@@ -89,9 +89,9 @@ fn what_was_saved_is_there_after_opening_again() {
     assert_ne!(after["epoch"], before["epoch"]);
     // 重启之后，回执丢了重发的还是只做一次；撤销还能要回删掉的
     add(&kernel, "b", pen("s2"));
-    let again = kernel.apply("b", "c1", r#"{"op":"remove","ids":["s2"]}"#);
+    let again = kernel.apply("b", "c1", r#"{"op":"remove","ids":["s2"]}"#, "");
     assert_eq!(again, Receipt::Unchanged { seq: 1 });
-    kernel.apply("b", "", &json!({"op": "restore", "strokes": [pen("s")]}).to_string());
+    kernel.apply("b", "", &json!({"op": "restore", "strokes": [pen("s")]}).to_string(), "");
     assert_eq!(shown(&kernel, "b")["strokes"].as_array().unwrap().len(), 3);
 }
 
@@ -127,7 +127,7 @@ fn a_damaged_file_is_shown_locked_and_never_written() {
         let kernel = open(&dir);
         let found = shown(&kernel, "b");
         assert!(found["locked"]["reason"].is_string(), "{found}");
-        let receipt = kernel.apply("b", "", &json!({"op": "clear"}).to_string());
+        let receipt = kernel.apply("b", "", &json!({"op": "clear"}).to_string(), "");
         assert_eq!(receipt, Receipt::Rejected { seq: 0, reason: "locked" });
         assert!(kernel.edit_meta("b", &json!({"name": "x"}), false).is_none());
         kernel.flush();
@@ -260,8 +260,24 @@ fn the_same_file_imported_on_two_devices_stays_one() {
     assert_eq!(now["strokes"][0]["x"], "买两盒牛奶！");
 }
 
+/// 同一块白板先后导出的两份，在两台上各导入一份：没改过的文字框不能变成两遍。
+#[test]
+fn two_copies_of_a_board_imported_apart_do_not_double_the_words() {
+    let (a, b) = (Dir::new("a"), Dir::new("b"));
+    let (mac, pad) = (open(&a), open(&b));
+    mac.open_board("src", Some(&json!({}))).unwrap();
+    add(&mac, "src", text("t", "买牛奶"));
+    let first = mac.export_wbz("src").unwrap();
+    add(&mac, "src", pen("later"));
+    mac.import_wbz("b", &first).unwrap();
+    pad.import_wbz("b", &mac.export_wbz("src").unwrap()).unwrap();
+    sync(&mac, &pad);
+    let now = shown(&mac, "b");
+    assert_eq!((&now["strokes"][0]["x"], &now["strokes"][1]["id"]), (&json!("买牛奶"), &json!("later")));
+}
+
 fn kernel_type(kernel: &Kernel, words: &str, at: usize) {
-    kernel.apply("b", "", &json!({"op": "splice", "id": "t", "at": at, "del": 0, "ins": words}).to_string());
+    kernel.apply("b", "", &json!({"op": "splice", "id": "t", "at": at, "del": 0, "ins": words}).to_string(), "");
 }
 
 #[test]

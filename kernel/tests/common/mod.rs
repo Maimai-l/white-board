@@ -28,7 +28,7 @@ impl Device {
 
     pub fn apply(&mut self, op: Value) -> Receipt {
         self.now += 1;
-        self.board.apply("", &op, &mut self.clock, self.now)
+        self.board.apply("", &op, &Value::Null, &mut self.clock, self.now)
     }
 
     pub fn did(&mut self, op: Value) -> &mut Self {

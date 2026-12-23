@@ -272,7 +272,8 @@ impl Kernel {
         Some(json!({"meta": meta, "strokes": [], "seq": 0, "epoch": "locked", "locked": problem}).to_string())
     }
 
-    pub fn apply(&self, id: &str, cid: &str, op: &str) -> Receipt {
+    /// `before` 见 [`Board::apply`]，没有就是空的。
+    pub fn apply(&self, id: &str, cid: &str, op: &str, before: &str) -> Receipt {
         let state = &mut *self.state();
         if self.load(state, id).is_none_or(|slot| !slot.board.alive()) {
             let reason = if state.locked.contains_key(id) { "locked" } else { "missing" };
@@ -281,13 +282,14 @@ impl Kernel {
         let (Some(slot), Some(clock)) = (state.open.get_mut(id), state.clock.as_mut()) else {
             return Receipt::Rejected { seq: 0, reason: "missing" };
         };
-        let Ok(op) = serde_json::from_str::<Value>(op) else {
-            return Receipt::Rejected { seq: slot.board.seq, reason: "invalid" };
+        let seq = slot.board.seq;
+        let before = if before.is_empty() { Ok(Value::Null) } else { serde_json::from_str(before) };
+        let (Ok(op), Ok(before)) = (serde_json::from_str::<Value>(op), before) else {
+            return Receipt::Rejected { seq, reason: "invalid" };
         };
-        let receipt = slot.board.apply(cid, &op, clock, (self.now)());
-        if let Receipt::Applied { op, .. } = &receipt {
-            state.events.push(Event::Changed(id.into(), op.clone()));
-        }
+        let receipt = slot.board.apply(cid, &op, &before, clock, (self.now)());
+        let done = slot.board.recent(seq).cloned();
+        state.events.extend(done.map(|op| Event::Changed(id.into(), op)));
         receipt
     }
 

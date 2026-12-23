@@ -13,7 +13,7 @@ use serde_json::Value;
 
 use crate::clock::{Dots, Num, Reg, Stamp};
 use crate::points;
-use crate::words::{fingerprint, Words};
+use crate::words::{self, fingerprint, Words};
 
 pub const TOOLS: [&str; 3] = ["pen", "marker", "highlighter"];
 const TEXT: &str = "text";
@@ -90,7 +90,7 @@ pub struct Item {
 }
 
 /// 校验过的一笔，还没盖章。
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Draft {
     pub id: Box<str>,
     pub n: Option<i64>,
@@ -99,22 +99,21 @@ pub struct Draft {
     body: DraftBody,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 enum DraftBody {
-    Ink {
-        tool: u8,
-        shape: Shape,
-        chains: Chains,
-    },
-    Text {
-        corner: (i64, i64),
-        size: (i64, i64),
-        font: Num,
-        auto: bool,
-        breaks: Vec<u32>,
-        plain: String,
-        bold: Vec<u32>,
-    },
+    Ink { tool: u8, shape: Shape, chains: Chains },
+    Text(Box<DraftText>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct DraftText {
+    corner: (i64, i64),
+    size: (i64, i64),
+    font: Num,
+    auto: bool,
+    breaks: Vec<u32>,
+    plain: String,
+    bold: Vec<u32>,
 }
 
 pub fn is_id(value: &str) -> bool {
@@ -227,7 +226,7 @@ impl Draft {
         }
         let length = plain.encode_utf16().count();
         let auto = matches!(raw.get("aw"), Some(aw) if aw.as_u64() == Some(1) || aw.as_bool() == Some(true));
-        Some(DraftBody::Text {
+        Some(DraftBody::Text(Box::new(DraftText {
             corner: (units(left), units(top)),
             size: (units(right - left), units(bottom - top)),
             font: Num(raw.get("fs").and_then(Value::as_f64).unwrap_or(18.0).clamp(1.0, 4000.0)),
@@ -235,6 +234,64 @@ impl Draft {
             breaks: if auto { Vec::new() } else { offsets(raw.get("br"), length, false) },
             bold: joined(offsets(raw.get("b"), length, true)),
             plain,
+        })))
+    }
+}
+
+impl Draft {
+    /// 网页改的时候看到的是 `before`，现在已经是 `now`：只把它真的改了的那几样放到现在的上面。
+    /// 种类对不上返回 None。
+    pub fn rebase(self, before: &Draft, now: &Draft) -> Option<Draft> {
+        fn pick<T: PartialEq + Clone>(new: T, before: &T, now: &T) -> T {
+            if new == *before {
+                now.clone()
+            } else {
+                new
+            }
+        }
+        let body = match (self.body, &before.body, &now.body) {
+            (
+                DraftBody::Ink { tool, shape, chains },
+                DraftBody::Ink { tool: old_tool, shape: old_shape, chains: old_chains },
+                DraftBody::Ink { tool: now_tool, shape: now_shape, chains: now_chains },
+            ) => {
+                // 照旧的形状擦的，挪过以后就不对了：留挪过的
+                let stale = shape == *old_shape && (chains == *old_chains || old_shape != now_shape);
+                DraftBody::Ink {
+                    tool: pick(tool, old_tool, now_tool),
+                    shape: pick(shape, old_shape, now_shape),
+                    chains: if stale { now_chains.clone() } else { chains },
+                }
+            }
+            (DraftBody::Text(new), DraftBody::Text(old), DraftBody::Text(now)) => {
+                let (plain, bold) =
+                    words::merge((&old.plain, &old.bold), (&now.plain, &now.bold), (&new.plain, &new.bold))?;
+                let mut out = Box::new(DraftText {
+                    corner: pick(new.corner, &old.corner, &now.corner),
+                    size: pick(new.size, &old.size, &now.size),
+                    font: pick(new.font, &old.font, &now.font),
+                    auto: pick(new.auto, &old.auto, &now.auto),
+                    breaks: Vec::new(),
+                    plain,
+                    bold,
+                });
+                // 换行是照整个框排的：和哪一份一样就用哪一份的，都不一样由页面重排
+                let laid = |one: &DraftText| {
+                    (one.size, one.font, one.auto, &one.plain, &one.bold)
+                        == (out.size, out.font, out.auto, &out.plain, &out.bold)
+                };
+                let breaks = [&*new, &**now].into_iter().find(|one| laid(one)).map(|one| one.breaks.clone());
+                out.breaks = breaks.unwrap_or_default();
+                DraftBody::Text(out)
+            }
+            _ => return None,
+        };
+        Some(Draft {
+            id: self.id,
+            n: self.n,
+            dev: pick(self.dev, &before.dev, &now.dev),
+            color: pick(self.color, &before.color, &now.color),
+            body,
         })
     }
 }
@@ -280,7 +337,8 @@ impl Item {
                 ink.set_mask(at, chains);
                 Body::Ink(ink)
             }
-            DraftBody::Text { corner, size, font, auto, breaks, plain, bold } => {
+            DraftBody::Text(draft_text) => {
+                let DraftText { corner, size, font, auto, breaks, plain, bold } = *draft_text;
                 let mut text = TextBox {
                     corner: Reg::new(at, corner),
                     size: Reg::new(at, size),
@@ -315,6 +373,25 @@ impl Item {
         self.edits.raise(at);
     }
 
+    /// 现在的样子。
+    pub fn draft(&self) -> Draft {
+        let body = match &self.body {
+            Body::Ink(ink) => {
+                DraftBody::Ink { tool: ink.tool.value, shape: ink.shape.value.clone(), chains: ink.chains().to_vec() }
+            }
+            Body::Text(text) => DraftBody::Text(Box::new(DraftText {
+                corner: text.corner.value,
+                size: text.size.value,
+                font: text.font.value,
+                auto: text.auto.value,
+                breaks: text.breaks().to_vec(),
+                plain: text.words.plain.to_string(),
+                bold: text.words.bold.to_vec(),
+            })),
+        };
+        Draft { id: self.id.clone(), n: None, dev: self.dev.value.clone(), color: self.color.value, body }
+    }
+
     pub fn same_kind(&self, draft: &Draft) -> bool {
         matches!(
             (&self.body, &draft.body),
@@ -330,7 +407,8 @@ impl Item {
                 changed |= ink.tool.set(at, tool) | ink.shape.set(at, shape);
                 changed |= ink.set_mask(at, chains);
             }
-            (Body::Text(text), DraftBody::Text { corner, size, font, auto, breaks, plain, bold }) => {
+            (Body::Text(text), DraftBody::Text(new)) => {
+                let DraftText { corner, size, font, auto, breaks, plain, bold } = *new;
                 changed |= text.corner.set(at, corner) | text.size.set(at, size);
                 changed |= text.font.set(at, font) | text.auto.set(at, auto);
                 if let Some(words) = text.words.update(at, &plain, &bold)? {

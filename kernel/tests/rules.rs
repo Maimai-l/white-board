@@ -2,7 +2,8 @@
 
 mod common;
 use common::*;
-use serde_json::json;
+use serde_json::{json, Value};
+use whiteboard_kernel::board::Receipt;
 
 /// 两台都有 `strokes` 的板，a 的钟比 b 早一秒。
 fn pair(strokes: &[serde_json::Value]) -> (Device, Device) {
@@ -259,4 +260,32 @@ fn broken_messages_are_refused_and_change_nothing() {
     assert_eq!(content(&b), before);
     b.merge(&good);
     assert_eq!(b.words("t"), "买牛奶和鸡蛋");
+}
+
+/// 网页发来的是整笔，说明它改之前看到的是什么：只有它真的改了的才算。
+#[test]
+fn a_page_that_missed_a_change_does_not_put_the_old_one_back() {
+    let mut a = Device::new(1, 1000);
+    let (old, words) = (stroke("s", 0.0), text("t", "买牛奶"));
+    a.did(add(&[old.clone(), words.clone()]));
+    let before = json!({"s": old, "t": words});
+    let sent = |a: &mut Device, op: Value| a.board.apply("", &op, &before, &mut a.clock, 2000);
+
+    // 别人挪了；它换了颜色
+    a.did(update(&[with(stroke("s", 50.0), json!({"w": 6.0}))]));
+    sent(&mut a, update(&[with(old.clone(), json!({"color": "#ff0000"}))]));
+    let now = a.shown("s").unwrap();
+    assert_eq!((&now["color"], &now["w"], &now["p"][0]), (&json!("#ff0000"), &json!(6.0), &json!(50.0)));
+    // 它照着旧的位置擦：不能套到新的位置上
+    sent(&mut a, update(&[with(old.clone(), json!({"m": [[5.0, 0.0, 0.0, 9.0, 9.0]]}))]));
+    assert!(a.shown("s").unwrap()["m"].is_null());
+    // 它删掉没见过的样子：留下
+    assert!(matches!(sent(&mut a, remove("s")), Receipt::Unchanged { .. }));
+
+    // 一条里有改的、有别人删掉又被它改了的：记成两条，都在
+    a.did(remove("t"));
+    let both = [with(old, json!({"dev": "pad"})), with(words, json!({"x": "买两盒牛奶"}))];
+    let seq = a.board.seq;
+    assert!(matches!(sent(&mut a, update(&both)), Receipt::Applied { seq: now, .. } if now == seq + 2));
+    assert_eq!(a.words("t"), "买两盒牛奶");
 }

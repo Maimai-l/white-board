@@ -1,5 +1,5 @@
 /target/
-/build/
+build/
 *.xcframework/
 .build/
 __pycache__/

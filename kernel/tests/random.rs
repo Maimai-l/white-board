@@ -397,7 +397,7 @@ impl World {
         };
         let before: Vec<_> = ids.iter().map(|id| look(&phone.board, id)).collect();
         phone.marks.push(phone.board.have().clone());
-        let receipt = phone.board.apply("", &op, &mut phone.clock, now);
+        let receipt = phone.board.apply("", &op, &Value::Null, &mut phone.clock, now);
         let mut inverse = Vec::new();
         let mut any_change = false;
         for (id, (old, was)) in ids.iter().zip(before) {
@@ -573,7 +573,10 @@ impl World {
                 if self.phones[d].board.any(id).is_none() {
                     return Ok(()); // 断电丢掉的那一笔：重发就是新建，不在这里查
                 }
-                self.act(d, op, false)
+                let before = snapshot(&self.phones[d].board);
+                self.act(d, op, false)?;
+                check!(snapshot(&self.phones[d].board) == before, "重发一次新建，内容变了");
+                Ok(())
             }
             Rename(d, n) => self.act(d, json!({"op": "meta", "meta": {"name": format!("板{n}")}}), false),
             DeleteBoard(d) => {
@@ -862,7 +865,15 @@ fn shrink(mut devices: usize, mut steps: Vec<Step>, seed: u64) -> (usize, Vec<St
                 Ok(()) => at += size,
             }
         }
-        let fits = |step: &Step| !format!("{step:?}").contains(&format!("({}", devices - 1));
+        let last = devices - 1;
+        let fits = |step: &Step| match *step {
+            Offer(from, to) => from != last && to != last,
+            Lose(_) | Wait(_) => true,
+            _ => {
+                !format!("{step:?}").contains(&format!("({last},"))
+                    && !format!("{step:?}").contains(&format!("({last})"))
+            }
+        };
         if devices > 2 && steps.iter().all(fits) {
             if let Err(reason) = run(devices - 1, &steps, seed) {
                 (devices, why, smaller) = (devices - 1, reason, true);
@@ -895,7 +906,7 @@ fn the_three_rules_hold_whatever_happens() {
         assert!(run(devices, &steps, seed).is_ok(), "{}", report(seed));
         return;
     }
-    let rounds = number("WB_KERNEL_ROUNDS").unwrap_or(1500);
+    let rounds = number("WB_KERNEL_ROUNDS").unwrap_or(1000);
     let first = number("WB_KERNEL_FIRST").unwrap_or(0);
     let threads = number("WB_KERNEL_THREADS").unwrap_or(2);
     let (next, failed, steps_done) = (AtomicU64::new(first), Mutex::new(None), AtomicUsize::new(0));

@@ -183,12 +183,17 @@ impl Board {
         op
     }
 
+    /// 历史里 `seq` 之后的，按先后。
+    pub fn recent(&self, seq: u64) -> impl Iterator<Item = &Arc<str>> {
+        self.history.iter().filter(move |(one, _)| *one > seq).map(|(_, op)| op)
+    }
+
     /// `seq` 之后的操作；补不齐返回 None。
     pub fn ops_since(&self, epoch: &str, seq: u64) -> Option<Vec<Arc<str>>> {
         if epoch != &*self.epoch || seq > self.seq {
             return None;
         }
-        let missed = self.history.iter().filter(|(one, _)| *one > seq).map(|(_, op)| op.clone()).collect::<Vec<_>>();
+        let missed: Vec<_> = self.recent(seq).cloned().collect();
         (missed.len() as u64 == self.seq - seq).then_some(missed)
     }
 
@@ -215,13 +220,16 @@ impl Board {
     }
 
     /// 一条操作：整条接受或整条拒绝；同一个 `cid` 只生效一次。
-    pub fn apply(&mut self, cid: &str, op: &Value, clock: &mut Clock, now_ms: u64) -> Receipt {
+    ///
+    /// `before`：网页改之前看到的那几笔 `{编号: 整笔}`。和现在的不一样，就是别人在它不知道的时候改过。
+    /// 一条操作可能记成两条（改了几笔，又有几笔从删除里回来），回执里是后一条。
+    pub fn apply(&mut self, cid: &str, op: &Value, before: &Value, clock: &mut Clock, now_ms: u64) -> Receipt {
         let seq = self.seq;
         if self.cids.known.contains(cid) {
             return Receipt::Unchanged { seq };
         }
         let at = clock.tick(now_ms);
-        match self.perform(op, at, now_ms as f64 / 1000.0) {
+        match self.perform(op, before, at, now_ms as f64 / 1000.0) {
             Err(reason) => Receipt::Rejected { seq, reason },
             Ok(done) => {
                 if !cid.is_empty() {
@@ -233,7 +241,7 @@ impl Board {
         }
     }
 
-    fn perform(&mut self, op: &Value, at: Stamp, now: f64) -> Result<Option<Arc<str>>, &'static str> {
+    fn perform(&mut self, op: &Value, before: &Value, at: Stamp, now: f64) -> Result<Option<Arc<str>>, &'static str> {
         const INVALID: &str = "invalid";
         let list = |key: &str| op.get(key).and_then(Value::as_array).ok_or(INVALID);
         let drafts = || {
@@ -245,6 +253,7 @@ impl Board {
         let current = |board: &Board, staged: &Staged, id: &str| {
             staged.get(id).cloned().or_else(|| board.items.get(id).map(|item| (**item).clone()))
         };
+        let seen = |id: &str| before.get(id).filter(|raw| !raw.is_null()).and_then(|raw| Draft::parse(raw, false));
         let kind = op.get("op").and_then(Value::as_str).ok_or(INVALID)?;
         match kind {
             "add" | "restore" => {
@@ -273,11 +282,22 @@ impl Board {
                 self.finish("add", shown.is_empty(), at, now, staged.clone(), Some(("strokes", wires(&shown))))
             }
             "update" | "splice" => {
+                let mut back = Staged::new();
                 if kind == "update" {
-                    for draft in drafts()? {
-                        let Some(mut item) = current(self, &staged, &draft.id).filter(Item::alive) else { continue };
-                        if item.update(draft, at).ok_or(INVALID)? {
-                            staged.insert(item.id.clone(), item);
+                    for mut draft in drafts()? {
+                        let before = seen(&draft.id).filter(|before| *before != draft);
+                        let Some(mut item) = current(self, &staged, &draft.id) else { continue };
+                        // 改的人不知道它被删了：留下，带着这次改的
+                        let gone = !item.alive();
+                        if gone && before.is_none() {
+                            continue;
+                        }
+                        if let Some(before) = before {
+                            draft = draft.rebase(&before, &item.draft()).ok_or(INVALID)?;
+                        }
+                        if item.update(draft, at).ok_or(INVALID)? || gone {
+                            item.revive(at);
+                            if gone { &mut back } else { &mut staged }.insert(item.id.clone(), item);
                         }
                     }
                 } else {
@@ -290,8 +310,13 @@ impl Board {
                         }
                     }
                 }
-                let shown: Vec<_> = staged.values().collect();
-                self.finish("update", shown.is_empty(), at, now, staged.clone(), Some(("strokes", wires(&shown))))
+                let mut done = Ok(None);
+                for (kind, some) in [("update", staged), ("add", back)].into_iter().filter(|(_, some)| !some.is_empty())
+                {
+                    let shown: Vec<_> = some.values().collect();
+                    done = self.finish(kind, false, at, now, some.clone(), Some(("strokes", wires(&shown))));
+                }
+                done
             }
             "remove" | "clear" => {
                 let ids: Vec<Box<str>> = if kind == "clear" {
@@ -303,6 +328,10 @@ impl Board {
                 let mut gone = Vec::new();
                 for id in ids {
                     if let Some(mut item) = current(self, &staged, &id).filter(Item::alive) {
+                        // 删的人没见过别人后来改的：留下
+                        if seen(&id).is_some_and(|before| before != item.draft()) {
+                            continue;
+                        }
                         item.remove(at);
                         staged.insert(id.clone(), item);
                         gone.push(id);

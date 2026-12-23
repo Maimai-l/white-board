@@ -2,6 +2,7 @@
 
 pub mod board;
 pub mod clock;
+pub mod ffi;
 pub mod item;
 pub mod kernel;
 pub mod meta;
