@@ -7,10 +7,12 @@ import io
 
 from PIL import Image
 
+from e2e.more import more_items
 from e2e.support import (
     IPAD_UA,
     as_native,
     draw,
+    enable_pk_picker,
     gone,
     menu_pick,
     new_page,
@@ -22,6 +24,7 @@ from e2e.support import (
     triple_tap_status,
     wait_online,
     wait_page_ms,
+    wait_still,
     wait_strokes,
 )
 
@@ -257,21 +260,23 @@ def test_about_is_not_in_the_toolbar(browser, server):
 
 
 def test_the_ipad_corner_shows_the_connection(browser, server):
-    """iPad 左上角回白板库；右上角第一个按钮的颜色和名字就是连接状态，点开说连的是哪台 Mac。
-    连没连上只看按钮的颜色，面板里没有绿色的圆点；面板和整组按钮的右边对齐。"""
+    """左上角一条：回白板库、白板名、连接图标。图标的颜色和名字就是连接状态，点开说连的是哪台 Mac。
+    连没连上只看图标的颜色，面板里不写字、没有绿色的圆点；面板在这一条的下面，左边对齐。"""
     ipad = open_touch(browser, server.port)
-    assert ipad.evaluate("() => [...document.querySelectorAll('#topleft button')].map(b => b.title)") == ["白板库"]
-    status = ipad.locator("#topright #status")
+    assert ipad.evaluate("() => [...document.querySelectorAll('#topleft button')].map(b => b.title)")[0] == "白板库"
+    status = ipad.locator("#topleft #status")
     ipad.wait_for_function("() => document.getElementById('status').dataset.status === 'online'")
     assert status.get_attribute("aria-label").startswith("已连接到")
     status.click()
     ipad.wait_for_selector(".panel-status")
-    assert ipad.locator(".panel-status .panel-title").inner_text() == "已连接"
-    assert ipad.locator(".panel-status .panel-row-text").inner_text().endswith(f":{server.port}")
+    host = ipad.evaluate("() => whiteboard.ui.info.hostname").removesuffix(".local")
+    assert ipad.locator(".panel-status").inner_text().strip() == host
     assert ipad.locator(".panel-status .status-dot").count() == 0
-    group = ipad.locator("#topright").bounding_box()
+    wait_still(ipad, ".panel-status")
+    bar = ipad.locator("#topleft").bounding_box()
     panel = ipad.locator(".panel-status").bounding_box()
-    assert abs((panel["x"] + panel["width"]) - (group["x"] + group["width"])) <= 1
+    assert abs(panel["x"] - bar["x"]) <= 1
+    assert abs(panel["y"] - (bar["y"] + bar["height"] + 8)) <= 1
 
     ipad.click('#topleft button[aria-label="白板库"]')
     ipad.wait_for_selector(".gallery.library")
@@ -296,7 +301,7 @@ def test_opening_and_closing_the_status_panel_does_not_open_diagnostics(browser,
 
 
 def test_switching_macs_is_only_in_the_connection_panel(browser, server):
-    """外壳里「换一台 Mac」只在连接面板里有一个，白板设置里不再放第二个。"""
+    """外壳里「换一台 Mac」只在连接面板里有一个，「更多」里不再放第二个。"""
     ipad = new_page(browser, user_agent=IPAD_UA, touch=True)
     # 外壳就是页面里多了一个 webkit.messageHandlers.whiteboard（shell.js 的 inShell）
     ipad.add_init_script("window.webkit = { messageHandlers: { whiteboard: { postMessage() {} } } };")
@@ -307,22 +312,19 @@ def test_switching_macs_is_only_in_the_connection_panel(browser, server):
     assert ipad.locator('.panel-status button:has-text("换一台 Mac")').count() == 1
     ipad.click("#status")
     gone(ipad, ".panel")
-    if ipad.locator('#topright button[aria-label="白板设置"]').count():
-        ipad.click('#topright button[aria-label="白板设置"]')
-        ipad.wait_for_selector(".panel-settings")
-        assert ipad.locator('.panel-settings button:has-text("换一台 Mac")').count() == 0
+    enable_pk_picker(ipad)
+    assert not any("换一台 Mac" in label for label in more_items(ipad))
 
 
-def test_the_ipad_corner_buttons_have_no_circle(browser, server):
-    """照 iPadOS 导航栏的惯例：按钮打开面板时，按钮上不出现一块圆形的底。"""
+def test_the_connection_button_is_marked_only_while_its_panel_is_open(browser, server):
+    """设计稿（036）：连接面板开着时图标后面有一块圆形的底，关上就没有。"""
     ipad = open_touch(browser, server.port)
-    ipad.click('#topright button[aria-label="白板设置"]')
-    ipad.wait_for_selector(".panel-settings")
-    button = ipad.locator('#topright button[aria-label="白板设置"]')
-    # 底色有渐变：等按钮上的过渡走完再看
-    button.evaluate("(b) => Promise.all(b.getAnimations().map((a) => a.finished))")
-    background = button.evaluate("(b) => getComputedStyle(b).backgroundColor")
-    assert background in ("rgba(0, 0, 0, 0)", "transparent"), background
+    shade = "() => Number(getComputedStyle(document.querySelector('#status'), '::before').opacity)"
+    assert ipad.evaluate(shade) == 0
+    ipad.click("#status")
+    ipad.wait_for_function(f"() => ({shade})() === 1")
+    ipad.click("#status")
+    ipad.wait_for_function(f"() => ({shade})() === 0")
 
 
 def test_strokes_survive_switching_through_the_library(browser, server):
@@ -395,12 +397,12 @@ def test_clicking_outside_closes_the_library_menus(browser, server):
     mac.wait_for_selector(".lib-new-panel", state="detached")
 
 
-def test_clicking_outside_closes_the_menu_on_the_ipad(browser, server):
+def test_clicking_outside_closes_more_on_a_tablet(browser, server):
     tablet = open_touch(browser, server.port)
     tablet.tap('#toolbar button[title="更多"]')
-    tablet.wait_for_selector(".menu")
+    tablet.wait_for_selector(".panel-more")
     tablet.tap("#stage", position={"x": 300, "y": 300})
-    tablet.wait_for_selector(".menu", state="detached")
+    tablet.wait_for_selector(".panel-more", state="detached")
 
 
 def test_mac_interface_text_is_the_regular_system_font(browser, server):
@@ -435,7 +437,7 @@ SHELL_STUB = "window.webkit = { messageHandlers: { whiteboard: { postMessage() {
 
 
 def test_the_ipad_app_can_be_updated_by_hand_from_the_connection_panel(browser, server, tmp_path, monkeypatch):
-    """用户 2026-12-21：「我没有找到任何手动更新外壳的位置。」外壳里点右上角的连接状态，有「iPad App」一行，
+    """用户 2026-12-21：「我没有找到任何手动更新外壳的位置。」外壳里点左上角的连接图标，有「iPad App」一行，
     写着 Mac 带的是哪一版，「更新」交给 TrollStore 装 Mac 上的那一份。旧外壳也会把这种链接交给系统打开。
     Mac 没带外壳（从源码运行）时没有这一行；不在外壳里（Safari）也没有。"""
     import urllib.request

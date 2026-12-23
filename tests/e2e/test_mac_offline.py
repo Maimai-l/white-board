@@ -122,8 +122,8 @@ def test_quitting_the_app_shows_a_message_and_a_retry_button(browser, server, ma
     gate.restore()
     retry.click()
     wait_online(page, timeout=BACK)
-    page.wait_for_selector('.panel-status :text-is("已连接")')
-    assert retry.count() == 0
+    retry.wait_for(state="detached")
+    assert page.locator('button[aria-label^="已连接到"]').is_visible()
 
 
 def test_things_only_the_mac_can_do_say_the_mac_is_missing(browser, make_server, make_gate):

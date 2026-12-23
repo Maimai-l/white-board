@@ -38,3 +38,5 @@
   `bindKeys` 要认得它；在 window 捕获阶段听的几处互相拦不住（`stopPropagation` 对同一个目标没用），先挂上的先收到，
   靠 `menuOpen()`、`dialogOpen()` 让开。关掉界面的那一下还会冒泡到白板，所以处理过的键都 `preventDefault`。
 - **白板库重画会换掉正在打字的输入框**：打了的字存在 `this.renameText`、`folderEdit.value`，输入法选词时（`composing`）先不重画。
+- **给面板起类名前先搜一遍**：触摸设备的「更多」叫 `.panel-more`，撞上 Mac 白板设置里的「所有设置…」按钮，按钮被撑成一块面板。
+  面板的规则写成 `.panel.panel-more`。

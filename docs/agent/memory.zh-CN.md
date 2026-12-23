@@ -23,7 +23,9 @@ CLAUDE.md 写的是长期规则；这里记用户给的规则、踩过的坑、�
 - 不用 ask_claudecode 这个 MCP。
 - 不用远程控制接用户的电脑：不调 request_computer_folder，不建议用户开 Remote Control。
 - Mac 测试机（连接器 Mac_Exec，mac-server，macOS 14.5，Apple 芯片，8 GB）：只在 `~/projects/whiteboard` 里工作，
-  不动别的目录；Write 传文件、Bash 跑命令、Screenshot 看界面，Playwright 的 WebKit 已装；测完停掉自己启动的进程。
+  不动别的目录；在这里面的活动和测试用户已批准（2026-12-23），不用再问，临时文件也放这里的 `.wt/tmp`，不用 `/tmp`。
+  命令会话是所有 agent 共用的：换目录放在子 shell 里，删掉会话停着的目录，之后谁的命令都起不来。派活时写上这几条。
+  Write 传文件、Bash 跑命令、Screenshot 看界面，Playwright 的 WebKit 已装；测完停掉自己启动的进程。
   调用超过 60 秒会超时，长命令一律 `run_in_background`，再用 TaskOutput（wait 不超过 50）查。
   虚拟环境是 `.venv`（uv 建的 Python 3.12）。这台机器直连 PyPI、GitHub 只有几十 KB/s，
   下载一律用国内镜像：`uv pip install --index-url https://pypi.tuna.tsinghua.edu.cn/simple --require-hashes -r requirements-test.lock`
@@ -65,7 +67,7 @@ CLAUDE.md 写的是长期规则；这里记用户给的规则、踩过的坑、�
 - Mac 界面字和系统一样：只写 system-ui，13 号常规体，不加粗，不点名苹方。Linux 截图的字体不能用来判断，要真机截图。
 - Mac 窗口照表单惯例：对话框后面变暗处能拖窗口，点暗处不关对话框。
 - iPad 上 Pencil 只用来写字，界面控件只认手指和鼠标。
-- iPad 顶上一行（返回、右上角那组）笔具盘不进：ui.js 量出下沿交给 pkpicker 的 setTopRow，按钮永远不给笔具盘让位。
+- iPad 上笔具盘浮在最上面，盖住什么都行：左上角一条永远不动，两边都不给对方让位（036）。
 - 文字框打字时没有框，只有光标，编辑完才显示框。
 - 外壳更新不问用户：Mac 有新外壳就直接交给 TrollStore 装，每份构建只自动装一次，没装上才提示。
   手动更新在连接状态面板的「iPad App」一组。需要用户手动做一次才生效的东西，要在 Mac 端兜底或核实做了。
@@ -93,8 +95,10 @@ CLAUDE.md 写的是长期规则；这里记用户给的规则、踩过的坑、�
 
 - 1.3.0 已于 2026-12-23 发布，在测试 Mac 上从 1.2.0 实际更新过，旧白板逐笔一致。
   没在真 iPad 上测：TrollStore 更新、Pencil 写进文字框、拖动跟不跟手。
-- 1.3.1：翻 PDF 卡（031，`claude/pdf-paging`）、断线和换白板时丢笔迹（033 的 A1 到 A3 和离线改文字框，`claude/lost-ink`）。
-  之后按 034 开第一批线；033 其余的条目分在 034 的各条线里。
+- 1.3.1：031、036、B2、拆 `server.py` 已在 `dev`。在做的线和谁等谁看 034 的「进展」。**`claude/storage-safety` 和
+  `claude/startup-backup` 都合了才能发版**：前一条不让第二个实例打开同一个目录，说明原因的窗口在后一条里。
+- 1.3.1 发布后要用户在真 iPad 上看（036）：Pencil 悬停、中文输入法改名、mini 横屏停在左边。
+- 等用户定：存储白板的外置盘找不到时，说明窗口里要不要加「选择其他目录」按钮；要加就先出设计稿。
 - Mac 界面（backlog 025）五步都在 dev 上。改它时对照原型 https://claude.ai/artifact/TtFvMWJjLxX3XCedScLiWj ，
   画面 https://claude.ai/artifact/J5creKwDbtwGtYeFdu1Zm1 。
   原型的 `#review=0&w=1280&h=800&theme=light&state=pen` 这类地址能直接渲染每个状态，用来对照截图。
@@ -107,4 +111,4 @@ CLAUDE.md 写的是长期规则；这里记用户给的规则、踩过的坑、�
 - 等用户在真机上确认的（发版检查表里有对应条目）：文字输入和随手写、Mac 导出 PDF 里的字体（日志 `textpdf.font_chain`）、
   白板库点一下打开、长按加空白页、页码滑条、双指缩放方向、导入对话框后面拖窗口、页间空隙写不上、套索、
   导出和屏幕对得上、跳到其他设备在看的地方、空白页删得掉、iPad 半屏笔迹位置、白板库的返回按钮、
-  手指选中文字框、笔具盘不挡顶上一行、手动更新外壳、iPad 拖动性能、Mac 新顶栏。
+  手指选中文字框、手动更新外壳、iPad 拖动性能、Mac 新顶栏。

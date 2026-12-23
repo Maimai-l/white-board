@@ -19,7 +19,7 @@ import math
 import threading
 from collections import OrderedDict
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from . import inkpdf, inkraster
 
@@ -377,12 +377,16 @@ def export_pdf(
     out: str | Path,
     doc: Optional[Dict[str, Any]] = None,
     blank_page: Optional[Callable[[int, List[Dict[str, Any]]], bytes]] = None,
+    wanted: Optional[Sequence[int]] = None,
 ) -> Path:
     """把笔迹追加到原 PDF 的页上。原有的内容流不做任何重写。
 
     不给 ``doc`` 时白板上的页就是原件的每一页。给了 ``doc``（文档板的页面信息）时按白板上的
     页来：每一页取原件的哪一页看 ``doc`` 的页码映射，用户加的空白页由 ``blank_page(序号, 这一页的笔迹)``
     生成（一页的 PDF 字节，墨迹已经画好）。
+
+    写完核对写了字的页和屏幕上是不是一样（:func:`_check_pages`）。只要其中几页时给 ``wanted``
+    （白板上的页，从 0 起），别的页写坏了不碍事。
     """
     pypdf = _pypdf()
     from pypdf.generic import (  # noqa: WPS433
@@ -435,6 +439,7 @@ def export_pdf(
         stream[NameObject("/Filter")] = NameObject("/FlateDecode")
         return writer._add_object(stream)
 
+    inked = set()
     for index, page in enumerate(writer.pages):
         if index >= len(boxes) or not groups[index] or sources[index] is None:
             continue  # 空白页的墨迹在 blank_page 里已经画好
@@ -442,6 +447,7 @@ def export_pdf(
         ink = inkpdf.page_ink(groups[index], origin=(boxes[index]["x"], boxes[index]["y"]), matrix=matrix)
         if not ink.content:
             continue
+        inked.add(index)
 
         contents = ArrayObject()
         contents.append(add_stream(b"q\n"))
@@ -465,7 +471,61 @@ def export_pdf(
     out = Path(out)
     with open(out, "wb") as handle:
         writer.write(handle)
+    _check_pages(Path(src), out, sources, range(len(sources)) if wanted is None else wanted, inked)
     return out
+
+
+def _page_view(pdf, index: int) -> Tuple[float, ...]:
+    """pdfium 怎么显示这一页：看到哪一块（左、下、右、上）和转多少度。"""
+    page = pdf[index]
+    try:
+        return (*page.get_bbox(), page.get_rotation())
+    finally:
+        page.close()
+
+
+def _check_pages(
+    original: Path, written: Path, sources: Sequence[Optional[int]], wanted: Sequence[int], inked: Set[int]
+) -> None:
+    """导出的页必须和屏幕上的原件一样大、一样的朝向、露出同一块，不一样又写了字的抛 :class:`DocError`。
+
+    屏幕上的页面由 pdfium 读原件，导出由 pypdf 读原件再写一遍。写坏的数字（``400.5.5``）、指向不存在的
+    对象的页面框，两边读出来不一样，写出去的那一页就变了样，笔迹和内容会错位。这里拦住，不交出错的文件。
+    没有写字的页照样导出，只记日志；没写字的页只比大小，比别的要把整页读进来。
+    """
+    pdfium = _pdfium()
+    with _PDFIUM_LOCK:
+        before = pdfium.PdfDocument(str(original))
+        try:
+            after = pdfium.PdfDocument(str(written))
+            try:
+                for index in wanted:
+                    source = sources[index]
+                    if source is None:
+                        continue  # 用户加的空白页，不来自原件
+                    if index >= len(after):
+                        raise DocError(f"白板有 {len(sources)} 页，导出的 PDF 只写出 {len(after)} 页")
+                    if index in inked:
+                        shown, got = _page_view(before, source), _page_view(after, index)
+                    else:
+                        shown, got = before.get_page_size(source), after.get_page_size(index)
+                    if all(abs(a - b) <= 0.01 for a, b in zip(shown, got)):
+                        continue
+                    log.warning(
+                        "docs._check_pages：原件第 %d 页的页面框或者旋转写坏了，屏幕上是 %s，写进 PDF 后是 %s；%s",
+                        source + 1,
+                        shown,
+                        got,
+                        "上面写了字，不导出" if index in inked else "上面没有写字，照样导出",
+                    )
+                    if index in inked:
+                        raise DocError(
+                            f"原件第 {source + 1} 页的页面大小或方向写坏了，导出 PDF 后笔迹会错位。可以导出成图片"
+                        )
+            finally:
+                after.close()
+        finally:
+            before.close()
 
 
 def export_image(src: str | Path, strokes: Sequence[Dict[str, Any]], out: str | Path) -> Path:
