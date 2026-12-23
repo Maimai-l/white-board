@@ -695,6 +695,25 @@ def test_an_error_while_saving_does_not_skip_the_rest_of_quitting(tmp_path, desk
     assert "Input/output error" in caplog.text
 
 
+def test_quitting_saves_once_more_when_saving_failed(tmp_path, desktop, monkeypatch):
+    """按 Cmd+Q 时 closing 的处理函数一返回进程就没了，后面的收尾都不执行：要在那之前再存一次。"""
+    config, copy = make_config(tmp_path, 8538), tmp_path / "copy"
+
+    def use(window):
+        monkeypatch.setattr(runner, "_call_save", cannot_save)
+        draw(window.options["js_api"].server)
+
+        def process_ends():
+            shutil.copytree(tmp_path / "data", copy, ignore=shutil.ignore_patterns(".lock"))
+
+        window.events.closing += process_ends
+
+    monkeypatch.setattr(app, "PATIENCE", 20)
+    desktop.use = use
+    start_app(config)
+    assert drawn_in(copy) == ["last"]
+
+
 def test_the_command_line_stops_the_server_when_saving_fails(tmp_path, monkeypatch, capsys, caplog):
     monkeypatch.setattr(run_py, "Config", lambda: Config(path=tmp_path / "config.json"))
     monkeypatch.setattr(runner, "_call_save", cannot_save)

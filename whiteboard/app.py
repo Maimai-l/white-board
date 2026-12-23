@@ -600,7 +600,8 @@ def run(
 
     def _on_closing() -> None:
         # 按 Cmd+Q 时这个函数一返回进程就没了，后面的都不会执行；正在换目录的话，等原来的存完
-        api.server.try_save("app._on_closing：退出之前")
+        if not api.server.try_save("app._on_closing：退出之前"):
+            api.server.stop()  # 停的时候还会再存一次：可能只是一时存不了
 
     window.events.closing += _on_closing
 
