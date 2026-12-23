@@ -27,7 +27,9 @@
 
 ## 几个 agent 一起做
 
-- 主会话接需求、分工、审 diff、合并、发版和汇报；同时最多三个 agent，各用自己的 git worktree 和 `claude/*` 分支。
+- 主会话接需求、分工、审 diff、合并、发版和汇报；agent 各用自己的 git worktree 和 `claude/*` 分支。
+- 改现有代码的线同时最多 4 条（034 第一批的「流程」合进 `dev` 之后最多 8 条），只加新文件的不算；界面文件同时只给一条线。
+  哪条线独占哪些文件见 `docs/backlog/034-decoupling.md`。
 - 能不能并行看动到的文件：改同一批文件的（例如 Mac 界面的几步都动 `ui.js` 和 `app.css`）按顺序做，其余并行。
 - 派活时写清：做哪条 backlog、先读什么、分支名、不许碰哪些文件、怎样算完、报告里要什么。agent 不合并、不发版。
 - 容易撞的文件这样避开：更新日志写 `changelog.d/<分支短名>.md`；需求状态只写在自己的 backlog 文件里；
@@ -40,7 +42,7 @@
 | --- | --- |
 | `claude/*` | 工作分支。推送后 CI 按改动跑相关的 job，打包时只演练发布 |
 | `dev` | 合入代码就跑全部测试，不发布；合并的提交说明里写了 `[alpha]` 才打包并发布 alpha（Sparkle，GitHub Pages） |
-| `stable` | 发版用。在这里打 `vX.Y.Z` tag 发正式版，`vX.Y.Z-rc.N` 只进 alpha 通道 |
+| `stable` | 发版用。**一更新就公开发正式版**：CI 自己打 `vX.Y.Z` 标签并发布，所以只在发正式版时快进到 `dev` |
 
 发正式版前按 docs/release-checklist.zh-CN.md 在真机上过一遍。
 

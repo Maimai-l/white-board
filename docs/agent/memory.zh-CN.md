@@ -36,6 +36,7 @@ CLAUDE.md 写的是长期规则；这里记用户给的规则、踩过的坑、�
   会话说明里指定了默认名字也一样：推到起好名字的分支，再从它开 PR 合并。
 - 「等你试」的都由 agent 自己在测试 Mac 上测，不推给用户。只有用户手里的 iPad 才有的（Pencil、TrollStore、iPadOS 15.6）
   才列给用户，合并成一张短清单，每次最多三条。
+- claude 分支的 PR 和合并用户都允许，不用再问。
 - 缺工具自己装，别停下来说没有。
 - 测试 Mac 上没有 Xcode：App Store 里现在的版本要 macOS 26.6，旧版要登录 Apple 开发者网站才能下载，sudo 要密码，
   agent 没有这两样。要 iPad 模拟器先用 GitHub 的 macOS 机器（CI 编译外壳用的就是它）。
@@ -90,13 +91,16 @@ CLAUDE.md 写的是长期规则；这里记用户给的规则、踩过的坑、�
 
 ## 手上没做完的事
 
-- 发 1.3.0（`/release`）：功能都在 dev 上。剩下：发候选 alpha，在测试 Mac 上过发版检查表和 1.2.0 升级，收更新日志，打 tag。
+- 1.3.0 已于 2026-12-23 发布，在测试 Mac 上从 1.2.0 实际更新过，旧白板逐笔一致。
+  没在真 iPad 上测：TrollStore 更新、Pencil 写进文字框、拖动跟不跟手。
+- 1.3.1：翻 PDF 卡（031，`claude/pdf-paging`）、断线和换白板时丢笔迹（033 的 A1 到 A3 和离线改文字框，`claude/lost-ink`）。
+  之后按 034 开第一批线；033 其余的条目分在 034 的各条线里。
 - Mac 界面（backlog 025）五步都在 dev 上。改它时对照原型 https://claude.ai/artifact/TtFvMWJjLxX3XCedScLiWj ，
   画面 https://claude.ai/artifact/J5creKwDbtwGtYeFdu1Zm1 。
   原型的 `#review=0&w=1280&h=800&theme=light&state=pen` 这类地址能直接渲染每个状态，用来对照截图。
-- 反馈和日志（backlog 030）：设计稿 https://claude.ai/artifact/TCvGRdJyYVjzBHWPxdGS1s 等用户确认；App 不存令牌，
+- 反馈和日志（backlog 030）：设计稿 https://claude.ai/artifact/TCvGRdJyYVjzBHWPxdGS1s 已定，排在 031 之后；App 不存令牌，
   用 Mac 上已登录的 `git` / `gh` 推到 ops-exchange 的 `whiteboard-feedback` 分支并在 #1 上评论。
-- 在 PDF、图片页上粘贴图片、能调位置，照 Canva 的操作：还没写 backlog，排在反馈之后。
+- 在 PDF、图片页上粘贴图片（backlog 035）：设计稿已定，等 034 第 12 条；登记表要给「属于哪个组」「是否锁定」留通用字段。
 - iPad 尺寸的导出对话框：要先出设计稿。
 - iPad 拖动、翻页、缩放卡（backlog 028）：等用户真机感觉；还卡就做「画布比屏幕大一圈」。
 - 认 PDF 填写线（backlog 024）：先做原型量准确率，要用户提供真实的作业或讲义 PDF。

@@ -5,7 +5,8 @@
 - **外壳是不是旧的**，看 `ipad/` 的改动和日志 User-Agent 里的构建号对应哪次 CI，不看日期。
 - **在测试 Mac 上测真正的 Mac 窗口**用 `tools/mac_window.py`：事件直接交给应用自己的窗口，不要「辅助功能」权限。
   源码另开一份工作树（`~/projects/whiteboard/.wt/`），依赖从 `requirements.lock` 装进单独的虚拟环境，`HOME` 指到别处，
-  不碰这台机器上已有的配置和白板。`uv` 在 `/opt/homebrew/bin`。不要去列「下载」「桌面」这些文件夹，系统会弹权限框挡住屏幕。
+  不碰这台机器上已有的配置和白板。`uv` 在 `/opt/homebrew/bin`。不要去列「下载」「桌面」这些文件夹，
+  也不要用 `osascript` 调「System Events」：系统会弹权限框挡住屏幕，命令也一直不返回。
 - **`tools/mac_window.py` 里的鼠标事件不完整**：窗口不在最前时，网页拖动中读到的 `buttons` 是 0，悬停的移动事件也收不到。
   测选择工具的拖动要在页面里补上 `buttons`，悬停从页面里发事件；这两样以浏览器测试为准。
 - **对方没有回音时，WKWebView 关掉连接后 `onclose` 可能一直不来**（实测 150 秒）：不能靠它判断断线，要自己计时。
@@ -20,3 +21,6 @@
   `HOME=<独立目录> CFFIXED_USER_HOME=<同一个目录> <包>/Contents/MacOS/Whiteboard --port 8931 --no-bonjour --no-mdns` 起，
   不碰 `/Applications` 和这台机器的配置；内容用 Playwright 的 Chromium 连它的端口读写。应用放在 git 仓库里面时，
   `/api/info` 的 `build` 会显示仓库的分支名，不是应用的版本，以「关于白板」或 Info.plist 为准。
+- **在测试 Mac 上试 1.2.0 自带的更新**：配置里 `auto_update` 设成 true，启动后它自己下载，日志出现「更新包已就绪」。对话框里的按钮点不到，
+  就取 `v1.2.0:whiteboard/updater.py` 里的 `SWAP_SCRIPT`，参数照应用给的（进程号、解出来的包、现在的包、0）运行，再停掉应用。
+  最后一个参数不要给 1：重新打开的应用不带独立的 `HOME`，会用这台机器自己的配置。

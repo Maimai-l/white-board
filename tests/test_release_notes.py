@@ -140,6 +140,13 @@ def test_fragments_are_collected_into_the_unreleased_section():
     assert merged.split("## 1.0.0", 1)[1] == text.split("## 1.0.0", 1)[1]
 
 
+def test_a_new_empty_section_stays_empty_until_something_is_collected():
+    text = "# Changelog\n\n## 1.3.1 (unreleased)\n\n## 1.3.0 (2026-12-23)\n\n### Fixed\n\n- Mac: Old.\n"
+    assert changelog_tool.collect(text, []) == text
+    merged = changelog_tool.collect(text, ["### Fixed\n\n- Sync: New.\n"])
+    assert merged == text.replace("(unreleased)\n", "(unreleased)\n\n### Fixed\n\n- Sync: New.\n")
+
+
 def test_collecting_nothing_leaves_the_changelog_as_it_is():
     text = CHANGELOG.read_text("utf-8")
     if "(unreleased)" in text:

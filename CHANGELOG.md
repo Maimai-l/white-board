@@ -2,7 +2,9 @@
 
 This file lists the notable changes to the board app and to inksync. The section of a version is used as its GitHub release notes and is shown in the in-app update dialog. Entries follow [docs/changelog-style.md](docs/changelog-style.md).
 
-## 1.3.0 (unreleased)
+## 1.3.1 (unreleased)
+
+## 1.3.0 (2026-12-23)
 
 This version adds text, selection, a ruler and an export dialog, and has a new interface on the Mac.
 
@@ -10,6 +12,7 @@ This version adds text, selection, a ruler and an export dialog, and has a new i
 
 - Updates: Version 1.2.0 installs this version through its update dialog. Later updates are installed through the new update window.
 - iPad: The iPad app asks once more to install the version from the Mac. After that it installs new versions through TrollStore without asking.
+- Sync: As in version 1.2.0, ink written on an offline iPad is lost if the Mac switches to another board before the iPad reconnects.
 
 ### Added
 
@@ -17,6 +20,7 @@ This version adds text, selection, a ruler and an export dialog, and has a new i
 - Text: A selected text box can be moved, resized, deleted and given another size, color or bold. A double click edits its text.
 - Text: A new text box takes its size from nearby text, the body text of a PDF page or nearby handwriting, and is white on dark pages.
 - Text: Text syncs to every device while typing. A box is edited on one device at a time, and each change is undone in one step.
+- Text: When a box is also changed or deleted elsewhere while a device is offline, only one of the changes is kept after reconnecting.
 - Text: Exported PDFs contain the text as real text that can be selected and searched. Color emoji are blank in exported files.
 - Text: On the iPad, Apple Pencil writing inside an open text box is turned into text by Scribble.
 - Text: The Text tool can be turned off for each device. Existing text is still shown, synced and exported.
@@ -61,7 +65,7 @@ This version adds text, selection, a ruler and an export dialog, and has a new i
 - Mac: The menu bar is in Chinese, and About is the standard macOS window with the full version and links to the changelog and the log file.
 - Boards: Deleting a board moves it to the Trash, where it can be restored. Boards in the Trash for more than 30 days are deleted permanently.
 - Updates: The Mac app updates with Sparkle and downloads only the changed parts of the app when updating from one of the three previous versions.
-- iPad: Dragging the board, scrolling through PDF pages and pinch zoom keep up with the finger on large boards.
+- iPad: Dragging and pinch zoom are smoother on boards with much ink.
 - iPad: The Library button is at the top left, and the color of the connection button at the top right shows the connection state.
 - iPad: The connection panel shows the version of the iPad app on the Mac, with a button that installs it through TrollStore.
 - Sync: While the Mac is unreachable, open boards stay writable, show that the Mac was not found within about 10 s, and reconnect automatically when it is back.
