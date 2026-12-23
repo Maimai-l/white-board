@@ -57,3 +57,19 @@ def test_drawing_while_the_board_is_still_loading(backend, page_device):
     """连上了、白板还没传到时擦掉一块：传到之后才发，只发一遍（A22）。"""
     steps = [("draw", 0), ("join", 0), ("bite", 0, 0, 1), ("send", 0, 1), ("cut", 0)]
     replay(backend, steps, page_device, exact=False)
+
+
+def test_a_text_box_deleted_while_the_board_was_loading_stays_deleted(backend, page_device):
+    """白板还没传到时删掉刚写的文字框：传到之后框不能又冒出来，再被挪走就和服务端不一样了。"""
+    steps = [
+        ("join", 1),
+        ("cut", 1, 689, 598),
+        ("type", 1, 91, 658),
+        ("join", 1, 471, 477),
+        ("erase", 1, 638, 848),
+        ("draw", 1, 192, 291),
+        ("cut", 1, 160, 588),
+        ("move", 1, 591, 658),
+        ("move", 1, 861, 395),
+    ]
+    replay(backend, steps, page_device, exact=False)

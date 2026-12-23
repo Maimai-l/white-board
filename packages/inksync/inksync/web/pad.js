@@ -1003,6 +1003,13 @@ export class InkPad {
    * 照服务端的算法合并；raw，是本地缓存，里面多半已经有这些改动，直接盖上；skip，已经贴过了。
    */
   applyPending(boxes) {
+    if (boxes === "skip") {
+      // 合过的框照现在的样子留着，先一起贴回，再放回去：单看新建它的那一步，后面删掉的又会冒出来
+      const settled = [...this.pendingBoxes()].map((id) => [id, this.state.byId.get(id) || null]);
+      this.applyPending("raw");
+      for (const [id, box] of settled) this.putBox(id, box);
+      return;
+    }
     for (const item of this.net.outbox) {
       if (item.held === "deleted" || (item.board && item.board !== this.state.id)) continue;
       const ids = new Set(boxes === "raw" ? [] : Object.keys(item.base || {}));
@@ -1029,6 +1036,15 @@ export class InkPad {
       next = applyStep(next, item, id, this.net.merges);
     }
     this.putBox(id, next);
+  }
+
+  /** 这台改过、还没回执的文字框的编号。 */
+  pendingBoxes() {
+    const ids = new Set();
+    for (const { board, base } of this.net.outbox) {
+      if (base && (!board || board === this.state.id)) for (const id of Object.keys(base)) ids.add(id);
+    }
+    return ids;
   }
 
   /** 待发队列里改文字框 id 的第一步。 */
@@ -1066,10 +1082,7 @@ export class InkPad {
    * 拆成了几个，最后一个在回执里。
    */
   settleBoxes(op, own = false) {
-    const mine = new Set();
-    for (const { board, base } of this.net.outbox) {
-      if (base && (!board || board === this.state.id)) for (const id of Object.keys(base)) mine.add(id);
-    }
+    const mine = this.pendingBoxes();
     if (!mine.size) return;
     if (op.op === "clear") for (const id of mine) this.settleBox(id, null, own);
     if (op.op === "remove") for (const id of op.ids || []) if (mine.has(id)) this.settleBox(id, null, own);
@@ -1176,7 +1189,8 @@ export class InkPad {
         return;
     }
     if (context.local) return;
-    if (!context.mine) this.settleBoxes(op, context.own);
+    // 自己的回执也要：删掉、撤销回来、再改字，前两步的回执到时框会先没、再变回撤销出来的那份
+    this.settleBoxes(op, context.own || context.mine);
     this.saveCache();
   }
 

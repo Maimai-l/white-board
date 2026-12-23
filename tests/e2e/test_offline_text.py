@@ -201,6 +201,41 @@ def test_a_box_edited_and_then_deleted_offline_keeps_what_the_other_side_wrote(b
     assert_same_boxes(mac, tablet, ["买两盒牛奶"])
 
 
+def test_a_box_deleted_brought_back_and_edited_keeps_the_last_words_when_receipts_are_slow(browser, server):
+    """删了框、撤销、再改字，回执这时才一条条到：平板自己显示的还是最后改的字，不是撤销出来的那份。"""
+    mac, tablet = both_with_a_box(browser, server)
+    tablet.evaluate("""() => {
+      const { ws } = whiteboard.net;
+      const now = ws.onmessage;
+      const slow = [];
+      ws.onmessage = (event) => slow.push(event);
+      window.receive = () => { ws.onmessage = now; slow.forEach((event) => now(event)); };
+    }""")
+    delete_box(tablet)
+    undo(tablet)
+    wait_text(tablet, START)
+    rewrite(tablet, "最后改的")
+    wait_text(mac, "最后改的")
+    tablet.evaluate("() => receive()")
+    wait_delivered(tablet)
+    assert_same_boxes(mac, tablet, ["最后改的"])
+
+
+def test_a_box_written_and_deleted_offline_does_not_flash_back(browser, server):
+    """离线新写的框当时就删了：连上之后回执还没到，它也不能又冒出来。"""
+    _, tablet = both_with_a_box(browser, server)
+    go_offline(tablet)
+    write(tablet, "写了又删", (300, 400), (600, 460))
+    tablet.keyboard.press("Backspace")
+    wait_words(tablet, [START])
+    tablet.evaluate("""() => {
+      window.seen = [];
+      whiteboard.on('synced', () => seen.push(whiteboard.state.strokes.map((s) => s.x)));
+    }""")
+    reconnect(tablet)
+    assert tablet.evaluate("() => seen") == [[START]]
+
+
 def test_a_box_deleted_offline_is_deleted_when_nobody_else_touched_it(browser, server):
     mac, tablet = both_with_a_box(browser, server)
     go_offline(tablet)
