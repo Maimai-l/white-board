@@ -133,7 +133,7 @@ def _reader_class():
             try:
                 return self.read_object_header(self.stream)[0] == number
             except (ValueError, pypdf.errors.PyPdfError):
-                return False
+                return False  # 忽略：那里不是对象，表格写坏了，这一项不算，照引用里写的去找
 
         def get_object(self, indirect_reference):
             ref = indirect_reference
