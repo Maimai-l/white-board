@@ -23,7 +23,7 @@ final class RenderTests: XCTestCase {
         return canvas
     }
 
-    func picture(_ canvas: Canvas, density: Double = 2) throws -> Picture {
+    func picture(_ canvas: Canvas, density: Double = 2) throws -> Bitmap {
         let screen = try Offscreen(canvas, size: size, density: density)
         try screen.settle()
         return screen.picture()
@@ -33,8 +33,10 @@ final class RenderTests: XCTestCase {
     func scribble(_ box: Box, tool: Tool = .pen, color: UInt32 = 0x1b1b1f, width: Double = 5, turns: Double = 5, count: Int = 160) -> Stroke {
         let points = (0..<count).map { i -> InkPoint in
             let t = Double(i) / Double(count - 1)
-            return InkPoint(box.min.x + box.width * (0.5 + 0.45 * sin(t * turns * 6.1) * (1 - 0.3 * t)),
-                            box.min.y + box.height * (0.5 + 0.45 * cos(t * turns * 4.7)), 0.2 + 0.6 * abs(sin(t * 9)))
+            let across: Double = 0.5 + 0.45 * sin(t * turns * 6.1) * (1 - 0.3 * t)
+            let down: Double = 0.5 + 0.45 * cos(t * turns * 4.7)
+            let pressure: Double = 0.2 + 0.6 * abs(sin(t * 9))
+            return InkPoint(box.min.x + box.width * across, box.min.y + box.height * down, pressure)
         }
         return Stroke(points: points, tool: tool, color: color, width: width)
     }
@@ -53,7 +55,10 @@ final class RenderTests: XCTestCase {
     }
 
     func testAStrokeCoversExactlyItsOutline() throws {
-        let wave = (0..<120).map { InkPoint(20 + Double($0) * 3, 150 + 90 * sin(Double($0) / 9), 0.3 + 0.3 * sin(Double($0) / 25)) }
+        let wave = (0..<120).map { i -> InkPoint in
+            let t = Double(i)
+            return InkPoint(20 + t * 3, 150 + 90 * sin(t / 9), 0.3 + 0.3 * sin(t / 25))
+        }
         try check("细笔", Stroke(points: wave, tool: .pen, color: 0x1b1b1f, width: 1.5), most: 20, far: 0)
         try check("粗笔", Stroke(points: wave, tool: .pen, color: 0x1b1b1f, width: 13), most: 20, far: 0)
         try check("荧光笔", Stroke(points: wave, tool: .highlighter, color: 0xffd43b, width: 18), most: 20, far: 0)
@@ -74,7 +79,7 @@ final class RenderTests: XCTestCase {
 
     func testStrokesOnTopOfEachOtherKeepTheirOrder() throws {
         let colors: [UInt32] = [0xe03131, 0x1971c2, 0x2f9e44, 0xffd43b, 0x1b1b1f]
-        let strokes = (0..<24).map { i in
+        let strokes = (0..<24).map { i -> Stroke in
             scribble(Box(Double(i * 37 % 200), Double(i * 53 % 130), 200, 160), tool: i % 5 == 2 ? .highlighter : .pen,
                      color: colors[i % 5], width: Double(3 + i % 4 * 3), turns: 2)
         }

@@ -6,7 +6,7 @@ import ImageIO
 import Metal
 
 /// 一张图，每像素 B G R A 四个字节。
-public struct Picture: Equatable {
+public struct Bitmap: Equatable {
     public var width: Int
     public var height: Int
     public var bytes: [UInt8]
@@ -18,7 +18,7 @@ public struct Picture: Equatable {
     }
 
     /// 两张图每个通道的差：最大多少、平均多少、差得明显（超过 24）的有几个像素
-    public func difference(_ other: Picture) -> (most: Int, mean: Double, far: Int) {
+    public func difference(_ other: Bitmap) -> (most: Int, mean: Double, far: Int) {
         precondition(width == other.width && height == other.height)
         var most = 0, sum = 0, far = 0
         for i in stride(from: 0, to: bytes.count, by: 4) {
@@ -66,7 +66,7 @@ public enum Reference {
     }
 
     /// 用 CoreGraphics 在白底上画，每个像素先按 fine × fine 个小格画再平均。
-    public static func draw(_ strokes: [Stroke], width: Int, height: Int, pixels: Double, origin: Point, fine: Int = 1) -> Picture {
+    public static func draw(_ strokes: [Stroke], width: Int, height: Int, pixels: Double, origin: Point, fine: Int = 1) -> Bitmap {
         var big = [UInt8](repeating: 255, count: width * height * fine * fine * 4)
         big.withUnsafeMutableBytes { raw in
             guard let c = context(width * fine, height * fine, raw.baseAddress) else { fatalError("内存不够") }
@@ -81,7 +81,7 @@ public enum Reference {
                 c.fillPath(using: .winding)
             }
         }
-        if fine == 1 { return Picture(width: width, height: height, bytes: big) }
+        if fine == 1 { return Bitmap(width: width, height: height, bytes: big) }
         var out = [UInt8](repeating: 255, count: width * height * 4)
         for y in 0..<height {
             for x in 0..<width {
@@ -94,7 +94,7 @@ public enum Reference {
                 }
             }
         }
-        return Picture(width: width, height: height, bytes: out)
+        return Bitmap(width: width, height: height, bytes: out)
     }
 }
 
@@ -132,8 +132,8 @@ public final class Offscreen {
         }
     }
 
-    public func picture() -> Picture {
-        var out = Picture(width: target.width, height: target.height, bytes: [UInt8](repeating: 0, count: target.width * target.height * 4))
+    public func picture() -> Bitmap {
+        var out = Bitmap(width: target.width, height: target.height, bytes: [UInt8](repeating: 0, count: target.width * target.height * 4))
         target.getBytes(&out.bytes, bytesPerRow: target.width * 4, from: MTLRegionMake2D(0, 0, target.width, target.height), mipmapLevel: 0)
         return out
     }

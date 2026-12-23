@@ -64,6 +64,7 @@ jobs:
           swift test
           swift run -c release CanvasBench materials build/bench | tee build/bench.txt
       - name: iPad 模拟器里用一遍
+        if: ${{ !cancelled() }} # 上一步红了也跑：macOS 机器排一次队要很久
         run: |
           cd native-canvas
           device="$(xcrun simctl list devices available | grep -m1 -oE 'iPad Pro 11[^(]*\([^)]*\) \([0-9A-F-]{36}\)' | grep -oE '[0-9A-F-]{36}')"
