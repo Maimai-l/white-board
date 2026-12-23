@@ -14,7 +14,14 @@
 - **WebKit 截屏可能早一帧**：先等两帧 rAF；等「停下」要连着两帧视野不变；要停在哪就松手前停住 160 ms。
 - **要别的设备在某个时刻发来一笔**：在那台页面里用 setTimeout 排好事件（test_pan_render 的 LATER_STROKE）。
 - **CI 上的字有次像素抗锯齿**：黑字左边有一溜橙色的点。截图数颜色时认准确的颜色，别用小字和固定的像素数。
-- **字叠在一起由 `test_ui_states.py` 查**（`check` 的第 5 条）：只查摆出来过的状态，新加菜单、面板时在那里加一个状态。字号菜单叠字就是没有人摆过。
+- **新加菜单、面板、对话框、页面，要摆出来查一遍**：`test_ui_states.py`（平常内容）、`test_ui_hard.py`（很长的名字、很多项）、
+  `test_ui_pages.py`（单独的页面和少见的状态）打开它再 `check`，然后登记到 `tests/e2e/ui_surfaces.json`。
+  没登记的 `tests/test_ui_surfaces.py`（`make fast`）会红；`check` 会核对登记的东西那时真的在屏幕上。
+  规则在 `tests/e2e/ui_check.js`，每条在 `test_ui_check.py` 里有一个摆坏的例子，加规则时一起加。
+- **摆状态时先确认摆出来的是它**：背景菜单那一步在最小窗口里一直右键到别的东西上，截图里没有那个菜单，测试照样绿。
+- **等名单到齐，等最后那一个出现，不数个数**：`test_mac_library_states` 等「文件夹有 10 个」，前面的步骤多建了一个，
+  第 9 章没到就右键了；打开着的菜单不会补上后来的，等 30 秒也没有。
+- **深色默认只在 `mac-min`、`ipad` 这类尺寸查**（省时间），要存深色截图设 `WB_DARK_SHOTS=1`。
 - **机器忙时一张截图会截到画到一半的一帧**：用 `tests/e2e/screen.py` 的 `shot`，它截到连着两张一样为止。
 - **页面冻住（断网、Mac 睡着）时 Playwright 截图会卡在等字体**：这类用例看文字，别截图。
 - **要在 WebKit 上也跑的用例，上面加 `@pytest.mark.webkit`**（整个文件都要就写 `pytestmark = pytest.mark.webkit`）。
