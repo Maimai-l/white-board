@@ -517,6 +517,7 @@ PDF export appends the ink to each page as a new content stream and leaves the o
 | Coordinates | Rounded to 1/4 pt integers and scaled back with `cm`. |
 | Opacity | `/ExtGState` entries `/WBa<percent>` with `ca` and `CA`. |
 | Page contents | `/Contents` becomes an array: `q`, original streams, `Q`, ink stream. |
+| Unfinished original content | If the drawing state at the end of the original content is uncertain (a surplus `Q`, an open path, an inline image), the original content is wrapped in a form XObject (`/WBpage`) and the ink follows it. If only `Q` operators are missing, they are added. |
 | Compression | Ink stream compressed with Flate (zlib level 6). |
 | Rewrite | Each export writes a new file from the original with `PdfWriter(clone_from=...)`, which keeps only reachable objects. |
 

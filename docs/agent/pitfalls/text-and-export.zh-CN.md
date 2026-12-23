@@ -15,7 +15,11 @@
 - **页面多大、看到哪一块由 pdfium 说了算**：屏幕上的页面是它画的。`pypdf` 的 `page.cropbox`、`rotation` 不理顺反着写的框、
   不和 MediaBox 取交集，不能直接拿来放笔迹，用 `inkpdf.page_geometry`。改它之后跑 `tests/test_export_odd_pages.py`，里面拿随机写坏的页面和 pdfium 逐个对。
 - **pypdf 读一遍再写出去，页面可能就变了**：写坏的数字（`400.5.5`）、指向不存在的对象，两边读出来不一样。
-  `export._check_page_sizes` 对每页大小，对不上就报错。
+  `docs._check_page_sizes` 对每页大小，对不上就报错。
+- **显示 PDF 的页面一律走 `docs.open_page`，不直接 `pdf[index]`**：什么都看不到的页它会改成显示整页，规则和 `inkpdf.page_box` 一样，要改一起改。
+- **原件的内容流不一定收拾干净**：少写、多写 `Q`，路径、字符串没写完，都会影响接在后面的笔迹。前后加 `q`、`Q` 只对收拾干净的页管用；
+  多写的 `Q` 会弹掉我们的 `q`，连原内容都变样。说不准的包成表单（`docs._isolated`）。
+  改 `inkpdf.unclosed_states` 之后跑 `tests/test_export_content_state.py`，里面拿随机拼的内容流逐个像素和 pdfium 比。
 - **笔迹轮廓的标准只有 `tests/fixtures/outlines/samples.json`**：测试红了改代码，不重新生成样例；什么时候能动样例见旁边的 `make.py`。
 - **反复改坏同一个 .py 再跑测试，要关掉字节码缓存**（`PYTHONDONTWRITEBYTECODE=1` 并删掉 `__pycache__`）：
   一秒内改两次、长度又一样时，Python 会接着用上一次的 .pyc，结果是假的。

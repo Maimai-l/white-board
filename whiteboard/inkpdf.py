@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import math
+import re
 import zlib
 from typing import Any, Dict, Iterable, List, NamedTuple, Sequence, Set, Tuple
 
@@ -573,24 +574,28 @@ def _box(page, key: str) -> Tuple[float, float, float, float] | None:
     return (left, bottom, right, top) if left < right and bottom < top else None
 
 
-def visible_box(page) -> Tuple[float, float, float, float]:
-    """屏幕上看到的是页面的哪一块：``(左, 下, 右, 上)``，PDF 用户坐标。
+def usable_size(width: float, height: float) -> bool:
+    """这样大小的页面放得进白板（``models.sanitize_doc`` 只收取整到两位小数后大于 0、小于 1e6 的）。"""
+    return 0.01 <= width < 1e6 and 0.01 <= height < 1e6
+
+
+def page_box(page) -> Tuple[Tuple[float, float, float, float], bool]:
+    """屏幕上看到的是页面的哪一块：``((左, 下, 右, 上), 是不是我们改过的)``，PDF 用户坐标。
 
     屏幕上的页面由 pdfium 画，这里照它的规则（``CPDF_Page::UpdateDimensions``）：CropBox 和 MediaBox
     重叠的那一块；CropBox 用不了就是整个 MediaBox，MediaBox 用不了就当 Letter。
     /UserUnit 不看，pdfium 也不看。``tests/test_export_odd_pages.py`` 拿随机写坏的页面和 pdfium 逐个对。
+
+    按这个规则什么都看不到的页（CropBox 整个在 MediaBox 外面），或者大得没法放的页，和别的阅读器一样
+    改成显示整个 MediaBox，再不行就是 Letter。屏幕那边在 ``docs.open_page`` 里做同样的事。
     """
     media = _box(page, "/MediaBox") or DEFAULT_BOX
-    crop = _box(page, "/CropBox")
-    if crop is None:
-        return media
+    crop = _box(page, "/CropBox") or media
     box = (max(media[0], crop[0]), max(media[1], crop[1]), min(media[2], crop[2]), min(media[3], crop[3]))
-    if box[0] >= box[2] or box[1] >= box[3]:
-        from whiteboard.docs import DocError  # noqa: WPS433 - docs 引用本模块，用到时再取
-
-        # 屏幕上这一页是 0 × 0，笔迹没有地方可放；放到哪里都是错的，不能悄悄写进看不见的地方
-        raise DocError("原件有一页没有可见的区域（CropBox 在 MediaBox 外面），导不出来")
-    return box
+    for candidate in (box, media):
+        if usable_size(candidate[2] - candidate[0], candidate[3] - candidate[1]):
+            return candidate, candidate is not box
+    return DEFAULT_BOX, True
 
 
 def _rotation(page) -> int:
@@ -605,14 +610,14 @@ def _rotation(page) -> int:
 
 
 def page_geometry(page) -> Tuple[List[float], float, float]:
-    """页面的 ``(cm 矩阵, 显示宽, 显示高)``：页面框怎么写都和屏幕上一致，见 :func:`visible_box`。
+    """页面的 ``(cm 矩阵, 显示宽, 显示高)``：页面框怎么写都和屏幕上一致，见 :func:`page_box`。
 
     以前直接用 pypdf 读出的 CropBox：反着写时宽高是负数，空的或者伸到 MediaBox 外面时
     和屏幕上的页面不是一个大小，笔迹落到页面外面或者错位，而且不报错。
     """
     from pypdf.generic import RectangleObject  # 局部导入：没装 pypdf 时其余功能照常
 
-    return page_matrix(_rotation(page), RectangleObject(visible_box(page)))
+    return page_matrix(_rotation(page), RectangleObject(page_box(page)[0]))
 
 
 def page_matrix(rotation: int, box) -> Tuple[List[float], float, float]:
@@ -636,6 +641,67 @@ def page_matrix(rotation: int, box) -> Tuple[List[float], float, float]:
         matrix = [1.0, 0.0, 0.0, -1.0, left, bottom + height]
         shown = (width, height)
     return matrix, shown[0], shown[1]
+
+
+# 内容流里要看的记号：字符串、注释、十六进制串、数组和字典的括号，以及单独成词的 q、Q、BI 和画路径的操作符。
+# 词的边界照 pdfium 的字符表：0x80 和 0xFF 也算空白；前面是 / 的是名字，不是操作符
+_BREAK = rb"\x00\t\n\x0c\r \x80\xff()<>\[\]{}%"
+_MARK = re.compile(
+    rb"<<|>>|[(%<\[\]]|(?<![^" + _BREAK + rb"])(?:q|Q|BI|re|[mlcvyh]|W\*?|[fbB]\*?|[FSsn])(?![^/" + _BREAK + rb"])"
+)
+_LINE_END = re.compile(rb"[\r\n]")
+_STRING_MARK = re.compile(rb"\\.|[()]", re.S)
+# 画路径的操作符；画了一半（还没有 f、S、n 这些收尾的）时，后面接着画的东西会和它连成一条
+_PATH = {b"m", b"l", b"c", b"v", b"y", b"h", b"re", b"W", b"W*"}
+
+
+def unclosed_states(content: bytes) -> int | None:
+    """这段内容流结束时还有几个 ``q`` 没有 ``Q``。说不准、或者光补 ``Q`` 收不干净时返回 None。
+
+    返回 None 的：多出来的 ``Q``；内嵌图片（里面是二进制，哪里结束要解码才知道）；没写完的字符串、
+    数组、路径和注释。只有肯定收得干净的才返回数字，所以宁可多返回 None：那时把原内容整个包起来
+    （``docs.export_pdf``），一定是对的，只是多一层。
+    """
+    depth = pos = 0
+    closers: List[bytes] = []
+    path_open = False
+    while True:
+        mark = _MARK.search(content, pos)
+        if mark is None:
+            break
+        token, pos = mark.group(), mark.end()
+        if token == b"(":
+            level = 1
+            while level:
+                paren = _STRING_MARK.search(content, pos)
+                if paren is None:
+                    return None
+                pos = paren.end()
+                level += {b"(": 1, b")": -1}.get(paren.group(), 0)
+        elif token == b"%":
+            end = _LINE_END.search(content, pos)
+            if end is None:
+                return None
+            pos = end.end()
+        elif token == b"<":
+            pos = content.find(b">", pos) + 1
+            if not pos:
+                return None
+        elif token in (b"[", b"<<"):
+            closers.append(b"]" if token == b"[" else b">>")
+        elif token in (b"]", b">>"):
+            if not closers or closers.pop() != token:
+                return None
+        elif token == b"BI" or closers:
+            return None
+        else:
+            if token in (b"q", b"Q"):
+                depth += 1 if token == b"q" else -1
+            else:
+                path_open = token in _PATH
+        if depth < 0:
+            return None
+    return None if closers or path_open else depth
 
 
 def flate(data: bytes) -> bytes:

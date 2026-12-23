@@ -17,7 +17,7 @@ import io
 import logging
 import math
 import threading
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -67,6 +67,21 @@ def _pypdf():
     return pypdf
 
 
+def open_page(pdf, index: int):
+    """打开 PDF 的一页（pypdfium2 的页面，调用方拿着 ``_PDFIUM_LOCK``，用完要关）。显示页面的地方都走这里。
+
+    pdfium 认为什么都看不到的页（CropBox 整个在 MediaBox 外面，大小是 0），或者大得放不进白板的页，
+    改成显示整个 MediaBox，再不行就是 Letter：一页写坏了不能让整份 PDF 导不进来。
+    规则和导出用的 ``inkpdf.page_box`` 一样。
+    """
+    page = pdf[index]
+    if not inkpdf.usable_size(*page.get_size()):
+        page.set_cropbox(-1e9, -1e9, 1e9, 1e9)  # pdfium 会和 MediaBox（包括继承来的）取交集，剩下的就是 MediaBox
+        if not inkpdf.usable_size(*page.get_size()):
+            page.set_mediabox(*inkpdf.DEFAULT_BOX)
+    return page
+
+
 def kind_of(path: str | Path) -> str:
     suffix = Path(path).suffix.lower()
     if suffix in PDF_SUFFIXES:
@@ -80,7 +95,9 @@ def kind_of(path: str | Path) -> str:
 
 
 def probe(path: str | Path, limit: int = MAX_PAGES) -> Dict[str, Any]:
-    """读出页数与每页尺寸（PDF 用 pt，图片用像素）。最多读 ``limit`` 页，``total`` 是一共几页。"""
+    """读出页数与每页尺寸（PDF 用 pt，图片用像素）。最多读 ``limit`` 页，``total`` 是一共几页。
+
+    有按页面框什么都看不到、改成显示整页的（:func:`open_page`），``repaired`` 列出是哪几页（从 0 起）。"""
     path = Path(path)
     if not path.exists():
         raise DocError("文件不存在")
@@ -97,11 +114,14 @@ def probe(path: str | Path, limit: int = MAX_PAGES) -> Dict[str, Any]:
                 if count < 1:
                     raise DocError("PDF 里没有页面")
                 pages = []
+                repaired = []
                 for index in range(min(count, limit)):
                     # 每一页用完当场关掉，不留给垃圾回收：pypdfium2 关文档时要遍历它
                     # 名下的页面，回收要是恰好在遍历中途把某一页收走，就会抛
                     # 「Set changed size during iteration」，导入随机失败
-                    page = pdf[index]
+                    if not inkpdf.usable_size(*pdf.get_page_size(index)):
+                        repaired.append(index)
+                    page = open_page(pdf, index)
                     try:
                         width, height = page.get_size()
                     finally:
@@ -116,11 +136,19 @@ def probe(path: str | Path, limit: int = MAX_PAGES) -> Dict[str, Any]:
                 pages = [[float(img.width), float(img.height)]]
         except Exception as exc:
             raise DocError("图片打不开，可能格式不支持") from exc
+    info = {"type": doc_type, "name": path.name, "ext": path.suffix.lower(), "pages": pages}
+    if doc_type == "pdf" and repaired:
+        log.warning(
+            "docs.probe：%s 第 %s 页的页面框写坏了，按规范什么都看不到，改成显示整页",
+            path.name,
+            "、".join(str(index + 1) for index in repaired),
+        )
+        info["repaired"] = repaired  # 从 0 起的原件页码，给界面告诉用户是哪几页；不存进白板
     total = count if doc_type == "pdf" else 1
     if total > len(pages):
         log.warning("docs.probe：%s 有 %d 页，只导入前 %d 页", path.name, total, len(pages))
     # total 是原件一共有几页（超过 MAX_PAGES 时比 pages 多），导入的接口据此告诉用户
-    return {"type": doc_type, "name": path.name, "ext": path.suffix.lower(), "pages": pages, "total": total}
+    return {**info, "total": total}
 
 
 def layout(pages: Sequence[Sequence[float]], gap: float = PAGE_GAP) -> List[Dict[str, float]]:
@@ -173,7 +201,7 @@ def render_page(path: str | Path, index: int, width: int) -> Tuple[bytes, str]:
             try:
                 if index < 0 or index >= len(pdf):
                     raise DocError("页码超出范围")
-                page = pdf[index]
+                page = open_page(pdf, index)
                 try:
                     scale = width / max(1.0, float(page.get_size()[0]))
                     bitmap = page.render(scale=scale)
@@ -292,7 +320,7 @@ def page_text_sizes(path: str | Path, indices: Sequence[Optional[int]]) -> List[
                 for slot, index in enumerate(indices):
                     if index is None or index < 0 or index >= len(pdf):
                         continue
-                    page = pdf[index]
+                    page = open_page(pdf, index)
                     try:
                         text = page.get_textpage()
                         try:
@@ -378,7 +406,7 @@ def export_pdf(
     doc: Optional[Dict[str, Any]] = None,
     blank_page: Optional[Callable[[int, List[Dict[str, Any]]], bytes]] = None,
 ) -> Path:
-    """把笔迹追加到原 PDF 的页上。原有的内容流不做任何重写。
+    """把笔迹追加到原 PDF 的页上。原有的内容流不重写；画到最后没有还原坐标系的，整个包起来（:func:`_isolated`）。
 
     不给 ``doc`` 时白板上的页就是原件的每一页。给了 ``doc``（文档板的页面信息）时按白板上的
     页来：每一页取原件的哪一页看 ``doc`` 的页码映射，用户加的空白页由 ``blank_page(序号, 这一页的笔迹)``
@@ -388,8 +416,8 @@ def export_pdf(
     from pypdf.generic import (  # noqa: WPS433
         ArrayObject,
         DictionaryObject,
-        FloatObject,
         NameObject,
+        RectangleObject,
         StreamObject,
     )
 
@@ -435,37 +463,152 @@ def export_pdf(
         stream[NameObject("/Filter")] = NameObject("/FlateDecode")
         return writer._add_object(stream)
 
+    uses = Counter(id(stream) for page in writer.pages for stream in _content_streams(page))
     for index, page in enumerate(writer.pages):
-        if index >= len(boxes) or not groups[index] or sources[index] is None:
+        if index >= len(boxes) or sources[index] is None:
             continue  # 空白页的墨迹在 blank_page 里已经画好
+        box, repaired = inkpdf.page_box(page)
+        if repaired:  # 照原样写出去，别的阅读器里这一页可能是空的；写成屏幕上看到的那一块
+            page[NameObject("/MediaBox")] = RectangleObject(box)
+            page[NameObject("/CropBox")] = RectangleObject(box)
+        if not groups[index]:
+            continue
         matrix, _, _ = inkpdf.page_geometry(page)
         ink = inkpdf.page_ink(groups[index], origin=(boxes[index]["x"], boxes[index]["y"]), matrix=matrix)
         if not ink.content:
             continue
 
-        contents = ArrayObject()
-        contents.append(add_stream(b"q\n"))
-        existing = page.get(NameObject("/Contents"))
-        if existing is not None:
-            resolved = existing.get_object()
-            if isinstance(resolved, ArrayObject):
-                contents.extend(resolved)
-            else:
-                contents.append(existing)
-        contents.append(add_stream(b"Q\n"))
-        contents.append(add_stream(ink.content))
-        page[NameObject("/Contents")] = contents
-
         resources = page.get(NameObject("/Resources"))
-        if resources is None:
+        resources = resources.get_object() if resources is not None else None
+        if not isinstance(resources, DictionaryObject):  # 没有，或者写成了 null
             resources = DictionaryObject()
             page[NameObject("/Resources")] = resources
-        inkpdf.add_resources(writer, resources.get_object(), ink)
+
+        streams = _content_streams(page)
+        unclosed = _unclosed_states(streams)
+        contents = ArrayObject()
+        if unclosed is None:
+            form = _isolated(
+                streams, box, page.raw_get("/Resources"), index, shared=any(uses[id(s)] > 1 for s in streams)
+            )
+            # 页面自己只剩这一个表单和笔迹，资源也另起一份；原来的资源跟着表单走
+            resources = DictionaryObject()
+            resources[NameObject("/XObject")] = DictionaryObject()
+            resources["/XObject"][NameObject("/WBpage")] = getattr(
+                form, "indirect_reference", None
+            ) or writer._add_object(form)
+            page[NameObject("/Resources")] = resources
+            contents.append(add_stream(b"q /WBpage Do Q\n"))
+        else:
+            contents.append(add_stream(b"q\n"))
+            existing = page.get(NameObject("/Contents"))
+            if existing is not None:
+                resolved = existing.get_object()
+                if isinstance(resolved, ArrayObject):
+                    contents.extend(resolved)
+                else:
+                    contents.append(existing)
+            contents.append(add_stream(b"Q\n" * (1 + unclosed)))
+        contents.append(add_stream(ink.content))
+        page[NameObject("/Contents")] = contents
+        inkpdf.add_resources(writer, resources, ink)
 
     out = Path(out)
     with open(out, "wb") as handle:
         writer.write(handle)
+    _check_page_sizes(Path(src), out, sources)
     return out
+
+
+def _content_streams(page) -> List[Any]:
+    """一页的内容流（pypdf 对象），按先后；指不到东西的跳过，和 pdfium 一样。"""
+    from pypdf.generic import ArrayObject, StreamObject  # noqa: WPS433
+
+    contents = page.get("/Contents")
+    contents = contents.get_object() if contents is not None else None
+    items = [item.get_object() for item in contents] if isinstance(contents, ArrayObject) else [contents]
+    return [item for item in items if isinstance(item, StreamObject)]
+
+
+def _unclosed_states(streams: Sequence[Any]) -> Optional[int]:
+    """整页内容画完还有几个 ``q`` 没收，见 ``inkpdf.unclosed_states``；解不开的也是 None。"""
+    try:
+        # 几段内容流是接在一起读的，中间隔一个空格，和 pdfium 一样
+        return inkpdf.unclosed_states(b" ".join(stream.get_data() for stream in streams))
+    except Exception as exc:  # noqa: BLE001 - pypdf 的异常类型不稳定
+        log.info("docs._unclosed_states：内容流解不开，整个包起来：%s", exc)
+        return None
+
+
+def _isolated(streams: Sequence[Any], box, resources, index: int, shared: bool):
+    """把一页原来的内容包成一个表单（Form XObject），它改过的坐标系、裁剪、画了一半的路径都留在里面。
+
+    以前只在原内容前后各加一个 ``q``、``Q``：原内容少写了 ``Q``，笔迹就落在它的坐标系里；多写了 ``Q``，
+    会把我们加的 ``q`` 弹掉，连原来的内容都会变样。包成表单以后，里面怎么写都影响不到外面。
+    """
+    from pypdf.generic import (  # noqa: WPS433
+        EncodedStreamObject,
+        NameObject,
+        RectangleObject,
+        StreamObject,
+    )
+
+    if len(streams) == 1 and not shared:
+        form = streams[0]  # 只有这一页用：就地加上表单的几项，内容一个字节不动
+    elif len(streams) == 1:
+        form = EncodedStreamObject()
+        form.update(streams[0])
+        form._data = streams[0]._data
+    else:
+        try:
+            joined = b" ".join(stream.get_data() for stream in streams)
+        except Exception as exc:  # noqa: BLE001 - pypdf 的异常类型不稳定
+            raise DocError(f"第 {index + 1} 页的内容解不开，导不出来") from exc
+        form = StreamObject()
+        form._data = inkpdf.flate(joined)
+        form[NameObject("/Filter")] = NameObject("/FlateDecode")
+    form[NameObject("/Type")] = NameObject("/XObject")
+    form[NameObject("/Subtype")] = NameObject("/Form")
+    # 往外放一点：正好压在页面边上时，边上那一排像素会被裁得发虚
+    form[NameObject("/BBox")] = RectangleObject((box[0] - 1, box[1] - 1, box[2] + 1, box[3] + 1))
+    form[NameObject("/Resources")] = resources
+    return form
+
+
+def _check_page_sizes(original: Path, written: Path, sources: Sequence[Optional[int]]) -> None:
+    """导出的每一页必须和屏幕上的原件一样大，不一样就抛 :class:`DocError`。
+
+    屏幕上的页面由 pdfium 读原件，导出由 pypdf 读原件再写一遍。写坏的数字（``400.5.5``）、指向不存在的
+    对象的页面框，两边读出来不一样，写出去的那一页就换了大小，笔迹和内容会错位。这里拦住，不交出错的文件。
+    """
+    pdfium = _pdfium()
+    with _PDFIUM_LOCK:
+        before = pdfium.PdfDocument(str(original))
+        try:
+            after = pdfium.PdfDocument(str(written))
+            try:
+                if len(after) != len(sources):
+                    raise DocError(f"白板有 {len(sources)} 页，导出的 PDF 只写出 {len(after)} 页")
+                for index, source in enumerate(sources):
+                    if source is None:
+                        continue  # 用户加的空白页，不来自原件
+                    shown = before.get_page_size(source)
+                    if not inkpdf.usable_size(*shown):
+                        page = open_page(before, source)
+                        try:
+                            shown = page.get_size()
+                        finally:
+                            page.close()
+                    got = after.get_page_size(index)
+                    if any(abs(a - b) > 0.01 for a, b in zip(shown, got)):
+                        raise DocError(
+                            f"原件第 {source + 1} 页的大小写坏了，导不出来：屏幕上是 {shown[0]:g} × {shown[1]:g}，"
+                            f"写进 PDF 后是 {got[0]:g} × {got[1]:g}"
+                        )
+            finally:
+                after.close()
+        finally:
+            before.close()
 
 
 def export_image(src: str | Path, strokes: Sequence[Dict[str, Any]], out: str | Path) -> Path:
