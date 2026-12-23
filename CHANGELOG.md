@@ -17,7 +17,7 @@ This version adds text, selection, a ruler and an export dialog, and has a new i
 - Text: A selected text box can be moved, resized, deleted and given another size, color or bold. A double click edits its text.
 - Text: A new text box takes its size from nearby text, the body text of a PDF page or nearby handwriting, and is white on dark pages.
 - Text: Text syncs to every device while typing. A box is edited on one device at a time, and each change is undone in one step.
-- Text: If a box is changed on a device that is offline and also changed on another device, the change that reaches the Mac last replaces the other. If the box was deleted meanwhile, the offline change is lost.
+- Text: When a box is also changed or deleted elsewhere while a device is offline, only one of the changes is kept after reconnecting.
 - Text: Exported PDFs contain the text as real text that can be selected and searched. Color emoji are blank in exported files.
 - Text: On the iPad, Apple Pencil writing inside an open text box is turned into text by Scribble.
 - Text: The Text tool can be turned off for each device. Existing text is still shown, synced and exported.
