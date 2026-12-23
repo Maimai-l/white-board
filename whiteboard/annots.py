@@ -40,7 +40,6 @@ _BAKED = {
     "/Widget",
 }
 _INVISIBLE, _HIDDEN, _NO_ROTATE, _NO_VIEW = 1, 2, 16, 32
-_FIELD_TYPES = ("/Btn", "/Tx", "/Ch", "/Sig")
 _PUSH_BUTTON = 1 << 16
 # 两个批注叠得比这窄（pt）就不算叠着：表格里相邻的表单域常常压着一条边，算进来会一个带一个，整张表都填不了
 _HAIRLINE = 1.0
@@ -235,8 +234,8 @@ def _covers(item, page) -> bool:
 def _seen(item) -> bool:
     """有外观的表单域，屏幕上画不画。规则是 pdfium 的，逐种试出来的。"""
     kind, flags = _inherited(item, "/FT"), _inherited(item, "/Ff")
-    if kind not in _FIELD_TYPES or int(_get(item, "/F") or 0) & _INVISIBLE:
-        return False
+    if kind is None or (kind != "/Sig" and int(_get(item, "/F") or 0) & _INVISIBLE):
+        return False  # 签名不管这个标志；类型写了但不认识的照样画
     if kind != "/Btn" or int(flags or 0) & _PUSH_BUTTON:
         return True
     # 勾选框、单选：只看 /AS 写的状态，没写或者没有这种外观就不画，填的值（/V）不算
