@@ -80,8 +80,9 @@ final class RenderTests: XCTestCase {
     func testStrokesOnTopOfEachOtherKeepTheirOrder() throws {
         let colors: [UInt32] = [0xe03131, 0x1971c2, 0x2f9e44, 0xffd43b, 0x1b1b1f]
         let strokes = (0..<24).map { i -> Stroke in
-            scribble(Box(Double(i * 37 % 200), Double(i * 53 % 130), 200, 160), tool: i % 5 == 2 ? .highlighter : .pen,
-                     color: colors[i % 5], width: Double(3 + i % 4 * 3), turns: 2)
+            let box = Box(Double(i * 37 % 200), Double(i * 53 % 130), 200, 160)
+            let width = Double(3 + i % 4 * 3)
+            return scribble(box, tool: i % 5 == 2 ? .highlighter : .pen, color: colors[i % 5], width: width, turns: 2)
         }
         let ours = try picture(canvas(strokes))
         let theirs = Reference.draw(strokes, width: ours.width, height: ours.height, pixels: 2, origin: Point(0, 0))
@@ -101,7 +102,11 @@ final class RenderTests: XCTestCase {
     }
 
     func testDraggingMovesThePictureWithoutRepaintingIt() throws {
-        let canvas = try canvas((0..<30).map { scribble(Box(Double($0 % 6) * 60, Double($0 / 6) * 50, 70, 60), width: 3, turns: 1, count: 40) })
+        let strokes = (0..<30).map { i -> Stroke in
+            let box = Box(Double(i % 6) * 60, Double(i / 6) * 50, 70, 60)
+            return scribble(box, width: 3, turns: 1, count: 40)
+        }
+        let canvas = try canvas(strokes)
         let screen = try Offscreen(canvas, size: size, density: 2)
         try screen.settle()
         let before = screen.picture(), painted = canvas.ink.painted
