@@ -24,11 +24,7 @@ from e2e.test_lost_ink import current
 from e2e.test_text import EDITOR, TEXT_MAC, box_on_screen, drag, texts, wait_text
 
 START = "买牛奶"
-BOXES = (
-    "() => whiteboard.state.strokes.filter((s) => s.tool === 'text')"
-    ".map((s) => { const b = whiteboard.strokeBBox(s); return { id: s.id, x: s.x, box: [b.x0, b.y0, b.x1, b.y1] }; })"
-    ".sort((a, b) => a.id < b.id ? -1 : 1)"
-)
+BOXES = "() => __t.textBoxes()"
 
 
 def write(page, text, start=(300, 200), end=(600, 260)):
@@ -97,8 +93,8 @@ def assert_same_boxes(mac, tablet, words):
     for page in (mac, tablet):
         wait_words(page, words)
     assert mac.evaluate(BOXES) == tablet.evaluate(BOXES)
-    tablet.evaluate("() => whiteboard.resync()")
-    tablet.wait_for_function("() => whiteboard.net.joined")
+    tablet.evaluate("() => __t.askAgain()")
+    tablet.wait_for_function("() => __t.joined()")
     wait_words(tablet, words)
     assert mac.evaluate(BOXES) == tablet.evaluate(BOXES)
 
@@ -162,7 +158,7 @@ def type_steps(page, words):
     for word in words:
         page.keyboard.type(word)
         page.wait_for_function(
-            "(w) => whiteboard.net.outbox.some((one) => (one.op.strokes || []).some((s) => (s.x || '').endsWith(w)))",
+            "(w) => __t.unsentTexts().some((x) => x.endsWith(w))",
             arg=word,
         )
 
@@ -184,7 +180,7 @@ def test_a_box_moved_offline_stays_when_it_was_deleted_meanwhile(browser, server
     mac, tablet = both_with_a_box(browser, server)
     go_offline(tablet)
     move_box(tablet)
-    tablet.wait_for_function("() => whiteboard.net.outbox.length > 0")
+    tablet.wait_for_function("() => !__t.allSent()")
     delete_box(mac)
     reconnect(tablet)
     assert_same_boxes(mac, tablet, [START])
@@ -204,19 +200,13 @@ def test_a_box_edited_and_then_deleted_offline_keeps_what_the_other_side_wrote(b
 def test_a_box_deleted_brought_back_and_edited_keeps_the_last_words_when_receipts_are_slow(browser, server):
     """删了框、撤销、再改字，回执这时才一条条到：平板自己显示的还是最后改的字，不是撤销出来的那份。"""
     mac, tablet = both_with_a_box(browser, server)
-    tablet.evaluate("""() => {
-      const { ws } = whiteboard.net;
-      const now = ws.onmessage;
-      const slow = [];
-      ws.onmessage = (event) => slow.push(event);
-      window.receive = () => { ws.onmessage = now; slow.forEach((event) => now(event)); };
-    }""")
+    tablet.evaluate("() => __t.holdReceipts()")
     delete_box(tablet)
     undo(tablet)
     wait_text(tablet, START)
     rewrite(tablet, "最后改的")
     wait_text(mac, "最后改的")
-    tablet.evaluate("() => receive()")
+    tablet.evaluate("() => __t.deliverHeld()")
     wait_delivered(tablet)
     assert_same_boxes(mac, tablet, ["最后改的"])
 
@@ -228,12 +218,9 @@ def test_a_box_written_and_deleted_offline_does_not_flash_back(browser, server):
     write(tablet, "写了又删", (300, 400), (600, 460))
     tablet.keyboard.press("Backspace")
     wait_words(tablet, [START])
-    tablet.evaluate("""() => {
-      window.seen = [];
-      whiteboard.on('synced', () => seen.push(whiteboard.state.strokes.map((s) => s.x)));
-    }""")
+    tablet.evaluate("() => __t.watchSync()")
     reconnect(tablet)
-    assert tablet.evaluate("() => seen") == [[START]]
+    assert tablet.evaluate("() => __t.textsOnSync()") == [[START]]
 
 
 def test_a_box_deleted_offline_is_deleted_when_nobody_else_touched_it(browser, server):
@@ -314,7 +301,7 @@ def test_wifi_that_drops_unnoticed_while_typing(browser, server, make_gate):
     gate.freeze()
     type_steps(tablet, ["第一", "第二", "第三"])
     tablet.keyboard.press("Escape")
-    tablet.wait_for_function("() => !whiteboard.net.joined", timeout=25_000)
+    tablet.wait_for_function("() => !__t.joined()", timeout=25_000)
     mac.wait_for_function("() => !document.querySelector('#ui .text-lock')", timeout=25_000)
     rewrite(mac, "别人写的")
     wait_delivered(mac)
@@ -408,7 +395,7 @@ def test_moving_and_writing_at_the_same_time_keeps_both(browser, server):
     go_offline(tablet)
     before = corner(tablet)
     move_box(tablet)
-    tablet.wait_for_function("() => whiteboard.net.outbox.length > 0")
+    tablet.wait_for_function("() => !__t.allSent()")
     moved = corner(tablet)
     assert moved != before
     rewrite(mac, "买两盒牛奶")
@@ -433,7 +420,7 @@ def test_words_written_offline_replace_the_old_ones_when_nobody_else_wrote(brows
 def test_lost_receipts_and_a_restart_do_not_repeat_the_words(browser, server, make_server):
     """字都送到了、回执没到，Mac 应用又重开过，不记得收过什么：重发之后还是一个框、字不重复。"""
     mac, tablet = both_with_a_box(browser, server)
-    tablet.evaluate("() => (whiteboard.net.ws.onmessage = () => {})")
+    tablet.evaluate("() => __t.loseReceipts()")
     type_steps(tablet, ["第一", "第二", "第三"])
     tablet.keyboard.press("Escape")
     wait_text(mac, "第一第二第三")
@@ -467,12 +454,12 @@ def test_boards_changed_while_the_words_were_on_their_way(browser, server):
     go_online(tablet)
     tablet.wait_for_function("() => stuck.length > 0")
     new = new_board(mac)
-    tablet.wait_for_function("(id) => whiteboard.state.id === id", arg=new)
+    tablet.wait_for_function("(id) => __t.board().id === id", arg=new)
     tablet.evaluate("() => { const all = stuck; stuck = null; all.forEach((go) => go()); }")
     wait_delivered(tablet)
-    mac.evaluate("(id) => whiteboard.net.send({ t: 'sel', board: id, id })", old)
+    mac.evaluate("(id) => __t.chooseBoard(id)", old)
     for page in (mac, tablet):
-        page.wait_for_function("(id) => whiteboard.state.id === id", arg=old)
+        page.wait_for_function("(id) => __t.board().id === id", arg=old)
     assert_same_boxes(mac, tablet, ["别人写的第一第二第三"])
 
 
@@ -501,13 +488,13 @@ def test_an_old_connection_delivering_late_does_not_overwrite_newer_words(browse
 def test_a_deleted_box_does_not_come_back_when_its_receipt_was_lost(browser, server):
     """平板新建的框送到了、回执没到就断线，期间 Mac 删了它：平板重连时重发，框不能再回来。"""
     mac, tablet = open_pages(browser, server.port)
-    tablet.evaluate("() => (whiteboard.net.ws.onmessage = () => {})")  # 从这里起回执收不到
+    tablet.evaluate("() => __t.loseReceipts()")  # 从这里起回执收不到
     write(tablet, START)
     wait_text(mac, START)
     mac.wait_for_function("() => !document.querySelector('#ui .text-lock')")
     delete_box(mac)
     go_offline(tablet)
-    assert tablet.evaluate("() => whiteboard.net.outbox.length") > 0
+    assert not tablet.evaluate("() => __t.allSent()")
     reconnect(tablet)
     wait_strokes(tablet, 0)
     assert stroke_count(mac) == 0, "删掉的框又回来了"
@@ -516,7 +503,7 @@ def test_a_deleted_box_does_not_come_back_when_its_receipt_was_lost(browser, ser
 def test_a_box_kept_against_a_delete_comes_back_on_the_device_that_deleted_it(browser, server):
     """平板删了框，不知道 Mac 刚改过，所以框留下；这个结果没收到就断了线。连上之后平板上也要有这个框。"""
     mac, tablet = both_with_a_box(browser, server)
-    tablet.evaluate("() => (whiteboard.net.ws.onmessage = () => {})")
+    tablet.evaluate("() => __t.loseReceipts()")
     rewrite(mac, "别人写的")
     wait_delivered(mac)
     delete_box(tablet)
@@ -536,26 +523,26 @@ def test_a_box_kept_against_a_delete_is_there_when_the_page_opens_the_board_agai
     wait_delivered(mac)
     old = current(mac)
     new = new_board(mac)
-    mac.evaluate("(id) => whiteboard.net.send({ t: 'sel', board: id, id })", old)
+    mac.evaluate("(id) => __t.chooseBoard(id)", old)
     for page in (mac, other):
-        page.wait_for_function("(id) => whiteboard.state.id === id", arg=old)
+        page.wait_for_function("(id) => __t.board().id === id", arg=old)
         wait_text(page, START)
     go_offline(other)
     delete_box(other)
     rewrite(mac, "别人写的")
     wait_delivered(mac)
-    other.evaluate("(id) => { whiteboard.open(id); }", new)
-    other.wait_for_function("(id) => whiteboard.net.boardId === id", arg=new)
+    other.evaluate("(id) => __t.openBoard(id)", new)
+    other.wait_for_function("(id) => __t.toldBoard() === id", arg=new)
     reconnect(other)
-    other.evaluate("(id) => whiteboard.open(id)", old)
+    other.evaluate("(id) => __t.openBoard(id)", old)
     wait_words(other, ["别人写的"])
 
 
 def test_a_board_cleared_once_is_not_cleared_again_by_a_resend(browser, server):
     """清空送到了、回执没到就断线：重发不能把 Mac 期间新写的也清掉。"""
     mac, tablet = both_with_a_box(browser, server)
-    tablet.evaluate("() => (whiteboard.net.ws.onmessage = () => {})")
-    tablet.evaluate("() => whiteboard.actions().onClear()")
+    tablet.evaluate("() => __t.loseReceipts()")
+    tablet.evaluate("() => __t.clearBoard()")
     wait_strokes(mac, 0)
     write(mac, "清空之后写的")
     wait_delivered(mac)

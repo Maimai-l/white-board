@@ -190,19 +190,19 @@ def go_offline(page):
     """断网。``set_offline`` 不会马上切断已经连上的 WebSocket，之后写的还送得出去，所以要另外关掉它，
     再等页面自己认出来断了。"""
     page.context.set_offline(True)
-    page.evaluate("() => whiteboard.net.ws.close()")
-    page.wait_for_function("() => whiteboard.net.status === 'offline'")
+    page.evaluate("() => __t.loseConnection()")
+    page.wait_for_function("() => __t.offline()")
 
 
 def go_online(page, timeout=15_000):
     """恢复网络，等连上（重试的间隔最长 3 秒）。"""
     page.context.set_offline(False)
-    page.wait_for_function("() => whiteboard.net.joined", timeout=timeout)
+    page.wait_for_function("() => __t.joined()", timeout=timeout)
 
 
 def wait_delivered(page, timeout=15_000):
     """写的都送到了：每一步都收到了回执，待发队列空了。要测「回执都到了之后才断线」也先等这个。"""
-    page.wait_for_function("() => whiteboard.net.joined && !whiteboard.net.outbox.length", timeout=timeout)
+    page.wait_for_function("() => __t.joined() && __t.allSent()", timeout=timeout)
 
 
 def reload(page):

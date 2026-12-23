@@ -28,7 +28,7 @@ from e2e.test_chrome import remote_ipad
 from e2e.test_lasso import mouse_path
 from e2e.test_text import EDITOR, TEXT_PK, drag, wait_text
 
-BOARD = "() => whiteboard.state.id"
+BOARD = "() => __t.board().id"
 UNSENT = '.notice:not(.leaving):has-text("部分内容无法同步")'
 # 三笔的位置，和它们在 iPad 屏幕上占的那一块。在屏幕正中：iPad 重新打开一块白板时把内容居中
 LINES = [[(540, y), (590, y + 20), (640, y)] for y in (300, 400, 500)]
@@ -40,7 +40,7 @@ def current(page):
 
 
 def wait_board(page, board, timeout=15_000):
-    page.wait_for_function("(id) => whiteboard.state.id === id", arg=board, timeout=timeout)
+    page.wait_for_function("(id) => __t.board().id === id", arg=board, timeout=timeout)
 
 
 def pick_board(mac, board):
@@ -103,9 +103,9 @@ def test_ink_written_offline_survives_a_restart_of_the_mac_app(browser, server, 
     go_offline(ipad)
     write_lines(ipad)
     server.stop()
-    mac.wait_for_function("() => whiteboard.net.status === 'offline'")
+    mac.wait_for_function("() => __t.offline()")
     make_server(port=server.port)
-    mac.wait_for_function("() => whiteboard.net.status === 'online'", timeout=15_000)
+    mac.wait_for_function("() => __t.online()", timeout=15_000)
     new = new_board(mac)
     go_online(ipad)
     wait_board(ipad, new)
@@ -136,7 +136,7 @@ def test_ink_the_mac_refuses_is_kept_and_said_and_sent_later(browser, server, mo
     ipad.wait_for_selector(UNSENT)
     assert ipad.locator(UNSENT).count() == 1, "三笔只说一次"
     # 刷新页面也不丢：待发队列停笔几秒后写进浏览器的缓存，等它写完
-    saved = "async () => ((await whiteboard.cache.loadPending()) || []).filter((one) => one.held).length === 3"
+    saved = "async () => (await __t.savedHeld()) === 3"
     assert poll_page(ipad, saved, timeout=15_000)
     ipad.reload()
     wait_board(ipad, new)
@@ -155,8 +155,8 @@ def test_ink_for_a_board_deleted_for_good_is_not_dropped_silently(browser, serve
     go_offline(ipad)
     write_lines(ipad)
     new = new_board(mac)
-    mac.evaluate("(id) => { for (const t of ['delboard', 'purge']) whiteboard.net.send({ t, board: id }); }", old)
-    mac.wait_for_function("(id) => !whiteboard.ui.boards.some((one) => one.id === id)", arg=old)
+    mac.evaluate("(id) => __t.purgeBoard(id)", old)
+    mac.wait_for_function("(id) => !__t.boards().some((one) => one.id === id)", arg=old)
     go_online(ipad)
     wait_board(ipad, new)
     ipad.wait_for_selector(f'{UNSENT}:has-text("那块白板已经彻底删除")')
@@ -184,13 +184,13 @@ def lift(page, points=REST):
 
 def told_to_switch(page, board):
     """等「换到 ``board``」这条消息到了这台设备（笔还按着，屏幕上可能还没换）。"""
-    page.wait_for_function("(id) => whiteboard.net.boardId === id", arg=board)
+    page.wait_for_function("(id) => __t.toldBoard() === id", arg=board)
 
 
 def x_span(page):
     """白板上唯一那一笔横向有多宽（世界单位）。"""
     return page.evaluate(
-        "() => { const x = whiteboard.state.strokes[0].p.filter((_, i) => i % 3 === 0); return Math.max(...x) - Math.min(...x); }"
+        "() => { const x = __t.strokes()[0].p.filter((_, i) => i % 3 === 0); return Math.max(...x) - Math.min(...x); }"
     )
 
 
@@ -232,13 +232,9 @@ def test_ink_still_being_written_is_not_shown_live_on_the_next_board(browser, se
     """写到一半换了白板，接着写的那一段不发实时笔迹：看着新白板的 Mac 上不会闪出来。"""
     mac, ipad = open_mac(browser, server.port), remote_ipad(browser, server.port)
     old = current(mac)
-    mac.evaluate("""() => {
-      const { net } = whiteboard, { onMessage } = net;
-      window.live = [];
-      net.onMessage = (msg) => { if (msg.t === 'live') live.push([net.boardId, msg.phase]); onMessage(msg); };
-    }""")
+    mac.evaluate("() => __t.watchLive()")
     begin(ipad)
-    mac.wait_for_function("() => live.length > 1")
+    mac.wait_for_function("() => __t.liveBoards().length > 1")
     new = new_board(mac)
     told_to_switch(ipad, new)
     for x, y in REST:
@@ -249,7 +245,7 @@ def test_ink_still_being_written_is_not_shown_live_on_the_next_board(browser, se
     wait_delivered(ipad)
     pick_board(mac, old)
     wait_strokes(mac, 1)
-    assert not mac.evaluate("(id) => live.filter(([board]) => board === id)", new)
+    assert not mac.evaluate("() => __t.liveBoards()").count(new)
 
 
 def test_an_unfinished_stroke_is_kept_when_the_pen_never_reports_lifting(browser, server):
@@ -296,7 +292,7 @@ def test_text_being_typed_stays_on_its_board(browser, server):
     ipad.wait_for_selector(EDITOR)
     ipad.keyboard.type("第一句")
     wait_text(mac, "第一句")
-    ipad.evaluate("() => (whiteboard.text.sync = () => {})")  # 换白板时后半句还没到同步的时候
+    ipad.evaluate("() => __t.holdTyping()")  # 换白板时后半句还没到同步的时候
     ipad.keyboard.type("第二句")
     new = new_board(mac)
     wait_board(ipad, new)
@@ -309,14 +305,12 @@ def test_text_being_typed_stays_on_its_board(browser, server):
 # ----------------------------------------------------- 一步动了很多笔（A3）
 
 # 第 k 批 1000 笔短线，每批 20 行、每行 50 笔
-FILL = """(k) => whiteboard.insertStrokes([...Array(1000)].map((_, i) => {
+FILL = """(k) => __t.addStrokes([...Array(1000)].map((_, i) => {
   const x = (i % 50) * 20, y = (k * 20 + Math.floor(i / 50)) * 12;
   return { id: `u${k}-${i}`, tool: 'pen', color: '#000000', w: 3, p: [x, y, .5, x + 9, y + 5, .5] };
 }))"""
 # 每一笔的编号和起点，两台设备逐个比
-PLACES = (
-    "() => whiteboard.state.strokes.map((s) => `${s.id}@${Math.round(s.p[0])},${Math.round(s.p[1])}`).sort().join(' ')"
-)
+PLACES = "() => __t.strokePlaces()"
 
 
 def filled(browser, server, batches):
@@ -326,7 +320,7 @@ def filled(browser, server, batches):
         mac.evaluate(FILL, k)
         wait_delivered(mac)
     wait_strokes(ipad, batches * 1000, 15_000)
-    mac.evaluate("() => whiteboard.fit()")
+    mac.evaluate("() => __t.fitAll()")
     return mac, ipad
 
 
@@ -337,13 +331,13 @@ def assert_same_everywhere(mac, ipad, count):
     wait_strokes(ipad, count, 15_000)
     want = mac.evaluate(PLACES)
     ipad.wait_for_function(f"(want) => ({PLACES})() === want", arg=want, timeout=15_000)
-    ipad.evaluate("() => whiteboard.resync()")
-    ipad.wait_for_function(f"(want) => whiteboard.net.joined && ({PLACES})() === want", arg=want, timeout=15_000)
+    ipad.evaluate("() => __t.askAgain()")
+    ipad.wait_for_function(f"(want) => __t.joined() && ({PLACES})() === want", arg=want, timeout=15_000)
 
 
 def test_undoing_a_clear_of_three_thousand_strokes_brings_them_all_back(browser, server):
     mac, ipad = filled(browser, server, 3)
-    mac.evaluate("() => whiteboard.actions().onClear()")
+    mac.evaluate("() => __t.clearBoard()")
     wait_strokes(ipad, 0, 9000)
     mac.keyboard.press("ControlOrMeta+z")  # 按一次就全回来
     assert_same_everywhere(mac, ipad, 3000)
@@ -354,17 +348,17 @@ def test_undoing_a_clear_of_three_thousand_strokes_brings_them_all_back(browser,
 def test_moving_copying_and_deleting_six_thousand_strokes_reaches_the_other_device(browser, server):
     """圈住 6000 笔，拖开、复制一份、删掉、撤销：每一步都是一步，另一台上一笔不少。"""
     mac, ipad = filled(browser, server, 6)
-    corner = "([x, y]) => { const r = whiteboard.input.rect(), p = whiteboard.viewport.toScreen(x, y); return [p[0] + r.left, p[1] + r.top]; }"
+    corner = "([x, y]) => __t.toWindow(x, y)"
     mac.keyboard.press("v")
     around = [(-12, -12), (1005, -12), (1005, 1450), (-12, 1450), (-12, -12)]
     mouse_path(mac, [mac.evaluate(corner, point) for point in around])
     middle = mac.evaluate(corner, [405, 602])
     drag(mac, middle, (middle[0] + 60, middle[1]))
-    assert mac.evaluate("() => whiteboard.state.byId.get('u5-0').p[0]") > 10, "没有拖动"
+    assert mac.evaluate("() => __t.strokes().find((s) => s.id === 'u5-0').p[0]") > 10, "没有拖动"
     assert_same_everywhere(mac, ipad, 6000)
     mac.keyboard.press("ControlOrMeta+z")
     assert_same_everywhere(mac, ipad, 6000)
-    assert mac.evaluate("() => whiteboard.state.byId.get('u5-0').p[0]") == 0, "撤销没有一次全部回到原位"
+    assert mac.evaluate("() => __t.strokes().find((s) => s.id === 'u5-0').p[0]") == 0, "撤销没有一次全部回到原位"
 
     mac.keyboard.press("ControlOrMeta+d")
     assert_same_everywhere(mac, ipad, 12000)
@@ -387,7 +381,7 @@ def test_undoing_a_big_clear_also_works_with_an_older_mac_app(browser, server, m
 
     monkeypatch.setattr(BoardRuntime, "apply", older)
     mac, ipad = filled(browser, server, 3)
-    mac.evaluate("() => whiteboard.actions().onClear()")
+    mac.evaluate("() => __t.clearBoard()")
     wait_strokes(ipad, 0, 9000)
     mac.keyboard.press("ControlOrMeta+z")
     assert_same_everywhere(mac, ipad, 3000)

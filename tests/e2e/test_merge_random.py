@@ -17,10 +17,11 @@ from e2e.support import open_mac, open_touch, poll_page, wait_delivered
 # 只换掉网，别的都是真的。每台设备的网有几种坏法（见 NETWORK 里的 break）和几种恢复的样子（heal）
 NETWORK = """() => {
   const Real = WebSocket;
-  const net = (window.__net = { up: true, held: null, deaf: false, limbo: null });
+  const net = (window.__net = { up: true, held: null, deaf: null, now: null });
   window.WebSocket = class extends Real {
     constructor(...args) {
       super(...args);
+      net.now = this;
       if (!net.up) super.close();
     }
     send(text) {
@@ -39,15 +40,15 @@ NETWORK = """() => {
       return super.onmessage;
     }
   };
-  const reconnect = () => { net.up = true; whiteboard.net.connect(true); };
+  const reconnect = () => { net.up = true; __t.reconnect(); };
   const deliver = (held) => { for (const text of held.texts) if (held.ws.readyState === 1) Real.prototype.send.call(held.ws, text); };
   net.break = {
     // 断了，页面马上知道
-    cut: () => { net.up = false; whiteboard.net.ws.close(); whiteboard.net._lost(); },
+    cut: () => { net.up = false; __t.loseConnection({ noticed: true }); },
     // 断了，页面还不知道：写的都进了这条连接，两边都收不到
-    stall: () => { net.held = { ws: whiteboard.net.ws, texts: [] }; net.deaf = net.held.ws; },
+    stall: () => { net.held = { ws: net.now, texts: [] }; net.deaf = net.held.ws; },
     // 写的送得到，回执和别人的改动收不到
-    deaf: () => { net.deaf = whiteboard.net.ws; },
+    deaf: () => { net.deaf = net.now; },
   };
   net.heal = {
     plain: () => { const { held } = net; net.held = net.deaf = null; if (held) Real.prototype.close.call(held.ws); reconnect(); },
@@ -61,7 +62,7 @@ NETWORK = """() => {
       net.held = null;
       if (held) {
         const late = setInterval(() => {
-          if (!whiteboard.net.joined) return;
+          if (!__t.joined()) return;
           clearInterval(late);
           deliver(held);
           Real.prototype.close.call(held.ws);
@@ -73,25 +74,24 @@ NETWORK = """() => {
 
 # 一步改动。返回改之前、改之后这台上有哪些字：一次读出来，分两次读的话中间可能收到别的设备的改动
 ACT = """([kind, pick, at, cut, word, id]) => {
-  const pad = whiteboard;
-  const words = () => pad.state.strokes.map((s) => s.x || '').join('');
+  const boxes = () => __t.strokes().filter((s) => s.tool === 'text').sort((a, b) => (a.id < b.id ? -1 : 1));
+  const words = () => boxes().map((s) => s.x).join('');
   const before = words();
-  const boxes = pad.state.strokes.filter((s) => s.tool === 'text').sort((a, b) => (a.id < b.id ? -1 : 1));
-  const box = boxes[pick % Math.max(boxes.length, 1)];
-  const sized = (s, x) => ({ ...s, x, b: undefined, br: undefined });
-  if (kind === 'undo') pad.undo();
-  else if (kind === 'redo') pad.redo();
+  const all = boxes();
+  const box = all[pick % Math.max(all.length, 1)];
+  if (kind === 'undo') __t.undo();
+  else if (kind === 'redo') __t.redo();
   else if (kind === 'new' || !box) {
-    pad.insertStrokes([{ id, tool: 'text', color: '#000000', w: 1, p: [at * 9, pick * 7, 0, at * 9 + 300, pick * 7 + 40, 0], x: word, fs: 18 }]);
+    __t.addStrokes([{ id, tool: 'text', color: '#000000', w: 1, p: [at * 9, pick * 7, 0, at * 9 + 300, pick * 7 + 40, 0], x: word, fs: 18 }]);
   } else if (kind === 'write') {
     const from = at % (box.x.length + 1);
-    pad.updateStrokes([sized(box, box.x.slice(0, from) + word + box.x.slice(from + cut))]);
-  } else if (kind === 'move') pad.updateStrokes([{ ...box, p: box.p.map((v, i) => (i % 3 === 0 ? v + at + 1 : v)) }]);
-  else if (kind === 'color') pad.updateStrokes([{ ...box, color: ['#ff0000', '#00aa00', '#0000ff'][at % 3] }]);
-  else if (kind === 'remove') pad.deleteStrokes([box.id]);
+    __t.changeTexts([{ id: box.id, x: box.x.slice(0, from) + word + box.x.slice(from + cut), b: undefined, br: undefined }]);
+  } else if (kind === 'move') __t.changeTexts([{ id: box.id, p: box.p.map((v, i) => (i % 3 === 0 ? v + at + 1 : v)) }]);
+  else if (kind === 'color') __t.changeTexts([{ id: box.id, color: ['#ff0000', '#00aa00', '#0000ff'][at % 3] }]);
+  else if (kind === 'remove') __t.removeStrokes([box.id]);
   return [before, words()];
 }"""
-STATE = """() => JSON.stringify(whiteboard.state.strokes.filter((s) => s.tool === 'text')
+STATE = """() => JSON.stringify(__t.strokes().filter((s) => s.tool === 'text')
   .sort((a, b) => (a.id < b.id ? -1 : 1))
   .map((s) => [s.id, s.x, s.b || [], s.color, s.fs, s.p.map((v) => Math.round(v * 5))]))"""
 
@@ -116,8 +116,8 @@ def test_whatever_happens_every_device_agrees_and_no_word_is_lost(browser, serve
     pages = [open_mac(browser, server.port), *(open_touch(browser, server.port) for _ in range(2))]
     for page in pages:
         page.evaluate(NETWORK)
-        page.evaluate("() => whiteboard.net.connect(true)")
-        page.wait_for_function("() => whiteboard.net.joined")
+        page.evaluate("() => __t.reconnect()")
+        page.wait_for_function("() => __t.joined()")
     broken = [False] * len(pages)
     written, deleted, log = set(), set(), []
 
@@ -137,7 +137,7 @@ def test_whatever_happens_every_device_agrees_and_no_word_is_lost(browser, serve
         log.append((who, table, how))
         pages[who].evaluate(f"() => __net.{table}.{how}()")
         if table == "heal":
-            pages[who].wait_for_function("() => whiteboard.net.joined", timeout=15_000)
+            pages[who].wait_for_function("() => __t.joined()", timeout=15_000)
 
     def check():
         for who, page in enumerate(pages):
@@ -152,7 +152,7 @@ def test_whatever_happens_every_device_agrees_and_no_word_is_lost(browser, serve
         assert not lost, f"没人删过的字不见了：{lost}\n{story}"
         assert len(words) == len(set(words)), f"有字重复了\n{story}"
         for page in pages:
-            page.evaluate("() => whiteboard.resync()")
+            page.evaluate("() => __t.askAgain()")
         assert settled(pages, story) == want, f"再同步一次变了\n{story}"
 
     for _ in range(3):

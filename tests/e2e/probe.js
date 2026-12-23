@@ -120,6 +120,66 @@
   /** 写的、擦的都收到了回执。 */
   const allSent = () => whiteboard.net.outbox.length === 0;
 
+  /** 页面知道自己断线了。 */
+  const offline = () => whiteboard.net.status === "offline";
+
+  /** 连上了，而且这块白板的内容已经到齐：可以照常收发。 */
+  const joined = () => whiteboard.net.joined;
+
+  /** 还没有回执的操作里，文字框写着的那些字（框一样的每一步各算一次）。 */
+  const unsentTexts = () => whiteboard.net.outbox.flatMap((one) => (one.op.strokes || []).map((s) => s.x || ""));
+
+  /** 浏览器缓存里存着几步没送到、留在这台设备上的操作：刷新之后靠它。 */
+  const savedHeld = async () => ((await whiteboard.cache.loadPending()) || []).filter((one) => one.held).length;
+
+  /** 连接断掉。页面过一会儿才从 WebSocket 那里知道；``noticed`` 时马上就知道。 */
+  function loseConnection({ noticed = false } = {}) {
+    whiteboard.net.ws.close();
+    if (noticed) whiteboard.net._lost();
+  }
+
+  /** 不等重试的间隔，马上换一条新连接。 */
+  const reconnect = () => whiteboard.net.connect(true);
+
+  /** 重新向服务端要一次这块白板。 */
+  const askAgain = () => whiteboard.resync();
+
+  /** 从现在起这条连接上什么都收不到（发得出去）：回执丢了。换一条连接就好了。 */
+  function loseReceipts() {
+    whiteboard.net.ws.onmessage = () => {};
+  }
+
+  let late = null;
+
+  /** 收到的先攒着，``deliverHeld()`` 时再按顺序交给页面：回执来得慢。 */
+  function holdReceipts() {
+    const { ws } = whiteboard.net;
+    const now = ws.onmessage;
+    const messages = [];
+    ws.onmessage = (event) => messages.push(event);
+    late = () => {
+      ws.onmessage = now;
+      messages.forEach((event) => now(event));
+    };
+  }
+
+  const deliverHeld = () => late();
+
+  let live = [];
+
+  /** 从现在起记下收到了哪些白板上别人正在写的笔迹，用 ``liveBoards()`` 取。 */
+  function watchLive() {
+    const { net } = whiteboard;
+    const { onMessage } = net;
+    live = [];
+    net.onMessage = (msg) => {
+      if (msg.t === "live") live.push(net.boardId);
+      onMessage(msg);
+    };
+  }
+
+  const liveBoards = () => [...live];
+
   /** 收到服务端的第几步操作了：两台设备的这个数一样，板上的东西就该一样。 */
   const received = () => whiteboard.net.lastSeq;
 
@@ -152,6 +212,22 @@
     };
   }
 
+  /** 服务端让这台设备打开的是哪一块：笔还按着时，屏幕上可能还没换过去。 */
+  const toldBoard = () => whiteboard.net.boardId;
+
+  /** 页面自己打开一块白板（嵌入的手写板这样换题）。 */
+  function openBoard(id) {
+    whiteboard.open(id);
+  }
+
+  /** 不经过白板库，直接让所有设备换到这块白板。 */
+  const chooseBoard = (id) => whiteboard.net.send({ t: "sel", board: id, id });
+
+  /** 不经过白板库，直接把一块白板彻底删除。 */
+  function purgeBoard(id) {
+    for (const t of ["delboard", "purge"]) whiteboard.net.send({ t, board: id });
+  }
+
   /** 这台设备收到的白板名单，按服务端给的顺序；``file`` 是文档板的原件名。 */
   const boards = () =>
     whiteboard.ui.boards.map(({ id, name, kind, folder, trashed, doc }) => ({
@@ -176,6 +252,13 @@
 
   const strokeCount = () => whiteboard.state.strokes.length;
 
+  /** 每一笔的编号和起点，和上下顺序无关：两台设备逐个比。 */
+  const strokePlaces = () =>
+    whiteboard.state.strokes
+      .map((s) => `${s.id}@${Math.round(s.p[0])},${Math.round(s.p[1])}`)
+      .sort()
+      .join(" ");
+
   /** 第 ``index`` 笔的起点在窗口上的位置。 */
   function strokeStart(index = 0) {
     const [x, y] = whiteboard.state.strokes[index].p;
@@ -191,6 +274,15 @@
 
   /** 往板上加这几笔，照常发给别的设备：造出界面上写不出来的笔画（旧数据、别的程序写的）。 */
   const addStrokes = (list) => whiteboard.insertStrokes(copy(list));
+
+  /** 按编号删掉几笔。 */
+  const removeStrokes = (ids) => whiteboard.deleteStrokes(ids);
+
+  const undo = () => whiteboard.undo();
+  const redo = () => whiteboard.redo();
+
+  /** 菜单里的「清空」。 */
+  const clearBoard = () => whiteboard.actions().onClear();
 
   /**
    * 橡皮用例的起点：板上只剩一条很宽的横向笔画 ``band``，工具切到像素橡皮，
@@ -261,6 +353,35 @@
     strokes()
       .filter((s) => s.tool === "text")
       .map(({ x, p, fs, color, b, br }) => ({ x, p, fs, color, b: b || null, br: br || null }));
+
+  /** 每个文字框的编号、字和画出来的范围（白板坐标），按编号排。 */
+  const textBoxes = () =>
+    whiteboard.state.strokes
+      .filter((s) => s.tool === "text")
+      .map((s) => {
+        const b = whiteboard.strokeBBox(s);
+        return { id: s.id, x: s.x, box: [b.x0, b.y0, b.x1, b.y1] };
+      })
+      .sort((a, b) => (a.id < b.id ? -1 : 1));
+
+  /** 改几个文字框：``[{ id, 要改的字段 }]``，别的照旧；写 undefined 是去掉那个字段。算一步。 */
+  const changeTexts = (list) =>
+    whiteboard.updateStrokes(list.map(({ id, ...changes }) => ({ ...whiteboard.state.byId.get(id), ...changes })));
+
+  /** 编辑器里打的字先不同步出去：造出「还没到同步的时候」。 */
+  function holdTyping() {
+    whiteboard.text.sync = () => {};
+  }
+
+  let arrived = [];
+
+  /** 从现在起记下每次和服务端对齐的那一刻，板上有哪些字；用 ``textsOnSync()`` 取。 */
+  function watchSync() {
+    arrived = [];
+    whiteboard.on("synced", () => arrived.push(texts().map((t) => t.x)));
+  }
+
+  const textsOnSync = () => copy(arrived);
 
   /**
    * 第一个文字框画成哪几行：每行的字 ``text``，和这一行里粗的那几段 ``bold``。画布、编辑器都照这个分。
@@ -360,6 +481,9 @@
     whiteboard.emit("view");
   }
 
+  /** 缩到全部内容都看得见。 */
+  const fitAll = () => whiteboard.fit();
+
   /** 缩放换成 ``zoom``，画面正中不动。 */
   const zoomTo = (zoom) => whiteboard.zoom(zoom / scale());
 
@@ -418,12 +542,15 @@
 
   window.__t = {
     ...{ fire, stroke, sample, feed, drive, penAlong, writing, palmGuarded, liveStroke, fingersDown, dropCapture },
-    ...{ online, allSent, received, stayLocal, delayAcks },
-    ...{ board, boards, folders },
-    ...{ strokes, strokeCount, strokeStart, putStrokes, addStrokes, band, mask, maskChains, maskSizes, raster, render },
+    ...{ online, offline, joined, allSent, unsentTexts, savedHeld, received, stayLocal, delayAcks },
+    ...{ loseConnection, reconnect, askAgain, loseReceipts, holdReceipts, deliverHeld, watchLive, liveBoards },
+    ...{ board, toldBoard, openBoard, chooseBoard, purgeBoard, boards, folders },
+    ...{ strokes, strokeCount, strokePlaces, strokeStart, putStrokes, addStrokes, removeStrokes, undo, redo, clearBoard },
+    ...{ band, mask, maskChains, maskSizes, raster, render },
+    ...{ textBoxes, changeTexts, holdTyping, watchSync, textsOnSync },
     ...{ texts, textRows, textOnScreen, watchTexts, textsSeen, bodySizesKnown, hideTexts, missingTexts },
     ...{ tool, eraserMode, eraserCircle, picker, minimizePicker, nativeReady },
-    ...{ view, scale, viewStill, toBoard, toWindow, lookAt, zoomTo, lookAtPage, paperEdges, drawn, fullRedraws, center },
+    ...{ view, scale, viewStill, toBoard, toWindow, lookAt, fitAll, zoomTo, lookAtPage, paperEdges, drawn, fullRedraws, center },
     ...{ penSource, shellReport, record, stopRecording, replay },
   };
 })();
