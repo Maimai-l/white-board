@@ -51,4 +51,4 @@ def test_public_names():
         "serve_sdk",
         "__version__",
     }
-    assert inksync.__version__ == "0.3.0"
+    assert inksync.__version__ == "0.4.0"

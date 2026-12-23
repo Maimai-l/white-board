@@ -365,3 +365,4 @@ class Principal:
 | 2026-10-01 | 版本号更正：本接口属于 inksync 0.2.0，随白板应用 1.1.0 发布（此前误写为 2.0.0）。 |
 | 2026-10-17 | inksync 0.2.1：`mount` 增加 `allowed_origins`、`allowed_hosts`，握手前检查 `Origin` 和 `Host`；新增 `guard_middleware`。 |
 | 2026-10-17 | inksync 0.3.0：临时白板（`create_transient`、`drop_transient`、`is_transient`，快照中的 `transient`）；`detached` 事件；`exportPNG` 的 `background` 选项；修正 `exportPNG` 传入 `scale` 时边长上限失效的问题。 |
+| 2026-12-23 | inksync 0.4.0：`attached` 事件；`Hub.replace_board`；没有 `src` 的 `sheet` 图层画成空白页；画板的 `view` 事件；`update` 操作和 `updateStrokes`、`insertStrokes`、`deleteStrokes`；`setClaim` 的 `second`、`lift`；`selection.js`。有 `sheet` 图层的白板只能在页面上写。 |
