@@ -1,6 +1,5 @@
 {
   "screen.py": 2,
-  "support.py": 23,
   "test_audit_1222.py": 10,
   "test_audit_1222_offline.py": 7,
   "test_canvas.py": 53,
@@ -12,7 +11,6 @@
   "test_doc_pages.py": 25,
   "test_documents.py": 14,
   "test_embed.py": 4,
-  "test_eraser.py": 112,
   "test_export_dialog.py": 6,
   "test_export_dialog_v2.py": 7,
   "test_export_matches_screen.py": 3,
