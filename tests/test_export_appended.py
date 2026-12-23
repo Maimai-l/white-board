@@ -25,12 +25,12 @@ OBJECTS = {
 }
 
 
-def section(data, objects, table, previous=None, freed=None, packed=None, trailer=b"/Root 1 0 R"):
+def section(data, objects, table, previous=None, freed=(), packed=None, trailer=b"/Root 1 0 R", again=1):
     """在 ``data`` 后面写一批对象，再写一段交叉引用流（它自己是 ``table`` 号对象）。
 
-    ``packed`` 是 (编号, 里面的对象)：几个对象装在一个对象流里。``freed`` 是删掉的：{编号: 再用时是第几代}。
+    ``packed`` 是 (编号, 里面的对象)：几个对象装在一个对象流里。``freed`` 是删掉的编号，``again`` 是它们再用时的第几代。
     """
-    entries = {number: (0, 0, generation) for number, generation in (freed or {}).items()}
+    entries = {number: (0, 0, again) for number in freed}
     if packed:
         number, inside = packed
         bodies = list(inside.values())
@@ -147,21 +147,21 @@ GONE = b"%SECRET\n"
 DELETED = {
     "content": appended(
         ({**OBJECTS, 3: stream(GONE + b"1 0 0 rg 0 0 400 600 re f"), 9: NEW}, 50),
-        ({4: OBJECTS[4].replace(b"3 0 R", b"[3 0 R 10 0 R]"), 10: stream(BLOCK)}, 51, {"freed": {3: 1}}),
+        ({4: OBJECTS[4].replace(b"3 0 R", b"[3 0 R 10 0 R]"), 10: stream(BLOCK)}, 51, {"freed": (3,)}),
     ),
-    "look": appended(({**OBJECTS, 9: form(GONE + OLD_LOOK)}, 50), ({}, 51, {"freed": {9: 1}})),
+    "look": appended(({**OBJECTS, 9: form(GONE + OLD_LOOK)}, 50), ({}, 51, {"freed": (9,)})),
     "packed-look-of-a-note": appended(
         (
             {**OBJECTS, 4: OBJECTS[4].replace(b"8 0 R", b"8 0 R 10 0 R"), 9: NEW},
             50,
             {"packed": (20, {10: FIELD.replace(b"/Widget", b"/Square/Contents(SECRET)").replace(b"400", b"200")})},
         ),
-        ({}, 51, {"freed": {10: 1}}),
+        ({}, 51, {"freed": (10,)}),
     ),
     # 后来又用上的不算删掉。再用时是第 0 代：pdfium 不认别的代
     "used-again": appended(
         ({**OBJECTS, 3: stream(GONE + b"1 0 0 rg 0 0 400 600 re f"), 9: NEW}, 50),
-        ({}, 51, {"freed": {3: 0}}),
+        ({}, 51, {"freed": (3,), "again": 0}),
         ({3: OBJECTS[3]}, 52),
     ),
 }
