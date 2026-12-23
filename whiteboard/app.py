@@ -251,7 +251,10 @@ class NativeApi:
         # 停下要先等连接断开，最多两秒：先存一次，这期间退出、断电也不丢刚写的
         if not self.server.try_save("app._change_data_dir：换目录之前"):
             # 现在换过去，没存上的笔迹就丢了
-            self._page.say("因白板无法保存没有更换存储目录\n请检查当前存储目录所在的磁盘")
+            advice = "请检查当前存储目录所在的磁盘"
+            if not self.config.data_dir.is_dir():  # 磁盘拔掉了
+                advice = "接好磁盘前退出会丢失没有保存的笔迹"
+            self._page.say(f"因白板无法保存没有更换存储目录\n{advice}")
             return None
         self.server.stop()
         messages: List[Any] = []

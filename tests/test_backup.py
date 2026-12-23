@@ -18,6 +18,7 @@ import sys
 import textwrap
 import threading
 import time
+import types
 import urllib.request
 from contextlib import contextmanager
 from pathlib import Path
@@ -494,9 +495,9 @@ def test_old_backups_are_deleted_whole_on_exfat(tmp_path, monkeypatch, caplog):
     config = make_config(tmp_path)
     library_with_a_big_original(config, 10)
     monkeypatch.setattr(backup, "to_keep", lambda names, *shares: set(sorted(names)[-1:]))
+    many_boards(config)  # 新的那份也有这么多板，旧的不算白板最多的
     old = backup.backup_if_upgraded(config, "1")
     for i in range(20):
-        (old / "boards" / f"b{i}.wbz").write_bytes(b"x")
         (old / "boards" / f"._b{i}.wbz").write_bytes(b"x")
     real = os.unlink
 
@@ -644,9 +645,11 @@ def asked_for(text: str) -> int:
     return int(re.search(r"需要 (\d+) MB 可用空间", text)[1]) * 1_000_000
 
 
-@pytest.mark.parametrize("room", [13, 24, 36, 60])
+@pytest.mark.parametrize("room", [17, 24, 36, 60])
 def test_every_later_upgrade_still_backs_up_the_boards(tmp_path, monkeypatch, room):
-    """不管一开始剩多少（MB）、带没带原件，以后每次升级白板都备份得了。"""
+    """不管一开始剩多少（MB）、带没带原件，以后每次升级白板都备份得了。
+
+    最近两份始终留着，所以磁盘至少要放得下三份白板。"""
     config = make_config(tmp_path)
     monkeypatch.setattr(backup, "MARGIN", 2_000_000)
     monkeypatch.setattr(backup, "RESERVE", 6_000_000)
@@ -716,27 +719,265 @@ def test_backups_that_would_not_make_enough_room_all_stay(tmp_path, monkeypatch)
     assert backup.backup_if_upgraded(config, "new", tell=told.append) is not None and told == []
 
 
-def test_the_last_backup_with_all_boards_never_gives_way(tmp_path, monkeypatch):
-    """后来的几份都缺板：再挤也留着白板齐全的最近一份。"""
+def several_backups(config: Config, clock: Clock, count: int) -> list[Path]:
+    made = []
+    for version in range(count):
+        clock.forward(days=1)
+        made.append(backup.backup_if_upgraded(config, str(version)))
+    return made
+
+
+def names_of(paths: list[Path]) -> list[str]:
+    return [path.name for path in paths]
+
+
+def everything_expendable_goes(monkeypatch, config: Config) -> None:
+    """磁盘一直放不下，又总以为删旧的有用：能淘汰的全被淘汰。"""
+    usage = shutil.disk_usage("/")
+    monkeypatch.setattr(
+        backup.shutil, "disk_usage", lambda path: usage._replace(free=10**7 - len(upgrades(config)) * 10**5)
+    )
+    monkeypatch.setattr(backup, "_freed_by", lambda root, folders, cluster: 10**10 if len(folders) > 1 else 10**5)
+
+
+def lose_boards(made: Path, how: str) -> None:
+    """最近一份备份几乎没有白板，看上去却不缺什么。"""
+    if how == "没有 boards":  # 恢复时在访达里把它拖走了
+        shutil.rmtree(made / "boards")
+    elif how == "空目录":
+        shutil.rmtree(made)
+        made.mkdir()
+    elif how == "没有白板文件":
+        for path in (made / "boards").iterdir():
+            path.unlink()
+    elif how == "只有一块板":  # 升级时别的板还没同步下来
+        for path in sorted((made / "boards").iterdir())[1:]:
+            path.unlink()
+    elif how == "缺板":
+        (made / "boards" / "b1.wbz").unlink()
+        (made / "missing.json").write_text('["boards/b1.wbz"]')
+
+
+@pytest.mark.parametrize("how", ["没有 boards", "空目录", "没有白板文件", "只有一块板", "缺板"])
+def test_good_backups_stay_when_the_latest_one_is_nearly_empty(tmp_path, monkeypatch, how):
+    """真有白板又齐全的最近两份、白板最多的一份始终留着，新的没写成也还有好的。"""
+    config = make_config(tmp_path)
+    many_boards(config)
+    without_links(monkeypatch)
+    made = several_backups(config, Clock(monkeypatch), 5)
+    lose_boards(made[-1], how)
+    everything_expendable_goes(monkeypatch, config)
+    assert backup.backup_if_upgraded(config, "new") is None
+    # 只有一块板的看不出不对，算齐全的：留它、前一份，前一份也是白板最多的
+    kept = made[3:] if how == "只有一块板" else made[2:4]
+    assert names_of(upgrades(config)) == names_of(kept)
+    assert len(list((made[3] / "boards").iterdir())) == 20
+
+
+def test_the_backup_with_the_most_boards_stays(tmp_path, monkeypatch):
+    """最近两份都只有一块板：再往前白板最多的那份还在。"""
+    config = make_config(tmp_path)
+    many_boards(config)
+    without_links(monkeypatch)
+    made = several_backups(config, Clock(monkeypatch), 6)
+    for nearly_empty in made[-2:]:
+        lose_boards(nearly_empty, "只有一块板")
+    everything_expendable_goes(monkeypatch, config)
+    assert backup.backup_if_upgraded(config, "new") is None
+    assert names_of(upgrades(config)) == names_of(made[3:])
+
+
+def test_many_nearly_empty_backups_do_not_push_out_the_good_one(tmp_path, monkeypatch):
+    """磁盘不满，按份数淘汰：以后每次升级都只有一块板，白板最多的那份一直留着。"""
     config = make_config(tmp_path)
     many_boards(config)
     without_links(monkeypatch)
     clock = Clock(monkeypatch)
-    good = []
-    for version in range(4):
+    good = several_backups(config, clock, 1)[0]
+    for path in sorted((config.data_dir / "boards").iterdir())[1:]:
+        path.unlink()
+    several_backups(config, clock, 60)
+    assert len(list((good / "boards").iterdir())) == 20
+
+
+def test_a_backup_with_all_originals_never_gives_way(tmp_path, monkeypatch):
+    """后来的几份放不下原件：再挤也留着带原件的最近一份，原件也还在。"""
+    config = make_config(tmp_path)
+    small_boards_and_big_originals(config)
+    without_links(monkeypatch)
+    clock = Clock(monkeypatch)
+    made = several_backups(config, clock, 2)
+    for path in (config.data_dir / "docs").iterdir():
+        path.rename(tmp_path / path.name)
+    (config.data_dir / "docs").rmdir()  # 没有 docs/：后来的都不带原件
+    made += several_backups(config, clock, 4)
+    everything_expendable_goes(monkeypatch, config)
+    assert backup.backup_if_upgraded(config, "new") is None
+    assert names_of(upgrades(config)) == names_of([made[1], *made[-2:]])
+    assert len(originals(made[1])) == 3
+
+
+def test_the_backup_that_unchanged_boards_are_shared_with_stays(tmp_path, monkeypatch):
+    """有硬链接的磁盘：没变的白板正要和上一份共用，上一份缺了板也不能删。"""
+    config = make_config(tmp_path)
+    many_boards(config)
+    without_clone(monkeypatch)
+    made = several_backups(config, Clock(monkeypatch), 5)
+    lose_boards(made[-1], "缺板")
+    (config.data_dir / "boards" / "new.wbz").write_bytes(b"x")  # 有一块要真的写
+    everything_expendable_goes(monkeypatch, config)
+    assert backup.backup_if_upgraded(config, "new") is None
+    assert names_of(upgrades(config)) == names_of(made[2:])
+
+
+@pytest.mark.parametrize("links", [True, False], ids=["有硬链接", "没有硬链接"])
+def test_deleting_stops_when_it_frees_nothing(tmp_path, monkeypatch, caplog, links):
+    """删掉的还被本地快照占着，或者进了网盘的回收站：不能一份接一份删下去。"""
+    config = make_config(tmp_path)
+    many_boards(config)
+    without_links(monkeypatch) if not links else without_clone(monkeypatch)
+    monkeypatch.setattr(backup, "SETTLE", 0.2)
+    clock, made = Clock(monkeypatch), []
+    for board in range(5):
         clock.forward(days=1)
-        good.append(backup.backup_if_upgraded(config, str(version)))
-        if version >= 1:
-            (good.pop() / "missing.json").write_text('["boards/b1.wbz"]')
+        made.append(backup.backup_if_upgraded(config, f"v{board}"))
+        for path in (config.data_dir / "boards").iterdir():
+            path.write_bytes(bytes([board]) * 200_000)
     usage = shutil.disk_usage("/")
+    monkeypatch.setattr(backup.shutil, "disk_usage", lambda path: usage._replace(free=26_000_000))
+    monkeypatch.setattr(backup, "MARGIN", 24_000_000)
+    told = []
+    assert backup.backup_if_upgraded(config, "new", tell=told.append) is None
+    assert names_of(upgrades(config)) == names_of(made[1:])
+    assert told[0].startswith("因磁盘空间不足没有备份白板\n需要 ")
+    assert "磁盘却没有多出地方" in caplog.text
+
+
+def test_space_that_is_freed_a_little_later_counts(tmp_path, monkeypatch):
+    """有的磁盘删完过一会儿才报出腾出来的空间。"""
+    config = make_config(tmp_path)
+    small_boards_and_big_originals(config)
+    disk = ExFat(monkeypatch, config)
+    disk.leave(1_000_000_000)
+    clock = Clock(monkeypatch)
+    made = several_backups(config, clock, 5)
+    disk.leave(24_000_000)
+    real, answers = disk.free, []
+
+    def late():
+        """空间变大以后，头几次还答原来的。"""
+        now = real()
+        if answers and now > answers[0] and len(answers) < 6:
+            answers.append(now)
+            return answers[0]
+        answers[:1] = [now]
+        return now
+
+    monkeypatch.setattr(disk, "free", late)
+    new = backup.backup_if_upgraded(config, "new")
+    assert new is not None and len(answers) == 6
+    assert names_of(upgrades(config)) == names_of([*made[1:], new])
+
+
+def test_backups_that_share_everything_are_not_deleted_for_space(tmp_path, monkeypatch):
+    """有硬链接、白板都没变过：删旧备份腾不出地方，一份都不动。"""
+    config = make_config(tmp_path)
+    many_boards(config)
+    for path in (config.data_dir / "boards").iterdir():
+        path.write_bytes(b"x" * 1_000_000)
+    without_clone(monkeypatch)
+    made = several_backups(config, Clock(monkeypatch), 5)
+    (config.data_dir / "boards" / "new.wbz").write_bytes(b"x" * 5_000_000)
+    usage = shutil.disk_usage("/")
+    monkeypatch.setattr(backup.shutil, "disk_usage", lambda path: usage._replace(free=backup.MARGIN))
+    assert backup.backup_if_upgraded(config, "new") is None
+    assert names_of(upgrades(config)) == names_of(made)
+
+
+def test_older_backups_do_not_give_way_for_originals(tmp_path, monkeypatch):
+    """原件不急：放不下就不带，不为它删旧备份。"""
+    config = make_config(tmp_path)
+    small_boards_and_big_originals(config)
+    monkeypatch.setattr(backup, "RESERVE", 1_000_000)
+    disk = ExFat(monkeypatch, config)
+    disk.leave(1_000_000_000)
+    clock = Clock(monkeypatch)
+    (config.data_dir / "docs").rename(tmp_path / "docs")
+    made = several_backups(config, clock, 5)
+    (tmp_path / "docs").rename(config.data_dir / "docs")
+    disk.leave(28_000_000)  # 白板放得下；再删掉两三份，原件也就放得下了
+    clock.forward(days=1)
+    told = []
+    new = backup.backup_if_upgraded(config, "new", tell=told.append)
+    assert originals(new) is None and "没有备份 PDF 原件" in told[0]
+    assert names_of(upgrades(config)) == names_of([*made, new])
+
+
+def test_originals_leave_room_for_all_the_backups_that_will_be_kept(tmp_path, monkeypatch):
+    """每份白板占 7 MB 多：再放得下三份不够，再放得下七份才带原件。"""
+    config = make_config(tmp_path)
+    small_boards_and_big_originals(config)
+    monkeypatch.setattr(backup, "RESERVE", 1_000_000)
+    disk = ExFat(monkeypatch, config, 256 * 1024)
+    for room, carried in ((60_000_000, False), (120_000_000, True)):
+        shutil.rmtree(config.data_dir / "backups", ignore_errors=True)
+        disk.leave(room)
+        made = backup.backup_if_upgraded(config, str(room))
+        assert (originals(made) is not None) == carried
+
+
+def test_originals_need_no_room_for_later_boards_where_files_are_shared(tmp_path, monkeypatch):
+    """能硬链接的磁盘（普通的 Mac 磁盘）：每份备份不是完整的一遍，不用留八份白板的地方。"""
+    config = make_config(tmp_path)
+    small_boards_and_big_originals(config)
+    without_clone(monkeypatch)
+    monkeypatch.setattr(backup, "RESERVE", 1_000_000)
+    monkeypatch.setattr(backup, "MARGIN", 1_000_000)
+    # docs/ 在别的磁盘上：链接不过去，要真的写一遍
+    real, link = backup._Copy._is_free, backup._link
     monkeypatch.setattr(
-        backup.shutil,
-        "disk_usage",
-        lambda path: usage._replace(free=10**9 if len(upgrades(config)) < 2 else 0),
+        backup._Copy, "_is_free", lambda self, source, shared, original=False: real(self, source, shared)
     )
-    monkeypatch.setattr(backup, "_freed_by", lambda *args: 10**9, raising=False)
-    made = backup.backup_if_upgraded(config, "new")
-    assert upgrades(config) == [*good, made]
+    monkeypatch.setattr(backup, "_link", lambda source, target: "docs" not in source.parts and link(source, target))
+    disk = 1_000_000 + 12_500_000 + 700_000 + 500_000
+    usage = shutil.disk_usage("/")
+
+    def free(path):
+        copied = [path for path in (config.data_dir / "backups").rglob("*") if path.is_file()]
+        return usage._replace(free=disk - sum(path.stat().st_size for path in copied))
+
+    monkeypatch.setattr(backup.shutil, "disk_usage", free)
+    assert len(originals(backup.backup_if_upgraded(config, "1"))) == 3
+
+
+@pytest.mark.parametrize(
+    "taken, unit, size",
+    [
+        (256, 512, 128 * 1024),  # macOS 上的 exFAT：statvfs 只说 512
+        (2048, 4096, 256 * 1024),  # 有的网盘说一个字节占 1 MB
+        (0, 65536, 65536),  # 占多少不知道的，看 statvfs
+        (0, 512, 4096),
+    ],
+)
+def test_the_space_a_small_file_takes_is_measured(tmp_path, monkeypatch, taken, unit, size):
+    real = Path.stat
+
+    def stat(path, **kwargs):
+        if path.name == ".size-probe":
+            return types.SimpleNamespace(st_blocks=taken, st_mode=0o100644)
+        return real(path, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat)
+    monkeypatch.setattr(backup.os, "statvfs", lambda folder: types.SimpleNamespace(f_frsize=unit))
+    assert backup._cluster(tmp_path) == size
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_nothing_of_the_measurements_stays_in_the_backup(tmp_path):
+    config = make_config(tmp_path)
+    many_boards(config)
+    made = backup.backup_if_upgraded(config, "1")
+    assert [path.name for path in made.iterdir() if path.name != "docs"] == ["boards"]
 
 
 @pytest.mark.parametrize("convert", [False, True], ids=["升级", "1.0.x 转换格式"])
@@ -764,12 +1005,12 @@ def test_the_space_asked_for_the_boards_is_enough(tmp_path, monkeypatch, convert
 def test_the_space_asked_for_the_originals_is_enough(tmp_path, monkeypatch, earlier):
     config = make_config(tmp_path)
     small_boards_and_big_originals(config)
-    disk, clock, told = ExFat(monkeypatch, config, 1024 * 1024), Clock(monkeypatch), []  # 一份白板 30 MB
+    disk, clock, told = ExFat(monkeypatch, config, 256 * 1024), Clock(monkeypatch), []  # 一份白板 7 MB 多
     originals_away = config.data_dir / "docs"
     originals_away.rename(tmp_path / "docs")
     disk.leave(1_000_000_000)
     for version in range(earlier):
-        clock.forward(days=7)
+        clock.forward(days=2)
         backup.backup_if_upgraded(config, str(version))
     (tmp_path / "docs").rename(originals_away)
     disk.leave(100_000_000)

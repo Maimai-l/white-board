@@ -66,6 +66,10 @@ MARGIN, RESERVE = 20 * 1024 * 1024, 200 * 1024 * 1024
 SPARE = 5 * 1024 * 1024
 # 复制时每这么多字节问一次要不要停下，每这么多字节真正写进磁盘一次（不攒到最后，否则停不下来）
 BLOCK, FLUSH = 4 << 20, 64 << 20
+# 一个文件最少占的地方超过这么多就不信：真的大盘最多 256 KB，有的网盘不管文件多小都报 1 MB
+MAX_CLUSTER = 256 * 1024
+# 删掉一份旧备份后，等磁盘报出腾出来的空间最多这么多秒：有的磁盘和网盘报得慢
+SETTLE = 2.0
 # 除 boards/ 以外要备份的文件
 FILES = ("index.json", "index.sqlite", "index.sqlite-wal", "space.json")
 # 正在写的和正在删的备份：以它们开头的都不是可用的备份
@@ -611,6 +615,8 @@ class _Copy:
         if self._urgent and not self._fits(needed):
             try:
                 self._evict(needed)
+            except BackupCancelled:
+                raise
             except Exception:  # noqa: BLE001 - 清不成时按放不下处理
                 log.exception("backup._make_room：没能多淘汰几份旧备份")
         if not self._fits(needed):
@@ -619,10 +625,11 @@ class _Copy:
     def _evict(self, needed: int) -> None:
         """白板放不下：从最旧的起再淘汰几份备份，放得下就停。全淘汰了也放不下时一份都不动。
 
-        白板齐全的最近一份、原件齐全的最近一份始终留着：新的写完整之前不能没有备份。"""
+        删了却没有腾出地方（被本地快照占着、进了网盘的回收站）就停手，不能一直删下去。
+        :func:`_precious` 说的那几份始终留着：新的可能写不成，它们里面也可能有坏的。"""
         root = self.tmp.parent
         folders = _dated(root)
-        keep = _last_complete(folders)
+        keep = _precious(folders)
         if self.links:
             keep.update(path.name for path in self.earlier[:1])  # 没变的白板正要和它共用
         spare = [path for path in folders if path.name not in keep]
@@ -631,9 +638,17 @@ class _Copy:
             return
         for path in spare:
             log.warning("backup._evict：磁盘放不下新的备份，多淘汰一份旧的：%s", path.name)
+            free, gain = shutil.disk_usage(root).free, _freed_by(root, [path], self._cluster)
             _retire(path)
             _clear_leftovers(root)
             _drop_unused_originals(self.data_dir, root, self.shares, self.tmp, self._used.values())
+            deadline = time.monotonic() + SETTLE
+            while gain and not self._fits(min(needed, free + gain // 2)):
+                self._check()
+                if time.monotonic() > deadline:
+                    log.warning("backup._evict：删了 %s，磁盘却没有多出地方，不再删了", path.name)
+                    return
+                time.sleep(0.05)
             if self._fits(needed):
                 return
 
@@ -773,7 +788,7 @@ def _abilities(folder: Path) -> Tuple[bool, bool]:
 def _cluster(folder: Path) -> int:
     """这个磁盘上一个文件最少占多少字节：文件都按它取整，exFAT 大盘上有 128 KB。
 
-    写一个字节再看占了多少：macOS 上 exFAT 的 ``statvfs`` 只说 512。"""
+    写一个字节再看占了多少：macOS 上 exFAT 的 ``statvfs`` 只说 512。超过 :data:`MAX_CLUSTER` 的不信。"""
     probe = folder / ".size-probe"
     try:
         with open(probe, "wb") as handle:
@@ -785,7 +800,7 @@ def _cluster(folder: Path) -> int:
             size = os.statvfs(folder).f_frsize
     finally:
         _remove_file(probe)
-    return max(size, 4096)
+    return min(max(size, 4096), MAX_CLUSTER)
 
 
 def _clone(source: Path, target: Path) -> bool:
@@ -859,10 +874,11 @@ def _tidy(
 
 
 def _prune(root: Path, newest: str, shares: bool) -> None:
-    """淘汰旧备份。``newest`` 时钟错了排在最前面也留着；带全了原件的最近一份也留着，
+    """淘汰旧备份。``newest`` 时钟错了排在最前面也留着；带全了原件的最近一份、白板最多的一份也留着，
     不管后来的几份为什么没带、没带全。"""
     folders = _dated(root)
-    keep = to_keep({*(path.name for path in folders), newest}, shares) | {newest} | _last_with_originals(folders)
+    keep = to_keep({*(path.name for path in folders), newest}, shares) | {newest}
+    keep |= _last_with_originals(folders) | _with_most_boards(folders)
     for path in folders:
         if path.name not in keep:
             _retire(path)
@@ -888,10 +904,24 @@ def _last_with_originals(folders: List[Path]) -> Set[str]:
     return {path.name for path in (complete or carrying)[-1:]}
 
 
-def _last_complete(folders: List[Path]) -> Set[str]:
-    """空间再紧也要留着的：白板齐全的最近一份，和原件齐全的最近一份。"""
-    complete = [path for path in folders if not _lacks(path, ("boards/", "spaces/"))]
-    return {path.name for path in (complete or folders)[-1:]} | _last_with_originals(folders)
+def _precious(folders: List[Path]) -> Set[str]:
+    """空间再紧也要留着的：真有白板而且齐全的最近两份、白板最多的一份、原件齐全的最近一份。
+
+    只留最近一份不够：升级时 ``boards/`` 可能还没同步下来，恢复时可能把里面的白板拖走了，
+    它看上去齐全，其实几乎是空的。"""
+    complete = [path for path in folders if _count_boards(path / "boards") and not _lacks(path, ("boards/", "spaces/"))]
+    return {path.name for path in complete[-2:]} | _with_most_boards(folders) | _last_with_originals(folders)
+
+
+def _with_most_boards(folders: List[Path]) -> Set[str]:
+    """白板最多的一份：先比用户自己的，再比各应用空间的，一样多时是最近的。都没有白板时一份也不算。"""
+    counts = [(_count_boards(path / "boards"), _count_boards(path / "spaces"), path.name) for path in folders]
+    return {name for own, spaces, name in sorted(counts)[-1:] if own or spaces}
+
+
+def _count_boards(folder: Path) -> int:
+    names = (name for _, _, files in os.walk(folder) for name in files)
+    return sum(name.endswith(".wbz") and not name.startswith("._") for name in names)
 
 
 def _lacks(folder: Path, prefix: Union[str, Tuple[str, ...]]) -> bool:

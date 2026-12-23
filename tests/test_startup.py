@@ -676,6 +676,47 @@ def test_strokes_that_cannot_be_saved_keep_the_folder_and_say_so(tmp_path, deskt
     assert drawn_in(tmp_path / "data") == ["last"]
 
 
+def test_unplugging_the_disk_says_that_quitting_loses_the_strokes(tmp_path, desktop, monkeypatch):
+    """白板库所在的磁盘拔掉了，还有没存上的笔迹：接好就能存上，退出就丢了。"""
+    config, away = make_config(tmp_path, 8539), tmp_path / "拔掉的"
+    monkeypatch.setattr(app, "PATIENCE", 20)
+
+    def use(window):
+        api, plug_in = window.options["js_api"], disk_full(monkeypatch)
+        draw(api.server)
+        (tmp_path / "data").rename(away)
+        window.answer = [str(tmp_path / "新目录")]
+        assert api.choose_data_dir() is None
+        window.until(lambda: window.messages, "没有更换的说明")
+        assert window.messages == [["因白板无法保存没有更换存储目录", "接好磁盘前退出会丢失没有保存的笔迹"]]
+        away.rename(tmp_path / "data")
+        plug_in()
+
+    desktop.use = use
+    start_app(config)
+    assert drawn_in(tmp_path / "data") == ["last"]
+
+
+def test_a_read_only_board_does_not_keep_the_folder(tmp_path, desktop, monkeypatch):
+    """只读的白板本来就不写回去，不能因为它说存不了、不让换目录。"""
+    config = make_config(tmp_path, 8540)
+    monkeypatch.setattr(app, "PATIENCE", 20)
+
+    def use(window):
+        api, back_to_normal = window.options["js_api"], disk_full(monkeypatch)
+        draw(api.server)
+        core = api.server.app[server_module.HUB_KEY].core
+        for board_id in core.loaded():
+            core.runtime(board_id).problem = {"reason": "newer"}
+        assert [board_id for board_id in core.loaded() if core.runtime(board_id).dirty]
+        back_to_normal()
+        window.answer = [str(tmp_path / "新目录")]
+        assert api.choose_data_dir() == str(tmp_path / "新目录")
+
+    desktop.use = use
+    start_app(config)
+
+
 async def cannot_save(*args):
     raise OSError(5, "Input/output error")
 
