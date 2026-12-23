@@ -22,8 +22,10 @@ A storage directory holds one space (inksync's `FileStorage`). The whiteboard ap
 ├── spaces/<app name>/           spaces of installed apps, with the same boards/, index.sqlite, space.json
 ├── apps/<app name>/             static files of installed apps; see embed.md
 ├── backups/upgrade/<...>/       data copied after a version change; see [Backups](#backups)
+├── backups/originals/           originals shared by the backups on disks without hard links
 ├── backups/locked/<id>-<time>.wbz   read-only board files copied before unlocking
 ├── recordings/<time>[-<name>].json  input recordings; see recording.md
+├── .last-version                version that last opened the directory; see [Backups](#backups)
 ├── .lock                        held by the process that has the directory open
 └── index.v1.json                the 1.0.x index, renamed after migration and no longer read or written
 ```
@@ -443,14 +445,25 @@ The application writes two kinds of backups inside the storage directory.
 | `backups/upgrade/<time>.<ns>_<old>_to_<new>/` | First start after a version change (upgrade or downgrade), before any board is opened | `boards/`, `docs/`, `index.json`, `index.sqlite`, `space.json` and `spaces/` (whichever exist) | Latest 5, plus the first one of each of the last 7 days and the last 8 weeks that have backups |
 | `backups/locked/` | Before a read-only board is unlocked | The original `.wbz` file | Not pruned |
 
-- To restore, copy the whole content of a backup into an empty directory, then select it as the storage directory in the board settings (or open it with `run.py --data-dir`). If the backup has no `docs/`, also copy `docs/` from the original storage directory or from another backup; otherwise document boards have no pages.
-- A backup with `docs/` contains all originals of that time. A backup has no `docs/` in three cases: it was written before 1.3.1, the originals did not fit on the disk, or the disk does not support hard links and the originals have moved to a newer backup. `docs/staging/` is not backed up.
-- `.wbz` files and originals whose size and modification time match the previous backup are shared with it through hard links. Other files are cloned on APFS. Where cloning is not possible, originals are hard-linked to the files in the storage directory and board files are copied. On a disk without hard links (for example exFAT), the `docs/` folder of the previous backup moves into the new one, so the originals take up at most one additional copy.
-- `thumbs/` is not backed up: thumbnails are regenerated.
+- `thumbs/` and `apps/` are not backed up: thumbnails are regenerated, apps are installed again. `docs/staging/` is not backed up either.
+- `.wbz` files and originals whose size and modification time match the previous backup are shared with it through hard links. Other files are cloned on APFS. Where cloning is not possible, originals are hard-linked to the files in the storage directory and board files are copied.
+- On a disk without hard links and clones (for example exFAT), every backup holds a full copy of `boards/`, so only the latest 5 are kept, plus the first one of each of the last 3 weeks. Originals are stored once in `backups/originals/`, which all backups share, and each backup lists the ones it uses in `originals.json` (name in `docs/` → name in `backups/originals/`). Files in `backups/originals/` never change: an original with the same name and other content is stored beside it as `<id>~2.<ext>`. A file is deleted when no remaining backup lists it.
+- A finished backup is never changed, only deleted as a whole. The latest backup with originals is always kept.
 - No upgrade backup is taken when `boards/` is empty.
-- An upgrade backup is first written to `.partial-<name>` and renamed when complete; an old backup is renamed that way before it is deleted. Directories starting with `.partial-` are incomplete and are removed at the next backup. Directories whose name does not start with a time are never removed.
-- The backup does not count towards the startup time limit; if it takes long, the Mac app first shows a window that says so. A file is not copied if less than 200 MB would remain free on the disk.
-- If the upgrade backup fails, startup continues with a message and the backup is retried at the next start. If only the originals do not fit, the backup is kept without `docs/` and a message is shown. Exception: a storage directory still in the 1.0.x format (with `index.json` and without `index.sqlite`) must be converted first; then a failed backup stops the start and the reason is shown.
+- `.last-version` in the storage directory holds the version that last opened it. When it is missing (before 1.3.1), `last_version` in the app's configuration is used for the configured directory.
+- An upgrade backup is first written to `.partial-<name>` and renamed after checking that every file is there. An old backup is renamed to `.deleting-<name>` before it is deleted. Neither is a usable backup. A `.partial-` directory is removed at the next backup if the process that wrote it has ended, or if nothing has changed in it for a day. Directories whose name does not start with a time are never removed.
+- The backup does not count towards the startup time limit; if it takes long, the Mac app first shows a window that says so. A file is not copied if less than 200 MB would remain free on the disk; old backups that are due are deleted first.
+- If the upgrade backup fails, startup continues with a message and the backup is retried at the next start. If only the originals do not fit, the backup is kept without them and a message is shown. If single files cannot be read, the others are backed up, a message is shown, and `missing.json` in the backup lists the missing ones. Exception: a storage directory still in the 1.0.x format (with `index.json` and without `index.sqlite`) must be converted first; then all boards must be in the backup, otherwise the app does not start and shows the reason.
+
+### Restoring a backup
+
+1. Copy the whole content of the backup into an empty directory.
+2. The document boards need their originals in `docs/`:
+   - The backup has `docs/`: nothing to do, it contains all originals of that time.
+   - The backup has `originals.json`: create `docs/` in the new directory. For each entry `"<name>": "<stored name>"`, copy `backups/originals/<stored name>` from the original storage directory to `docs/<name>`. The two names are the same except for originals that were stored a second time.
+   - The backup has neither: it was written before 1.3.1, or the originals did not fit on the disk or could not be read. Copy `docs/` from the original storage directory or take the originals from another backup; otherwise document boards have no pages.
+3. If the backup has `missing.json`, the files listed there are not in it. Look for them in an earlier backup.
+4. Select the directory as the storage directory in the board settings, or open it with `run.py --data-dir`.
 
 ## Reading 1.0.x files
 

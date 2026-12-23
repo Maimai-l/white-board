@@ -7,8 +7,9 @@ import errno
 import logging
 import sqlite3
 import threading
+from concurrent.futures import Future
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Set
 
 from aiohttp import web
 
@@ -47,6 +48,9 @@ class ServerThread:
         self._ready = threading.Event()
         self._stopping = threading.Event()
         self._error: Optional[BaseException] = None
+        self._waiting: Set[Future] = set()  # 别的线程正等着结果的协程，停下时让它们马上失败
+        self._closed = False
+        self._submitting = threading.Lock()
         self._mdns: Optional[MDNSAdvertiser] = None
         self._mdns_task: Optional[asyncio.Task] = None
         self._bonjour: Optional[BonjourService] = None
@@ -100,6 +104,7 @@ class ServerThread:
             error = exc
         finally:
             try:
+                self._fail_waiting()
                 loop.run_until_complete(self._shutdown())
             finally:
                 loop.close()
@@ -217,9 +222,21 @@ class ServerThread:
 
     def run_coroutine(self, coro):
         """从主线程往服务端事件循环里丢一个协程。"""
-        if self._loop is None:
-            raise RuntimeError("服务端未启动")
-        return asyncio.run_coroutine_threadsafe(coro, self._loop)
+        with self._submitting:
+            if self._loop is None or self._closed:
+                coro.close()
+                raise RuntimeError("服务端未启动")
+            future = asyncio.run_coroutine_threadsafe(coro, self._loop)
+            self._waiting.add(future)
+        future.add_done_callback(self._waiting.discard)
+        return future
+
+    def _fail_waiting(self) -> None:
+        with self._submitting:
+            self._closed = True
+            waiting = list(self._waiting)
+        for future in waiting:
+            future.cancel()
 
     @property
     def hub(self):

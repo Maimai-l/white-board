@@ -179,22 +179,34 @@ def test_the_same_original_is_stored_once(tmp_path, monkeypatch):
     assert disk_use(config.data_dir) < 1.5 * len(data)
 
 
-def test_a_disk_without_hard_links_keeps_one_copy_of_the_originals(tmp_path, monkeypatch):
-    """exFAT、有些网络盘没有硬链接：原件只跟着最新的一份备份走，不会每份都占一遍。"""
-    config = make_config(tmp_path)
-    data = library_with_a_big_original(config)
+def without_links(monkeypatch) -> None:
+    """exFAT、有些网络盘：没有硬链接，也不能克隆。"""
 
     def refuse(*args, **kwargs):
         raise OSError(45, "Operation not supported")
 
     monkeypatch.setattr(backup.os, "link", refuse)
     without_clone(monkeypatch)
+
+
+def originals(made: Path) -> dict[str, bytes] | None:
+    """按 docs/format.zh-CN.md 写的办法从一份备份里取出原件；没带原件时返回 None。"""
+    if (made / "docs").is_dir():
+        return {path.name: path.read_bytes() for path in (made / "docs").iterdir()}
+    if not (made / "originals.json").exists():
+        return None
+    used = json.loads((made / "originals.json").read_text("utf-8"))
+    return {name: (made.parents[1] / "originals" / kept).read_bytes() for name, kept in used.items()}
+
+
+def test_a_disk_without_hard_links_keeps_one_copy_of_the_originals(tmp_path, monkeypatch):
+    """每份备份都带着原件，共用的那份不会每次多占一遍。"""
+    config = make_config(tmp_path)
+    data = library_with_a_big_original(config)
+    without_links(monkeypatch)
     for version in ("1", "2", "3", "4"):
         assert backup.backup_if_upgraded(config, version) is not None
-    *older, newest = upgrades(config)
-    assert (newest / "docs" / "abc.pdf").read_bytes() == data
-    # 旧的几份变成没有 docs/ 的老样子，而不是有 docs/ 却缺文件
-    assert len(older) == 3 and not any((made / "docs").exists() for made in older)
+    assert [originals(made) for made in upgrades(config)] == [{"abc.pdf": data}] * 4
     assert disk_use(config.data_dir) < 2.5 * len(data)
 
 
@@ -225,6 +237,76 @@ def test_a_good_backup_survives_many_upgrades_on_later_days(tmp_path, monkeypatc
     assert len(upgrades(config)) < 13  # 也不是全都留着
 
 
+class Clock:
+    """备份看到的时间。"""
+
+    def __init__(self, monkeypatch):
+        self.now = time.mktime((2026, 12, 1, 9, 0, 0, 0, 0, -1))
+        monkeypatch.setattr(backup.time, "time_ns", lambda: int(self.now * 1e9))
+
+    def forward(self, days: float) -> None:
+        self.now += days * 86400
+
+
+def test_the_backup_just_made_stays_when_the_clock_is_wrong(tmp_path, monkeypatch):
+    config = make_config(tmp_path)
+    many_boards(config)
+    clock = Clock(monkeypatch)
+    for version in range(20):
+        clock.forward(days=7)
+        backup.backup_if_upgraded(config, str(version))
+    clock.now = time.mktime((2001, 1, 1, 9, 0, 0, 0, 0, -1))
+    made = backup.backup_if_upgraded(config, "today")
+    assert made in upgrades(config)
+
+
+def test_the_last_backup_with_originals_outlives_newer_ones_without(tmp_path, monkeypatch):
+    """原件一直放不下：带着原件的那一份不会被后来只有白板的挤掉。"""
+    config = make_config(tmp_path)
+    data = library_with_a_big_original(config, 1000)
+    clock = Clock(monkeypatch)
+    first = backup.backup_if_upgraded(config, "0")
+    shutil.rmtree(config.data_dir / "docs")
+    (config.data_dir / "docs").symlink_to("/没接上/docs")
+    for version in range(1, 15):
+        clock.forward(days=8)
+        backup.backup_if_upgraded(config, str(version))
+    assert originals(first) == {"abc.pdf": data}
+
+
+def test_fewer_backups_are_kept_when_every_one_is_a_full_copy(tmp_path, monkeypatch):
+    config = make_config(tmp_path)
+    many_boards(config)
+    without_links(monkeypatch)
+    clock = Clock(monkeypatch)
+    for version in range(60):
+        clock.forward(days=0.5)
+        backup.backup_if_upgraded(config, str(version))
+    assert 5 < len(upgrades(config)) <= 8
+
+
+def test_old_backups_make_room_for_a_new_one(tmp_path, monkeypatch):
+    """磁盘满了：先清掉本来就该淘汰的旧备份，放得下就照常备份。"""
+    config = make_config(tmp_path)
+    many_boards(config)
+    without_links(monkeypatch)
+    clock = Clock(monkeypatch)
+    for version in range(12):
+        clock.forward(days=1)
+        backup.backup_if_upgraded(config, str(version))
+    before = upgrades(config)
+    usage = shutil.disk_usage("/")
+    monkeypatch.setattr(
+        backup.shutil,
+        "disk_usage",
+        lambda path: usage._replace(free=0 if set(before) <= set(upgrades(config)) else backup.RESERVE * 2),
+    )
+    clock.forward(days=1)
+    told = []
+    made = backup.backup_if_upgraded(config, "new", tell=told.append)
+    assert made in upgrades(config) and told == []
+
+
 def names(*stamps: str) -> list[str]:
     return [f"{stamp}.000000000_1.0_to_1.1" for stamp in stamps]
 
@@ -251,6 +333,356 @@ def test_folders_with_other_names_are_never_deleted():
     odd = ["我自己留的", "20269999-000000_x_to_y"]
     many = names(*(f"20261207-{hour:02d}0000" for hour in range(8, 20)))
     assert set(odd) <= backup.to_keep(odd + many)
+
+
+# ------------------------------------------------------------------ 没有硬链接的磁盘
+
+
+def restore(made: Path, target: Path) -> None:
+    """照 docs/format.zh-CN.md 的步骤恢复。"""
+    shutil.copytree(made, target)
+    if not (target / "docs").exists():
+        (target / "docs").mkdir()
+        for name, data in originals(made).items():
+            (target / "docs" / name).write_bytes(data)
+
+
+def test_a_backup_from_a_disk_without_hard_links_can_be_restored(tmp_path, monkeypatch):
+    config = make_config(tmp_path)
+    plain, doc = make_library(config)
+    without_links(monkeypatch)
+    upgrade(config)
+    made = upgrade(config, "1.1.0")
+    restored = make_config(tmp_path, "restored")
+    restore(made, restored.data_dir)
+    shutil.rmtree(config.data_dir)
+    opens_everything(restored, plain, doc)
+
+
+def spoil(case: str, config: Config, monkeypatch) -> None:
+    """上一份备份做好以后出的事，下一次升级时碰上。"""
+    path = config.data_dir / "docs" / "abc.pdf"
+    if case == "截断了":
+        path.write_bytes(b"")
+    elif case == "彻底删掉了":
+        path.unlink()
+    elif case == "docs 指向没接上的磁盘":
+        shutil.rmtree(path.parent)
+        path.parent.symlink_to("/没接上/docs")
+    elif case == "整个 docs 没了":
+        shutil.rmtree(path.parent)
+    elif case in ("读不出来", "磁盘满了", "途中关了窗口"):
+        os.utime(path, (1, 1))  # 同步盘重新下载过，修改时间变了
+        (path.parent / "new.pdf").write_bytes(b"n" * 100)
+        if case == "磁盘满了":
+            full_disk(monkeypatch)
+        elif case == "读不出来":
+            real = open
+
+            def broken(file, *args, **kwargs):
+                if str(file) == str(path):
+                    raise OSError(5, "Input/output error")
+                return real(file, *args, **kwargs)
+
+            monkeypatch.setattr("builtins.open", broken)
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["截断了", "彻底删掉了", "docs 指向没接上的磁盘", "整个 docs 没了", "读不出来", "磁盘满了", "途中关了窗口"],
+)
+@pytest.mark.parametrize("links", [True, False], ids=["有硬链接", "没有硬链接"])
+def test_nothing_that_happens_later_takes_originals_out_of_an_earlier_backup(tmp_path, monkeypatch, case, links):
+    """正在用的原件坏了、没了，或者下一次备份没做成：以前的备份里的原件一份不少。"""
+    config = make_config(tmp_path)
+    data = library_with_a_big_original(config, 1000)
+    without_clone(monkeypatch)
+    if not links:
+        without_links(monkeypatch)
+    first = backup.backup_if_upgraded(config, "1")
+    with monkeypatch.context() as patch:
+        if case == "截断了" and links:  # 硬链接的是同一个文件，只有换成另一个文件才算
+            (config.data_dir / "docs" / "abc.pdf").unlink()
+        spoil(case, config, patch)
+        asked = []
+
+        def cancelled():
+            asked.append(1)
+            return case == "途中关了窗口" and len(asked) > 2
+
+        try:
+            backup.backup_if_upgraded(config, "2", cancelled=cancelled)
+        except backup.BackupCancelled:
+            assert case == "途中关了窗口"
+    assert originals(first) == {"abc.pdf": data}
+    # 后面的备份要么带着当时的全部原件，要么写明没带、缺哪些
+    for made in upgrades(config)[1:]:
+        kept = originals(made)
+        lost = json.loads((made / "missing.json").read_text()) if (made / "missing.json").exists() else []
+        now = {p.name for p in (config.data_dir / "docs").glob("*.pdf")}
+        assert kept is None or set(kept) | {Path(name).name for name in lost} == now
+
+
+def test_a_damaged_original_is_kept_beside_the_good_one(tmp_path, monkeypatch):
+    config = make_config(tmp_path)
+    data = library_with_a_big_original(config, 1000)
+    without_links(monkeypatch)
+    first = backup.backup_if_upgraded(config, "1")
+    (config.data_dir / "docs" / "abc.pdf").write_bytes(b"damaged")
+    second = backup.backup_if_upgraded(config, "2")
+    third = backup.backup_if_upgraded(config, "3")
+    assert originals(first) == {"abc.pdf": data}
+    assert originals(second) == originals(third) == {"abc.pdf": b"damaged"}
+    assert len(list((config.data_dir / "backups" / "originals").iterdir())) == 2
+
+
+def test_the_same_original_with_another_date_is_not_stored_again(tmp_path, monkeypatch):
+    config = make_config(tmp_path)
+    data = library_with_a_big_original(config, 1000)
+    without_links(monkeypatch)
+    backup.backup_if_upgraded(config, "1")
+    os.utime(config.data_dir / "docs" / "abc.pdf", (1, 1))
+    made = backup.backup_if_upgraded(config, "2")
+    assert originals(made) == {"abc.pdf": data}
+    assert len(list((config.data_dir / "backups" / "originals").iterdir())) == 1
+
+
+def test_shared_originals_go_away_with_the_last_backup_that_needs_them(tmp_path, monkeypatch):
+    config = make_config(tmp_path)
+    data = library_with_a_big_original(config, 1000)
+    (config.data_dir / "docs" / "gone.pdf").write_bytes(b"gone")
+    without_links(monkeypatch)
+    clock = Clock(monkeypatch)
+    first = backup.backup_if_upgraded(config, "0")
+    (config.data_dir / "docs" / "gone.pdf").unlink()
+    pool = config.data_dir / "backups" / "originals"
+    for version in range(1, 12):
+        assert first not in upgrades(config) or (pool / "gone.pdf").exists()
+        clock.forward(days=7)
+        backup.backup_if_upgraded(config, str(version))
+    assert first not in upgrades(config)
+    assert [path.name for path in pool.iterdir()] == ["abc.pdf"]
+    assert all(originals(made) == {"abc.pdf": data} for made in upgrades(config))
+
+
+def test_an_unreadable_list_of_originals_keeps_all_of_them(tmp_path, monkeypatch):
+    config = make_config(tmp_path)
+    library_with_a_big_original(config, 1000)
+    without_links(monkeypatch)
+    first = backup.backup_if_upgraded(config, "1")
+    (first / "originals.json").write_text("{坏了")
+    (config.data_dir / "docs" / "abc.pdf").unlink()
+    backup.backup_if_upgraded(config, "2")
+    assert (config.data_dir / "backups" / "originals" / "abc.pdf").exists()
+
+
+def test_attribute_files_of_macos_are_not_backed_up(tmp_path, monkeypatch):
+    """exFAT 上带扩展属性的 x 旁边有一个 ._x，它不是原件，删 x 时会跟着消失。"""
+    config = make_config(tmp_path)
+    data = library_with_a_big_original(config, 1000)
+    without_links(monkeypatch)
+    for folder, name in (("docs", "._abc.pdf"), ("boards", "._abc.wbz")):
+        (config.data_dir / folder / name).write_bytes(b"attributes")
+    made = backup.backup_if_upgraded(config, "1")
+    assert originals(made) == {"abc.pdf": data}
+    assert [path.name for path in (made / "boards").iterdir()] == ["abc.wbz"]
+
+
+def test_old_backups_are_deleted_whole_on_exfat(tmp_path, monkeypatch, caplog):
+    """删掉 x 时系统顺手删掉 ._x：随后找不到 ._x 不算出错，其余的接着删。"""
+    config = make_config(tmp_path)
+    library_with_a_big_original(config, 10)
+    monkeypatch.setattr(backup, "to_keep", lambda names, *shares: set(sorted(names)[-1:]))
+    old = backup.backup_if_upgraded(config, "1")
+    for i in range(20):
+        (old / "boards" / f"b{i}.wbz").write_bytes(b"x")
+        (old / "boards" / f"._b{i}.wbz").write_bytes(b"x")
+    real = os.unlink
+
+    def unlink(path, **kwargs):
+        real(path, **kwargs)
+        name = os.path.basename(path)
+        if not name.startswith("._"):
+            Path(os.path.dirname(path), f"._{name}").exists() and real(os.path.join(os.path.dirname(path), f"._{name}"))
+
+    monkeypatch.setattr(os, "unlink", unlink)
+    backup.backup_if_upgraded(config, "2")
+    left = [path.name for path in (config.data_dir / "backups" / "upgrade").iterdir()]
+    assert left == [upgrades(config)[0].name]
+    assert "删不掉" not in caplog.text
+
+
+# ------------------------------------------------------------------ 几个进程、几个目录
+
+
+def start_a_slow_backup(config: Config, tmp_path: Path) -> subprocess.Popen:
+    """另一个进程里的备份：写了几块板以后停住，标准输入来一行再接着写。"""
+    script = tmp_path / "slow.py"
+    script.write_text(
+        textwrap.dedent(
+            """
+            import shutil, sys
+            from pathlib import Path
+            from whiteboard import backup
+            from whiteboard.config import Config
+
+            count, real = [], shutil.copyfile
+
+            def copyfile(source, target, **kwargs):
+                count.append(source)
+                if len(count) == 5:
+                    print("half", flush=True)
+                    sys.stdin.readline()
+                return real(source, target, **kwargs)
+
+            shutil.copyfile = copyfile
+            backup._clone = lambda source, target: False
+            print(backup.backup_if_upgraded(Config(path=Path(sys.argv[1])), "9.9.9"), flush=True)
+            """
+        ),
+        "utf-8",
+    )
+    process = subprocess.Popen(
+        [sys.executable, str(script), str(config.path)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+        env={**os.environ, "PYTHONPATH": os.pathsep.join([str(ROOT), str(ROOT / "packages" / "inksync")])},
+    )
+    assert process.stdout.readline().strip() == "half"
+    return process
+
+
+def many_boards(config: Config, count: int = 20) -> None:
+    (config.data_dir / "boards").mkdir(parents=True, exist_ok=True)
+    for i in range(count):
+        (config.data_dir / "boards" / f"b{i}.wbz").write_bytes(b"board")
+    config.last_version = "1.0"
+    config.save()
+
+
+def test_two_processes_backing_up_at_once_both_get_everything(tmp_path):
+    """磁盘不支持锁时两个进程可能同时备份：都是全的，谁也不清掉对方正在写的。"""
+    config = make_config(tmp_path)
+    many_boards(config)
+    other = start_a_slow_backup(config, tmp_path)
+    try:
+        assert backup.backup_if_upgraded(Config(path=config.path), "9.9.9") is not None
+        out, _ = other.communicate("go\n", timeout=20)
+    finally:
+        other.kill()
+        other.wait(10)
+    assert Path(out.strip()).is_dir()
+    made = upgrades(config)
+    assert len(made) == 2
+    assert [len(list((path / "boards").iterdir())) for path in made] == [20, 20]
+
+
+def test_a_backup_whose_folder_disappears_does_not_count(tmp_path, monkeypatch):
+    """写到一半的文件夹被别人删了：这次备份算没做成，不把文件夹建回来接着写。"""
+    config = make_config(tmp_path)
+    many_boards(config)
+    without_clone(monkeypatch)
+    asked, told = [], []
+
+    def cancelled():
+        asked.append(1)
+        if len(asked) == 6:
+            for unfinished in (config.data_dir / "backups" / "upgrade").glob(".partial-*"):
+                shutil.rmtree(unfinished)
+        return False
+
+    assert backup.backup_if_upgraded(config, "2", tell=told.append, cancelled=cancelled) is None
+    assert upgrades(config) == []
+    assert told == ["因文件读写出错没有备份白板"]
+    assert backup.backup_if_upgraded(config, "2") is not None  # 下次启动再试
+
+
+def test_a_file_that_disappears_from_the_unfinished_backup_is_noticed(tmp_path, monkeypatch):
+    config = make_config(tmp_path)
+    many_boards(config)
+    without_clone(monkeypatch)
+    real, copied = shutil.copyfile, []
+
+    def copyfile(source, target, **kwargs):
+        real(source, target, **kwargs)
+        copied.append(Path(target))
+        if len(copied) == 5:
+            copied[0].unlink()
+
+    monkeypatch.setattr(shutil, "copyfile", copyfile)
+    assert backup.backup_if_upgraded(config, "2") is None
+    assert upgrades(config) == []
+
+
+def test_a_half_written_backup_of_another_computer_is_left_alone_for_a_day(tmp_path, monkeypatch):
+    config = make_config(tmp_path)
+    many_boards(config)
+    foreign = config.data_dir / "backups" / "upgrade" / ".partial-20260101-000000.000000000_1_to_2"
+    (foreign / "boards").mkdir(parents=True)
+    (foreign / ".writer.json").write_text('{"pid": 1, "host": "另一台电脑"}')
+    backup.backup_if_upgraded(config, "2")
+    assert foreign.exists()
+    monkeypatch.setattr(backup, "ABANDONED_AFTER", 0)
+    backup.backup_if_upgraded(config, "3")
+    assert not foreign.exists()
+
+
+def test_opening_another_folder_first_does_not_skip_the_backup(tmp_path):
+    """--data-dir 打开过一个空目录，之后真正的白板库照样备份；各个目录各记各的，只备份一次。"""
+    config = make_config(tmp_path)
+    many_boards(config)
+    trial = Config(path=config.path)
+    trial.set_runtime(data_dir=tmp_path / "empty")
+    assert backup.backup_if_upgraded(trial, "2") is None
+
+    config = Config(path=config.path)
+    assert backup.backup_if_upgraded(config, "2") is not None
+    assert backup.backup_if_upgraded(Config(path=config.path), "2") is None
+
+
+def test_a_store_of_an_older_version_is_not_backed_up_again_for_the_same_version(tmp_path):
+    """以前的版本只在配置里记版本，存储目录里没有：照样认。"""
+    config = make_config(tmp_path)
+    many_boards(config)
+    config.last_version = "2"
+    assert backup.backup_if_upgraded(config, "2") is None
+    assert backup.backup_if_upgraded(config, "3") is not None
+
+
+def test_going_back_to_a_version_that_only_knows_the_config_is_noticed(tmp_path):
+    config = make_config(tmp_path)
+    many_boards(config)
+    assert backup.backup_if_upgraded(config, "3") is not None
+    config.last_version = "1.3.0"  # 中间用 1.3.0 打开过，它不认识存储目录里的记录
+    assert backup.backup_if_upgraded(config, "3") is not None
+
+
+# ------------------------------------------------------------------ 个别文件读不出来
+
+
+def test_one_unreadable_board_does_not_stop_the_others_from_being_backed_up(tmp_path, caplog):
+    config = make_config(tmp_path)
+    many_boards(config, 3)
+    (config.data_dir / "boards" / "broken.wbz").symlink_to("/没有/这个")
+    told = []
+    made = backup.backup_if_upgraded(config, "2", tell=told.append)
+    assert sorted(path.name for path in (made / "boards").iterdir()) == ["b0.wbz", "b1.wbz", "b2.wbz"]
+    assert told == ["有 1 块白板没有备份"]
+    assert json.loads((made / "missing.json").read_text("utf-8")) == ["boards/broken.wbz"]
+    assert "broken.wbz" in caplog.text
+
+
+def test_converting_needs_every_board_in_the_backup(tmp_path):
+    config = make_config(tmp_path)
+    many_boards(config, 3)
+    (config.data_dir / "index.json").write_text("{}")
+    broken = config.data_dir / "boards" / "broken.wbz"
+    broken.symlink_to("/没有/这个")
+    with pytest.raises(backup.BackupError) as raised:
+        backup.backup_if_upgraded(config, "2")
+    assert str(raised.value) == f"升级前没能备份读不出来的文件\n{broken}\n修好或移走它后重新打开白板"
+    assert upgrades(config) == []
 
 
 # ------------------------------------------------------------------ 中断和磁盘满
@@ -342,58 +774,49 @@ def test_originals_that_do_not_fit_do_not_stop_the_boards_from_being_backed_up(t
     library_with_a_big_original(config)
     (config.data_dir / "docs" / "aaa.pdf").write_bytes(b"small")
 
-    def no_links(*args, **kwargs):
-        raise OSError(45, "Operation not supported")
-
-    monkeypatch.setattr(backup.os, "link", no_links)
-    without_clone(monkeypatch)
+    without_links(monkeypatch)
     full_disk(monkeypatch, free=backup.RESERVE + 1_000_000)
     told = []
     with caplog.at_level(logging.ERROR, logger="whiteboard.backup"):
         made = backup.backup_if_upgraded(config, "1", tell=told.append)
     assert (made / "boards" / "abc.wbz").read_bytes() == b"board"
-    assert not (made / "docs").exists()
+    assert originals(made) is None
     assert told == ["因磁盘空间不足没有备份 PDF 原件"]
     assert "原件" in caplog.text
 
 
 def test_originals_that_do_not_fit_leave_the_earlier_backup_complete(tmp_path, monkeypatch):
-    """没有硬链接的磁盘上，原件从上一份搬到新的一份；新的放不下时要还回去。"""
     config = make_config(tmp_path)
     data = library_with_a_big_original(config)
-
-    def no_links(*args, **kwargs):
-        raise OSError(45, "Operation not supported")
-
-    monkeypatch.setattr(backup.os, "link", no_links)
-    without_clone(monkeypatch)
+    without_links(monkeypatch)
     first = backup.backup_if_upgraded(config, "1")
     (config.data_dir / "docs" / "new.pdf").write_bytes(data)
     full_disk(monkeypatch, free=backup.RESERVE + 1_000_000)
     second = backup.backup_if_upgraded(config, "2")
-    assert not (second / "docs").exists()
-    assert [p.name for p in (first / "docs").iterdir()] == ["abc.pdf"]
-    assert (first / "docs" / "abc.pdf").read_bytes() == data
+    assert originals(second) is None
+    assert originals(first) == {"abc.pdf": data}
 
 
 def test_an_old_backup_killed_while_being_deleted_does_not_look_complete(tmp_path, monkeypatch):
     config = make_config(tmp_path)
     library_with_a_big_original(config, 10)
-    monkeypatch.setattr(backup, "to_keep", lambda names: set(sorted(names)[-1:]))
+    monkeypatch.setattr(backup, "to_keep", lambda names, *shares: set(sorted(names)[-1:]))
     old = backup.backup_if_upgraded(config, "1")
-    real = shutil.rmtree
+    real = Path.unlink
 
-    def killed(path, *args, **kwargs):
-        (Path(path) / "boards" / "abc.wbz").unlink()  # 删到一半
-        raise KeyboardInterrupt
+    def killed(path, **kwargs):
+        if old.name in str(path):
+            real(path)
+            raise KeyboardInterrupt  # 删了一个就被中断
+        real(path, **kwargs)
 
-    monkeypatch.setattr(shutil, "rmtree", killed)
+    monkeypatch.setattr(Path, "unlink", killed)
     with pytest.raises(KeyboardInterrupt):
         backup.backup_if_upgraded(config, "2")
     assert old not in upgrades(config)
     assert all((made / "boards" / "abc.wbz").exists() for made in upgrades(config))
 
-    monkeypatch.setattr(shutil, "rmtree", real)
+    monkeypatch.setattr(Path, "unlink", real)
     backup.backup_if_upgraded(config, "3")
     assert len(list((config.data_dir / "backups" / "upgrade").iterdir())) == 1  # 剩下的也清掉了
 

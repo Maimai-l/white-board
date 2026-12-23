@@ -43,6 +43,9 @@ class NativeApi:
         self.server = server
         self.window = None
         self._changing = threading.Lock()  # 换存储目录期间拿着
+        self._closing = threading.Lock()  # 管下面两个
+        self._closed = False  # 窗口关了
+        self._starting: Optional[ServerThread] = None  # 换存储目录时正在启动的
         self._page = Page()
         # 更新全由 Sparkle 负责（打包好的应用才有）；从源码运行时用 git 更新
         self.sparkle = sparkle.Updater(config)
@@ -244,33 +247,71 @@ class NativeApi:
             return self._change_data_dir(new_dir)
 
     def _change_data_dir(self, new_dir: str) -> Optional[str]:
-        old_dir = self.config.data_dir
         advertise, bonjour = self.server.advertise, self.server.bonjour
         self.server.stop()
         messages: List[Any] = []
-        for data_dir in (new_dir, old_dir):
-            self.config.data_dir = data_dir
+
+        def start() -> None:
             server = ServerThread(self.config, advertise=advertise, bonjour=bonjour)
-            try:
-                server.start()
-            except Exception as exc:  # noqa: BLE001 - 新目录用不了就退回原来的，不能让服务端就此停着
-                log.warning(
-                    "app._change_data_dir：在 %s 起不来，%s", data_dir, "退回原来的" if data_dir is new_dir else "放弃"
-                )
-                reason = startup.explain("app._change_data_dir", exc)
-                messages.append(reason.splitlines())
-                continue
+            self._start_server(server)
             self.server = server
             self._page.load(server.port)
             for text in messages + server.notices:
                 self._page.say(text)
-            if data_dir is old_dir:
-                return None
+
+        try:
             # 新目录真的用上了才写进配置
+            with self.config.trying_data_dir(new_dir):
+                start()
+        except backup.BackupCancelled:  # 忽略：等的时候用户关了窗口，应用正在退出
+            return None
+        except Exception as exc:  # noqa: BLE001 - 新目录用不了就退回原来的，不能让服务端就此停着
+            log.warning("app._change_data_dir：在 %s 起不来，退回原来的", new_dir)
+            messages.append(startup.explain("app._change_data_dir", exc).splitlines())
+        else:
+            self.config.data_dir = new_dir
+            self.config.last_version = backup.opened_by(self.config.data_dir) or ""
             self.config.save()
             return str(self.config.data_dir)
-        self.window.load_html(_error_page(reason, main=True))
+        try:
+            start()
+        except backup.BackupCancelled:  # 忽略：同上
+            return None
+        except Exception as exc:  # noqa: BLE001 - 原来的目录也打不开了，说明原因
+            self.window.load_html(_error_page(startup.explain("app._change_data_dir", exc), main=True))
         return None
+
+    def _start_server(self, server: ServerThread) -> None:
+        """启动并等到就绪；要等一会儿时先显示说明。窗口关了就停下它，抛 ``BackupCancelled``。"""
+        with self._closing:
+            if self._closed:
+                raise backup.BackupCancelled("窗口已经关了")
+            self._starting = server
+        try:
+            server.begin()
+            if not server.ready_within(PATIENCE):
+                self.window.load_html(_waiting_page(server))
+            server.start()
+        except Exception as exc:
+            if self._closed:
+                raise backup.BackupCancelled("窗口已经关了") from exc
+            raise
+        finally:
+            with self._closing:
+                self._starting = None
+
+    def _close(self) -> None:
+        """窗口关了：还在启动的服务端停下，不再起新的。"""
+        with self._closing:
+            self._closed = True
+            starting = self._starting
+        if starting is not None:
+            starting.stop()
+        # 换目录的线程这就收尾；等它把现在用的服务端定下来
+        if self._changing.acquire(timeout=10):
+            self._changing.release()
+        else:
+            log.warning("app._close：换存储目录还没有停下，直接退出")
 
     def open_data_dir(self) -> bool:
         path = self.config.data_dir
@@ -337,16 +378,32 @@ class FileOpener:
                 path = self._pending.pop(0)
             log.info("打开文件：%s", path)
             try:
-                server, folder = self._where()
-                if Path(path).suffix.lower() == ".pdf" and self._choose_pages(server, path, folder):
-                    continue
-                server.open_file(path, folder)
+                self._open(path)
             except OpenFileError as exc:
                 log.warning("app.FileOpener 打不开 %s：%s", path, exc)
                 self.page.say(f"打不开 {Path(path).name}")
             except Exception:  # noqa: BLE001 - 一个文件出错不该挡住后面的
                 log.exception("打开文件出错：%s", path)
                 self.page.say(f"打不开 {Path(path).name}")
+
+    def _open(self, path: str) -> None:
+        from .server import OpenFileError  # noqa: WPS433
+
+        server, folder = self._where()
+        try:
+            self._open_in(server, path, folder)
+        except OpenFileError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - 不是换目录引起的照样抛出去
+            if self.current_server() is server:
+                raise
+            log.warning("app._open：打开 %s 时换了存储目录，在新的目录里再打开一次：%r", path, exc)
+            server, folder = self._where()
+            self._open_in(server, path, folder)
+
+    def _open_in(self, server: ServerThread, path: str, folder: str) -> None:
+        if Path(path).suffix.lower() != ".pdf" or not self._choose_pages(server, path, folder):
+            server.open_file(path, folder)
 
     def _where(self) -> tuple:
         """现在的服务端，和网页当前所在的文件夹。正在换存储目录时等它换完、新页面准备好。"""
@@ -363,6 +420,8 @@ class FileOpener:
         staged = server.stage_file(path)
         if len(staged.get("pages") or []) <= 1:
             return False
+        if self.current_server() is not server:
+            raise RuntimeError("暂存之后换了存储目录")
         args = f"{json.dumps(staged, ensure_ascii=False)}, {json.dumps(folder, ensure_ascii=False)}"
         self.page.ask(f"(app.importStaged({args}), null)", HAS_BOARDS)
         return True
@@ -418,6 +477,10 @@ def _page(title: str, lines: List[str], main: bool) -> str:
         + "".join(f"<p>{html.escape(line)}</p>" for line in lines)
         + "</body>"
     )
+
+
+def _waiting_page(server: ServerThread) -> str:
+    return _page("正在打开白板…", ["升级后第一次打开要先备份"] if server.backing_up else [], main=True)
 
 
 def _error_page(message: str, main: bool = False) -> str:
@@ -492,7 +555,7 @@ def run(
     if not ready:
         log.info("app.run：%s 秒还没就绪，先开窗口等", PATIENCE)
         del options["url"]
-        options["html"] = _page("正在打开白板…", ["升级后第一次打开要先备份"] if server.backing_up else [], main=True)
+        options["html"] = _waiting_page(server)
     window = webview.create_window("白板", js_api=api, **options)
     titlebar.install(window)
     api.window = window
@@ -552,6 +615,7 @@ def run(
         )
     finally:
         page.close()
+        api._close()
         try:
             api.server.save_now()
         except (RuntimeError, TimeoutError) as exc:

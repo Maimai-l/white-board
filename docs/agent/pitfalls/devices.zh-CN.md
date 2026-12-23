@@ -28,3 +28,6 @@
   从 Python 往主窗口的页面里说话、问话都走 `whiteboard/page.py`（`Page.say`、`Page.ask`），它等页面准备好、有上限、消息不丢。
 - **主窗口重新载入时地址不能变**：加了个参数，WKWebView 就把旧页面留在后退缓存里，新页面的 WebSocket 一直连不上，
   白板一直是空的。浏览器测试和假窗口都看不出来，改 `load_url` 要在测试 Mac 上开真窗口换一次存储目录。
+- **exFAT（外置盘常见）**：没有硬链接也不能克隆（都报 45），`flock` 可以用；修改时间只精确到 10 毫秒；带扩展属性的文件
+  （浏览器下载的 PDF）旁边多一个 `._x`，删 `x` 时它跟着消失，Python 3.12 的 `shutil.rmtree` 随后就停下。
+  没有真盘时用磁盘映像试：`hdiutil create -size 200m -fs ExFAT d.dmg`。

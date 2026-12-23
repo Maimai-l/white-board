@@ -6,9 +6,10 @@
 
 from __future__ import annotations
 
-import importlib.util
+import asyncio
 import json
 import os
+import signal
 import socket
 import subprocess
 import sys
@@ -22,6 +23,7 @@ import pytest
 import run as run_py
 from fake_page import FakePage
 from whiteboard import app, backup, page, runner, startup
+from whiteboard import server as server_module
 from whiteboard.config import Config
 from whiteboard.runner import ServerThread
 
@@ -213,7 +215,6 @@ def test_a_storage_folder_in_use_by_another_instance_is_explained(tmp_path, desk
     assert not (config.data_dir / "backups").exists()
 
 
-@pytest.mark.skipif(not importlib.util.find_spec("inksync.dirlock"), reason="目录锁还没合进来（claude/storage-safety）")
 def test_a_second_process_on_the_same_folder_explains_itself(tmp_path, monkeypatch, capsys):
     """真的起第二个进程占着目录。"""
     folder = tmp_path / "data"
@@ -445,6 +446,152 @@ def test_files_go_to_the_folder_on_screen_while_the_page_is_still_loading(tmp_pa
 
     desktop.use = use
     start_app(make_config(tmp_path, 8524))
+
+
+def slow_backup_of(name, monkeypatch):
+    """打开 ``name`` 这个目录时备份停住，直到返回的事件被触发或者要停下。"""
+    go, real = threading.Event(), backup.backup_if_upgraded
+
+    def wait(config, version, tell, cancelled):
+        while config.data_dir.name == name and not go.wait(0.02):
+            if cancelled():
+                raise backup.BackupCancelled("要退出")
+        return real(config, version, tell, cancelled)
+
+    monkeypatch.setattr(backup, "backup_if_upgraded", wait)
+    monkeypatch.setattr(app, "PATIENCE", 0.05)
+    return go
+
+
+def changing(window, folder):
+    """用户在对话框里选了 ``folder``；换目录在另一个线程里进行。"""
+    window.answer = [str(folder)]
+    thread = threading.Thread(target=window.options["js_api"].choose_data_dir)
+    thread.start()
+    return thread
+
+
+def test_changing_to_a_folder_that_needs_a_backup_says_what_is_going_on(tmp_path, desktop, monkeypatch):
+    go = slow_backup_of("旧库", monkeypatch)
+    config = make_config(tmp_path, 8525)
+
+    def use(window):
+        thread = changing(window, tmp_path / "旧库")
+        window.until(lambda: "升级后第一次打开要先备份" in window.shown[-1], "备份的说明")
+        assert Config(path=config.path).data_dir == tmp_path / "data"  # 还没确认能用，不写进配置
+        go.set()
+        thread.join(20)
+        assert boards(window.shown[-1])
+
+    desktop.use = use
+    start_app(config)
+    assert Config(path=config.path).data_dir == tmp_path / "旧库"
+
+
+def test_closing_the_window_while_changing_the_folder_stops_the_backup(tmp_path, desktop, monkeypatch):
+    slow_backup_of("旧库", monkeypatch)
+    config, threads = make_config(tmp_path, 8526), []
+
+    def use(window):
+        threads.append(changing(window, tmp_path / "旧库"))
+        window.until(lambda: len(window.shown) == 2, "备份的说明")
+
+    desktop.use = use
+    start_app(config)
+    threads[0].join(20)
+    assert not threads[0].is_alive()
+    assert not [t for t in threading.enumerate() if t.name == "whiteboard-server"]
+    assert Config(path=config.path).data_dir == tmp_path / "data"
+    assert len(desktop.windows[0].shown) == 2  # 也没有再打开原来的
+
+
+def test_a_folder_from_the_command_line_stays_out_of_the_config(tmp_path, desktop):
+    """--data-dir 只管这一次；换目录没换成，退回时也不能把它写进配置。"""
+    saved = make_config(tmp_path, 8527, "真正的白板库")
+    saved.save()
+    config = Config(path=saved.path)
+    config.set_runtime(data_dir=tmp_path / "临时")
+    (tmp_path / "file").write_text("不是文件夹", "utf-8")
+
+    def use(window):
+        changing(window, tmp_path / "file").join(20)
+        assert config.data_dir == tmp_path / "临时"
+
+    desktop.use = use
+    start_app(config)
+    assert Config(path=saved.path).data_dir == tmp_path / "真正的白板库"
+
+
+def test_a_file_being_opened_when_the_folder_changes_opens_in_the_new_one(tmp_path, desktop, finder, monkeypatch):
+    """正在旧服务端里打开的那个不用等到超时，马上在新的里再打开一次。"""
+    picture = a_picture(tmp_path)
+    real, began, stuck = server_module.open_local_file, threading.Event(), asyncio.Event
+
+    async def slow(hub, path, folder=""):
+        if not began.is_set():
+            began.set()
+            await stuck().wait()
+        return await real(hub, path, folder)
+
+    monkeypatch.setattr(server_module, "open_local_file", slow)
+
+    def use(window):
+        finder(picture)
+        assert began.wait(20)
+        changing(window, tmp_path / "新目录").join(20)
+        wait_for_open_files()  # 最多 20 秒，超时是 120 秒
+        assert has_board(window.shown[-1], "照片")
+        assert window.messages == []
+
+    desktop.use = use
+    start_app(make_config(tmp_path, 8528))
+
+
+# ------------------------------------------------------------------ 命令行
+
+
+def test_the_command_line_says_it_is_backing_up_and_stops_on_ctrl_c(tmp_path):
+    folder = tmp_path / "data"
+    (folder / "boards").mkdir(parents=True)
+    for i in range(3):
+        (folder / "boards" / f"b{i}.wbz").write_bytes(b"x")
+    script = tmp_path / "slow.py"
+    script.write_text(
+        "import sys, time\n"
+        "from pathlib import Path\n"
+        "import run\n"
+        "from whiteboard import backup\n"
+        "from whiteboard.config import Config\n"
+        "run.Config = lambda: Config(path=Path(sys.argv[1]))\n"
+        "def wait(config, version, tell, cancelled):\n"
+        "    while not cancelled():\n"
+        "        time.sleep(0.02)\n"
+        "    raise backup.BackupCancelled('要退出')\n"
+        "backup.backup_if_upgraded = wait\n"
+        "sys.exit(run.main(['--headless', '--no-mdns', '--port', '8529', '--data-dir', sys.argv[2]]))\n",
+        "utf-8",
+    )
+    process = subprocess.Popen(
+        [sys.executable, "-u", str(script), str(tmp_path / "config.json"), str(folder)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env={**os.environ, "PYTHONPATH": PATHS, "XDG_DATA_HOME": str(tmp_path / "home"), "HOME": str(tmp_path)},
+    )
+    try:
+        seen = ""
+        while "正在备份白板…" not in seen:
+            line = process.stdout.readline()
+            assert line, process.stderr.read()
+            seen += line
+        process.send_signal(signal.SIGINT)
+        out, err = process.communicate(timeout=20)
+    finally:
+        process.kill()
+        process.wait(10)
+    assert "正在停止…" in out
+    assert "Traceback" not in out + err
+    assert process.returncode == 130
 
 
 # ------------------------------------------------------------------ 等页面准备好

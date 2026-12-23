@@ -10,14 +10,10 @@ import errno
 import logging
 import sqlite3
 from pathlib import Path
-from typing import Any
+
+from inksync import dirlock
 
 from . import resources
-
-try:
-    from inksync import dirlock
-except ImportError:  # 忽略：存储目录锁在 claude/storage-safety 里，合并之前没有这个模块，照原来的不加锁
-    dirlock = None  # type: ignore[assignment]
 
 log = logging.getLogger(__name__)
 
@@ -26,12 +22,7 @@ class StartupError(RuntimeError):
     """启动不了，原因用户能处理。说明给用户看：一行一句（docs/ui-text.md），路径单独一行。"""
 
 
-class _NoLock:
-    def release(self) -> None:
-        """没有锁要放。"""
-
-
-def open_data_dir(data_dir: Path) -> Any:
+def open_data_dir(data_dir: Path) -> dirlock.DirLock:
     """建好存储目录并独占它，返回用完要 ``release()`` 的锁。
 
     备份在存储打开之前做，这段时间也不能有别的进程在写。同一个进程可以重复加锁：存储打开
@@ -41,7 +32,7 @@ def open_data_dir(data_dir: Path) -> Any:
         data_dir.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         raise storage_error(data_dir, exc) from exc
-    return dirlock.acquire(data_dir) if dirlock is not None else _NoLock()
+    return dirlock.acquire(data_dir)
 
 
 def storage_error(data_dir: Path, exc: Exception) -> StartupError:
@@ -55,8 +46,7 @@ def storage_error(data_dir: Path, exc: Exception) -> StartupError:
 
 def explain(where: str, exc: BaseException) -> str:
     """记下启动失败的原因，返回给用户看的说明，一行一句。``where`` 是哪里接住的。"""
-    known = (StartupError,) if dirlock is None else (StartupError, dirlock.StorageBusyError)
-    if isinstance(exc, known):
+    if isinstance(exc, (StartupError, dirlock.StorageBusyError)):
         log.error("%s：服务端没有启动：%s", where, exc)
         return str(exc)
     log.error("%s：服务端没有启动", where, exc_info=exc)

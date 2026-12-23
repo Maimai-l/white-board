@@ -648,7 +648,7 @@ Details: [docs/format.md](docs/format.md).
 
 ### Backups
 
-On the first launch after a version change, `boards/`, `docs/`, `index.sqlite`, `space.json` and `spaces/` (whichever exist) are copied to `backups/upgrade/<time>_<old version>_to_<new version>/` before anything else is touched. Unchanged files are stored only once. The latest 5 copies are kept, plus the first one of each of the last 7 days and 8 weeks with a copy. To restore one, see [docs/format.md](docs/format.md#backups).
+On the first launch after a version change, `boards/`, `docs/`, `index.sqlite`, `space.json` and `spaces/` (whichever exist) are copied to `backups/upgrade/<time>_<old version>_to_<new version>/` before anything else is touched. Unchanged files are stored only once. The latest 5 copies are kept, plus the first one of each of the last 7 days and 8 weeks with a copy; fewer on disks without hard links, such as exFAT. Files in `apps/` are not copied. To restore one, see [docs/format.md](docs/format.md#backups).
 
 When upgrading from 1.0.x to 1.1 the storage directory must be converted first (see [docs/format.md](docs/format.md#reading-10x-files)); if the backup fails then, the app does not start and shows the reason. Opening a directory converted by 2.0 with 1.0.x is not supported; to go back to 1.0.x, use the copy in `backups/upgrade/`.
 

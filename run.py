@@ -74,8 +74,15 @@ def main(argv: list[str] | None = None) -> int:
         from whiteboard.runner import ServerThread
 
         server = ServerThread(config, advertise=advertise, bonjour=bonjour)
+        server.begin()
         try:
+            if not server.ready_within(1.0) and server.backing_up:
+                print("换了版本，正在备份白板…", flush=True)
             server.start()
+        except KeyboardInterrupt:
+            print("\n正在停止…")
+            server.stop()
+            return 130
         except Exception as exc:  # noqa: BLE001 - 不管什么原因，都说清楚
             print("白板没有启动\n" + startup.explain("run.main", exc), file=sys.stderr)
             return 1
