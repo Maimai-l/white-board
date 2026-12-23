@@ -46,6 +46,8 @@ export function boardView(meta) {
   return view;
 }
 
+const THUMB_TIMEOUT = 5000;
+
 /** 上传白板选择界面用的缩略图（Mac 端）。文档板的缩略图由服务端渲染原件首页。 */
 export async function uploadThumb(state, boardId) {
   const send = await prepareThumb(state, boardId);
@@ -69,14 +71,19 @@ export async function prepareThumb(state, boardId) {
   }
   if (!blob) return null;
   return async () => {
+    // Mac 没有回音时请求会一直挂着，等它传完才做下一步的（新建白板）就跟着卡住
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), THUMB_TIMEOUT);
     try {
-      const response = await fetch(`/api/thumb/${boardId}`, { method: "POST", body: blob });
+      const response = await fetch(`/api/thumb/${boardId}`, { method: "POST", body: blob, signal: abort.signal });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       return true;
     } catch (err) {
       // 白板列表里只是还显示旧的缩略图，界面上看不出来，所以上报
       reportError("boards.uploadThumb 缩略图上传失败", { board: boardId, message: String(err) });
       return false;
+    } finally {
+      clearTimeout(timer);
     }
   };
 }

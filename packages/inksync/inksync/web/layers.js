@@ -27,6 +27,17 @@ export function layerBox(layer, img) {
   return { x: layer.x || 0, y: layer.y || 0, w: layer.width, h: height };
 }
 
+/**
+ * 刚掐掉的请求马上用同一个地址再取，Chromium 会接到那个作废的请求上，永远没有结果：换一个地址。
+ * 只加在本站的地址上：别处的可能带签名，多一个参数就取不到了。
+ */
+function freshUrl(src, round) {
+  const url = new URL(src, location.href);
+  if (url.origin !== location.origin) return src;
+  url.searchParams.set("again", String(round));
+  return url.href;
+}
+
 export class ImageLayers {
   constructor(onChange) {
     this.onChange = onChange || (() => {});
@@ -35,6 +46,9 @@ export class ImageLayers {
     this.key = null;
     this.layers = [];
     this.entries = new Map(); // index -> {img, bucket, pending, failed, src}
+    this.inFlight = new Map(); // 还没有结果的图 -> 它的地址
+    this.hung = new Set(); // 掐掉过的地址，见 freshUrl
+    this.round = 0;
   }
 
   /** 换了白板或图片层：``key`` 不同就全部释放。 */
@@ -107,6 +121,29 @@ export class ImageLayers {
     }
   }
 
+  /**
+   * 重新连上了：断线那段时间没取到的图再取一次。取图的请求可能还卡着没有结果（Mac 睡着时不报错），
+   * 占着的连接不放，新的请求也排不上，所以先掐掉，翻过去的页留下的也一样。已经取到的留着。
+   */
+  retry() {
+    this.round += 1;
+    for (const [img, src] of this.inFlight) {
+      img.onload = img.onerror = null;
+      img.src = "";
+      this.hung.add(src);
+    }
+    this.inFlight.clear();
+    let again = false;
+    for (const [index, entry] of [...this.entries]) {
+      if (!entry.pending && !entry.failed) continue;
+      again = true;
+      entry.pending = 0;
+      entry.failed = false;
+      if (!entry.img) this.entries.delete(index);
+    }
+    if (again) this.onChange();
+  }
+
   /** 暂停取图（``on``）或恢复：恢复时请求重画一次，这时视野里的层才去取。 */
   hold(on) {
     this.held = !!on;
@@ -120,8 +157,11 @@ export class ImageLayers {
     this.entries.set(index, entry);
     const key = this.key;
     const img = new Image();
+    const src = width ? layer.src.split("{w}").join(String(width)) : layer.src;
+    this.inFlight.set(img, src);
     img.decoding = "async";
     img.onload = () => {
+      this.inFlight.delete(img);
       if (this.key !== key || this.entries.get(index) !== entry) return;
       // 只有更清楚的图才换上去，避免缩小时把清晰的底图换成糊的
       if (!entry.img || width >= entry.bucket) {
@@ -133,11 +173,12 @@ export class ImageLayers {
       this.onChange();
     };
     img.onerror = () => {
+      this.inFlight.delete(img);
       if (this.entries.get(index) !== entry) return;
       entry.pending = 0;
       entry.failed = true;
     };
-    img.src = width ? layer.src.split("{w}").join(String(width)) : layer.src;
+    img.src = this.hung.has(src) ? freshUrl(src, this.round) : src;
   }
 
   get(index) {

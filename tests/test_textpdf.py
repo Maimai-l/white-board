@@ -145,9 +145,60 @@ def test_pages_that_share_resources_keep_their_own_text(tmp_path):
     assert page_text(body, 1) == "other"
 
 
+def tiny_font(path, chars):
+    """只有这几个字的字体：每个字是一个方块。"""
+    from fontTools.fontBuilder import FontBuilder
+    from fontTools.pens.ttGlyphPen import TTGlyphPen
+
+    def block():
+        pen = TTGlyphPen(None)
+        pen.moveTo((100, 0))
+        for point in ((100, 700), (500, 700), (500, 0)):
+            pen.lineTo(point)
+        pen.closePath()
+        return pen.glyph()
+
+    names = [".notdef"] + [f"g{ord(ch):x}" for ch in chars]
+    builder = FontBuilder(1000, isTTF=True)
+    builder.setupGlyphOrder(names)
+    builder.setupCharacterMap({ord(ch): f"g{ord(ch):x}" for ch in chars})
+    builder.setupGlyf({name: block() for name in names})
+    builder.setupHorizontalMetrics({name: (600, 100) for name in names})
+    builder.setupHorizontalHeader(ascent=800, descent=-200)
+    builder.setupNameTable({"familyName": "Tiny", "styleName": "Regular", "psName": "Tiny-Regular"})
+    builder.setupOS2(sTypoAscender=800, sTypoDescender=-200, usWinAscent=800, usWinDescent=200)
+    builder.setupPost()
+    builder.save(str(path))
+    return textpdf.Face(str(path))
+
+
+@pytest.mark.parametrize("bold", [False, True])
+def test_characters_the_main_font_lacks_come_from_another_font(tmp_path, monkeypatch, caplog, bold):
+    """2026-12-22 在测试 Mac 上测出来的：苹方没有 ⇒ ⊂ ✓ 和韩文，屏幕上有，导出的 PDF 和 PNG 里是空白。"""
+    needs_font()
+    from PIL import Image
+
+    from whiteboard import inkraster
+
+    main = tiny_font(tmp_path / "tiny.ttf", "a")
+    monkeypatch.setattr(textpdf, "font_chain", lambda: (textpdf.FacePair(main, None),))
+    # 主字体里只有 a，F = m 都要另找字体
+    box = text_box(0, "aF=ma", **({"b": [0, 5]} if bold else {}))
+    path = docs.export_pdf(make_blank_pdf(tmp_path / "blank.pdf"), [box], tmp_path / "out.pdf")
+    assert page_text(path.read_bytes()) == "aF=ma"
+    assert "没有字形" not in caplog.text
+
+    def dark(stroke):
+        canvas = Image.new("RGBA", (300, 120), (255, 255, 255, 255))
+        inkraster.paint_strokes(canvas, [stroke])
+        return sum(canvas.convert("L").histogram()[:100])
+
+    assert dark(box) > dark(text_box(0, "a a")) + 30, "画出来的只有主字体里的字"
+
+
 def test_characters_no_font_has_are_logged(caplog):
     needs_font()
-    textpdf.text_content([text_box(0, "a\U000e0100b")])  # 一个哪个字体都没有的变体选择符
+    textpdf.text_content([text_box(0, "a\U0010fffdb")])  # 私用区最后一个字，哪个字体都没有
     assert "没有字形" in caplog.text
 
 

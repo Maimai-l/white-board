@@ -15,10 +15,12 @@ import pytest
 from e2e.support import draw, fire, open_mac, view, wait_strokes
 from e2e.test_export_dialog import (
     CARDS,
+    PAPER,
     dark_pixels,
     download,
     open_dialog,
     pdf_pages,
+    pick_paper,
     scribble,
     zoomed_out,
 )
@@ -29,6 +31,7 @@ Image = pytest.importorskip("PIL.Image")
 FIELD = 'input[aria-label="页码"]'
 ALL_RADIO = 'input[type="radio"][value="all"]'
 CUSTOM_RADIO = 'input[type="radio"][value="custom"]'
+CURRENT_RADIO = 'input[type="radio"][value="current"]'
 PICKED_RADIO = 'input[type="radio"][value="picked"]'
 PRIMARY = ".export-footer .primary"
 ERROR = ".export-range-error"
@@ -140,7 +143,7 @@ def test_whole_board_png_is_one_image_of_the_size_shown(browser, server):
     assert mac.locator(".export-whole-caption").inner_text() == "整张长图"
     assert not visible(mac, CARDS)
     assert not visible(mac, FIELD)
-    assert not visible(mac, ".export-popup")
+    assert not visible(mac, PAPER)
     assert not visible(mac, ".export-paging")
     assert mac.locator(PRIMARY).inner_text() == "导出 PNG"
     hint = mac.locator(".export-hint").inner_text()
@@ -173,7 +176,7 @@ def test_paper_follows_the_content_by_default(browser, server):
     """上面一小段、下面一大段：两页的纸各是各的大小，和自动分页给的一致。"""
     mac = board(browser, server, [(550, 100), (150, 650), (1000, 650)])
     open_dialog(mac, 2)
-    assert mac.locator(".export-popup > span").first.inner_text() == "跟随内容"
+    assert mac.locator(PAPER).inner_text().strip() == "跟随内容"
     body, request = export_with_request(mac, "导出 PDF")
     assert request["paper"] == "content"
     sizes = page_sizes(body)
@@ -185,8 +188,7 @@ def test_paper_follows_the_content_by_default(browser, server):
 
     # 换成 A4：两页都是竖放的 A4
     open_dialog(mac, 2)
-    mac.select_option(".export-popup select", "a4")
-    assert mac.locator(".export-popup > span").first.inner_text() == "A4"
+    pick_paper(mac, "A4")
     mac.wait_for_function(f"() => document.querySelectorAll('{CARDS}').length > 0")
     body, _ = export_with_request(mac, "导出 PDF")
     for size in page_sizes(body):
@@ -203,7 +205,7 @@ def test_typing_page_numbers_selects_those_pages(browser, server):
     mac.fill(FIELD, "1-2、4")
     assert mac.locator(CUSTOM_RADIO).is_checked()
     assert selected_cards(mac) == [1, 2, 4]
-    assert mac.locator(".export-count").inner_text() == "已选 3 页"
+    assert mac.locator(".export-count").inner_text() == "已选 3 / 4 页"
     body, request = export_with_request(mac, "导出 PDF")
     assert request["select"] == [0, 1, 3]
     assert pdf_pages(body) == 3
@@ -214,7 +216,7 @@ def test_clicking_pages_in_the_sidebar_exports_the_selected_pages(browser, serve
     全选和取消全选是同一个链接。"""
     mac = four_pages(browser, server)
     labels = mac.locator(".export-range .export-radio").all_inner_texts()
-    assert [text.split("\n")[0] for text in labels] == ["全部 4 页", "范围", "所选的页"]
+    assert [text.strip() for text in labels] == ["全部 4 页", "当前页", "页码", "所选的页"]
     assert mac.locator(f"{CARDS} .export-caption").all_inner_texts() == ["1 / 4", "2 / 4", "3 / 4", "4 / 4"]
 
     mac.locator(CARDS).nth(2).click()
@@ -232,9 +234,9 @@ def test_clicking_pages_in_the_sidebar_exports_the_selected_pages(browser, serve
     mac.locator(CARDS).nth(0).click()
     mac.click('.text-btn:has-text("全选")')
     assert mac.locator(ALL_RADIO).is_checked()
-    assert mac.locator(".export-count").inner_text() == "已选 4 页"
-    mac.click('.text-btn:has-text("当前页")')
-    assert mac.locator(PICKED_RADIO).is_checked()
+    assert mac.locator(".export-count").inner_text() == "已选 4 / 4 页"
+    mac.click(CURRENT_RADIO)
+    assert mac.locator(CURRENT_RADIO).is_checked()
     assert len(selected_cards(mac)) == 1
     mac.click('.text-btn:has-text("全选")')
     mac.click('.text-btn:has-text("取消全选")')
@@ -269,7 +271,7 @@ def test_the_page_field_works_on_document_boards(browser, server, tmp_path):
     assert mac.locator(FIELD).get_attribute("placeholder") == "例如 1-5, 8, 11-13"
     mac.fill(FIELD, "2-3")
     assert selected_cards(mac) == [2, 3]
-    assert mac.locator(".export-count").inner_text() == "已选 2 页"
+    assert mac.locator(".export-count").inner_text() == "已选 2 / 3 页"
     _, body = download(mac, "导出 PDF")
     assert pdf_pages(body) == 2
 
@@ -320,7 +322,7 @@ def test_clearing_the_frames_and_drawing_one_exports_exactly_that_region(browser
 
     # 一个页框都没有就完成：0 页，导出按钮是灰的
     mac.click('.export-bar button:has-text("完成")')
-    assert mac.locator(".export-count").inner_text() == "已选 0 页"
+    assert mac.locator(".export-count").inner_text() == "已选 0 / 0 页"
     assert mac.locator(PRIMARY).is_disabled()
 
     adjust(mac)
@@ -352,7 +354,7 @@ def test_clearing_the_frames_and_drawing_one_exports_exactly_that_region(browser
     assert mac.evaluate("() => whiteboard.state.strokes.length") == 6
 
     mac.click('.export-bar button:has-text("完成")')
-    assert mac.locator(".export-count").inner_text() == "已选 1 页"
+    assert mac.locator(".export-count").inner_text() == "已选 1 / 1 页"
     body, request = export_with_request(mac, "导出 PDF")
     assert pdf_pages(body) == 1
     assert dark_pixels(body) > 20
@@ -379,7 +381,7 @@ def test_clearing_the_frames_and_drawing_one_exports_exactly_that_region(browser
 def test_a_drawn_frame_keeps_the_paper_proportions_with_a4(browser, server):
     mac = board(browser, server, [(550, 400)])
     open_dialog(mac, 1)
-    mac.select_option(".export-popup select", "a4")
+    pick_paper(mac, "A4")
     mac.wait_for_function(f"() => document.querySelectorAll('{CARDS}').length === 1")
     adjust(mac)
     mac.click('.export-bar button:has-text("清空")')

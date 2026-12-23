@@ -97,7 +97,7 @@ def test_enter_that_picks_an_ime_candidate_does_not_commit_the_name(browser, ser
     mac = open_mac(browser, server.port)
     open_chooser_with_a_named_board(mac)
     assert mac.evaluate(COMPOSING_ENTER, "input.board-name") is True
-    mac.click('.lib-side button[title="新建文件夹"]')
+    mac.click('.lib-side button[aria-label="新建文件夹"]')
     mac.wait_for_selector(".lib-nav-edit")
     assert mac.evaluate(COMPOSING_ENTER, ".lib-nav-edit") is True
     assert mac.evaluate("() => whiteboard.ui.folders") == []

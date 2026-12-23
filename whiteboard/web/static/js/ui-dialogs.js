@@ -12,24 +12,41 @@ function textButton(text, onclick, kind = "") {
   return el("button", { class: `lib-btn${kind ? ` ${kind}` : ""}`, type: "button", title: text, text, onclick });
 }
 
+// 开着的对话框（淡出中的不算）
+const presented = new Set();
+
+/** 有没有确认框或只读提示开着。开着时按键都归它：白板库先于对话框听到按键，要自己让开。 */
+export function dialogOpen() {
+  return presented.size > 0;
+}
+
 /**
  * 把 scrim 挂上页面，返回关掉它的函数：淡出（motion.js），按 Esc 等于点 ``onEscape``
- * 那个按钮（不给就是直接关）。
+ * 那个按钮（不给就是直接关）。别的键不传给后面的白板和白板库，回车和空格也按不到后面的按钮。
  */
 function present(root, scrim, onEscape = null) {
+  const before = document.activeElement;
   const keys = (event) => {
-    if (event.key !== "Escape") return;
-    event.stopPropagation();
-    event.preventDefault();
-    if (onEscape) onEscape();
-    else close();
+    event.stopImmediatePropagation();
+    if (event.key === "Escape") {
+      event.preventDefault();
+      if (onEscape) onEscape();
+      else close();
+    } else if ((event.key === "Enter" || event.key === " ") && !scrim.contains(event.target)) event.preventDefault();
   };
   const close = () => {
+    if (!presented.delete(scrim)) return;
     removeEventListener("keydown", keys, true);
+    // 焦点还给原来的地方，接着用键盘的人不用重新走一遍
+    if (scrim.contains(document.activeElement) && before && before.isConnected) before.focus({ preventScroll: true });
     leave(scrim);
   };
+  presented.add(scrim);
   addEventListener("keydown", keys, true);
   root.append(scrim);
+  const dialog = scrim.querySelector(".dialog");
+  dialog.tabIndex = -1;
+  dialog.focus({ preventScroll: true });
   return close;
 }
 
@@ -40,13 +57,13 @@ export function installDialogs(proto) {
 const methods = {
   /**
    * 问一句再动手。``question`` 说要做的事（不用问号，docs/ui-text.md），``verb`` 是
-   * 确认按钮上的动词，``note`` 是可选的第二句。图标只是陪衬。
+   * 确认按钮上的动词，``note`` 是可选的第二句。图标只是陪衬，Mac 上不画（原型的确认框只有字）。
    */
   confirm(iconName, question, onYes, { verb = "确定", note = "" } = {}) {
     let close = null;
     const scrim = el("div", { class: "scrim", onclick: () => close() });
-    const dialog = el("div", { class: "dialog ask" }, [
-      el("div", { class: "ask-icon", html: icon(iconName, 28) }),
+    const dialog = el("div", { class: "dialog ask", role: "alertdialog", "aria-label": question }, [
+      this.touchDevice ? el("div", { class: "ask-icon", html: icon(iconName, 28) }) : null,
       el("p", { class: "ask-text", text: question }),
       note ? el("p", { class: "ask-note", text: note }) : null,
       // 和 macOS 的提醒框一样用文字按钮：取消在左，要动手的那个在右、红色
@@ -90,7 +107,7 @@ const methods = {
       );
     }
     const dialog = el("div", { class: "dialog ask locked" }, [
-      el("div", { class: "ask-icon", html: icon("info", 28) }),
+      this.touchDevice ? el("div", { class: "ask-icon", html: icon("info", 28) }) : null,
       el("p", { class: "ask-text", text }),
       el("p", {
         class: "ask-note",

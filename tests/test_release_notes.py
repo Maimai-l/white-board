@@ -5,10 +5,16 @@ import re
 import subprocess
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("release_notes", ROOT / "packaging" / "release_notes.py")
 release_notes = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(release_notes)
+
+spec = importlib.util.spec_from_file_location("changelog_tool", ROOT / "tools" / "changelog.py")
+changelog_tool = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(changelog_tool)
 
 CHANGELOG = ROOT / "CHANGELOG.md"
 STYLE = ROOT / "docs" / "changelog-style.md"
@@ -30,8 +36,7 @@ SAMPLE = """# Changelog
 - Mac: A heading without a date.
 """
 
-# 规范第 3 节：小节只能是这几个，按这个顺序
-SUBSECTIONS = ["Upgrade notes", "Added", "Changed", "Fixed", "Security", "Removed"]
+SUBSECTIONS = changelog_tool.SUBSECTIONS  # 规范第 3 节：小节只能是这几个，按这个顺序
 MAX_ENTRY = 200
 
 
@@ -71,18 +76,18 @@ def test_there_is_only_the_english_changelog():
 
 
 def test_the_changelog_has_no_chinese():
-    for number, line in enumerate(CHANGELOG.read_text("utf-8").splitlines(), 1):
-        assert not re.search(r"[　-〿一-鿿＀-￯]", line), f"第 {number} 行有中文：{line!r}"
+    for path in [CHANGELOG, *changelog_tool.fragments()]:
+        for number, line in enumerate(path.read_text("utf-8").splitlines(), 1):
+            assert not re.search(r"[　-〿一-鿿＀-￯]", line), f"{path.name} 第 {number} 行有中文：{line!r}"
 
 
-def test_the_changelog_follows_the_style_guide():
-    """规范里能机器检查的部分：标题、小节、每一条的格式。其余靠发版前对照清单人工检查。"""
+def style_problems(path):
     allowed = areas()
     assert "inksync" in allowed and "Tool picker" in allowed
     problems = []
     order = []
-    for number, line in enumerate(CHANGELOG.read_text("utf-8").splitlines(), 1):
-        where = f"第 {number} 行"
+    for number, line in enumerate(path.read_text("utf-8").splitlines(), 1):
+        where = f"{path.name} 第 {number} 行"
         if line.startswith("## "):
             if not re.fullmatch(r"## \d+\.\d+\.\d+ \((\d{4}-\d{2}-\d{2}|unreleased)\)", line):
                 problems.append(f"{where}：版本标题应为 ## x.y.z (YYYY-MM-DD) 或 (unreleased)：{line!r}")
@@ -110,7 +115,41 @@ def test_the_changelog_follows_the_style_guide():
                 problems.append(f"{where}：冒号后应以大写字母开头")
             if re.search(r"\b(?:\w+n't|can't|won't)\b|!", line):
                 problems.append(f"{where}：有缩写或感叹号")
+    return problems
+
+
+def test_the_changelog_follows_the_style_guide():
+    """规范里能机器检查的部分：标题、小节、每一条的格式。其余靠发版前对照清单人工检查。"""
+    problems = []
+    for path in [CHANGELOG, *changelog_tool.fragments()]:
+        problems += style_problems(path)
+    for path in changelog_tool.fragments():
+        assert changelog_tool.parse(path.read_text("utf-8")), f"{path.name} 是空的"
     assert not problems, "\n".join(problems)
+
+
+def test_fragments_are_collected_into_the_unreleased_section():
+    text = SAMPLE.replace("- Boards: A new entry.", "### Added\n\n- Boards: A new entry.")
+    merged = changelog_tool.collect(
+        text, ["### Fixed\n\n- Export: One.\n", "### Added\n\n- Mac: Two.\n\n### Fixed\n\n- Sync: Three.\n"]
+    )
+    assert release_notes.section(merged, "1.1.0") == (
+        "### Added\n\n- Boards: A new entry.\n- Mac: Two.\n\n### Fixed\n\n- Export: One.\n- Sync: Three.\n"
+    )
+    # 别的版本一个字都不动
+    assert merged.split("## 1.0.0", 1)[1] == text.split("## 1.0.0", 1)[1]
+
+
+def test_collecting_nothing_leaves_the_changelog_as_it_is():
+    text = CHANGELOG.read_text("utf-8")
+    if "(unreleased)" in text:
+        assert changelog_tool.collect(text, []) == text
+
+
+@pytest.mark.parametrize("text", ["- Export: No subsection.\n", "### Fix\n\n- Export: Wrong name.\n"])
+def test_a_misplaced_entry_is_an_error_not_dropped(text):
+    with pytest.raises(ValueError):
+        changelog_tool.collect(SAMPLE.replace("- Boards: A new entry.\n\n", ""), [text])
 
 
 # 规范第 9 节对提交时间晚于这一刻的提交生效（2026-10-22 06:14:54 UTC，1.2.0 发布的那个提交）。

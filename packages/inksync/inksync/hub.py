@@ -24,7 +24,7 @@ import zlib
 from collections import OrderedDict, deque
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Deque, Dict, List, Optional, Tuple
+from typing import Any, Awaitable, Callable, Deque, Dict, List, Optional, Set, Tuple
 
 from . import models
 from .policy import DefaultPolicy, Policy, Principal, RateLimiter
@@ -36,6 +36,8 @@ log = logging.getLogger(__name__)
 OPS_HISTORY = 4000
 AUTOSAVE_INTERVAL = 3.0
 IDLE_UNLOAD = 120.0
+# 一台设备收得慢时，别的设备最多等它这么久（秒）
+SLOW_SEND = 1.0
 MAX_OP_STROKES = 2000
 
 
@@ -262,6 +264,7 @@ class Conn:
         "ext",
         "connected_at",
         "hub",
+        "backlog",
     )
 
     def __init__(
@@ -276,6 +279,7 @@ class Conn:
         legacy: bool = False,
     ):
         self.hub = hub
+        self.backlog: Set["asyncio.Future[None]"] = set()  # 还没写出去、已经不再等的消息
         self.id = client_id
         self.ws = ws
         self.principal = principal
@@ -828,17 +832,26 @@ class Hub:
             return
         ack["seq"] = op["seq"]
         ack["op"] = op
-        await conn.send(ack)
-        await self._after_op(board_id, runtime, op, source=conn)
+        await self._after_op(board_id, runtime, op, source=conn, ack=ack)
 
-    async def _after_op(self, board_id: str, runtime: BoardRuntime, op: Dict[str, Any], source: Optional[Conn]) -> None:
+    async def _after_op(
+        self,
+        board_id: str,
+        runtime: BoardRuntime,
+        op: Dict[str, Any],
+        source: Optional[Conn],
+        ack: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        # 回执和广播一次排好，从 apply 到这里中间不能有 await：每条连接收到的顺序就是 seq 的顺序。
+        # 先等回执发完再广播的话，两台同时改一个东西时，后一步的回执会赶在前一步的广播前面，
+        # 那台设备就停在前一步的样子上，和别的设备不一样
+        message = {"t": "op", "op": op, "src": source.id if source else "", "board": board_id}
+        others = [c for c in self.connections() if c.board == board_id and (source is None or c.id != source.id)]
+        sends = [self.send(source, ack)] if source and ack else []
+        sending = asyncio.gather(*sends, *(self.send(c, message) for c in others))
         if op["op"] == "meta" and board_id not in self._transient:
             self.storage.put_meta(runtime.meta)
-        await self.broadcast_board(
-            board_id,
-            {"t": "op", "op": op, "src": source.id if source else "", "board": board_id},
-            exclude=source.id if source else None,
-        )
+        await sending
         self._emit("changed", board_id, _copy_meta(runtime.meta), op)
 
     # ------------------------------------------------------------ 发送
@@ -851,6 +864,19 @@ class Hub:
                 log.exception("改写消息出错")
             if message is None:
                 return
+        # 对方睡着了、网断了，写进去的东西堆满缓冲之后 send_json 会一直等，直到心跳发现它不在了（最多半分钟）。
+        # 等它的往往是别的设备的消息循环：别人的改动、心跳都停在这里，看起来像 Mac 不在了。所以只等一小会儿，
+        # 之后发给它的照样按顺序排着，不再等；连接断开时 aiohttp 会让排着的都结束
+        writing = asyncio.ensure_future(self._write(conn, message))
+        if not conn.backlog:
+            done, _ = await asyncio.wait([writing], timeout=SLOW_SEND)
+            if done:
+                return
+            log.info("%s 收得很慢，不再等它", conn.id)
+        conn.backlog.add(writing)
+        writing.add_done_callback(conn.backlog.discard)
+
+    async def _write(self, conn: Conn, message: Dict[str, Any]) -> None:
         try:
             await conn.ws.send_json(message)
         except (ConnectionResetError, RuntimeError, ValueError) as exc:

@@ -15,9 +15,17 @@
 // 服务器，内容由宿主通过手写板的事件自行保存。
 
 export const PROTOCOL = 2;
-const PING_INTERVAL = 10000;
-const PONG_TIMEOUT = 12000;
-const BACKOFF = [400, 800, 1500, 3000, 5000, 8000];
+// 服务端可能不声不响地没了：Mac 睡着、网络断开、应用卡住时，连接不会报错也不会关闭。浏览器自己要
+// 等很久才认：正在连的等 1 到 4 分钟，close() 之后等对方回话又是 60 秒，WebKit 干脆一直不报 onclose
+// （docs/backlog/027）。所以每一步都自己限时，到点就扔下这条连接另起一条，不等浏览器。
+const CONNECT_TIMEOUT = 5000; // 从开始连到连接打开
+const PING_INTERVAL = 4000;
+const SILENCE_LIMIT = 10000; // 发过 ping 还这么久没收到任何消息，算断开
+const JOIN_LIMIT = 20000; // 刚连上、整块白板还在传的时候宽一些：传完之前别的消息都排在它后面
+const PROBE_TIMEOUT = 3000; // 回到前台时先问一声，这么久没回音就重连
+const WATCH_INTERVAL = 1000;
+// 最后一档也是 Mac 回来之后最多要等的时间
+const BACKOFF = [400, 800, 1500, 3000];
 
 export class Net {
   /**
@@ -47,14 +55,17 @@ export class Net {
     this.refused = null; // 服务端拒绝了握手的原因；之后不再重连
     this._joined = false;
     this._timer = 0;
-    this._pingTimer = 0;
-    this._lastPong = 0;
+    this._connectTimer = 0;
+    this._watchTimer = 0;
+    this._watchedAt = 0;
+    this._pingAt = 0;
+    this._silentSince = 0; // 最近一次收到消息的时刻
     this._closed = false;
 
     this._onOnline = () => this.connect(true);
-    this._onFocus = () => this.connect(false);
+    this._onFocus = () => this._wake();
     this._onVisible = () => {
-      if (!document.hidden) this.connect(false);
+      if (!document.hidden) this._wake();
     };
     addEventListener("online", this._onOnline);
     addEventListener("focus", this._onFocus);
@@ -65,22 +76,61 @@ export class Net {
   close() {
     this._closed = true;
     clearTimeout(this._timer);
-    this._stopPing();
     removeEventListener("online", this._onOnline);
     removeEventListener("focus", this._onFocus);
     document.removeEventListener("visibilitychange", this._onVisible);
-    if (this.ws) {
-      try {
-        this.ws.close();
-      } catch (err) {
-        /* 忽略：本来就要丢掉这条连接 */
-      }
-      this.ws = null;
-    }
+    this._drop();
   }
 
   get online() {
     return this.ws && this.ws.readyState === WebSocket.OPEN;
+  }
+
+  /** 服务端已经把白板给了这条连接，之后一直有回音。 */
+  get joined() {
+    return !!this.online && this._joined;
+  }
+
+  /**
+   * 扔下现在这条连接。先摘掉它的回调：对方没有回音时，它的 onclose 可能几十秒后才来，
+   * 那时新的连接早就好了，不能再被它标成断开。
+   */
+  _drop() {
+    clearTimeout(this._connectTimer);
+    clearInterval(this._watchTimer);
+    const ws = this.ws;
+    this.ws = null;
+    this._joined = false;
+    if (!ws) return;
+    ws.onopen = ws.onmessage = ws.onclose = ws.onerror = null;
+    try {
+      ws.close();
+    } catch (err) {
+      /* 忽略：本来就是要丢掉这条连接 */
+    }
+  }
+
+  /** 这条连接没用了（对方关了，或者没有回音）：标成断开，过一会儿再连。 */
+  _lost() {
+    this._drop();
+    this._setStatus("offline");
+    this._scheduleReconnect();
+  }
+
+  /** 回到前台、窗口重新得到焦点：没连着就马上连；看着连着的先问一声，睡了一觉的连接多半已经死了。 */
+  _wake() {
+    if (this.online) this._probe();
+    else this.connect(false);
+  }
+
+  _probe() {
+    if (!this._joined) {
+      this._silentSince = Date.now(); // 白板还在传，重新给足时间
+      return;
+    }
+    this._silentSince = Date.now() - SILENCE_LIMIT + PROBE_TIMEOUT;
+    this._pingAt = Date.now();
+    this.send({ t: "ping", ts: Date.now() });
   }
 
   _setStatus(status) {
@@ -118,31 +168,24 @@ export class Net {
   connect(force = false) {
     if (this._closed || this.refused) return;
     if (this.online && !force) return;
-    if (this.ws && this.ws.readyState === WebSocket.CONNECTING) return;
+    if (!force && this.ws && this.ws.readyState === WebSocket.CONNECTING) return;
     clearTimeout(this._timer);
-    if (this.ws) {
-      try {
-        this.ws.close();
-      } catch (err) {
-        /* 忽略：本来就是要丢掉这条连接 */
-      }
-      this.ws = null;
-    }
+    this._drop();
 
     const protocol = location.protocol === "https:" ? "wss:" : "ws:";
     const ws = new WebSocket(this.url || `${protocol}//${location.host}/ws`);
     this.ws = ws;
-    this._joined = false;
     this._setStatus("syncing");
+    this._connectTimer = setTimeout(() => this._lost(), CONNECT_TIMEOUT);
 
     ws.onopen = () => {
-      this.attempt = 0;
-      this._lastPong = Date.now();
+      clearTimeout(this._connectTimer);
       ws.send(JSON.stringify(this._hello()));
-      this._startPing();
+      this._watch();
     };
 
     ws.onmessage = (event) => {
+      this._silentSince = Date.now();
       let msg;
       try {
         msg = JSON.parse(event.data);
@@ -153,28 +196,12 @@ export class Net {
       this._receive(msg);
     };
 
-    ws.onclose = () => {
-      this._stopPing();
-      if (this.ws === ws) this.ws = null;
-      this._setStatus("offline");
-      this._scheduleReconnect();
-    };
-
-    ws.onerror = () => {
-      try {
-        ws.close();
-      } catch (err) {
-        /* 忽略：onclose 会接着处理 */
-      }
-    };
+    ws.onclose = ws.onerror = () => this._lost();
   }
 
   _receive(msg) {
     const kind = msg.t;
-    if (kind === "pong") {
-      this._lastPong = Date.now();
-      return;
-    }
+    if (kind === "pong") return;
     if (kind === "ack") {
       this._ack(msg);
       return;
@@ -186,6 +213,7 @@ export class Net {
     const snapshot = kind === "init" || kind === "sync" || kind === "switch";
     if (snapshot) {
       this._joined = true;
+      this.attempt = 0;
       if (msg.board && msg.board.id) this.boardId = msg.board.id;
       if (msg.epoch) this.epoch = msg.epoch;
       if (typeof msg.seq === "number") this.lastSeq = msg.seq;
@@ -211,26 +239,28 @@ export class Net {
     this.connect(true);
   }
 
-  _startPing() {
-    this._stopPing();
-    this._pingTimer = setInterval(() => {
-      if (!this.online) return;
-      if (Date.now() - this._lastPong > PONG_TIMEOUT) {
-        // 连接已经死了但没触发 close（移动端切后台常见），主动重连。
-        try {
-          this.ws.close();
-        } catch (err) {
-          /* 忽略：onclose 会接着重连 */
-        }
+  /** 盯着这条连接：隔一会儿 ping 一下，太久没有回音就当它断了。 */
+  _watch() {
+    this._silentSince = this._pingAt = this._watchedAt = Date.now();
+    clearInterval(this._watchTimer);
+    this._watchTimer = setInterval(() => {
+      const now = Date.now();
+      // 计时器自己停过（切到后台、iPad 锁屏）：这段时间收不到消息不能怪对方，先问一声再说
+      const slept = now - this._watchedAt > WATCH_INTERVAL + PROBE_TIMEOUT;
+      this._watchedAt = now;
+      if (slept) {
+        this._probe();
         return;
       }
-      this.send({ t: "ping", ts: Date.now() });
-    }, PING_INTERVAL);
-  }
-
-  _stopPing() {
-    clearInterval(this._pingTimer);
-    this._pingTimer = 0;
+      if (now - this._silentSince > (this._joined ? SILENCE_LIMIT : JOIN_LIMIT)) {
+        this._lost();
+        return;
+      }
+      if (now - this._pingAt >= PING_INTERVAL) {
+        this._pingAt = now;
+        this.send({ t: "ping", ts: now });
+      }
+    }, WATCH_INTERVAL);
   }
 
   send(msg) {

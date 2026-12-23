@@ -59,6 +59,48 @@ final class MacDiscovery {
     }
 }
 
+/// 问几台 Mac 现在有没有回音。Bonjour 的记录不能当真：Mac 睡着、突然断电之后还会留上一阵子。
+final class ReachabilityProbe {
+    private static let limit: TimeInterval = 2.5
+    private var session: URLSession?
+    private var round = 0
+
+    /// 同时问 ``macs``，第一台应答的交给 ``done``；到时间都没有应答就是 nil。再问一次会顶掉上一次。
+    func ask(_ macs: [MacAddress], done: @escaping (MacAddress?) -> Void) {
+        cancel()
+        let mine = round
+        let config = URLSessionConfiguration.ephemeral
+        // 按总时长算，包括查 .local 主机名：查不到时系统要等很久才报错
+        config.timeoutIntervalForRequest = ReachabilityProbe.limit
+        config.timeoutIntervalForResource = ReachabilityProbe.limit
+        let session = URLSession(configuration: config)
+        self.session = session
+        var waiting = macs.count
+        for mac in macs {
+            // 不是白板的服务没有这个地址，回 404 也说明它在
+            session.dataTask(with: mac.url("/ipad/version")) { [weak self] _, response, _ in
+                DispatchQueue.main.async {
+                    guard let self = self, self.round == mine else { return }
+                    waiting -= 1
+                    if response is HTTPURLResponse {
+                        self.cancel()
+                        done(mac)
+                    } else if waiting == 0 {
+                        self.cancel()
+                        done(nil)
+                    }
+                }
+            }.resume()
+        }
+    }
+
+    func cancel() {
+        round += 1
+        session?.invalidateAndCancel()
+        session = nil
+    }
+}
+
 /// 启动时和回到前台时问一下 Mac：它带的外壳是不是比自己新（docs/ipad-shell.md 8.3 节）。
 final class UpdateChecker {
     /// 自动安装没成功后，用户在提示里点了「以后再说」：本次运行期间不再提示。

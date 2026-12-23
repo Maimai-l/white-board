@@ -133,7 +133,7 @@ def parse_options(raw: Mapping[str, Any]) -> Options:
     * ``frames``：``"auto"``（默认）、``"whole"``（整块一页）或页框列表，见 :func:`_frame`；
     * ``select``：要导出的页（从 0 数），默认全部；
     * ``dpi``：PNG 的清晰度，36～600，默认 144；
-    * ``paper``：``a4``（默认）、``letter``、``content``（每页的纸跟随页框）或 ``[宽, 高]``（pt）；
+    * ``paper``：``a4``（默认）、``a3``、``letter``、``content``（每页的纸跟随页框）或 ``[宽, 高]``（pt）；
     * ``background``：画不画纸色和背景纹理，默认画。
     """
     if not isinstance(raw, Mapping):

@@ -195,16 +195,21 @@ def test_the_selected_background_has_a_whole_ring(browser, server):
     swatch = mac.wait_for_selector(".bg-opt.active .bg-swatch")
     mac.wait_for_function("() => document.getAnimations().every((a) => a.playState !== 'running')")
     box = swatch.bounding_box()
-    shot = mac.screenshot(
-        clip={"x": box["x"] - 4, "y": box["y"] - 4, "width": box["width"] + 8, "height": box["height"] + 8}
-    )
-    image = Image.open(io.BytesIO(shot)).convert("RGB")
-    mid_x, mid_y = image.width // 2, image.height // 2
-    # 上、下、左、右四条边的中点往外 1 到 2 个像素：都应该是强调色（蓝）
-    edges = {"上": (mid_x, 3), "下": (mid_x, image.height - 4), "左": (3, mid_y), "右": (image.width - 4, mid_y)}
-    for side, point in edges.items():
-        r, g, b = image.getpixel(point)
+    image = Image.open(io.BytesIO(mac.screenshot())).convert("RGB")
+    left, top, right, bottom = box["x"], box["y"], box["x"] + box["width"], box["y"] + box["height"]
+    mid_x, mid_y = (left + right) / 2, (top + bottom) / 2
+    # 上、下、左、右四条边的中点往外：先是 2 个像素的缝（面板的白底），再是 2 个像素的强调色（蓝）
+    edges = {
+        "上": lambda out: (mid_x, top - out),
+        "下": lambda out: (mid_x, bottom + out),
+        "左": lambda out: (left - out, mid_y),
+        "右": lambda out: (right + out, mid_y),
+    }
+    for side, at in edges.items():
+        r, g, b = image.getpixel(tuple(int(v) for v in at(3)))
         assert b > 200 and r < 80, f"{side}边不是蓝的：{(r, g, b)}"
+        gap = image.getpixel(tuple(int(v) for v in at(1)))
+        assert min(gap) > 200, f"{side}边和样张之间没有缝：{gap}"
 
 
 def test_connect_ipad_shows_a_qr_code_and_the_connected_devices(browser, server):
@@ -219,7 +224,9 @@ def test_connect_ipad_shows_a_qr_code_and_the_connected_devices(browser, server)
     src = mac.get_attribute(".connect-qr", "src")
     assert src.startswith("/api/qr?text=")
     assert mac.locator(".panel-connect .addr").inner_text() == f"127.0.0.1:{server.port}"
-    assert mac.locator(".panel-connect .panel-note").last.inner_text() == "没有连接的设备"
+    # 没有设备连着：面板的标题是连接其他设备，没有「已连接」这一组
+    assert mac.locator(".panel-connect h2").all_inner_texts() == ["连接其他设备"]
+    assert mac.locator(".panel-connect .device-row").count() == 0
     assert mac.get_attribute("#status", "data-peers") == ""
 
     ipad = remote_ipad(browser, server.port)

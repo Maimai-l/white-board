@@ -2,7 +2,8 @@
 //
 // showMenu(items, at) 在 at 处弹出一张菜单。items 的每一项：
 //   { label, onSelect, shortcut, danger, disabled, checked, submenu: [...] }
-//   "-" 是分隔线
+//   radio: true 时 checked 是几选一（字号）；node 代替文字画在那一项里（label 仍给读屏）
+//   { caption } 是一行灰色的小标题，不能点；"-" 是分隔线
 // at 可以是 {x, y}（窗口坐标）或者一个元素（菜单贴着它开）。
 // 同一时间只有一张菜单：再开一张会先关掉上一张。点菜单外面、按 Esc、
 // 窗口失焦都会关上。
@@ -60,15 +61,20 @@ function buildPanel(items, layer, depth, close) {
       panel.append(el("div", { class: "menu-sep", role: "separator" }));
       continue;
     }
+    if (item.caption) {
+      panel.append(el("div", { class: `menu-cap${marked ? " marked" : ""}`, role: "presentation", text: item.caption }));
+      continue;
+    }
     const row = el("button", {
-      class: `menu-item${item.danger ? " danger" : ""}${marked ? " marked" : ""}`,
+      class: `menu-item${item.danger ? " danger" : ""}${marked ? " marked" : ""}${item.node ? " with-node" : ""}`,
       type: "button",
-      role: item.checked === undefined ? "menuitem" : "menuitemcheckbox",
+      role: item.checked === undefined ? "menuitem" : item.radio ? "menuitemradio" : "menuitemcheckbox",
+      "aria-label": item.node ? item.label : null,
     });
     if (item.checked !== undefined) row.setAttribute("aria-checked", String(!!item.checked));
     if (item.disabled) row.disabled = true;
     if (marked) row.append(el("span", { class: "menu-check", html: item.checked ? check() : "" }));
-    row.append(el("span", { class: "menu-label", text: item.label }));
+    row.append(el("span", { class: "menu-label", text: item.node ? "" : item.label }, item.node ? [item.node] : []));
     if (item.shortcut) row.append(el("span", { class: "menu-shortcut", text: item.shortcut }));
     if (item.submenu) {
       row.setAttribute("aria-haspopup", "menu");
@@ -122,14 +128,20 @@ function place(panel, at, { flipX = null, avoid = null } = {}) {
 
 /**
  * 弹出菜单。返回关掉它的函数。``at`` 是元素时，菜单开在它下面、左边对齐；
- * 下面放不下就开在上面（工具栏上的按钮）。
+ * 下面放不下就开在上面（工具栏上的按钮）。``keepFocus``：点菜单时焦点留在原处（正在打的字不结束）。
+ * ``toggle``：菜单开着时再点一次那个按钮就收起（Mac 顶栏和选项条）。
  */
-export function showMenu(items, at, { root = document.body, label = "", className = "", align = "left", avoid = null } = {}) {
+export function showMenu(items, at, { root = document.body, label = "", className = "", align = "left", avoid = null, keepFocus = false, toggle = false } = {}) {
+  if (toggle && open && open.anchor === at) {
+    closeMenu();
+    return () => {};
+  }
   closeMenu();
   const layer = el("div", { class: `menu-layer${className ? ` ${className}` : ""}` });
   const close = () => {
     if (open && open.layer === layer) closeMenu();
   };
+  if (keepFocus) layer.addEventListener("mousedown", (event) => event.preventDefault());
   const panel = buildPanel(items, layer, 0, close);
   let anchor = null;
   if (label) panel.setAttribute("aria-label", label);
@@ -147,8 +159,11 @@ export function showMenu(items, at, { root = document.body, label = "", classNam
     // 菜单开着时按钮保持按下的样子（.open），也不出悬停提示
     at.classList.add("open");
     anchor = at;
-    // 进场动画从按钮那一角长出来（app.css 的 menu-in）
-    if (!fitsBelow) panel.style.transformOrigin = "bottom left";
+    // 进场动画从按钮那一角长出来（app.css 的 menu-in）；居中的菜单从按钮正中的下面长出来
+    if (align === "center") {
+      const origin = box.left + box.width / 2 - parseFloat(panel.style.left);
+      panel.style.transformOrigin = `${origin}px ${fitsBelow ? "top" : "bottom"}`;
+    } else if (!fitsBelow) panel.style.transformOrigin = "bottom left";
   } else {
     place(panel, at);
   }
@@ -156,6 +171,8 @@ export function showMenu(items, at, { root = document.body, label = "", classNam
   // 落在任何一张菜单（含子菜单）以外就关；这一下本身照常落到底下的东西上
   const outside = (event) => {
     const target = event.target instanceof Element ? event.target : null;
+    // 按在打开它的那个按钮上：留给接下来的 click 收起；在这里关掉的话，click 又会把它打开
+    if (toggle && anchor && target && anchor.contains(target)) return;
     if (!target || !target.closest(".menu") || !layer.contains(target)) close();
   };
   const key = (event) => {
@@ -173,6 +190,7 @@ export function showMenu(items, at, { root = document.body, label = "", classNam
   addEventListener("blur", close);
   open = {
     layer,
+    anchor,
     teardown() {
       if (anchor) anchor.classList.remove("open");
       removeEventListener("pointerdown", outside, true);

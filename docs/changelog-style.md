@@ -30,6 +30,10 @@ An entry describes an effect a user can observe or an action a user must take. R
 | stuff, things | name the object |
 | hopefully, should now | (omit; state what the release does) |
 
+### 2.1 Where entries are written
+
+During development, each branch adds one file, `changelog.d/<short branch name>.md`, that contains only the subsections of section 3 and their entries. `make changelog` moves the entries into the `(unreleased)` section of `CHANGELOG.md` before a release and deletes the files. The rules below apply to both.
+
 ## 3. Version sections
 
 ```
@@ -126,12 +130,16 @@ The app interface is in Chinese. Entries refer to controls by these English name
 | 最近 | Recent |
 | 全部白板 | All Boards |
 | 手动排列 | Arrange manually |
+| 今天 / 本周 / 更早 | Today / This Week / Earlier |
+| 新建白板 | New Board |
 | 白板设置 | Board settings |
 | 连接 iPad | Connect iPad |
 | 关于白板 | About |
 | 按页 | By page |
 | 整张长图 | One long image |
 | 所选的页 | Selected pages |
+| 当前页 | Current page |
+| 页码 | Page numbers |
 | 拷贝为图片 | Copy as image |
 | 管理白板 | Manage boards (permission) |
 | 存储目录 | Storage directory |

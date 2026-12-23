@@ -28,10 +28,12 @@ JOBS = ("checks", "unit", "e2e", "webkit", "js", "inksync", "ipad", "package", "
 ALL = frozenset(JOBS)
 
 # 工作分支上改了应用代码只跑测试；打包演练只在改了打包相关的文件时跑（PACKAGING）。
-# dev 和 tag 总是全部都跑，打包坏了在合进 dev 之后的那次运行里发现。
+# 发 alpha 和 tag 总是全部都跑，打包坏了在发 alpha 的那次运行里发现。
 APP = {"unit", "e2e", "webkit"}
 WEB = APP | {"js"}
 PACKAGING = APP | {"package"}
+# 合进 dev 时只要动了代码，就把不用 macOS 机器的 job 全跑一遍：几个分支各自是绿的，合在一起不一定
+MERGED = WEB | {"inksync", "extension"}
 
 # 按顺序匹配，每个文件取第一条命中的规则。前缀以 / 结尾的是目录。
 RULES: Sequence[tuple] = (
@@ -80,6 +82,8 @@ DOC_SUFFIXES = (".md", ".txt", ".command")
 # ruff.toml 只影响 ruff check / ruff format --check，它们在 checks 里
 DOC_FILES = {".gitignore", ".gitattributes", "LICENSE", "ruff.toml", ".git-blame-ignore-revs"}
 
+# 合并到 dev 的提交说明里写 [alpha] 才打包并发布（CLAUDE.md「分支和发布」）
+ALPHA_RE = re.compile(r"\[alpha\]", re.I)
 MESSAGE_RE = re.compile(r"\[ci:\s*([a-z0-9,\s]+)\]", re.I)
 
 
@@ -130,10 +134,11 @@ def plan(
     reasons: List[str] = []
     is_tag = ref.startswith("refs/tags/v")
     is_dev = event == "push" and ref == "refs/heads/dev"
+    is_alpha = is_dev and bool(ALPHA_RE.search(message or ""))
 
-    if is_tag or is_dev:
+    if is_tag or is_alpha:
         jobs = set(ALL)
-        reasons.append("tag：正式版要过完整门禁" if is_tag else "dev：alpha 要过完整门禁")
+        reasons.append("tag：正式版要过完整门禁" if is_tag else "dev 上标了 [alpha]：要过完整门禁再发布")
     elif event == "workflow_dispatch" and parse_job_list(jobs_input or "all") is not None:
         jobs = parse_job_list(jobs_input or "all")
         reasons.append(f"手动运行：{jobs_input or 'all'}")
@@ -153,6 +158,9 @@ def plan(
             jobs |= needed
         if not files:
             reasons.append("没有改动的文件")
+        if is_dev and jobs:
+            jobs |= MERGED
+            reasons.append("dev：合在一起的代码再测一遍（没有标 [alpha]，不发布）")
 
     jobs.add("checks")
     if "package" in jobs:
@@ -161,7 +169,7 @@ def plan(
     if is_tag:
         # 预发布 tag（v1.3.0-rc.1）和以前一样不推给所有用户：只进 alpha 通道
         publish = "alpha" if "-" in ref else "stable"
-    elif is_dev:
+    elif is_alpha:
         publish = "alpha"
     elif "package" in jobs:
         publish = "dry-run"

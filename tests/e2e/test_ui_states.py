@@ -169,7 +169,9 @@ def check(page, label):
     # 等刚关掉的东西淡出完、刚打开的东西进场完：截图和检查看的是停下来之后的样子
     page.wait_for_function(
         "() => !document.querySelector('.leaving')"
-        " && document.getAnimations().every((a) => !(a instanceof CSSAnimation) || a.playState !== 'running')",
+        " && document.getAnimations().every((a) => !(a instanceof CSSAnimation) || a.playState !== 'running')"
+        # 笔具盘里的颜色从工具那边滑到自己的位置，走的是过渡：机器快时会在它们还盖着「尺子」时就检查
+        " && !document.getAnimations().some((a) => a instanceof CSSTransition && a.effect.target.closest('#pk-host'))",
         timeout=3000,
     )
     page.evaluate("() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)))")
@@ -301,8 +303,7 @@ def test_mac_library_states(browser, server, size_name):
     problems += check(page, f"{size_name}-library-recent")
     board_menu(page)
     problems += check(page, f"{size_name}-library-menu")
-    page.hover('.menu .menu-item:has-text("移到文件夹")')
-    problems += check(page, f"{size_name}-library-submenu")
+    assert page.locator('.menu .menu-item:has-text("数学")').is_visible(), "文件夹少的时候直接列在菜单里"
     page.keyboard.press("Escape")
     page.click(".lib-scroll", button="right", position={"x": 20, "y": h - 140})
     problems += check(page, f"{size_name}-library-background-menu")
@@ -318,9 +319,9 @@ def test_mac_library_states(browser, server, size_name):
     page.click(".lib-sort")
     problems += check(page, f"{size_name}-library-sort")
     page.keyboard.press("Escape")
-    page.click('.lib-seg button[title="列表"]')
+    page.click('.lib-seg button[aria-label="以列表显示"]')
     problems += check(page, f"{size_name}-library-list")
-    page.click('.lib-seg button[title="图标"]')
+    page.click('.lib-seg button[aria-label="以图标显示"]')
     page.click('.lib-side .lib-nav[data-folder="数学"]')
     problems += check(page, f"{size_name}-library-folder")
     page.click('.lib-side .lib-nav:has(.lib-nav-label:text-is("回收站"))')
@@ -329,7 +330,7 @@ def test_mac_library_states(browser, server, size_name):
     page.keyboard.type("查无此板")
     problems += check(page, f"{size_name}-library-search-empty")
     page.keyboard.press("Escape")
-    page.click('.lib-side button[title="新建文件夹"]')
+    page.click('.lib-side button[aria-label="新建文件夹"]')
     problems += check(page, f"{size_name}-library-new-folder")
     page.keyboard.press("Escape")
     page.click('.lib-side .lib-nav:has(.lib-nav-label:text-is("最近"))')
@@ -347,6 +348,15 @@ def test_mac_library_states(browser, server, size_name):
     problems += closes(page, lambda: page.click(".lib-new"), ".lib-new-panel", blank, f"{size_name}-library")
     page.click('.lib-side .lib-nav:has(.lib-nav-label:text-is("全部白板"))')
     problems += closes(page, lambda: page.click(".lib-sort"), ".menu", blank, f"{size_name}-library")
+
+    # 文件夹多了，移到文件夹收进子菜单
+    page.evaluate("() => { for (let i = 1; i < 10; i++) whiteboard.net.send({ t: 'newfolder', name: `第 ${i} 章` }); }")
+    page.wait_for_function("() => whiteboard.ui.folders.length >= 10")
+    board_menu(page)
+    page.hover('.menu .menu-item:has-text("移到文件夹")')
+    page.wait_for_selector('.menu .menu-item:has-text("第 9 章")')
+    problems += check(page, f"{size_name}-library-submenu")
+    page.keyboard.press("Escape")
     assert not problems, "\n".join(problems)
 
 

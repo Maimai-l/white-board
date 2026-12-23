@@ -6,9 +6,13 @@
 //
 // ``host`` 是白板应用（app.js 的 App）：用它的 state / viewport 画缩略图和页框，
 // 用它的 ui 弹提示，用 host.native() 判断是不是 Mac 窗口（那边走原生的保存对话框）。
+//
+// Mac（``desk``）照 2026-12-21 的原型（docs/backlog/025-mac-ui-excalidraw.md 第四步）排：「当前页」在右边和
+// 别的选页方式一起，纸张是应用自己的菜单，清晰度在最后，像素尺寸跟在它后面。触摸设备照旧。
 
 import { docOf } from "./boards.js";
 import { icon } from "./icons.js";
+import { macIcon } from "./mac-chrome.js";
 import {
   PAPERS,
   currentPage,
@@ -27,18 +31,24 @@ import { Renderer } from "/inksync/renderer.js";
 import { reportError } from "/inksync/report.js";
 import { el } from "/inksync/util.js";
 import { leave } from "./motion.js";
+import { countText, thumbSize } from "./ui-common.js";
+import { closeMenu, menuOpen, showMenu } from "./ui-menu.js";
 
 const THUMB_WIDTH = 200;
 // 文档板页多：缩略图小一些，排两列
 const GRID_THUMB_WIDTH = 98;
 // 整块白板的预览最大多大（CSS 像素）
 const WHOLE_BOX = [200, 330];
+// Mac 的左栏窄一些：一页占满一栏（宽度由样式定，这里是画缩略图用的，要和它一样，否则缩略图发虚）
+const DESK_THUMB_WIDTH = 183;
+const DESK_GRID_THUMB_WIDTH = 85;
+const DESK_WHOLE_BOX = [183, 330];
 const DPI = [
   ["标准", 150],
   ["高", 300],
   ["最高", 600],
 ];
-const PAPER_NAMES = { content: "跟随内容", a4: "A4", letter: "Letter" };
+const PAPER_NAMES = { content: "跟随内容", a4: "A4", a3: "A3", letter: "Letter" };
 // 文档板的页图按这一档取，和白板上显示的档位共用缓存（layers.js 的 BUCKETS）
 const DOC_THUMB_BUCKET = 640;
 const FILE_ICON = `<svg width="72" height="88" viewBox="0 0 72 88" aria-hidden="true"><path d="M8 4h38l18 18v58a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4z" fill="#ffffff" stroke="rgba(60,60,67,.3)" stroke-width="1.5"/><path d="M46 4v14a4 4 0 0 0 4 4h14" fill="none" stroke="rgba(60,60,67,.3)" stroke-width="1.5"/><path d="M16 46c6-8 10 6 16-2s10-6 14 0 6 4 10-2" fill="none" stroke="#1c1c1e" stroke-width="2.2" stroke-linecap="round"/><path d="M16 58c8-4 14 4 22 0s10-2 16 2" fill="none" stroke="#1c1c1e" stroke-width="2.2" stroke-linecap="round"/></svg>`;
@@ -55,6 +65,7 @@ export class ExportDialog {
     this.ui = host.ui;
     this.boardId = host.state.id;
     this.isDoc = !!docOf(host.state.meta);
+    this.desk = !host.ui.touchDevice;
     this.format = "pdf";
     // 范围：分页或整块（文档板只有分页）
     this.range = "pages";
@@ -64,7 +75,8 @@ export class ExportDialog {
     this.pages = [];
     this.whole = null;
     this.selected = new Set();
-    // 「页面」那一栏：全部，或者输入框里写的页码（和缩略图的选中双向同步）
+    // 「页面」那一栏：全部、正在看的那一页（current，只有 Mac）、输入框里写的页码（custom，和缩略图的
+    // 选中双向同步）或者自己点的（picked）
     this.pageMode = "all";
     this.pageText = "";
     this.pageError = null;
@@ -79,8 +91,10 @@ export class ExportDialog {
     this.count = el("span", { class: "export-count" });
     // 全选和取消全选是同一个链接：全选上了就变成取消全选
     this.allLink = el("button", { class: "text-btn", type: "button", onclick: () => this.toggleAll() });
-    // 当前页：视口中间那一页，导出正在看的那一页最快
-    const current = el("button", { class: "text-btn", type: "button", text: "当前页", onclick: () => this.selectCurrent() });
+    // 当前页：视口中间那一页，导出正在看的那一页最快。Mac 上是「页面」那一栏里的一项
+    const current = this.desk
+      ? null
+      : el("button", { class: "text-btn", type: "button", text: "当前页", onclick: () => this.selectCurrent() });
     const head = el("div", { class: "export-pages-head" }, [this.count, el("span", { class: "spacer" }), this.allLink, current]);
     this.cards = el("div", { class: `export-cards${this.isDoc ? " is-grid" : ""}` });
     this.pagesPanel = el("div", { class: "export-pages" }, [head, this.cards]);
@@ -114,7 +128,7 @@ export class ExportDialog {
         this.range = value;
         this.refresh();
       },
-      "范围",
+      this.desk ? "版式" : "范围",
     );
     this.dpiSeg = segmented(
       DPI,
@@ -131,9 +145,11 @@ export class ExportDialog {
     this.allRadio = el("input", { type: "radio", name: group, value: "all" });
     this.customRadio = el("input", { type: "radio", name: group, value: "custom" });
     this.pickedRadio = el("input", { type: "radio", name: group, value: "picked" });
+    this.currentRadio = el("input", { type: "radio", name: group, value: "current" });
     this.allRadio.addEventListener("change", () => this.setPageMode("all"));
     this.customRadio.addEventListener("change", () => this.setPageMode("custom"));
     this.pickedRadio.addEventListener("change", () => this.setPageMode("picked"));
+    this.currentRadio.addEventListener("change", () => this.setPageMode("current"));
     this.allText = el("span");
     this.pickedText = el("span");
     this.pageField = el("input", {
@@ -145,55 +161,46 @@ export class ExportDialog {
       spellcheck: "false",
     });
     this.pageField.addEventListener("input", () => this.typePages(this.pageField.value));
+    if (this.desk) this.watchPageField();
     this.pageErrorLine = el("div", { class: "export-range-error", role: "alert" });
     const pageControl = el("div", { class: "export-range", role: "radiogroup", "aria-label": "页面" }, [
       el("label", { class: "export-radio" }, [this.allRadio, this.allText]),
-      el("label", { class: "export-radio" }, [this.customRadio, el("span", { text: "范围" }), this.pageField]),
+      this.desk ? el("label", { class: "export-radio" }, [this.currentRadio, el("span", { text: "当前页" })]) : null,
+      el("label", { class: "export-radio" }, [this.customRadio, el("span", { text: this.desk ? "页码" : "范围" }), this.pageField]),
       this.pageErrorLine,
       el("label", { class: "export-radio top" }, [
         this.pickedRadio,
         el("span", { class: "export-radio-text" }, [
           this.pickedText,
-          el("span", { class: "export-radio-note", text: "从边栏选择页面" }),
+          this.desk ? null : el("span", { class: "export-radio-note", text: "从边栏选择页面" }),
         ]),
       ]),
     ]);
 
-    this.paperLabel = el("span", { text: PAPER_NAMES[this.paper] });
-    const select = el("select", { "aria-label": "纸张" }, Object.keys(PAPER_NAMES).map(
-      (key) => el("option", { value: key, text: PAPER_NAMES[key] }),
-    ));
-    select.value = this.paper;
-    select.addEventListener("change", () => {
-      this.paper = select.value;
-      this.paperLabel.textContent = PAPER_NAMES[this.paper];
-      this.loadAuto();
-    });
-    const paperButton = el("div", { class: "export-popup" }, [
-      this.paperLabel,
-      el("span", { class: "chevron", html: chevron() }),
-      select,
-    ]);
+    const paperButton = this.desk ? this.paperMenuButton() : this.paperSelect();
 
     this.pagingText = el("span");
     const paging = el("div", { class: "export-paging" }, [
       this.pagingText,
-      el("button", { class: "lib-btn tinted small", type: "button", text: "调整…", onclick: () => this.adjust() }),
+      el("button", { class: `lib-btn small${this.desk ? "" : " tinted"}`, type: "button", text: "调整…", onclick: () => this.adjust() }),
     ]);
 
     // 每一行是 [标签, 控件]，只建一次，按选择显示或隐藏：输入框打字时不能被摘下来
     // 重新插进去（那样会丢焦点）
     const label = (text) => el("span", { class: "export-label", text });
     const note = el("div", { class: "export-note", text: "可以在白板应用中重新打开" });
-    this.rows = {
+    const rows = {
       format: [label("格式"), this.formatSeg.node],
       note: [el("span"), note],
-      range: this.isDoc ? null : [label("范围"), this.rangeSeg.node],
+      range: this.isDoc ? null : [label(this.desk ? "版式" : "范围"), this.rangeSeg.node],
       pages: [label("页面"), pageControl],
       dpi: [label("清晰度"), el("div", { class: "export-stack" }, [this.dpiSeg.node, this.pixels])],
       paper: this.isDoc ? null : [label("纸张"), paperButton],
       paging: this.isDoc ? null : [label("分页"), paging],
     };
+    // Mac 上清晰度排最后：换成 PNG 时只在下面多一行，上面的都不动
+    const { dpi, ...others } = rows;
+    this.rows = this.desk ? { ...others, dpi } : rows;
     this.options = el("div", { class: "export-options" }, Object.values(this.rows).filter(Boolean).flat());
 
     this.primary = el("button", { class: "lib-btn primary", type: "button", onclick: () => this.export() });
@@ -204,7 +211,7 @@ export class ExportDialog {
 
     // 左边一栏是要导出的东西（页、整张长图或者白板文件），右边是选项，按钮在右下
     const name = (meta && meta.name) || "";
-    this.dialog = el("div", { class: "export-dialog", role: "dialog", "aria-label": "导出" }, [
+    this.dialog = el("div", { class: `export-dialog${this.isDoc ? " is-doc" : ""}`, role: "dialog", "aria-label": "导出" }, [
       el("div", { class: "export-side" }, [this.pagesPanel, this.wholePanel, this.filePanel]),
       el("div", { class: "export-main" }, [
         el("h2", { class: "export-title" }, [
@@ -220,11 +227,79 @@ export class ExportDialog {
     this.scrim.addEventListener("click", () => this.close());
     // Esc 等于取消，和 macOS 的表单一样。调整分页时对话框藏着，Esc 归调整那一层管
     this.keys = (event) => {
-      if (event.key !== "Escape" || this.scrim.hidden || this.closed) return;
+      if (this.scrim.hidden || this.closed) return;
+      // 纸张的菜单开着时 Esc 先收菜单（ui-menu.js 自己听着）
+      if (event.key !== "Escape" || (this.desk && menuOpen())) {
+        // Mac 上对话框后面的白板不收快捷键：按 E 不换工具，⌘Z 不撤销看不见的笔迹。空格、Tab 照常归对话框
+        if (this.desk) event.stopPropagation();
+        return;
+      }
       event.stopPropagation();
       event.preventDefault();
       this.close();
     };
+  }
+
+  /** 触摸设备的纸张：系统的下拉框，叠在一个按钮上。 */
+  paperSelect() {
+    this.paperLabel = el("span", { text: PAPER_NAMES[this.paper] });
+    const select = el("select", { "aria-label": "纸张" }, Object.keys(PAPER_NAMES).map(
+      (key) => el("option", { value: key, text: PAPER_NAMES[key] }),
+    ));
+    select.value = this.paper;
+    select.addEventListener("change", () => this.setPaper(select.value));
+    return el("div", { class: "export-popup" }, [
+      this.paperLabel,
+      el("span", { class: "chevron", html: chevron() }),
+      select,
+    ]);
+  }
+
+  /** Mac 的纸张：和缩放、字号一样是应用自己的菜单，盖在对话框上面。 */
+  paperMenuButton() {
+    this.paperLabel = el("span", { text: PAPER_NAMES[this.paper] });
+    this.paperButton = el(
+      "button",
+      { class: "export-select", type: "button", "aria-haspopup": "menu", "aria-label": `纸张 ${PAPER_NAMES[this.paper]}` },
+      [this.paperLabel, el("span", { class: "chevron", html: macIcon("updown", 12) })],
+    );
+    this.paperButton.addEventListener("click", () => {
+      const items = Object.keys(PAPER_NAMES).map((key) => ({
+        label: PAPER_NAMES[key],
+        radio: true,
+        checked: key === this.paper,
+        onSelect: () => key !== this.paper && this.setPaper(key),
+      }));
+      showMenu(items, this.paperButton, { root: this.ui.root, label: "纸张", toggle: true });
+    });
+    return this.paperButton;
+  }
+
+  setPaper(paper) {
+    this.paper = paper;
+    this.paperLabel.textContent = PAPER_NAMES[paper];
+    if (this.paperButton) this.paperButton.setAttribute("aria-label", `纸张 ${PAPER_NAMES[paper]}`);
+    this.loadAuto();
+  }
+
+  /**
+   * Mac：点进页码框就换到「页码」。框里先写上现在选的页并且全选，直接打字就换掉。
+   * 鼠标点进来时拦下按下的默认动作、自己给焦点：不拦的话浏览器会把光标放到点的位置，
+   * WebKit 还放得比 click 更晚，在 click 里全选也会被它取消。
+   */
+  watchPageField() {
+    const enter = () => {
+      if (this.pageMode === "custom") return;
+      this.setPageMode("custom");
+      this.pageField.select();
+    };
+    this.pageField.addEventListener("focus", enter);
+    this.pageField.addEventListener("mousedown", (event) => {
+      if (this.pageMode === "custom") return;
+      event.preventDefault();
+      if (document.activeElement === this.pageField) enter();
+      else this.pageField.focus();
+    });
   }
 
   async open() {
@@ -236,6 +311,7 @@ export class ExportDialog {
 
   close() {
     this.closed = true;
+    if (this.desk) closeMenu();
     if (this.adjustView) this.adjustView.destroy();
     removeEventListener("keydown", this.keys, true);
     leave(this.scrim);
@@ -269,6 +345,8 @@ export class ExportDialog {
     this.adjusted = adjusted;
     if (this.pageMode === "all") {
       this.selected = new Set(this.pages.map((page) => page.key));
+    } else if (this.pageMode === "current") {
+      this.pickCurrent();
     } else if (fromAdjust) {
       // 原来就有的页保留选中与否，新出现的页默认选中；输入框跟着改写
       this.selected = new Set(
@@ -303,13 +381,18 @@ export class ExportDialog {
     this.selectAll();
   }
 
-  selectCurrent() {
+  /** 只选视口中间那一页。 */
+  pickCurrent() {
     const [cx, cy] = this.host.viewCenter();
     const index = currentPage(this.pages, cx, cy);
     this.selected = new Set(index >= 0 ? [this.pages[index].key] : []);
     this.picked = new Set(this.selected);
-    this.pageMode = "picked";
     this.writePageText();
+  }
+
+  selectCurrent() {
+    this.pickCurrent();
+    this.pageMode = "picked";
     this.syncCards();
     this.refresh();
   }
@@ -338,6 +421,8 @@ export class ExportDialog {
     this.pageMode = mode;
     if (mode === "all") {
       this.selected = new Set(this.pages.map((page) => page.key));
+    } else if (mode === "current") {
+      this.pickCurrent();
     } else if (mode === "picked") {
       const keys = new Set(this.pages.map((page) => page.key));
       this.selected = new Set([...(this.picked || this.selected)].filter((key) => keys.has(key)));
@@ -378,14 +463,13 @@ export class ExportDialog {
   renderCards() {
     this.cards.textContent = "";
     this.cardNodes = new Map();
-    const width = this.isDoc ? GRID_THUMB_WIDTH : THUMB_WIDTH;
+    const [wide, narrow] = this.desk ? [DESK_THUMB_WIDTH, DESK_GRID_THUMB_WIDTH] : [THUMB_WIDTH, GRID_THUMB_WIDTH];
+    const width = this.isDoc ? narrow : wide;
     this.pages.forEach((page, index) => {
       const [pw, ph] = page.paper;
       const height = Math.round((width * ph) / pw);
       const canvas = el("canvas", { class: "export-canvas" });
-      const thumb = el("div", { class: "export-thumb", style: { width: `${width}px`, height: `${height}px` } }, [
-        canvas,
-      ]);
+      const thumb = el("div", { class: "export-thumb", style: thumbSize(this.desk, width, height) }, [canvas]);
       // 页的下沿压着一颗勾选胶囊：圆勾加页码
       const check = el("span", { class: "export-check" }, [
         el("span", { class: "export-check-box", html: icon("check", 10) }),
@@ -457,7 +541,8 @@ export class ExportDialog {
     if (!page || this.wholeDrawn === page) return;
     this.wholeDrawn = page;
     const [pw, ph] = page.paper;
-    const k = Math.min(WHOLE_BOX[0] / pw, WHOLE_BOX[1] / ph);
+    const [maxWidth, maxHeight] = this.desk ? DESK_WHOLE_BOX : WHOLE_BOX;
+    const k = Math.min(maxWidth / pw, maxHeight / ph);
     const width = Math.max(1, Math.round(pw * k));
     const height = Math.max(1, Math.round(ph * k));
     Object.assign(this.wholeThumb.style, { width: `${width}px`, height: `${height}px` });
@@ -507,7 +592,7 @@ export class ExportDialog {
     const paged = mode === "pages";
     const count = this.selected.size;
     const total = this.pages.length;
-    this.count.textContent = `已选 ${count} 页`;
+    this.count.textContent = countText(this.desk, count, total);
     this.allLink.textContent = count === total && total ? "取消全选" : "全选";
     this.allText.textContent = `全部 ${total} 页`;
     this.pickedText.textContent = this.pageMode === "picked" ? `所选的 ${count} 页` : "所选的页";
@@ -533,6 +618,7 @@ export class ExportDialog {
     }
 
     this.allRadio.checked = this.pageMode === "all";
+    this.currentRadio.checked = this.pageMode === "current";
     this.customRadio.checked = this.pageMode === "custom";
     this.pickedRadio.checked = this.pageMode === "picked";
     if (this.pageField.value !== this.pageText) this.pageField.value = this.pageText;

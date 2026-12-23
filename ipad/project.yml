@@ -23,12 +23,18 @@ settings:
     CODE_SIGNING_REQUIRED: "NO"
     CODE_SIGN_IDENTITY: ""
     ENABLE_BITCODE: "NO"
+    ENABLE_USER_SCRIPT_SANDBOXING: "NO"
 targets:
   Whiteboard:
     type: application
     platform: iOS
     sources:
       - path: Whiteboard
+    # 编译之前先在这台 Mac 上跑连接逻辑的用例，不对就编不出外壳
+    preBuildScripts:
+      - name: 连接逻辑的用例
+        script: sh "$SRCROOT/Tests/run.sh"
+        basedOnDependencyAnalysis: false
     settings:
       base:
         PRODUCT_NAME: Whiteboard

@@ -99,14 +99,18 @@ A connection shows one board at a time. `open` switches to another board on the 
 
 ### Client keepalive and reconnection
 
-The web client (`net.js`) detects dead connections itself, because mobile browsers often suspend a socket without closing it.
+The web client (`net.js`) detects dead connections itself. When the peer is asleep or the network is gone, a socket neither fails nor closes: Chromium reports a dead connection after about 80 s, `WKWebView` on macOS did not fire `onclose` within 150 s, and a connection attempt takes 60 s or more to fail.
 
 | Setting | Value |
 | --- | --- |
-| `ping` interval | 10 s |
-| Connection considered dead | No `pong` for 12 s; the client closes the socket and reconnects |
-| Reconnect delays | 400, 800, 1500, 3000, 5000, 8000 ms (the last value repeats) |
-| Reconnect triggers | Socket closed, browser `online` event, window `focus`, page becomes visible |
+| Connection attempt limit | 5 s; then the attempt is abandoned |
+| `ping` interval | 4 s |
+| Connection considered dead | No message for 10 s, or 20 s before the first board content arrives. The client does not wait for `onclose`; it drops the old connection and reconnects |
+| Reconnect delays | 400, 800, 1500, 3000 ms (the last value repeats) |
+| Reconnect at once | Browser `online` event; window `focus` or page becomes visible while not connected |
+| Check at once | Window `focus`, page becomes visible, or timers were suspended (for example, iPad locked) while connected: one `ping` is sent, and the client reconnects if no message arrives within 3 s |
+
+The page stays writable and pages can be turned while it is offline. After reconnecting, the client sends the outbox and requests again the image layers it could not get while offline.
 
 ### Outbox
 
@@ -274,14 +278,16 @@ Every device shows which devices have the board open and where each is looking; 
 | `role` | `ipad` if the page reported `device: "ipad"` in `hello` (or `role` on a 1.0.x page); otherwise `mac` for a connection from this machine (`netinfo.is_local_request`) and `browser` for the rest |
 | `label` | Display name: the `name` the page sent in `view`, or by `role` `Mac`, `iPad` or `浏览器` until it does. A repeated name gets a number from the second one on, for example `iPad 2` |
 | `view` | Optional. The view the device last reported: `{board, x0, y0, x1, y1}`, the visible rectangle in world coordinates |
+| `editing` | Optional. The ID of the text box the device is editing; other devices do not edit that box meanwhile |
 
 - The list contains the connections that follow the current board, in the order they connected, each client ID once. Connections that open a specific board instead of following (the sketch page, embedded apps, the viewer of app boards) are not listed.
 - A connection receives the message only when its own copy of the list changes: never before its `init`, and not when a page reconnects with the same client ID before its old connection closes. 1.0.x pages never receive it.
 
-A page sends `{"t":"view","name":"…","view":{…}|null}` to report its name and view:
+A page sends `{"t":"view","name":"…","view":{…}|null,"editing":"…"|null}` to report its name, its view and the text box it is editing:
 
 - `name`: at most 40 characters, with runs of whitespace collapsed to one space. The board app's page reports `Mac` in the Mac window, `iPad` on an iPad, and in a browser its system and browser, for example `Windows 上的 Edge`.
 - `view`: `board` is the page's board; the coordinates are finite numbers no larger than 10⁷ in absolute value (`hub.VIEW_LIMIT`), with `x1 > x0` and `y1 > y0`, rounded to 2 decimals. `null` means the page is not showing a board (for example while the library is open). An invalid `view` is logged and ignored.
+- `editing`: a stroke ID, or `null` when no text box is being edited. While editing, the page repeats the message every 3 s; 10 s after the last one (`hub.EDITING_TTL`) the box is released, so a device that dropped off without closing its connection does not keep it. Closing the connection releases it at once.
 - Views are kept only in memory, never in the board file. The page reports 300 ms after panning or zooming stops, when the board changes, when it reconnects and when the library opens or closes, and only when something changed.
 
 ### Spaces of installed apps
@@ -324,6 +330,7 @@ Stroke fields and limits: [format.md](format.md#stroke-fields). Mask format: [fo
 - **Stacking order.** The server assigns `n` in increasing order; clients draw in ascending `n`. `restore` keeps the original `n`, so undoing an erase restores the previous stacking.
 - **Undo.** Undo and redo run on the client. The client applies the change locally at once and sends the equivalent `remove`, `restore` or `mask`. Undo therefore works offline. Undoing `clear` sends `restore`.
 - **Shape recognition.** A straightened stroke is committed as an ordinary `add` with the same `id` as its live ink; its points lie on the line from the first to the last sample and keep their pressure. The handwritten stroke is never sent unless the user undoes: the client records two undo steps, "added the handwritten stroke" and "replaced it with the line". The first undo sends `remove` for the line and `restore` for the handwritten stroke (new `id`, the line's `n`); the second sends `remove`. No new operation is needed, so older clients follow along.
+- **Order.** Each connection receives `ack` and `op` messages in increasing `seq` order. When an `update` or `mask` from another device arrives, local changes to the same stroke that have no `ack` yet are therefore later in the order: the client applies the received operation and then its own changes again, so that all devices end up equal.
 - **Duplicates.** `add` and `restore` ignore stroke IDs that already exist and still send `ack`, so resending after a reconnect is safe.
 - **Invalid data.** Invalid values are dropped or clamped (see [format.md](format.md#stroke-fields)). One invalid message never closes the connection.
 - **Long strokes.** A stroke over 20000 points is dropped as a whole, not truncated. The client splits a longer stroke at commit (`stroke.js` `splitLongStroke`, `MAX_STROKE_POINTS` = 20000): adjacent pieces share one sample point, all ends are round, no `cut` is set, the pieces are sent in one `add` and undone as one step.

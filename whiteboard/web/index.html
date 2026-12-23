@@ -11,6 +11,129 @@
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#1c1c1e" media="(prefers-color-scheme: dark)">
+<script>
+// 页面打开了、脚本却取不到（Mac 在这中间睡着、退出或断网）：说一声，自己接着试，Mac 回来就重新载入。
+// 这时别的文件都不一定有，所以写在页面里，样式也自己带着；放在样式表前面，样式表卡住时它照样能跑。
+// 界面和 iPad 外壳的状态页一样（ipad/Whiteboard/StatusView.swift）。
+(function () {
+  "use strict";
+  var STALL = 6000; // 这么久一个文件都没到，算 Mac 不在；慢网上只要还有文件到就接着等
+  var PROBE = 2500; // 问一次 Mac 等多久
+  var PAUSE = 1500; // 两次之间隔多久
+  var MAX_RELOADS = 3; // Mac 在、页面却一直起不来时，自动重新载入几次就停下，留着按钮
+  var KEY = "whiteboard.boot.reloads";
+  var timer = 0, button = null, abort = null;
+  var ran = false; // 脚本都到了并且跑过：再有什么问题也不是 Mac 不在
+  var tried = 0; // 已经自动重新载入过几次
+  var seen = -1, movedAt = Date.now(), checkedAt = Date.now();
+
+  function reloads(value) {
+    try {
+      if (value === undefined) return Number(sessionStorage.getItem(KEY)) || 0;
+      if (value) sessionStorage.setItem(KEY, String(value));
+      else sessionStorage.removeItem(KEY);
+    } catch (err) {
+      console.warn("boot 用不了 sessionStorage，不自动重新载入", err);
+    }
+    return MAX_RELOADS;
+  }
+
+  try {
+    tried = Number(sessionStorage.getItem(KEY)) || 0;
+  } catch (err) {
+    console.warn("boot 用不了 sessionStorage", err);
+  }
+
+  var watch = setInterval(function () {
+    var now = Date.now();
+    if (window.whiteboard || ran) {
+      clearInterval(watch);
+      if (window.whiteboard) reloads(0);
+      return;
+    }
+    var count = performance.getEntriesByType("resource").length;
+    // 计时器停过（切到后台）：那段时间不算
+    if (count !== seen || now - checkedAt > 3000) movedAt = now;
+    seen = count;
+    checkedAt = now;
+    // 重新载入过还是这样，也许只是网太慢：每多一次就多等一份
+    if (now - movedAt > STALL * (1 + tried)) lost("脚本没有动静");
+  }, 500);
+
+  window.whiteboardBoot = {
+    ran: function () { ran = true; },
+    failed: function () { lost("脚本取不到"); },
+  };
+
+  function lost(why) {
+    if (button) return;
+    clearInterval(watch);
+    console.warn("boot 页面起不来：" + why);
+    window.stop(); // 掐掉还卡着的请求：它们占着连接，下面的问话排不上
+    show();
+    ask();
+  }
+
+  function ask() {
+    clearTimeout(timer);
+    if (abort) return;
+    button.disabled = true;
+    abort = new AbortController();
+    var limit = setTimeout(function () { abort.abort(); }, PROBE);
+    fetch("/inksync/version.js", { cache: "no-store", signal: abort.signal })
+      .then(function (response) {
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        return true;
+      })
+      .catch(function (err) {
+        console.warn("boot Mac 没有回音", err);
+        return false;
+      })
+      .then(function (alive) {
+        clearTimeout(limit);
+        abort = null;
+        button.disabled = false;
+        if (!alive) {
+          timer = setTimeout(ask, PAUSE);
+          return;
+        }
+        var count = reloads();
+        if (count >= MAX_RELOADS) return;
+        reloads(count + 1);
+        location.reload();
+      });
+  }
+
+  function show() {
+    var dark = matchMedia("(prefers-color-scheme: dark)").matches;
+    var page = document.createElement("div");
+    page.id = "mac-lost";
+    page.setAttribute("role", "alert");
+    page.style.cssText =
+      "position:fixed;inset:0;z-index:100;display:flex;flex-direction:column;align-items:center;justify-content:center;" +
+      "gap:16px;padding:24px;text-align:center;font:17px/1.4 system-ui,sans-serif;" +
+      "-webkit-user-select:none;user-select:none;" +
+      (dark ? "background:#1c1c1e;color:#f2f2f7" : "background:#f2f2f7;color:#1c1c1e");
+    var title = document.createElement("div");
+    title.textContent = "找不到 Mac";
+    title.style.cssText = "font-size:28px";
+    var note = document.createElement("div");
+    note.textContent = "Mac 上的白板需要打开并和这台设备在同一网络";
+    note.style.cssText = "color:" + (dark ? "#98989d" : "#6c6c70");
+    button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "重试";
+    button.style.cssText =
+      "padding:12px 20px;border:0;border-radius:12px;font:inherit;color:#fff;background:" + (dark ? "#0a84ff" : "#007aff");
+    button.addEventListener("click", function () {
+      reloads(0);
+      ask();
+    });
+    page.append(title, note, button);
+    (document.body || document.documentElement).append(page);
+  }
+})();
+</script>
 <link rel="apple-touch-icon" href="/icon.png">
 <link rel="icon" href="/icon.png">
 <link rel="stylesheet" href="/static/css/app.css">
@@ -21,6 +144,6 @@
     <canvas id="live"></canvas>
   </div>
   <div id="ui"></div>
-  <script type="module" src="/static/js/app.js"></script>
+  <script type="module" src="/static/js/app.js" onload="whiteboardBoot.ran()" onerror="whiteboardBoot.failed()"></script>
 </body>
 </html>

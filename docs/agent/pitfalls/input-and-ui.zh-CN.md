@@ -1,0 +1,34 @@
+# 踩过的坑：输入、布局和界面
+
+- **iPad 会丢手指的 pointerup**：`input.js` 的 `dropStaleTouches` 清幽灵手指，别删。
+- **展开复制笔画（`{...stroke}`）会带上缓存的轮廓**（`_pts` `_path` `_bbox`）：新笔画去掉 `_` 开头的字段（`dropCache`）。
+- **`#ui > *` 开了 `pointer-events: auto`**：不该接输入的覆盖层写 `#ui > .xxx { pointer-events: none }`。
+- **`node.append(null)` 会插入文字「null」**（`el()` 会跳过 null）：可能为空的先判断。
+- **resize 事件不可靠**（台前调度、分屏、转屏）：画布大小用 ResizeObserver 量，落笔时再核对。
+- **关掉文字工具不走换工具**：输入层的接管还在，`onDown` 先看 `this.active`。
+- **`hidden` 会被 CSS 的 display 盖掉**（`.icon-btn`、`.tf-btn`、`.pk-el`）：用 `style.display = "none"`。
+- **笔具盘那份实现靠自己的画布关面板**，画布被摘掉了，点白板关面板由 pkpicker.js 的 window pointerdown 接；
+  它的 `applyState` 只改给了的字段。
+- **真手指落在 `#stage` 里面的画布上**：用 `stage.contains(target)`。
+- **性能先量再改，量主线程**：`tools/pan_bench.py`。拖动卡的大头是整张 2 倍屏画布每帧都变，手势中用 CSS 挪画布、停下再补。
+  模拟只能比前后，真机感觉看诊断面板「画布 整屏 / 挪图层 / 补边」。
+- **Mac 弹出面板的层级是 1**，低于消息条（4）：要一直看得见的东西别和面板抢右上角，消息条靠 `--notices-right`
+  让到面板左边。
+- **`.panel`、`.menu`、`.lib-btn` 几处共用**：改 Mac 面板的样子只写 `:root[data-chrome="bar"] .panel …`，
+  改完把触摸设备的面板和白板库的设置页前后各截一张逐像素比。
+- **导出和导入对话框共用 `.export-*` 的样式，Mac 和触摸设备共用一份 DOM**：Mac 的差别在 JS 里看 `this.desk`，
+  样式只写 `:root[data-chrome="bar"] .export-…`。对话框里再开菜单时，对话框自己的 Esc 要先让给菜单（`menuOpen()`）：
+  两边都在 window 的捕获阶段听，先挂上的对话框会先收到。
+- **Mac 的缩略图画布要和样式里的宽度一样**（一列 183、两列 85）：差一个像素，非高分屏上整张发虚。
+- **Mac 顶栏下的选项条（`#props`）**：面板、缩放菜单碰到它就从它下沿开（`placePanel`、showMenu 的 `avoid`），
+  消息条在它下面（`--strip-bottom`）；导出调范围时和工具一起藏起来。
+- **`:is()` 的优先级取里面最高的那个**：往 `:is(.panel, .export-dialog)` 里加 `.dialog.ask`，整条规则压过了后面的
+  `.export-footer .lib-btn`，导出的按钮矮了 4 点。只往里加单类。
+- **白板库别处一变就整个重画**（`renderBoards`）：挂在某个按钮上的弹层，重画后要重新认按钮；
+  Mac 上侧栏、顶栏、右边是分开更新的，加东西时看 `syncNav`、`updateHead`、`renderMain` 各管哪块。
+- **Mac 顶栏左边 x < 80 的地方归窗口按钮**：绿灯画到 78，网页的按钮放进去就压着它、点不到。标题栏那一层虽然宽到 90，
+  80 往右的点击照样落到网页上（在真窗口里用 `hitTest_` 和真点击试过）。浏览器里没有红绿灯，要在真窗口里看。
+- **盖在白板上的东西都要管键盘**：快捷键挂在 window 上，画面盖住了照样收得到。新加盖住白板的界面时，`app.js` 的
+  `bindKeys` 要认得它；在 window 捕获阶段听的几处互相拦不住（`stopPropagation` 对同一个目标没用），先挂上的先收到，
+  靠 `menuOpen()`、`dialogOpen()` 让开。关掉界面的那一下还会冒泡到白板，所以处理过的键都 `preventDefault`。
+- **白板库重画会换掉正在打字的输入框**：打了的字存在 `this.renameText`、`folderEdit.value`，输入法选词时（`composing`）先不重画。

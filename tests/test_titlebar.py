@@ -31,7 +31,13 @@ class Rect:
 class View:
     def __init__(self, frame, parent=None):
         self._frame, self._parent = frame, parent
+        self._children = []
+        if parent is not None:
+            parent._children.append(self)
         self.hidden = True
+
+    def subviews(self):
+        return self._children
 
     def frame(self):
         return self._frame
@@ -45,6 +51,9 @@ class View:
     def superview(self):
         return self._parent
 
+    def setPostsFrameChangedNotifications_(self, on):
+        pass
+
     def setHidden_(self, hidden):
         self.hidden = hidden
 
@@ -53,6 +62,9 @@ class Window:
     def __init__(self, fullscreen=False):
         self.container = View(Rect(0, 832, 1280, 28))
         inner = View(Rect(0, 0, 1280, 28), self.container)
+        self.outline = View(Rect(0, 0, 1280, 28), self.container)
+        inner.hidden = self.outline.hidden = False
+        self.titlebar = inner
         self.buttons = [View(Rect(7 + 20 * i, 6, 14, 16), inner) for i in range(3)]
         self.mask = titlebar.FULLSCREEN_MASK if fullscreen else 0
         self.calls = []
@@ -96,6 +108,51 @@ def test_the_lights_are_centred_in_the_title_bar(monkeypatch):
     assert frame.size.height == titlebar.BAR_HEIGHT
     assert frame.origin.y == 860 - titlebar.BAR_HEIGHT  # 贴着窗口顶边
     assert frame.size.width == 64 + 14 + titlebar.CONTAINER_PAD  # 只盖到绿灯右边
+
+
+def test_the_system_outline_is_hidden(monkeypatch):
+    """系统的描边跟着收窄的那层画圆角，在左上角留下一块亮边（对话框压暗时露出来）。"""
+    fake_appkit(monkeypatch)
+    window = Window()
+    titlebar.place_traffic_lights(window)
+    assert window.outline.hidden
+    assert not window.titlebar.hidden  # 红绿灯就在这一层里
+
+
+def test_the_lights_go_back_when_the_system_moves_them(monkeypatch):
+    """切换深浅外观、改标题时系统会把红绿灯放回默认位置：中线从 26 跳到 2，被窗口顶边切掉。"""
+    fake_appkit(monkeypatch)
+    watchers = []
+    center = types.SimpleNamespace(
+        addObserverForName_object_queue_usingBlock_=lambda _name, view, _queue, block: watchers.append((view, block))
+    )
+    module = sys.modules["AppKit"]
+    module.NSNotificationCenter = types.SimpleNamespace(defaultCenter=lambda: center)
+    module.NSViewFrameDidChangeNotification = "frame"
+    window = Window()
+    queue = []
+    titlebar.keep_traffic_lights(window, queue.append)
+
+    def system_moves(view, frame):
+        view.setFrame_(frame)
+        for watched, block in watchers:
+            if watched is view:
+                block(None)
+
+    def places():
+        return [(b.frame().origin.x, b.frame().origin.y) for b in window.buttons], window.container.frame().size.height
+
+    placed = places()
+    system_moves(window.container, Rect(0, 832, 1280, 28))
+    assert places() == placed
+    for index, button in enumerate(window.buttons):
+        system_moves(button, Rect(7 + 20 * index, 6, 14, 16))
+        assert places() == placed
+    # 改标题时，系统在我们摆的过程中挪走了最后一个，没有再通知：等它忙完再摆一次
+    window.buttons[2].setFrame_(Rect(47, 6, 14, 16))
+    assert len(queue) == 1  # 这一轮不管动了几次，只排一次
+    queue.pop()()
+    assert places() == placed
 
 
 def test_full_screen_is_left_to_the_system(monkeypatch):

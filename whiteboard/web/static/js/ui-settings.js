@@ -6,6 +6,7 @@
 
 import { icon } from "./icons.js";
 import { inShell, shellCommand } from "/inksync/shell.js";
+import { macIcon } from "./mac-chrome.js";
 import { closeMenu, dropChromeFocus } from "./ui-menu.js";
 import { leave } from "./motion.js";
 import { el } from "/inksync/util.js";
@@ -26,6 +27,9 @@ const BACKGROUNDS = [
   { key: "lines", title: "横线" },
   { key: "dots", title: "点阵" },
 ];
+
+// 拷贝按钮写「已拷贝」多久之后变回「拷贝」
+const COPIED_MS = 1400;
 
 export function installSettings(proto) {
   Object.assign(proto, methods);
@@ -64,7 +68,8 @@ const methods = {
     const state = { kind, anchor, node: panel };
     this.panel = state;
     this.placePanel(state);
-    anchor.classList.add("active");
+    // Mac 顶栏的按钮开着面板时是按下的样子、不出悬停提示，和开着菜单时一样（.tb.open）
+    anchor.classList.add(this.touchDevice ? "active" : "open");
     state.outside = (event) => {
       if (panel.contains(event.target) || anchor.contains(event.target)) return;
       this.closePanel();
@@ -82,6 +87,10 @@ const methods = {
 
   /** 面板的右边和按钮的右边对齐，放不下就往左挪。 */
   placePanel(state) {
+    if (!this.touchDevice) {
+      this.placeBarPanel(state);
+      return;
+    }
     const box = state.anchor.getBoundingClientRect();
     const width = state.node.offsetWidth;
     // iPad 右上角那组按钮是一个整体：面板和这一组的右边对齐，不跟着某一个按钮歪出去
@@ -89,17 +98,27 @@ const methods = {
     const right = group ? group.getBoundingClientRect().right : box.right + 8;
     const left = Math.max(12, Math.min(right - width, innerWidth - width - 12));
     state.node.style.left = `${left}px`;
-    // 顶栏比按钮高：面板从顶栏下沿往下开，不压住顶栏
-    const bar = this.root.querySelector("#topbar");
-    let floor = bar ? bar.getBoundingClientRect().bottom + 6 : 0;
-    // Mac 上工具下面浮着选项条：窗口窄的时候面板横向会碰到它，那就从选项条下沿开，不压住它
-    const strip = this.root.querySelector("#props:not([hidden])");
-    if (strip && !this.touchDevice) {
-      const t = strip.getBoundingClientRect();
-      if (t.width && left < t.right + 8 && left + width > t.left - 8) floor = Math.max(floor, t.bottom + 8);
-    }
     const below = group ? group.getBoundingClientRect().bottom : box.bottom;
-    state.node.style.top = `${Math.max(below + 8, floor)}px`;
+    state.node.style.top = `${below + 8}px`;
+  },
+
+  /** Mac：挂在按钮下面 10 点，右边比按钮宽出 4 点，从按钮正中的下面长出来（原型的 openPop）。 */
+  placeBarPanel({ anchor, node }) {
+    const box = anchor.getBoundingClientRect();
+    const width = node.offsetWidth;
+    const left = Math.max(8, Math.min(box.right + 4 - width, innerWidth - width - 8));
+    let top = box.bottom + 10;
+    // 工具下面浮着选项条：窗口窄的时候面板横向会碰到它，那就从选项条下沿开，不压住它
+    const strip = this.root.querySelector("#props:not([hidden])");
+    const t = strip && strip.getBoundingClientRect();
+    if (t && t.width && left < t.right + 8 && left + width > t.left - 8) top = Math.max(top, t.bottom + 8);
+    node.style.left = `${left}px`;
+    node.style.top = `${top}px`;
+    // 放不下就在面板里滚，离窗口下边留 10 点
+    node.style.maxHeight = `calc(100vh - ${top + 10}px)`;
+    node.style.transformOrigin = `${box.left + box.width / 2 - left}px top`;
+    // 消息条排在面板左边：面板比消息条低一层（见 app.css 的层级），不让开就会被「iPad 已连接」盖住
+    document.documentElement.style.setProperty("--notices-right", `${innerWidth - left + 8}px`);
   },
 
   closePanel() {
@@ -108,7 +127,8 @@ const methods = {
     this.panel = null;
     removeEventListener("pointerdown", state.outside, true);
     removeEventListener("keydown", state.keys, true);
-    state.anchor.classList.remove("active");
+    state.anchor.classList.remove("active", "open");
+    document.documentElement.style.removeProperty("--notices-right");
     leave(state.node);
   },
 
@@ -155,20 +175,18 @@ const methods = {
     // 像控制中心：常改的几项在这里随手改，完整的设置在白板库左下角（所有设置…）
     if (this.native) {
       sections.push(this.section("其他设备可以", [this.permissionList()]));
-      sections.push(this.section("存储位置", [this.dataDirCard()]));
+      sections.push(this.section("存储位置", [this.dataDirCard(macIcon("folder", 16))]));
       // 存储目录 apps/ 下装了应用时才有这一段
       const apps = (this.info && this.info.apps) || [];
-      if (apps.length) sections.push(this.section("首页", [this.ipadHomeCard(apps)]));
+      if (apps.length) sections.push(this.section("首页", [this.ipadHomeRow(apps)]));
     }
     if (!sections.length) return null;
-    const children = [];
-    sections.forEach((node, index) => {
-      if (index) children.push(el("div", { class: "panel-rule" }));
-      children.push(node);
-    });
+    // 触摸设备上段和段之间一道细线；Mac 上每段是一张卡，不用线
+    const rule = () => (this.touchDevice ? [el("div", { class: "panel-rule" })] : []);
+    const children = sections.flatMap((node, index) => (index ? [...rule(), node] : [node]));
     const clear = !this.touchDevice && this.may("clear");
     if (this.may("manage") || clear) {
-      children.push(el("div", { class: "panel-rule" }));
+      children.push(...rule());
       children.push(
         el("div", { class: "panel-foot" }, [
           clear
@@ -243,12 +261,13 @@ const methods = {
     return row;
   },
 
-  dataDirCard() {
+  dataDirCard(folder = icon("folder", 16)) {
     const path = (this.info && this.info.data_dir) || "";
-    return el("div", { class: "panel-stack" }, [
+    return el("div", { class: "panel-stack store-list" }, [
       el("div", { class: "panel-row" }, [
-        el("span", { class: "panel-row-icon", html: icon("folder", 16) }),
-        el("span", { class: "panel-row-text addr", text: shortPath(path), title: path }),
+        el("span", { class: "panel-row-icon", html: folder }),
+        // 放不下会截断：指针停上去显示整个路径
+        el("span", { class: "panel-row-text addr", text: shortPath(path), "data-tip": path }),
         el("button", {
           class: "lib-btn tinted small",
           type: "button",
@@ -262,7 +281,9 @@ const methods = {
           },
         }),
       ]),
-      el("button", { class: "link", type: "button", text: "在访达中显示", onclick: () => this.actions.onOpenDir() }),
+      el("div", { class: "panel-row" }, [
+        el("button", { class: "link", type: "button", text: "在访达中显示", onclick: () => this.actions.onOpenDir() }),
+      ]),
     ]);
   },
 
@@ -283,6 +304,14 @@ const methods = {
     return el("label", { class: "perm-row" }, [
       el("span", { class: "perm-text" }, [el("span", { class: "perm-title", text: title })]),
       input,
+    ]);
+  },
+
+  /** 首页那一行：名字在左，下拉框在右。 */
+  ipadHomeRow(apps) {
+    return el("div", { class: "panel-row home-row" }, [
+      el("span", { class: "panel-row-text", text: "其他设备打开时进入" }),
+      this.ipadHomeCard(apps),
     ]);
   },
 
@@ -311,8 +340,9 @@ const methods = {
   /**
    * 连接其他设备的几样东西：二维码、地址和拷贝、连着的设备、两个链接。顶栏的面板和白板库的
    * 设置页用的是同一份，只是排法不同。下面那个链接把二维码换成 iPad 外壳的安装页。
+   * ``deviceIcon(kind)``：设备那一行的图标，不给就是白板库用的那套。
    */
-  connectParts(refresh) {
+  connectParts(refresh, deviceIcon) {
     const urls = (this.info && this.info.urls) || [];
     const base = urls[0] || "";
     const install = !!this.connectInstall;
@@ -329,17 +359,21 @@ const methods = {
         try {
           await navigator.clipboard.writeText(url);
           copy.textContent = "已拷贝";
+          setTimeout(() => (copy.textContent = "拷贝"), COPIED_MS);
         } catch (err) {
           reportError("ui-settings.connectParts 拷贝地址失败", { message: String(err) });
           this.message("没能拷贝", "close", 3000);
         }
       },
     });
-    const devices = this.devices.length
-      ? this.devices.map((device) => this.deviceRow(device))
-      : [el("p", { class: "panel-note", text: "没有连接的设备" })];
+    const rows = this.devices.map((device) => this.deviceRow(device, deviceIcon));
+    const devices = rows.length ? rows : [el("p", { class: "panel-note", text: "没有连接的设备" })];
+    // 说明的两半：有地方就连成一行，二维码旁边窄，分成两行
+    const noteParts = install ? ["用 iPad 相机扫码", "安装白板"] : ["用相机扫码", "或在浏览器中打开"];
     return {
-      note: install ? "用 iPad 相机扫码安装白板" : "用相机扫码或在浏览器中打开",
+      note: noteParts.join(""),
+      noteParts,
+      rows,
       qr,
       address: el("div", { class: "panel-row boxed" }, [el("span", { class: "panel-row-text addr", text: shown }), copy]),
       devices: el("div", { class: "panel-stack" }, [el("h3", { class: "group-title", text: "已连接" }), ...devices]),
@@ -358,21 +392,28 @@ const methods = {
     };
   },
 
-  /** Mac 上顶栏的连接面板：二维码、地址、连着的设备，竖着排。 */
+  /**
+   * Mac 上顶栏的连接面板。没有设备连着时主要是让人连上来：标题、说明、大二维码。有设备连着时先列
+   * 设备（前往是这时候最常用的），二维码缩小放在下面。
+   */
   connectContent() {
-    const parts = this.connectParts(() => this.refreshPanel());
-    return {
-      label: "连接其他设备",
-      children: [
-        el("h2", { class: "panel-title", text: "连接其他设备" }),
-        el("p", { class: "panel-note center", text: parts.note }),
-        parts.qr,
-        parts.address,
-        el("div", { class: "panel-rule" }),
-        parts.devices,
-        parts.links,
-      ],
-    };
+    const parts = this.connectParts(() => this.refreshPanel(), macIcon);
+    const [first, second] = parts.noteParts;
+    const head = parts.rows.length
+      ? [
+          el("h2", { class: "group-title", text: "已连接" }),
+          el("div", { class: "connect-devices" }, parts.rows),
+          el("div", { class: "connect-code" }, [
+            parts.qr,
+            el("p", { class: "panel-note" }, [document.createTextNode(first), el("br"), document.createTextNode(second)]),
+          ]),
+        ]
+      : [
+          el("h2", { class: "panel-title", text: "连接其他设备" }),
+          el("p", { class: "panel-note", text: parts.note }),
+          parts.qr,
+        ];
+    return { label: "连接其他设备", children: [...head, parts.address, parts.links] };
   },
 
   // ------------------------------------------------------------ 白板库的设置页
@@ -387,19 +428,19 @@ const methods = {
       el("section", { class: "settings-section" }, [el("h2", { class: "settings-title", text: title }), ...children]);
     const sections = [];
     if (this.native) {
-      const parts = this.connectParts(() => this.renderMain());
+      const parts = this.connectParts(() => this.renderMain(), this.touchDevice ? undefined : macIcon);
       sections.push(
         section("连接其他设备", [
           card([parts.qr, el("div", { class: "settings-connect" }, [el("p", { class: "panel-note", text: parts.note }), parts.address, parts.devices, parts.links])], "connect"),
         ])
       );
       sections.push(section("其他设备可以", [card([this.permissionList()], "list")]));
-      sections.push(section("存储位置", [card([this.dataDirCard()])]));
+      sections.push(section("存储位置", [card([this.touchDevice ? this.dataDirCard() : this.dataDirCard(macIcon("folder", 16))])]));
       const apps = (this.info && this.info.apps) || [];
       if (apps.length) {
         sections.push(
           section("首页", [
-            card([el("div", { class: "panel-row" }, [el("span", { class: "panel-row-text", text: "其他设备打开时进入" }), this.ipadHomeCard(apps)])]),
+            card([this.ipadHomeRow(apps)]),
           ])
         );
       }
@@ -418,7 +459,7 @@ const methods = {
    * 名单里的一台设备：图标、名字、它在第几页；在看同一块白板就有「前往」，点了跳到它
    * 看的地方（和它看到的范围一样大）并收起面板。
    */
-  deviceRow(device) {
+  deviceRow(device, deviceIcon = (kind) => icon(`device-${kind}`, 20)) {
     const place = this.actions.devicePlace ? this.actions.devicePlace(device) : { text: "", reachable: false };
     const kind = device.role === "ipad" ? "ipad" : device.role === "mac" ? "mac" : "browser";
     const text = el("span", { class: "device-text" }, [
@@ -438,7 +479,7 @@ const methods = {
         })
       : null;
     return el("div", { class: "device-row", "data-device": device.id }, [
-      el("span", { class: "device-icon", html: icon(`device-${kind}`, 20) }),
+      el("span", { class: "device-icon", html: deviceIcon(kind) }),
       text,
       go,
     ]);
@@ -480,6 +521,16 @@ const methods = {
     const online = this.netStatus === "online";
     const host = info.hostname ? `${info.hostname}:${info.port || ""}` : "";
     const row = el("div", { class: "panel-row" }, [el("span", { class: "panel-row-text", text: host || "Mac" })]);
+    if (!online) {
+      row.append(
+        el("button", {
+          class: "lib-btn tinted small",
+          type: "button",
+          text: "重试",
+          onclick: () => this.actions.onReconnect(),
+        })
+      );
+    }
     if (inShell()) {
       row.append(
         el("button", {

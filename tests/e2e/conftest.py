@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from e2e.gate import Gate
 from e2e.support import ENGINE, chromium_path, start_server
 
 SCREENSHOTS = Path(os.environ.get("WB_SCREENSHOTS", Path(__file__).resolve().parents[2] / "test-results"))
@@ -146,6 +147,20 @@ def make_server(tmp_path):
     yield make
     for thread in reversed(started):
         thread.stop()
+
+
+@pytest.fixture
+def make_gate():
+    """页面和服务端之间的闸：``make_gate(port)``，模拟 Mac 退出、睡眠、断网（gate.py）。"""
+    gates = []
+
+    def make(port):
+        gates.append(Gate(port))
+        return gates[-1]
+
+    yield make
+    for gate in gates:
+        gate.close()
 
 
 @pytest.fixture

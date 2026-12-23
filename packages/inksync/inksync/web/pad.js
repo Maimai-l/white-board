@@ -130,7 +130,7 @@ export class InkPad {
       device: this.role,
       target: this.target,
       onMessage: (msg) => this.onMessage(msg),
-      onStatus: (status) => this.emit("status", status),
+      onStatus: (status) => this.onStatus(status),
     });
     // 待发队列同样走「空闲才写」，不然每写一笔就有两次写盘插进来。
     this.net.onOutboxChange = () => this.saveCache();
@@ -741,6 +741,17 @@ export class InkPad {
 
   // ------------------------------------------------------------ 网络
 
+  onStatus(status) {
+    if (status === "offline") {
+      this.wasOffline = true;
+    } else if (status === "online" && this.wasOffline) {
+      // 断线时翻到的页没有图，连上之后补取
+      this.wasOffline = false;
+      this.renderer.images.retry();
+    }
+    this.emit("status", status);
+  }
+
   onMessage(msg) {
     switch (msg.t) {
       case "init":
@@ -929,6 +940,7 @@ export class InkPad {
         // 晚到的回执会把选区拽回半路）
         if (context.mine) break;
         this.state.update((op.strokes || []).map((s) => ({ ...s })));
+        if (!context.local) this.keepPending((op.strokes || []).map((s) => s && s.id));
         this.renderer.requestFull();
         break;
       case "clear":
@@ -957,6 +969,7 @@ export class InkPad {
           if (entry.m && entry.m.length) stroke.m = entry.m.map((c) => c.slice());
           else delete stroke.m;
         }
+        if (!context.local) this.keepPending((op.masks || []).map((entry) => entry && entry.id));
         this.renderer.requestFull();
         break;
       }
@@ -969,6 +982,25 @@ export class InkPad {
         return;
     }
     if (!context.local) this.saveCache();
+  }
+
+  /**
+   * 别的设备改了这些笔画，而这台也改了、还没收到回执：服务端先收到的是对方的，后收到的是这台的，
+   * 最后算数的是这台的。把还没确认的这几步按原来的顺序再盖一遍，不然所有设备都停在这台改成的样子，
+   * 只有这台自己停在对方的样子上（自己的回执不盖回来，见 update 和 mask）。
+   */
+  keepPending(ids) {
+    const touched = new Set(ids);
+    for (const { board, op } of this.net.outbox) {
+      if (board && board !== this.state.id) continue;
+      if (op.op === "update") {
+        const strokes = (op.strokes || []).filter((stroke) => touched.has(stroke.id));
+        if (strokes.length) this.applyOp({ op: "update", strokes }, { local: true });
+      } else if (op.op === "mask") {
+        const masks = (op.masks || []).filter((entry) => touched.has(entry.id));
+        if (masks.length) this.applyOp({ op: "mask", masks }, { local: true });
+      }
+    }
   }
 
   onRemoteLive(msg) {

@@ -5,7 +5,7 @@
 // margin（默认 36 pt）之后的区域，水平居中、顶端对齐。
 
 export const MARGIN = 36;
-export const PAPERS = { a4: [595.28, 841.89], letter: [612, 792] };
+export const PAPERS = { a4: [595.28, 841.89], a3: [841.89, 1190.55], letter: [612, 792] };
 // 单页 PNG 的像素上限，和 whiteboard/export.py 的 MAX_PAGE_PIXELS 一致
 export const MAX_PAGE_PIXELS = 40_000_000;
 // 调整页框时最小能缩到多大（白板单位，按短边算）

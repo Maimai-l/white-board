@@ -78,8 +78,8 @@ cd ipad && xcodegen generate
 
 | 步骤 | 方式 | 行为 |
 |---|---|---|
-| 1 | 已保存的地址 | 本机保存过地址时，外壳直接加载。加载失败时（例如 Mac 的端口因被占用而顺延），转到第 2 步。 |
-| 2 | Bonjour 自动发现 | 外壳用 `NWBrowser` 查找 `_whiteboard._tcp` 服务（注册方式见 8.4 节）。找到一台时，等待 1 秒确认没有其他 Mac 后连接；找到多台时，列出各台 Mac 的名称，由用户选择；5 秒内一台都没有找到时，显示第 3 步的操作说明。 |
+| 1 | 已保存的地址 | 本机保存过地址时，外壳直接加载。加载失败或 5 秒内没有回音时（例如 Mac 睡着了，或端口因被占用而顺延），转到第 2 步，同时每隔几秒再问一次这个地址。 |
+| 2 | Bonjour 自动发现 | 外壳用 `NWBrowser` 查找 `_whiteboard._tcp` 服务（注册方式见 8.4 节）。找到一台时，等待 1 秒确认没有其他 Mac，再问它有没有回音，有回音才连接（Mac 睡着之后 Bonjour 记录还会保留一段时间）；找到多台时，列出各台 Mac 的名称，由用户选择；5 秒内一台都没有找到时（第 1 步的地址刚试过时为 2 秒），显示「找不到 Mac」。 |
 | 3 | 一键链接 | 外壳注册 URL scheme `whiteboard-shell`。在 Safari 中打开安装页（8.2 节）并点「打开外壳」，即打开 `whiteboard-shell://connect?host=<主机名>.local&port=<端口>`，外壳保存该地址并连接。此步骤用于路由器屏蔽 Bonjour 的网络。 |
 
 页面加载完成后，外壳保存该地址，下次启动时使用。主机名只接受字母、数字、`.` 和 `-`；端口必须在 1 至 65535 之间。
@@ -91,7 +91,7 @@ cd ipad && xcodegen generate
 | iOS「设置」App 中外壳页面的「重新查找 Mac」开关 | 外壳下次启动或回到前台时，清除已保存的地址，复位该开关，并开始 Bonjour 查找。 |
 | 白板页面「白板设置」中「Mac」一组的「换一台 Mac」按钮 | 网页向外壳发送 `rediscover`（5.2 节）。 |
 
-用户主动要求切换时，即使只找到一台 Mac，外壳也会列出来由用户确认，以免自动连回原来的 Mac。白板页面仍在加载状态时，列表中另有「取消」按钮。
+用户主动要求切换时，即使只找到一台 Mac，外壳也会列出来由用户确认，以免自动连回原来的 Mac。白板页面仍在加载状态时，从开始查找到列出、找不到，状态页上一直有「取消」按钮，点按回到原来的白板。
 
 「设置」App 中外壳的页面还显示「版本」和「当前 Mac」（未保存地址时为「未连接」）。
 
@@ -109,17 +109,20 @@ cd ipad && xcodegen generate
 | 一个名字相符 | 与上文相同，等待 1 秒后连接。 |
 | 多个名字相符 | 列出这些服务。 |
 | 5 秒内没有名字相符的，但找到了其他服务 | 列出找到的全部服务，由用户选择。 |
-| 一个都没有 | 显示第 3 步的说明。 |
+| 一个都没有 | 显示「找不到 Mac」。 |
 
 名字须符合 `^[a-z0-9-]{1,32}$`，开头的 `@` 忽略。其他项目的服务显示为 `@<名字> · <电脑名称>（<主机名>:<端口>）`。
 
 页面的加载方式：
 
 - 页面地址为 `http://<主机名>.local:<端口><路径>`，路径取自 TXT 记录的 `path`，默认为 `/?role=ipad`。`role=ipad` 使白板服务端返回 iPad 界面（`whiteboard/server.py` 的 `detect_role`）。主机名和端口取自 Bonjour 服务的 TXT 记录（8.4 节）。
-- 每次加载都忽略本地缓存，超时时间为 8 秒。
-- 加载失败时，外壳显示错误原因以及「重试」「重新查找 Mac」两个按钮。
-- 开始新的导航时，外壳停止发送采样点，直到页面重新完成握手（5.2 节）。
-- 网页内容进程终止时，外壳重新加载页面。
+- 每次加载都忽略本地缓存。时限由外壳自己计：5 秒内没有收到页面的第一个字节，或收到之后 10 秒页面还没有运行起来，就停止加载。后一个时限每超时一次加倍，最长 40 秒，网速很慢时也能加载完。`WKWebView` 自己的时限不可用：页面到了、脚本没有回音时，它要等 60 秒才报告（在 macOS 14.5 上测得）。
+- 页面加载完成，或网页发来握手（5.2 节）时，状态页收起。
+- 加载失败、找不到 Mac 时，外壳显示「找不到 Mac」和「重试」按钮，原因写进日志。后台继续查找，并每隔几秒问一次原来的地址，Mac 回来后自动连接；回到前台时马上再试一次。从未连接过这台 Mac 时，说明文字改为第 3 步的操作方法。
+- 页面已经打开之后，外壳不再过问连接：断线期间网页自己重连，照常书写（docs/protocol.zh-CN.md）。网页自己重新载入失败时，原来的页面仍然可用，外壳不盖住它。
+- 新页面开始到达时，外壳停止发送采样点，直到页面重新完成握手（5.2 节）。
+- 网页内容进程终止时（多半是外壳在后台时内存不足），外壳显示「正在连接」并重新加载原来的页面，时限和失败处理同上。
+- 以上每一步怎么走由 `ConnectionPlan.swift` 决定，它不碰界面和网络；用例在 `ipad/Tests/main.swift`，编译外壳时先在构建机上运行（`ipad/project.yml` 的 `preBuildScripts`），也可以在 Mac 上用 `sh ipad/Tests/run.sh` 单独运行。
 - scheme 不是 `http`、`https`、`about`、`blob`、`data` 的链接交给系统打开；`window.open` 的地址交给 Safari 打开。
 - iPadOS 16.4 及以上版本中，WKWebView 允许调试（`isInspectable = true`）。
 
@@ -614,7 +617,7 @@ Q2 的结论与措施：
 
 | 部分 | 位置 |
 |---|---|
-| 外壳（第 4 节） | `ipad/Whiteboard/`：`AppDelegate.swift`（窗口、URL scheme、回到前台），`PencilCapture.swift`（4.2、5.1），`ShellViewController.swift`（4.1、4.1.1、4.3、5.2、8.3），`StatusView.swift`（查找、列表、错误页面），`MacDiscovery.swift`（Bonjour 查找、更新检查），`MacAddress.swift`（地址、本机保存、版本比较），`Settings.bundle`（「重新查找 Mac」、版本号、当前 Mac），`Info.plist`；`ipad/project.yml`、`ipad/make_icon.py` |
+| 外壳（第 4 节） | `ipad/Whiteboard/`：`AppDelegate.swift`（窗口、URL scheme、回到前台），`PencilCapture.swift`（4.2、5.1），`ConnectionPlan.swift`（4.1 的每一步怎么走，用例在 `ipad/Tests/`），`ShellViewController.swift`（4.1、4.1.1、4.3、5.2、8.3），`StatusView.swift`（查找、列表、错误页面），`MacDiscovery.swift`（Bonjour 查找、更新检查），`MacAddress.swift`（地址、本机保存、版本比较），`Settings.bundle`（「重新查找 Mac」、版本号、当前 Mac），`Info.plist`；`ipad/project.yml`、`ipad/make_icon.py` |
 | 网页（第 7 节） | `input.js` 的外壳输入部分（输入来源、坐标偏差、估计属性更新、预测），`shell-fallback.js`（0.9.43 版外壳的补救逻辑），`shell.js`（握手），`recorder.js`（7.3），`perf.js`（7.4），`ui.js`（外壳中的笔具盘和「白板设置」按钮），`ui-settings.js`（「Mac」一段、「连接其他设备」面板中的安装页二维码、iPad 上的连接状态和「换一台 Mac」），`exporter.js`（4.1.1） |
 | Mac 端服务（第 8 节） | `whiteboard/ipadshell.py`（`/ipad`、`/ipad/version`、`/ipad/Whiteboard.ipa`），`whiteboard/server.py` 中的路由，`netinfo.BonjourService`（8.4），`runner.py`，`run.py`（`--no-bonjour`） |
 | 构建（8.1 节） | `.github/workflows/ci.yml` 的 `ipad` 和 `package` 任务；`packaging/whiteboard.spec`；`packaging/smoke_ipad.py`（检查打包后的应用能提供 IPA 和安装页） |

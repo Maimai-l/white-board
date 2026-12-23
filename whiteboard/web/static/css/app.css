@@ -625,10 +625,7 @@ select:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
   transition: margin-left var(--motion);
 }
 .gallery.library[data-side="hidden"] .lib-side { margin-left: -232px; }
-/* Mac 窗口的红绿灯落在这一条里，所以它只是一块能拖动窗口的空白 */
 .lib-side-top { flex: none; height: 40px; display: flex; align-items: center; }
-/* Mac 上红绿灯浮在边栏顶上这一条里，和右边白板库的顶栏同高、同一条中线 */
-:root[data-chrome="bar"] .lib-side-top { height: 52px; margin: 0 -10px; }
 .lib-side-title { margin: 0; font-size: 30px; font-weight: 700; letter-spacing: -.02em; }
 .lib-nav-list { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 2px; overflow-y: auto; }
 .lib-nav {
@@ -697,8 +694,6 @@ select:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .lib-title { margin: 0; min-width: 0; font-size: 15px; font-weight: 600; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lib-note { white-space: nowrap; }
 .lib-head > * { flex-shrink: 0; }
-/* Mac 上顶栏 52 高，和编辑界面的顶栏、边栏顶上红绿灯那一条同高 */
-:root[data-chrome="bar"] .lib-head { height: 52px; min-height: 52px; padding-top: 0; padding-bottom: 0; }
 .lib-head > .lib-heading { flex-shrink: 1; }
 .lib-note { font-size: 12px; color: var(--on-surface-variant); }
 .lib-show-side { display: none; }
@@ -1228,6 +1223,9 @@ input.board-name {
 /* 只读提示：话比确认框长，限宽；补充说明用小一号的字 */
 .dialog.ask.locked { max-width: min(420px, calc(100vw - 48px)); }
 .ask-note { margin: 0; font-size: 12px; line-height: 1.5; color: var(--on-surface-variant); }
+
+/* 对话框打开时焦点在它身上（后面的按钮收不到回车），这不是走到某个按钮上，不描圈 */
+.dialog:focus { outline: none; }
 
 /* 居中不用 transform（进场动画 pop 也在改 transform，见 .export-dialog） */
 .dialog {
@@ -1830,15 +1828,11 @@ input.board-name {
   font-weight: 400;
   animation: pop var(--motion);
 }
-/* Mac 上面板底下还有工具栏和缩放：高度到工具栏上沿为止，放不下就在面板里滚 */
-:root[data-chrome="bar"] .panel { max-height: calc(100vh - var(--top-inset) - 14px - 96px); }
-.panel-connect { width: 300px; padding: 18px; align-items: center; gap: 12px; }
 .panel-status { width: 320px; gap: 12px; }
 .panel-section { display: flex; flex-direction: column; gap: 10px; align-self: stretch; }
 .panel-rule { align-self: stretch; height: 1px; background: var(--hairline-soft); }
 .panel-title { margin: 0; font-size: 15px; font-weight: 600; }
 .panel-note { margin: 0; font-size: 12px; color: var(--on-surface-variant); }
-.panel-note.center { margin-top: -4px; text-align: center; }
 .panel-row { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; }
 .panel-row.boxed {
   align-self: stretch;
@@ -1965,7 +1959,7 @@ a.lib-btn { text-decoration: none; }
 }
 :root[data-chrome="bar"] #notices { left: auto; right: 60px; translate: none; align-items: flex-end; }
 #notices:empty { display: none; }
-#notices > .notice { position: relative; top: auto; left: auto; transform: none; pointer-events: auto; }
+#notices > .notice { position: relative; top: auto; left: auto; right: auto; transform: none; pointer-events: auto; }
 .notice {
   top: calc(var(--top-inset) + 10px + env(safe-area-inset-top));
   height: auto;
@@ -2538,6 +2532,7 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
  * 触摸设备（data-chrome="touch"）还是底部那一条，不受影响。
  */
 :root[data-chrome="bar"] {
+  --mac-win: #fff;
   --mac-bar: #f8f8f9;
   --mac-line: rgba(0, 0, 0, .1);
   --mac-fill: rgba(0, 0, 0, .05);
@@ -2551,10 +2546,22 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
   --mac-text-3: rgba(29, 29, 31, .36);
   --mac-strip-shadow: 0 0 0 .5px rgba(0, 0, 0, .13), 0 4px 14px rgba(0, 0, 0, .09), 0 1px 2px rgba(0, 0, 0, .05);
   --mac-tip: rgba(40, 40, 44, .94);
+  --mac-danger: #e0352b;
+  --mac-line-2: rgba(0, 0, 0, .06);
+  --mac-fill-3: rgba(0, 0, 0, .15);
+  --mac-group: #f5f5f7;
+  --mac-btn: #fff;
+  --mac-btn-edge: 0 0 0 .5px rgba(0, 0, 0, .14), 0 .5px 1.5px rgba(0, 0, 0, .14);
+  --mac-pop-shadow: 0 0 0 .5px rgba(0, 0, 0, .16), 0 12px 36px rgba(0, 0, 0, .17), 0 2px 8px rgba(0, 0, 0, .07);
+  --mac-side: #f0f0f2;
+  --mac-field: #fff;
+  --mac-card: 0 0 0 .5px rgba(0, 0, 0, .14), 0 1px 3px rgba(0, 0, 0, .07);
+  --scrim: rgba(0, 0, 0, .2);
   --mac-ease: cubic-bezier(.2, .8, .2, 1);
 }
 @media (prefers-color-scheme: dark) {
   :root[data-chrome="bar"] {
+    --mac-win: #1d1d1f;
     --mac-bar: #29292c;
     --mac-line: rgba(255, 255, 255, .11);
     --mac-fill: rgba(255, 255, 255, .07);
@@ -2568,6 +2575,17 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
     --mac-text-3: rgba(235, 235, 245, .34);
     --mac-strip-shadow: 0 0 0 .5px rgba(0, 0, 0, .6), inset 0 0 0 .5px rgba(255, 255, 255, .1), 0 4px 14px rgba(0, 0, 0, .28);
     --mac-tip: rgba(72, 72, 76, .96);
+    --mac-danger: #ff453a;
+    --mac-line-2: rgba(255, 255, 255, .07);
+    --mac-fill-3: rgba(255, 255, 255, .2);
+    --mac-group: #29292c;
+    --mac-side: #232325;
+    --mac-field: rgba(255, 255, 255, .06);
+    --mac-card: 0 0 0 .5px rgba(255, 255, 255, .1), 0 1px 3px rgba(0, 0, 0, .4);
+    --scrim: rgba(0, 0, 0, .45);
+    --mac-btn: rgba(255, 255, 255, .13);
+    --mac-btn-edge: 0 0 0 .5px rgba(255, 255, 255, .08), 0 .5px 1px rgba(0, 0, 0, .3);
+    --mac-pop-shadow: 0 0 0 .5px rgba(0, 0, 0, .7), inset 0 0 0 .5px rgba(255, 255, 255, .12), 0 14px 40px rgba(0, 0, 0, .5), 0 2px 8px rgba(0, 0, 0, .3);
   }
 }
 
@@ -2688,7 +2706,7 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
   position: absolute;
   top: 60px;
   left: 0;
-  z-index: 5;
+  z-index: 1; /* 和笔具盘一样，在白板库（2）和对话框（3）下面 */
   width: auto;
   height: 36px;
   padding: 0 5px;
@@ -2774,6 +2792,38 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
   #props .seg button:not(.is-on):hover { color: var(--mac-text); background: var(--mac-fill); }
 }
 
+/* 选项条上文字的那几项（mac-strip.js）：字号、粗体、颜色、删除；选中笔迹时是已选几项 */
+.strip-part { display: contents; }
+#props .strip-part .swatches { gap: 1px; }
+#props .size-btn { gap: 4px; padding: 0 5px 0 6px; }
+#props .size-num { min-width: 16px; text-align: center; font-size: 13px; font-variant-numeric: tabular-nums; }
+#props .size-btn .mic:last-child { color: var(--mac-text-3); stroke-width: 2.2; }
+#props .bold-btn { width: 30px; font-size: 14px; font-weight: 700; }
+#props .bold-btn[aria-pressed="true"] { background: var(--mac-fill-2); }
+#props .swatch[aria-label="白色"] { --ring: var(--mac-text-3); }
+@media (prefers-color-scheme: light) {
+  #props .swatch[aria-label="白色"]:not(.active) i { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .16); }
+}
+.strip-note { padding: 0 3px 0 8px; font-size: 12px; color: var(--mac-text-2); font-variant-numeric: tabular-nums; }
+
+/* 字号菜单：每一档用自己的大小写着「文字」，右边是数字 */
+.size-menu .menu { min-width: 168px; }
+.size-menu .menu-item.with-node { height: auto; min-height: 24px; padding-top: 2px; padding-bottom: 2px; }
+.size-sample { display: block; line-height: 1.15; font-family: "PingFang SC", system-ui, sans-serif; }
+
+/* 选择工具在 Mac 上的样子（原型的 .sel-hull、.sel-frame、.lasso-trail）：选中的一圈细虚线是强调色，圈的
+   时候淡淡一层底；选中的文字是细实线框，只有四角的圆点。触摸设备照旧 */
+:root[data-chrome="bar"] .lasso-outline { stroke: var(--primary); stroke-width: 1.2; stroke-dasharray: 5 4; }
+:root[data-chrome="bar"] .lasso-handle { stroke-width: 1.2; }
+:root[data-chrome="bar"] .lasso-trail { fill: rgba(0, 122, 255, .06); stroke: var(--primary); stroke-width: 1.2; stroke-dasharray: 4 4; }
+:root[data-chrome="bar"] .text-draft { fill: none; stroke-width: 1; stroke-dasharray: 4 3; rx: 2px; }
+:root[data-chrome="bar"] .text-selection { border-width: 1px; }
+:root[data-chrome="bar"] .text-handle { width: 9.6px; height: 9.6px; margin: -4.8px 0 0 -4.8px; border-width: 1.2px; border-radius: 50%; }
+:root[data-chrome="bar"] .text-handle:is(.h-n, .h-e, .h-s, .h-w) { display: none; }
+/* 指针指着的东西描一圈边（mac-hover.js） */
+.hover-ring { fill: none; stroke: var(--primary); stroke-linecap: round; stroke-linejoin: round; opacity: .45; }
+.hover-ring.is-box { opacity: .7; stroke-linejoin: miter; }
+
 /* 悬停提示：深色小条，名字后面淡一点的快捷键 */
 .tipbox {
   position: fixed;
@@ -2792,14 +2842,520 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
 .tipbox kbd { font: inherit; margin-left: 8px; opacity: .62; }
 @keyframes tip-in { from { opacity: 0; } }
 
-/* 消息条（正在导入之类）：右上角，选项条底下 */
-:root[data-chrome="bar"] #notices { top: max(62px, calc(var(--strip-bottom, 0px) + 8px)); right: 12px; }
+/* 消息条（正在导入之类）：右上角，选项条底下；面板开着时排在面板左边（placeBarPanel 设 --notices-right） */
+:root[data-chrome="bar"] #notices { top: max(62px, calc(var(--strip-bottom, 0px) + 8px)); right: var(--notices-right, 12px); }
 
-/* 白板设置底部：清空白板在左，所有设置在右 */
+/* 弹出来的面板和菜单：实色底、很细的一圈边、一层大阴影，从按钮正中的下面长出来（原型的 .pop 和 .menu） */
+:root[data-chrome="bar"] .panel,
+:root[data-chrome="bar"] .menu {
+  border: 0;
+  background: var(--mac-raised);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: var(--mac-pop-shadow);
+  color: var(--mac-text);
+}
+:root[data-chrome="bar"] .panel {
+  z-index: 1; /* 和选项条一样，在白板库（2）和对话框（3）下面；它在页面里排在选项条后面，压得住选项条 */
+  width: 300px;
+  padding: 14px;
+  border-radius: 12px;
+  line-height: 1.35;
+  animation-name: pop-in;
+}
+@keyframes pop-in { from { opacity: 0; scale: .96; } 40% { opacity: 1; } }
+
+:root[data-chrome="bar"] .menu { min-width: 168px; border-radius: 9px; }
+:root[data-chrome="bar"] .menu-item { height: 24px; color: var(--mac-text); }
+:root[data-chrome="bar"] .menu-item.marked { padding-left: 6px; }
+:root[data-chrome="bar"] .menu-check { width: 12px; }
+:root[data-chrome="bar"] .menu-shortcut { margin-left: 22px; color: var(--mac-text-3); }
+:root[data-chrome="bar"] .menu-item.danger { color: var(--mac-danger); }
+:root[data-chrome="bar"] .menu-item:disabled { color: var(--mac-text-3); opacity: 1; }
+:root[data-chrome="bar"] .menu-sep { margin: 5px 10px; background: var(--mac-line); }
+@media (hover: hover) {
+  :root[data-chrome="bar"] .menu-item:not(:disabled):hover,
+  :root[data-chrome="bar"] .menu-item.open { background: var(--primary); color: var(--on-primary); }
+  :root[data-chrome="bar"] .menu-item.danger:not(:disabled):hover { background: var(--mac-danger); }
+  :root[data-chrome="bar"] .menu-item:not(:disabled):hover .menu-shortcut,
+  :root[data-chrome="bar"] .menu-item.open .menu-shortcut { color: rgba(255, 255, 255, .78); }
+}
+
+/* 面板、对话框、白板库和它的设置页里的字和按钮 */
+:root[data-chrome="bar"] :is(.panel, .lib-settings) .group-title { font-size: 11px; color: var(--mac-text-2); }
+:root[data-chrome="bar"] .panel .panel-title { font-size: 13px; }
+:root[data-chrome="bar"] :is(.panel, .lib-settings) .panel-note { color: var(--mac-text-2); }
+:root[data-chrome="bar"] :is(.panel, .lib-settings) .link { align-self: center; font-size: 13px; line-height: inherit; cursor: default; }
+:root[data-chrome="bar"] :is(.panel, .export-dialog, .lib-settings, .lib-scroll, .ask) .lib-btn {
+  height: 24px;
+  padding: 0 11px;
+  border-radius: 6px;
+  background: var(--mac-btn);
+  box-shadow: var(--mac-btn-edge);
+  color: var(--mac-text);
+}
+:root[data-chrome="bar"] :is(.panel, .export-dialog, .lib-settings, .lib-scroll, .ask) .lib-btn.small { height: 22px; padding: 0 9px; }
+:root[data-chrome="bar"] .panel .lib-btn.clear-btn { color: var(--mac-danger); }
+
+/* 白板设置和白板库的设置页：每段一张浅灰的卡，一行 36，行和行之间一道从文字开始的细线 */
+:root[data-chrome="bar"] .panel-section { gap: 7px; }
+:root[data-chrome="bar"] :is(.panel, .lib-settings) .perm-list,
+:root[data-chrome="bar"] :is(.panel, .lib-settings) .store-list,
+:root[data-chrome="bar"] .panel-section > .home-row {
+  gap: 0;
+  border-radius: 9px;
+  background: var(--mac-group);
+  box-shadow: inset 0 0 0 1px var(--mac-line-2);
+}
+:root[data-chrome="bar"] :is(.panel, .lib-settings) .perm-row,
+:root[data-chrome="bar"] :is(.panel, .lib-settings) .store-list .panel-row,
+:root[data-chrome="bar"] :is(.panel, .lib-settings) .home-row { position: relative; height: 36px; padding: 0 12px; gap: 10px; cursor: default; }
+:root[data-chrome="bar"] :is(.panel, .lib-settings) :is(.perm-row + .perm-row, .store-list .panel-row + .panel-row)::before {
+  content: "";
+  position: absolute;
+  left: 12px;
+  right: 0;
+  top: 0;
+  height: 1px;
+  background: var(--mac-line-2);
+}
+:root[data-chrome="bar"] :is(.panel, .lib-settings) .perm-title { color: var(--mac-text); }
+:root[data-chrome="bar"] :is(.panel, .lib-settings) .panel-row-icon { color: var(--mac-text-2); }
+:root[data-chrome="bar"] :is(.panel, .lib-settings) .perm-row input[type="checkbox"] {
+  width: 32px;
+  height: 19px;
+  border-radius: 10px;
+  background: var(--mac-fill-3);
+  box-shadow: none;
+  cursor: default;
+}
+:root[data-chrome="bar"] :is(.panel, .lib-settings) .perm-row input[type="checkbox"]:checked { background: var(--primary); }
+:root[data-chrome="bar"] :is(.panel, .lib-settings) .perm-row input[type="checkbox"]::after {
+  left: 2px;
+  top: 2px;
+  width: 15px;
+  height: 15px;
+  box-shadow: 0 .5px 2px rgba(0, 0, 0, .3);
+}
+:root[data-chrome="bar"] :is(.panel, .lib-settings) .perm-row input[type="checkbox"]:checked::after { transform: translateX(13px); }
+
+/* 背景的样张：4:3 的小纸，深色外观下也是白的；选中的隔一道缝再一圈强调色 */
+:root[data-chrome="bar"] .panel .bg-opts { gap: 8px; }
+:root[data-chrome="bar"] .panel .bg-opt { gap: 5px; color: var(--mac-text-2); transform: none; translate: none; }
+:root[data-chrome="bar"] .panel .bg-opt.active { color: var(--mac-text); }
+@media (hover: hover) {
+  :root[data-chrome="bar"] .panel .bg-opt:hover { color: var(--mac-text); }
+}
+:root[data-chrome="bar"] .panel .bg-swatch {
+  height: auto;
+  aspect-ratio: 4 / 3;
+  border: 0;
+  border-radius: 6px;
+  background-color: #fff;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .14);
+}
+:root[data-chrome="bar"] .panel .bg-opt.active .bg-swatch {
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .1), 0 0 0 2px var(--mac-raised), 0 0 0 4px var(--primary);
+}
+:root[data-chrome="bar"] .panel .bg-grid {
+  background-image: linear-gradient(rgba(32, 52, 110, .16) 1px, transparent 1px), linear-gradient(90deg, rgba(32, 52, 110, .16) 1px, transparent 1px);
+  background-position: 4px 4px;
+}
+:root[data-chrome="bar"] .panel .bg-lines {
+  background-image: linear-gradient(rgba(32, 52, 110, .18) 1px, transparent 1px);
+  background-size: 9px 9px;
+  background-position: 0 6px;
+}
+:root[data-chrome="bar"] .panel .bg-dots {
+  background-image: radial-gradient(rgba(32, 52, 110, .4) .9px, transparent 1.1px);
+  background-position: 2px 2px;
+}
+
+/* 白板设置底部：清空白板在左，所有设置在右，同一条中线 */
 .panel-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .panel-foot .panel-more { margin-left: auto; }
-/* 清空白板…：白底按钮、红字（原型的 .btn.danger），不是一整块红 */
-.panel-foot .clear-btn { color: var(--error); }
+:root[data-chrome="bar"] .panel-foot { margin-top: -2px; }
+
+/* 连接其他设备 */
+:root[data-chrome="bar"] .panel-connect { width: 292px; gap: 0; }
+.panel-connect .panel-title + .panel-note { margin: 2px 0 12px; }
+.connect-devices { margin: 3px 0 10px; }
+:root[data-chrome="bar"] .panel-connect .device-row { min-height: 44px; color: var(--mac-text); }
+.panel-connect .device-row + .device-row { border-top: 1px solid var(--mac-line-2); }
+:root[data-chrome="bar"] .panel-connect .device-text { gap: 0; line-height: 1.3; }
+:root[data-chrome="bar"] .panel-connect .device-icon { color: var(--mac-text-2); }
+:root[data-chrome="bar"] .panel-connect .device-place { font-size: 11px; color: var(--mac-text-2); }
+/* 二维码的图自带两格空白，不用再留白 */
+:root[data-chrome="bar"] .panel-connect .connect-qr {
+  box-sizing: border-box;
+  flex: none;
+  align-self: center;
+  width: 148px;
+  height: 148px;
+  margin-bottom: 12px;
+  padding: 0;
+  border-radius: 10px;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .1);
+}
+.connect-code { display: flex; align-items: center; gap: 12px; padding: 12px 0 10px; border-top: 1px solid var(--mac-line-2); }
+:root[data-chrome="bar"] .panel-connect .connect-code .connect-qr { width: 96px; height: 96px; margin: 0; border-radius: 8px; }
+:root[data-chrome="bar"] .panel-connect .panel-row.boxed {
+  height: 28px;
+  padding: 0 3px 0 9px;
+  border-radius: 7px;
+  background: var(--mac-fill);
+  box-shadow: none;
+  font-variant-numeric: tabular-nums;
+}
+.panel-connect .panel-links { gap: 16px; margin-top: 12px; padding-top: 11px; border-top: 1px solid var(--mac-line-2); }
+
+/* 白板库（原型的 .lib）：侧栏 220、浅灰，选中的那行一层灰底；顶上一条和白板的顶栏同高同色；下面是格子或列表。
+   触摸设备用上面那一份，不受影响。卡片拖起来时会挪到界面根节点上（dragsort.js），所以它的规则不带 .gallery */
+:root[data-chrome="bar"] .gallery.library { background: var(--mac-win); color: var(--mac-text); line-height: 1.35; }
+:root[data-chrome="bar"] .gallery.opening { animation: fade 160ms linear; }
+:root[data-chrome="bar"] .gallery.leaving { animation-timing-function: linear; }
+:root[data-chrome="bar"] .lib-side { box-sizing: border-box; flex-basis: 220px; min-width: 0; padding: 0 10px 10px; background: var(--mac-side); border-right-color: var(--mac-line); }
+/* 红绿灯落在这一条里，返回按钮挨着它；其余的地方能拖动窗口 */
+:root[data-chrome="bar"] .lib-side-top { height: 52px; margin: 0 -10px; padding: 0 8px 0 10px; }
+/* 绿灯画到 78（titlebar.py），返回按钮和它留出 12：再往左就压着绿灯，点不到 */
+:root[data-chrome="bar"][data-window="inset"] .lib-side-top { padding-left: calc(var(--lights) + 18px); }
+:root[data-chrome="bar"] .lib-back { flex: 0 1 auto; min-width: 0; max-width: none; margin: 0; padding: 0 8px 0 3px; gap: 1px; color: var(--mac-text); }
+:root[data-chrome="bar"] .lib-back .mic { stroke-width: 1.8; color: var(--mac-text-2); }
+:root[data-chrome="bar"] :is(.lib-back, .lib-new) .lbl { font-size: 13px; }
+:root[data-chrome="bar"] .lib-back:active { opacity: 1; }
+:root[data-chrome="bar"] .lib-nav-list { gap: 0; margin: 0 -10px; padding: 0 10px; }
+:root[data-chrome="bar"] .lib-nav { height: 28px; padding: 0 8px; gap: 7px; color: var(--mac-text); }
+:root[data-chrome="bar"] .lib-nav.current { background: var(--mac-fill-2); color: var(--mac-text); font-weight: inherit; }
+:root[data-chrome="bar"] .lib-nav-icon { width: 16px; height: 16px; }
+:root[data-chrome="bar"] :is(.lib-nav-count, .lib-nav.current .lib-nav-count) { color: var(--mac-text-3); }
+:root[data-chrome="bar"] .lib-nav.drop-target { background: var(--primary); color: var(--on-primary); }
+:root[data-chrome="bar"] .lib-nav.drop-target :is(.lib-nav-icon, .lib-nav-count) { color: var(--on-primary); }
+:root[data-chrome="bar"] .lib-nav.editing { background: none; }
+:root[data-chrome="bar"] .lib-nav-edit { height: 20px; background: var(--mac-field); color: var(--mac-text); }
+:root[data-chrome="bar"] .lib-side-head { height: 20px; margin: 18px 0 4px; padding: 0 2px 0 8px; }
+:root[data-chrome="bar"] .lib-side-head h2 { font-size: 11px; color: var(--mac-text-3); }
+:root[data-chrome="bar"] .lib-side-add { height: 20px; min-width: 20px; padding: 0; color: var(--mac-text-2); }
+:root[data-chrome="bar"] .lib-side-spacer { min-height: 18px; }
+
+:root[data-chrome="bar"] .lib-head {
+  box-sizing: border-box;
+  height: 52px;
+  min-height: 52px;
+  gap: 10px;
+  padding: 0 12px 0 20px;
+  background: var(--mac-bar);
+  border-bottom-color: var(--mac-line);
+}
+:root[data-chrome="bar"] .lib-title { letter-spacing: 0; }
+:root[data-chrome="bar"] .lib-note { color: var(--mac-text-2); font-variant-numeric: tabular-nums; }
+:root[data-chrome="bar"] .lib-seg { gap: 1px; padding: 0; background: none; }
+:root[data-chrome="bar"] .lib-seg button { height: 28px; border-radius: 6px; padding: 0; color: var(--mac-text-2); }
+:root[data-chrome="bar"] .lib-seg button[aria-checked="true"] { background: var(--mac-fill-2); color: var(--mac-text); }
+:root[data-chrome="bar"] .lib-sort { gap: 0; padding: 0; color: var(--mac-text); }
+:root[data-chrome="bar"] .lib-new { padding: 0 9px 0 5px; }
+:root[data-chrome="bar"] .lib-head .search-box { flex: 0 1 190px; box-sizing: border-box; padding: 0 8px; background: var(--mac-fill); color: var(--mac-text-2); }
+:root[data-chrome="bar"] .lib-head .search-box:focus-within {
+  background: var(--mac-field);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 34%, transparent);
+}
+:root[data-chrome="bar"] .board-search { padding: 0; color: var(--mac-text); }
+:root[data-chrome="bar"] .board-search::placeholder { color: var(--mac-text-3); }
+@media (hover: hover) {
+  :root[data-chrome="bar"] .lib-nav:not(.current, .editing, .drop-target):hover { background: var(--mac-fill); }
+  :root[data-chrome="bar"] :is(.lib-back, .lib-sort):hover { background: var(--mac-fill); }
+  :root[data-chrome="bar"] .lib-seg button:not([aria-checked="true"]):hover { background: var(--mac-fill); color: var(--mac-text); }
+}
+:root[data-chrome="bar"] :is(.lib-back, .lib-sort):is(:active, .open),
+:root[data-chrome="bar"] .lib-nav:active { background: var(--mac-fill-2); }
+
+/* 一段一个小标题（今天、本周、更早），没有小标题的格子离顶上一条远一些 */
+:root[data-chrome="bar"] .lib-scroll { gap: 0; padding: 4px 20px 28px; }
+:root[data-chrome="bar"] :is(.lib-section-title, .lib-row-group) { margin: 18px 0 11px; padding: 0; font-size: 11px; font-weight: 600; color: var(--mac-text-2); }
+:root[data-chrome="bar"] .gallery-grid { grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 22px 20px; }
+:root[data-chrome="bar"] .lib-section > .gallery-grid:first-child,
+:root[data-chrome="bar"] .lib-scroll > .gallery-grid { padding-top: 18px; }
+
+:root[data-chrome="bar"] .board-item { color: var(--mac-text); line-height: 1.35; outline: none; }
+/* 缩略图里已经留了边，铺满 4:3 的一格；文档是灰底上放着一页纸 */
+:root[data-chrome="bar"] .board-card {
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background-color: #fff;
+  box-shadow: var(--mac-card);
+  transition: translate var(--t-hover) var(--ease-out), box-shadow var(--t-hover);
+}
+:root[data-chrome="bar"] .board-card.doc { padding: 12px 0; background-color: #ececf0; }
+:root[data-chrome="bar"] .board-card.selected:not(.mini) { box-shadow: 0 0 0 2px var(--mac-win), 0 0 0 4.5px var(--primary); }
+:root[data-chrome="bar"] .board-item:focus-visible > .board-card:not(.mini, .selected) { box-shadow: 0 0 0 2px var(--mac-win), 0 0 0 4px var(--mac-text-3); }
+:root[data-chrome="bar"] .board-card.add { background: var(--mac-fill); color: var(--mac-text-2); }
+:root[data-chrome="bar"] .board-meta { align-items: flex-start; gap: 0; margin-top: 8px; }
+:root[data-chrome="bar"] .board-name { max-width: 100%; margin-left: -1px; padding: 1px 6px; border-radius: 4px; font-weight: 400; }
+:root[data-chrome="bar"] .board-item.selected > .board-meta > .board-name:not(input) { background: var(--primary); color: var(--on-primary); }
+:root[data-chrome="bar"] input.board-name { box-sizing: border-box; height: 20px; margin: 0 0 0 -1px; padding: 0 5px; background: var(--mac-field); color: var(--mac-text); }
+:root[data-chrome="bar"] .board-sub { gap: 5px; padding: 1px 5px 0; font-size: 11px; color: var(--mac-text-2); font-variant-numeric: tabular-nums; }
+:root[data-chrome="bar"] .board-kind { width: 12px; height: 12px; color: var(--mac-text-3); }
+@media (hover: hover) {
+  :root[data-chrome="bar"] .board-item:hover .board-card:not(.mini) { transform: none; }
+  :root[data-chrome="bar"] .board-item:not(.selected):hover > .board-card:not(.mini) { translate: 0 -1px; box-shadow: 0 0 0 .5px rgba(0, 0, 0, .16), 0 4px 12px rgba(0, 0, 0, .12); }
+}
+
+/* 列表：一行 30，隔行一道淡灰，选中的整行是强调色 */
+:root[data-chrome="bar"] .lib-row {
+  box-sizing: border-box;
+  grid-template-columns: minmax(180px, 1fr) 150px 120px 90px;
+  height: 30px;
+  padding: 0 8px;
+}
+:root[data-narrow][data-chrome="bar"] .lib-row { grid-template-columns: minmax(120px, 1fr) 96px 96px 36px; }
+:root[data-chrome="bar"] .lib-row.head { height: 26px; margin: 10px 0 4px; padding: 0 8px; font-size: 11px; color: var(--mac-text-2); border-bottom-color: var(--mac-line); }
+:root[data-chrome="bar"] .lib-row.board-item:nth-child(odd) { background: var(--mac-fill); }
+:root[data-chrome="bar"] .lib-cell-name { gap: 9px; }
+:root[data-chrome="bar"] .lib-cell { color: var(--mac-text-2); font-variant-numeric: tabular-nums; }
+:root[data-chrome="bar"] .lib-row .board-name { margin: 0; padding: 0; }
+:root[data-chrome="bar"] .lib-row input.board-name { flex: 1; min-width: 0; margin-left: -5px; padding: 0 5px; }
+:root[data-chrome="bar"] .board-card.mini { box-sizing: border-box; width: 26px; height: 20px; border-radius: 3px; }
+:root[data-chrome="bar"] .board-card.mini.doc { padding: 2px 0; }
+:root[data-chrome="bar"] .lib-row.board-item.selected { background: var(--primary); color: var(--on-primary); }
+:root[data-chrome="bar"] .lib-row.selected .lib-cell { color: rgba(255, 255, 255, .8); }
+:root[data-chrome="bar"] .lib-row.board-item:focus-visible { box-shadow: inset 0 0 0 2px var(--mac-text-3); }
+@media (hover: hover) {
+  :root[data-chrome="bar"] .lib-row.board-item:not(.selected):hover { background: var(--mac-fill-2); }
+}
+
+/* 空的：一句话在正中间，下面一个普通按钮 */
+:root[data-chrome="bar"] .lib-scroll > .gallery-empty { flex: none; height: 70%; margin: 0; justify-content: center; gap: 12px; font-size: 13px; font-weight: 400; color: var(--mac-text-2); }
+:root[data-chrome="bar"] .lib-scroll > .gallery-empty .lib-btn { height: 28px; padding: 0 14px; }
+/* 回收站顶上：说明在左，清空在右 */
+.lib-trash-note { flex: none; display: flex; align-items: center; justify-content: space-between; margin-top: 14px; padding-bottom: 12px; border-bottom: 1px solid var(--mac-line-2); }
+:root[data-chrome="bar"] .lib-hint { margin: 0; color: var(--mac-text-2); }
+
+/* 新建白板：弹出面板里三行，左边一张小纸，右边名字和一句说明 */
+:root[data-chrome="bar"] .lib-new-panel {
+  box-sizing: border-box;
+  width: 236px;
+  padding: 6px;
+  gap: 0;
+  border: 0;
+  border-radius: 12px;
+  background: var(--mac-raised);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: var(--mac-pop-shadow);
+  color: var(--mac-text);
+  line-height: 1.3;
+}
+:root[data-chrome="bar"] .lib-new-panel:not(.leaving) { animation-name: pop-in; }
+:root[data-chrome="bar"] .kind-tile { flex-direction: row; gap: 11px; padding: 7px 9px; border-radius: 7px; color: var(--mac-text); font-size: 13px; text-align: left; }
+.kind-pic { flex: none; width: 34px; height: 26px; border-radius: 4px; background: #fff; box-shadow: var(--mac-card); display: grid; place-items: center; color: #8e8e93; }
+.kind-text { display: flex; flex-direction: column; }
+.kind-note { font-size: 11px; color: var(--mac-text-2); }
+.kind-sep { height: 1px; margin: 5px 9px; background: var(--mac-line); }
+@media (hover: hover) {
+  :root[data-chrome="bar"] .kind-tile:hover { background: var(--mac-fill); }
+}
+:root[data-chrome="bar"] .kind-tile:active { background: var(--mac-fill-2); }
+
+/* 白板库的设置页（原型的 .prefs）：每段一张卡，行和开关用的是面板那一份 */
+:root[data-chrome="bar"] .lib-settings { box-sizing: border-box; width: 100%; max-width: 468px; padding: 8px 0 20px; gap: 0; }
+:root[data-chrome="bar"] .settings-section { gap: 7px; margin-top: 22px; }
+:root[data-chrome="bar"] .settings-title { margin: 0 0 0 12px; font-size: 11px; color: var(--mac-text-2); }
+:root[data-chrome="bar"] .settings-card { gap: 0; padding: 0; border-radius: 9px; background: var(--mac-group); box-shadow: inset 0 0 0 1px var(--mac-line-2); }
+:root[data-chrome="bar"] .settings-card > :is(.perm-list, .store-list, .home-row) { background: none; box-shadow: none; }
+:root[data-chrome="bar"] .settings-card > .panel-title,
+:root[data-chrome="bar"] .settings-card > .panel-row:not(.home-row) { margin: 0; padding: 8px 12px; }
+:root[data-chrome="bar"] .settings-card.connect { gap: 16px; padding: 14px; align-items: stretch; }
+:root[data-chrome="bar"] .settings-card.connect .connect-qr { box-sizing: border-box; padding: 0; border-radius: 8px; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .1); }
+:root[data-chrome="bar"] .settings-connect { gap: 8px; }
+:root[data-chrome="bar"] .settings-connect .panel-row.boxed { box-sizing: border-box; height: 28px; padding: 0 3px 0 9px; border-radius: 7px; background: var(--mac-fill); box-shadow: none; font-variant-numeric: tabular-nums; }
+:root[data-chrome="bar"] .settings-connect .panel-links { gap: 16px; margin-top: auto; padding: 0; }
+/* 小标题「已连接」只给读屏：下面不是设备就是「没有连接的设备」，看得出来 */
+:root[data-chrome="bar"] .settings-connect .group-title { position: absolute; pointer-events: none; clip-path: inset(50%); }
+:root[data-chrome="bar"] .settings-connect .device-row { min-height: 34px; color: var(--mac-text); }
+:root[data-chrome="bar"] .settings-connect .device-icon { color: var(--mac-text-2); }
+:root[data-chrome="bar"] .settings-connect .device-text { gap: 0; line-height: 1.3; }
+:root[data-chrome="bar"] .settings-connect .device-place { font-size: 11px; color: var(--mac-text-2); }
+
+/* 确认框（原型的 .sheet.confirm）：260 宽，只有字和两个一样宽的按钮 */
+:root[data-chrome="bar"] .dialog.ask {
+  box-sizing: border-box;
+  gap: 5px;
+  width: 260px;
+  padding: 20px 16px 16px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--mac-raised);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: var(--mac-pop-shadow);
+  color: var(--mac-text);
+  line-height: 1.35;
+  animation-name: pop-in;
+}
+:root[data-chrome="bar"] .dialog.ask.locked { width: 300px; }
+:root[data-chrome="bar"] .ask-text { color: inherit; }
+:root[data-chrome="bar"] .ask-note { line-height: inherit; color: var(--mac-text-2); }
+:root[data-chrome="bar"] .ask-actions { margin-top: 11px; }
+:root[data-chrome="bar"] .dialog.ask .lib-btn { height: 28px; }
+:root[data-chrome="bar"] .dialog.ask .lib-btn:is(.primary, .danger) { box-shadow: 0 .5px 1.5px rgba(0, 0, 0, .2); }
+:root[data-chrome="bar"] .dialog.ask .lib-btn.primary { background: var(--primary); color: var(--on-primary); }
+:root[data-chrome="bar"] .dialog.ask .lib-btn.danger { background: var(--mac-danger); color: #fff; }
+
+/* 菜单里的灰色小标题；放不下的菜单在里面滚 */
+.menu-cap { height: 20px; padding: 0 10px; display: flex; align-items: center; font-size: 11px; font-weight: 600; color: var(--mac-text-3); }
+.menu-cap.marked { padding-left: 24px; }
+:root[data-chrome="bar"] .menu { box-sizing: border-box; max-height: calc(100vh - 16px); overflow-y: auto; }
+:root[data-chrome="bar"] .menu > * { flex-shrink: 0; }
+
+/* 拖着文件经过白板库：盖一层半透的窗口底色，深色外观下也是深的 */
+:root[data-chrome="bar"] .drop-zone.in-library { background: color-mix(in srgb, var(--primary) 6%, color-mix(in srgb, var(--mac-win) 80%, transparent)); }
+
+/* 调整页框时蒙的那一层不盖顶栏：深色外观下蒙过的顶栏是灰白色的，图标看不清 */
+:root[data-chrome="bar"] .export-veil { clip-path: inset(var(--top-inset) 0 0 0); }
+
+/* 导出对话框（原型的 .sheet.export），导入 PDF 用的是同一套：左栏 212 放页，右边一行一个选项，
+   名字靠右对齐，按钮条 56 高 */
+:root[data-chrome="bar"] .export-dialog {
+  width: min(700px, calc(100vw - 40px));
+  height: min(476px, calc(100vh - 40px));
+  grid-template-columns: 212px minmax(0, 1fr);
+  border-radius: 12px;
+  background: var(--mac-raised);
+  box-shadow: var(--mac-pop-shadow);
+  color: var(--mac-text);
+  line-height: 1.35;
+  animation-name: pop-in;
+}
+:root[data-chrome="bar"] .export-side { background: var(--mac-side); border-right-color: var(--mac-line); }
+:root[data-chrome="bar"] .export-pages-head { box-sizing: border-box; height: 44px; padding: 0 12px 0 14px; }
+:root[data-chrome="bar"] .export-count { color: var(--mac-text-2); font-variant-numeric: tabular-nums; }
+:root[data-chrome="bar"] .export-cards { align-items: stretch; gap: 12px; padding: 6px 14px 14px; }
+:root[data-chrome="bar"] .export-cards.is-grid { align-items: start; justify-items: stretch; gap: 12px 13px; }
+:root[data-chrome="bar"] .export-card { flex: none; align-items: stretch; border-radius: 6px; }
+
+/* 一页：纸，左下角页码。选中的隔一道缝再一圈强调色；没选中的不变淡，照样看得清 */
+:root[data-chrome="bar"] .export-thumb { border-radius: 6px; box-shadow: var(--mac-card); opacity: 1; }
+:root[data-chrome="bar"] .export-card.is-selected .export-thumb { box-shadow: 0 0 0 2px var(--mac-side), 0 0 0 4px var(--primary); }
+@media (hover: hover) {
+  :root[data-chrome="bar"] .export-card.is-selected:hover .export-thumb { box-shadow: 0 0 0 2px var(--mac-side), 0 0 0 4px var(--primary); }
+  :root[data-chrome="bar"] .export-card:not(.is-selected):hover .export-thumb { box-shadow: 0 0 0 2px var(--mac-side), 0 0 0 4px var(--mac-fill-3); opacity: 1; }
+}
+:root[data-chrome="bar"] .export-card:active .export-thumb { opacity: .9; }
+:root[data-chrome="bar"] .export-cards .export-check {
+  left: 6px;
+  bottom: 6px;
+  transform: none;
+  gap: 4px;
+  height: 18px;
+  padding: 0 7px 0 4px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, .92);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: 0 0 0 .5px rgba(0, 0, 0, .16);
+  color: #1d1d1f;
+}
+:root[data-chrome="bar"] .export-caption { font-size: 11px; }
+:root[data-chrome="bar"] .export-cards .export-check-box { width: 12px; height: 12px; background: none; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .3); }
+:root[data-chrome="bar"] .export-check-box svg { width: 9px; height: 9px; }
+:root[data-chrome="bar"] .export-card.is-selected .export-check-box { background: var(--primary); box-shadow: none; }
+:root[data-chrome="bar"] .export-whole-thumb { border-radius: 6px; box-shadow: var(--mac-card); }
+:root[data-chrome="bar"] .export-whole-caption { color: var(--mac-text-2); }
+
+/* 右边：标题，然后一行一个选项，每行 26 高 */
+:root[data-chrome="bar"] .export-main { gap: 0; padding: 0; }
+:root[data-chrome="bar"] .export-title { flex: none; gap: 4px; padding: 20px 24px 0; }
+:root[data-chrome="bar"] .export-title > :first-child { flex: none; }
+:root[data-chrome="bar"] .export-board-name { font-weight: inherit; color: inherit; }
+/* 名字那一栏按最长的（清晰度）留宽，换格式时右边的控件不会左右跳 */
+:root[data-chrome="bar"] .export-options { grid-template-columns: 3em minmax(0, 1fr); gap: 14px; align-items: start; padding: 18px 24px; }
+:root[data-chrome="bar"] .export-options > .export-label { align-self: start; padding: 0; line-height: 26px; text-align: right; white-space: nowrap; color: var(--mac-text-2); }
+:root[data-chrome="bar"] .export-stack { flex-flow: row wrap; align-items: center; gap: 0 10px; }
+:root[data-chrome="bar"] .export-hint { color: var(--mac-text-2); font-variant-numeric: tabular-nums; }
+:root[data-chrome="bar"] .export-note { font-size: 12px; line-height: 26px; color: var(--mac-text-2); }
+:root[data-chrome="bar"] .export-paging { gap: 8px; min-height: 26px; }
+
+:root[data-chrome="bar"] .export-seg { gap: 1px; background: var(--mac-track); }
+:root[data-chrome="bar"] .export-seg button { height: 22px; padding: 0 11px; color: var(--mac-text); cursor: default; }
+:root[data-chrome="bar"] .export-seg button.is-on { background: var(--mac-seg-on); box-shadow: var(--mac-seg-edge); font-weight: inherit; }
+@media (hover: hover) {
+  :root[data-chrome="bar"] .export-seg button:not(.is-on):hover { color: var(--mac-text); background: var(--mac-fill); }
+}
+
+/* 页面：第一行和左边的名字同一条中线，所以上面留 2 */
+:root[data-chrome="bar"] .export-range { gap: 7px; padding-top: 2px; }
+:root[data-chrome="bar"] .export-options > .export-radio { min-height: 26px; }
+:root[data-chrome="bar"] .export-radio { gap: 7px; min-height: 22px; align-items: center; }
+:root[data-chrome="bar"] .export-range .export-radio { justify-self: start; align-self: flex-start; }
+:root[data-chrome="bar"] .export-radio.top input { margin-top: 0 !important; }
+:root[data-chrome="bar"] .export-radio input[type="checkbox"] { width: 14px; height: 14px; }
+:root[data-chrome="bar"] .export-radio input[type="radio"] {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: none;
+  box-sizing: border-box;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--mac-field);
+  box-shadow: inset 0 0 0 1px var(--mac-fill-3);
+}
+:root[data-chrome="bar"] .export-radio input[type="radio"]:checked {
+  background: radial-gradient(circle, #fff 2.2px, transparent 2.8px) var(--primary);
+  box-shadow: none;
+}
+:root[data-chrome="bar"] .export-range-field {
+  width: 118px;
+  height: 22px;
+  margin-left: 1px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 5px;
+  background: var(--mac-field);
+  box-shadow: inset 0 0 0 1px var(--mac-fill-3);
+  color: var(--mac-text);
+}
+/* 文档板页多，框里的例子也长 */
+:root[data-chrome="bar"] .is-doc .export-range-field { width: 150px; }
+:root[data-chrome="bar"] .export-range-field::placeholder { color: var(--mac-text-3); }
+:root[data-chrome="bar"] .export-range-field:focus {
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--primary), 0 0 0 3px color-mix(in srgb, var(--primary) 30%, transparent);
+}
+:root[data-chrome="bar"] .export-range-field[aria-invalid] { box-shadow: inset 0 0 0 1px var(--mac-danger); }
+:root[data-chrome="bar"] .export-range-field[aria-invalid]:focus {
+  box-shadow: inset 0 0 0 1px var(--mac-danger), 0 0 0 3px color-mix(in srgb, var(--mac-danger) 25%, transparent);
+}
+:root[data-chrome="bar"] .export-range-error { margin: -3px 0 0 22px; color: var(--mac-danger); }
+
+/* 纸张：和小按钮一样高的一块，右边上下两个箭头，点开是应用自己的菜单 */
+.export-select {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  height: 22px;
+  margin: 2px 0;
+  padding: 0 5px 0 9px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--mac-btn);
+  box-shadow: var(--mac-btn-edge);
+  color: var(--mac-text);
+  font-size: 13px;
+  transition: filter var(--t-hover) var(--ease-out);
+}
+.export-select .chevron { color: var(--mac-text-2); }
+.export-select .mic { stroke-width: 1.8; }
+@media (hover: hover) {
+  .export-select:hover { filter: var(--hover-filter); }
+}
+.export-select:active,
+.export-select.open { filter: var(--press-filter); }
+
+:root[data-chrome="bar"] .export-footer { box-sizing: border-box; height: 56px; align-items: center; gap: 8px; padding: 0 20px; border-top-color: var(--mac-line-2); }
+:root[data-chrome="bar"] .export-footer .lib-btn { justify-content: center; min-width: 68px; height: 28px; padding: 0 14px; }
+:root[data-chrome="bar"] .export-footer .lib-btn.primary { background: var(--primary); color: var(--on-primary); box-shadow: 0 .5px 1.5px rgba(0, 0, 0, .2); }
 
 @media (prefers-reduced-motion: reduce) {
   #props.strip.enter, .tipbox { animation: none; }
@@ -2819,12 +3375,8 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
   #props .width-opt:not(.active):hover,
   #props .seg button:not(.is-on):hover { background: var(--fill); }
 }
-/* 白板库边栏照访达：选中的那行不加粗，图标 16 点、线细一点（用户拿访达边栏对比过） */
-:root[data-chrome="bar"] .lib-nav.current { font-weight: inherit; }
-:root[data-chrome="bar"] .lib-nav-icon svg { width: 16px; height: 16px; stroke-width: 1.6; }
 /* 按钮里的字（工具键字母、按钮文字）也跟着系统字体：浏览器给按钮另配了字体，不继承 */
 :root[data-chrome="bar"] button { font-family: inherit; }
-/* 白板名、按钮文字和访达的文件名一样是常规体；加粗的只有标题 */
-:root[data-chrome="bar"] .board-name,
+/* 按钮文字是常规体；加粗的只有标题 */
 :root[data-chrome="bar"] .lib-btn,
 :root[data-chrome="bar"] .lib-btn span { font-weight: 400; }

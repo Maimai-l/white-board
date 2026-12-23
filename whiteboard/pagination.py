@@ -7,7 +7,7 @@
     {"x": 左, "y": 上, "w": 宽, "h": 高, "paper": [纸宽, 纸高]}
 
 ``x/y/w/h`` 是页框，也就是这一页要印出来的那块白板区域；``paper`` 是这页纸的大小
-（pt，已经按横竖摆好）。纸张可以是固定的（A4、Letter），也可以「跟随内容」
+（pt，已经按横竖摆好）。纸张可以是固定的（A4、A3、Letter），也可以「跟随内容」
 （``CONTENT_PAPER``）：那时每页的纸就是页框加四周留白，1:1。页框等比缩放后放进纸张四周各留 ``MARGIN`` 的内容区里：
 水平居中、顶端对齐（:func:`placement`）。框外的墨迹不画。
 
@@ -35,8 +35,8 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 Box = Tuple[float, float, float, float]  # x0, y0, x1, y1
 Page = Dict[str, Any]
 
-# 纸张（pt，竖放）。A4 是 210 × 297 mm。
-PAPERS = {"a4": (595.28, 841.89), "letter": (612.0, 792.0)}
+# 纸张（pt，竖放）。A4 是 210 × 297 mm，A3 是 297 × 420 mm。
+PAPERS = {"a4": (595.28, 841.89), "a3": (841.89, 1190.55), "letter": (612.0, 792.0)}
 DEFAULT_PAPER = "a4"
 # 纸张四周留白（pt）：半英寸，打印机印得到，看着也不挤。
 MARGIN = 36.0
@@ -57,7 +57,7 @@ _EPS = 1e-6
 
 
 def paper_size(paper: Any = DEFAULT_PAPER) -> Tuple[float, float]:
-    """纸张名（``a4``、``letter``）或 ``[宽, 高]``（pt）→ 竖放的 ``(宽, 高)``。
+    """纸张名（``a4``、``a3``、``letter``）或 ``[宽, 高]``（pt）→ 竖放的 ``(宽, 高)``。
 
     不认识的值抛 ``ValueError``。
     """

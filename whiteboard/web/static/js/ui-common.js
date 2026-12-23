@@ -3,7 +3,8 @@
 import { icon } from "./icons.js";
 import { el } from "/inksync/util.js";
 
-const KIND_NAMES = { board: "白板", note: "笔记", doc: "文档" };
+/** 三种白板的叫法：没起名的白板用它当名字，Mac 列表里的「种类」一列也是它。 */
+export const KIND_NAMES = { board: "白板", note: "笔记", doc: "文档" };
 
 /** 卡片上显示的名字。没起名就按延伸方式给个默认，文档板退回原件的文件名。 */
 export function boardLabel(board) {
@@ -24,4 +25,16 @@ export function iconButton(name, title, onClick, extraClass = "") {
     html: icon(name),
     onclick: onClick,
   });
+}
+
+// 导出和导入两个对话框共用的（ui-export.js、ui-import.js）。``desk`` 是 Mac 的界面
+
+/** 左栏上面那句：Mac 上写着一共几页，触摸设备只写选了几页。 */
+export function countText(desk, count, total) {
+  return desk ? `已选 ${count} / ${total} 页` : `已选 ${count} 页`;
+}
+
+/** 缩略图的大小：Mac 上占满一栏，只定比例（app.css）；触摸设备是定死的像素。 */
+export function thumbSize(desk, width, height) {
+  return desk ? { aspectRatio: `${width} / ${height}` } : { width: `${width}px`, height: `${height}px` };
 }
