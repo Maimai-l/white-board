@@ -726,6 +726,7 @@ whiteboard/
   docs.py       document boards: reading, rendering and exporting PDFs / images
   doc_pages.py  inserting and deleting blank pages in document boards
   inkpdf.py     ink as PDF vector paths
+  pagecontent.py  what a PDF page leaves unfinished, so that ink can follow it
   textpdf.py    text boxes as selectable text in PDFs
   inkraster.py  ink drawn into images (PNG export, image documents)
   pagination.py automatic page frames for export

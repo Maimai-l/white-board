@@ -17,11 +17,12 @@ import io
 import logging
 import math
 import threading
+import zlib
 from collections import Counter, OrderedDict
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
-from . import inkpdf, inkraster
+from . import inkpdf, inkraster, pagecontent
 
 log = logging.getLogger(__name__)
 
@@ -29,6 +30,7 @@ log = logging.getLogger(__name__)
 # （表现是 "bad_variant_access was thrown in -fno-exceptions mode"）。
 # 所有 pdfium 调用都串在这把锁后面。
 _PDFIUM_LOCK = threading.RLock()
+MAX_CONTENT = 256 << 20  # 一段内容流解开以后最多这么大（字节）；再大的不看里面，整个包起来
 
 PAGE_GAP = 24.0
 MAX_PAGES = 400
@@ -68,18 +70,26 @@ def _pypdf():
 
 
 def open_page(pdf, index: int):
+    """同 :func:`_open_page`，不管改没改过。"""
+    return _open_page(pdf, index)[0]
+
+
+def _open_page(pdf, index: int) -> Tuple[Any, bool]:
     """打开 PDF 的一页（pypdfium2 的页面，调用方拿着 ``_PDFIUM_LOCK``，用完要关）。显示页面的地方都走这里。
 
     pdfium 认为什么都看不到的页（CropBox 整个在 MediaBox 外面，大小是 0），或者大得放不进白板的页，
     改成显示整个 MediaBox，再不行就是 Letter：一页写坏了不能让整份 PDF 导不进来。
-    规则和导出用的 ``inkpdf.page_box`` 一样。
+    规则和导出用的 ``inkpdf.page_box`` 一样。返回 ``(页面, 有没有改成显示整页)``。
+
+    一次打开里一页只打开一次：对象编号撞了的文件，pdfium 第二次打开同一页会失败。
     """
     page = pdf[index]
-    if not inkpdf.usable_size(*page.get_size()):
+    repaired = not inkpdf.usable_size(*page.get_size())
+    if repaired:
         page.set_cropbox(-1e9, -1e9, 1e9, 1e9)  # pdfium 会和 MediaBox（包括继承来的）取交集，剩下的就是 MediaBox
         if not inkpdf.usable_size(*page.get_size()):
             page.set_mediabox(*inkpdf.DEFAULT_BOX)
-    return page
+    return page, repaired
 
 
 def kind_of(path: str | Path) -> str:
@@ -119,9 +129,13 @@ def probe(path: str | Path, limit: int = MAX_PAGES) -> Dict[str, Any]:
                     # 每一页用完当场关掉，不留给垃圾回收：pypdfium2 关文档时要遍历它
                     # 名下的页面，回收要是恰好在遍历中途把某一页收走，就会抛
                     # 「Set changed size during iteration」，导入随机失败
-                    if not inkpdf.usable_size(*pdf.get_page_size(index)):
+                    try:
+                        page, changed = _open_page(pdf, index)
+                    except Exception as exc:  # noqa: BLE001 - pdfium 的异常类型不稳定
+                        log.warning("docs.probe：%s 第 %d 页打不开：%r", path.name, index + 1, exc)
+                        raise DocError(f"PDF 第 {index + 1} 页读不出来，可能已损坏") from exc
+                    if changed:
                         repaired.append(index)
-                    page = open_page(pdf, index)
                     try:
                         width, height = page.get_size()
                     finally:
@@ -492,25 +506,34 @@ def export_pdf(
             page[NameObject("/Resources")] = resources
 
         streams = _content_streams(page)
-        unclosed = _unclosed_states(streams)
+        parts, sound = _decoded(streams)
+        # 数据坏了的也包起来：有的阅读器遇到坏的内容流，后面的一概不画，笔迹就没了；包起来以后只丢那一个表单
+        ending = pagecontent.ending(b" ".join(parts)) if parts is not None and sound else None
         form = None
-        if unclosed is None:
+        if ending is None:
             shared = any(uses[id(stream)] > 1 for stream in streams)
-            form = _isolated(streams, box, page.raw_get("/Resources"), shared)
+            form = _isolated(streams, parts, box, page.raw_get("/Resources"), shared)
             if form is None:
                 log.warning("docs.export_pdf：第 %d 页的内容流解不开，照收拾干净的写，笔迹的位置没法保证", index + 1)
         contents = ArrayObject()
         if form is not None:
-            # 页面自己只剩这一个表单和笔迹，资源也另起一份；原来的资源跟着表单走
-            resources = DictionaryObject()
-            resources[NameObject("/XObject")] = DictionaryObject()
-            resources["/XObject"][NameObject("/WBpage")] = getattr(
-                form, "indirect_reference", None
-            ) or writer._add_object(form)
+            # 资源另起一份，加上这个表单：原来的不能动（别的页可能也用），也不能少
+            # （自己没写资源的批注外观、Type 3 字体会到页面上找）
+            resources = DictionaryObject(resources)
+            for key in ("/XObject", "/ExtGState", "/Font"):  # 要往里加东西的
+                known = resources.get(NameObject(key))
+                known = known.get_object() if known is not None else None
+                resources[NameObject(key)] = DictionaryObject(known if isinstance(known, DictionaryObject) else {})
+            name = "/WBpage"
+            while name in resources["/XObject"]:
+                name += "_"
+            resources["/XObject"][NameObject(name)] = getattr(form, "indirect_reference", None) or writer._add_object(
+                form
+            )
             page[NameObject("/Resources")] = resources
-            contents.append(add_stream(b"q /WBpage Do Q\n"))
+            contents.append(add_stream(f"q {name} Do Q\n".encode()))
         else:
-            contents.append(add_stream(b"q\n"))
+            contents.append(add_stream(ending.before if ending else b"q\n"))
             existing = page.get(NameObject("/Contents"))
             if existing is not None:
                 resolved = existing.get_object()
@@ -518,7 +541,7 @@ def export_pdf(
                     contents.extend(resolved)
                 else:
                     contents.append(existing)
-            contents.append(add_stream(b"Q\n" * (1 + (unclosed or 0))))
+            contents.append(add_stream(ending.after if ending else b"Q\n"))
         contents.append(add_stream(ink.content))
         page[NameObject("/Contents")] = contents
         inkpdf.add_resources(writer, resources, ink)
@@ -559,26 +582,51 @@ def _content_streams(page) -> List[Any]:
     return [item for item in items if isinstance(item, StreamObject)]
 
 
-def _unclosed_states(streams: Sequence[Any]) -> Optional[int]:
-    """整页内容画完还有几个 ``q`` 没收，见 ``inkpdf.unclosed_states``；解不开的也是 None。"""
-    try:
-        parts = [stream.get_data() for stream in streams]
-        if any(not part and stream._data for part, stream in zip(parts, streams)):
-            return None  # 压缩的数据坏了：pypdf 不报错，当成空的；pdfium 会照着原始字节读
-        # 几段内容流是接在一起读的，中间隔一个空格，和 pdfium 一样
-        return inkpdf.unclosed_states(b" ".join(parts))
-    except Exception as exc:  # noqa: BLE001 - pypdf 的异常类型不稳定
-        log.info("docs._unclosed_states：内容流解不开，整个包起来：%s", exc)
+def _decoded(streams: Sequence[Any]) -> Tuple[Optional[List[bytes]], bool]:
+    """``(每一段内容流解开的内容, 是不是都没坏)``；有解不开的（太大、不认识的压缩）内容是 None。
+
+    坏了的也尽量读出来，几段要接成一段时原件的内容才不会少。
+    """
+    parts, sound = [], True
+    for number, stream in enumerate(streams, 1):
+        data = _unpacked(stream)
+        if data is None:
+            try:
+                data = stream.get_data()
+            except Exception as exc:  # noqa: BLE001 - pypdf 的异常类型不稳定
+                log.info("docs._decoded：第 %d 段内容流解不开：%s", number, exc)
+                return None, False
+            if stream.get("/Filter") == "/FlateDecode" and "/DecodeParms" not in stream:
+                # 压缩的数据坏了，pypdf 能救多少算多少，一点都救不出来时当成空的；pdfium 那时会照着原始字节读，
+                # 屏幕上看到的就是那样
+                log.info("docs._decoded：第 %d 段内容流的压缩数据坏了，或者太大", number)
+                sound = False
+                data = data or stream._data
+            if hasattr(stream, "decoded_self"):
+                stream.decoded_self = None  # pypdf 会一直留着解开的那一份，几百页的图纸放不下
+        parts.append(data)
+    return parts, sound
+
+
+def _unpacked(stream) -> Optional[bytes]:
+    """只用 Flate 压缩、数据没坏的内容流（几乎都是）解开的样子；别的返回 None，交给 pypdf。"""
+    if stream.get("/Filter") != "/FlateDecode" or "/DecodeParms" in stream:
         return None
+    engine = zlib.decompressobj()
+    try:
+        data = engine.decompress(stream._data, MAX_CONTENT)
+    except zlib.error:
+        return None
+    return None if engine.unconsumed_tail else data
 
 
-def _isolated(streams: Sequence[Any], box, resources, shared: bool):
+def _isolated(streams: Sequence[Any], parts: Optional[Sequence[bytes]], box, resources, shared: bool):
     """把一页原来的内容包成一个表单（Form XObject），它改过的坐标系、裁剪、画了一半的路径都留在里面。
 
     以前只在原内容前后各加一个 ``q``、``Q``：原内容少写了 ``Q``，笔迹就落在它的坐标系里；多写了 ``Q``，
     会把我们加的 ``q`` 弹掉，连原来的内容都会变样。包成表单以后，里面怎么写都影响不到外面。
 
-    一个表单只能有一段内容，几段的要解开接成一段；有解不开的（大过 pypdf 的上限、不认识的压缩）返回 None。
+    一个表单只能有一段内容，几段的要解开（``parts``）接成一段；有解不开的返回 None。
     """
     from pypdf.generic import (  # noqa: WPS433
         EncodedStreamObject,
@@ -593,14 +641,11 @@ def _isolated(streams: Sequence[Any], box, resources, shared: bool):
         form = EncodedStreamObject()
         form.update(streams[0])
         form._data = streams[0]._data
+    elif parts is None:
+        return None
     else:
-        try:
-            joined = b" ".join(stream.get_data() for stream in streams)
-        except Exception as exc:  # noqa: BLE001 - pypdf 的异常类型不稳定
-            log.info("docs._isolated：几段内容流接不起来：%s", exc)
-            return None
         form = StreamObject()
-        form._data = inkpdf.flate(joined)
+        form._data = inkpdf.flate(b" ".join(parts))
         form[NameObject("/Filter")] = NameObject("/FlateDecode")
     form[NameObject("/Type")] = NameObject("/XObject")
     form[NameObject("/Subtype")] = NameObject("/Form")

@@ -19,7 +19,13 @@
 - **显示 PDF 的页面一律走 `docs.open_page`，不直接 `pdf[index]`**：什么都看不到的页它会改成显示整页，规则和 `inkpdf.page_box` 一样，要改一起改。
 - **原件的内容流不一定收拾干净**：少写、多写 `Q`，路径、字符串没写完，都会影响接在后面的笔迹。前后加 `q`、`Q` 只对收拾干净的页管用；
   多写的 `Q` 会弹掉我们的 `q`，连原内容都变样。说不准的包成表单（`docs._isolated`）。
-  改 `inkpdf.unclosed_states` 之后跑 `tests/test_export_content_state.py`，里面拿随机拼的内容流逐个像素和 pdfium 比。
+  改 `pagecontent.ending` 之后跑 `tests/test_export_content_state.py`，里面拿随机拼的内容流逐个像素和 pdfium 比。
+  能补就不包：包起来以后，标签（MCID）指的内容不在页面自己的内容流里，读屏软件读不到。
+- **扫内容流的正则，开头要是一个字符集**（`[(%<qQBE]…`，前后边界往回看）：引擎会成片跳过别的字节，比「前面是边界」开头的快十倍；
+  画线的操作符不要一个个拿出来，一张图纸有几百万个。
+- **pypdf 解不开压缩数据时不报错，当成空的**；pdfium 照原始字节读。拿 `get_data()` 的结果重写内容之前，先分清是坏了还是本来就空（`docs._decoded`）。
+  它还会一直留着解开的那一份，几百页的文件很占内存。
+- **同一页在一次打开里只打开一次**：对象编号撞了的 PDF，pdfium 第二次打开那一页会失败；`get_page_size(序号)` 也算一次。
 - **原件里几页可能是同一个页对象**：pypdf 整份克隆后写出去只有一份，改了后一页，前一页就没了。`docs._separate_pages` 先把它们分开。
 - **笔迹轮廓的标准只有 `tests/fixtures/outlines/samples.json`**：测试红了改代码，不重新生成样例；什么时候能动样例见旁边的 `make.py`。
 - **反复改坏同一个 .py 再跑测试，要关掉字节码缓存**（`PYTHONDONTWRITEBYTECODE=1` 并删掉 `__pycache__`）：

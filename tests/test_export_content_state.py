@@ -6,12 +6,16 @@
 前半是黑盒：导入、写字、导出，和屏幕上的页面图比。后半拿随机拼出来的内容流，逐个像素比。
 """
 
+import base64
+import binascii
 import io
 import random
+import zlib
 
 import pytest
+from PIL import ImageChops
 
-from tests.test_export import Image, connect, draw, export, make_client, pdf_images, pypdf, run
+from tests.test_export import Image, connect, draw, export, make_client, pdf_images, pdfium, pypdf, run
 from tests.test_export_odd_pages import (
     BLUE,
     GREEN,
@@ -26,9 +30,10 @@ from tests.test_export_odd_pages import (
     screen_page,
     stream,
 )
-from whiteboard import docs, inkpdf
+from whiteboard import docs, inkpdf, pagecontent
 
 HALF = b".5 0 0 .5 0 0 cm"  # 改成一半大
+FONT = b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica-Bold>>"
 BLOCK = b"0 0 1 rg 120 120 60 40 re f"  # 蓝块
 BIG = b"0 0 1 rg 240 240 120 80 re f"  # 缩成一半以后和 BLOCK 在同一个地方
 IMAGE = b"BI /W 9 /H 1 /BPC 8 /CS /G ID 1 q q Q 2 EI"  # 二进制里恰好有 q、Q 的内嵌图片
@@ -57,7 +62,42 @@ CONTENTS = {
     "q-inside-an-image": HALF + b" q " + BIG + b" " + IMAGE,
     "balanced-with-an-image": b"q " + HALF + b" " + BIG + b" Q " + IMAGE,
     "empty": b"",
+    # 多余的 Q 后面不再画东西，或者前面还没改过什么：不用整个包起来
+    "stray-q-last": HALF + b" q " + BIG + b" Q Q\n Q",
+    "stray-q-before-anything": b"% nothing yet\nQ q " + HALF + b" " + BIG + b" Q",
+    # 文字对象、标记没有收尾。7 Tr 是拿文字当裁剪范围，ET 才生效
+    "text-left-open": BLOCK + b" BT",
+    "text-clip-left-open": BLOCK + b" BT 7 Tr (x) Tj",
+    "marks-left-open": BLOCK + b" /Span BMC q /Span <</MCID 0>> BDC " + HALF,
+    "marks-and-text-crossed": BLOCK + b" q /Span BMC BT Q " + HALF + b" ET EMC EMC",
 }
+
+
+PIXELS = bytes(range(32, 122))  # 30 × 3，8 位灰度；数据里没有 EI
+RAW = b"ab EI q Q ( q " * 3  # 数据里就有 EI、q 和左括号的，14 × 3
+# 内嵌图片，能不能认出在哪里结束：能认出来的只补 Q，不用整个包起来
+INLINE = {
+    "raw": b"BI /W 14 /H 3 /BPC 8 /CS /G ID " + RAW + b" EI",
+    "raw-long-names": b"BI /Width 14/Height 1/BitsPerComponent 8/ColorSpace/DeviceRGB ID " + RAW + b"\nEI",
+    "mask": b"BI /W 9 /H 3 /IM true /D[1 0] ID Q Q Q EI",
+    "indexed": b"BI /W 9 /H 3 /BPC 4 /CS [/Indexed /DeviceRGB 1 <000000ffffff>] ID Q EI Q EI Q EI_ EI",
+    "flate": b"BI /W 30 /H 3 /BPC 8 /CS /G /F /Fl ID " + zlib.compress(PIXELS) + b" EI",
+    "flate-predictor": b"BI /W 29 /H 3 /BPC 8 /CS /G /F /Fl /DP <</Predictor 15/Columns 29>> ID "
+    + zlib.compress(b"\0" * 90)
+    + b"\nEI",
+    "hex": b"BI /W 30 /H 3 /BPC 8 /CS /G /F [/AHx] ID " + binascii.hexlify(PIXELS) + b"> EI",
+    "a85-flate": b"BI /W 30 /H 3 /BPC 8 /CS /G /F [/A85 /Fl] ID " + base64.a85encode(zlib.compress(PIXELS)) + b"~> EI",
+    "named-colors": b"BI /W 30 /H 3 /BPC 8 /CS /Mine ID " + PIXELS + b" EI",
+}
+# 写坏的：说不准在哪里结束，整个包起来
+INLINE_BROKEN = {
+    "too-short": b"BI /W 90 /H 90 /BPC 8 /CS /G ID abc EI",
+    "bad-flate": b"BI /W 30 /H 3 /BPC 8 /CS /G /F /Fl ID nonsense EI",
+    "no-size": b"BI /BPC 8 /CS /G ID abc EI",
+    "never-ends": b"BI /W 1 /H 1 /BPC 8 /CS /G ID a",
+}
+CONTENTS.update({f"image-{name}": HALF + b" q " + image + b" " + BIG for name, image in INLINE.items()})
+CONTENTS.update({f"image-{name}": BLOCK + b" " + image for name, image in INLINE_BROKEN.items()})
 
 
 def pages_pdf(content, count=1):
@@ -91,6 +131,26 @@ CASES = {
         MEDIA,
         common=b"/Resources<<>>/Contents 100 0 R",
         more=[stream(b"not flate (at all").replace(b"<<", b"<</Filter/FlateDecode", 1)],
+    ),
+    # 几段里有一段的压缩数据坏了（其实没压缩）：屏幕上照原始字节读，看得到蓝块；这一段不能丢
+    "streams-one-damaged": raw_pdf(
+        MEDIA,
+        common=b"/Resources<<>>/Contents[100 0 R 3 0 R]",
+        content=HALF + b" Q 1 g 0 0 9 9 re f",
+        more=[stream(BLOCK).replace(b"<<", b"<</Filter/FlateDecode", 1)],
+    ),
+    "streams-one-empty": raw_pdf(  # 压缩过的空内容不算坏
+        MEDIA,
+        common=b"/Resources<<>>/Contents[3 0 R 100 0 R]",
+        content=BLOCK,
+        more=[stream(zlib.compress(b"")).replace(b"<<", b"<</Filter/FlateDecode", 1)],
+    ),
+    "layer-left-open": raw_pdf(  # 图层关着，标记没有收尾：笔迹不能跟着隐藏
+        MEDIA,
+        root=b"/OCProperties<</OCGs[100 0 R]/D<</OFF[100 0 R]/Order[100 0 R]>>>>",
+        common=b"/Resources<</Properties<</L 100 0 R>>>>/Contents 3 0 R",
+        content=BLOCK + b" /OC /L BDC 0 1 1 rg 200 200 90 90 re f",
+        more=[b"<</Type/OCG/Name(L)>>"],
     ),
     "no-streams": raw_pdf(MEDIA, common=b"/Resources<<>>/Contents[]"),
     "no-contents": raw_pdf(MEDIA, common=b"/Resources<<>>"),
@@ -167,6 +227,125 @@ def test_a_tidy_page_keeps_its_streams_as_they_are(tmp_path):
     assert "/XObject" not in page["/Resources"]
 
 
+WRAPPED = {"stray-q-after-scale", "string-left-open", "array-left-open"}
+
+
+@pytest.mark.parametrize("name", CONTENTS)
+def test_only_pages_that_cannot_be_closed_are_wrapped(tmp_path, name):
+    """能补上收尾的就补，原来的内容流还是页面自己的；包起来的只有说不准怎么收尾的。"""
+    page = pypdf.PdfReader(io.BytesIO(export_one(tmp_path, pages_pdf(CONTENTS[name])))).pages[0]
+    wrapped = name in WRAPPED or name.removeprefix("image-") in INLINE_BROKEN
+    assert ("/XObject" in page["/Resources"]) is wrapped
+    if not wrapped:
+        assert page["/Contents"][1].get_object().get_data().strip() == CONTENTS[name].strip()
+
+
+def marked_text(data):
+    """页面自己的内容里（不进表单找）每个标记编号画的字：读屏软件就是按编号找到标题、正文的。"""
+    raw = pdfium.raw
+    pdf = pdfium.PdfDocument(data)
+    page, found = pdf[0], {}
+    text = page.get_textpage()
+    for obj in page.get_objects(max_depth=1):
+        number = raw.FPDFPageObj_GetMarkedContentID(obj)
+        if number >= 0 and obj.type == raw.FPDF_PAGEOBJ_TEXT:
+            left, bottom, right, top = obj.get_bounds() if hasattr(obj, "get_bounds") else obj.get_pos()
+            found[number] = text.get_text_bounded(left - 1, bottom - 1, right + 1, top + 1).strip()
+    text.close()
+    page.close()
+    pdf.close()
+    return found
+
+
+def test_a_tagged_page_with_an_inline_image_keeps_its_tags(tmp_path):
+    """带无障碍标签的页：标签指的是页面自己的内容，包进表单以后读屏软件就读不到了。"""
+    content = (
+        b"/H1 <</MCID 0>> BDC BT /F1 30 Tf 100 400 Td (Heading) Tj ET EMC "
+        b"/P <</MCID 1>> BDC BT /F1 20 Tf 100 300 Td (Body text) Tj ET EMC " + INLINE["raw"]
+    )
+    data = raw_pdf(
+        MEDIA + b"/StructParents 0",
+        root=b"/MarkInfo<</Marked true>>/StructTreeRoot 101 0 R",
+        common=b"/Resources<</Font<</F1 100 0 R>>>>/Contents 3 0 R",
+        content=content,
+        more=[
+            FONT,
+            b"<</Type/StructTreeRoot/K 102 0 R/ParentTree<</Nums[0[103 0 R 104 0 R]]>>>>",
+            b"<</Type/StructElem/S/Document/P 101 0 R/K[103 0 R 104 0 R]>>",
+            b"<</Type/StructElem/S/H1/P 102 0 R/Pg 10 0 R/K 0>>",
+            b"<</Type/StructElem/S/P/P 102 0 R/Pg 10 0 R/K 1>>",
+        ],
+    )
+    assert marked_text(export_one(tmp_path, data)) == marked_text(data) == {0: "Heading", 1: "Body text"}
+
+
+def test_an_annotation_still_finds_its_font_on_a_wrapped_page(tmp_path):
+    """批注的外观自己没写资源，字体要到页面上找：页面整个包起来以后，资源不能只剩那个表单。"""
+    look = stream(b"BT /F1 40 Tf 100 200 Td (Annot) Tj ET").replace(
+        b"<<", b"<</Type/XObject/Subtype/Form/BBox[0 0 400 600]", 1
+    )
+    data = raw_pdf(
+        MEDIA + b"/Annots[101 0 R]",
+        common=b"/Resources<</Font<</F1 100 0 R>>>>/Contents 3 0 R",
+        content=HALF + b" Q " + BIG,
+        more=[FONT, b"<</Type/Annot/Subtype/Stamp/F 4/Rect[0 0 400 600]/AP<</N 102 0 R>>>>", look],
+    )
+    exported = export_one(tmp_path, data)
+    page = pypdf.PdfReader(io.BytesIO(exported)).pages[0]
+    assert "/F1" in page["/Resources"]["/Font"] and "/WBpage" in page["/Resources"]["/XObject"]
+    # 批注的字在 y 370–400；笔迹在 y 90 和 150–270
+    before, after = [pdf_images(d)[0].crop((90, 350, 390, 420)) for d in (data, exported)]
+    assert before.getextrema()[0][0] < 50, "原件里本来就看不见"
+    assert ImageChops.difference(before, after).getbbox() is None
+
+
+def test_a_page_that_opens_only_once_can_be_imported(tmp_path):
+    """对象编号撞了的文件：pdfium 第二次打开同一页会失败。整份照常导入，别的页照常能写字、导出图片。"""
+    junk = b"<</Length 5>>\nstream\nq Q  \nendstream"
+    data = raw_pdf(*[MEDIA] * 95, more=[junk] * 3)
+
+    async def main():
+        async with make_client(tmp_path) as (client, _app):
+            board_id = await import_pdf(client, data)
+            ws, _ = await connect(client, board=board_id)
+            boxes = await page_boxes(client, board_id)
+            await draw(ws, page_ink("s", boxes[0]))
+            png = await export(client, board_id, format="png", dpi=72, select=[0])
+            await ws.close()
+            return len(boxes), Image.open(io.BytesIO(await png.read())).convert("RGB")
+
+    count, image = run(main())
+    assert count == 95 and area_of(image, RED) is not None
+
+
+def test_a_page_that_never_opens_is_named(tmp_path):
+    data = raw_pdf(MEDIA, MEDIA).replace(b"/Kids[10 0 R 11 0 R]", b"/Kids[10 0 R 99 0 R]")
+
+    async def main():
+        async with make_client(tmp_path) as (client, _app):
+            response = await client.post("/api/doc?name=odd.pdf", data=data)
+            return response.status, await response.text()
+
+    status, text = run(main())
+    assert status == 400 and "第 2 页" in text
+
+
+def test_a_large_drawing_is_scanned_in_one_go(monkeypatch):
+    """图纸里几百万个画线的操作符：成片跳过，不一个个拿出来看（那样 300 页的图纸导出要多半分钟）。"""
+    calls = []
+    real = pagecontent._MARK
+
+    class Counting:
+        def search(self, *args):
+            calls.append(args[1])
+            return real.search(*args)
+
+    monkeypatch.setattr(pagecontent, "_MARK", Counting())
+    drawing = b"q\n" + b"10.5 20 m 300 400.25 l S\n" * 20000 + b"1 2 3 4 re f\nQ\n"
+    assert pagecontent.ending(drawing).tidy
+    assert len(calls) == 3
+
+
 def test_a_page_wrapped_once_is_not_wrapped_again(tmp_path):
     """导出的文件再导入、再写字、再导出：原件的内容还在，不会越包越多层。"""
     once = export_one(tmp_path, CASES["stray-q-after-scale"])
@@ -198,6 +377,11 @@ SNIPPETS = [
     b"% Q Q q\n",
     b"%q\r",
     IMAGE,
+    *INLINE.values(),
+    *INLINE_BROKEN.values(),
+    b"/Span BMC",
+    b"/Span <</MCID 3>> BDC",
+    b"EMC",
     b"Qq",
     b"q1",
     b"(Q",
@@ -212,8 +396,6 @@ SNIPPETS = [
 
 def test_random_content_exports_as_the_screen_draws_it(tmp_path):
     """随机拼的内容流：没有笔迹的地方，导出和原件渲染出来逐个像素一样；笔迹和画在白纸上的逐个像素一样。"""
-    from PIL import ImageChops
-
     rng = random.Random(7)
     (ink,) = pdf_images(export_one(tmp_path, pages_pdf(b"")))
     white = Image.new("RGB", ink.size, "#ffffff")
@@ -224,7 +406,7 @@ def test_random_content_exports_as_the_screen_draws_it(tmp_path):
             for c in (RED, GREEN)
         ]
     )
-    kinds = {None: 0, 0: 0, 1: 0}
+    kinds = {"包起来": 0, "不用补": 0, "补上": 0}
     for number in range(400):
         content = rng.choice([b" ", b"\n"]).join(rng.choice(SNIPPETS) for _ in range(rng.randint(1, 14)))
         data = pages_pdf(content)
@@ -234,6 +416,6 @@ def test_random_content_exports_as_the_screen_draws_it(tmp_path):
         assert ImageChops.difference(exported, kept).getbbox() is None, (number, content, "原件的内容变了")
         placed = Image.composite(ink, exported, solid)
         assert ImageChops.difference(exported, placed).getbbox() is None, (number, content, "笔迹不在原处")
-        unclosed = inkpdf.unclosed_states(content)
-        kinds[unclosed if unclosed is None else min(unclosed, 1)] += 1
-    assert min(kinds.values()) > 20, kinds  # 干净的、少 Q 的、要包起来的都碰到了
+        ending = pagecontent.ending(content)
+        kinds["包起来" if ending is None else "不用补" if ending.tidy else "补上"] += 1
+    assert min(kinds.values()) > 20, kinds  # 三种都碰到了

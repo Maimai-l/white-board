@@ -25,12 +25,12 @@ def stream(body):
     return b"<</Length %d>>\nstream\n%s\nendstream" % (len(body), body)
 
 
-def raw_pdf(*pages, tree=b"", more=(), content=CONTENT, common=b"/Resources<<>>/Contents 3 0 R"):
+def raw_pdf(*pages, tree=b"", root=b"", more=(), content=CONTENT, common=b"/Resources<<>>/Contents 3 0 R"):
     """手写的 PDF。``pages`` 是每一页字典里的内容，``common`` 是每页都有的，``tree`` 写在 Pages 节点上（给各页
-    继承）。``content`` 是 3 号内容流，``more`` 是另外的对象，从 100 号起。pypdf 写不出这些不规范的写法。"""
+    继承），``root`` 写在目录里。``content`` 是 3 号内容流，``more`` 是另外的对象，从 100 号起。pypdf 写不出这些不规范的写法。"""
     kids = b" ".join(b"%d 0 R" % (10 + i) for i in range(len(pages)))
     objects = {
-        1: b"<</Type/Catalog/Pages 2 0 R>>",
+        1: b"<</Type/Catalog/Pages 2 0 R%s>>" % root,
         2: b"<</Type/Pages/Kids[%s]/Count %d%s>>" % (kids, len(pages), tree),
         3: stream(content),
     }
