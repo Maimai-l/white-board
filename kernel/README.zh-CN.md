@@ -8,10 +8,10 @@ Mac 和 iPad 用同一份。这里只回答「做不做得到、怎么做」，�
 | 问题 | 答案 |
 | --- | --- |
 | 032 的合并规则做得到吗 | 都做得到，`tests/rules.rs` 每条一个测试 |
-| 三条不变的规则 | 随机测试 2 万轮（139 万步，3 到 5 台设备），两个库各跑一遍，都通过；写的过程中它抓出 6 个错，步骤留在 `kept` 里 |
+| 三条不变的规则 | 随机测试 2 万轮（139.8 万步，3 到 5 台设备）通过；写的过程中它抓出 7 个错，步骤留在 `kept` 里 |
 | 笔迹放进合并库吗 | **不放**，用自己的集合。放进去存盘大 2.5 到 2.9 倍，挪过几次之后大十几倍，而且做不到「先看谁见过谁，再比时间」 |
-| 文字用 Loro 吗 | **建议换成 yrs**。规则两个库都做得到，但 Loro 带进来一个 MPL-2.0 的依赖，不合许可证的要求 |
-| Python、Swift 调得起来吗 | 都可以。Python 跑通 `tests/contract` 里同步内核的 80 条，包括标着「现在的实现还没做到」的；Swift 示例在 Linux 上跑通，Mac 和 iPad 上还没有编译过 |
+| 文字用哪个库 | **yrs**（2026-12-23 定）。规则 Loro 也做得到，但它带进来一个 MPL-2.0 的依赖，不合许可证的要求 |
+| Python、Swift 调得起来吗 | 都可以。Python 跑通 `tests/contract` 里同步内核的 80 条，包括标着「现在的实现还没做到」的；Swift 示例在 Linux 和 Mac 上跑通，iPad 上还没有编译过 |
 | `.wbz` | 导入再导出，每一笔的字节都一样；`tests/fixtures/compat/` 的 4 个文件，现在的应用读到的内容前后一样 |
 
 ## 怎么合
@@ -27,7 +27,7 @@ Mac 和 iPad 用同一份。这里只回答「做不做得到、怎么做」，�
 - 网页还是收发原来的操作，合并别人的改动之后也换成原来的操作发给它，页面不用改。网页说明它改之前看到的是什么
   （契约里的 `before`）时，只算它真的改了的字段和字。
 
-## 量出来的数
+## 笔迹为什么不放进库
 
 Linux 容器，4 核，别的进程也在跑；每项量三遍，取最快那遍的中位数。笔迹是模仿手写随机生成的，每笔 8 到 88 个点。
 绝对值不能当成 iPad 上的，三列之间可以比。
@@ -72,20 +72,23 @@ Linux 容器，4 核，别的进程也在跑；每项量三遍，取最快那遍
 | 5000 | Loro | 19713 | 67 | 291 |
 | | yrs | 20347 | 137 | 557 |
 
-## 用不用 Loro
+## 为什么是 yrs
+
+两个库各写了一份，跑同一套测试、量同一组数之后定的。Loro 那份已经删掉，要看在提交 `7199443` 里。
 
 | | Loro 1.21.2 | yrs 0.28.2 |
 | --- | --- | --- |
-| 这里的全部测试 | 通过 | 通过 |
+| 当时的全部测试，随机的各 2 万轮 | 通过 | 通过 |
 | 整个内核的依赖 | 108 个包 | 40 个包 |
 | 许可证 | 自己是 MIT，带进来 `imbl`、`imbl-sized-chunks`（**MPL-2.0**）和 `xxhash-rust`（BSL-1.0） | 都可以选 MIT 或 Apache |
 | 编译出来的动态库（Linux，去掉符号） | 6.3 MB | 1.9 MB |
 
-MPL-2.0 不要求公开自己的代码，不改 `imbl`、在应用里写明许可证和源码在哪里就能用。但这次定的是只用 MIT、Apache、BSD，
-而且内核没有用到 Loro 比 yrs 多出来的功能（完整历史、时间旅行），所以建议换成 yrs。
+MPL-2.0 不要求公开自己的代码，不改 `imbl`、在应用里写明许可证和源码在哪里就能用。但这个项目只用 MIT、Apache、BSD，
+而且内核没有用到 Loro 比 yrs 多出来的功能（完整历史、时间旅行）。yrs 慢的只有一处：一个框里五千个字以上，打一个字
+0.14 ms，是 Loro 的两倍，远小于一帧。
 
-用库的代码只有 `src/words/loro.rs`、`src/words/yrs.rs` 两个小文件，编译时选一个。两个库存下来的字节互相读不了，
-**要在第一次给用户用之前定下来**。默认现在还是 Loro（交代的就是它），换过去是改 `Cargo.toml` 的一行。
+用库的代码只有 `src/words/doc.rs` 一个小文件。存下来的字节换了库就读不了，**第一次给用户用之后就不能再换**，
+yrs 的版本也锁死，升级前要先验证旧的字节读得出、新旧两版合得到一起。
 
 两台在同一处倒着打字（一直往前面插）各试了 200 次，两个库都没有把两边的字交错开。
 
@@ -97,11 +100,10 @@ UniFFI 也是 MPL-2.0，所以绑定用手写的 C 接口：18 个函数，进�
 
 ```bash
 cargo test                                            # 全部测试，随机的跑 1000 轮，一分钟以内
-cargo test --no-default-features --features yrs       # 换成 yrs
 WB_KERNEL_ROUNDS=20000 cargo test --test random       # 大批；WB_KERNEL_FIRST 换起始的号，WB_KERNEL_THREADS 几个线程
 WB_KERNEL_SEED=649 cargo test --test random           # 只跑那一轮
-python tests/mutations.py                             # 故意改坏 14 处，每一处都要有测试失败
-cargo run --release --example ink_bench               # 上面的表
+python tests/mutations.py                             # 故意改坏 15 处，每一处都要有测试失败
+cargo run --release --example ink_bench               # 上面的表里「自己的集合」那一列
 cargo run --release --example text_bench
 ```
 
@@ -126,23 +128,46 @@ swift build -Xlinker -L<库的目录> -Xlinker -rpath -Xlinker <库的目录>
 .build/debug/Demo ../../tests/fixtures/compat/data/boards/compatboard01.wbz
 ```
 
-### 要在 Mac 和 iPad 上做的
+### Mac 上
 
-Linux 上三个目标（`aarch64-apple-darwin`、`aarch64-apple-ios`、`aarch64-apple-ios-sim`）的 `cargo check` 都过了，
-yrs 版的 iOS 静态库也编译出来了，但没有链接、没有运行过。
+2026-12-23 在测试 Mac 上做过（Apple M2，8 GB，Swift 6.0.3 命令行工具，Rust 1.100.1），全部通过：
 
-1. 有 Xcode 和 rustup 的 Mac：运行 `kernel/swift/xcframework.sh`，做出 Mac、iPad、模拟器各一份的 `kernel/swift/build/WhiteboardKernel.xcframework`。
-2. 同一台 Mac，`cd kernel/swift && swift run Demo ../../tests/fixtures/compat/data/boards/compatboard01.wbz`，最后一行要是「全部通过」。
-3. 同一台 Mac，`xcodebuild -scheme WhiteboardKernel -destination 'generic/platform=iOS' build`，证明 iPad 版链接得上。
-4. 同一台 Mac，跑上面 Python 的两条，再跑 `cargo run --release --example ink_bench`，记下数字。
-5. iPad 真机：把这个包加进一个空的 App，在 `Kernel(directory:)` 用应用自己的目录，照 `Sources/Demo/main.swift` 走一遍；
-   再看 5 万笔的一块打开要多久、占多少内存。
+- `cargo test --locked`：37 个，随机的 1000 轮用 7 秒。
+- `swift build` 和 Demo：链接 `.dylib`、链接静态库 `.a` 各一遍，最后一行都是「全部通过」。
+- Python 绑定 7 个，同步内核和文字框的契约测试 80 条。
+- `.dylib` 去掉符号后 1.7 MB，最低系统 macOS 11（编译时设 `MACOSX_DEPLOYMENT_TARGET=11.0`）。
+
+速度，同一个程序跑三次取中间的：
+
+| | 5000 笔 | 5 万笔 |
+| --- | ---: | ---: |
+| 存盘 | 26 ms，0.70 MB | 293 ms，6.99 MB |
+| 读文件，取出每一笔的点 | 8.3 ms | 94 ms |
+| 内存 | 2.6 MB | 25 MB |
+| 画一笔 | 7.5 µs | 7.5 µs |
+| 找出对方缺的一笔 | 47 µs | 0.28 ms |
+| 合进别人的一笔 | 17 µs | 19 µs |
+
+### iPad 上还没做的
+
+测试 Mac 没有 Xcode，只有命令行工具，做不了 iOS 和 xcframework。等接进应用时在 CI 的 macOS 机器上做（那里有 Xcode，
+外壳就是在那里编译的）：
+
+1. `kernel/swift/xcframework.sh`：做出 Mac、iPad、模拟器各一份的 `kernel/swift/build/WhiteboardKernel.xcframework`。
+2. `cd kernel/swift && swift run Demo ../../tests/fixtures/compat/data/boards/compatboard01.wbz`，最后一行要是「全部通过」：
+   这次链接的是 xcframework 里的那份。
+3. `xcodebuild -scheme WhiteboardKernel -destination 'generic/platform=iOS' build`，证明 iPad 版链接得上。
+4. 外壳里在 `Kernel(directory:)` 用应用自己的目录，照 `Sources/Demo/main.swift` 走一遍；真机上看 5 万笔的一块打开要多久、
+   占多少内存（用户的 iPad，写进发版检查表）。
+
+现在知道的：`aarch64-apple-ios`、`aarch64-apple-ios-sim` 的 `cargo check` 过了，iOS 的静态库在 Linux 上编译得出来，没有链接过。
 
 ## 没解决的
 
-接进应用之前必须解决：
+接进应用之前必须解决（清单在 `docs/backlog/034-decoupling.md` 的「接入 Rust 内核之前」）：
 
 - **存盘是整块重写。** 5 万笔一次 0.4 秒、7 MB。要加只追加的日志。
+- **「对方缺哪些」要从头扫一遍。** 5 万笔里找一笔 1 ms，每次同步都要找。要加按时间排的索引。
 - **删掉的内容一直留着**，撤销和还没回来的设备要用它。要等配过对的设备都确认收到了才能清，得先有设备名单。
 - **附件、页面图片、索引、备份都没有做**：存储那条接缝（`open_storage`）没有实现，应用检查数据的钩子也没有接。
 - **`layers`（加的页、插入的页）是整个一个字段**：两台离线时各加一页，只留下一台的。要改成一页一页地合。
@@ -154,7 +179,6 @@ yrs 版的 iOS 静态库也编译出来了，但没有链接、没有运行过�
 - 两台离线时各画的一笔层叠序号会相同，内核按编号排。现在的页面按收到的先后排，几台会不一样，接入时页面要跟着改。
 - 整块替换、层叠顺序变了的合并要网页重取整块（事件 `reset`）。
 - 每次打开白板库换一个号，每块白板上记着的号会越来越多，一次多十几个字节。
+- 一个框里有上万段粗体时，改一次粗体要 3.6 秒（两万个字隔一个字加粗；一千段是 0.04 秒）。平时写不出来，
+  但别的设备能发来，接入前要限制段数或者改成一次写完。
 - 网页发来的整笔没有带 `before` 时，仍会盖掉它没见过的改动：网页要么带上，要么像原生界面那样只发改了哪几个字（`splice`）。
-
-现在的应用里顺带发现的一个问题：文字里有表情时，结尾的粗体会丢。`packages/inksync/inksync/models.py` 的 `_offsets`
-拿 UTF-16 的位置和 Python 的字数比，「好的😀」的 `[2, 4]` 会被当成越界，整个粗体不要了。
