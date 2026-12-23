@@ -30,6 +30,14 @@ _MARK = re.compile(
     + rb"|".join([_word(rb"[qQ]"), _word(rb"B", rb"(?:I|T|DC|MC)"), _word(rb"E", rb"(?:T|MC)")])
     + rb")"
 )
+# 一整个字符串，或者只有数字和字符串的数组（TJ 用的），后面隔着数字、名字和 T 开头的文字操作符还可以再接：
+# 文字多的页几乎都是这些，一次跳过一长串。里面还套着括号的走慢的那条路
+_STRING = rb"\([^()\\]*(?:\\.[^()\\]*)*\)"
+_NUMBERS = rb"[-+.\d" + _SPACE + rb"]*"
+_SHOWN = rb"(?:%s|\[%s(?:(?:%s|<[\da-fA-F]*>)%s)*\])" % (_STRING, _NUMBERS, _STRING, _NUMBERS)
+# 名字后面也要断开：不然 /F12 的 12 又能算名字又能算数字，遇到故意写坏的内容会试无数遍
+_TEXT_WORDS = _NUMBERS + rb"(?:(?:/[^/" + _BREAK + rb"]*|T[a-zA-Z*])" + _AFTER + _NUMBERS + rb")*"
+_TEXT_RUN = re.compile(_SHOWN + rb"(?:" + _TEXT_WORDS + _SHOWN + rb"){0,500}", re.S)
 _LINE_END = re.compile(rb"[\r\n]")
 _STRING_MARK = re.compile(rb"\\.|[()]", re.S)
 _SOLID = re.compile(rb"[^" + _SPACE + rb"]")
@@ -76,6 +84,11 @@ def ending(content: bytes) -> Optional[Ending]:
         if mark is None:
             break
         pos = mark.end()
+        if token in (b"(", b"[") and not brackets:
+            run = _TEXT_RUN.match(content, start)
+            if run:
+                pos = run.end()
+                continue
         if token == b"(":
             level = 1
             while level:
@@ -158,9 +171,11 @@ def _path_open(content: bytes, gaps) -> bool:
 
 # ------------------------------------------------------------------ 内嵌图片
 
-_VALUE = rb"(?:/[^/%s]*|[-+.\d]+|true|false|null|\[[^\[\]()%%]*\]|<<[^<>()%%]*>>)" % _BREAK
-_IMAGE_DICT = re.compile(rb"((?:[%s]*/[^/%s]+[%s]*%s)*)[%s]*ID" % (_SPACE, _BREAK, _SPACE, _VALUE, _SPACE) + _AFTER)
-_IMAGE_ENTRY = re.compile(rb"/([^/%s]+)[%s]*(%s)" % (_BREAK, _SPACE, _VALUE))
+# 名字、数字后面都要断开，理由和 _TEXT_WORDS 一样
+_KEY = rb"/([^/" + _BREAK + rb"]+)" + _AFTER + rb"[" + _SPACE + rb"]*"
+_VALUE = rb"((?:/[^/%s]*|[-+.\d]+|true|false|null)%s|\[[^\[\]()%%]*\]|<<[^<>()%%]*>>)" % (_BREAK, _AFTER)
+_IMAGE_ENTRY = re.compile(rb"[" + _SPACE + rb"]*" + _KEY + _VALUE)
+_IMAGE_DATA = re.compile(rb"[" + _SPACE + rb"]*ID" + _AFTER)
 _IMAGE_END = re.compile(rb"[" + _SPACE + rb"]*EI" + _AFTER)
 _LOOSE_END = re.compile(rb"(?<=[" + _SPACE + rb"])EI(?=[" + _SPACE + rb"]|\Z)")
 _NAME = re.compile(rb"/([^/%s]+)" % _BREAK)
@@ -194,10 +209,13 @@ def _image_end(content: bytes, pos: int) -> Optional[int]:
     数据是二进制，里面可以恰好有 ``EI``：先按宽高、位深、压缩方式算出数据有多长，后面紧跟着 ``EI`` 才算数。
     算不出长度的（CCF、LZW、DCT、颜色空间是页面资源里的名字）找第一个单独成词、后面跟着的都是文字的 ``EI``。
     """
-    head = _IMAGE_DICT.match(content, pos)
+    entries: Dict[bytes, bytes] = {}
+    while entry := _IMAGE_ENTRY.match(content, pos):
+        entries[_SHORT.get(entry.group(1), entry.group(1))] = entry.group(2)
+        pos = entry.end()
+    head = _IMAGE_DATA.match(content, pos)
     if head is None:
         return None
-    entries = {_SHORT.get(key, key): value for key, value in _IMAGE_ENTRY.findall(head.group(1))}
     start = head.end()
     if _SOLID.match(content, start) is None:
         start += 1  # ID 后面隔一个空白
