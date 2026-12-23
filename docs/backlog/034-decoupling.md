@@ -1,6 +1,6 @@
 # 拆开耦合，让很多条线同时做
 
-状态：进行中（第一批）　　优先：2　　来源：用户 2026-12-23
+状态：进行中（第一批做完，随 1.3.1 发布；接着做第 9 条）　　优先：2　　来源：用户 2026-12-23
 
 ## 用户原话
 
@@ -155,3 +155,6 @@ A1 到 A3 平时就会碰到，和离线丢字改的是同一批文件，所以�
   - `claude/ui-state-coverage`：把所有菜单、面板、对话框摆进显示检查；合了以后开第 9 条。
   做完就进 1.3.1、不为它推迟的：`claude/export-many-links`（B21）、`claude/emoji-export`（B19）。
   `claude/native-canvas-prototype` 是给用户在 iPad 上比较的原型，不进应用。
+- 2026-12-23：1.3.1 的几条都做完了：`lost-ink`、`refresh-keeps-ink`、`partial-form-export`、`export-many-links`、`byte-names` 合成一个 PR
+  进 `dev`（一条接一条叠着做的），`backup-space`、`ui-state-coverage`、`emoji-export` 早一步合了。
+  发版后做：存储收尾、剩下的界面用词、第 9 条、B16 到 B18、B20 和 033「进展」里记着没修的，然后第二批。
