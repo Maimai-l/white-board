@@ -11,6 +11,7 @@ import io
 
 import pytest
 
+from e2e.more import more_switch
 from e2e.support import (
     IPAD_UA,
     app_constant,
@@ -809,10 +810,9 @@ def test_the_ipad_picker_turns_the_text_tool_off_and_closes_the_gap(browser, ser
     ipad.click(TEXT_PK)
     width = "() => document.querySelector('#pk-host .pk-bar').getBoundingClientRect().width"
     before = ipad.evaluate(width)
-    ipad.click("#pk-host button[data-act='more']")
-    row = ipad.locator("#pk-host .pk-pop [data-toggle='textTool']")
-    assert row.locator(".pk-switch").get_attribute("aria-checked") == "true"
-    row.click()
+    switch = more_switch(ipad, "文字工具")
+    assert switch.is_checked()
+    switch.click()
     ipad.wait_for_selector(TEXT_PK, state="hidden")
     assert ipad.evaluate("() => whiteboard.tool.tool") == "pen"
     # 那一格的空位收掉：长条和外面的胶囊都短了，尺子紧挨着套索
@@ -972,10 +972,10 @@ OVERLAPS = """(selectors) => {
 
 
 def test_the_format_bar_never_covers_the_buttons_at_the_top_of_the_ipad(browser, server):
-    """文字框靠近屏幕顶边时，框上方的格式条不能盖住左上角的返回按钮、右上角那组按钮：上面不够就放到框下面。"""
+    """文字框靠近屏幕顶边时，框上方的格式条不能盖住左上角一条：上面不够就放到框下面。"""
     ipad = open_touch(browser, server.port, picker=True)
     enable_pk_picker(ipad)
-    corners = ["#topleft", "#topright"]
+    corners = ["#topleft"]
     ipad.click(TEXT_PK)
     # 上面还有地方放格式条，但那里是返回按钮
     pen_drag(ipad, (30, 80), (300, 130))
@@ -986,7 +986,7 @@ def test_the_format_bar_never_covers_the_buttons_at_the_top_of_the_ipad(browser,
     ipad.keyboard.press("Escape")
     ipad.wait_for_selector(SELECTION, state="visible")
     assert ipad.evaluate(OVERLAPS, corners) == []
-    # 右上角：一段字往右写到那组按钮底下
+    # 右上角：现在那里什么都没有，格式条照常放
     draw(ipad, [(600, 600)])
     ipad.wait_for_selector(SELECTION, state="hidden")
     pen_drag(ipad, (900, 80), (1150, 130))

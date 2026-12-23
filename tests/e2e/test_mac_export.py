@@ -9,10 +9,11 @@ from __future__ import annotations
 
 import pytest
 
+from e2e.more import more_pick
 from e2e.screen import shot
 from e2e.support import draw, gone, open_mac, open_touch, prepare, wait_online, wait_strokes
 from e2e.test_doc_pages import drop_pdf
-from e2e.test_export_dialog import CARDS, EXPORT, open_dialog, scribble, zoomed_out
+from e2e.test_export_dialog import CARDS, open_dialog, scribble, zoomed_out
 
 QUIET = "() => document.getAnimations().every((a) => a.playState !== 'running')"
 DIALOG = ".export-dialog"
@@ -378,7 +379,7 @@ def test_touch_devices_keep_their_export_dialog(browser, server):
     touch = open_touch(browser, server.port)
     draw(touch, [(300, 300), (360, 320), (420, 300)])
     wait_strokes(touch, 1)
-    touch.tap(EXPORT)
+    more_pick(touch, "导出…")
     touch.wait_for_selector(CARDS)
     touch.wait_for_function(QUIET)
     d = box(touch, DIALOG)

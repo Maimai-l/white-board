@@ -6,6 +6,8 @@
   提交说明里的 `[ci: unit]` 能少跑，但按改动该跑的没跑全，`checks completed` 就是红的，合并前要推一个不带它的提交。
 - **GitHub Pages 部署**：刚上传的包要过一会儿才出现在列表里，ci.yml 等不过滤的列表、失败重试。
 - **macOS 构建机排不上**（「not acquired by Runner」或排 15 分钟被取消）：不是代码问题，`rerun-failed-jobs`。
+  重跑还排不上就在测试 Mac 上打包验证：`bash ~/projects/whiteboard/.wt/pack-test.sh <工作树名>`（不带 iPad 外壳和 Sparkle，
+  改了这两样的不能这样代替）。
 - **CI 的浏览器测试在容器里跑**：环境变量只有列出来的才进得去，给 pytest 的设置用命令行参数。
 - **提交说明只能写英文**，推之前跑 `make checks`（含 ruff format --check）；不能 force push。
 - **e2e 的分片按 `tests/e2e/durations.json` 分**：新加测试文件要补进去，缺三个以上 `make fast` 会失败。

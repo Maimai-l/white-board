@@ -156,10 +156,10 @@ In the Mac window, click 连接其他设备 (Connect other devices) on the right
 
 ### Going to where another device is looking
 
-The 连接其他设备 panel in the Mac window and the connection status at the top right on the iPad list the other devices that have this board open:
+The 连接其他设备 panel in the Mac window and the panel under the connection icon at the top left on the iPad list the other devices that have this board open:
 
 - Name: the Mac window is 「Mac」, an iPad is 「iPad」, and a browser is named by its system and browser, for example 「Windows 上的 Edge」 (Edge on Windows). From the second device with the same name on, a number is added, for example 「iPad 2」.
-- Under the name: on a document board, the page that device is looking at; 在看 <board name> (looking at another board) when it shows another board; 没有打开白板 (no board open) while its library is open, with no 前往.
+- Under the name: on a document board, the page that device is looking at; 正在查看 <board name> (looking at another board) when it shows another board; 没有打开白板 (no board open) while its library is open, with no 前往.
 - 前往 (Go): jumps to the area that device sees. The whole area fits on your screen, centered; when the two screens have different proportions, the extra space is at the sides or at the top and bottom. If that device shows another board, that board opens first; clicked in the library's 设置 (Settings), it closes the library and then jumps.
 
 Where each device is looking is kept only in the Mac's memory, never in the board file.
@@ -187,8 +187,8 @@ The shell installs through TrollStore, so the iPad must run a version TrollStore
 2. In TrollStore's settings, enable URL schemes. Then tap **安装白板外壳** (Install shell).
 3. Open the shell. With one Mac on the network, it connects directly; with several, it lists them. If the router blocks Bonjour, return to the install page and tap **打开外壳** (Open shell).
 
-- **Updates.** After the Mac is updated, if it carries a newer shell, the shell passes the package to TrollStore by itself the next time it is opened. It shows a prompt only if the last automatic update did not install; you can also tap the connection status at the top right and then 更新 (Update) in the “iPad App” group.
-- **Another Mac.** Use 换一台 Mac (Switch Mac) in the connection status at the top right, or turn on 重新查找 Mac (Find Mac again) under Whiteboard in the iPadOS Settings app. Either way the shell lists what it finds, even a single Mac, so you can confirm the choice.
+- **Updates.** After the Mac is updated, if it carries a newer shell, the shell passes the package to TrollStore by itself the next time it is opened. It shows a prompt only if the last automatic update did not install; you can also tap the connection icon at the top left and then 更新 (Update) in the “iPad App” row.
+- **Another Mac.** Use 换一台 Mac… (Switch Mac) in the panel under the connection icon at the top left, or turn on 重新查找 Mac (Find Mac again) under Whiteboard in the iPadOS Settings app. Either way the shell lists what it finds, even a single Mac, so you can confirm the choice.
 - **Discovery.** The Mac registers `_whiteboard._tcp` through the system mDNS responder. `--no-bonjour` turns this off; the install page is then the only way in.
 - **Exports.** The shell receives exported files as downloads and opens the system share sheet, so they can be saved to Files or sent.
 
@@ -198,7 +198,7 @@ Design and acceptance criteria: [docs/ipad-shell.md](docs/ipad-shell.md).
 
 ### Window
 
-The interface follows the system controls and the system blue accent. The chrome differs by device. Each entry appears only if the device has the matching permission: 白板库 (Library) needs Manage boards, 导出 (Export) needs Export board, and 白板设置 (Board settings) needs Board settings (it always appears in the Mac window).
+The interface follows the system controls and the system blue accent. The chrome differs by device. Each entry appears only if the device has the matching permission: 白板库 (Library) needs Manage boards, 导出 (Export) needs Export board, and 白板设置 (Board settings), like 背景 (Background) on touch devices, needs Board settings (白板设置 always appears in the Mac window).
 
 **Mac window and desktop browsers**
 
@@ -211,10 +211,9 @@ The interface follows the system controls and the system blue accent. The chrome
 
 **iPad and other touch devices**
 
-- **Top left:** the back button 白板库 (Library).
-- **Top right:** connection status, 导出 (Export) and 白板设置 (Board settings). The status icon is blue while connected to the Mac and gray otherwise; tapping it shows 已连接 (connected) or 未连接 (not connected) with the Mac's address, in the iPad shell also 换一台 Mac (Switch Mac), and below them the other devices; see [Going to where another device is looking](#going-to-where-another-device-is-looking). Three quick taps open the diagnostics panel.
+- **Top left:** the back button 白板库 (Library), the board name and the connection icon, in one bar. Without the Manage boards permission there is no back button. The icon is blue while connected to the Mac and gray otherwise; tapping it lists the page the Mac and the other devices are on, with 前往 (Go) to jump there, see [Going to where another device is looking](#going-to-where-another-device-is-looking). While not connected, the Mac's row has 重试 (Retry). The iPad shell also has 换一台 Mac… (Switch Mac) and the shell's update. Three quick taps open the diagnostics panel. There are no buttons at the top right.
 - **Toolbar:** the tool picker on the iPad, the classic toolbar on other touch devices. Touch devices have no zoom control; pinch to zoom.
-- The tool picker never covers the top row (the back button at the top left and the group at the top right): docked along the top or shrunk into a top corner, it stays below that row, and both groups stay where they are. The top-right group only fades out while the picker is being dragged.
+- The tool picker floats above everything else and docks to any edge or corner, 20 points from the edge of the screen. Where it covers the bar at the top left, taps go to the picker. The bar never moves or changes size because of the picker.
 - While a picker panel (size, color or “⋯”) is open, a finger tap on the board only closes the panel, without drawing or panning; the Pencil still writes.
 
 ### Toolbars
@@ -225,26 +224,30 @@ The iPad uses the **tool picker**; every other device uses the **classic toolbar
 | --- | --- | --- |
 | Tools | Pen, marker, highlighter, eraser, lasso, text; each pen keeps its own color and width | Pen, marker, highlighter, eraser, lasso (选择 (Select) on the Mac and in desktop browsers), text; on the Mac and in desktop browsers each pen keeps its own color and width |
 | Color and width | Tap the tool in use for the width panel; tap the rainbow swatch for the color picker | Mac and desktop browsers: the options strip under the tools, with 8 colors and 5 widths, or the object and pixel erasers when the eraser is chosen. Touch devices: the 颜色与粗细 (Color and width) button opens the same choices |
-| Other controls | Undo, redo, ruler; ⋯ menu with auto-minimize, finger drawing, shape recognition, the text tool and clear board, and on document boards 在这一页后面插入空白页 (insert a blank page after this page) and 页码滑条 (page scrubber) | Mac and desktop browsers: 撤销 (Undo), 重做 (Redo) and zoom in the top bar; switches and clearing are in 白板设置 (Board settings). Touch devices: 撤销 (Undo), 重做 (Redo) and the 更多 (More) menu in the toolbar |
+| Other controls | Undo, redo, ruler; “⋯” is 更多 (More), listed below | Mac and desktop browsers: 撤销 (Undo), 重做 (Redo) and zoom in the top bar; switches and clearing are in 白板设置 (Board settings). Touch devices: 撤销 (Undo), 重做 (Redo) and 更多 (More) in the toolbar |
 | Position | Docks to any of the four edges, or shrinks to a circle in a corner | Mac and desktop browsers: the middle of the top bar. Touch devices: bottom center |
 | Shortcuts | — | Mac and desktop browsers: `V` select (`L` also works), `P` pen, `M` marker, `H` highlighter, `E` eraser, `T` text, without ⌘ |
 
-The 更多 (More) menu of the classic toolbar on touch devices:
+更多 (More) on touch devices (“⋯” in the tool picker on the iPad). Items the device has no permission for do not appear:
 
 | Item | Detail |
 | --- | --- |
-| 手指书写 (Finger drawing), 形状识别 (Shape recognition) | Switches, only on touch devices without the tool picker. |
+| The board name | Tap it to rename the board in place; needs the Manage boards permission. |
+| 导出… (Export) | Opens the export dialog; needs the Export board permission. |
 | 在这一页后面插入空白页 (Insert a blank page after this page) | Only on document boards; needs the Manage boards permission. See [Documents (PDF and images)](#documents-pdf-and-images). |
-| 页码滑条 (Page scrubber) | Switch, only on document boards. |
+| 回到内容 (Back to content) | Moves the view back to the ink, like 回到内容 in the zoom menu on the Mac. Only on devices without the tool picker. |
+| 背景 (Background) | Blank, grid, lines or dots; needs the Board settings permission. On document boards it is called 空白页的背景 (background of blank pages). |
+| 用手指绘图 (Draw with finger), 形状识别 (Shape recognition) | Switches. |
 | 文字工具 (Text tool) | Switch; when off, the toolbar has no Text button. See [Text](#text). |
-| 回到内容 (Back to content) | Moves the view back to the ink, like 回到内容 in the zoom menu on the Mac. |
+| 页码滑条 (Page scrubber) | Switch, only on document boards. |
+| 自动最小化 (Auto-minimize) | Switch, only with the tool picker: the picker shrinks to a circle when a stroke starts. |
 | 清空白板… (Clear board) | Clears the whole board after confirmation; needs the Clear board permission. |
 
 The tool picker is the implementation in [static/vendor](whiteboard/web/static/vendor/README.md), with these additions:
 
 - Tapping the tool in use opens the width panel. The rainbow swatch opens the full color picker (swatches, spectrum, sliders).
 - Dragging the grip docks the picker to any of the four edges; the top edge uses the bottom layout with panels opening downward. An edge becomes the target after a dwell of 250 ms inside its zone. A flick continues by inertia past the release point; animations can be interrupted at any point. The constants are in `TUNING` at the top of `static/js/pkpicker.js`.
-- Dropped in a corner, the picker shrinks to a circle showing the current tool and expands when the Pencil or the cursor comes near. A finger has no hover and taps the circle.
+- Dropped in a corner, the picker shrinks to a circle showing the current tool and expands when the Pencil or the cursor is over it. A finger has no hover and taps the circle.
 - Undo and redo use the board's own history; the buttons follow its state.
 - The picker is hidden while the library is open.
 - A 文字 (Text) slot follows the lasso. Its art is drawn like the vendor tools (a blue cap and a T on the barrel), and the picker is one slot longer.
@@ -320,7 +323,7 @@ On touch devices a menu above the selection offers 剪切 (Cut), 拷贝 (Copy), 
 
 Text follows the lasso in the toolbar and the tool picker of touch devices. On the Mac it is the last tool in the top bar, and `T` also chooses it.
 
-To work without text, turn off 文字工具 (Text tool) in the board settings on the Mac, in the 更多 (More) menu on touch devices, or in the tool picker's “…” menu on the iPad. The toolbar then has no Text button, `T` does nothing, and text cannot be edited. Existing text is still shown, synced and exported, and the select tool and the lasso can still select, move and delete it. The setting applies to this device only and is remembered.
+To work without text, turn off 文字工具 (Text tool) in the board settings on the Mac, or in 更多 (More) on touch devices. The toolbar then has no Text button, `T` does nothing, and text cannot be edited. Existing text is still shown, synced and exported, and the select tool and the lasso can still select, move and delete it. The setting applies to this device only and is remembered.
 
 | Action | Result |
 | --- | --- |
@@ -415,7 +418,7 @@ Measurements and details: [docs/eraser.md](docs/eraser.md), [docs/format.md](doc
 
 ### Board settings
 
-Clicking 白板设置 (Board settings) opens a panel under the button. Clicking outside, pressing Esc, or clicking the button again closes it. The panel shows these sections, depending on the device:
+In the Mac window and in desktop browsers, clicking 白板设置 (Board settings) opens a panel under the button. Clicking outside, pressing Esc, or clicking the button again closes it. Touch devices do not have this panel; the background and clearing are in [更多 (More)](#toolbars). The panel shows these sections, depending on the device:
 
 | Section | Content | Shown on |
 | --- | --- | --- |
@@ -425,7 +428,7 @@ Clicking 白板设置 (Board settings) opens a panel under the button. Clicking 
 | 存储位置 (Storage) | The storage directory, with 更改… (Change) and 在访达中显示 (Show in Finder) | The Mac window |
 | 首页 (Home) | Whether other devices open the whiteboard or an app; see [docs/embed.md](docs/embed.md) | The Mac window, when apps are installed |
 
-At the bottom of the panel, 清空白板… (Clear board; only on the Mac and in desktop browsers, needs the Clear board permission) is on the left, and 所有设置… (All settings; needs the Manage boards permission) on the right opens the library at its settings.
+At the bottom of the panel, 清空白板… (Clear board; needs the Clear board permission) is on the left, and 所有设置… (All settings; needs the Manage boards permission) on the right opens the library at its settings.
 
 ### Settings in the library
 
@@ -443,7 +446,7 @@ The kind is chosen when a board is created and cannot change. In 新建白板 (N
 
 - On a note board, ink cannot go outside the page; dragging at the edge turns the page, and the view cannot scroll past the first page.
 - Page turns continue by inertia above about 350 px/s. When a page nearly fills the width, zoom snaps to page width on release.
-- 回到内容 (Back to content) is in the zoom percentage's menu, and on touch devices in the toolbar's 更多 (More) menu.
+- 回到内容 (Back to content) is in the zoom percentage's menu, and on touch devices without the tool picker in 更多 (More).
 
 ### Library
 
@@ -457,7 +460,7 @@ The back button shows the name of the board being edited (for example 「‹ 物
 | --- | --- |
 | 最近 (Recent) | Every board by modification time, grouped into 今天 (Today), 本周 (This week) and 更早 (Earlier). The groups follow the date and time zone of the device: 今天 starts at midnight, 本周 is the six days before today (seven days with today, not the calendar week), and everything before that is 更早. On the Mac, the groups move on at midnight while the library stays open. |
 | 全部白板 (All boards) | Every board, with the count. |
-| 文件夹 (Folders) | One row per folder with its count, sorted by name. |
+| 文件夹 (Folders) | One row per folder with its count, sorted by name. On the iPad the last row is 新建文件夹 (New folder), and the 文件夹 heading is hidden while there are no folders. |
 | 应用 (Apps) | One row per installed app; lists the app's boards page by page and opens them read-only. Shown only when apps are installed. |
 | 回收站 (Trash) | Boards moved to the trash, with the count. |
 
@@ -505,7 +508,7 @@ Right-clicking the background opens a menu with 新建白板 (New board, ⌘N), 
 
 **Folders** are one level deep and are listed in the sidebar.
 
-- To create a folder, click **+** next to 文件夹 in the sidebar, or press ⇧⌘N. As in Finder, the new folder's name field is selected for editing with the default name 「未命名文件夹」 (Untitled folder): type a name and press Return, or click elsewhere. Esc keeps the default name. A name already in use shows 「已经有同名的文件夹了」 (a folder with that name exists) and, after Return, stays in edit mode.
+- To create a folder on the Mac, click **+** next to 文件夹 in the sidebar, or press ⇧⌘N. On the iPad, tap 新建文件夹 (New folder), the last row of the folder list. As in Finder, the new folder's name field is selected for editing with the default name 「未命名文件夹」 (Untitled folder): type a name and press Return, or click elsewhere. Esc keeps the default name. A name already in use shows 「已存在同名文件夹」 (a folder with that name exists) and, after Return, stays in edit mode.
 - A folder's menu (right-click, or long-press on the iPad): 重命名 (Rename), 在此新建白板 (New board here), 删除文件夹 (Delete folder). Double-clicking a folder also renames it; Esc cancels.
 - A folder's name is its identity. Renaming a folder renames it on every board inside; a name already in use is rejected.
 - Deleting a folder asks for confirmation. Its boards are not deleted: they stay in 全部白板 and are no longer in any folder. Boards in the trash keep the folder's name and go back into a recreated folder when restored.
@@ -540,13 +543,13 @@ Drop a PDF or an image onto the window, choose 导入 PDF 或图片… (Import P
 
 - It is hidden at first. Scrolling or zooming shows a thin thumb on the right, which fades 1.5 s after the view stops. While hidden it takes no input, so writing near the right edge works as usual.
 - Moving the pointer to the right edge on the Mac, or holding the thumb on a touch device, shows the track and a wider thumb. Dragging moves the pages along and shows the page, such as 12 / 300, beside the thumb; releasing stops at the top of that page. Clicking or tapping the track jumps to that page.
-- To hide it, turn off 页码滑条 (Page scrubber): under 这台 Mac (This Mac) in the board settings on the Mac, in the 更多 (More) menu on touch devices, or in the tool picker's “⋯” menu on the iPad. The setting applies to this device only and is remembered; the item appears only on document boards.
+- To hide it, turn off 页码滑条 (Page scrubber): under 这台 Mac (This Mac) in the board settings on the Mac, or in 更多 (More) on touch devices. The setting applies to this device only and is remembered; the item appears only on document boards.
 - Only fingers and the mouse drag the thumb, and dragging it never writes. An Apple Pencil touching the thumb writes as usual, so writing at the right edge does not turn pages. Page images are loaded once the thumb stops, not for every page passed.
 
 **Blank pages.** When the annotations need more room, add blank pages to a document board. This needs the Manage boards permission:
 
 - Right-click a page on the Mac, or hold a finger still on a page on a touch device (with 用手指绘图, draw with finger, on, the finger writes and a hold does nothing). The menu has 在后面插入空白页 (insert a blank page after) and 在前面插入空白页 (insert a blank page before); on a blank page it also has 删除这一空白页 (delete this blank page), which asks first because the ink on it goes too. Pages of the original cannot be deleted.
-- The 更多 (More) menu on touch devices, or the tool picker's “⋯” menu on the iPad, has 在这一页后面插入空白页 (insert a blank page after this page), which adds one after the page in the middle of the screen.
+- 更多 (More) on touch devices has 在这一页后面插入空白页 (insert a blank page after this page), which adds one after the page in the middle of the screen.
 - A blank page has the size of the page next to it and the pattern of the board's 背景 (Background) setting. Later pages move down with their ink, every device sees the new pages at once, and undo history is cleared after a page is added or deleted.
 
 **Opening files from Finder.** The packaged app is listed under “打开方式” (Open With) for PDF, png, jpeg, gif, bmp, webp and tiff files as an alternative app, so it does not replace the default app. `.wbz` files belong to the app and open with a double-click.
@@ -573,7 +576,7 @@ The export dialog (see [Export](#export)) uses the board's pages: the original p
 
 ### Export
 
-导出 (Export; on the right of the title bar on the Mac, at the top right on the iPad) opens the export dialog. It needs the Export board permission. 导出… in a board's menu in the library switches to that board first. The left column of the dialog shows what is exported; the options are on the right.
+导出 (Export; on the right of the title bar on the Mac, in 更多 (More) on touch devices) opens the export dialog. It needs the Export board permission. 导出… in a board's menu in the library switches to that board first. The left column of the dialog shows what is exported; the options are on the right.
 
 | Part | Behaviour |
 | --- | --- |
@@ -658,7 +661,7 @@ To check your boards before upgrading, run `python tools/check_boards.py`.
 
 - Strokes drawn while offline queue locally and in IndexedDB, so a page reload does not lose them. They are sent in order on reconnect, and the server deduplicates by stroke id.
 - A reconnecting client sends its epoch and sequence number. A restarted server has a new epoch and sends the whole board, so the iPad never keeps stale or blank content.
-- When the Mac is off, asleep or on another network, an open board shows 找不到 Mac (Mac not found) within about 10 s and stays writable. It reconnects by itself; 重试 (Retry) in the connection status at the top right tries at once. A page that was only partly loaded shows the same message and loads again when the Mac is back.
+- When the Mac is off, asleep or on another network, an open board shows 找不到 Mac (Mac not found) within about 10 s and stays writable. It reconnects by itself; 重试 (Retry) in the panel under the connection icon at the top left tries at once. A page that was only partly loaded shows the same message and loads again when the Mac is back.
 - Resizing or rotating repaints everything; panning and zooming repaint only the strokes in view.
 - Thumbnails frame the content with a margin.
 
@@ -669,7 +672,7 @@ To check your boards before upgrading, run `python tools/check_boards.py`.
 
 ### Diagnostics panel
 
-Open the diagnostics panel in any of these ways: in the Mac window, click 连接其他设备 (Connect other devices) three times; on the iPad, tap the connection status at the top right three times; in a desktop browser, click the red dot next to the board name three times while it shows; or add `?debug=1` to the address. It shows frame rate and longest frame gap, render time, sample rate, strokes started, strokes interrupted by the system, event intervals, disk write times, and the Pencil's raw tilt and altitude readings with the angle in use.
+Open the diagnostics panel in any of these ways: in the Mac window, click 连接其他设备 (Connect other devices) three times; on the iPad, tap the connection icon at the top left three times; in a desktop browser, click the red dot next to the board name three times while it shows; or add `?debug=1` to the address. It shows frame rate and longest frame gap, render time, sample rate, strokes started, strokes interrupted by the system, event intervals, disk write times, and the Pencil's raw tilt and altitude readings with the angle in use.
 
 While the panel is open, stutter reports are also sent to the Mac's terminal. Page errors are sent in any case, including errors in event handlers. After a page loads a board, a text box that is fully on screen but was not drawn is reported as 载入白板后有文字框没画出来. Each line carries the reporting device's address and browser identifier. Read the `[诊断]` lines in the Mac terminal or log (`~/Library/Logs/Whiteboard.log`, each line starts with the date and time):
 
@@ -718,7 +721,16 @@ packages/inksync/   sync component, installable on its own (interface in its REA
         renderer.js, layers.js,    rendering, image layers,
         net.js, cache.js, ...      sync, local cache, export
 whiteboard/
-  server.py     aiohttp routes; mounts inksync at /ws, app spaces and permission rules
+  server.py     puts the aiohttp server together: middleware, inksync at /ws, the route modules
+  routes/       the HTTP routes, one module per subject
+    pages.py    index page, configuration profile, icon, board list and thumbnails
+    shell.py    iPad shell: install page, version, IPA download; the QR code
+    apps.py     embedding, sketch page, installed apps and their board spaces
+    diagnostics.py   build id, server status, diagnostics and recordings sent by pages
+    docs.py     document boards: importing, blank pages, rendering
+    export.py   paged export and download of board files
+    access.py   permission rules; every route asks here
+    common.py   app keys, logger and body reading shared by the modules
   hub.py, store.py   the whiteboard extension: following, folders, order, document
                 boards, thumbnails, 1.0.x page compatibility and data migration
   config.py     settings file; command-line values that apply to one run only
