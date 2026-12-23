@@ -743,6 +743,7 @@ whiteboard/
   inkpdf.py     ink as PDF vector paths
   annots.py     annotations and form fields under the ink in exported PDFs
   pagecontent.py  what a PDF page leaves unfinished, so that ink can follow it
+  emoji.py      draws color emoji for exports, on a Mac
   textpdf.py    text boxes as selectable text in PDFs
   inkraster.py  ink drawn into images (PNG export, image documents)
   pagination.py automatic page frames for export
