@@ -4,6 +4,123 @@ This file lists the notable changes to the board app and to inksync. The section
 
 ## 1.3.1 (unreleased)
 
+This version fixes the loss of ink and text on devices that are offline or refreshed, and errors in backups and exported PDF files.
+
+### Upgrade notes
+
+- Storage: The backup made at the first start now includes the original PDF and image files. On exFAT disks it takes as much space as those files.
+- Text: Version 1.3.0 opens a board read-only if one of its text boxes exceeds 20,000 characters. This can occur after edits from several devices are merged.
+
+### Added
+
+- iPad: More in the tool picker renames, exports and clears the board, and sets its background; the classic toolbar on other touch devices has the same More.
+
+### Changed
+
+- Storage: Backups made before an update are kept by date: the latest 5, and the first one of each of the last 7 days and 8 weeks with a backup.
+- Storage: On exFAT disks, where every backup is a full copy, the latest 5 and the first one of each of the last 3 weeks are kept.
+- Storage: When the disk has no room for a backup, the oldest backups are deleted first. The latest two complete ones are always kept.
+- Storage: If there is still no room for a backup, the app starts without it and displays a message with the space needed.
+- Storage: A storage directory can be open in only one process at a time. A second instance does not start and reports the reason.
+- Documents: Turning the pages of a PDF no longer repaints the whole screen while the finger is moving.
+- Documents: After a fast flip, the page on screen loads its sharp image before the pages that were passed.
+- Documents: Jumping with the page scrubber shows a low-resolution image of the page until the sharp image is ready.
+- Mac: The waiting and error pages follow the dark appearance.
+- iPad: One bar at the top left holds the back button, the board name and the connection icon. The buttons at the top right are removed.
+- iPad: The panel of the connection icon lists the page that the Mac and the other devices are on, and offers a retry while the Mac is not connected.
+- iPad: The background moves from Board settings to More, and Export moves there from the top right.
+- iPad: New Folder is the last row of the folder list in the Library sidebar, instead of a plus button next to the Folders heading. The heading is hidden while there are no folders.
+- iPad: In a narrow Split View, the library, the export and import dialogs, and the toolbar fit the window.
+- Tool picker: The tool picker docks 20 points from every edge and floats above the bar at the top left, instead of below the top row.
+- Tool picker: The collapsed tool picker opens when the pointer is over the circle, not near it.
+- Library: Folders and boards sorted by name put numbers in order of size, so Chapter 2 comes before Chapter 10.
+- Interface: Messages use the standard wording of system applications, for example when a board cannot be opened or a folder name is already in use.
+- Interface: At most three messages show at once. A new one replaces the oldest, but never an error or an import still running.
+- Interface: Several devices leaving or joining within a short time are announced in one message.
+- inksync: Added the policy method `can_deliver_late`, which decides whether late ink for a board the device can no longer open is accepted. The default is no.
+- inksync: `open()` waits for a stroke in progress before it changes boards. A call replaced by a later one is rejected with `superseded`.
+- inksync: `FileStorage` locks its directory, raises `inksync.dirlock.StorageBusyError` when another process holds it, and accepts `convert_copy` and `lock_wait`.
+- inksync: A board whose file was missing at startup still exists for `Hub.exists` and opens read-only, but is not listed. `create` does not replace it.
+
+### Fixed
+
+- Sync: Ink written offline was lost if the page was reloaded, closed or crashed within a few seconds. Each stroke is stored on the device as soon as it is finished.
+- Sync: An edit could be applied twice after a lost connection, which restored deleted items or cleared later ink. Each edit takes effect once, also after a restart of the Mac app.
+- Sync: If a board was deleted and a new one was created with the same ID, offline ink from the old board appeared on the new one. It is kept on the device.
+- Sync: Deleting many long text boxes at once broke the connection repeatedly, and the boxes were not deleted.
+- Sync: Ink written while a board was still loading could end up different on other devices.
+- Sync: Undoing a clear of more than 2000 strokes restored only 2000 of them on the Mac and other devices. Moving, pasting and deleting many strokes had the same limit.
+- Sync: A stroke in progress on one device moved to the new board when another device changed boards. The stroke, erasing and text being typed stay on their board.
+- Sync: Ink written on an iPad without permission to manage boards was lost if the Mac changed boards before the ink arrived. It is delivered to its own board.
+- Sync: Ink that the Mac refused disappeared without a message. It is kept on the device, a message explains why, and it is sent again later.
+- Sync: With the same board open in two tabs of one browser, the first tab stopped receiving changes but still showed as connected.
+- Sync: A malformed character in the data a device sent, such as in a board name, could stop the board from being saved, and its content was lost after a restart.
+- Sync: If a board's file was replaced by an older copy, ink that a device had not yet seen confirmed could be lost. The device sends it again.
+- Text: Color emoji in text boxes were blank in exported PDF and PNG files, and could not be found or copied in the PDF.
+- Text: Bold text after or next to an emoji lost its bold style, or a different part of the text became bold, after the board was reopened, on other devices and in the exported PDF or PNG.
+- Text: Changes made offline were lost if another device deleted the text box in the meantime. The box stays with those changes.
+- Text: An offline edit overwrote text that another device wrote later in the same box. Both edits are merged in the box, and the text from both sides is kept.
+- Text: Offline edits were refused if the text from both devices exceeded 20,000 characters. All of it is kept; the limit applies only to typing.
+- Storage: Backups made before an update did not contain the original PDF and image files, so document boards could not be restored from them.
+- Storage: One board file that could not be read kept all boards from being backed up. The other boards are backed up, and a message states how many are missing.
+- Storage: After the app had opened another storage directory with a new version, the boards in the regular one were not backed up.
+- Storage: The app did not start after an update when the backup of the boards took longer than 20 s.
+- Storage: A board restored from the trash on another computer was still deleted permanently on this one after 30 days, or when the trash was emptied.
+- Storage: A board whose file was away when it was opened could return to the trash after it had been restored, and was then deleted permanently.
+- Storage: Choosing to edit anyway on a board whose file was missing started an empty board in its place. The board now stays read-only until its file returns.
+- Storage: Renaming a board while it was being opened could bring back the old name.
+- Storage: Files left in the storage directory by a write that was cut short are removed at the next start.
+- Storage: The reason sent to every device for a board that could not be opened included the full path on the Mac.
+- Storage: Two instances that used the same storage directory overwrote each other's ink.
+- Storage: A board file changed by a sync service or a restored backup was overwritten at the next save. The other version is kept as a separate board.
+- Storage: A board whose file was temporarily missing opened as an empty board that could be written on. It opens read-only.
+- Storage: Renaming a board whose file could not be read at startup cleared its canvas size, folder and document pages.
+- Storage: Empty folders, the board order and the current board were lost if `space.json` could not be read at startup or the conversion from 1.0.x was interrupted.
+- Export: Lines in a text box that contains an emoji could wrap at a different position in the exported PDF or PNG than on the screen.
+- Export: Images and fonts whose names in the original PDF were not stored as UTF-8, as in some older Chinese files, were missing or replaced in exported PDF files.
+- Export: Long PDF documents with many links between their pages could not be exported as PDF, and the message said that the file was damaged.
+- Export: Handwriting on a PDF whose page box is reversed, empty or larger than the page was missing from the exported PDF or appeared in the wrong place, without an error message.
+- Export: Handwriting over a form field, text box, stamp or other annotation of the original PDF was covered by it in the exported PDF.
+- Export: When only some pages of a PDF form were exported, the form fields and their values were not visible in some PDF readers.
+- Export: PDF files with only some pages of a document could contain pages that were not selected, for example the target of a link. Readers did not show them, but their content could be extracted.
+- Export: Form values that were filled in with an app such as macOS Preview were missing in exported PDF files.
+- Export: Content that was deleted from a PDF in another app could appear again in the exported PDF file.
+- Export: Hidden layers of a PDF became visible when only some of its pages were exported.
+- Export: Text, images or note contents of some PDF files that were edited and saved several times were missing in exported PDF files.
+- Export: Handwriting on some PDF pages was missing, hidden, smaller or in the wrong place in the exported PDF, because the original page left its drawing state unfinished.
+- Export: If a PDF used one page object for several pages, the exported PDF showed the handwriting of the last of these pages on all of them.
+- Documents: Values entered in the fields of a PDF form were not visible on the board or in exported PNG files.
+- Documents: After an update that changes how PDF pages are drawn, devices continued to show the page images that they had stored before the update.
+- Documents: A PDF that contained one page without a visible area could not be imported. The page now appears in full.
+- Documents: Undo after inserting or deleting a page could put ink back in the wrong place. The undo history is cleared when pages move.
+- Mac: Strokes could be lost when the storage directory was changed while boards could not be saved. The directory stays the same, and a message states the reason.
+- Mac: The app took 8 s to quit when it was closed at the moment it finished starting.
+- Mac: The sample text in the font size menu overlapped between rows at the larger sizes.
+- Mac: The app closed without an explanation when the storage directory could not be opened or no port was free. A window states the reason.
+- Mac: Files could not be opened from Finder after the storage directory had been changed.
+- Mac: Files opened from Finder while the window was loading were placed outside the current folder, and a file that could not be opened was not reported.
+- Mac: The last strokes could be lost when the app was quit while the storage directory was being changed.
+- Mac: The app returned to the previous storage directory without a message when the selected one could not be used.
+- Mac: The window buttons covered the toolbar after the storage directory had been changed.
+- Mac: A long folder name wrapped onto several lines and extended past the toolbar.
+- Mac: The address row in the Connect iPad panel was compressed when many devices were listed.
+- iPad: The Library sidebar returned to the top of a long folder list whenever a folder was created, renamed or opened.
+- iPad: With many devices connected, the connection panel covered the tool picker.
+- iPad: The recording bar of the diagnostics could end up under the tool picker or the connection panel.
+- iPad: The menu of the tool picker could open away from its button while the picker was still moving.
+- iPad: On a small iPad held sideways, New Board in the library dropped to a second row while the sidebar was open.
+- iPad: A long folder name widened the sidebar of the Library and left part of it visible after it was hidden.
+- iPad: The list of folders in the menu that moves a board extended past the screen and could not be scrolled.
+- iPad: The search field moved the New Board button to a second line in portrait orientation.
+- iPad: A long message covered the board name in portrait orientation.
+- iPad: The title of the export and import dialog was split over two lines when the file name was long, and the page list could be scrolled sideways.
+- Library: Viewing an app's board on a device that still held unsent ink for it deleted that ink. A read-only view leaves it alone, and it is sent when the app is opened.
+- Library: The hint for dropping a file was printed over the names of the boards.
+- Settings: A long application name in the home page setting covered the label of the setting.
+- Interface: A long file name without spaces extended past the edge of its message.
+- Interface: On tablets, the connection panel covered the toolbar when many devices were listed.
+- inksync: A stroke started while the next board was loading ended up on that board. It stays on the board where it was started.
+
 ## 1.3.0 (2026-12-23)
 
 This version adds text, selection, a ruler and an export dialog, and has a new interface on the Mac.
