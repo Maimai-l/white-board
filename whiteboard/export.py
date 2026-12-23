@@ -560,22 +560,13 @@ def _doc_png(meta, strokes, pages, index: int, path: Path, dpi: Optional[float])
             canvas = canvas.resize((max(1, round(canvas.width * k)), max(1, round(canvas.height * k))), Image.LANCZOS)
     else:
         k = _pixels_per_pt(page, DEFAULT_DPI if dpi is None else dpi)
-        pdfium = docs._pdfium()
-        with docs._PDFIUM_LOCK:
-            pdf = pdfium.PdfDocument(str(path))
+        with docs.shown_page(path, source) as original:  # 白板上这一页对应原件的哪一页
+            bitmap = original.render(scale=k)
             try:
-                original = docs.open_page(pdf, source)  # 白板上这一页对应原件的哪一页
-                try:
-                    bitmap = original.render(scale=k)
-                    try:
-                        # 和 docs.render_page 一样：位图和 PIL 图共享内存，复制一份再放掉
-                        canvas = bitmap.to_pil().convert("RGBA").copy()
-                    finally:
-                        bitmap.close()
-                finally:
-                    original.close()
+                # 和 docs.render_page 一样：位图和 PIL 图共享内存，复制一份再放掉
+                canvas = bitmap.to_pil().convert("RGBA").copy()
             finally:
-                pdf.close()
+                bitmap.close()
     inkraster.paint_strokes(canvas, groups[index], origin=(page["x"], page["y"]), scale=k)
     return canvas, k
 
