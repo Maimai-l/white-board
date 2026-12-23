@@ -1,0 +1,5 @@
+module CWhiteboardKernel {
+    header "../../../include/whiteboard_kernel.h"
+    link "whiteboard_kernel"
+    export *
+}
