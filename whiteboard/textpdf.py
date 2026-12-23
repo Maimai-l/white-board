@@ -495,7 +495,7 @@ class _Emoji(NamedTuple):
     @property
     def key(self) -> Tuple[str, float]:
         """同一个表情在大字号下是同一张图片，只嵌一份。"""
-        return self.text, min(self.fs, emoji.STEADY)
+        return self.text, emoji.drawn_at(self.fs)
 
 
 class _Piece(NamedTuple):

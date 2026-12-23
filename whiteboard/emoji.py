@@ -3,8 +3,8 @@
 苹果的表情字体（Apple Color Emoji）里是一张张图片，没有轮廓，不能像别的字那样把字体嵌进 PDF。这里让系统把表情画成
 图片：肤色、国旗、一家人这些由几个字合成的由系统合成，和屏幕上是同一套。只有 Mac 上有；别的系统返回 None。
 
-大小、宽度都跟字号有关：苹果的表情在 28 号以下画得比字号大（18 号时宽 1.22 个字），所以按文字框的字号来画，
-再把画布放大，不是画一张大的再缩小。
+大小、宽度都跟字号有关：苹果的表情在小字号时画得比字号大（18 号时宽 1.22 个字），宽度又凑成整数，所以按文字框的
+字号来画，再把画布放大，不是画一张大的再缩小。
 """
 
 from __future__ import annotations
@@ -20,7 +20,8 @@ log = logging.getLogger(__name__)
 FONT = "AppleColorEmoji"
 # 字体里最大的图片是 160 像素，按它的原大画：再大也不会更清楚。18 号字时相当于每英寸 500 像素以上
 PIXELS = 160
-# 字号到了这么大，表情就正好一个字宽，再大也只是等比放大（测试 Mac 上量的是 36、72、160）
+# 字号是整数、到了这么大，表情就正好一个字宽，再大也只是等比放大（测试 Mac 上量的是 36、72、160、200）。
+# 不是整数的宽度凑成整数：40.5 号时宽 41
 STEADY = 36.0
 
 
@@ -36,7 +37,12 @@ class Picture(NamedTuple):
 
 def picture(text: str, fs: float) -> Optional[Picture]:
     """``text`` 是一个表情（可以由几个字合成），``fs`` 是字号。不是彩色表情、画不出来时是 None。"""
-    return _picture(text, min(fs, STEADY))
+    return _picture(text, drawn_at(fs))
+
+
+def drawn_at(fs: float) -> float:
+    """照哪个字号画：同一个表情，这个数一样时就是同一张图片。"""
+    return STEADY if fs >= STEADY and fs == int(fs) else fs
 
 
 @lru_cache(maxsize=128)

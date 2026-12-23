@@ -22,7 +22,7 @@ EMOJI = [
     "👨\u200d👩\u200d👧",
     "1\ufe0f\u20e3",
     "❤\ufe0f",
-    "🏴\U000e0067\U000e0062\U000e007f",
+    "🏴\U000e0067\U000e0062\U000e0065\U000e006e\U000e0067\U000e007f",
     "👩🏽\u200d💻",
 ]
 PIXELS = 40
@@ -36,7 +36,18 @@ def color_of(text):
 
 
 @pytest.fixture
-def pictures(monkeypatch):
+def no_flat_emoji(monkeypatch):
+    """Linux 上有的字体里有单色的表情（DejaVu Sans 有 😀），会用它的轮廓；Mac 上的没有。"""
+    monkeypatch.setattr(textpdf, "_substitute", lambda ch, bold: None)
+    for pair in textpdf.font_chain():
+        for face in filter(None, pair):
+            if getattr(face, "cmap", None):
+                for code in [code for code in face.cmap if code >= 0x1F000]:
+                    monkeypatch.delitem(face.cmap, code)
+
+
+@pytest.fixture
+def pictures(monkeypatch, no_flat_emoji):
     """假的系统：每个表情是一个色块，宽 1.25 个字，从基线下面 0.25 个字到上面 1 个字。返回问过的。"""
     asked = []
 
@@ -48,8 +59,6 @@ def pictures(monkeypatch):
         return emoji.Picture(1.25, (0, -0.25, 1.25, 1), (PIXELS, PIXELS), rgb, b"\xff" * PIXELS**2)
 
     monkeypatch.setattr(emoji, "picture", picture)
-    # Linux 上有的字体里有单色的表情，Mac 上没有
-    monkeypatch.setattr(textpdf, "_substitute", lambda ch, bold: None)
     return asked
 
 
@@ -135,29 +144,33 @@ def test_the_same_emoji_is_stored_once_in_its_full_size(tmp_path, pictures):
     assert (image["/Width"], image["/Height"]) == (PIXELS, PIXELS)
 
 
+def test_a_size_that_is_not_whole_gets_its_own_picture(tmp_path, pictures):
+    """宽度凑成整数，40.5 号的表情比 40 号的宽一点。"""
+    boxes = [text_box(0, EMOJI[0], fs=fs, at=(40, 40 + 100 * n)) for n, fs in enumerate((40, 40.5))]
+    assert len(images(exported(tmp_path, *boxes))) == 2
+
+
 def test_small_letters_get_their_own_picture(tmp_path, pictures):
     """苹果的表情在小字号时比字大，几号的字就要几号的图。"""
     exported(tmp_path, *(text_box(0, EMOJI[0], fs=fs, at=(40, 40 + 100 * n)) for n, fs in enumerate((12, 18, 72))))
     assert set(pictures) == {(EMOJI[0], 12), (EMOJI[0], 18), (EMOJI[0], 72)}
 
 
-def test_more_emoji_than_one_font_holds(tmp_path, monkeypatch):
+def test_more_emoji_than_one_font_holds(tmp_path, monkeypatch, no_flat_emoji):
     line = "".join(chr(0x1F400 + n) for n in range(300))
     block = emoji.Picture(1, (0, 0, 1, 1), (1, 1), b"\xff\0\0", b"\xff")
     monkeypatch.setattr(emoji, "picture", lambda text, fs: block)
-    monkeypatch.setattr(textpdf, "_substitute", lambda ch, bold: None)
     body = exported(tmp_path, text_box(0, line, br=list(range(40, 600, 40)), fs=10))
     assert "".join(read(body)[0].split()) == line
     assert len(images(body)) == 300
 
 
-def test_an_emoji_the_system_cannot_draw_leaves_the_rest(tmp_path, monkeypatch, caplog):
+def test_an_emoji_the_system_cannot_draw_leaves_the_rest(tmp_path, monkeypatch, caplog, no_flat_emoji):
     def fails(text, fs):
         raise RuntimeError("画不了")
 
     monkeypatch.setattr(emoji, "_mac_picture", fails)
     monkeypatch.setattr(emoji.sys, "platform", "darwin")
-    monkeypatch.setattr(textpdf, "_substitute", lambda ch, bold: None)
     emoji._picture.cache_clear()
     try:
         text, _ = read(exported(tmp_path, text_box(0, "ab😀cd", aw=1)))
@@ -192,7 +205,22 @@ def test_a_mac_exports_emoji(tmp_path, mac, text, bold):
         assert colorful(made) > 40**2 * SCALE**2 * 0.05
 
 
-@pytest.mark.parametrize(("fs", "wide"), [(9, 1.3333), (16, 1.3125), (18, 1.2222), (36, 1), (160, 1)])
+@pytest.mark.parametrize(
+    ("fs", "wide"),
+    [
+        (9, 1.3333),
+        (13.3, 1.3534),
+        (16, 1.3125),
+        (18, 1.2222),
+        (18.5, 1.1892),
+        (25, 1.04),
+        (36, 1),
+        (40.5, 1.0123),
+        (47.2, 0.9958),
+        (100.7, 1.003),
+        (160, 1),
+    ],
+)
 def test_a_mac_draws_emoji_as_wide_as_webkit_does(mac, fs, wide):
     """右边的数是 2026-12-23 在测试 Mac（macOS 14.5）的 WebKit 画布上用 measureText 量的。"""
     for text in ("😀", "🇨🇳", "👨\u200d👩\u200d👧", "1\ufe0f\u20e3"):
