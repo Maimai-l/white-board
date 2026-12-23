@@ -2,9 +2,9 @@
 
 - **测命中、按住时长要用真输入**：`support.FIRE` / `draw` 直接往 `#stage` 发事件，测不出盖在上面的界面截走输入；
   用 `finger_tap`、`finger_hold`、`finger_drag`、`touch_frames`（CDP 真触摸）和 `pencil_stroke`（CDP 真笔）。
-- **Pencil 抬起后 0.5 秒内的手指算手掌**（`PALM_GRACE`）：测试里先等 `!whiteboard.input.penActive()`。
+- **Pencil 抬起后 0.5 秒内的手指算手掌**（`PALM_GRACE`）：测试里先等 `!__t.palmGuarded()`。
 - **文档板测试别只用整数尺寸的纸**：A4 是 595.28 × 841.89；画布要原样通过 inksync 的两位小数清洗（`doc_canvas` 取整）。
-- **`page.wait_for_function` 不等 Promise**：等一个同步能读到的条件（例如 `!whiteboard.viewAnim`）。
+- **`page.wait_for_function` 不等 Promise**：等一个同步能读到的条件（例如 `__t.viewStill()`）。
 - **比字的像素留一个像素余地**：Skia 和 pdfium 各自取整（`test_text_export.py` 的 `missed`）。
 - **日志要能回答哪台、哪天、收到什么**，新加的排查记录要有测试证明真写进了日志。
 - **两个页面的测试里，后面那个 Chromium 不跑动画帧**：要等动画的先 `bring_to_front()`。
@@ -14,6 +14,7 @@
 - **WebKit 截屏可能早一帧**：先等两帧 rAF；等「停下」要连着两帧视野不变；要停在哪就松手前停住 160 ms。
 - **要别的设备在某个时刻发来一笔**：在那台页面里用 setTimeout 排好事件（test_pan_render 的 LATER_STROKE）。
 - **CI 上的字有次像素抗锯齿**：黑字左边有一溜橙色的点。截图数颜色时认准确的颜色，别用小字和固定的像素数。
+- **字叠在一起由 `test_ui_states.py` 查**（`check` 的第 5 条）：只查摆出来过的状态，新加菜单、面板时在那里加一个状态。字号菜单叠字就是没有人摆过。
 - **机器忙时一张截图会截到画到一半的一帧**：用 `tests/e2e/screen.py` 的 `shot`，它截到连着两张一样为止。
 - **页面冻住（断网、Mac 睡着）时 Playwright 截图会卡在等字体**：这类用例看文字，别截图。
 - **要在 WebKit 上也跑的用例，上面加 `@pytest.mark.webkit`**（整个文件都要就写 `pytestmark = pytest.mark.webkit`）。
@@ -31,3 +32,13 @@
 - **macOS 上绑定了却没在听的端口不会拒绝连接，是默默丢掉**（Linux 会拒绝）：要模拟「应用退出」就得把端口真的放掉（`gate.py` 的 `refuse`）。
 - **测笔具盘的悬停要先把指针移到远处**：圆只在指针离开过之后才认悬停，一上来就指在旁边，范围写多大测试都过。
   旁边那一点也要量清楚：真的落在旧范围里，才分得出新旧。
+- **e2e 不直接写 `whiteboard.*`**：先看页面显示和发出的请求，看不到的走 `tests/e2e/probe.js` 的 `__t`，没有合适的函数就按用意加一个。
+  `tests/test_page_internals.py` 按文件计数，清单 `tests/e2e/page_internals.json` 只减不增；
+  合并时清单冲突，两边都收下再 `python3 tools/page_internals.py --write`，看一眼变大的是哪几个。
+- **读一个不存在的字段，断言永远成立**：`whiteboard.input.tool != "text"` 比的是 `undefined`，一直绿。写完把应用改坏跑一次。
+- **改坏试验没抓住，先看改的地方对不对**：应用常有第二道判断或另一条路补上（组字时不同步有两处，断流时有看门狗）。
+  页面上真的坏了而测试还绿，才是测试漏了。
+- **几个 agent 同机跑 pytest，共用 `/tmp/pytest-of-root`**，别人一清理就满屏 `could not create numbered dir`。
+  各自设 `TMPDIR`；别用 `PYTEST_ADDOPTS=--basetemp`，它会传进 `test_bug_replay.py` 里嵌套的 pytest，让它们全红。
+- **同一个会话的 agent 共用一个 scratchpad 目录**：两个 agent 都写 `mutate.py`，后写的盖掉先写的，跑出来的是别人的脚本。
+  临时文件放进自己起名的子目录。

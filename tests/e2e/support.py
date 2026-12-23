@@ -36,7 +36,8 @@ ENGINE = os.environ.get("WB_BROWSER", "chromium")
 PROBE = (Path(__file__).with_name("probe.js")).read_text("utf-8")
 ROOT = Path(__file__).resolve().parents[2]
 
-ONLINE = "() => window.whiteboard && whiteboard.net.status === 'online'"
+# 没经过 prepare() 的页面（自己开的 context、tools/pan_bench.py）在这里补上 probe.js
+ONLINE = f"() => {{ if (!window.__t) {{\n{PROBE}\n}} return __t.online(); }}"
 
 # 关掉的菜单、面板、白板库会先淡出一小会儿再从页面上拿掉（motion.js 的 leave()），
 # 那段时间里它还在、带着 .leaving。找「开着的那一个」用这几个选择器。
@@ -181,8 +182,8 @@ def wait_seq(page, other):
 
     要比较两台设备上的内容时先等这个：对端的广播和发送端的回执不保证谁先到。
     """
-    seq = other.evaluate("() => whiteboard.net.lastSeq")
-    page.wait_for_function("(seq) => whiteboard.net.lastSeq >= seq", arg=seq)
+    seq = other.evaluate("() => __t.received()")
+    page.wait_for_function("(seq) => __t.received() >= seq", arg=seq)
 
 
 def go_offline(page):
@@ -279,11 +280,11 @@ def draw(page, points, pointer_type="pen", pointer_id=1, pressure=0.6):
 
 
 def stroke_count(page):
-    return page.evaluate("() => whiteboard.state.strokes.length")
+    return page.evaluate("() => __t.strokeCount()")
 
 
 def wait_strokes(page, count, timeout=4000):
-    page.wait_for_function(f"() => whiteboard.state.strokes.length === {count}", timeout=timeout)
+    page.wait_for_function(f"() => __t.strokeCount() === {count}", timeout=timeout)
 
 
 def view(page):
@@ -293,9 +294,7 @@ def view(page):
 
 def screen_of_first_stroke(page):
     """第一条笔画起点在屏幕上的位置。"""
-    return page.evaluate(
-        "() => { const s = whiteboard.state.strokes[0]; return whiteboard.viewport.toScreen(s.p[0], s.p[1]); }"
-    )
+    return page.evaluate("() => __t.strokeStart()")
 
 
 def pick_pixel_eraser(page):
@@ -308,12 +307,12 @@ def pick_pixel_eraser(page):
         page.click('button[title="颜色与粗细"]')
         page.click(".popover .seg button:nth-child(2)")
         page.keyboard.press("Escape")
-    assert page.evaluate("() => whiteboard.tool.eraserMode") == "pixel"
+    assert page.evaluate("() => __t.eraserMode()") == "pixel"
 
 
 def mask_chains(op):
     """``wait_for_function`` 用：某条笔画的遮罩链数满足 op（如 ``"> 0"``）。参数是 ``[id]``。"""
-    return f"([id]) => {{ const s = whiteboard.state.byId.get(id); return !!s && (s.m || []).length {op}; }}"
+    return f"([id]) => {{ const chains = __t.maskChains(id); return chains !== null && chains {op}; }}"
 
 
 # ----------------------------------------------------------------- 白板选择界面
@@ -427,16 +426,16 @@ KIND_LABELS = {"笔记": "向下延伸", "大白板": "四向延伸"}
 def new_board(page, kind="笔记"):
     """白板库 → 新建白板 → 选一种（「笔记」即向下延伸，「大白板」即四向延伸），等切过去
     之后返回新白板的 id。"""
-    before = page.evaluate("() => whiteboard.state.id")
+    before = page.evaluate("() => __t.board().id")
     if not page.query_selector(LIBRARY):
         open_gallery(page)
     page.click(".lib-new")
     page.click(f'.kind-tile:has-text("{KIND_LABELS[kind]}")')
-    page.wait_for_function("(was) => whiteboard.state.id !== was", arg=before)
+    page.wait_for_function("(was) => __t.board().id !== was", arg=before)
     if kind == "笔记":
-        page.wait_for_function("() => whiteboard.state.kind === 'note'")
+        page.wait_for_function("() => __t.board().kind === 'note'")
     gone(page, ".gallery")
-    return page.evaluate("() => whiteboard.state.id")
+    return page.evaluate("() => __t.board().id")
 
 
 def new_folder(page, name=None):
@@ -449,7 +448,7 @@ def new_folder(page, name=None):
         page.keyboard.type(name)
     page.keyboard.press("Enter")
     target = name if name is not None else field.get_attribute("value")
-    page.wait_for_function("name => whiteboard.ui.folders.includes(name)", arg=target)
+    page.wait_for_selector(folder_row(target))  # 服务端建好、名单传回来才有这一行
     return target
 
 
@@ -528,12 +527,12 @@ def file_into(page, folder):
     """用右键菜单把（唯一那块）白板移到 folder。"""
     board_menu(page)
     menu_pick(page, "移到文件夹", folder)
-    page.wait_for_function("(f) => whiteboard.ui.boards.every(b => b.folder === f)", arg=folder)
+    page.wait_for_function("(f) => __t.boards().every(b => b.folder === f)", arg=folder)
 
 
 def all_in_folder(folder):
     """``wait_for_function`` 用：所有白板都在 folder 里。"""
-    return f"() => whiteboard.ui.boards.every(b => b.folder === {folder!r})"
+    return f"() => __t.boards().every(b => b.folder === {folder!r})"
 
 
 # mouse_drag 的 ready：指着的文件夹（或「移出」按钮）亮起来了
@@ -606,12 +605,12 @@ def picker_top(page):
 
 
 def pk_form(page):
-    return page.evaluate("() => [whiteboard.ui.pk.state, whiteboard.ui.pk.dock]")
+    return page.evaluate("() => { const { state, dock } = __t.picker(); return [state, dock]; }")
 
 
 def minimize_picker(page, corner="br"):
-    page.evaluate("(c) => whiteboard.ui.pk.minimize(c)", corner)
-    page.wait_for_function("() => whiteboard.ui.pk.state === 'minimized'")
+    page.evaluate("(c) => __t.minimizePicker(c)", corner)
+    page.wait_for_function("() => __t.picker().state === 'minimized'")
 
 
 def drag(page, x0, y0, x1, y1, steps=12):
@@ -720,4 +719,4 @@ def as_native(page):
     """把这一页变成「本地进程里的那个窗口」，重新加载后生效。"""
     page.add_init_script(NATIVE_STUB)
     reload(page)
-    page.wait_for_function("() => whiteboard.ui.info && whiteboard.ui.info.native === true", timeout=15000)
+    page.wait_for_function("() => __t.nativeReady()", timeout=15000)

@@ -49,7 +49,7 @@ A1 到 A3 平时就会碰到，和离线丢字改的是同一批文件，所以�
 | 4 导出 | 033 的 B2；JS、Python、以后的原生共用一份笔迹轮廓标准样例 | `inkpdf.py`、`inkraster.py`、`freehand.py`、`tests/test_outline_parity.py` | 边界不规范的 PDF 导出和屏幕一致；任一边改了常数测试就红 |
 | 5 路由 | `server.py` 拆成页面、外壳、应用、诊断、文档、导出，行为不变 | `whiteboard/server.py`、新的 `whiteboard/routes/` | 路由表不变，现有测试不改就过 |
 | 6 契约测试 | 同步内核和存储的契约测试；随机断线、乱序、重发；杀进程、磁盘满 | 只新增：`tests/contract/`、`tests/fault/` | 故意改坏能抓住；发现的问题写进 033，不顺手改 |
-| 7 内核原型 | 032 的 Rust 内核，用 Loro | 只新增：`kernel/` | 在 Mac 的 Python 和 iPad 外壳里都调得起来；和第 6 条用同一套契约 |
+| 7 内核原型 | 032 的 Rust 内核，合文字用 yrs | 只新增：`kernel/` | 在 Mac 的 Python 和 iPad 外壳里都调得起来；和第 6 条用同一套契约 |
 
 第 1 条先合。第 6、7 条只加新文件，不挤别人。
 
@@ -77,6 +77,15 @@ A1 到 A3 平时就会碰到，和离线丢字改的是同一批文件，所以�
 | 换上 Rust 内核 | 同步内核接缝以下 | 7、11 |
 | 配对和信任 | 新的 `trust.py`、`pairing.py`，`config.py`、核心 `guard.py`、`policy.py` | 5，设计稿 |
 | iPad 外壳 | `ipad/`、`shell.js`、`ipadshell.py`、核心 `netinfo.py` | 设备标识的格式先和配对定好 |
+
+**接入 Rust 内核之前**，这四件必须做完（原型里故意没做，其余没解决的在 `kernel/README.zh-CN.md`）：
+
+- [ ] **合并后的字可能超过 20000 个。** 两台离线时各打了一万多字，合起来超过上限，现在的应用会整框不收，也读不了这样的文件。
+  要定超过时怎么办（放宽上限，还是告诉用户），页面、服务端、存盘用同一个规则。
+- [ ] **`layers`（加的页、插入的页）是整个一个字段。** 两台离线时各加一页，只留下一台的。要改成一页一页地合，
+  每页有自己的编号，笔迹跟着页走（和 033 的 A23 一起定）。
+- [ ] **存盘是整块重写。** 5 万笔一次 0.4 秒、7 MB。要改成只追加新的改动，隔一阵整理一次，写到一半断电也读得回来。
+- [ ] **拿对方缺的要从头扫一遍。** 5 万笔里找一笔约 1 ms，每次同步都要扫。要加按时间排的索引。
 
 030（反馈和日志）要改 `ui-settings.js`、`pkpicker.js`、`ui.js`，插在第 9 条的两步之间做。
 
@@ -123,3 +132,14 @@ A1 到 A3 平时就会碰到，和离线丢字改的是同一批文件，所以�
   返工，批注盖住笔迹在 `claude/export-over-annotations`。第 2 条复核过，补完三处小的就合；第 3 条审查没过，返工中。
   两条合完才能发版：第 2 条让第二个实例起不来，说明原因的窗口在第 3 条里。
   036 合了，界面文件空出来，第一批合完就开第 9 条。
+- 2026-12-23：第 8 条做完（`claude/test-probe`）。五个文件、`support.py`、`screen.py` 里直接写 `whiteboard.*` 的地方从 411 处
+  降到 0，整个 `tests/e2e` 从 944 处降到 533 处。
+  约定写在 `tests/e2e/probe.js` 开头：先看页面显示和发出的请求，看不到的才走 `__t`；函数按用例想知道什么起名，只返回值，
+  不把应用的对象交出去。应用内部换了写法，只改这一个文件。
+  计数在 `tests/test_page_internals.py`（`make fast`），清单是 `tests/e2e/page_internals.json`：多一处就红，少了要改小
+  （`python3 tools/page_internals.py --write`）；`python3 tools/page_internals.py <文件名>` 列出是哪几行。
+  给第 9 条：动到哪个字段，先改 `probe.js`；还直接读内部的文件看清单，最多的是 `test_picker`、`test_doc_pages`、`test_mac_select`，
+  拆到笔具盘、翻页、选项条之前，把对应的文件照样改过来。
+- 2026-12-23：第 7 条除了 iPad 都做完（`claude/kernel-prototype`，只在 `kernel/` 里，没有接进应用）。库从 Loro 换成 yrs，理由和两边的数字在
+  `kernel/README.zh-CN.md`。同步内核和文字框的契约测试 80 条全过，包括现在的实现还没做到的。在测试 Mac 上编译、测试过；
+  iPad 和 xcframework 没有做，等接进应用时用 CI 的 macOS 机器。接入前的四件事列在「第三批」下面。

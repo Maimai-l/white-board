@@ -1,0 +1,126 @@
+"""把内核故意改坏一处，看测试抓不抓得住。在临时目录的副本里改，不动这里的源码。
+
+    python kernel/tests/mutations.py              # 全部，第一次要多编译一遍依赖
+    python kernel/tests/mutations.py 没动过的字也删了重打
+
+有一处没有测试失败，退出码就是 1。源码改了、对不上要换的那一句时直接报错。"""
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+KERNEL = Path(__file__).resolve().parent.parent
+# 名字: (文件, 原来的, 改坏的)
+MUTATIONS = {
+    "粗体的位置把一个字切成两半": ("src/item.rs", "        whole.push(start);", "        whole.push(place);"),
+    "删除不看见没见过": (
+        "src/item.rs",
+        "        !self.seen.covers(&self.edits)",
+        "        self.seen.is_empty()",
+    ),
+    "遮罩不认照哪次形状擦的": (
+        "src/item.rs",
+        "self.mask.as_ref().filter(|mask| mask.value.on == self.shape.at)",
+        "self.mask.as_ref()",
+    ),
+    "接不上也当成接上了": (
+        "src/clock.rs",
+        "before.upto.get(end.replica) >= from.upto.get(end.replica) && skipped",
+        "skipped",
+    ),
+    "单独先到的不记": (
+        "src/clock.rs",
+        "        logs.for_each(|(id, log)| self.note(id, log));",
+        "        drop(logs);",
+    ),
+    "只比时钟不看谁见过谁": (
+        "src/clock.rs",
+        "self.last = self.last.max(time);",
+        "let _ = time;",
+    ),
+    "文字后到的盖前面的": (
+        "src/words/mod.rs",
+        '        doc.import(&other.blob).ok_or("收到的文字读不出来")?;',
+        "        let newer = other.heads.latest() > self.heads.latest();\n"
+        "        return Ok(newer.then(|| other.clone()));",
+    ),
+    "重发的新建把删掉的带回来": (
+        "src/board.rs",
+        "Some(item) if item.alive() || !keep_order => continue",
+        "Some(item) if item.alive() => continue",
+    ),
+    "合并后不告诉网页更新": (
+        "src/board.rs",
+        "updated.push(after.clone());",
+        "",
+    ),
+    "同序号不按 id 排": (
+        "src/item.rs",
+        "(self.n.value, &self.id).cmp(&(other.n.value, &other.id))",
+        "self.n.value.cmp(&other.n.value)",
+    ),
+    "新建的字不用从内容算的号": (
+        "src/words/mod.rs",
+        "let doc = Doc::new(Peer::First(hash))?;",
+        "static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);\n"
+        "let once = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);\n"
+        "let _ = hash; let doc = Doc::new(Peer::Device(once))?;",
+    ),
+    "位置跟着大小走": (
+        "src/item.rs",
+        "| mine.corner.join(&theirs.corner)",
+        "| { if theirs.size.at > mine.size.at { mine.corner = theirs.corner.clone(); } mine.corner.join(&theirs.corner) }",
+    ),
+    "换行不看对不对得上": (
+        "src/item.rs",
+        "self.auto.value || self.breaks.value.of != self.layout()",
+        "self.auto.value",
+    ),
+    "没动过的字也删了重打": (
+        "src/words/diff.rs",
+        "let blocks = shortest(from, to).unwrap_or_else(",
+        "let blocks = None.unwrap_or_else(",
+    ),
+    "删板的当成都见过了": (
+        "src/board.rs",
+        "        self.meta.seen.join(&self.have);",
+        "        self.meta.seen = Have::of(self.have.upto.clone()); for item in self.items.values() { self.meta.seen.upto.join(&item.log); }",
+    ),
+}
+
+
+def failing(copy: Path) -> list:
+    """改坏之后失败的测试。编译不过也算抓不住：那说明改法过时了。"""
+    target = os.environ.get("CARGO_TARGET_DIR", copy.parent / "target")
+    env = {**os.environ, "CARGO_TARGET_DIR": f"{target}-mutations"}
+    command = ["cargo", "test", "-j2", "--no-fail-fast", "--tests"]
+    done = subprocess.run(command, cwd=copy, env=env, capture_output=True, text=True)
+    if "test result" not in done.stdout:
+        sys.exit(f"编译不过：\n{done.stderr[-3000:]}")
+    lines = done.stdout.splitlines()
+    return [line.split()[1] for line in lines if line.startswith("test ") and line.endswith("FAILED")]
+
+
+def main() -> int:
+    missed = []
+    for name in sys.argv[1:] or MUTATIONS:
+        path, old, new = MUTATIONS[name]
+        with tempfile.TemporaryDirectory() as root:
+            # 旧文件的测试要读 ../tests/fixtures/compat
+            shutil.copytree(KERNEL.parent / "tests/fixtures/compat", Path(root) / "tests/fixtures/compat")
+            copy = Path(root) / "kernel"
+            shutil.copytree(KERNEL, copy, ignore=shutil.ignore_patterns("target", "build", ".build"))
+            source = (copy / path).read_text("utf-8")
+            assert source.count(old) == 1, f"{name}：{path} 里要换的那句现在有 {source.count(old)} 处"
+            (copy / path).write_text(source.replace(old, new), "utf-8")
+            caught = failing(copy)
+        print(f"{name}：{'、'.join(caught) or '没抓住'}", flush=True)
+        missed += [] if caught else [name]
+    return 1 if missed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

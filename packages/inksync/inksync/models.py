@@ -446,8 +446,13 @@ def sanitize_stroke(raw: Any) -> Optional[Dict[str, Any]]:
     return stroke
 
 
+def utf16_length(text: str) -> int:
+    """字有多长，按 UTF-16 数（和页面里的 ``length`` 一样，一个表情占两个）。文字框里的位置都是这个单位。"""
+    return len(text) + sum(ch > "\uffff" for ch in text)
+
+
 def _offsets(raw: Any, length: int, pairs: bool) -> List[int]:
-    """校验字里的位置列表：整数、递增、在 0..length 之内。不合法整个丢掉，不猜。"""
+    """校验字里的位置列表（UTF-16）：整数、递增、在 0..length 之内。不合法整个丢掉，不猜。"""
     if not isinstance(raw, list) or not raw:
         return []
     if pairs and len(raw) % 2:
@@ -474,7 +479,8 @@ def sanitize_text(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 
     字段（docs/format.md「文字框」）：``p`` 是框的两个角 ``[x0, y0, 0, x1, y1, 0]``；
     ``x`` 是字（换行符是硬换行）；``fs`` 是字号（世界单位）；``b`` 是粗体的区间
-    ``[起, 止, ...]``；``br`` 是最后排版的设备算出的自动换行位置，导出照它分行。"""
+    ``[起, 止, ...]``；``br`` 是最后排版的设备算出的自动换行位置，导出照它分行。
+    ``b`` 和 ``br`` 按 UTF-16 数，不是 Python 的下标：要切 ``x`` 先换算（whiteboard/textpdf.py）。"""
     stroke_id = raw.get("id")
     if not isinstance(stroke_id, str) or not _ID_RE.match(stroke_id):
         return None
@@ -490,6 +496,8 @@ def sanitize_text(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     if not isinstance(text, str) or len(text) > MAX_TEXT_CHARS:
         return None
     text = text.replace("\r\n", "\n").replace("\r", "\n")
+    # 半个表情写不成 UTF-8，留着它整块白板都存不下来：换成占同样长度的「�」，后面的位置不动
+    text = text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
     color = raw.get("color", "#1b1b1f")
     if not isinstance(color, str) or not _COLOR_RE.match(color):
         color = "#1b1b1f"
@@ -509,13 +517,14 @@ def sanitize_text(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         "x": text,
         "fs": clamp(float(size), MIN_FONT_SIZE, MAX_FONT_SIZE),
     }
-    bold = _offsets(raw.get("b"), len(text), pairs=True)
+    length = utf16_length(text)
+    bold = _offsets(raw.get("b"), length, pairs=True)
     if bold:
         stroke["b"] = bold
     if raw.get("aw") in (1, True):
         stroke["aw"] = 1  # 自动宽度：点一下打的字，只在换行符处换行，框跟着字变宽
     else:
-        breaks = _offsets(raw.get("br"), len(text), pairs=False)
+        breaks = _offsets(raw.get("br"), length, pairs=False)
         if breaks:
             stroke["br"] = breaks
     n = raw.get("n")
