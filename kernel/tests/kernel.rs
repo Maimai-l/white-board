@@ -1,0 +1,283 @@
+//! 整个白板库：存盘、坏文件、写不下、几台设备之间、.wbz。
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+
+use serde_json::{json, Value};
+use whiteboard_kernel::board::Receipt;
+use whiteboard_kernel::kernel::{Event, Kernel};
+
+struct Dir(PathBuf);
+
+impl Dir {
+    fn new(name: &str) -> Dir {
+        static COUNT: AtomicU64 = AtomicU64::new(0);
+        let unique = format!("wbk-{}-{}-{name}", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed));
+        let path = std::env::temp_dir().join(unique);
+        fs::create_dir_all(&path).unwrap();
+        Dir(path)
+    }
+    fn file(&self, id: &str) -> PathBuf {
+        self.0.join("boards").join(format!("{id}.wbk"))
+    }
+}
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        if let Err(exc) = fs::remove_dir_all(&self.0) {
+            eprintln!("Dir::drop：删不掉 {}：{exc}", self.0.display());
+        }
+    }
+}
+
+fn open(dir: &Dir) -> Kernel {
+    Kernel::open(&dir.0).unwrap()
+}
+
+fn shown(kernel: &Kernel, id: &str) -> Value {
+    serde_json::from_str(&kernel.snapshot(id).expect("没有这块")).unwrap()
+}
+
+fn pen(id: &str) -> Value {
+    json!({"id": id, "tool": "pen", "color": "#112233", "w": 3.0, "dev": "", "p": [0.0, 0.0, 1.0, 10.0, 5.0, 1.0]})
+}
+
+fn text(id: &str, words: &str) -> Value {
+    json!({"id": id, "tool": "text", "color": "#112233", "w": 1.0, "dev": "", "fs": 18.0, "x": words,
+           "p": [0.0, 0.0, 0.0, 200.0, 40.0, 0.0]})
+}
+
+fn add(kernel: &Kernel, board: &str, one: Value) {
+    let receipt = kernel.apply(board, "", &json!({"op": "add", "strokes": [one]}).to_string());
+    assert!(matches!(receipt, Receipt::Applied { .. }), "{receipt:?}");
+}
+
+fn sync(a: &Kernel, b: &Kernel) {
+    for (from, to) in [(a, b), (b, a)] {
+        for blob in from.changes_for(&to.have().unwrap()).unwrap() {
+            to.merge(&blob).unwrap();
+        }
+    }
+    assert!(a.changes_for(&b.have().unwrap()).unwrap().is_empty());
+    assert!(b.changes_for(&a.have().unwrap()).unwrap().is_empty());
+    assert_eq!(a.boards(), b.boards());
+}
+
+#[test]
+fn what_was_saved_is_there_after_opening_again() {
+    let dir = Dir::new("again");
+    let kernel = open(&dir);
+    kernel.open_board("b", Some(&json!({"name": "数学"}))).unwrap().unwrap();
+    add(&kernel, "b", pen("s"));
+    add(&kernel, "b", text("t", "买牛奶"));
+    kernel.apply("b", "c1", r#"{"op":"remove","ids":["s"]}"#);
+    let before = shown(&kernel, "b");
+    assert!(kernel.flush().is_empty());
+    assert_eq!(kernel.take_events().last(), Some(&Event::Saved("b".into(), 3)));
+    // 没有新的改动就不再写盘
+    kernel.flush();
+    assert!(kernel.take_events().is_empty());
+    add(&kernel, "b", pen("not-saved"));
+    drop(kernel);
+
+    let kernel = open(&dir);
+    assert_eq!(kernel.boards()["b"]["name"], "数学");
+    let after = shown(&kernel, "b");
+    assert_eq!((&after["strokes"], &after["meta"]), (&before["strokes"], &before["meta"]));
+    assert_ne!(after["epoch"], before["epoch"]);
+    // 重启之后，回执丢了重发的还是只做一次；撤销还能要回删掉的
+    add(&kernel, "b", pen("s2"));
+    let again = kernel.apply("b", "c1", r#"{"op":"remove","ids":["s2"]}"#);
+    assert_eq!(again, Receipt::Unchanged { seq: 1 });
+    kernel.apply("b", "", &json!({"op": "restore", "strokes": [pen("s")]}).to_string());
+    assert_eq!(shown(&kernel, "b")["strokes"].as_array().unwrap().len(), 3);
+}
+
+#[test]
+fn only_one_program_opens_the_same_library() {
+    let dir = Dir::new("lock");
+    let first = open(&dir);
+    assert!(Kernel::open(&dir.0).is_err());
+    drop(first);
+    open(&dir);
+}
+
+#[test]
+fn a_damaged_file_is_shown_locked_and_never_written() {
+    let dir = Dir::new("damaged");
+    let kernel = open(&dir);
+    kernel.open_board("b", Some(&json!({}))).unwrap();
+    (0..50).for_each(|i| add(&kernel, "b", pen(&format!("s{i}"))));
+    kernel.flush();
+    drop(kernel);
+    let whole = fs::read(dir.file("b")).unwrap();
+    let mut newer = whole.clone();
+    newer[4] = 9;
+    // 截断在每一处、改掉每一个字节，都要认出来
+    let cut = (0..whole.len()).step_by(7).map(|end| whole[..end].to_vec());
+    let flipped = (0..whole.len()).step_by(5).map(|i| {
+        let mut one = whole.clone();
+        one[i] ^= 0x10;
+        one
+    });
+    for blob in cut.chain(flipped).chain([newer]) {
+        fs::write(dir.file("b"), &blob).unwrap();
+        let kernel = open(&dir);
+        let found = shown(&kernel, "b");
+        assert!(found["locked"]["reason"].is_string(), "{found}");
+        let receipt = kernel.apply("b", "", &json!({"op": "clear"}).to_string());
+        assert_eq!(receipt, Receipt::Rejected { seq: 0, reason: "locked" });
+        assert!(kernel.edit_meta("b", &json!({"name": "x"}), false).is_none());
+        kernel.flush();
+        assert_eq!(fs::read(dir.file("b")).unwrap(), blob);
+    }
+}
+
+#[test]
+fn a_failed_save_is_reported_keeps_the_old_file_and_is_tried_again() {
+    let dir = Dir::new("full");
+    let kernel = open(&dir);
+    kernel.open_board("b", Some(&json!({}))).unwrap();
+    kernel.flush();
+    let old = fs::read(dir.file("b")).unwrap();
+    add(&kernel, "b", pen("s"));
+    // 临时文件的位置被一个目录占着：建不了文件
+    let blocked = dir.0.join("boards/b.tmp");
+    fs::create_dir(&blocked).unwrap();
+    fs::write(blocked.join("x"), "").unwrap();
+    kernel.take_events();
+    assert!(kernel.flush().contains_key("b"));
+    assert!(matches!(&kernel.take_events()[..], [Event::Failed(id, _)] if &**id == "b"));
+    assert_eq!(fs::read(dir.file("b")).unwrap(), old);
+    fs::remove_dir_all(blocked).unwrap();
+    assert!(kernel.flush().is_empty());
+    drop(kernel);
+    assert_eq!(shown(&open(&dir), "b")["strokes"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn two_devices_exchange_whole_libraries() {
+    let (a, b) = (Dir::new("a"), Dir::new("b"));
+    let (mac, pad) = (open(&a), open(&b));
+    mac.open_board("one", Some(&json!({"name": "一"}))).unwrap();
+    pad.open_board("two", Some(&json!({"name": "二"}))).unwrap();
+    add(&mac, "one", text("t", "一起写"));
+    sync(&mac, &pad);
+    assert_eq!(pad.boards()["one"]["name"], "一");
+
+    // 一边删整块、一边在上面写：留下
+    assert!(mac.delete("one"));
+    add(&pad, "one", pen("late"));
+    assert!(mac.snapshot("one").is_none());
+    sync(&mac, &pad);
+    assert_eq!(shown(&mac, "one")["strokes"].as_array().unwrap().len(), 2);
+
+    // 没人再写就删得掉，重开也不回来
+    assert!(pad.delete("one"));
+    sync(&mac, &pad);
+    assert!(mac.snapshot("one").is_none());
+    mac.flush();
+    drop(mac);
+    let mac = open(&a);
+    assert_eq!(mac.boards().as_object().unwrap().keys().collect::<Vec<_>>(), ["two"]);
+    sync(&mac, &pad);
+    assert!(mac.snapshot("one").is_none());
+}
+
+#[test]
+fn saving_in_another_thread_loses_nothing() {
+    let dir = Dir::new("threads");
+    let kernel = Arc::new(open(&dir));
+    kernel.open_board("b", Some(&json!({}))).unwrap();
+    std::thread::scope(|scope| {
+        for writer in 0..2 {
+            let kernel = &kernel;
+            scope.spawn(move || (0..200).for_each(|i| add(kernel, "b", pen(&format!("s{writer}-{i}")))));
+        }
+        scope.spawn(|| (0..30).for_each(|_| assert!(kernel.flush().is_empty())));
+    });
+    kernel.flush();
+    drop(kernel);
+    assert_eq!(shown(&open(&dir), "b")["strokes"].as_array().unwrap().len(), 400);
+}
+
+// ---------------------------------------------------------------- .wbz
+
+fn compat() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/compat")
+}
+
+fn unzip(blob: &[u8]) -> Value {
+    serde_json::from_reader(flate2::read::ZlibDecoder::new(blob)).unwrap()
+}
+
+#[test]
+fn old_files_come_in_and_go_out_unchanged() {
+    let expected: Value = serde_json::from_slice(&fs::read(compat().join("expected.json")).unwrap()).unwrap();
+    for (id, expected) in expected["boards"].as_object().unwrap() {
+        let blob = fs::read(compat().join(format!("data/boards/{id}.wbz"))).unwrap();
+        let dir = Dir::new(id);
+        let kernel = open(&dir);
+        kernel.import_wbz(id, &blob).unwrap();
+        let first = shown(&kernel, id);
+        assert_eq!(first["strokes"], expected["strokes"], "{id}");
+        // 旧字段（kind）换成现在的画布、背景由应用做，这里看文件里本来就有的
+        for key in ["name", "created", "updated"] {
+            assert_eq!(first["meta"][key], expected["meta"][key], "{id} 的 {key}");
+        }
+        // 笔迹一个字节都不变
+        let exported = kernel.export_wbz(id).unwrap();
+        assert_eq!(unzip(&exported)["strokes"], expected["file"]["strokes"], "{id}");
+        // 存盘重开、再导入再导出，都一样
+        kernel.flush();
+        drop(kernel);
+        let kernel = open(&dir);
+        assert_eq!(kernel.export_wbz(id).unwrap(), exported);
+        kernel.import_wbz("other", &exported).unwrap();
+        assert_eq!(shown(&kernel, "other")["strokes"], first["strokes"]);
+        assert_eq!(unzip(&kernel.export_wbz("other").unwrap())["strokes"], unzip(&exported)["strokes"]);
+    }
+}
+
+#[test]
+fn the_same_file_imported_on_two_devices_stays_one() {
+    let (a, b) = (Dir::new("a"), Dir::new("b"));
+    let (mac, pad) = (open(&a), open(&b));
+    mac.open_board("src", Some(&json!({"name": "原来的"}))).unwrap();
+    add(&mac, "src", text("t", "买牛奶"));
+    add(&mac, "src", pen("s"));
+    let file = mac.export_wbz("src").unwrap();
+    mac.import_wbz("b", &file).unwrap();
+    pad.import_wbz("b", &file).unwrap();
+    // 导入之后、见面之前各自又改了
+    kernel_type(&mac, "两盒", 1);
+    kernel_type(&pad, "！", 3);
+    sync(&mac, &pad);
+    let now = shown(&pad, "b");
+    assert_eq!(now["strokes"].as_array().unwrap().len(), 2);
+    assert_eq!(now["strokes"][0]["x"], "买两盒牛奶！");
+}
+
+fn kernel_type(kernel: &Kernel, words: &str, at: usize) {
+    kernel.apply("b", "", &json!({"op": "splice", "id": "t", "at": at, "del": 0, "ins": words}).to_string());
+}
+
+#[test]
+fn a_file_with_one_unreadable_stroke_is_refused_whole() {
+    use std::io::Write;
+    let dir = Dir::new("bad");
+    let kernel = open(&dir);
+    for (blob, why) in [
+        (json!({"v": 3, "meta": {}, "strokes": [{"id": "s", "tool": "pen", "p": "AAAA"}]}), "第 1 笔"),
+        (json!({"v": 4, "meta": {}, "strokes": []}), "更新的版本"),
+    ] {
+        let mut packer = flate2::write::ZlibEncoder::new(Vec::new(), Default::default());
+        packer.write_all(blob.to_string().as_bytes()).unwrap();
+        let reason = kernel.import_wbz("b", &packer.finish().unwrap()).unwrap_err();
+        assert!(reason.contains(why), "{reason}");
+    }
+    assert!(kernel.import_wbz("b", b"not a file").is_err());
+    assert!(kernel.snapshot("b").is_none());
+}
