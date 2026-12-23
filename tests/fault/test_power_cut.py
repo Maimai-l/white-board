@@ -91,7 +91,6 @@ def test_killed_while_writing_leaves_the_old_board_or_the_new_one(backend, tmp_p
     assert stage != "renamed" or "second" in strokes
 
 
-@todo("033 的 C8：写到一半被杀留下的临时文件没有人清，每次一份，和白板一样大（034 第 2 条）")
 def test_a_write_cut_short_leaves_nothing_behind(backend, tmp_path):
     asyncio.run(killed_while_writing(backend, tmp_path, "half-written"))
     left = [path.name for path in tmp_path.rglob("*") if path.is_file() and path.stat().st_size > 0]

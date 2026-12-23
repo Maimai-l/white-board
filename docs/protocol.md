@@ -437,6 +437,7 @@ A board whose file was not fully read is sent with a non-null `locked`, and the 
 
 | `reason` | Extra field |
 | --- | --- |
+| `missing` | `detail` |
 | `unreadable` | `detail` |
 | `corrupt` | `detail` |
 | `partial` | `dropped` |
@@ -447,7 +448,7 @@ Meaning of each reason: [format.md](format.md#file-version-and-incomplete-reads)
 - Every `op` on the board, including `meta`, receives an `ack` with `"rejected":"locked"` and does not change the board.
 - The client stops accepting input and shows a notice once per board.
 - `rename` and `folder` still work; they rewrite only `meta` in the file.
-- `unlock` applies to the connection's current board and must be allowed by the policy's `can_unlock` (in the whiteboard app: `manage`). The server first copies the file to `backups/locked/`; if the copy fails, the board stays read-only and nothing is sent. Otherwise the server sends `{"t":"locked","board":…,"locked":null}` to every connection showing the board. The board ID and `epoch` are unchanged, so clients keep their view and undo history.
+- `unlock` applies to the connection's current board and must be allowed by the policy's `can_unlock` (in the whiteboard app: `manage`). The server first copies the file to `backups/locked/`; if the copy fails, or no content has been read yet (`missing`, `unreadable`), the board stays read-only and nothing is sent. Otherwise the server sends `{"t":"locked","board":…,"locked":null}` to every connection showing the board. The board ID and `epoch` are unchanged, so clients keep their view and undo history.
 
 ## Error handling
 

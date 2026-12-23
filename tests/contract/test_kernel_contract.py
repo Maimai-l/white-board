@@ -528,7 +528,6 @@ def test_editing_meta_merges_data_and_leaves_the_rest(adapter, tmp_path):
     run(scenario())
 
 
-@todo("033 的 A18：改名、换文件夹、进出回收站先写索引，文件几秒后才写，中间断电两边就不一样（034 第 11 条）")
 @pytest.mark.parametrize("quiet", [False, True])
 def test_the_list_and_the_board_agree_after_a_power_cut(adapter, tmp_path, quiet):
     async def scenario():
