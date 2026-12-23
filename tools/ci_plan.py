@@ -8,19 +8,22 @@
 本地看某次改动会跑什么：
 
     python tools/ci_plan.py --dry-run --changed whiteboard/app.py docs/sketch.md
+
+ci.yml 最后的「checks completed」用 ``--verify`` 核对：该跑的 job 是不是都真的跑了、都通过了。
 """
 
 from __future__ import annotations
 
 import argparse
 import datetime as _dt
+import json
 import os
 import re
 import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Sequence, Set
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -84,6 +87,7 @@ DOC_FILES = {".gitignore", ".gitattributes", "LICENSE", "ruff.toml", ".git-blame
 
 # 合并到 dev 的提交说明里写 [alpha] 才打包并发布（CLAUDE.md「分支和发布」）
 ALPHA_RE = re.compile(r"\[alpha\]", re.I)
+FAILED = ("failure", "cancelled")  # GitHub 给 job 的结果：success、failure、cancelled、skipped
 MESSAGE_RE = re.compile(r"\[ci:\s*([a-z0-9,\s]+)\]", re.I)
 
 
@@ -92,11 +96,19 @@ class Plan:
     jobs: Set[str]
     publish: str  # alpha | stable | dry-run | none
     reasons: List[str] = field(default_factory=list)
+    # 按改动该跑、却被提交说明里的 [ci: …] 排除掉的 job（只在工作分支上算）：--verify 会因此变红
+    left_out: Set[str] = field(default_factory=set)
 
     def outputs(self) -> Dict[str, str]:
         out = {job: "true" if job in self.jobs else "false" for job in JOBS}
         out["publish"] = self.publish
+        out["left_out"] = ",".join(job for job in JOBS if job in self.left_out)
         return out
+
+
+def is_work_branch(event: str, ref: str) -> bool:
+    """推到工作分支（不是 dev、stable，也不是标签或手动运行）。"""
+    return event == "push" and ref.startswith("refs/heads/") and ref not in ("refs/heads/dev", "refs/heads/stable")
 
 
 def jobs_for_file(path: str) -> Set[str]:
@@ -108,6 +120,22 @@ def jobs_for_file(path: str) -> Set[str]:
             if path == prefix or (prefix.endswith("/") and path.startswith(prefix)):
                 return set(jobs)
     return set(ALL)
+
+
+def jobs_for_files(files: Iterable[str], reasons: List[str]) -> Set[str]:
+    """一组改动的文件需要哪些 job；``reasons`` 里记下每个 job 是哪个文件带进来的。"""
+    jobs: Set[str] = set()
+    for path in files:
+        needed = jobs_for_file(path)
+        if needed - jobs:
+            reasons.append(f"`{path}` → {', '.join(sorted(needed - jobs))}")
+        jobs |= needed
+    return jobs
+
+
+def with_implied(jobs: Set[str]) -> Set[str]:
+    """补上总是要跑的 checks，和打包时要带的同版本 iPad 外壳。"""
+    return jobs | {"checks"} | ({"ipad"} if "package" in jobs else set())
 
 
 def parse_job_list(text: str) -> Optional[Set[str]]:
@@ -130,8 +158,9 @@ def plan(
     message: str = "",
     jobs_input: str = "",
 ) -> Plan:
-    """决定跑哪些 job。``changed`` 为 None 表示拿不到改动列表（比如新分支的第一次推送）。"""
+    """决定跑哪些 job。``changed`` 为 None 表示拿不到改动列表（比如浅克隆里找不到分叉点）。"""
     reasons: List[str] = []
+    left_out: Set[str] = set()
     is_tag = ref.startswith("refs/tags/v")
     is_dev = event == "push" and ref == "refs/heads/dev"
     is_alpha = is_dev and bool(ALPHA_RE.search(message or ""))
@@ -145,26 +174,22 @@ def plan(
     elif MESSAGE_RE.search(message or ""):
         jobs = parse_job_list(MESSAGE_RE.search(message).group(1)) or set()
         reasons.append(f"提交说明指定：{MESSAGE_RE.search(message).group(0)}")
+        if is_work_branch(event, ref):
+            needed = set(ALL) if changed is None else jobs_for_files(changed, [])
+            left_out = with_implied(needed) - with_implied(jobs)
     elif changed is None:
         jobs = set(ALL)
         reasons.append("拿不到改动列表：全部")
     else:
-        jobs = set()
         files = list(changed)
-        for path in files:
-            needed = jobs_for_file(path)
-            if needed - jobs:
-                reasons.append(f"`{path}` → {', '.join(sorted(needed - jobs))}")
-            jobs |= needed
+        jobs = jobs_for_files(files, reasons)
         if not files:
             reasons.append("没有改动的文件")
         if is_dev and jobs:
             jobs |= MERGED
             reasons.append("dev：合在一起的代码再测一遍（没有标 [alpha]，不发布）")
 
-    jobs.add("checks")
-    if "package" in jobs:
-        jobs.add("ipad")  # 应用里要带同版本的 iPad 外壳
+    jobs = with_implied(jobs)
 
     if is_tag:
         # 预发布 tag（v1.3.0-rc.1）和以前一样不推给所有用户：只进 alpha 通道
@@ -175,7 +200,41 @@ def plan(
         publish = "dry-run"
     else:
         publish = "none"
-    return Plan(jobs=jobs, publish=publish, reasons=reasons)
+    return Plan(jobs=jobs, publish=publish, reasons=reasons, left_out=left_out)
+
+
+def problems(needs: Mapping[str, Mapping[str, Any]]) -> List[str]:
+    """这次运行为什么不能算通过；空列表表示该跑的都跑了、都通过了。
+
+    ``needs`` 是 ci.yml 里 ``toJSON(needs)``：每个 job 的 ``result``，和 plan 的 ``outputs``。
+    GitHub 把 skipped 当成通过，所以「计划要跑、实际没跑」要在这里自己查。
+    """
+    decided = needs["plan"].get("outputs") or {}
+    found = [f"{job} 的结果是 {info['result']}" for job, info in needs.items() if info["result"] in FAILED]
+    if needs["plan"]["result"] != "success":
+        return found or [f"plan 的结果是 {needs['plan']['result']}"]
+
+    passed = {job for job, info in needs.items() if info["result"] == "success"}
+    publishing = decided.get("publish") in ("alpha", "stable")
+    # 打包时在同一台 macOS 机器上编译 iPad 外壳；发布时打包在 updates 里做
+    stand_ins = {"ipad": {"package"} | ({"updates"} if publishing else set())}
+    stand_ins["package"] = {"updates"} if publishing else set()
+    for job in JOBS:
+        wanted = decided.get(job)
+        if wanted not in ("true", "false"):
+            found.append(f"plan 没有说 {job} 要不要跑")
+        elif wanted == "true" and not passed & ({job} | stand_ins.get(job, set())):
+            if needs[job]["result"] not in FAILED:
+                found.append(f"{job} 该跑却没跑（{needs[job]['result']}）")
+    if publishing and needs["updates"]["result"] == "skipped":
+        found.append("updates 该发布却没跑（skipped）")
+    if publishing and decided.get("channel") == "stable" and needs["release"]["result"] == "skipped":
+        found.append("release 该跑却没跑（skipped）")
+    if decided.get("left_out"):
+        found.append(
+            f"提交说明里的 [ci: …] 排除了按改动该跑的 {decided['left_out']}：推一个不带它的提交，或写 [ci: all]"
+        )
+    return found
 
 
 # ---------------------------------------------------------------- 版本号
@@ -211,14 +270,30 @@ def pages_site(repository: str) -> str:
 # ---------------------------------------------------------------- 在 Actions 里运行
 
 
-def git_changed(base: str, head: str) -> Optional[List[str]]:
+def git_changed(base: str, head: str, *options: str) -> Optional[List[str]]:
     if not base or set(base) == {"0"}:
         return None
-    result = subprocess.run(["git", "diff", "--name-only", base, head], cwd=ROOT, capture_output=True, text=True)
+    result = subprocess.run(
+        ["git", "diff", "--name-only", *options, base, head], cwd=ROOT, capture_output=True, text=True
+    )
     if result.returncode != 0:
         print(f"::warning::git diff {base} {head} 失败：{result.stderr.strip()}", file=sys.stderr)
         return None
     return [line for line in result.stdout.splitlines() if line]
+
+
+def changed_files(event: str, ref: str, before: str, sha: str) -> Optional[List[str]]:
+    """这次运行要按哪些文件挑 job；None 表示拿不到（plan 会跑全部）。
+
+    工作分支上每次推送都和 dev 的分叉点比，也就是整个分支改了什么。只比这一次推送的话，先推代码、
+    再推文档，后一次只跑 checks，前一次又被它取消，代码从来没测过却是绿的。
+    """
+    if is_work_branch(event, ref):
+        # --no-renames：改名时两头的路径都要算，不然把代码挪进 docs/ 看着像只改了文档
+        return git_changed(merge_base("origin/dev", sha), sha, "--no-renames")
+    if (not before or set(before) == {"0"}) and ref.startswith("refs/heads/") and ref != "refs/heads/dev":
+        before = merge_base("origin/dev", sha) or before
+    return git_changed(before, sha)
 
 
 def merge_base(a: str, b: str) -> str:
@@ -241,14 +316,35 @@ def summary(result: Plan, info: Dict[str, str]) -> str:
         lines += ["原因：", ""] + [f"- {reason}" for reason in result.reasons[:40]]
         if len(result.reasons) > 40:
             lines.append(f"- ……另外 {len(result.reasons) - 40} 条")
+    if result.left_out:
+        lines += [
+            "",
+            f"**按改动还该跑、被提交说明排除的：{', '.join(sorted(result.left_out))}**（checks completed 会是红的）",
+        ]
     return "\n".join(lines) + "\n"
+
+
+def verify(needs: Mapping[str, Mapping[str, Any]]) -> int:
+    """ci.yml 的「checks completed」：有该跑没跑、没通过的就失败，并写明是哪几个。"""
+    found = problems(needs)
+    for problem in found:
+        print(f"::error::{problem}")
+    text = "\n".join(f"- {problem}" for problem in found) or "该跑的 job 都跑了，都通过了。"
+    print(text)
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as handle:
+            handle.write(f"## checks completed\n\n{text}\n")
+    return 1 if found else 0
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("--dry-run", action="store_true", help="只打印，不写 GITHUB_OUTPUT")
     parser.add_argument("--changed", nargs="*", help="直接给出改动的文件（本地试规则用）")
+    parser.add_argument("--verify", action="store_true", help="核对环境变量 NEEDS（toJSON(needs)）里的结果")
     args = parser.parse_args(argv)
+    if args.verify:
+        return verify(json.loads(os.environ["NEEDS"]))
 
     env = os.environ
     event = env.get("EVENT", "push")
@@ -258,11 +354,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     elif event == "pull_request":
         changed = git_changed(env.get("BASE", ""), env.get("SHA", "HEAD"))
     else:
-        before = env.get("BEFORE", "")
-        if (not before or set(before) == {"0"}) and ref.startswith("refs/heads/") and ref != "refs/heads/dev":
-            # 新分支的第一次推送没有 before：和 dev 的分叉点比
-            before = merge_base("origin/dev", env.get("SHA", "HEAD")) or before
-        changed = git_changed(before, env.get("SHA", "HEAD"))
+        changed = changed_files(event, ref, env.get("BEFORE", ""), env.get("SHA", "HEAD"))
     try:
         result = plan(event, ref, changed, env.get("MESSAGE", ""), env.get("JOBS_INPUT", ""))
     except ValueError as exc:

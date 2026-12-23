@@ -50,6 +50,7 @@ jobs:
       build: ${{ steps.plan.outputs.build }}
       channel: ${{ steps.plan.outputs.channel }}
       site: ${{ steps.plan.outputs.site }}
+      left_out: ${{ steps.plan.outputs.left_out }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -447,3 +448,18 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --title "$GITHUB_REF_NAME" \
             ${{ steps.notes.outputs.args }} $prerelease
+
+  # 汇总：看这一个就知道这次运行算不算通过。GitHub 把 skipped 当成通过，所以由 ci_plan.py 对照计划核对：
+  # 该跑的 job 没跑、被取消或失败了都是红的。发布不等它，updates 和 release 的条件和它无关
+  completed:
+    name: checks completed
+    needs: [plan, checks, unit, e2e, webkit, js, inksync, ipad, package, extension, updates, release]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: 核对该跑的都跑了
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 tools/ci_plan.py --verify
