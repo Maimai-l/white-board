@@ -88,11 +88,11 @@ async function macAnswers() {
 
 // 断线多久还没连上才提示（毫秒）：切一下后台、Mac 上重开应用这类一两秒就好的不打扰
 const LOST_NOTICE_MS = 3000;
-// 有内容没能同步的提示显示多久（毫秒），这期间不再说第二次
+// 部分内容无法同步的提示显示多久（毫秒），这期间不再说第二次
 const NOT_SYNCED_MS = 10000;
 const NOT_SYNCED = {
-  denied: "在 Mac 上打开原来那块白板后会再试",
-  locked: "白板解除只读后会再试",
+  denied: "在 Mac 上打开原来的白板后将自动重试",
+  locked: "白板解除只读后将自动重试",
   deleted: "那块白板已经彻底删除",
 };
 // 文档板上手指按住一页多久弹出页面菜单（毫秒），和白板库里长按卡片一样
@@ -194,7 +194,7 @@ class App extends InkPad {
     reportError("app.sayNotSynced Mac 没有收下", { board, op: op && op.op, reason, held });
     if (!held || this.notSyncedTimer) return;
     this.notSyncedTimer = setTimeout(() => (this.notSyncedTimer = 0), NOT_SYNCED_MS);
-    this.ui.message(["有内容没能同步", NOT_SYNCED[reason] || "重新连上后会再试"], "info", NOT_SYNCED_MS);
+    this.ui.message(["部分内容无法同步", NOT_SYNCED[reason] || "重新连接后将自动重试"], "info", NOT_SYNCED_MS);
   }
 
   /**

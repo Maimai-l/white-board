@@ -29,7 +29,7 @@ from e2e.test_lasso import mouse_path
 from e2e.test_text import EDITOR, TEXT_PK, drag, wait_text
 
 BOARD = "() => whiteboard.state.id"
-UNSENT = '.notice:not(.leaving):has-text("有内容没能同步")'
+UNSENT = '.notice:not(.leaving):has-text("部分内容无法同步")'
 # 三笔的位置，和它们在 iPad 屏幕上占的那一块。在屏幕正中：iPad 重新打开一块白板时把内容居中
 LINES = [[(540, y), (590, y + 20), (640, y)] for y in (300, 400, 500)]
 LINES_BOX = (530, 290, 650, 530)
