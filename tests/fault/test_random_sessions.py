@@ -59,8 +59,8 @@ def test_lost_acks_make_no_difference_while_the_server_keeps_running(backend):
 
 
 def test_nothing_acknowledged_is_lost_when_acks_are_lost(backend):
-    """服务端又重开过、不记得做过哪些时，前两条照样成立。第三条见下面的 xfail。"""
-    many(backend, {**EVERYDAY, "cut-unheard": 4, "restart-unheard": 1}, exact=False)
+    """回执丢了、服务端又重开过：做过哪些和内容一起存在盘上，三条照样成立。"""
+    many(backend, {**EVERYDAY, "cut-unheard": 4, "restart-unheard": 1})
 
 
 def test_resending_is_harmless_when_nobody_else_writes(backend):
@@ -77,6 +77,10 @@ FOUND = {
     "clear-resent": (
         [("enter", 0), ("enter", 1), ("draw", 0), ("send", 0, 1), ("clear", 0), ("send", 0, 1), ("draw", 1)]
         + [("send", 1, 1), ("cut-unheard", 0)]
+    ),
+    "clear-resent-after-a-restart": (
+        [("enter", 0), ("enter", 1), ("draw", 0), ("send", 0, 1), ("clear", 0), ("send", 0, 1), ("draw", 1)]
+        + [("send", 1, 1), ("recv", 1, 9), ("restart-unheard",)]
     ),
     "drawing-resent-after-it-was-erased": (
         [("enter", 0), ("enter", 1), ("draw", 0), ("send", 0, 1), ("recv", 1, 1), ("erase", 1), ("send", 1, 1)]
@@ -95,16 +99,6 @@ FOUND = {
 @pytest.mark.parametrize("steps", FOUND.values(), ids=FOUND)
 def test_problems_found_before_in_the_fewest_steps(backend, steps):
     replay(backend, steps)
-
-
-@pytest.mark.xfail(
-    strict=True,
-    reason="033 的 A9 剩下的：做过哪些 cid 只在内存里，服务端重开后重发的又做一遍（034 第 11 条）",
-    raises=AssertionError,
-)
-def test_a_clear_resent_after_a_restart_is_done_only_once(backend):
-    steps = [("enter", 0), ("enter", 1), ("draw", 0), ("send", 0, 1), ("clear", 0), ("send", 0, 1), ("draw", 1)]
-    replay(backend, [*steps, ("send", 1, 1), ("recv", 1, 9), ("restart-unheard",)])
 
 
 @pytest.mark.xfail(strict=True, reason="033 的 C7：没有改动的回执抢在别人的改动前面发出去", raises=AssertionError)

@@ -209,7 +209,6 @@ def test_an_op_resent_later_does_not_undo_what_others_did_since(adapter, tmp_pat
     run(scenario())
 
 
-@todo("033 的 A9 剩下的：做过哪些 cid 没和内容一起存盘，重开之后不认得（034 第 11 条）")
 def test_a_cid_is_still_known_after_the_program_restarts(adapter, tmp_path):
     async def scenario():
         kernel = await opened(adapter, tmp_path, stroke("a"))
@@ -275,7 +274,7 @@ def test_an_invalid_op_is_refused_and_changes_nothing(adapter, tmp_path, op):
         (add(stroke("new"), BAD), lambda strokes: {"new", "bad"} <= set(strokes)),
         (restore(stroke("new", n=5), {**BAD, "n": 6}), lambda strokes: {"new", "bad"} <= set(strokes)),
         (update(stroke("a", 100), {**BAD, "id": "b"}), lambda strokes: strokes["b"]["p"] == BAD["p"]),
-        (update(stroke("a", 100), text("b", "字" * 20001)), lambda strokes: "x" in strokes["b"]),
+        (update(stroke("a", 100), text("b", "字" * 200_001)), lambda strokes: "x" in strokes["b"]),
     ],
     ids=["add", "restore", "update", "text-too-long"],
 )

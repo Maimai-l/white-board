@@ -1,4 +1,4 @@
-"""几台设备随便改同一批文字框，网也随便断：最后每台一样，没人删过的字都在，再同步一次什么都不变。
+"""几台设备随便改同一批文字框，打了又退格，网随便断，Mac 应用随便重开：最后每台一样，没人删过的字都在，再同步一次什么都不变。
 
 每次插进去的字都是没用过的，所以能逐个对账：一个字不见了，要么有人亲手删过它，要么就是同步弄丢了。
 单独的情形各有自己的测试（test_offline_text.py）；这里找的是几件事凑在一起才出的错。种子固定，失败时
@@ -72,11 +72,11 @@ NETWORK = """() => {
   };
 }"""
 
-# 一步改动。返回改之前、改之后这台上有哪些字：一次读出来，分两次读的话中间可能收到别的设备的改动
-ACT = """([kind, pick, at, cut, word, id]) => {
+# 一步改动，返回每次改完这台上有哪些字（第一项是改之前）：一次读出来，分几次读的话中间可能收到别的设备的改动
+ACT = """([kind, pick, at, cut, word, id, more]) => {
   const boxes = () => __t.strokes().filter((s) => s.tool === 'text').sort((a, b) => (a.id < b.id ? -1 : 1));
   const words = () => boxes().map((s) => s.x).join('');
-  const before = words();
+  const versions = [words()];
   const all = boxes();
   const box = all[pick % Math.max(all.length, 1)];
   if (kind === 'undo') __t.undo();
@@ -86,16 +86,26 @@ ACT = """([kind, pick, at, cut, word, id]) => {
   } else if (kind === 'write') {
     const from = at % (box.x.length + 1);
     __t.changeTexts([{ id: box.id, x: box.x.slice(0, from) + word + box.x.slice(from + cut), b: undefined, br: undefined }]);
+  } else if (kind === 'typo') {
+    // 打几个字，每个字各是一步，再退格掉几个，接着打：每一步都发出去
+    const from = at % (box.x.length + 1);
+    const steps = [...word].map((_, n) => word.slice(0, n + 1));
+    for (let n = word.length - 1; n >= Math.max(0, word.length - 1 - cut); n--) steps.push(word.slice(0, n));
+    steps.push(steps[steps.length - 1] + more);
+    for (const step of steps) {
+      __t.changeTexts([{ id: box.id, x: box.x.slice(0, from) + step + box.x.slice(from), b: undefined, br: undefined }]);
+      versions.push(words());
+    }
   } else if (kind === 'move') __t.changeTexts([{ id: box.id, p: box.p.map((v, i) => (i % 3 === 0 ? v + at + 1 : v)) }]);
   else if (kind === 'color') __t.changeTexts([{ id: box.id, color: ['#ff0000', '#00aa00', '#0000ff'][at % 3] }]);
   else if (kind === 'remove') __t.removeStrokes([box.id]);
-  return [before, words()];
+  return [...versions, words()];
 }"""
 STATE = """() => JSON.stringify(__t.strokes().filter((s) => s.tool === 'text')
   .sort((a, b) => (a.id < b.id ? -1 : 1))
   .map((s) => [s.id, s.x, s.b || [], s.color, s.fs, s.p.map((v) => Math.round(v * 5))]))"""
 
-KINDS = ["write"] * 10 + ["move", "color", "remove", "new", "undo", "undo", "redo"]
+KINDS = ["write"] * 6 + ["typo"] * 6 + ["move", "color", "remove", "new", "undo", "undo", "redo"]
 
 
 def settled(pages, story):
@@ -110,7 +120,7 @@ def settled(pages, story):
 
 
 @pytest.mark.parametrize("seed", range(6))
-def test_whatever_happens_every_device_agrees_and_no_word_is_lost(browser, server, seed):
+def test_whatever_happens_every_device_agrees_and_no_word_is_lost(browser, server, make_server, seed):
     rng = random.Random(seed)
     fresh = map(chr, range(0x4E00, 0x9000))
     pages = [open_mac(browser, server.port), *(open_touch(browser, server.port) for _ in range(2))]
@@ -120,15 +130,18 @@ def test_whatever_happens_every_device_agrees_and_no_word_is_lost(browser, serve
         page.wait_for_function("() => __t.joined()")
     broken = [False] * len(pages)
     written, deleted, log = set(), set(), []
+    running = [server]
 
     def act(who):
         kind = rng.choice(KINDS)
         word = "".join(next(fresh) for _ in range(rng.randint(1, 3)))
-        step = [kind, rng.randrange(6), rng.randrange(12), rng.choice([0, 0, 0, 1, 2]), word, f"box-{len(log)}"]
-        before, after = map(set, pages[who].evaluate(ACT, step))
+        place = [rng.randrange(6), rng.randrange(12), rng.choice([0, 0, 0, 1, 2])]
+        step = [kind, *place, word, f"box-{len(log)}", next(fresh)]
+        versions = [set(words) for words in pages[who].evaluate(ACT, step)]
         log.append((who, *step))
-        written.update(after)
-        deleted.update(before - after)
+        for before, after in zip(versions, versions[1:]):
+            written.update(after)
+            deleted.update(before - after)
 
     def toggle(who):
         table = "heal" if broken[who] else "break"
@@ -138,6 +151,18 @@ def test_whatever_happens_every_device_agrees_and_no_word_is_lost(browser, serve
         pages[who].evaluate(f"() => __net.{table}.{how}()")
         if table == "heal":
             pages[who].wait_for_function("() => __t.joined()", timeout=15_000)
+
+    def restart():
+        """Mac 应用退出再开：没断网的几台自己连回来。"""
+        log.append(("restart",))
+        running[0].stop()
+        for who, page in enumerate(pages):
+            if not broken[who]:
+                page.wait_for_function("() => !__t.joined()")
+        running[0] = make_server(port=server.port)
+        for who, page in enumerate(pages):
+            if not broken[who]:
+                page.wait_for_function("() => __t.joined()", timeout=15_000)
 
     def check():
         for who, page in enumerate(pages):
@@ -158,7 +183,10 @@ def test_whatever_happens_every_device_agrees_and_no_word_is_lost(browser, serve
     for _ in range(3):
         for _ in range(16):
             who = rng.randrange(len(pages))
-            if rng.random() < 0.3:
+            luck = rng.random()
+            if luck < 0.06:
+                restart()
+            elif luck < 0.33:
                 toggle(who)
             else:
                 act(who)
