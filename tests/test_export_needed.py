@@ -53,16 +53,19 @@ def broken(data, middle):
     return stream(bytes(packed)).replace(b"<<", b"<</Filter/FlateDecode", 1)
 
 
-def glyphs(extra=b""):
+def glyphs(extra=b"", draw=b"/Need Do"):
     """Type 3 字体，字母 A 是那张图。"""
-    glyph = b"<</Length %d>>\nstream\n1000 0 d0 q 800 0 0 800 0 0 cm /Need Do Q\nendstream"
+    glyph = stream(b"1000 0 d0 q 800 0 0 800 0 0 cm " + draw + b" Q")
     return [
         b"<</Type/Font/Subtype/Type3/FontBBox[0 0 1000 1000]/FontMatrix[.001 0 0 .001 0 0]/FirstChar 65/LastChar 65"
         b"/Widths[1000]/Encoding<</Differences[65/a]>>/CharProcs<</a 122 0 R>>" + extra + b">>",
-        glyph % 41,
+        glyph,
     ]
 
 
+# 写在内容流里的图，色彩空间是资源里的名字
+SMALL = b"BI /W 2 /H 2 /BPC 8 /CS /Cs1 ID \x20\x90\x90\x20 EI"
+OWN_SPACE = b"/Resources<</ColorSpace<</Cs1 %d 0 R>>>>"
 LETTER = b"BT /T 100 Tf 100 300 Td (A) Tj ET\n"
 NEEDED = {
     # 表单自己有资源，里面没有它用的名字：阅读器到页面上找
@@ -177,6 +180,17 @@ NEEDED = {
         "content": DRAW.replace(b"/Need", b"/#e5#9b#be"),
         "more": [IMAGE],
     },
+    "form-with-a-name-in-chinese": {
+        "resources": IMAGES[:-2] + b"/#e5#9b#be1 121 0 R>>",
+        "content": b"/#e5#9b#be1 Do\n",
+        "more": [IMAGE, form(DRAW, PAGE + b"/Resources<<>>")],
+    },
+    # 名字里直接写着 0x80 的表单总算用到，它里面用的也要看
+    "form-with-a-name-that-is-cut": {
+        "resources": IMAGES[:-2] + b"/A\x80 121 0 R>>",
+        "content": b"/A Do\n",
+        "more": [IMAGE, form(DRAW, PAGE + b"/Resources<<>>")],
+    },
     "in-two-streams": {
         "resources": IMAGES,
         "parts": b" 121 0 R 122 0 R",
@@ -224,8 +238,24 @@ NEEDED = {
     },
     "color-space-of-a-small-image-in-the-text": {
         "resources": ALL + b"/ColorSpace<</Cs1 120 0 R>>",
-        "content": b"q 80 0 0 80 100 300 cm BI /W 2 /H 2 /BPC 8 /CS /Cs1 ID \x20\x90\x90\x20 EI Q\n",
+        "content": b"q 80 0 0 80 100 300 cm " + SMALL + b" Q\n",
         "more": [SPOT],
+    },
+    # 自己的资源里也有这个名字，pdfium 却到页面上找
+    "color-space-of-a-small-image-in-a-look": {
+        **LINK,
+        "resources": ALL + b"/ColorSpace<</Cs1 122 0 R>>",
+        "more": [
+            link(b"/AP<</N 121 0 R>>"),
+            form(b"q 80 0 0 80 0 0 cm " + SMALL + b" Q", b"/BBox[0 0 80 80]" + OWN_SPACE % 122),
+            SPOT,
+        ],
+    },
+    "color-space-of-a-small-image-in-a-letter": {
+        "resources": ALL + b"/ColorSpace<</Cs1 120 0 R>>",
+        "fonts": b"/T 121 0 R",
+        "content": LETTER,
+        "more": [SPOT, *glyphs(OWN_SPACE % 120, SMALL)],
     },
     "gradient": {
         "resources": ALL + b"/Shading<</S 120 0 R>>",
@@ -315,7 +345,11 @@ def test_everything_stays_when_the_content_cannot_be_read(tmp_path, name, caplog
 
 
 def test_forms_that_share_everything_are_looked_at_once(tmp_path, monkeypatch):
-    """几百个表单共用一份登记了全部的资源：每个表单只解开一次、用完就放，资源里的名字也只看一遍。"""
+    """几百个表单共用一份登记了全部的资源：每个表单只解开一次、用完就放，资源里的名字也只看一遍。
+
+    ``pdfresources._Drawn`` 有两道防护：表单看过的不再看（``seen``），内容流解过的不再解（``read``）。去掉其中一道，
+    另一道接着，只会慢一点，这个测试抓不住；两道都没有才会红。
+    """
     from whiteboard import docs, pdfresources
 
     count = 400

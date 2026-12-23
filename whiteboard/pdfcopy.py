@@ -60,15 +60,14 @@ def copied(writer, value, ignore: Collection[str] = ()) -> Any:
         if ref.pdf is writer:
             return ref
         table = writer._id_translated.setdefault(id(ref.pdf), {"PreventGC": ref.pdf})
-        # pypdf 只记编号。编号删掉以后又给了别的对象的（世代不是 0），旧的引用可能还留在文件里，两个要分开
-        first, this = (ref.idnum, 0), (ref.idnum, ref.generation)
-        if this not in table and (ref.idnum not in table or (ref.generation and first in table)):
+        if ref.idnum not in table:
+            # 只认编号，不认世代：pdfpages.open_reader 打开的文件，一个编号就是一个对象
             item = ref.get_object()
             new = started(NullObject() if item is None else item)
             if new is item:  # 单独占一个编号的数字、字符串：编号记在对象身上，两边不能是同一个
                 new = item.clone(writer)
-            table[ref.idnum] = table[this] = writer._add_object(new).idnum
-        return IndirectObject(table.get(this, table[ref.idnum]), 0, writer)
+            table[ref.idnum] = writer._add_object(new).idnum
+        return IndirectObject(table[ref.idnum], 0, writer)
 
     def one(item) -> Any:
         if isinstance(item, IndirectObject):
@@ -92,7 +91,7 @@ def copied(writer, value, ignore: Collection[str] = ()) -> Any:
 def whole(reader):
     """整份拷贝：等于 ``PdfWriter(clone_from=reader)``，目录、文档信息、文件标识都在。"""
     import pypdf  # noqa: WPS433
-    from pypdf.generic import ArrayObject, ByteStringObject, NameObject, TextStringObject  # noqa: WPS433
+    from pypdf.generic import ArrayObject, NameObject  # noqa: WPS433
 
     writer = pypdf.PdfWriter()
     writer._objects.clear()  # 它自己先建好的空目录、文档信息不要
@@ -115,9 +114,5 @@ def whole(reader):
         info = copied(writer, getattr(info, "indirect_reference", None) or info)
         writer._info_obj = writer._add_object(info.get_object())
     if isinstance(reader._ID, ArrayObject):
-        # 标识是一串字节，碰巧读成文字的写回去会变样
-        writer._ID = ArrayObject(
-            ByteStringObject(item.original_bytes) if isinstance(item, TextStringObject) else item
-            for item in copied(writer, reader._ID)
-        )
+        writer._ID = copied(writer, reader._ID)
     return writer

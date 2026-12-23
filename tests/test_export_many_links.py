@@ -4,13 +4,16 @@
 """
 
 import io
+import zlib
 
 import pytest
 
-from tests.test_export import pypdf
-from tests.test_export_odd_pages import MEDIA, numbered, stream
+from tests.test_export import export, make_client, pypdf, run
+from tests.test_export_left_out import insides
+from tests.test_export_odd_pages import MEDIA, area_of, import_pdf, numbered, stream
 from tests.test_export_over_annotations import BLOCK, OVER, assert_on_top, form
 from tests.test_export_partial_form import assert_same_picture, both_views, exported
+from whiteboard import pdfcopy, pdfpages
 
 DEEP = 1500
 NOTE = b"<</Type/Annot/Subtype/Square/F 4/Rect[100 400 300 440]/AP<</N 4 0 R>>>>"
@@ -67,13 +70,13 @@ def book(pages=300, links=20):
     return numbered(objects)
 
 
-def tree(depth):
-    """两页，挂在 ``depth`` 层深的页面树上：一份一份接起来的 PDF 会这样。"""
+def tree(depth, look=b"/AP<</N 4 0 R>>", acroform=b""):
+    """两页，挂在 ``depth`` 层深的页面树上：一份一份接起来的 PDF 会这样。第 1 页有一个域，外观是 ``look``。"""
     objects = {
-        1: b"<</Type/Catalog/Pages 100 0 R/AcroForm<</Fields[5 0 R]>>>>",
+        1: b"<</Type/Catalog/Pages 100 0 R/AcroForm<</Fields[5 0 R]%s>>>>" % acroform,
         3: stream(BLOCK),
         4: form(),
-        5: FIELD.replace(b"300 300 340", b"400 300 440").replace(b"/Parent 1601 0 R", b"/FT/Tx/T(a)/V(b)"),
+        5: b"<</Type/Annot/Subtype/Widget/F 4/Rect[100 400 300 440]/FT/Tx/T(a)/V(MMMMMMMM)%s>>" % look,
     }
     page = b"<</Type/Page/Parent %d 0 R/Contents 3 0 R/Resources<<>>/Annots[%s]>>"
     objects[10], objects[11] = page % (99 + depth, b"5 0 R"), page % (100, b"")
@@ -169,3 +172,156 @@ def test_every_link_of_a_long_document_still_goes_to_its_page(tmp_path, way, pag
                 target = want["/Dest"][0].idnum - 1000
                 assert ("/Dest" in link) == (target < pages)
                 assert target >= pages or numbers[link["/Dest"][0].idnum] == target
+
+
+# ------------------------------------------------------------------ 整份导出
+
+
+def full(encoded):
+    """目录里、文档信息里该有的都有的一份 PDF。``encoded`` 是一段带 /DecodeParms 的数据。"""
+    xmp = b"<x:xmpmeta xmlns:x='adobe:ns:meta/'>XMP-HERE</x:xmpmeta>"
+    images = (
+        b"<</Type/XObject/Subtype/Image/Width 4/Height 4/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/FlateDecode"
+    )
+    parms = b"/DecodeParms<</Predictor 15/Colors 3/Columns 4>>"
+    data = numbered(
+        {
+            1: b"<</Type/Catalog/Pages 2 0 R/Lang 14 0 R/Metadata 8 0 R/Names<</EmbeddedFiles<</Names[(a.txt) 9 0 R]>>>>>>",
+            2: b"<</Type/Pages/Kids[6 0 R]/Count 1>>",
+            6: b"<</Type/Pages/Kids[3 0 R]/Count 1/Parent 2 0 R>>",
+            3: b"<</Type/Page/Parent 6 0 R/Contents 4 0 R/Rotate 13 0 R/Resources<</XObject<</I 5 0 R>>>>%s>>" % MEDIA,
+            4: stream(b"q 200 0 0 200 100 200 cm /I Do Q"),
+            5: stream(encoded).replace(b"<<", images + parms, 1),
+            7: b"<</Title 12 0 R/Author(WRITER)/Producer(P)>>",
+            8: stream(xmp).replace(b"<<", b"<</Type/Metadata/Subtype/XML", 1),
+            9: b"<</Type/Filespec/F(a.txt)/UF(a.txt)/EF<</F 10 0 R>>>>",
+            10: stream(b"ATTACHED").replace(b"<<", b"<</Type/EmbeddedFile", 1),
+            12: b"(HEADING)",
+            13: b"90",
+            14: b"(zh-CN)",
+        }
+    )
+    return data.replace(b"/Root 1 0 R", b"/Root 1 0 R/Info 7 0 R/ID[<414243FF> <41424344>]")
+
+
+def test_a_whole_export_has_everything_the_original_has(tmp_path):
+    row = b"\x01" + b"\xff\0\0" + b"\0\0\0" * 3  # 预测方式 1：和左边的一样，不照参数还原就不是红的
+    data = full(zlib.compress(row * 4))
+    body, (screen,) = exported(tmp_path, data, "whole", ways={"whole": (None, None, [0])})
+    assert area_of(screen, "#ff0000") is not None
+    assert_same_picture(both_views(body)[1], screen, "图和旋转")
+    reader = pypdf.PdfReader(io.BytesIO(body))
+    assert (reader.metadata.title, reader.metadata.author) == ("HEADING", "WRITER")
+    assert reader.trailer["/ID"][0].original_bytes == b"ABC\xff"
+    root = reader.trailer["/Root"]
+    assert root["/Lang"] == "zh-CN"
+    assert b"XMP-HERE" in root["/Metadata"].get_data()
+    assert reader.attachments == {"a.txt": [b"ATTACHED"]}
+    page = reader.pages[0]
+    assert page["/Rotate"] == 90 and page["/Parent"] == root["/Pages"]
+
+
+# ------------------------------------------------------------------ 每一处拷贝都不递归、不多带
+
+GREEN = "#00ff00"
+LETTERS = b"/DR<</Font<</Helv<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>%s>>>>/NeedAppearances true"
+DRAWN = b"/DA(/Helv 24 Tf 0 1 0 rg)"  # 没有外观，屏幕上看到的是 pdfium 画的
+
+
+def assert_painted_under_the_ink(body, screen):
+    """域画进了页面：不画表单域的阅读器里也在，位置和屏幕上一样。"""
+    assert area_of(screen, GREEN) is not None
+    painted = area_of(both_views(body)[0], GREEN)
+    assert painted == pytest.approx(area_of(screen, GREEN), abs=2)
+
+
+def test_a_field_deep_in_the_page_tree_is_painted_under_the_ink(tmp_path):
+    data = tree(400, DRAWN, LETTERS % b"")
+    body, screens = exported(tmp_path, data, "whole", [(0, OVER)], ways=WAYS)
+    assert_painted_under_the_ink(body, screens[0])
+
+
+@pytest.mark.parametrize("way", ["whole", "one"])
+def test_a_field_with_long_chains_behind_its_look_is_painted_under_the_ink(tmp_path, way):
+    """外观的资源里连着一千多层的东西。"""
+    look = form(b"/Tx BMC EMC", b"/BBox[0 0 200 40]/Resources<</Properties<</Deep 100 0 R>>>>")
+    widget = (
+        b"<</Type/Annot/Subtype/Widget/F 4/Rect[100 400 300 440]/FT/Tx/T(a)/V(MMMMMMMM)/AP<</N 99 0 R>>%s>>" % DRAWN
+    )
+    data = two_pages(ring(b"<</Mine %d 0 R>>"), root=b"/AcroForm<</Fields[5 0 R]" + LETTERS % b"" + b">>", note=widget)
+    data = with_object(data, 99, look)
+    body, screens = exported(tmp_path, data, way, [(0, OVER)], ways=WAYS)
+    assert_painted_under_the_ink(body, screens[0])
+
+
+def with_object(data, number, body):
+    """追加保存一个对象。"""
+    previous = int(data[data.rindex(b"startxref") + 9 :].split()[0])
+    data += b"\n"
+    at = len(data)
+    data += b"%d 0 obj\n%s\nendobj\n" % (number, body)
+    table = b"xref\n%d 1\n%010d 00000 n \ntrailer\n<</Size 9999/Root 1 0 R/Prev %d>>\nstartxref\n%d\n%%%%EOF"
+    return data + table % (number, at, previous, len(data))
+
+
+@pytest.mark.parametrize("place", ["form", "parent"])
+def test_long_chains_in_a_form_come_along_with_one_page(tmp_path, place):
+    """只导出一页时，表单和上级域里另外的内容照抄，连着多少层都行。"""
+    mine = {"form": b"", "parent": b"", place: b"/Mine 100 0 R"}
+    more = ring(b"[(DEEP) %d 0 R]") + [
+        b"<</Type/Annot/Subtype/Widget/F 4/Rect[100 300 300 340]/Parent 1601 0 R/AP<</N 4 0 R>>>>",
+        b"<</FT/Tx/T(a)/V(b)/Kids[1600 0 R]%s>>" % mine["parent"],
+    ]
+    root = b"/AcroForm<</Fields[1601 0 R]%s>>" % mine["form"]
+    body, screens = exported(tmp_path, two_pages(more, annots=b" 1600 0 R", root=root), "one", ways=WAYS)
+    assert_same_picture(both_views(body)[1], screens[0], place)
+    assert insides(body).count(b"(DEEP)") == len(more) - 2
+
+
+def test_other_fields_named_in_a_parent_do_not_come_along(tmp_path):
+    """上级域里另外的内容照抄，里面指着别的域的上级、下级时不跟过去。"""
+    more = [
+        b"<</Type/Annot/Subtype/Widget/F 4/Rect[100 300 300 340]/Parent 101 0 R/AP<</N 4 0 R>>>>",
+        b"<</FT/Tx/T(a)/V(b)/Kids[100 0 R]/Mine 102 0 R>>",
+        b"<</Kept(KEPT)/Kids[103 0 R]/Parent 103 0 R/P 103 0 R>>",
+        b"<</X(SECRET)>>",
+    ]
+    data = two_pages(more, annots=b" 100 0 R", root=b"/AcroForm<</Fields[101 0 R]>>")
+    body, _ = exported(tmp_path, data, "one", ways=WAYS)
+    assert b"KEPT" in insides(body) and b"SECRET" not in insides(body)
+
+
+def test_a_number_or_text_with_its_own_number_is_copied():
+    """单独占一个编号的数字、文字：拷贝以后，原件里的那个还是原件的。"""
+    reader = pdfpages.open_reader(io.BytesIO(full(b"")))
+    writer = pdfcopy.whole(reader)
+    for number in (12, 13, 14):
+        assert reader.get_object(number).indirect_reference.pdf is reader
+    assert writer.metadata.title == "HEADING"
+
+
+def test_private_data_does_not_come_along_with_one_page(tmp_path):
+    """软件自己存在页面上、表单里的私有数据，可能有整份文档的内容。"""
+    private = b"/PieceInfo<</App<</Private 100 0 R>>>>"
+    more = [b"(SECRET)", form(BLOCK, b"/BBox[0 0 400 600]/Resources<<>>" + private)]
+    page = b"/Mine<</X 101 0 R%s>>" % private + private
+    data = two_pages(more, page=page)
+    assert b"(SECRET)" in insides(exported(tmp_path, data, "one", ways={"one": (None, None, [0, 1])})[0])
+    (tmp_path / "one").mkdir()
+    body, _ = exported(tmp_path / "one", data, "one", ways=WAYS)
+    assert b"SECRET" not in insides(body) and b"/Mine" in insides(body)
+
+
+def test_an_old_pypdf_is_named_instead_of_the_file(tmp_path, monkeypatch):
+    """从源码运行、更新以后没有重装依赖：说缺的是什么，不说用户的文件坏了。"""
+    monkeypatch.delattr(pypdf, "apply_configuration")
+
+    async def main():
+        async with make_client(tmp_path) as (client, _app):
+            board = await import_pdf(client, two_pages([]))
+            response = await export(client, board, format="pdf")
+            return response.status, await response.text()
+
+    status, text = run(main())
+    assert status >= 400
+    assert "pip install -r requirements.txt" in text and "损坏" not in text
