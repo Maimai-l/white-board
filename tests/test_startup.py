@@ -462,7 +462,14 @@ def slow_backup_of(name, monkeypatch):
         return real(config, version, tell, cancelled)
 
     monkeypatch.setattr(backup, "backup_if_upgraded", wait)
-    monkeypatch.setattr(app, "PATIENCE", 0.05)
+    monkeypatch.setattr(app, "PATIENCE", 20)  # 第一次打开等到服务端真的好了
+    real_change = app.NativeApi.choose_data_dir
+
+    def change(api):
+        app.PATIENCE = 0.05  # 换目录时很快就说正在备份
+        return real_change(api)
+
+    monkeypatch.setattr(app.NativeApi, "choose_data_dir", change)
     return go
 
 
