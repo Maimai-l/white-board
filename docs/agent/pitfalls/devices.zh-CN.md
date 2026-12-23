@@ -43,3 +43,8 @@
 - **服务端一个客户端编号只给最新的那条连接发广播**：编号要每个打开着的页面一个，不能一台设备一个。
 - **要页面不经过 `pagehide` 就没了，在 Chromium 里打开 `chrome://crash`**（`test_refresh.py` 的 `leave_and_return`）；
   `Page.crash` 这条 CDP 命令一直等不到应答，会卡住测试。
+- **在测试 Mac 上试 Sparkle 自带的更新**：`cd ~/projects/whiteboard/.wt/rel; bash sparkle_up.sh <alpha|stable> <目标构建号> <工作目录名>`，
+  从 1.3.0 正式版开始，自动下载、退出后装上，再逐笔对照，约半分钟；`SRC=<别的 Whiteboard.app>` 换起点。
+  Sparkle 的设置（上次检查时间、自动下载）由系统按用户保存，不随 `HOME` 走：同一台机器上一小时内（正式版一天内）不会检查第二次，
+  正式版也不会自己下载。脚本用启动参数临时指定（`-SUAutomaticallyUpdate YES`、`-SULastCheckTime` 加 XML plist 写法的日期），
+  应用会忽略不认识的参数。
