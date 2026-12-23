@@ -114,3 +114,21 @@ def test_shutdown_is_quick_even_with_a_live_websocket(tmp_path):
     server.stop()
     elapsed = time.monotonic() - started
     assert elapsed < 3, f"关闭耗时 {elapsed:.1f}s，长连接又把关服务拖住了"
+
+
+def test_stopping_logs_changes_to_the_space_that_were_never_saved(tmp_path, caplog):
+    """space.json 一直读不出来：这期间的改动存不下来，退出时日志里要写明是哪些。"""
+    config = make_config(tmp_path, 8498)
+    config.data_dir.mkdir(parents=True)
+    (config.data_dir / "space.json").mkdir()  # 读它就出错
+    server = ServerThread(config, advertise=False)
+    server.start()
+
+    async def rename():
+        server.hub.core.storage.kv.set("order", ["x"])
+
+    try:
+        server.run_coroutine(rename()).result(10)
+    finally:
+        server.stop()
+    assert "KeyValue.close" in caplog.text and "没有存上：order" in caplog.text
