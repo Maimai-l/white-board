@@ -11,6 +11,8 @@ import io
 
 from PIL import Image, ImageChops
 
+import pytest
+
 from e2e.support import open_mac, open_pages, pick_pixel_eraser, wait_strokes
 
 TOOL = '#toolbar [role="radio"][aria-label="{}"]'
@@ -104,6 +106,7 @@ def screen(page, clip):
 # ------------------------------------------------------------------- 点选、悬停
 
 
+@pytest.mark.webkit
 def test_a_click_selects_one_stroke_and_a_click_on_paper_lets_go(browser, server):
     mac, _ = two_strokes(browser, server)
     assert mac.is_hidden(STRIP)
@@ -119,6 +122,7 @@ def test_a_click_selects_one_stroke_and_a_click_on_paper_lets_go(browser, server
     assert mac.is_hidden(STRIP)
 
 
+@pytest.mark.webkit
 def test_pointing_at_ink_or_text_outlines_it(browser, server):
     mac, _ = with_text(browser, server)
     mac.click(TOOL.format("钢笔"))
@@ -196,6 +200,7 @@ def test_shift_click_adds_and_takes_away(browser, server):
     assert outline["y"] > 400
 
 
+@pytest.mark.webkit
 def test_dragging_inside_a_group_moves_it_all_and_a_click_picks_one(browser, server):
     mac, other = two_strokes(browser, server)
     mouse_path(mac, [(240, 240), (480, 240), (480, 560), (240, 560), (240, 240)], steps=8)
@@ -216,6 +221,7 @@ def test_dragging_inside_a_group_moves_it_all_and_a_click_picks_one(browser, ser
 # ------------------------------------------------------------------- 选项条：复制、删除
 
 
+@pytest.mark.webkit
 def test_the_strip_copies_and_deletes_the_selection(browser, server):
     mac, other = two_strokes(browser, server)
     mouse_path(mac, [(240, 240), (480, 240), (480, 560), (240, 560), (240, 240)], steps=8)
@@ -248,6 +254,7 @@ def test_the_count_follows_when_another_device_erases_some(browser, server):
     mac.wait_for_function("() => document.querySelector('#props .strip-note').textContent === '已选 1 项'")
 
 
+@pytest.mark.webkit
 def test_a_right_click_selects_what_is_under_the_pointer(browser, server):
     mac, other = two_strokes(browser, server)
     mac.mouse.click(*ON_FIRST, button="right")
@@ -326,6 +333,7 @@ def test_dragging_a_corner_of_the_text_scales_the_letters(browser, server):
     other.wait_for_function("(fs) => whiteboard.state.strokes[0].fs === fs", arg=before["fs"])
 
 
+@pytest.mark.webkit
 def test_dragging_a_side_of_the_text_only_changes_where_it_wraps(browser, server):
     line = "物体的加速度与所受合力成正比，与质量成反比"
     mac, other = with_text(browser, server, line, at=(500, 300))
@@ -340,6 +348,7 @@ def test_dragging_a_side_of_the_text_only_changes_where_it_wraps(browser, server
     assert text_of(other)["fs"] == fs
 
 
+@pytest.mark.webkit
 def test_text_is_dragged_by_the_select_tool_and_two_clicks_edit_it(browser, server):
     mac, other = with_text(browser, server)
     before = text_of(other)["p"]
@@ -416,6 +425,7 @@ def test_the_text_tool_sets_up_the_next_text_before_typing(browser, server):
     assert made["color"] == "#34c759" and made["b"] == [0, 2]
 
 
+@pytest.mark.webkit
 def test_changing_options_while_typing_does_not_end_the_typing(browser, server):
     mac, other = open_pages(browser, server.port)
     mac.click(TOOL.format("文字"))

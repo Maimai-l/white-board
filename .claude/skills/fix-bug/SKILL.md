@@ -11,7 +11,8 @@ description: 修用户报的 bug：先写会失败的黑盒测试，再修，再
    写法和坑见 `docs/agent/pitfalls/tests.zh-CN.md`。
 3. **找到原因再改。** 能说清为什么会这样、为什么以前没发现。同样的写法别处还有没有，一起看。
 4. **修**，测试通过，`make fast` 通过。
-5. **加重放**：在 `tools/bug_replay.py` 加一条，跑 `make replay REPLAY=<id>`，撤掉修复时测试必须失败。
+5. **加重放**：新建 `tools/replays/<id>.py`，写 `BUG`、`FILE`、`OLD`、`NEW`、`TESTS` 五项（格式见 `tools/bug_replay.py` 开头，
+   别的文件不用动），跑 `make replay REPLAY=<id>`，撤掉修复时测试必须失败。
 6. **更新日志**：`changelog.d/<分支短名>.md` 的 `### Fixed`，只写用户看到的现象。
 7. 重现不出来的，不猜着改：补日志，日志要能回答哪台、什么时候、收到什么，并写测试证明日志真的会写出来；
    在 backlog 里记下还缺什么证据。

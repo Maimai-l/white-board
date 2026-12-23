@@ -19,6 +19,9 @@ Image = pytest.importorskip("PIL.Image")
 ImageChops = pytest.importorskip("PIL.ImageChops")
 ImageFilter = pytest.importorskip("PIL.ImageFilter")
 
+# 整个文件都在 WebKit 上再跑一遍（make webkit）
+pytestmark = pytest.mark.webkit
+
 # 屏幕上不被工具栏、状态圆点挡住的一块（CSS 像素）
 AREA = (120, 110, 1060, 700)
 # 画布放回原处、视野停住（连着两帧没动：松手后的惯性也走完了）

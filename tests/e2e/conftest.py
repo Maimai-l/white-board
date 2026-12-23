@@ -36,6 +36,10 @@ def pytest_addoption(parser):
     parser.addoption("--shard", default="", help="k/n：只跑 n 份里的第 k 份（按文件分，见 shard_files）")
 
 
+def pytest_configure(config):
+    config.addinivalue_line("markers", "webkit: 在 WebKit（iPad 的 Safari、Mac 应用的窗口）上再跑一遍，见 make webkit")
+
+
 def pytest_collection_modifyitems(config, items):
     """``--shard 2/3``（或 ``WB_E2E_SHARD=2/3``）：只跑三份里的第二份（CI 把端到端测试分到三台机器上
     并行跑）。按文件分，同一个文件的用例共用一个浏览器（见 browser fixture）。用命令行参数而不只是
