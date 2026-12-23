@@ -12,7 +12,7 @@ import random
 
 import pytest
 
-from e2e.support import open_mac, open_touch, wait_delivered
+from e2e.support import open_mac, open_touch, poll_page, wait_delivered
 
 # 只换掉网，别的都是真的。每台设备的网有几种坏法（见 NETWORK 里的 break）和几种恢复的样子（heal）
 NETWORK = """() => {
@@ -97,13 +97,14 @@ STATE = """() => JSON.stringify(whiteboard.state.strokes.filter((s) => s.tool ==
 KINDS = ["write"] * 10 + ["move", "color", "remove", "new", "undo", "undo", "redo"]
 
 
-def settled(pages):
+def settled(pages, story):
     """都送到了，每台都一样；返回这个样子。"""
     for page in pages:
         wait_delivered(page)
     want = pages[0].evaluate(STATE)
-    for page in pages[1:]:
-        page.wait_for_function(f"(want) => ({STATE})() === want", arg=want)
+    for who, page in enumerate(pages[1:], 1):
+        same = poll_page(page, f"(want) => ({STATE})() === want", arg=want, timeout=10_000)
+        assert same, f"第 {who} 台和第 0 台不一样：\n{page.evaluate(STATE)}\n{want}\n{story}"
     return want
 
 
@@ -142,16 +143,17 @@ def test_whatever_happens_every_device_agrees_and_no_word_is_lost(browser, serve
         for who, page in enumerate(pages):
             if broken[who]:
                 toggle(who)
-        want = settled(pages)
+        story = "\n".join(map(str, log))
+        want = settled(pages, story)
         boxes = json.loads(want)
         words = "".join(box[1] for box in boxes)
-        story = "\n".join(map(str, log)) + f"\n{boxes}"
+        story += f"\n{boxes}"
         lost = written - deleted - set(words)
         assert not lost, f"没人删过的字不见了：{lost}\n{story}"
         assert len(words) == len(set(words)), f"有字重复了\n{story}"
         for page in pages:
             page.evaluate("() => whiteboard.resync()")
-        assert settled(pages) == want, f"再同步一次变了\n{story}"
+        assert settled(pages, story) == want, f"再同步一次变了\n{story}"
 
     for _ in range(3):
         for _ in range(16):

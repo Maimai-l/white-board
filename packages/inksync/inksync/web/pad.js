@@ -1343,8 +1343,9 @@ export class InkPad {
       return;
     }
     const started = performance.now();
-    // 等这一笔写完再换白板时，net 记的已经是下一块的序号：这份缓存不带，回来时取整块
-    const behind = !!this.waiting;
+    // 两种时候这份缓存不带序号，回来时取整块：等这一笔写完再换白板时，net 记的已经是下一块的；改掉、删掉的
+    // 文字框还没有回执时，回执可能在换走之后才到，服务端合出来的不一定是这里的样子
+    const behind = !!this.waiting || this.net.outbox.some((item) => item.base && item.board === this.state.id);
     const payload = {
       meta: this.state.meta,
       strokes: this.state.strokes.map(plainStroke),

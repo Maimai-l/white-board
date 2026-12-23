@@ -180,6 +180,12 @@ export class Net {
     }
     if (target.readonly) msg.readonly = true;
     msg.pending = this._pending();
+    // 发过、回执丢了的文字框：服务端可能收了却没照做（删的时候别人正好改过，框留下），那样没有操作可以补，
+    // 只补操作的话这台上框就一直没有。取整块
+    if (this.outbox.some((item) => item.run && item.base && item.board === msg.board)) {
+      msg.since = 0;
+      msg.epoch = null;
+    }
     return msg;
   }
 

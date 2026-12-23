@@ -478,6 +478,44 @@ def test_a_deleted_box_does_not_come_back_when_its_receipt_was_lost(browser, ser
     assert stroke_count(mac) == 0, "删掉的框又回来了"
 
 
+def test_a_box_kept_against_a_delete_comes_back_on_the_device_that_deleted_it(browser, server):
+    """平板删了框，不知道 Mac 刚改过，所以框留下；这个结果没收到就断了线。连上之后平板上也要有这个框。"""
+    mac, tablet = both_with_a_box(browser, server)
+    tablet.evaluate("() => (whiteboard.net.ws.onmessage = () => {})")
+    rewrite(mac, "别人写的")
+    wait_delivered(mac)
+    delete_box(tablet)
+    write(tablet, "删完接着写的", (300, 400), (600, 460))
+    wait_words(mac, ["别人写的", "删完接着写的"])  # 排在后面的到了，删除就到过了
+    go_offline(tablet)
+    reconnect(tablet)
+    assert_same_boxes(mac, tablet, ["别人写的", "删完接着写的"])
+
+
+def test_a_box_kept_against_a_delete_is_there_when_the_page_opens_the_board_again(browser, server):
+    """页面自己换白板的（嵌入的手写板）：离线时删了框就换到另一块，删除在那块上才送到，而框因为别人改过留着。
+    再打开原来那块，本机缓存里没有这个框，要从服务端取整块。"""
+    mac, other = open_mac(browser, server.port), open_mac(browser, server.port)
+    write(mac, START)
+    wait_text(other, START)
+    wait_delivered(mac)
+    old = current(mac)
+    new = new_board(mac)
+    mac.evaluate("(id) => whiteboard.net.send({ t: 'sel', board: id, id })", old)
+    for page in (mac, other):
+        page.wait_for_function("(id) => whiteboard.state.id === id", arg=old)
+        wait_text(page, START)
+    go_offline(other)
+    delete_box(other)
+    rewrite(mac, "别人写的")
+    wait_delivered(mac)
+    other.evaluate("(id) => { whiteboard.open(id); }", new)
+    other.wait_for_function("(id) => whiteboard.net.boardId === id", arg=new)
+    reconnect(other)
+    other.evaluate("(id) => whiteboard.open(id)", old)
+    wait_words(other, ["别人写的"])
+
+
 def test_a_board_cleared_once_is_not_cleared_again_by_a_resend(browser, server):
     """清空送到了、回执没到就断线：重发不能把 Mac 期间新写的也清掉。"""
     mac, tablet = both_with_a_box(browser, server)
