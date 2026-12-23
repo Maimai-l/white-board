@@ -1,6 +1,6 @@
 # 一键拷贝日志、在 App 里提交反馈
 
-状态：待办　　优先：1　　来源：用户 2026-12-21
+状态：待办　　优先：2　　来源：用户 2026-12-21
 
 设计稿（用户 2026-12-23 定稿）：https://claude.ai/artifact/TCvGRdJyYVjzBHWPxdGS1s
 
