@@ -245,6 +245,19 @@ fn places_in_the_words_are_counted_in_utf16() {
     assert_eq!(a.words("t"), "😀棒的");
 }
 
+/// 旧数据或别的程序给的粗体位置落在一个表情中间：字不能坏。
+#[test]
+fn a_bold_position_inside_an_emoji_leaves_the_text_whole() {
+    for bold in [json!([0, 3]), json!([3, 5]), json!([3, 4])] {
+        let (mut a, mut b) = pair(&[with(text("t", "好的😀吗"), json!({"b": bold}))]);
+        a.write("好的😀吗？");
+        b.write("真好的😀吗");
+        sync(&mut a, &mut b);
+        assert_eq!(a.words("t"), "真好的😀吗？", "{bold}");
+        assert_eq!(b.words("t"), "真好的😀吗？", "{bold}");
+    }
+}
+
 #[test]
 fn broken_messages_are_refused_and_change_nothing() {
     let (mut a, mut b) = pair(&[text("t", "买牛奶"), stroke("s", 0.0)]);

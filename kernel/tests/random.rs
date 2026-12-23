@@ -227,6 +227,11 @@ fn letters(one: &Value) -> BTreeMap<char, usize> {
     out
 }
 
+/// 占几个 UTF-16 位置。
+fn units(words: &[char]) -> usize {
+    words.iter().map(|one| one.len_utf16()).sum()
+}
+
 // ---------------------------------------------------------------- 设备
 
 /// 网页：只靠收到的操作维持自己的一份。
@@ -365,13 +370,14 @@ impl World {
 
     fn replica(&mut self) -> u64 {
         self.replicas += 1;
-        // 打散：Loro 按号的大小决定同一处的先后，不能总是编号小的在前
+        // 打散：yrs 按号的大小决定同一处的先后，不能总是编号小的在前
         Rng(self.replicas).next() >> 1
     }
 
     fn letter(&mut self) -> char {
         self.letters += 1;
-        char::from_u32(0x4e00 + self.letters).unwrap()
+        // 三个里有一个和表情一样占两个 UTF-16 位置
+        char::from_u32(if self.letters.is_multiple_of(3) { 0x20000 } else { 0x4e00 } + self.letters).unwrap()
     }
 
     fn now(&mut self, d: usize) -> u64 {
@@ -501,7 +507,7 @@ impl World {
                     let ins: String = new.iter().collect();
                     return self.act(
                         d,
-                        json!({"op": "splice", "id": one["id"], "at": at, "del": end - at, "ins": ins}),
+                        json!({"op": "splice", "id": one["id"], "at": units(&words[..at]), "del": units(&words[at..end]), "ins": ins}),
                         true,
                     );
                 }
@@ -525,7 +531,8 @@ impl World {
             }
             Bold(d, which, place) => {
                 let Some(one) = self.pick(d, which, true) else { return Ok(()) };
-                let length = one["x"].as_str().unwrap().chars().count();
+                // 位置可能落在占两个位置的字中间
+                let length = one["x"].as_str().unwrap().encode_utf16().count();
                 if length == 0 {
                     return Ok(());
                 }
@@ -950,6 +957,9 @@ fn kept() {
         // 发的那台断电丢了改动，别人手里的那一份每次同步都要再送一遍
         (3, &[NewBox(0, 2), Offer(2, 0), Offer(0, 2), Offer(0, 2), Deliver(1, 47, 1), Deliver(1, 24, 2), Deliver(2, 1, 2),
               Crash(0), Type(2, 58, 3, 0, 2), Offer(2, 1), Deliver(1, 0, 0), Crash(1), Crash(2)]),
+        // 粗体的位置落在占两个位置的字中间：两边合并之后这个字变成两个「�」
+        (3, &[NewBox(1, 3), Type(1, 52, 43, 0, 1), Type(1, 48, 29, 1, 2), Offer(1, 2), Type(1, 18, 9, 3, 2), Deliver(0, 19, 0),
+              Bold(0, 24, 11)]),
     ];
     for (devices, steps) in kept {
         run(*devices, steps, 0).unwrap();

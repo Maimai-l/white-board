@@ -1,6 +1,6 @@
 """把内核故意改坏一处，看测试抓不抓得住。在临时目录的副本里改，不动这里的源码。
 
-    python kernel/tests/mutations.py              # 全部，第一次要多编译一遍 Loro
+    python kernel/tests/mutations.py              # 全部，第一次要多编译一遍依赖
     python kernel/tests/mutations.py 没动过的字也删了重打
 
 有一处没有测试失败，退出码就是 1。源码改了、对不上要换的那一句时直接报错。"""
@@ -15,6 +15,7 @@ from pathlib import Path
 KERNEL = Path(__file__).resolve().parent.parent
 # 名字: (文件, 原来的, 改坏的)
 MUTATIONS = {
+    "粗体的位置把一个字切成两半": ("src/item.rs", "        whole.push(start);", "        whole.push(place);"),
     "删除不看见没见过": (
         "src/item.rs",
         "        !self.seen.covers(&self.edits)",

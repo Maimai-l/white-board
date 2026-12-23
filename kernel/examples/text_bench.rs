@@ -1,7 +1,6 @@
-//! 文字框：一个字一个字打出来之后有多大、打一个字要多久、合一次要多久。两个库各跑一遍：
+//! 文字框：一个字一个字打出来之后有多大、打一个字要多久、合一次要多久。
 //!
 //!     cargo run --release --example text_bench
-//!     cargo run --release --example text_bench --no-default-features --features yrs
 
 use std::hint::black_box;
 use std::time::Instant;

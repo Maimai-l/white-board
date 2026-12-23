@@ -167,10 +167,23 @@ fn offsets(raw: Option<&Value>, length: usize, pairs: bool) -> Vec<u32> {
     read().unwrap_or_default()
 }
 
-/// 首尾相接的粗体段并成一段，这样同样的粗体只有一种写法。
-fn joined(ranges: Vec<u32>) -> Vec<u32> {
-    let mut out: Vec<u32> = Vec::with_capacity(ranges.len());
-    for range in ranges.chunks_exact(2) {
+/// 粗体只留一种写法：首尾相接的并成一段；落在一个字中间的位置（表情占两个）算在这个字前面，和页面画的一样。
+/// 照原样交给合并库会把这个字切成两半，变成「�」。
+fn tidy(plain: &str, ranges: Vec<u32>) -> Vec<u32> {
+    let mut whole = Vec::with_capacity(ranges.len());
+    let (mut chars, mut start, mut end) = (plain.chars(), 0, 0);
+    for place in ranges {
+        while end <= place {
+            let Some(one) = chars.next() else {
+                start = end;
+                break;
+            };
+            (start, end) = (end, end + one.len_utf16() as u32);
+        }
+        whole.push(start);
+    }
+    let mut out: Vec<u32> = Vec::with_capacity(whole.len());
+    for range in whole.chunks_exact(2).filter(|one| one[0] < one[1]) {
         match out.last_mut() {
             Some(last) if *last == range[0] => *last = range[1],
             _ => out.extend(range),
@@ -232,7 +245,7 @@ impl Draft {
             font: Num(raw.get("fs").and_then(Value::as_f64).unwrap_or(18.0).clamp(1.0, 4000.0)),
             auto,
             breaks: if auto { Vec::new() } else { offsets(raw.get("br"), length, false) },
-            bold: joined(offsets(raw.get("b"), length, true)),
+            bold: tidy(&plain, offsets(raw.get("b"), length, true)),
             plain,
         })))
     }

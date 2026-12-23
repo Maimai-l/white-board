@@ -1,21 +1,16 @@
 //! 文字框里的字。每个框自己一份合并库的文档，平时只留编码后的字节和算好的纯文字：打开白板、画、导出都不碰库，
 //! 真的有两台同时改了同一个框才载入合并。字节里总带着这个框的全部历史，所以收到就能合，不用等前面的消息。
 //!
-//! 只有 `loro.rs` 和 `yrs.rs` 用库，编译时选一个（README.zh-CN.md「用不用 Loro」）。两个都提供一个 `Doc`：
-//! `new`、`load`、`insert`、`remove`、`bold`、`import`、`read`、`export`，位置都按 UTF-16 数。
+//! 只有 `doc.rs` 用库（yrs，README.zh-CN.md「为什么是 yrs」），换库只改它。它提供一个 `Doc`：`new`、`load`、`insert`、
+//! `remove`、`bold`、`import`、`read`、`export`，位置都按 UTF-16 数。
 
 mod diff;
-#[cfg(feature = "loro")]
-#[path = "loro.rs"]
-mod engine;
-#[cfg(not(feature = "loro"))]
-#[path = "yrs.rs"]
-mod engine;
+mod doc;
 
 use std::sync::Arc;
 
 use crate::clock::{Dots, Stamp};
-use engine::Doc;
+use doc::Doc;
 
 /// 粗体的标记
 const BOLD: &str = "b";

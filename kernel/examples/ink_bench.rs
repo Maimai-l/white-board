@@ -1,9 +1,8 @@
-//! 笔迹放进 Loro 还是用自己的集合：量存盘大小、载入、一笔要多久、占多少内存。
+//! 笔迹：量存盘大小、载入、一笔要多久、占多少内存。和放进合并库的比较见 README.zh-CN.md「笔迹为什么不放进库」。
 //!
 //!     cargo run --release --example ink_bench            # 5000 和 5 万笔
 //!     cargo run --release --example ink_bench -- 1000    # 自己给笔数
 //!
-//! 三种放法：自己的集合；Loro 里一笔一个 Map（每个字段各合各的）；Loro 里一笔一段字节（只能整笔合）。
 //! 时间取多次的中位数。内存数的是分配器手里还没还的字节。
 
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -12,7 +11,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
-use loro::{ExportMode, LoroDoc, LoroMap, LoroValue};
 use serde_json::{json, Value};
 use whiteboard_kernel::board::{Board, Receipt};
 use whiteboard_kernel::clock::{Clock, Stamp};
@@ -122,13 +120,13 @@ fn read(blob: &[u8]) -> usize {
     board.shown().iter().map(points).sum()
 }
 
-fn own(strokes: &[Value], extra: &[Value]) -> Vec<f64> {
+fn measure(strokes: &[Value], extra: &[Value]) -> Vec<f64> {
     let now = 1_790_000_000_000;
     let mut clock = Clock::new(1);
     let mut board = Board::new("b", "e".into(), Meta::create(&json!({}), Stamp::from_ms(1, 1), 0.0).unwrap());
     let all = |kind: &str, some: &[Value]| json!({"op": kind, "strokes": some});
     board.apply("", &all("add", strokes), &Value::Null, &mut clock, now);
-    // 历史只给网页补发用，满了就固定那么大；这里清掉，和 Loro 比内容本身
+    // 历史只给网页补发用，满了就固定那么大；这里清掉，只量内容本身
     let blob = encode(&board);
     let mut out = vec![blob.len() as f64 / 1e6, time(5, || encode(&board)), time(9, || read(&blob))];
     let (loaded, bytes) = memory(|| decode(&blob, "e".into()).unwrap());
@@ -170,108 +168,6 @@ fn bytes(one: &Value) -> Vec<u8> {
     points::encode(&one["p"].as_array().unwrap().iter().map(|n| n.as_f64().unwrap()).collect::<Vec<_>>()).unwrap()
 }
 
-/// `fields`：一笔一个 Map；不然一笔一段字节。
-fn in_loro(strokes: &[Value], extra: &[Value], fields: bool) -> Vec<f64> {
-    let put = |all: &LoroMap, n: usize, one: &Value| {
-        let id = one["id"].as_str().unwrap();
-        if fields {
-            let stroke = all.insert_container(id, LoroMap::new()).unwrap();
-            stroke.insert("t", "pen").unwrap();
-            stroke.insert("c", one["color"].as_str().unwrap()).unwrap();
-            stroke.insert("w", 3.0).unwrap();
-            stroke.insert("d", one["dev"].as_str().unwrap()).unwrap();
-            stroke.insert("n", n as i64).unwrap();
-            stroke.insert("p", bytes(one)).unwrap();
-        } else {
-            let mut whole = json!(["pen", one["color"], 3.0, one["dev"], n]).to_string().into_bytes();
-            whole.extend(bytes(one));
-            all.insert(id, whole).unwrap();
-        }
-    };
-    let shift = |all: &LoroMap, n: usize, one: &Value| {
-        if fields {
-            let id = one["id"].as_str().unwrap();
-            let stroke = all.get(id).unwrap().into_container().unwrap().into_map().unwrap();
-            stroke.insert("p", bytes(one)).unwrap();
-        } else {
-            put(all, n, one);
-        }
-    };
-    let load = |blob: &[u8]| {
-        let doc = LoroDoc::new();
-        doc.import(blob).unwrap();
-        doc
-    };
-    let read = |blob: &[u8]| {
-        let LoroValue::Map(all) = load(blob).get_map("s").get_deep_value() else { panic!("不是 Map") };
-        let of = |one: &LoroValue| match one {
-            LoroValue::Map(stroke) => points::decode(stroke["p"].as_binary().unwrap()).unwrap().len(),
-            LoroValue::Binary(whole) => {
-                let head = whole.iter().position(|one| *one == b']').unwrap() + 1;
-                points::decode(&whole[head..]).unwrap().len()
-            }
-            _ => 0,
-        };
-        all.values().map(of).sum::<usize>()
-    };
-    let save = |doc: &LoroDoc| doc.export(ExportMode::Snapshot).unwrap();
-    // 只留现在的状态，不留历史：再旧的并发改动就合不进来了
-    let shallow = |doc: &LoroDoc| {
-        let frontiers = doc.oplog_frontiers();
-        doc.export(ExportMode::shallow_snapshot(&frontiers)).unwrap().len() as f64 / 1e6
-    };
-    let doc = LoroDoc::new();
-    let all = doc.get_map("s");
-    strokes.iter().enumerate().for_each(|(n, one)| {
-        put(&all, n, one);
-        doc.commit();
-    });
-    let blob = save(&doc);
-    eprintln!("  不留历史：画完 {:.2} MB", shallow(&doc));
-    let mut out = vec![blob.len() as f64 / 1e6, time(5, || save(&doc)), time(9, || read(&blob))];
-    let (doc, bytes) = memory(|| {
-        let doc = load(&blob);
-        // 取过一遍的样子：载入时是压着的，画出来就得解开
-        black_box(doc.get_deep_value());
-        doc
-    });
-    out.push(bytes);
-    let other = load(&blob);
-    let all = doc.get_map("s");
-    let (mut drawn, mut scanned, mut merged, mut size) = (Vec::new(), Vec::new(), Vec::new(), 0);
-    for (n, one) in extra.iter().enumerate() {
-        let have = doc.oplog_vv();
-        drawn.push(time(1, || {
-            put(&all, strokes.len() + n, one);
-            doc.commit();
-        }));
-        let mut blob = Vec::new();
-        scanned.push(time(1, || blob = doc.export(ExportMode::updates(&have)).unwrap()));
-        size = size.max(blob.len());
-        merged.push(time(1, || other.import(&blob).unwrap()));
-    }
-    for mut all in [drawn, scanned, merged] {
-        all.sort_by(f64::total_cmp);
-        out.push(all[all.len() / 2] * 1000.0);
-    }
-    out.insert(6, size as f64);
-    let mut by = 0.0;
-    out.push(time(10, || {
-        by += 1.0;
-        strokes.iter().enumerate().for_each(|(n, one)| shift(&all, n, &moved(one, by)));
-        doc.commit();
-    }));
-    let blob = save(&doc);
-    eprintln!("  不留历史：挪 10 次后 {:.2} MB", shallow(&doc));
-    out.extend([blob.len() as f64 / 1e6, time(5, || read(&blob))]);
-    strokes.iter().step_by(2).for_each(|one| all.delete(one["id"].as_str().unwrap()).unwrap());
-    doc.commit();
-    let blob = save(&doc);
-    eprintln!("  不留历史：擦掉一半后 {:.2} MB", shallow(&doc));
-    out.extend([blob.len() as f64 / 1e6, time(5, || read(&blob))]);
-    out
-}
-
 fn main() {
     let counts: Vec<usize> = std::env::args().skip(1).map(|one| one.parse().expect("笔数")).collect();
     for count in if counts.is_empty() { vec![5000, 50_000] } else { counts } {
@@ -284,16 +180,9 @@ fn main() {
         let file = wbz::export(&board).len();
         drop(board);
         println!("\n{count} 笔：点本身 {:.2} MB，现在的 .wbz {:.2} MB\n", raw as f64 / 1e6, file as f64 / 1e6);
-        eprintln!("自己的集合");
-        let first = own(&strokes, &extra);
-        eprintln!("Loro，一笔一个 Map");
-        let second = in_loro(&strokes, &extra, true);
-        eprintln!("Loro，一笔一段字节");
-        let third = in_loro(&strokes, &extra, false);
-        println!("| | 自己的集合 | Loro，一笔一个 Map | Loro，一笔一段字节 |\n| --- | ---: | ---: | ---: |");
-        for (i, name) in COLUMNS.iter().enumerate() {
-            let show = |n: f64| if n >= 100.0 { format!("{n:.0}") } else { format!("{n:.2}") };
-            println!("| {name} | {} | {} | {} |", show(first[i]), show(second[i]), show(third[i]));
+        println!("| | |\n| --- | ---: |");
+        for (name, n) in COLUMNS.iter().zip(measure(&strokes, &extra)) {
+            println!("| {name} | {} |", if n >= 100.0 { format!("{n:.0}") } else { format!("{n:.2}") });
         }
     }
 }

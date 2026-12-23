@@ -12,26 +12,15 @@ name = "whiteboard_kernel"
 # cdylib 给 Python，staticlib 给 Swift
 crate-type = ["rlib", "cdylib", "staticlib"]
 
-[features]
-# 合文字用哪个库，二选一：--no-default-features --features yrs 换成 yrs
-default = ["loro"]
-loro = ["dep:loro"]
-yrs = ["dep:yrs"]
-
 [dependencies]
-# 锁死小版本：两台设备用不同版本时行为要先验证过才能升
-loro = { version = "=1.21.2", default-features = false, optional = true }
-yrs = { version = "=0.28.2", optional = true }
+# 合文字的库（README.zh-CN.md「为什么是 yrs」）。锁死小版本：两台设备用不同版本时行为要先验证过才能升
+yrs = "=0.28.2"
 serde = "1"
 # float_roundtrip：.wbz 里的小数读进来再写出去要一模一样
 serde_json = { version = "1", features = ["float_roundtrip", "raw_value"] }
 smallvec = "1"
 flate2 = "1"
 base64 = "0.22"
-
-[[example]]
-name = "ink_bench"
-required-features = ["loro"]
 
 [profile.release]
 lto = "thin"
