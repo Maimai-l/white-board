@@ -21,6 +21,7 @@ import asyncio
 import hashlib
 import hmac
 import logging
+import re
 import secrets
 import time
 import zlib
@@ -50,7 +51,10 @@ EPOCH_TTL = 30 * 86400
 EPOCH_RENEW = 86400
 # 记住最近这么多个收下的操作编号，见 Hub._remember
 APPLIED_HISTORY = 20000
-MAX_CID = 128
+# 操作编号的样子。会存进白板文件，所以只记得住这样的；别的样子照样做，只是重发时认不出来
+CID_RE = re.compile(r"[!-~]{1,128}")
+# 一条消息的 ``pending`` 里最多认领这么多个，见 Hub.open
+MAX_CLAIMS = 5000
 # 合并一条消息里的文字框最多比多少步（textmerge.Work）：前一个数以内直接合，约 10 毫秒；超过的拿到别的线程里
 # 合，别的设备照常收发，最多约 2 秒。合的时候框又变了就重来，这么多次还不行就地用便宜的办法合
 MERGE_STEPS = 20_000
@@ -99,7 +103,7 @@ class BoardRuntime:
         self.strokes: "OrderedDict[str, Dict[str, Any]]" = OrderedDict((s["id"], s) for s in strokes)
         self.seq = seq
         # 这份内容里已经算上的操作编号，旧的在前。和内容在同一次写盘里存下，见 Hub._remember
-        self.cids: Dict[str, None] = dict.fromkeys(cids)
+        self.cids: "OrderedDict[str, None]" = OrderedDict.fromkeys(cids)
         self.ops: Deque[Dict[str, Any]] = deque(maxlen=OPS_HISTORY)
         self.next_n = max((s.get("n", 0) for s in strokes), default=-1) + 1
         self.version = 0  # 每次改动加一
@@ -365,9 +369,9 @@ class Hub:
         # 这次运行的编号，随 hello 的应答发出去：客户端靠它知道服务端还记不记得以前收过什么
         self.run = models.new_id()
         # 收下的操作的 cid，旧的在前，见 _remember
-        self._applied: Dict[str, None] = {}
+        self._applied: "OrderedDict[str, str]" = OrderedDict()
         # 客户端重连时说「这几步还没有回执」：之后只认这条连接送来的，见 open
-        self._claimed: Dict[str, Optional[Conn]] = {}
+        self._claimed: "OrderedDict[str, Optional[Conn]]" = OrderedDict()
 
     # ------------------------------------------------------------ epoch
 
@@ -827,6 +831,7 @@ class Hub:
 
         ``pending``：客户端没收到回执的操作编号，其中应用过的在快照的 ``applied`` 里告诉它。其余的它会在
         这条连接上重发，从现在起只认这里送来的：断网时写进旧连接的可能过一会儿才到，已经过时了。"""
+        others = await self._boards_of(pending, board_id)
         runtime = await self.load(board_id)
         if runtime is None:
             return False
@@ -839,11 +844,7 @@ class Hub:
             message.update(extra)
         conn.asks = conn.asks or isinstance(pending, list)
         if isinstance(pending, list):
-            cids = [cid for cid in pending if isinstance(cid, str)]
-            message["applied"] = [cid for cid in cids if cid in runtime.cids or cid in self._applied]
-            for cid in cids:
-                if cid not in self._applied:
-                    self._note(self._claimed, cid, conn)
+            message["applied"] = self._answer(conn, runtime, others, pending)
         sent = message.get("strokes") if message["t"] != "sync" else None
         log.info(
             "hub.open：连接 %s（%s）打开白板 %s：%s",
@@ -919,36 +920,73 @@ class Hub:
         await conn.send({**ack, "rejected": reason})
 
     @staticmethod
-    def _note(book: Dict[str, Any], cid: Any, value: Any = None) -> None:
-        if not isinstance(cid, str) or len(cid) > MAX_CID:
+    def _note(book: "OrderedDict[str, Any]", cid: Any, value: Any = None) -> None:
+        if not isinstance(cid, str) or not CID_RE.fullmatch(cid):
             return
         book.pop(cid, None)
         book[cid] = value
         if len(book) > APPLIED_HISTORY:
-            del book[next(iter(book))]
+            book.popitem(last=False)
 
     def _remember(self, conn: Conn, runtime: BoardRuntime, cid: Any, covers: Any = None) -> None:
         """记下收下的操作（没有改动的也算），同一个再到就不再做：重发新建会让期间被删的东西回来，重发清空会
         清掉别人后写的，打了又删的字会多出一份。``covers`` 是客户端并进这一条的那几步。
 
         记在白板上，和内容在同一次写盘里存下：两样要么都在，要么都不在，重启、断电之后说的都是实话。
-        另外在内存里总的记一份：客户端重连时问的可能是没载入的、已经删除的白板上的操作。"""
+        另外在内存里总的记一份，连同是哪块白板：客户端重连时问的可能是没载入的、已经删除的白板上的操作。"""
         mine = f"{conn.id}-"  # 只认自己的：这个客户端编的，或者连上时说过由它来发的
         for one in _list(covers)[:APPLIED_HISTORY]:
             if isinstance(one, str) and (one.startswith(mine) or self._claimed.get(one) is conn):
-                self._note(self._applied, one)
+                self._note(self._applied, one, runtime.meta["id"])
                 self._note(runtime.cids, one)
-        self._note(self._applied, cid)
+        self._note(self._applied, cid, runtime.meta["id"])
         self._note(runtime.cids, cid)
         runtime.version += 1  # 没有改动的也要存：重启之后再做一遍，说不定就有改动了
 
+    def _has(self, runtime: Optional[BoardRuntime], cid: str) -> bool:
+        """``cid`` 在 ``runtime`` 这块白板上收过了。以它自己记的为准：文件可能换成了别的一份，那份里没有这一条。
+        白板已经不在了（None）才看总的那份。重连时的答复和重发时的判断都用它，不能一个说收过、一个说没有。"""
+        return cid in (self._applied if runtime is None else runtime.cids)
+
+    async def _boards_of(self, pending: Any, but: str) -> Dict[str, Optional[BoardRuntime]]:
+        """``pending`` 里收过的几步在哪些白板上（``but`` 除外），都载入：要它们自己记的才说得准。"""
+        cids = [cid for cid in _list(pending) if isinstance(cid, str) and cid in self._applied]
+        boards: Dict[str, Optional[BoardRuntime]] = {}
+        for board_id in {self._applied[cid] for cid in cids} - {but}:
+            try:
+                boards[board_id] = await self.load(board_id)
+            except Exception:  # noqa: BLE001 - 不说收过：客户端重发时会知道出错了，内容留着
+                log.exception("hub._boards_of：白板 %s 读不出来，说不清收过哪些", board_id)
+        return boards
+
+    def _answer(
+        self, conn: Conn, runtime: BoardRuntime, others: Dict[str, Optional[BoardRuntime]], pending: List[Any]
+    ) -> List[str]:
+        """``pending`` 里哪些已经收过；其余的从现在起只认这条连接送来的。``others`` 见 :meth:`_boards_of`。
+
+        没收过的只认领前 :data:`MAX_CLAIMS` 个：再多会把别人的挤掉。没认领的客户端照样会发，收过的也照样
+        认得出来，只是断网时写进旧连接的那一份也还算数。"""
+        applied, left = [], []
+        for cid in pending:
+            if not isinstance(cid, str):
+                continue
+            board_id = self._applied.get(cid)
+            if self._has(runtime, cid) or (board_id in others and self._has(others[board_id], cid)):
+                applied.append(cid)
+            else:
+                left.append(cid)
+        for cid in left[:MAX_CLAIMS]:
+            self._note(self._claimed, cid, conn)
+        if len(left) > MAX_CLAIMS:
+            log.warning("hub._answer：%s 一次列了 %d 个没收过的编号，只认领前 %d 个", conn.id, len(left), MAX_CLAIMS)
+        return applied
+
     def _seen(self, conn: Conn, runtime: Optional[BoardRuntime], cid: Any) -> bool:
-        """这一条收过了。白板在内存里时以它自己记的为准：文件可能换成了别的一份，那份里没有这一条。
+        """这一条收过了，见 :meth:`_has`。
 
         1.3 和更早的页面在白板内容传到之前就开始发，传到之后又把整个待发队列按顺序发一遍：同一条连接上的
         第二遍才是对的，照做。它们不带 ``pending``。"""
-        book = self._applied if runtime is None else runtime.cids
-        return isinstance(cid, str) and cid in book and cid not in conn.sent
+        return isinstance(cid, str) and self._has(runtime, cid) and cid not in conn.sent
 
     def _stale(self, conn: Conn, cid: Any) -> bool:
         """客户端已经换了连接，会在那边重发这一条；这一份在旧连接上来晚了，做了会盖掉那之后的。"""

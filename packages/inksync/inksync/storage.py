@@ -123,6 +123,16 @@ class _Kept:
     opened: bool = False  # 打开过的不再往里加：内存里已经有一份了
 
 
+def _json_bytes(value: Any) -> bytes:
+    """要写盘的 JSON。写不成 UTF-8 的字符（半个表情）换成「�」：正常都在校验时换掉了，漏了一个也不能让整块白板存不下。"""
+    text = json.dumps(value, ensure_ascii=False)
+    try:
+        return text.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        log.warning("storage._json_bytes：有写不成 UTF-8 的字符，换成「�」再存：%s", exc)
+        return models.well_formed(text).encode("utf-8")
+
+
 def without_cids(data: bytes) -> bytes:
     """白板文件去掉收过的操作编号（``cids``），发给别人时用：里面有每一步是什么时候写的，别人也用不着。
     读不出来的原样返回。"""
@@ -133,7 +143,7 @@ def without_cids(data: bytes) -> bytes:
         return data
     if not isinstance(payload, dict) or payload.pop("cids", None) is None:
         return data
-    return zlib.compress(json.dumps(payload, ensure_ascii=False).encode("utf-8"), 6)
+    return zlib.compress(_json_bytes(payload), 6)
 
 
 def _digest(data: bytes) -> bytes:
@@ -309,7 +319,7 @@ class KeyValue:
         self._write(data)
 
     def _write(self, data: Dict[str, Any]) -> None:
-        blob = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        blob = _json_bytes(data)
         if len(blob) > MAX_KV_BYTES:
             raise ValueError("space.json 超过 1 MB")
         atomic_write(self.path, blob)
@@ -389,7 +399,7 @@ class _Index:
     def set_gone(self, items: Dict[str, "_Gone"]) -> Future:
         """这些白板的文件不在了：从在用的行里挪走，另外记着。"""
         rows = [
-            (board_id, json.dumps(gone.meta, ensure_ascii=False), gone.mtime, gone.since)
+            (board_id, _json_bytes(gone.meta).decode("utf-8"), gone.mtime, gone.since)
             for board_id, gone in items.items()
         ]
 
@@ -412,7 +422,7 @@ class _Index:
         return self.write(run)
 
     def put(self, meta: Dict[str, Any], mtime: float) -> Future:
-        text = json.dumps(meta, ensure_ascii=False)
+        text = _json_bytes(meta).decode("utf-8")
 
         def run():
             db = self._db()
@@ -426,7 +436,7 @@ class _Index:
         return self.write(run)
 
     def put_many(self, rows: Iterable[Tuple[Dict[str, Any], float]]) -> Future:
-        items = [(meta["id"], json.dumps(meta, ensure_ascii=False), mtime) for meta, mtime in rows]
+        items = [(meta["id"], _json_bytes(meta).decode("utf-8"), mtime) for meta, mtime in rows]
 
         def run():
             db = self._db()
@@ -1011,7 +1021,7 @@ class FileStorage:
             ],
             **({"cids": list(cids[-MAX_CIDS:])} if cids else {}),
         }
-        return zlib.compress(json.dumps(payload, ensure_ascii=False).encode("utf-8"), 6)
+        return zlib.compress(_json_bytes(payload), 6)
 
     def write_file(
         self,
@@ -1120,7 +1130,7 @@ class FileStorage:
             return False
         meta = self._clean_meta({**old["meta"], "updated": raw_meta.get("updated")}, max(versions))
         merged = {**old, "v": max(versions), "meta": meta, "strokes": strokes}
-        atomic_write(target, zlib.compress(json.dumps(merged, ensure_ascii=False).encode("utf-8"), 6))
+        atomic_write(target, zlib.compress(_json_bytes(merged), 6))
         stat = target.stat()
         kept.copy, kept.stamp, kept.at = meta, _Stamp.of(stat), time.monotonic()
         kept.digests.add(digest)
@@ -1148,7 +1158,7 @@ class FileStorage:
             name = raw_meta["name"] if isinstance(raw_meta.get("name"), str) else known.get("name", "")
             raw_meta = {**raw_meta, "name": outside_name(name, mtime)}
             meta = self._adopt(payload, raw_meta, new_id)
-            atomic_write(target, zlib.compress(json.dumps(payload, ensure_ascii=False).encode("utf-8"), 6))
+            atomic_write(target, zlib.compress(_json_bytes(payload), 6))
         stat = target.stat()
         self._seen[new_id] = _Stamp.of(stat)
         if payload is None or self.convert_copy is None:
@@ -1191,7 +1201,7 @@ class FileStorage:
             meta = models.sanitize_meta({**meta, "id": copy_id}, self.allow_src)
             changed = {key: value for key, value in meta.items() if value != before.get(key)}
             payload["meta"] = {**raw_meta, **changed} if _is_newer(version) else meta
-            atomic_write(path, zlib.compress(json.dumps(payload, ensure_ascii=False).encode("utf-8"), 6))
+            atomic_write(path, zlib.compress(_json_bytes(payload), 6))
             stat = path.stat()
             stamp = self._seen[copy_id] = _Stamp.of(stat)
             kept = self._kept.get(board_id)
@@ -1243,7 +1253,7 @@ class FileStorage:
         version = payload.get("v", 1)
         if isinstance(version, int) and version < BASE_FILE_VERSION:
             payload["v"] = BASE_FILE_VERSION
-        blob = zlib.compress(json.dumps(payload, ensure_ascii=False).encode("utf-8"), 6)
+        blob = zlib.compress(_json_bytes(payload), 6)
         mtime = self._replace(board_id, blob, based_on=stamp)
         if doubt is not None:
             # 笔画还是没读全的那些：之后整块写它仍然要先另存。下次比的底是调用方手里现在这份，
@@ -1366,7 +1376,7 @@ class FileStorage:
         raw_meta = payload.get("meta") if isinstance(payload.get("meta"), dict) else {}
         old_id = raw_meta.get("id") if isinstance(raw_meta.get("id"), str) else path.stem
         meta = self._adopt(payload, raw_meta, board_id)
-        blob = zlib.compress(json.dumps(payload, ensure_ascii=False).encode("utf-8"), 6)
+        blob = zlib.compress(_json_bytes(payload), 6)
         return meta, self._replace(board_id, blob), raw_meta, old_id
 
 

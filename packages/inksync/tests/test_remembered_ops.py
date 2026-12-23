@@ -349,3 +349,139 @@ def test_a_board_that_cannot_be_read_ends_the_connection(tmp_path, monkeypatch, 
 def test_models_accept_long_text_and_refuse_absurd_text():
     assert models.sanitize_stroke(text("字" * models.MAX_TEXT_CHARS))["x"] == "字" * 200_000
     assert models.sanitize_stroke(text("字" * (models.MAX_TEXT_CHARS + 1))) is None
+
+
+# ------------------------------------------------- 写不成 UTF-8 的字符（半个表情）
+
+
+@pytest.mark.parametrize(
+    "cid, op",
+    [
+        ("\ud800", {"op": "add", "strokes": [stroke("odd")]}),
+        ("c1", {"op": "add", "strokes": [{**stroke("odd"), "dev": "\ud800"}]}),
+        ("c1", {"op": "add", "strokes": [{**text("字", stroke_id="odd"), "dev": "\ud800"}]}),
+        ("c1", {"op": "meta", "meta": {"name": "名字\ud800"}}),
+        ("c1", {"op": "meta", "meta": {"data": {"k\ud800": "\ud800"}}}),
+    ],
+    ids=["cid", "dev", "text-dev", "name", "data"],
+)
+def test_half_an_emoji_anywhere_does_not_stop_the_board_from_being_saved(tmp_path, cid, op):
+    async def main():
+        async with serve(tmp_path) as (client, hub):
+            ws, _ = await hello(client, "q", {})
+            assert "rejected" not in await send_op(ws, cid, op)
+            await send_op(ws, "c2", {"op": "add", "strokes": [stroke("s")]})
+            hub.save_all()
+            saved = [one["id"] for one in payload(board_file(tmp_path))["strokes"]]
+            assert saved == [one["id"] for one in op.get("strokes", [])] + ["s"]
+            await ws.close()
+        async with serve(tmp_path) as (client, hub):
+            assert [one["id"] for one in await hub.strokes("q")] == saved
+            assert "\ud800" not in json.dumps(hub.board_meta("q"), ensure_ascii=False)
+
+    run(main())
+
+
+def test_what_cannot_be_encoded_is_replaced_when_saving_and_logged(tmp_path, caplog):
+    """校验漏掉的：换掉那个字符，别的照存，日志里说一声。"""
+    store = FileStorage(tmp_path / "data")
+    meta = models.new_board_meta("q", {})
+    store.write_file({**meta, "name": "半\ud800个"}, [stroke("s")], None, ["c1", "\udfff"])
+    saved = payload(store.board_path("q"))
+    assert saved["meta"]["name"] == "半\ufffd个" and [one["id"] for one in saved["strokes"]] == ["s"]
+    store.kv.set("名字", "\ud800")
+    store.close()
+    assert sum("写不成 UTF-8" in record.getMessage() for record in caplog.records) == 2
+    again = FileStorage(tmp_path / "data")
+    assert again.kv.get("名字") == "\ufffd"
+    again.close()
+
+
+# ------------------------------------------------- 重连时问哪些收过
+
+
+@pytest.mark.parametrize("board", ["q", "other"])
+def test_a_page_is_told_the_same_as_when_it_sends_again(tmp_path, board):
+    """收过之后白板从内存里释放，文件换成了没有这一笔的旧版：``applied`` 里不能说收过，不然页面就不发了，
+    这一笔就没了。重连时打开的是不是那块白板都一样。"""
+
+    async def main():
+        async with serve(tmp_path) as (client, hub):
+            other, _ = await hello(client, "other", {}, client_id="pad-two")
+            ws, _ = await hello(client, "q", {})
+            await send_op(ws, "c0", {"op": "add", "strokes": [stroke("before")]})
+            hub.save_all()
+            older = board_file(tmp_path).read_bytes()
+            await send_op(ws, "c1", {"op": "add", "strokes": [stroke("s")]})
+            await ws.close()
+            await hub.flush()
+            hub.forget("q")
+            board_file(tmp_path).write_bytes(older)
+            ws, init = await hello(client, board, None, pending=["c0", "c1"])
+            assert init["applied"] == ["c0"]
+            await send_op(ws, "c1", {"op": "add", "strokes": [stroke("s")]}, board="q")
+            assert [one["id"] for one in await hub.strokes("q")] == ["before", "s"]
+            await ws.close()
+            await other.close()
+
+    run(main())
+
+
+def test_a_board_that_cannot_be_read_does_not_stop_another_from_opening(tmp_path, monkeypatch):
+    """问到的编号在另一块白板上，那块读不出来：不说收过，要打开的这块照常打开。"""
+
+    async def main():
+        async with serve(tmp_path) as (client, hub):
+            ws, _ = await hello(client, "q", {})
+            await send_op(ws, "c1", {"op": "add", "strokes": [stroke("s")]})
+            await ws.close()
+            await hub.flush()
+            hub.forget("q")
+            read = hub.storage.read_file
+
+            def broken(board_id):
+                if board_id == "q":
+                    raise RuntimeError("读的时候出错")
+                return read(board_id)
+
+            monkeypatch.setattr(hub.storage, "read_file", broken)
+            ws, init = await hello(client, "other", {}, pending=["c1"])
+            assert (init["t"], init["applied"]) == ("init", [])
+            await ws.close()
+
+    run(main())
+
+
+def test_a_long_list_of_ids_does_not_push_out_what_others_claimed(tmp_path):
+    """一条消息里问几万个编号：收过的照样如实回答，没收过的不说收过，别人说好由自己发的还算数。"""
+
+    async def main():
+        async with serve(tmp_path) as (client, hub):
+            old, _ = await hello(client, "q", {})
+            await send_op(old, "c1", {"op": "add", "strokes": [stroke("s")]})
+            new, _ = await hello(client, "q", None, pending=["mine"])
+            many = [f"x-{index}" for index in range(30_000)]
+            greedy, init = await hello(client, "q", None, client_id="pad-two", pending=[*many, "c1"])
+            assert init["applied"] == ["c1"]
+            ack = await send_op(old, "mine", {"op": "add", "strokes": [stroke("late")]})
+            assert ack["rejected"] == "stale"
+            ack = await send_op(greedy, many[-1], {"op": "add", "strokes": [stroke("last")]})
+            assert "rejected" not in ack
+            assert [one["id"] for one in await hub.strokes("q")] == ["s", "last"]
+            for ws in (old, new, greedy):
+                await ws.close()
+
+    run(main())
+
+
+def test_remembering_an_id_costs_the_same_when_the_list_is_full(tmp_path):
+    hub = Hub(FileStorage(tmp_path / "data"))
+    took = []
+    for book in (hub._applied, hub._claimed, hub_module.BoardRuntime(models.new_board_meta("q", {}), []).cids):
+        started = time.process_time()
+        for index in range(300_000):
+            hub._note(book, f"x-{index}")
+        took.append(round(time.process_time() - started, 2))
+        assert len(book) == hub_module.APPLIED_HISTORY and next(reversed(book)) == "x-299999"
+    assert max(took) < 0.6, took
+    hub.storage.close()
