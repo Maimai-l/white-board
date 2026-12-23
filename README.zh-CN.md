@@ -782,7 +782,7 @@ make fast      # checks + unit + js，不开浏览器
 make format    # 用 ruff format 整理 Python 格式
 make test      # checks、unit、js、inksync 和 e2e
 make e2e PYTEST_ARGS="-k sync -x"
-make webkit    # 在 WebKit 上运行冒烟用例（WB_BROWSER=webkit）
+make webkit    # 在 WebKit 上运行带 @pytest.mark.webkit 的用例（WB_BROWSER=webkit）
 make plan FILES="whiteboard/app.py docs/sketch.md"   # 这些改动在 CI 里会跑哪些 job
 ```
 

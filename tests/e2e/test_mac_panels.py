@@ -106,6 +106,7 @@ def test_panels_and_the_zoom_menu_are_solid(browser, server, theme, raised):
         mac.wait_for_selector(panel, state="detached")
 
 
+@pytest.mark.webkit
 def test_a_short_window_scrolls_the_panel_instead_of_cutting_it(browser, server):
     mac = native_mac(browser, server.port)
     mac.set_viewport_size({"width": 1000, "height": 420})

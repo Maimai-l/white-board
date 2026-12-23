@@ -783,7 +783,7 @@ make fast      # checks + unit + js, no browser
 make format    # format the Python code with ruff format
 make test      # checks, unit, js, inksync and e2e
 make e2e PYTEST_ARGS="-k sync -x"
-make webkit    # the WebKit smoke subset (WB_BROWSER=webkit)
+make webkit    # the tests marked @pytest.mark.webkit, on WebKit (WB_BROWSER=webkit)
 make plan FILES="whiteboard/app.py docs/sketch.md"   # which CI jobs a change would run
 ```
 

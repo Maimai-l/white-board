@@ -88,7 +88,7 @@ checks 总是跑。package 需要 iPad 外壳，所以 package 跑时 ipad 也�
 | checks | ruff 规则（只开语法错误、未定义名字这类真错误，以及吞掉异常的 S110、BLE001）和 `ruff format --check`+ CHANGELOG 和提交说明的检查 + 锁文件是不是最新的 | ubuntu |
 | unit | `pytest tests --ignore=tests/e2e` | ubuntu |
 | e2e | `pytest tests/e2e`（Chromium），按文件分成三份在三台机器上并行跑 | ubuntu ×3 |
-| webkit | 主要流程用 WebKit 再跑一遍 | ubuntu |
+| webkit | 带 `@pytest.mark.webkit` 的用例（主要流程）用 WebKit 再跑一遍 | ubuntu |
 | js | `node --test tests/js` | ubuntu |
 | inksync | 单独安装 inksync 再测，确认它不依赖白板应用 | ubuntu |
 | ipad | 编译 iPad 外壳，打成 IPA（只在不打包时单独跑） | macos-26 |

@@ -100,6 +100,7 @@ def copy_and_read(sketch):
     return sketch.evaluate(READ_CLIPBOARD_PNG)
 
 
+@pytest.mark.webkit
 def test_ipad_follows_a_sketch_and_returns(browser, server):
     """打开速写页面：iPad 和 Mac 窗口切到速写板；iPad 上写的内容实时出现在速写页面；
     关闭速写页面后都回到原来的白板，iPad 的本地缓存里没有速写板。"""
@@ -173,6 +174,7 @@ def test_a_sprawling_sketch_is_exported_within_size_limits(browser, server):
     assert image["width"] > 1000 and image["dark"] > 30, image
 
 
+@pytest.mark.webkit
 def test_sketch_page_starts_over_when_the_sketch_is_ended_elsewhere(browser, server):
     """速写在别处结束（或服务端重启）：速写页面自动开一块新的空白速写板，iPad 再次跟过来。"""
     mac, ipad = open_pages(browser, server.port)

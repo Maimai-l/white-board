@@ -132,7 +132,7 @@ jobs:
           path: test-results/ui-states/
           if-no-files-found: ignore
 
-  # iPad 上的 Safari 是 WebKit：主要流程用 WebKit 再跑一遍（用例列表在 Makefile 的 WEBKIT_CASES）
+  # iPad 上的 Safari 是 WebKit：主要流程用 WebKit 再跑一遍（带 @pytest.mark.webkit 的用例）
   webkit:
     needs: plan
     if: needs.plan.outputs.webkit == 'true'
