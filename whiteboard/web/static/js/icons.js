@@ -43,6 +43,8 @@ export const ICONS = {
   search: `<circle cx="10.6" cy="10.6" r="6"/>` + path("M15 15l4.6 4.6"),
   check: path("M5 12.5l4.5 4.5L19 7.5"),
   folder: path("M4 6.8h5.4l1.8 2.2H20v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18V6.8z"),
+  // 文件夹里一个加号
+  folderAdd: path("M4 6.8h5.4l1.8 2.2H20v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18V6.8z") + path("M12 11.6v5.2M9.4 14.2h5.2"),
   folderOpen: path("M4 18.4V6.8h5.4l1.8 2.2h6.6v2.2") +
     path("M4.2 18.4l2.6-6.4h14l-2.6 6.4H4.2z"),
   download: path("M12 4.5v10.5") + path("M8 11l4 4 4-4") + path("M5 19.5h14"),

@@ -119,6 +119,10 @@ const methods = {
       removeEventListener("keydown", this._libraryKeys, true);
       this._libraryKeys = null;
     }
+    if (this._keyboardWatch) {
+      window.visualViewport.removeEventListener("resize", this._keyboardWatch);
+      this._keyboardWatch = null;
+    }
     this.stopDayWatch();
   },
 
@@ -241,6 +245,8 @@ const methods = {
     const focusKey = inside ? active.dataset.focusKey : null;
     const caret = focusKey && active.setSelectionRange ? [active.selectionStart, active.selectionEnd] : null;
     const scroll = this.libScroll ? this.libScroll.scrollTop : 0;
+    const sideList = this.touchDevice && this.gallery ? this.libSide.querySelector(".lib-nav-list") : null;
+    const sideScroll = sideList ? sideList.scrollTop : 0;
 
     // 重建会把正在编辑的名字框从页面上拿掉；这不是「改完了」，别让 blur 提交
     this.rerendering = true;
@@ -273,6 +279,10 @@ const methods = {
     this.root.append(gallery);
     this.renderMain();
     if (!opening || wasOpen) this.libScroll.scrollTop = scroll;
+    // 边栏停在原来滚到的地方：在很长的文件夹列表最后新建一个，不能一下跳回最上面
+    if (sideScroll) this.libSide.querySelector(".lib-nav-list").scrollTop = sideScroll;
+    this.keepFolderEditVisible();
+    this.watchKeyboard();
     this.bindLibraryKeys();
     this.watchDay();
     this.adoptNewBoard();
@@ -406,14 +416,17 @@ const methods = {
       row({ key: "all", label: "全部白板", iconName: "boards", count: live.length, folder: "", onclick: () => this.setNav("all") }),
     ]);
 
-    const folderHead = el("div", { class: "lib-side-head" }, [
-      el("h2", { text: "文件夹" }),
-      desk
-        ? barButton("plus", "新建文件夹", () => this.startNewFolder(), { cls: "lib-side-add", key: "⇧⌘N", size: 14 })
-        : iconButton("add", "新建文件夹", () => this.startNewFolder(), "lib-side-add"),
-    ]);
-    list.append(folderHead);
-    for (const name of this.folderNames()) {
+    // Mac：标题右边一个加号。触摸设备：新建是列表最后的一整行，一个文件夹都没有时不要标题
+    const names = this.folderNames();
+    if (desk || names.length) {
+      list.append(
+        el("div", { class: "lib-side-head" }, [
+          el("h2", { text: "文件夹" }),
+          desk ? barButton("plus", "新建文件夹", () => this.startNewFolder(), { cls: "lib-side-add", key: "⇧⌘N", size: 14 }) : null,
+        ])
+      );
+    }
+    for (const name of names) {
       if (this.folderEdit && this.folderEdit.name === name && !this.folderEdit.draft) {
         list.append(this.folderEditRow(name));
         continue;
@@ -435,7 +448,13 @@ const methods = {
       this.longPress(button, (at) => this.folderMenu(name, at));
       list.append(button);
     }
-    if (this.folderEdit && this.folderEdit.draft) list.append(this.folderEditRow(null));
+    // 起名就在「新建文件夹」那一行
+    const draft = this.folderEdit && this.folderEdit.draft ? this.folderEditRow(null) : null;
+    const last = desk ? draft : this.may("manage") ? draft || this.newFolderRow() : null;
+    if (last) {
+      last.classList.toggle("lib-folder-first", !desk && !names.length);
+      list.append(last);
+    }
 
     if (this.apps && this.apps.length && this.may("manage")) {
       list.append(el("div", { class: "lib-side-head" }, [el("h2", { text: "应用" })]));
@@ -459,6 +478,24 @@ const methods = {
     list.append(row({ key: "settings", label: "设置", iconName: "settings", mac: "sliders", onclick: () => this.setNav("settings") }));
 
     return el("nav", { class: "lib-side", "aria-label": "白板库" }, [top, list]);
+  },
+
+  /** 触摸设备上文件夹列表的最后一行。不带 data-folder：拖着白板经过时它不是落点。 */
+  newFolderRow() {
+    return el(
+      "button",
+      {
+        class: "lib-nav lib-new-folder",
+        type: "button",
+        title: "新建文件夹",
+        "aria-label": "新建文件夹",
+        onclick: () => this.startNewFolder(),
+      },
+      [
+        el("span", { class: "lib-nav-icon", html: icon("folderAdd", 18) }),
+        el("span", { class: "lib-nav-label", text: "新建文件夹" }),
+      ]
+    );
   },
 
   /** 边栏里正在起名或改名的那一行。``name`` 为空表示新建。 */
@@ -530,7 +567,33 @@ const methods = {
     ]);
   },
 
-  /** 新建文件夹：边栏最后多一行，名字直接进入编辑、全选默认名，和访达一样。 */
+  /**
+   * 触摸设备：正在起名的那一行要看得见。屏幕键盘弹出来时窗口不变，只有可见区域（visualViewport）变矮，
+   * 键盘盖住边栏下面多高，列表底下就垫多高，再滚到这一行整个露出来；键盘收起后垫的那一截跟着去掉。
+   */
+  keepFolderEditVisible() {
+    const list = this.libSide && this.libSide.querySelector(".lib-nav-list");
+    if (!list || !this.touchDevice) return;
+    const row = list.querySelector(".lib-nav.editing");
+    const view = window.visualViewport;
+    const box = list.getBoundingClientRect();
+    const covered = row && view ? Math.max(0, box.bottom - (view.offsetTop + view.height)) : 0;
+    list.style.paddingBottom = covered ? `${covered}px` : "";
+    if (!row) return;
+    const at = row.getBoundingClientRect();
+    const below = at.bottom - (box.bottom - covered);
+    if (below > 0) list.scrollTop += below;
+    else if (at.top < box.top) list.scrollTop -= box.top - at.top;
+  },
+
+  /** 键盘弹出、收起时跟着调（见 keepFolderEditVisible）。白板库关掉时在 closeGallery 里去掉。 */
+  watchKeyboard() {
+    if (!this.touchDevice || this._keyboardWatch || !window.visualViewport) return;
+    this._keyboardWatch = () => this.keepFolderEditVisible();
+    window.visualViewport.addEventListener("resize", this._keyboardWatch);
+  },
+
+  /** 新建文件夹：边栏最后多一行，名字直接进入编辑、全选默认名，和访达一样。触摸设备上就在「新建文件夹」那一行。 */
   startNewFolder() {
     closeMenu();
     this.folderEdit = { draft: true, value: this.freeFolderName() };

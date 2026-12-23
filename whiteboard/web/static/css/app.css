@@ -668,8 +668,6 @@ select:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 }
 .lib-side-head { display: flex; align-items: center; justify-content: space-between; padding: 18px 4px 4px 10px; }
 .lib-side-head h2 { margin: 0; font-size: 12px; font-weight: 600; color: var(--on-surface-variant); }
-.lib-side-head .icon-btn { width: 22px; height: 22px; border-radius: 6px; color: var(--on-surface-variant); }
-.lib-side-head .icon-btn svg { width: 14px; height: 14px; }
 .lib-side-spacer { flex: 1; min-height: 16px; }
 
 .lib-main { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; }
@@ -971,8 +969,11 @@ input.board-name {
 .gallery.library[data-touch="1"] .lib-side-title { margin: 4px 14px 14px; }
 .gallery.library[data-touch="1"] .lib-nav { height: 44px; padding: 0 14px; gap: 12px; border-radius: 10px; font-size: 17px; }
 .gallery.library[data-touch="1"] .lib-nav-count { font-size: 15px; }
+.gallery.library[data-touch="1"] .lib-side-head { padding-bottom: 5px; }
 .gallery.library[data-touch="1"] .lib-side-head h2 { font-size: 15px; }
-.gallery.library[data-touch="1"] .lib-side-head .icon-btn { width: 32px; height: 32px; }
+/* 文件夹列表最后的「新建文件夹」（docs/backlog/038-ipad-new-folder.md）。上面没有标题时自己隔开一点 */
+.lib-new-folder .lib-nav-label { color: var(--link); }
+.gallery.library[data-touch="1"] .lib-folder-first { margin-top: 11px; }
 .gallery.library[data-touch="1"] .lib-head { min-height: 60px; padding-left: 20px; padding-right: 20px; border-bottom: 0; }
 .gallery.library[data-touch="1"] .lib-title { font-size: 28px; font-weight: 700; letter-spacing: -.02em; }
 /* 触摸设备像系统的导航栏：返回在左上，按钮靠右，大标题自己占下面一行 */
