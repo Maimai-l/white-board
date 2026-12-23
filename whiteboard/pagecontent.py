@@ -64,8 +64,9 @@ def ending(content: bytes) -> Optional[Ending]:
 
     返回 None 的：没写完的字符串、数组和字典；后面还画了东西的多余的 ``Q``；找不到结尾的内嵌图片。
     """
-    pos = depth = extra = 0
-    opened: List[bytes] = []  # 还没收的 q、BT、BMC / BDC，按先后；存的是收它的操作符
+    pos = extra = 0
+    # 还没收的 q、BT、BMC / BDC 在哪里，按收它的操作符分开放：收的时候只收同一种里最近的一个，不用往回找
+    opened: Dict[bytes, List[int]] = {b"Q": [], b"ET": [], b"EMC": []}
     brackets: List[bytes] = []
     gaps = array("Q")  # 记号之间的每一段，开头、结尾
     changed = False  # 最外层（不在 q 里）写过东西，绘图状态可能变了
@@ -76,7 +77,7 @@ def ending(content: bytes) -> Optional[Ending]:
         start = mark.start() if mark else len(content)
         gaps.extend((pos, start))
         token = mark.group() if mark else b""
-        if final or (depth == 0 and not changed):
+        if final or not (changed or opened[b"Q"]):
             if token not in (b"", b"q", b"Q", b"%") or _SOLID.search(content, pos, start):
                 if final:
                     return None
@@ -122,24 +123,23 @@ def ending(content: bytes) -> Optional[Ending]:
         elif brackets:
             return None
         elif token == b"q":
-            opened.append(b"Q")
-            depth += 1
+            opened[b"Q"].append(start)
         elif token == b"Q":
-            if depth:
-                _drop(opened, b"Q")
-                depth -= 1
+            if opened[b"Q"]:
+                opened[b"Q"].pop()
             else:
                 # 多余的 Q：阅读器不理它，可是会把我们加的 q 弹掉。前面多垫一个 q 给它弹；
                 # 弹回去的是一开始的状态，所以只有最外层没变过，或者后面不再画东西时才行
                 extra += 1
                 final = changed
         elif token == b"BT":
-            if b"ET" not in opened:  # BT 不能套 BT，再来一个只是重新开始
-                opened.append(b"ET")
+            if not opened[b"ET"]:  # BT 不能套 BT，再来一个只是重新开始
+                opened[b"ET"].append(start)
         elif token in (b"BDC", b"BMC"):
-            opened.append(b"EMC")
+            opened[b"EMC"].append(start)
         elif token in (b"ET", b"EMC"):
-            _drop(opened, token)
+            if opened[token]:  # 没有可收的就不理，和阅读器一样
+                opened[token].pop()
         else:
             end = _image_end(content, pos)
             if end is None:
@@ -148,16 +148,10 @@ def ending(content: bytes) -> Optional[Ending]:
     if brackets:
         return None
     after = [b"n"] if _path_open(content, gaps) else []  # 画了一半的路径本来就不显示，丢掉
-    after += [*reversed(opened), b"Q"]
+    left = [(start, closer) for closer, starts in opened.items() for start in starts]
+    after += [closer for _start, closer in sorted(left, reverse=True)]  # 后开的先收
+    after.append(b"Q")
     return Ending(b"q\n" * (1 + extra), b"\n" * comment + b"\n".join(after) + b"\n")
-
-
-def _drop(opened: List[bytes], closer: bytes) -> None:
-    """收掉最近的一个；没有可收的就不理，和阅读器一样。"""
-    for index in range(len(opened) - 1, -1, -1):
-        if opened[index] == closer:
-            del opened[index]
-            return
 
 
 def _path_open(content: bytes, gaps) -> bool:
@@ -207,7 +201,8 @@ def _image_end(content: bytes, pos: int) -> Optional[int]:
     """内嵌图片在哪里结束（``EI`` 后面）。``pos`` 在 ``BI`` 后面。说不准的返回 None。
 
     数据是二进制，里面可以恰好有 ``EI``：先按宽高、位深、压缩方式算出数据有多长，后面紧跟着 ``EI`` 才算数。
-    算不出长度的（CCF、LZW、DCT、颜色空间是页面资源里的名字）找第一个单独成词、后面跟着的都是文字的 ``EI``。
+    算不出长度的（CCF、LZW、DCT、颜色空间是页面资源里的名字）看第一个单独成词的 ``EI``：后面跟着的都是文字才算。
+    不像文字的说不准：可能是数据里恰好有 ``EI``，也可能紧跟着又是一张图片，往后找会把中间的 ``q``、``BT`` 当成数据跳过。
     """
     entries: Dict[bytes, bytes] = {}
     while entry := _IMAGE_ENTRY.match(content, pos):
@@ -226,9 +221,9 @@ def _image_end(content: bytes, pos: int) -> Optional[int]:
     if end is not None:
         found = _IMAGE_END.match(content, end)
         return found.end() if found else None
-    for found in _LOOSE_END.finditer(content, start):
-        if _TEXT.match(content[found.end() : found.end() + 64]):
-            return found.end()
+    found = _LOOSE_END.search(content, start)
+    if found and _TEXT.match(content[found.end() : found.end() + 64]):
+        return found.end()
     return None
 
 

@@ -253,7 +253,7 @@ def test_a_page_number_out_of_range_shows_a_message_and_disables_export(browser,
     assert mac.locator(ERROR).inner_text() == "只有 4 页"
     assert mac.locator(PRIMARY).is_disabled()
     mac.fill(FIELD, "1、x")
-    assert mac.locator(ERROR).inner_text() == "页码格式不对"
+    assert mac.locator(ERROR).inner_text() == "页码格式不正确"
     assert mac.locator(PRIMARY).is_disabled()
     mac.fill(FIELD, " 2 ，3 ")
     assert not visible(mac, ERROR)

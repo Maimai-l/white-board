@@ -11,7 +11,7 @@ Recording is available whenever the diagnostics panel is open.
 1. Tap the connection icon at the top left three times (in the Mac window, “连接其他设备” (Connect other devices) in the title bar), with no more than 0.3 s between taps. The diagnostics panel opens, and a “录制输入” (Record input) cell appears in the bottom-left corner.
 2. Tap “录制输入”. The cell shows the number of recorded events (“N 条”).
 3. Perform the actions that show the problem.
-4. Tap “停止录制” (Stop recording). The cell shows “已存到 <path>” (Saved to) or “已下载” (Downloaded).
+4. Tap “停止录制” (Stop recording). The cell shows “已保存到 <path>” (Saved to) or “已下载” (Downloaded).
 
 In a desktop browser, add `?debug=1` to the URL to open the diagnostics panel.
 

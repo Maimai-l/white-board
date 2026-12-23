@@ -159,7 +159,7 @@ In the Mac window, click 连接其他设备 (Connect other devices) on the right
 The 连接其他设备 panel in the Mac window and the panel under the connection icon at the top left on the iPad list the other devices that have this board open:
 
 - Name: the Mac window is 「Mac」, an iPad is 「iPad」, and a browser is named by its system and browser, for example 「Windows 上的 Edge」 (Edge on Windows). From the second device with the same name on, a number is added, for example 「iPad 2」.
-- Under the name: on a document board, the page that device is looking at; 在看 <board name> (looking at another board) when it shows another board; 没有打开白板 (no board open) while its library is open, with no 前往.
+- Under the name: on a document board, the page that device is looking at; 正在查看 <board name> (looking at another board) when it shows another board; 没有打开白板 (no board open) while its library is open, with no 前往.
 - 前往 (Go): jumps to the area that device sees. The whole area fits on your screen, centered; when the two screens have different proportions, the extra space is at the sides or at the top and bottom. If that device shows another board, that board opens first; clicked in the library's 设置 (Settings), it closes the library and then jumps.
 
 Where each device is looking is kept only in the Mac's memory, never in the board file.
@@ -460,7 +460,7 @@ The back button shows the name of the board being edited (for example 「‹ 物
 | --- | --- |
 | 最近 (Recent) | Every board by modification time, grouped into 今天 (Today), 本周 (This week) and 更早 (Earlier). The groups follow the date and time zone of the device: 今天 starts at midnight, 本周 is the six days before today (seven days with today, not the calendar week), and everything before that is 更早. On the Mac, the groups move on at midnight while the library stays open. |
 | 全部白板 (All boards) | Every board, with the count. |
-| 文件夹 (Folders) | One row per folder with its count, sorted by name. |
+| 文件夹 (Folders) | One row per folder with its count, sorted by name. On the iPad the last row is 新建文件夹 (New folder), and the 文件夹 heading is hidden while there are no folders. |
 | 应用 (Apps) | One row per installed app; lists the app's boards page by page and opens them read-only. Shown only when apps are installed. |
 | 回收站 (Trash) | Boards moved to the trash, with the count. |
 
@@ -508,7 +508,7 @@ Right-clicking the background opens a menu with 新建白板 (New board, ⌘N), 
 
 **Folders** are one level deep and are listed in the sidebar.
 
-- To create a folder, click **+** next to 文件夹 in the sidebar, or press ⇧⌘N. As in Finder, the new folder's name field is selected for editing with the default name 「未命名文件夹」 (Untitled folder): type a name and press Return, or click elsewhere. Esc keeps the default name. A name already in use shows 「已经有同名的文件夹了」 (a folder with that name exists) and, after Return, stays in edit mode.
+- To create a folder on the Mac, click **+** next to 文件夹 in the sidebar, or press ⇧⌘N. On the iPad, tap 新建文件夹 (New folder), the last row of the folder list. As in Finder, the new folder's name field is selected for editing with the default name 「未命名文件夹」 (Untitled folder): type a name and press Return, or click elsewhere. Esc keeps the default name. A name already in use shows 「已存在同名文件夹」 (a folder with that name exists) and, after Return, stays in edit mode.
 - A folder's menu (right-click, or long-press on the iPad): 重命名 (Rename), 在此新建白板 (New board here), 删除文件夹 (Delete folder). Double-clicking a folder also renames it; Esc cancels.
 - A folder's name is its identity. Renaming a folder renames it on every board inside; a name already in use is rejected.
 - Deleting a folder asks for confirmation. Its boards are not deleted: they stay in 全部白板 and are no longer in any folder. Boards in the trash keep the folder's name and go back into a recreated folder when restored.
