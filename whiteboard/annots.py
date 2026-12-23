@@ -4,7 +4,9 @@
 屏幕上笔迹在最上面。把笔迹也写成批注不行：表单域又画在别的批注上面。所以把笔迹碰到的那几个批注的外观
 画进页面内容（一个 Form XObject），笔迹接在后面，原来的批注留在文件里，但不再画出来。
 
-没碰到的批注、链接和表单域一点不动。便笺和附件的图标也不动：画成死的以后就点不开了。
+画一个批注时，叠在它下面的批注也一起画：不然它们还是批注，反而盖到上面来了。
+
+别的批注、链接和表单域一点不动。便笺和附件的图标也不动：画成死的以后就点不开了。
 """
 
 from __future__ import annotations
@@ -12,8 +14,8 @@ from __future__ import annotations
 import io
 import logging
 import math
-from collections import Counter
-from typing import Any, Callable, Dict, List, Sequence, Tuple
+from collections import Counter, defaultdict
+from typing import Any, Callable, Dict, List, NamedTuple, Sequence, Tuple
 
 from . import inkpdf
 
@@ -37,7 +39,11 @@ _BAKED = {
     "/Watermark",
     "/Widget",
 }
-_HIDDEN, _NO_ROTATE, _NO_VIEW = 2, 16, 32
+_INVISIBLE, _HIDDEN, _NO_ROTATE, _NO_VIEW = 1, 2, 16, 32
+_FIELD_TYPES = ("/Btn", "/Tx", "/Ch", "/Sig")
+_PUSH_BUTTON = 1 << 16
+# 两个批注叠得比这窄（pt）就不算叠着：表格里相邻的表单域常常压着一条边，算进来会一个带一个，整张表都填不了
+_HAIRLINE = 1.0
 # 看笔迹碰没碰到时，1 pt 画几个像素；页面很大时少画一点，不超过这么多像素
 _SCALE = 2.0
 _MAX_PIXELS = 4_000_000
@@ -45,16 +51,34 @@ _MAX_PIXELS = 4_000_000
 _FAINT = 8
 
 
-class _Annot:
-    """一个能画进页面的批注：外观、摆在哪里。"""
+class Fields(NamedTuple):
+    """原件的表单域在屏幕上怎么画。"""
 
-    def __init__(self, index: int, item, matrix: Sequence[float], drawn=None):
+    shown: bool  # 文件没有表单（AcroForm）时，pdfium 一个域都不画
+    redraw: bool  # 文件说了外观不算数，要按填的值现画。程序填的表单常常这样，外观是空的或者是旧的
+
+
+class _Annot:
+    """一个能画进页面的批注：外观、摆在哪里。
+
+    ``form`` 是 None 的在屏幕上不画（:func:`_seen`），别的阅读器可能画：笔迹碰到了就让它别画出来，不画进页面。
+    """
+
+    def __init__(self, index: int, item, matrix: Sequence[float], seen: bool = True, drawn=None):
         # ``drawn`` 是 pdfium 现画了外观的同一个批注（:func:`drawn_by_pdfium`），没有就用文件里的
         self.index = index  # 在 /Annots 里第几个
         self.item = item
         self.widget = _kind(item) == "/Widget"
         left, bottom, right, top = _rect(item["/Rect"])
-        self.form = _appearance(item if drawn is None else drawn)
+        # /Rect 在页面显示坐标里（左上原点）是哪一块
+        inverse = _inverse(matrix)
+        shown = [_apply(inverse, x, y) for x in (left, right) for y in (bottom, top)]
+        self.shown = tuple(f(p[i] for p in shown) for f in (min, max) for i in (0, 1))
+        if not all(map(math.isfinite, self.shown)):
+            raise ValueError("坐标不是有限的数")
+        self.form = _appearance(item if drawn is None else drawn) if seen else None
+        if self.form is None:
+            return
         box = _rect(self.form["/BBox"])
         own = [float(v.get_object()) for v in _get(self.form, "/Matrix") or ()] or [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
         corners = [_apply(own, x, y) for x in (box[0], box[2]) for y in (box[1], box[3])]
@@ -63,21 +87,17 @@ class _Annot:
         # 规范 12.5.5：外观的框经过它自己的矩阵以后，拉到正好盖满 /Rect
         a, d = (right - left) / (x1 - x0), (top - bottom) / (y1 - y0)
         self.place = (a, 0.0, 0.0, d, left - x0 * a, bottom - y0 * d)
-        # /Rect 在页面显示坐标里（左上原点）是哪一块
-        inverse = _inverse(matrix)
-        shown = [_apply(inverse, x, y) for x in (left, right) for y in (bottom, top)]
-        self.shown = tuple(f(p[i] for p in shown) for f in (min, max) for i in (0, 1))
-        if not all(map(math.isfinite, (*self.place, *self.shown))):
+        if not all(map(math.isfinite, self.place)):
             raise ValueError("坐标不是有限的数")
 
 
 def bake(
-    writer, page, strokes, origin, geometry, uses: Counter, page_resources, needs_drawing: bool, drawn: Callable
+    writer, page, strokes, origin, geometry, uses: Counter, page_resources, fields: Fields, drawn: Callable
 ) -> Tuple[bytes, Dict[str, Any]]:
     """把 ``strokes`` 碰到的批注画进页面。返回 ``(接在原内容后面、笔迹前面的内容流, 用到的外观)``。
 
     ``geometry`` 是 ``inkpdf.page_geometry`` 的结果，``uses`` 是每个批注对象在几页里出现（:func:`count`）。
-    ``needs_drawing`` 是文件里表单域的外观都不算数（:func:`needs_appearances`），``drawn()`` 是 pdfium 按填的值现画的
+    ``fields`` 是原件的表单怎么画（:func:`form_fields`），``drawn()`` 是 pdfium 按填的值现画的
     这一页的批注（:func:`drawn_by_pdfium`）。批注写坏了就让它留在原样，只记日志，不影响导出。
     """
     from pypdf.generic import ArrayObject, NameObject  # noqa: WPS433
@@ -88,36 +108,30 @@ def bake(
         try:
             if not _covers(item, page):
                 continue
-            fresh = None
-            if _kind(item) == "/Widget" and (needs_drawing or _get(item, "/AP") is None):
-                fresh = drawn()[index]
-                if _kind(fresh) != "/Widget":
-                    raise ValueError("和 pdfium 写出来的对不上")
-            found.append(_Annot(index, item, geometry[0], fresh))
+            fresh, seen = None, True
+            if _kind(item) == "/Widget":
+                seen = fields.shown
+                if seen and (fields.redraw or _get(item, "/AP") is None):
+                    fresh = drawn()[index]
+                    if _kind(fresh) != "/Widget":
+                        raise ValueError("和 pdfium 写出来的对不上")
+                seen = seen and _seen(item if fresh is None else fresh)
+                if not seen and _get(item, "/AP") is None:
+                    continue  # 屏幕上没有，文件里也没有样子
+            found.append(_Annot(index, item, geometry[0], seen, fresh))
         except Exception as exc:  # noqa: BLE001 - 写坏的批注什么样都有
             log.info("annots.bake：第 %d 个批注（%s）没法画进页面，留在原样：%r", index + 1, _kind(item), exc)
-    touched = _touched(found, strokes, origin, geometry[1], geometry[2])
+    touched = _with_below(found, _touched(found, strokes, origin, geometry[1], geometry[2]))
     if not touched:
         return b"", {}
 
     replied = {id(_get(item, "/IRT")) for item in items} - {id(None)}
     refs = ArrayObject(page["/Annots"])
+    taken = _get(page_resources.get_object(), "/XObject")
+    taken = taken if isinstance(taken, dict) else {}
     parts: List[bytes] = []
     forms: Dict[str, Any] = {}
-    # 表单域画在别的批注上面，画进页面也照这个先后
-    for annot in sorted(touched, key=lambda a: a.widget):
-        form = annot.form
-        if form.indirect_reference.pdf is not writer:
-            form = form.clone(writer)
-        form[NameObject("/Subtype")] = NameObject("/Form")  # 有的文件漏写，当批注外观时没关系，用 Do 画就不认了
-        if _get(form, "/Resources") is None:
-            form[NameObject("/Resources")] = page_resources
-        ref = form.indirect_reference
-        name = f"/WBan{ref.idnum}"
-        forms[name] = ref
-        numbers = " ".join(f"{value:.5f}".rstrip("0").rstrip(".") for value in annot.place)
-        parts.append(f"q {numbers} cm {name} Do Q\n".encode())
-
+    for annot in touched:
         item = annot.item
         if uses[id(item)] > 1:  # 几页共用的批注：这一页的另起一份，别的页不能跟着没了
             item = type(item)(item)
@@ -125,15 +139,32 @@ def bake(
         elif getattr(item, "indirect_reference", None) is None:
             refs[annot.index] = writer._add_object(item)
         _silence(writer, item, keep_visible=_has_note(item) or id(annot.item) in replied)
+        form = annot.form
+        if form is None:
+            continue
+        if form.indirect_reference.pdf is not writer:
+            form = form.clone(writer)
+        form[NameObject("/Subtype")] = NameObject("/Form")  # 有的文件漏写，当批注外观时没关系，用 Do 画就不认了
+        if _get(form, "/Resources") is None:
+            form[NameObject("/Resources")] = page_resources
+        ref = form.indirect_reference
+        # 导出过的文件再导入、再导出，页面上已经有这样的名字了，指的是上次画的另一个批注
+        name = f"/WBan{ref.idnum}"
+        while name in taken and taken.raw_get(name) != ref:
+            name += "_"
+        forms[name] = ref
+        numbers = " ".join(f"{value:.8f}".rstrip("0").rstrip(".") for value in annot.place)
+        parts.append(f"q {numbers} cm {name} Do Q\n".encode())
     page[NameObject("/Annots")] = refs
     log.info("annots.bake：笔迹碰到了 %d 个批注，画进页面", len(touched))
     return b"".join(parts), forms
 
 
-def needs_appearances(root) -> bool:
-    """文件说了表单域的外观不算数，要阅读器按填的值现画。程序填的表单常常这样，外观是空的或者是旧的。"""
-    flag = _get(_get(root, "/AcroForm"), "/NeedAppearances")
-    return bool(getattr(flag, "value", flag))
+def form_fields(root) -> Fields:
+    """原件的表单在屏幕上怎么画。``root`` 是原件的目录（catalog）。"""
+    form = _get(root, "/AcroForm")
+    flag = _get(form, "/NeedAppearances")
+    return Fields(isinstance(form, dict), bool(getattr(flag, "value", flag)))
 
 
 def drawn_by_pdfium(pdf, indexes: Sequence[int]) -> Dict[int, List[Any]]:
@@ -199,6 +230,28 @@ def _covers(item, page) -> bool:
     if _get(item, "/OC") is not None:
         return False  # 跟着图层显示、隐藏的
     return _get(item, "/AP") is not None or _kind(item) == "/Widget"
+
+
+def _seen(item) -> bool:
+    """有外观的表单域，屏幕上画不画。规则是 pdfium 的，逐种试出来的。"""
+    kind, flags = _inherited(item, "/FT"), _inherited(item, "/Ff")
+    if kind not in _FIELD_TYPES or int(_get(item, "/F") or 0) & _INVISIBLE:
+        return False
+    if kind != "/Btn" or int(flags or 0) & _PUSH_BUTTON:
+        return True
+    # 勾选框、单选：只看 /AS 写的状态，没写或者没有这种外观就不画，填的值（/V）不算
+    looks, state = _get(_get(item, "/AP"), "/N"), _get(item, "/AS")
+    return not hasattr(looks, "get_data") and _get(looks, state) is not None
+
+
+def _inherited(item, key: str) -> Any:
+    """表单域的一项，自己没写就看上级的。"""
+    for _ in range(32):
+        value = _get(item, key)
+        if value is not None or item is None:
+            return value
+        item = _get(item, "/Parent")
+    return None
 
 
 def _appearance(item):
@@ -272,6 +325,43 @@ def _touched(annots: Sequence[_Annot], strokes, origin, width: float, height: fl
         if box[2] > box[0] and box[3] > box[1] and alpha.crop(box).getbbox() is not None:
             out.append(annot)
     return out
+
+
+def _with_below(annots: Sequence[_Annot], touched: Sequence[_Annot]) -> List[_Annot]:
+    """``touched``，加上叠在它们下面的，一层层往下找；按画的先后排好，表单域都在别的批注上面。
+
+    从最上面往下看一遍：和已经要画的叠着就也要画。已经要画的按格子放，每个只和同一格里的比，几千个批注也不慢。
+    """
+    if not touched:
+        return []
+    chosen = {id(annot) for annot in touched}
+    left, top = (min(a.shown[i] for a in annots) for i in (0, 1))
+    right, bottom = (max(a.shown[i] for a in annots) for i in (2, 3))
+    count = min(32, math.isqrt(len(annots)) + 1)  # 横竖各分几格
+    across, down = max(right - left, 1e-6) / count, max(bottom - top, 1e-6) / count
+    cells: Dict[Tuple[int, int], List[Sequence[float]]] = defaultdict(list)
+    order = []
+    for annot in sorted(annots, key=lambda a: (a.widget, a.index), reverse=True):
+        x0, y0, x1, y1 = annot.shown
+        columns = range(int((x0 - left) / across), int((x1 - left) / across) + 1)
+        rows = range(int((y0 - top) / down), int((y1 - top) / down) + 1)
+        spots = [(x, y) for x in columns for y in rows]
+        if id(annot) not in chosen and not any(_stacked(annot.shown, other) for spot in spots for other in cells[spot]):
+            continue
+        order.append(annot)
+        if annot.form is not None:
+            for spot in spots:
+                cells[spot].append(annot.shown)
+    return order[::-1]
+
+
+def _stacked(a: Sequence[float], b: Sequence[float]) -> bool:
+    """两个框叠着，不只是压着一条边。"""
+    for i in (0, 1):
+        depth = min(a[i + 2], b[i + 2]) - max(a[i], b[i])
+        if depth <= min(_HAIRLINE, (a[i + 2] - a[i]) / 2, (b[i + 2] - b[i]) / 2):
+            return False
+    return True
 
 
 def _overlap(a: Sequence[float], b: Sequence[float]) -> bool:

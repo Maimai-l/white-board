@@ -9,6 +9,7 @@ import pytest
 
 from tests.test_export import Image, connect, draw, export, line, make_client, pdf_images, pdfium, pypdf, run
 from tests.test_export_odd_pages import GREEN, MEDIA, RED, area_of, import_pdf, page_boxes, raw_pdf, screen_page, stream
+from whiteboard import annots, docs
 
 PAINT = b".8 1 .8 rg 0 0 200 40 re f"
 RECT = b"/Rect[100 400 300 440]"  # 页面上是 (100, 160) 到 (300, 200)
@@ -300,10 +301,10 @@ def test_a_broken_annotation_does_not_stop_the_export(tmp_path, name):
 
 
 @pytest.mark.parametrize(
-    "annots", [b"/Annots null", b"/Annots 99 0 R", b"/Annots 7", b"/Annots[]", b"/Annots[99 0 R null]"]
+    "entry", [b"/Annots null", b"/Annots 99 0 R", b"/Annots 7", b"/Annots[]", b"/Annots[99 0 R null]"]
 )
-def test_a_broken_list_of_annotations_does_not_stop_the_export(tmp_path, annots):
-    _, _, pdf = roundtrip(tmp_path, raw_pdf(MEDIA + annots, content=BLOCK), OVER)
+def test_a_broken_list_of_annotations_does_not_stop_the_export(tmp_path, entry):
+    _, _, pdf = roundtrip(tmp_path, raw_pdf(MEDIA + entry, content=BLOCK), OVER)
     assert area_of(pdf_images(pdf)[0], RED) is not None
 
 
@@ -333,8 +334,6 @@ def test_a_form_that_cannot_be_read_is_drawn_without_its_fields(tmp_path, monkey
         raise pdfium.PdfiumError("Initializing form env failed")
 
     monkeypatch.setattr(pdfium.PdfDocument, "init_forms", fail)
-    from whiteboard import docs
-
     path = tmp_path / "form.pdf"
     path.write_bytes(FIELDS["text"])
     body, _ = docs.render_page(path, 0, 400)
@@ -364,3 +363,157 @@ def test_ink_erased_from_an_annotation_no_longer_touches_it(tmp_path):
     kept, gone = (run(main(erased)) for erased in (True, False))
     assert [annots_of(body)[0]["/F"] for body in (kept, gone)] == [4, 6]
     assert area_of(pdf_images(kept)[0], GREEN) is not None
+
+
+def colors_of(pdf, *points):
+    """这些点（页面坐标，从左上角算）在两种阅读器里的颜色。"""
+    return [[image.getpixel(point) for point in points] for image in both_views(pdf)]
+
+
+def test_annotations_drawn_by_an_earlier_export_keep_their_look(tmp_path):
+    """导出过的文件再导入、写到另一个批注上、再导出：上次画进页面的批注不变样。
+
+    上次画的外观用名字登记在页面上，这次的不能用同一个名字。名字里是对象编号，这里把每个编号都占上。
+    """
+    blue = form(b"0 0 1 rg 0 0 8 8 re f", b"/BBox[0 0 8 8]/Resources<<>>")
+    names = b"".join(b"/WBan%d 102 0 R" % number for number in range(1, 400))
+    page = MEDIA + b"/Annots[100 0 R]/Contents 3 0 R/Resources<</XObject<<" + names + b">>>>"
+    used = b" ".join(b"q 1 0 0 1 %d %d cm /WBan%d Do Q" % (n % 40 * 10, 60 + n // 40 * 10, n) for n in range(1, 400))
+    data = raw_pdf(page, common=b"", content=used, more=[annot(b"Stamp"), form(), blue])
+    _, _, pdf = roundtrip(tmp_path, data, OVER)
+    spots = [(n % 40 * 10 + 4, 600 - 64 - n // 40 * 10) for n in range(1, 400)]
+    assert colors_of(pdf, *spots) == [[(0, 0, 255)] * 399] * 2
+    for image in both_views(pdf):
+        assert_on_top(image, "这次碰到的批注")
+
+
+YELLOW, LIME, CYAN = (255, 255, 0), (0, 255, 0), (0, 255, 255)
+
+
+def paint(color):
+    return form(b"%d %d %d rg 0 0 200 40 re f" % tuple(value // 255 for value in color))
+
+
+# 叠着的几个批注，按 /Annots 里的先后（后面的画在上面）；笔迹只碰到最右边那个
+STACKS = {
+    "two": [("Square", b"/Rect[60 400 200 440]", LIME), ("Stamp", b"/Rect[160 400 340 440]", YELLOW)],
+    # 一层压一层：最下面的和笔迹碰到的那个不挨着
+    "three": [
+        ("Square", b"/Rect[60 400 140 440]", CYAN),
+        ("Square", b"/Rect[120 400 220 440]", LIME),
+        ("Stamp", b"/Rect[200 400 340 440]", YELLOW),
+    ],
+    # 表单域画在别的批注上面，不管写在前面还是后面
+    "field": [("Widget", b"/Rect[160 400 340 440]", YELLOW), ("Square", b"/Rect[60 400 200 440]", LIME)],
+    "two-fields": [("Widget", b"/Rect[60 400 200 440]", LIME), ("Widget", b"/Rect[160 400 340 440]", YELLOW)],
+}
+
+
+@pytest.mark.parametrize("name", STACKS)
+def test_annotations_keep_their_order(tmp_path, name):
+    """笔迹碰到的批注画进页面以后，原来在它下面的不能反过来盖住它。"""
+    stack = STACKS[name]
+    more = [
+        annot(kind.encode(), b"/FT/Tx/T(f%d)/V(x)" % i, rect=rect, look=b"/AP<</N %d 0 R>>" % (110 + i))
+        for i, (kind, rect, _color) in enumerate(stack)
+    ]
+    more += [b"null"] * (10 - len(more)) + [paint(color) for _kind, _rect, color in stack]
+    refs = b" ".join(b"%d 0 R" % (100 + i) for i in range(len(stack)))
+    data = raw_pdf(
+        MEDIA + b"/Annots[" + refs + b"]", content=BLOCK, more=more, root=b"/AcroForm<</Fields[" + refs + b"]>>"
+    )
+    screen, png, pdf = roundtrip(tmp_path, data, (260, 180, 320, 180))
+    spots = [(x, 170) for x in range(64, 340, 4)]  # 从左到右穿过每一层
+    want = [png.getpixel(spot) for spot in spots]
+    assert YELLOW in want and LIME in want
+    assert all(abs(a - b) < 60 for one, spot in zip(want, spots) for a, b in zip(one, screen.getpixel(spot)))
+    assert colors_of(pdf, *spots) == [want, want]
+    assert area_of(both_views(pdf)[1], RED) is not None
+
+
+def test_fields_that_only_share_an_edge_can_still_be_filled_in(tmp_path):
+    """表格里相邻的表单域压着一条边：只有写到的那个不能再填。"""
+    more = [
+        field(b"/FT/Tx/T(f%d)/V(x)" % i, rect=b"/Rect[100 %d 300 %f]" % (400 - 20 * i, 420.8 - 20 * i))
+        for i in range(5)
+    ]
+    more[1:1] = [form()]  # field() 的外观是 101 号
+    refs = b" ".join(b"%d 0 R" % n for n in (100, 102, 103, 104, 105))
+    data = raw_pdf(
+        MEDIA + b"/Annots[" + refs + b"]", content=BLOCK, more=more, root=b"/AcroForm<</Fields[" + refs + b"]>>"
+    )
+    _, _, pdf = roundtrip(tmp_path, data, (120, 230, 280, 230))
+    assert [item["/F"] for item in annots_of(pdf)] == [4, 4, 6, 4, 4]
+
+
+def test_a_page_full_of_annotations_does_not_take_minutes(tmp_path):
+    """几千个互相不挨着的批注，每个都写到了：找叠在下面的不能两两去比。"""
+    rows = [
+        (b"/Rect[%d %d %d %d]" % (4 * (i % 100), y, 4 * (i % 100) + 3, y + 5))
+        for i in range(4000)
+        for y in [6 * (i // 100)]
+    ]
+    data = raw_pdf(
+        MEDIA + b"/Annots[" + b" ".join(b"%d 0 R" % (101 + i) for i in range(4000)) + b"]",
+        more=[form(), *(annot(b"Stamp", rect=rect, look=b"/AP<</N 100 0 R>>") for rect in rows)],
+    )
+    source = tmp_path / "many.pdf"
+    source.write_bytes(data)
+    calls = []
+    real = annots._stacked
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(annots, "_stacked", lambda a, b: calls.append(1) or real(a, b))
+        strokes = [ink(f"s{y}", (0, 0, 400, 600), (2, 600 - y, 398, 600 - y)) for y in range(2, 240, 6)]
+        docs.export_pdf(source, strokes, tmp_path / "out.pdf")
+        some = [ink("s", (0, 0, 400, 600), (2, 598, 200, 598))]
+        docs.export_pdf(source, some, tmp_path / "out.pdf")
+    assert len(calls) < 40_000  # 两两比是八百万次
+
+
+YES_NO = b"/AP<</N<</Yes 101 0 R/Off 102 0 R>>>>"
+FORM = {"form_fields": b"100 0 R"}
+# 屏幕上不画的表单域
+UNSEEN = {
+    "invisible": (field(flags=b"/F 1"), FORM),
+    "invisible-printed": (field(flags=b"/F 5"), FORM),
+    "no-form": (field(), {}),
+    "no-type": (field(b"/T(name)/V(x)"), FORM),
+    "checked-no-state": (field(b"/FT/Btn/T(a)/V/Yes", look=YES_NO), FORM),
+    "unchecked-no-state": (field(b"/FT/Btn/T(a)/V/Off", look=YES_NO), FORM),
+    "radio-no-state": (field(b"/FT/Btn/Ff 32768/T(a)/V/Yes", look=YES_NO), FORM),
+    "state-without-look": (field(b"/FT/Btn/T(a)/V/Yes/AS/Gone", look=YES_NO), FORM),
+    "checkbox-one-look": (field(b"/FT/Btn/T(a)/V/Yes/AS/Yes"), FORM),
+}
+
+
+@pytest.mark.parametrize("name", UNSEEN)
+def test_a_field_that_the_screen_does_not_show_is_not_drawn(tmp_path, name):
+    """屏幕上看不见的表单域，写了字导出也不能冒出来；填的值还在文件里。"""
+    item, kwargs = UNSEEN[name]
+    data = annotated(item, form(), form(b"1 .8 .8 rg 0 0 200 40 re f"), **kwargs)
+    screen, png, pdf = roundtrip(tmp_path, data, OVER)
+    assert min(screen.getpixel((200, 170))) > 250, "这种屏幕上是画的，测试写错了"
+    for image in (png, *both_views(pdf)):
+        assert image.getpixel((200, 170)) == (255, 255, 255)
+        assert all(image.getpixel((x, 180))[1] < 60 for x in range(64, 337))
+    (after,) = annots_of(pdf)
+    assert str(after["/V"]) == str(annots_of(data)[0]["/V"])
+    assert after["/F"] & 2  # 有的阅读器不管这些规则，照样会画，盖住笔迹
+
+
+SEEN = {
+    "checkbox": field(b"/FT/Btn/T(a)/V/Off/AS/Yes", look=YES_NO),  # 看 /AS，不看 /V
+    "push-button": field(b"/FT/Btn/Ff 65536/T(a)"),
+    "type-from-parent": field(b"/T(a)/Parent 103 0 R"),
+    "not-listed": field(b"/FT/Sig/T(a)"),
+}
+
+
+@pytest.mark.parametrize("name", SEEN)
+def test_a_field_that_the_screen_shows_is_drawn(tmp_path, name):
+    others = [form(), form(b"1 .8 .8 rg 0 0 200 40 re f"), b"<</FT/Ch/T(p)/Kids[100 0 R]>>"]
+    fields = {"type-from-parent": b"103 0 R", "not-listed": b""}.get(name, b"100 0 R")
+    screen, png, pdf = roundtrip(tmp_path, annotated(SEEN[name], *others, form_fields=fields), OVER)
+    assert covered(screen, 170)
+    for image in (png, *both_views(pdf)):
+        assert_on_top(image, name)

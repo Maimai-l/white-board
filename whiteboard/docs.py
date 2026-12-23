@@ -503,7 +503,7 @@ def export_pdf(
     groups = group_by_page(strokes, boxes)
 
     try:
-        writer, needs_drawing = _copied(src, sources, lambda index: blank_page and blank_page(index, groups[index]))
+        writer, fields = _copied(src, sources, lambda index: blank_page and blank_page(index, groups[index]))
         _separate_pages(writer)
     except DocError:
         raise
@@ -568,7 +568,7 @@ def export_pdf(
             geometry,
             annot_uses,
             page.raw_get("/Resources"),
-            needs_drawing,
+            fields,
             partial(drawn, sources[index]),
         )
 
@@ -632,7 +632,7 @@ def export_pdf(
 def _copied(src: Path, sources: Sequence[Optional[int]], blank_page: Callable[[int], Optional[bytes]]):
     """一份要往上写笔迹的 PDF（pypdf 的 writer）：白板上每一页取原件的哪一页看 ``sources``，None 是空白页。
 
-    一起返回的是原件里表单域的外观是不是都不算数（``annots.needs_appearances``）；只取几页时 writer 里没有这一项。
+    一起返回的是原件里的表单域怎么画（``annots.form_fields``）；只取几页时 writer 里没有表单。
     """
     pypdf = _pypdf()
     reader = pypdf.PdfReader(str(src))
@@ -645,9 +645,9 @@ def _copied(src: Path, sources: Sequence[Optional[int]], blank_page: Callable[[i
             raise
         except Exception as exc:  # noqa: BLE001 - pypdf 的异常类型不稳定
             raise DocError("这份 PDF 有密码，导不出来") from exc
-    needs_drawing = annots.needs_appearances(reader.trailer["/Root"])
+    fields = annots.form_fields(reader.trailer["/Root"])
     if sources == list(range(len(reader.pages))):
-        return pypdf.PdfWriter(clone_from=reader), needs_drawing  # 一页对一页：整份克隆，书签、元数据都留着
+        return pypdf.PdfWriter(clone_from=reader), fields  # 一页对一页：整份克隆，书签、元数据都留着
     writer = pypdf.PdfWriter()
     for index, source in enumerate(sources):
         if source is None:
@@ -659,7 +659,7 @@ def _copied(src: Path, sources: Sequence[Optional[int]], blank_page: Callable[[i
             if source >= len(reader.pages):
                 raise DocError(f"原件没有第 {source + 1} 页")
             writer.add_page(reader.pages[source])
-    return writer, needs_drawing
+    return writer, fields
 
 
 def _separate_pages(writer) -> None:
