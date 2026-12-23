@@ -539,6 +539,7 @@ PDF export appends the ink to each page as a new content stream and leaves the o
 | Coordinates | Rounded to 1/4 pt integers and scaled back with `cm`. |
 | Opacity | `/ExtGState` entries `/WBa<percent>` with `ca` and `CA`. |
 | Page contents | `/Contents` becomes an array: `q`, original streams, `Q`, ink stream. |
+| Unfinished original content | Whatever the original content leaves open is closed before the ink: `Q`, `ET`, `EMC`, and `n` for a path that is never painted. A surplus `Q` gets a matching `q` in front if nothing is drawn after it. If the end state is uncertain (a surplus `Q` followed by more drawing, an unterminated string, an inline image without a recognizable end, damaged compressed data), the original content is wrapped in a form XObject (`/WBpage`), the page keeps its resources, and the ink follows. Accessibility tags of a wrapped page no longer reach its text. Code: `whiteboard/pagecontent.py`. |
 | Compression | Ink stream compressed with Flate (zlib level 6). |
 | Rewrite | Each export writes a new file from the original with `PdfWriter(clone_from=...)`, which keeps only reachable objects. |
 
