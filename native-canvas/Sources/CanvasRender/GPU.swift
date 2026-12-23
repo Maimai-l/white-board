@@ -85,11 +85,7 @@ public final class GPU {
     public func texture(_ width: Int, _ height: Int, _ format: MTLPixelFormat = GPU.format, readable: Bool = false) throws -> MTLTexture {
         let made = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
         made.usage = [.renderTarget, .shaderRead]
-        #if targetEnvironment(simulator) || os(macOS)
         made.storageMode = readable ? .managedOrShared : .private
-        #else
-        made.storageMode = readable ? .shared : .private
-        #endif
         guard let texture = device.makeTexture(descriptor: made) else {
             throw GPUError(description: "建不了 \(width) × \(height) 的贴图")
         }

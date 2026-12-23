@@ -34,7 +34,7 @@ public final class Canvas {
     public func draw(into target: MTLTexture, size: Point, density: Double, motion: Motion, _ commands: MTLCommandBuffer) throws -> Bool {
         let pixels = view.scale * density
         // 位置取整到像素，拖动时笔迹和页图才不会发虚
-        let origin = (view.offset * density).rounded()
+        let origin = (view.offset * density).rounded(.toNearestOrAwayFromZero)
         let whole = Point(Double(target.width), Double(target.height))
         let visible = Box(min: (Point(0, 0) - origin) / pixels, max: (whole - origin) / pixels)
 
@@ -73,7 +73,7 @@ public final class Canvas {
     }
 
     private func drawPages(_ document: Document, _ quads: Quads, _ visible: Box, pixels: Double, origin: Point, density: Double) {
-        func place(_ box: Box) -> Box { Box(min: (box.min * pixels + origin).rounded(), max: (box.max * pixels + origin).rounded()) }
+        func place(_ box: Box) -> Box { Box(min: (box.min * pixels + origin).rounded(.toNearestOrAwayFromZero), max: (box.max * pixels + origin).rounded(.toNearestOrAwayFromZero)) }
         let blur = 16 * density
         for page in document.pages.visible(visible.grown(blur / pixels)) {
             let sheet = place(document.pages.boxes[page])

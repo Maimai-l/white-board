@@ -2,4 +2,4 @@
 build/
 *.xcodeproj/
 materials/
-icon.png
+App/Assets.xcassets/AppIcon.appiconset/icon.png

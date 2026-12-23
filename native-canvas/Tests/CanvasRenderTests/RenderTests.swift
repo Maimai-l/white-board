@@ -11,7 +11,9 @@ final class RenderTests: XCTestCase {
     let size = Point(420, 300)
 
     override class func setUp() {
+        #if os(macOS)
         _ = CGMainDisplayID() // 没有它，命令行里跑的测试拿不到显卡
+        #endif
     }
 
     func canvas(_ strokes: [Stroke] = []) throws -> Canvas {

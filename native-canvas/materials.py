@@ -9,7 +9,7 @@
 - 写满笔迹.wbz   同一块白板，在 Mac 上双击就用现在的网页画布打开
 - 40 页论文.pdf  两栏正文、照片和曲线图，两边都用它比翻页
 
-再写 native-canvas/icon.png。要 Pillow。
+再写 App 的图标。要 Pillow。
 """
 
 from __future__ import annotations
@@ -122,7 +122,7 @@ def main() -> int:
         folder / "写满笔迹.ink": ink_file(strokes),
         folder / "写满笔迹.wbz": board_file(strokes),
         folder / "40 页论文.pdf": paper_pdf(40),
-        HERE / "icon.png": icon(),
+        HERE / "App/Assets.xcassets/AppIcon.appiconset/icon.png": icon(),
     }
     for path, data in files.items():
         path.write_bytes(data)
