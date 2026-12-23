@@ -3530,6 +3530,7 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
 /* 分屏时窗口只有 320（侧拉、三分之一）到 507（一半）宽，照 iPhone 的样子排：边栏占满，选了就让给内容；
    对话框的页排成上面一横条，选项在下面 */
 @media (max-width: 600px) {
+  :root[data-chrome="touch"] #toolbar { box-sizing: border-box; width: calc(100vw - 24px); }
   :root[data-chrome="touch"] #toolbar .icon-btn { flex: 1 1 0; width: auto; min-width: 0; }
   :root[data-chrome="touch"] #toolbar .sep { flex: none; margin: 0 2px; }
   :root[data-chrome="touch"] #perf { max-width: calc(100vw - 40px); white-space: pre-wrap; }
