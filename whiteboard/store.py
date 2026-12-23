@@ -49,7 +49,7 @@ class BoardStore:
         self.docs_dir = root / "docs"
         self.thumbs_dir.mkdir(parents=True, exist_ok=True)
         self.docs_dir.mkdir(parents=True, exist_ok=True)
-        self.core = FileStorage(root, convert_meta=models.convert_v1_meta)
+        self.core = FileStorage(root, convert_meta=models.convert_v1_meta, convert_copy=self._own_original)
         self.boards_dir = self.core.boards_dir
         self.kv = self.core.kv
         self._migrate()
@@ -481,6 +481,28 @@ class BoardStore:
             log.warning("store.copy_files：文档板 %s 的原件不见了，复制出来的 %s 也没有原件", source_id, board_id)
             return
         shutil.copy2(original, self.docs_dir / f"{_safe(board_id)}{original.suffix.lower()}")
+
+    def _own_original(self, source_id: str, meta: Dict[str, Any]) -> Dict[str, Any]:
+        """白板在别处改过、那一份另存成新白板时：文档板带上自己的一份原件，页面图片换成自己的地址。
+
+        由存储在工作线程中调用（``FileStorage`` 的 ``convert_copy``），所以不碰索引。原件不在或者
+        复制不了时元数据不变：页面仍然取原来那块的图片。"""
+        doc, original = models.doc_of(meta), self.doc_path(source_id)
+        if doc is None:
+            return meta
+        if original is None:
+            log.warning("store._own_original：文档板 %s 的原件不见了，另存的 %s 也没有原件", source_id, meta["id"])
+            return meta
+        target = self.docs_dir / f"{_safe(meta['id'])}{original.suffix.lower()}"
+        partial = self.docs_dir / f".tmp-{target.name}"
+        try:
+            shutil.copy2(original, partial)
+            partial.replace(target)
+        except OSError as exc:
+            log.error("store._own_original：给另存的 %s 复制原件失败：%s", meta["id"], exc)
+            partial.unlink(missing_ok=True)
+            return meta
+        return {**meta, "layers": models.doc_layers(meta["id"], doc)}
 
     def copy_doc_original(self, path: Path, old_id: str, board_id: str, meta: Dict[str, Any]) -> None:
         """导入 ``.wbz`` 文档板时复制原件：在文件旁边的 ``docs/`` 或上一级的 ``docs/`` 里按原 id 查找。"""

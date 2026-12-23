@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import os
 import shutil
@@ -24,7 +25,7 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from whiteboard.config import Config
 from whiteboard.server import create_app
-from whiteboard.store import BoardStore
+from whiteboard.store import FILE_VERSION, BoardStore
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests" / "fixtures" / "compat"
@@ -156,6 +157,91 @@ def test_a_board_changed_by_another_program_while_open_keeps_both(tmp_path):
             await ws.close()
 
     asyncio.run(main())
+
+
+def pdf_bytes():
+    pypdfium2 = pytest.importorskip("pypdfium2")
+    document = pypdfium2.PdfDocument.new()
+    document.new_page(300, 400)
+    document.new_page(400, 300)
+    out = io.BytesIO()
+    document.save(out)
+    document.close()
+    return out.getvalue()
+
+
+@pytest.mark.parametrize("version", [None, FILE_VERSION + 1])
+def test_the_other_version_of_a_document_has_its_own_original(tmp_path, version):
+    """文档板另存的那份自己带着原件：看得到页、导得出 PDF，原来那块彻底删除之后也一样。
+
+    ``version``：别处那份是更新版本的应用写的（本机以只读打开它）。"""
+
+    async def main():
+        async with running(tmp_path) as client:
+            uploaded = await client.post("/api/doc?name=讲义.pdf", data=pdf_bytes())
+            board = (await uploaded.json())["board"]["id"]
+            ws, init = await connect(client)
+            assert init["board"]["id"] == board
+            await write(ws, "c1", "first")
+            await save_now(client, board)
+            path = tmp_path / "data" / "boards" / f"{board}.wbz"
+            data = read(path)
+            data["strokes"][0]["id"] = "from-sync"
+            if version is not None:
+                data["v"] = version
+            path.write_bytes(zlib.compress(json.dumps(data).encode()))
+            await write(ws, "c2", "second")
+            await save_now(client, board)
+            found = await names(client)
+            ((name, other),) = [item for item in found.items() if "在别处改过的版本" in item[0]]
+            assert name.startswith("讲义 ")
+
+            async def works():
+                for index in (0, 1):
+                    page = await client.get(f"/api/doc/{other}/{index}?w=320")
+                    assert page.status == 200 and page.content_type.startswith("image/")
+                exported = await client.get(f"/api/export/{other}")
+                assert exported.status == 200 and (await exported.read()).startswith(b"%PDF")
+
+            await works()
+            await ws.send_json({"t": "delboard", "board": board})
+            await ws.send_json({"t": "purge", "board": board})
+            await ws.send_json({"t": "ping", "ts": 1})
+            while (await ws.receive_json(timeout=5)).get("t") != "pong":
+                pass
+            assert not path.exists() and (await client.get(f"/api/doc/{board}/0?w=320")).status == 404
+            await works()
+            await ws.close()
+            # 打开另一份：页面上每一页的图片地址都取得到
+            ws = await client.ws_connect("/ws")
+            await ws.send_json({"t": "hello", "v": 2, "client": "mac-2", "board": other})
+            shown = await ws.receive_json(timeout=5)
+            assert shown["board"]["id"] == other and len(shown["board"]["layers"]) == 2
+            for layer in shown["board"]["layers"]:
+                assert (await client.get(layer["src"].replace("{w}", "320"))).status == 200
+            await ws.close()
+
+    asyncio.run(main())
+
+
+def test_a_document_whose_original_cannot_be_copied_leaves_no_partial_file(tmp_path, monkeypatch, caplog):
+    store = BoardStore(tmp_path)
+    meta = store.import_doc(pdf_bytes(), "讲义.pdf")
+    path = store.core.board_path(meta["id"])
+    data = read(path)
+    data["meta"]["name"] = "别处改的名字"
+    path.write_bytes(zlib.compress(json.dumps(data).encode()))
+
+    def half(_source, target):
+        Path(target).write_bytes(b"%PDF half")
+        raise OSError(28, "磁盘满")
+
+    monkeypatch.setattr("whiteboard.store.shutil.copy2", half)
+    store.save_board(meta, [])
+    assert sorted(p.name for p in (tmp_path / "docs").iterdir()) == [f"{meta['id']}.pdf"]
+    (copy,) = store.core.take_copies()
+    assert [layer["src"] for layer in copy["layers"]] == [layer["src"] for layer in meta["layers"]]
+    assert "复制原件失败" in caplog.text
 
 
 def test_a_board_whose_file_is_away_opens_read_only(tmp_path):

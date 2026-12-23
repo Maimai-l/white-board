@@ -841,16 +841,20 @@ class FileStorage:
         """把一份白板文件的内容改成 id 为 ``board_id`` 的白板：``payload`` 原地改好，返回元数据。
 
         更新版本写的文件，元数据里不认识的字段原样保留。``source_id`` 给出时是另存，调用
-        ``convert_copy``。"""
+        ``convert_copy``，它改了的几项更新版本的文件也照改（图片层地址要换成新的 id）。"""
         version = payload.get("v", 1)
         meta = self._clean_meta({**raw_meta, "id": board_id}, version)
         newer = not isinstance(version, int) or version > FILE_VERSION
-        if source_id is not None and self.convert_copy is not None and not newer:
+        changed: Dict[str, Any] = {}
+        if source_id is not None and self.convert_copy is not None:
+            before = json.loads(json.dumps(meta))
             try:
                 meta = models.sanitize_meta({**self.convert_copy(source_id, meta), "id": board_id}, self.allow_src)
+                changed = {key: value for key, value in meta.items() if value != before.get(key)}
             except Exception:  # noqa: BLE001 - 钩子出错不能挡住保存
+                meta = before
                 log.exception("convert_copy 出错：%s", source_id)
-        payload["meta"] = {**raw_meta, "id": board_id} if newer else meta
+        payload["meta"] = {**raw_meta, **changed, "id": board_id} if newer else meta
         if isinstance(version, int) and version < BASE_FILE_VERSION:
             payload["v"] = BASE_FILE_VERSION
         return meta
