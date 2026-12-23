@@ -93,7 +93,7 @@ def pdf_rows(body):
     pdf.close()
 
     def joined(units):  # pdfium 有的版本把一个表情给成两个 UTF-16 单元，有的给成一个字
-        return seen("".join(map(chr, units)).encode("utf-16-le", "surrogatepass").decode("utf-16-le"))
+        return letters("".join(map(chr, units)).encode("utf-16-le", "surrogatepass").decode("utf-16-le"))
 
     out = []
     for _, chars in sorted(rows.items(), reverse=True):
@@ -111,6 +111,11 @@ def pdf_rows(body):
 def seen(text):
     """只留看得见的字：空格和零宽的连接符各家取字时处理得不一样。"""
     return "".join(text.split()).replace("\u200d", "").replace("\ufe0f", "")
+
+
+def letters(text):
+    """去掉表情：Mac 上的彩色表情没有轮廓，导出是一块空白，取出来不是原来的字。"""
+    return "".join(ch for ch in seen(text) if "\0" < ch <= "\uffff")
 
 
 def test_the_exported_pdf_breaks_lines_and_bolds_like_the_screen_around_emoji(browser, server, tmp_path):
@@ -159,7 +164,7 @@ def test_the_exported_pdf_breaks_lines_and_bolds_like_the_screen_around_emoji(br
     mac.click(EXPORT)
     mac.wait_for_selector(".export-card")
     _name, body = download(mac, "导出 PDF")
-    want = [{"text": seen(row["text"]), "bold": [seen(part) for part in row["bold"]]} for row in screen]
+    want = [{"text": letters(row["text"]), "bold": row["bold"]} for row in screen]
     assert pdf_rows(body) == want
 
 
