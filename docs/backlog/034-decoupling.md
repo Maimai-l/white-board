@@ -119,7 +119,7 @@ A1 到 A3 平时就会碰到，和离线丢字改的是同一批文件，所以�
   - 从访达打开文件（`open_local_file`、`stage_local_file`）和上传共用 `_create_doc`，所以也在 `routes/docs.py`；
     `runner.py`、`app.py` 照旧从 `whiteboard.server` 导入。
   「信任」那条接缝：路由只问 `routes/access.py` 的 `granted`、`require`，换判断办法时换 `server.py` 装进去的那个函数。
-- 2026-12-23：第 4 条的 B2 合了（[PR 90](https://github.com/Maimai-l/white-board/pull/90)），B7、B8 在 `claude/pdf-content-state`
+- 2026-12-23：第 5 条合了（[PR 92](https://github.com/Maimai-l/white-board/pull/92)）。第 4 条的 B2 合了（[PR 90](https://github.com/Maimai-l/white-board/pull/90)），B7、B8 在 `claude/pdf-content-state`
   返工，批注盖住笔迹在 `claude/export-over-annotations`。第 2 条复核过，补完三处小的就合；第 3 条审查没过，返工中。
   两条合完才能发版：第 2 条让第二个实例起不来，说明原因的窗口在第 3 条里。
   036 合了，界面文件空出来，第一批合完就开第 9 条。
