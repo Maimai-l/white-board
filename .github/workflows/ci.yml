@@ -340,7 +340,8 @@ jobs:
           if [ "$GITHUB_REF_TYPE" = "tag" ]; then
             python3 packaging/release_notes.py "$GITHUB_REF_NAME" > notes.md || echo "- $VERSION" > notes.md
           elif git cat-file -e "$last^{commit}" 2>/dev/null; then
-            git log --no-merges --format='- %s' "$last..$GITHUB_SHA" | head -n 60 > notes.md
+            # 不接 `| head`：提交一多，head 先退出，git 收到 SIGPIPE，pipefail 就让这一步以 141 失败
+            git log --no-merges -n 60 --format='- %s' "$last..$GITHUB_SHA" > notes.md
           else
             git log -1 --format='- %s' > notes.md
           fi

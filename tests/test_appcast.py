@@ -2,7 +2,12 @@
 
 import base64
 import importlib.util
+import os
+import re
+import shutil
+import subprocess
 import sys
+import textwrap
 from pathlib import Path
 
 import pytest
@@ -213,3 +218,48 @@ def test_prune_keeps_delta_entries_whose_files_are_there(tmp_path):
         (tmp_path / name).write_bytes(b"x")
     assert appcast.prune(tmp_path) == 0
     assert (tmp_path / "appcast.xml").read_text("utf-8") == FEED
+
+
+def notes_step():
+    """ci.yml 里「写更新说明」这一步的脚本。"""
+    text = (ROOT / ".github" / "workflows" / "ci.yml").read_text("utf-8")
+    step = text.split("      - name: 写更新说明\n", 1)[1].split("\n      - ", 1)[0]
+    return textwrap.dedent(re.split(r"^        run: \|\n", step, maxsplit=1, flags=re.M)[1])
+
+
+def test_a_large_batch_of_commits_still_gets_update_notes(tmp_path):
+    """1.3.1 的 alpha 没发出去：提交太多时 `git log | head` 让这一步以 141 失败。"""
+
+    def git(*args, **kwargs):
+        done = subprocess.run(["git", "-C", tmp_path, *args], check=True, capture_output=True, text=True, **kwargs)
+        return done.stdout.strip()
+
+    git("init", "-q", "-b", "dev")
+    # 说明的总长要超过管道的缓冲区（64 KB），git 才一定会写到已经关掉的管道
+    git(
+        "fast-import",
+        "--quiet",
+        input="".join(
+            f"commit refs/heads/dev\ncommitter T <t@example.com> {1700000000 + i} +0000\ndata <<E\nChange {i} {'x' * 90}\nE\n\n"
+            for i in range(1500)
+        ),
+    )
+    for folder in ("new", "site", "packaging"):
+        (tmp_path / folder).mkdir()
+    shutil.copy(ROOT / "packaging" / "appcast.py", tmp_path / "packaging")
+    (tmp_path / "new" / "Whiteboard-1.zip").write_bytes(b"zip")
+    (tmp_path / "site" / "published-commit.txt").write_text(git("rev-list", "--max-parents=0", "dev") + "\n")
+
+    # GitHub 的 shell: bash 就是这几个参数
+    done = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", notes_step()],
+        cwd=tmp_path,
+        env={**os.environ, "BEFORE": "", "GITHUB_REF_TYPE": "branch", "GITHUB_SHA": git("rev-parse", "dev")},
+        capture_output=True,
+        text=True,
+    )
+
+    assert done.returncode == 0, done.stderr
+    lines = (tmp_path / "site" / "Whiteboard-1.md").read_text("utf-8").splitlines()
+    assert len(lines) == 60
+    assert lines[0].startswith("- Change 1499 ") and lines[-1].startswith("- Change 1440 ")

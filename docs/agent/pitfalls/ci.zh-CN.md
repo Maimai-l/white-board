@@ -17,3 +17,5 @@
 - **云端会话推不了标签**：`git push origin vX.Y.Z` 得到 403，git 最后还打印「Everything up-to-date」，看着像成功。
   2026-09-27、10-24、12-23 都碰到过，没有能打开它的设置。正式版的标签由 `release-tag.yml` 打（更新 `stable` 即可），用户 2026-12-23 同意的。
 - **不要在 GitHub 网页上建 Release 来打标签**：CI 的 `gh release create` 会因为 Release 已经存在而失败。
+- **工作流里不写 `命令 | head`**：GitHub 的 `shell: bash` 带 `pipefail`，head 先退出时前面的命令收到 SIGPIPE，整步以 141 失败，
+  而且只在输出多的时候才出现。1.3.1 的第一个候选就停在这里（一批 192 个提交）。用命令自己的 `-n`。
