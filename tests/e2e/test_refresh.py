@@ -484,6 +484,11 @@ def unsent(browser, server):
     return page
 
 
+def answers_page(server):
+    (server.config.data_dir / "apps" / "demo" / "answers.html").write_text(READ_ONLY_PAGE, "utf-8")
+    return f"http://127.0.0.1:{server.port}/apps/demo/answers.html"
+
+
 def back_to_writing(page, server):
     page.goto(f"http://127.0.0.1:{server.port}/apps/demo/")
     page.wait_for_function(PAD_READY)
@@ -493,8 +498,7 @@ def back_to_writing(page, server):
 
 def test_a_read_only_page_leaves_unsent_ink_for_the_page_that_can_send_it(server, unsent):
     """断线写了三笔，之后先打开的是同一题的只读页面（例如「看答案」）：回到书写页，三笔都送到。"""
-    (server.config.data_dir / "apps" / "demo" / "answers.html").write_text(READ_ONLY_PAGE, "utf-8")
-    unsent.goto(f"http://127.0.0.1:{server.port}/apps/demo/answers.html")
+    unsent.goto(answers_page(server))
     unsent.wait_for_function(PAD_READY)
     unsent.evaluate("() => pad.destroy()")  # 离开时会把队列和存下的对一遍
     assert unsent.evaluate("() => rejected") == []
@@ -518,10 +522,97 @@ def test_viewing_an_app_board_in_the_library_does_not_lose_its_unsent_ink(server
 
 def test_a_pad_switched_from_read_only_to_writing_sends_what_was_left(server, unsent):
     """同一块手写板先只读打开、再换成能写：上次没送到的这时送到。"""
-    (server.config.data_dir / "apps" / "demo" / "answers.html").write_text(READ_ONLY_PAGE, "utf-8")
-    unsent.goto(f"http://127.0.0.1:{server.port}/apps/demo/answers.html")
+    unsent.goto(answers_page(server))
     unsent.wait_for_function(PAD_READY)
     unsent.evaluate("() => pad.open('q1')")
     unsent.wait_for_function("() => pad.status === 'online' && pad.snapshot().strokes.length === 3")
     assert poll_page(unsent, f"async () => (await ({SAVED_OPS})()) === 0", timeout=15_000)
     assert len(space_strokes(server, "demo", "q1")) == 3
+
+
+STROKES = "() => pad.snapshot().strokes.length"
+
+
+@pytest.mark.parametrize("start", ["writing", "read-only"])
+def test_writing_works_offline_after_a_read_only_view(server, unsent, start):
+    """断着线，从只读换回能写的：不用等连上，马上就能接着写，之后都送到。"""
+    unsent.evaluate("() => { sessionStorage.cut = 1; }")
+    unsent.goto(answers_page(server) if start == "read-only" else unsent.url)
+    unsent.wait_for_function("() => window.pad && pad.board && pad.status === 'offline'")
+    if start == "writing":
+        unsent.evaluate("() => { pad.open('q1', { readonly: true }).catch(() => {}); }")
+    unsent.wait_for_function("() => pad.caps.write === false")
+    before = unsent.evaluate(STROKES)
+    draw_embedded(unsent, [(300, 100), (400, 110)])
+    assert unsent.evaluate(STROKES) == before
+    unsent.evaluate("() => { pad.open('q1').catch(() => {}); }")
+    unsent.wait_for_function("() => pad.caps.write === true && pad.snapshot().strokes.length === 3")
+    draw_embedded(unsent, [(300, 100), (400, 110)])
+    assert unsent.evaluate(STROKES) == 4
+    unsent.evaluate("() => sessionStorage.removeItem('cut')")
+    assert back_to_writing(unsent, server) == 4
+
+
+OPEN = "([id, options]) => pad.open(id, options).then(() => 'open', (err) => err.message)"
+
+
+def test_writing_goes_on_when_a_read_only_view_cannot_be_opened(browser, server):
+    """只读打开一块不存在的白板，失败了：还在原来那块上，照样能写、照样送到。"""
+    install_demo_app(server)
+    page = open_demo(browser, server.port)
+    draw_embedded(page, [(100, 300), (200, 310)])
+    assert page.evaluate(OPEN, ["missing", {"readonly": True}]) == "board"
+    for y in (400, 500):
+        draw_embedded(page, [(100, y), (200, y + 10)])
+    assert page.evaluate(STROKES) == 3
+    assert poll_page(page, f"async () => (await ({SAVED_OPS})()) === 0", timeout=15_000)
+    assert len(space_strokes(server, "demo", "q1")) == 3
+
+
+def test_a_read_only_view_stays_read_only_when_another_board_cannot_be_opened(browser, server):
+    """只读看着一块，想打开另一块来写，失败了：还是只读。"""
+    install_demo_app(server)
+    open_demo(browser, server.port)  # 建好第 1 题
+    page = open_demo(browser, server.port)
+    page.goto(answers_page(server))
+    page.wait_for_function(PAD_READY)
+    assert page.evaluate(OPEN, ["missing", {}]) == "board"
+    assert page.evaluate("() => pad.caps.write") is False
+    draw_embedded(page, [(100, 300), (200, 310)])
+    assert page.evaluate(STROKES) == 0
+
+
+# 服务端的每句话都晚一点到，先后不变：第二次 open 总在第一次的回答之前发出去
+SLOW_ANSWERS = """window.WebSocket = class extends WebSocket {
+  set onmessage(listener) { super.onmessage = listener && ((event) => setTimeout(() => listener(event), 200)); }
+  send(text) {
+    super.send(text);
+    if (JSON.parse(text).board === 'missing') window.asked = true;
+  }
+};"""
+
+
+@pytest.mark.parametrize("writing", [True, False])
+def test_the_answer_to_a_replaced_open_does_not_change_the_later_one(browser, server, writing):
+    """打开一块不存在的，没等回答又打开第 1 题：前一次的失败晚到，后一次照样成功，能不能写看后一次。"""
+    install_demo_app(server)
+    page = open_demo(browser, server.port)
+    page.add_init_script(SLOW_ANSWERS)
+    page.reload()
+    page.wait_for_function(PAD_READY)
+    first, second = {"readonly": writing}, {"readonly": not writing}
+    answers = page.evaluate(
+        """async ([first, second]) => {
+          const one = pad.open('missing', first).then(() => 'open', (err) => err.message);
+          while (!window.asked) await new Promise((resolve) => setTimeout(resolve)); // 发出去了，回答还没到
+          const two = pad.open('q1', second).then(() => 'open', (err) => err.message);
+          return Promise.all([one, two]);
+        }""",
+        [first, second],
+    )
+    assert answers == ["superseded", "open"]
+    assert page.evaluate("() => pad.caps.write") is writing
+    draw_embedded(page, [(100, 300), (200, 310)])
+    assert page.evaluate(STROKES) == (1 if writing else 0)
+    assert poll_page(page, f"async () => (await ({SAVED_OPS})()) === 0", timeout=15_000)
+    assert len(space_strokes(server, "demo", "q1")) == (1 if writing else 0)

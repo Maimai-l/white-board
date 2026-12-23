@@ -120,6 +120,9 @@ export class InkPad {
     this.renderer = new Renderer(options.base, options.live, this.state, this.viewport);
     this.cache = new Cache(this.storage);
     this.views = new Views(this.storage);
+    // 服务端最近一次给的权限，能写的时候和只读的时候各记各的：断线时来回换，或者没换成，都要用回原来的
+    this.granted = { writable: DEFAULT_CAPS, readonly: READONLY_CAPS };
+    this.admitted = !!this.target.readonly; // 最近一次打开成功的是不是只读
     this.caps = { ...DEFAULT_CAPS };
     this.info = {};
     this.shell = { active: false, version: "", bridge: 0 };
@@ -179,7 +182,7 @@ export class InkPad {
       getSheets: () => this.state.layers.filter((layer) => layer.sheet),
       hooks: this.inputHooks(),
     });
-    if (this.target.readonly && !this.net.local) this.caps = { ...READONLY_CAPS };
+    this.caps = this.currentCaps();
     this.updateReadOnly();
     this.perf.setInput(this.input.stats);
     this.perf.setDraws(this.renderer.stats, this.renderer.images);
@@ -914,10 +917,12 @@ export class InkPad {
         break;
       case "error":
         this.emit("error", { reason: msg.reason, detail: msg.detail || null, board: msg.board || null });
+        if (msg.superseded) break; // 前一次 open 的，后一次的回答还没到
         if (this.opening) {
           this.opening.reject(new Error(msg.reason || "error"));
           this.opening = null;
         }
+        this.setReadonly(this.admitted); // 没换成，还在原来那块
         break;
       default:
         this.emit("message", msg);
@@ -934,8 +939,30 @@ export class InkPad {
     else this.net.open(this.state.id, { readonly: this.target.readonly });
   }
 
-  setCaps(caps) {
-    this.caps = { ...DEFAULT_CAPS, ...(caps || {}) };
+  /**
+   * 服务端给的权限。``readonly``：给的时候那条连接是不是只读的，没说就是现在要的这样。和现在要的不一样（前一次
+   * open 的回答晚到）时只记下。
+   */
+  setCaps(caps, readonly = !!this.target.readonly) {
+    const given = { ...DEFAULT_CAPS, ...(caps || {}) };
+    if (readonly) this.granted.readonly = { ...READONLY_CAPS, unlock: given.unlock };
+    else this.granted.writable = given;
+    this.applyCaps();
+  }
+
+  /** 换成只读的或者能写的。服务端还没回答时，权限先用上一次这样打开时的。 */
+  setReadonly(readonly) {
+    if (!!this.target.readonly === !!readonly) return;
+    this.target = { ...this.target, readonly: !!readonly };
+    this.applyCaps();
+  }
+
+  currentCaps() {
+    return { ...this.granted[this.target.readonly && !this.net.local ? "readonly" : "writable"] };
+  }
+
+  applyCaps() {
+    this.caps = this.currentCaps();
     this.updateReadOnly();
     this.emit("caps", { ...this.caps });
   }
@@ -966,7 +993,9 @@ export class InkPad {
       this.emit("info", msg.info);
     }
     this.checkVersion(msg.server);
-    if (msg.caps) this.setCaps(msg.caps);
+    if (msg.readonly !== undefined) this.admitted = !!msg.readonly;
+    else this.admitted = !!this.target.readonly;
+    if (msg.caps) this.setCaps(msg.caps, this.admitted);
     // 临时白板（服务端只在内存中保存）：本地也不缓存它的内容、视图和待发操作
     this.transient = msg.transient === true;
     this.setLocked(msg.board.id, msg.locked);
@@ -1001,7 +1030,9 @@ export class InkPad {
     }
     this.checkVersion(msg.server);
     if (msg.epoch) this.boardEpoch = msg.epoch;
-    if (msg.caps) this.setCaps(msg.caps);
+    if (msg.readonly !== undefined) this.admitted = !!msg.readonly;
+    else this.admitted = !!this.target.readonly;
+    if (msg.caps) this.setCaps(msg.caps, this.admitted);
     if (msg.board) this.setLocked(msg.board.id, msg.locked);
     if (msg.board) {
       this.state.meta = msg.board;
@@ -1365,8 +1396,8 @@ export class InkPad {
       this.leaveBoard();
       this.persist();
     }
-    this.target = { ...this.target, board, create, readonly: !!readonly, follow: false };
-    if (readonly && !this.net.local) this.setCaps(READONLY_CAPS);
+    this.target = { ...this.target, board, create, follow: false };
+    this.setReadonly(readonly);
     this.undoStack = [];
     this.redoStack = [];
     this.syncHistory();
