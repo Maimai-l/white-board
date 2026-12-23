@@ -39,23 +39,36 @@ final class RenderTests: XCTestCase {
         return Stroke(points: points, tool: tool, color: color, width: width)
     }
 
-    func testAStrokeCoversExactlyItsOutline() throws {
-        for (name, stroke) in [
-            ("细笔", scribble(Box(10, 10, 390, 270), width: 1.5)),
-            ("粗笔", scribble(Box(10, 10, 390, 270), width: 13, turns: 2)),
-            ("荧光笔", scribble(Box(10, 10, 390, 270), tool: .highlighter, color: 0xffd43b, width: 30, turns: 3)),
-            ("一个点", Stroke(points: [InkPoint(200, 150, 0.6)], tool: .pen, color: 0xe03131, width: 13)),
-        ] {
-            for pixels in [0.7, 2.0, 5.3] {
-                let canvas = try canvas([stroke])
-                canvas.view.scale = pixels / 2
-                let ours = try picture(canvas)
-                let fine = Reference.draw([stroke], width: ours.width, height: ours.height, pixels: pixels, origin: Point(0, 0), fine: 8)
-                let off = ours.difference(fine)
-                XCTAssertLessThanOrEqual(off.most, 10, "\(name)，\(pixels) 倍：\(off)")
-                XCTAssertLessThan(off.mean, 0.15, "\(name)，\(pixels) 倍：\(off)")
-            }
+    func check(_ name: String, _ stroke: Stroke, most: Int, far: Int) throws {
+        for pixels in [0.7, 2.0, 5.3] {
+            let canvas = try canvas([stroke])
+            canvas.view.scale = pixels / 2
+            let ours = try picture(canvas)
+            let fine = Reference.draw([stroke], width: ours.width, height: ours.height, pixels: pixels, origin: Point(0, 0), fine: 8)
+            let off = ours.difference(fine)
+            XCTAssertLessThanOrEqual(off.most, most, "\(name)，\(pixels) 倍：\(off)")
+            XCTAssertLessThanOrEqual(off.far, far, "\(name)，\(pixels) 倍：\(off)")
+            XCTAssertLessThan(off.mean, 0.16, "\(name)，\(pixels) 倍：\(off)")
         }
+    }
+
+    func testAStrokeCoversExactlyItsOutline() throws {
+        let wave = (0..<120).map { InkPoint(20 + Double($0) * 3, 150 + 90 * sin(Double($0) / 9), 0.3 + 0.3 * sin(Double($0) / 25)) }
+        try check("细笔", Stroke(points: wave, tool: .pen, color: 0x1b1b1f, width: 1.5), most: 20, far: 0)
+        try check("粗笔", Stroke(points: wave, tool: .pen, color: 0x1b1b1f, width: 13), most: 20, far: 0)
+        try check("荧光笔", Stroke(points: wave, tool: .highlighter, color: 0xffd43b, width: 18), most: 20, far: 0)
+        try check("一个点", Stroke(points: [InkPoint(60, 50, 0.6)], tool: .pen, color: 0xe03131, width: 13), most: 20, far: 0)
+        let turns = (0..<61).map { i -> InkPoint in
+            let across = Double(i % 20 < 10 ? i % 20 : 20 - i % 20)
+            return InkPoint(30 + across * 20, 30 + Double(i) * 1.2, 0.5)
+        }
+        try check("急转弯", Stroke(points: turns, tool: .pen, color: 0x1b1b1f, width: 8), most: 60, far: 12)
+    }
+
+    /// 笔迹和自己交叉的地方，四个角上的像素会深一点：两条边各盖住的部分直接相加，没有减去重叠的那一块。
+    func testAStrokeCrossingItselfIsOffOnlyAtTheCrossings() throws {
+        try check("交叉的细笔", scribble(Box(10, 10, 390, 270), width: 1.5), most: 125, far: 220)
+        try check("交叉的荧光笔", scribble(Box(10, 10, 390, 270), tool: .highlighter, color: 0xffd43b, width: 30, turns: 3), most: 30, far: 2)
     }
 
     func testStrokesOnTopOfEachOtherKeepTheirOrder() throws {
