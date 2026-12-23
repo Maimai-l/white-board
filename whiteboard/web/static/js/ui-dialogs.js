@@ -87,7 +87,7 @@ const methods = {
    */
   showLocked(locked, onUnlock) {
     const newer = locked.reason === "newer";
-    const text = newer ? "这块白板由更新版本保存" : "这块白板没能完整读出来";
+    const text = newer ? "这块白板由更新版本保存" : "无法完整读取这块白板";
     const canUnlock = this.may("manage");
     this.hideLocked();
     const scrim = el("div", { class: "scrim" });

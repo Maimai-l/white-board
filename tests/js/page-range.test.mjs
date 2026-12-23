@@ -49,7 +49,7 @@ test("写法不对：说格式不对，不抛异常", () => {
   for (const text of ["x", "1、x", "1-", "-3", "1--3", "1-2-3", "1.5", "第1页", "1-3a"]) {
     assert.deepEqual(parsePages(text, 21), { pages: [], error: SYNTAX_ERROR }, text);
   }
-  assert.equal(SYNTAX_ERROR, "页码格式不对");
+  assert.equal(SYNTAX_ERROR, "页码格式不正确");
 });
 
 test("选中的页写成紧凑的写法", () => {

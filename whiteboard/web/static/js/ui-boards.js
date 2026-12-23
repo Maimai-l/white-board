@@ -220,7 +220,7 @@ const methods = {
       return { title: name, sections: [{ label: "", boards: this.sorted(boards) }], empty: "这个文件夹是空的", create: true };
     }
     if (nav === "all") {
-      return { title: "全部白板", sections: [{ label: "", boards: this.sorted(this.liveBoards()) }], empty: "还没有白板", create: true };
+      return { title: "全部白板", sections: [{ label: "", boards: this.sorted(this.liveBoards()) }], empty: "暂无白板", create: true };
     }
     const groups = { today: [], week: [], earlier: [] };
     for (const board of this.liveBoards()) groups[recentGroup(board.updated || 0)].push(board);
@@ -231,7 +231,7 @@ const methods = {
         { label: "本周", boards: byTime(groups.week) },
         { label: "更早", boards: byTime(groups.earlier) },
       ].filter((section) => section.boards.length),
-      empty: "还没有白板",
+      empty: "暂无白板",
       create: true,
     };
   },
@@ -537,7 +537,7 @@ const methods = {
       if (this.rerendering || this.folderEdit !== edit) return true;
       const next = input.value.trim() || fallback;
       if (next !== name && this.folders.includes(next)) {
-        this.message("已经有同名的文件夹了", "close", 4000);
+        this.message("已存在同名文件夹", "close", 4000);
         if (keepEditing) {
           input.select();
           return false;
@@ -1175,7 +1175,7 @@ const methods = {
       if (this.opening !== id) return;
       this.opening = null;
       reportError("ui-boards.openBoard 等不到切换", { board: id, waited: OPEN_TIMEOUT_MS });
-      this.message("没能打开这块白板", "close", 4000);
+      this.message("无法打开这块白板", "close", 4000);
     }, OPEN_TIMEOUT_MS);
     this.actions.onSelectBoard(id);
   },
@@ -1739,8 +1739,8 @@ const methods = {
         ])
       );
     }
-    if (app.failed) grid.append(el("p", { class: "gallery-empty", text: "读不出这个应用的白板" }));
-    else if (app.loaded && !app.boards.length) grid.append(el("p", { class: "gallery-empty", text: "这个应用还没有白板" }));
+    if (app.failed) grid.append(el("p", { class: "gallery-empty", text: "无法读取这个应用的白板" }));
+    else if (app.loaded && !app.boards.length) grid.append(el("p", { class: "gallery-empty", text: "这个应用暂无白板" }));
     if (app.boards.length < app.total) {
       grid.append(
         el("div", { class: "board-item" }, [
