@@ -189,6 +189,9 @@
     whiteboard.renderer.requestFull();
   }
 
+  /** 往板上加这几笔，照常发给别的设备：造出界面上写不出来的笔画（旧数据、别的程序写的）。 */
+  const addStrokes = (list) => whiteboard.insertStrokes(copy(list));
+
   /**
    * 橡皮用例的起点：板上只剩一条很宽的横向笔画 ``band``，工具切到像素橡皮，
    * 改动不发出去（这些用例只看本地状态）。
@@ -258,6 +261,21 @@
     strokes()
       .filter((s) => s.tool === "text")
       .map(({ x, p, fs, color, b, br }) => ({ x, p, fs, color, b: b || null, br: br || null }));
+
+  /**
+   * 第一个文字框画成哪几行：每行的字 ``text``，和这一行里粗的那几段 ``bold``。画布、编辑器都照这个分。
+   */
+  async function textRows() {
+    // 写全地址：这个文件是注入的，WebKit 不知道它自己的地址，认不出相对的
+    const { textLines, runsOf } = await import(new URL("/inksync/text.js", location.href).href);
+    const text = firstText();
+    return textLines(text).map(({ start, end }) => ({
+      text: text.x.slice(start, end),
+      bold: runsOf(text, start, end)
+        .filter((run) => run.bold)
+        .map((run) => text.x.slice(run.start, run.end)),
+    }));
+  }
 
   /** 第一个文字框（连同字多了往下长出来的部分）在窗口上的 [x0, y0, x1, y1]；没有文字框时是 null。 */
   function textOnScreen() {
@@ -434,8 +452,8 @@
     ...{ fire, stroke, sample, feed, drive, penAlong, writing, palmGuarded, liveStroke, fingersDown, dropCapture },
     ...{ online, allSent, received, stayLocal, delayAcks },
     ...{ board, boards, folders },
-    ...{ strokes, strokeCount, strokeStart, putStrokes, band, mask, maskChains, maskSizes, raster, render },
-    ...{ texts, textOnScreen, watchTexts, textsSeen, bodySizesKnown, hideTexts, missingTexts },
+    ...{ strokes, strokeCount, strokeStart, putStrokes, addStrokes, band, mask, maskChains, maskSizes, raster, render },
+    ...{ texts, textRows, textOnScreen, watchTexts, textsSeen, bodySizesKnown, hideTexts, missingTexts },
     ...{ tool, eraserMode, eraserCircle, picker, minimizePicker, dockPicker, nativeReady, say, hush, newFolders, devicesSeen },
     ...{ view, scale, viewStill, toBoard, toWindow, lookAt, zoomTo, lookAtPage, paperEdges, drawn, fullRedraws, center },
     ...{ penSource, shellReport, record, stopRecording, replay },

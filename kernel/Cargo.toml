@@ -1,0 +1,32 @@
+# 同步内核的原型（docs/backlog/032-independent-apps.md、README.zh-CN.md）。还没有接进应用。
+[package]
+name = "whiteboard-kernel"
+version = "0.0.1"
+edition = "2021"
+rust-version = "1.89"
+license = "MIT"
+publish = false
+
+[lib]
+name = "whiteboard_kernel"
+# cdylib 给 Python，staticlib 给 Swift
+crate-type = ["rlib", "cdylib", "staticlib"]
+
+[dependencies]
+# 合文字的库（README.zh-CN.md「为什么是 yrs」）。锁死小版本：两台设备用不同版本时行为要先验证过才能升
+yrs = "=0.28.2"
+serde = "1"
+# float_roundtrip：.wbz 里的小数读进来再写出去要一模一样
+serde_json = { version = "1", features = ["float_roundtrip", "raw_value"] }
+smallvec = "1"
+flate2 = "1"
+base64 = "0.22"
+
+[profile.release]
+lto = "thin"
+
+# 随机测试要跑很多轮，测试也开优化；debug 断言和溢出检查照留
+[profile.test]
+opt-level = 2
+[profile.dev.package."*"]
+opt-level = 2

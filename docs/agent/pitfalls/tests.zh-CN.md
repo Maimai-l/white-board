@@ -38,3 +38,5 @@
   页面上真的坏了而测试还绿，才是测试漏了。
 - **几个 agent 同机跑 pytest，共用 `/tmp/pytest-of-root`**，别人一清理就满屏 `could not create numbered dir`。
   各自设 `TMPDIR`；别用 `PYTEST_ADDOPTS=--basetemp`，它会传进 `test_bug_replay.py` 里嵌套的 pytest，让它们全红。
+- **同一个会话的 agent 共用一个 scratchpad 目录**：两个 agent 都写 `mutate.py`，后写的盖掉先写的，跑出来的是别人的脚本。
+  临时文件放进自己起名的子目录。
