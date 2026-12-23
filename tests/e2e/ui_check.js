@@ -268,8 +268,12 @@
   // 9. 对得齐：上下排着的同一类东西，左边差 1 到 4 点；左右排着的同一类控件，中线差 1 到 4 点。
   //    差得更多的是有意缩进，差这么一点的是没对齐
   const near = (gap) => Math.abs(gap) > 1 && Math.abs(gap) <= 4;
+  // 一排按钮里第二个起，左边在哪由前面的字有多宽决定（换一种字体就变），上下两排不必对上
+  const follows = (el) => el.tagName === "BUTTON" && el.previousElementSibling && el.previousElementSibling.tagName === "BUTTON"
+    && el.previousElementSibling.getBoundingClientRect().right <= el.getBoundingClientRect().left + 1;
   const groups = new Map();
   for (const t of texts) {
+    if (follows(t.el)) continue;
     const line = t.el.className && typeof t.el.className === "string" ? t.el.className.split(/\s+/)[0] : t.el.tagName;
     const key = t.block;
     if (!groups.has(key)) groups.set(key, new Map());
