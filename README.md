@@ -742,6 +742,7 @@ whiteboard/
   annots.py     annotations and form fields under the ink in exported PDFs
   formfields.py  form fields when a PDF is exported page by page
   pdfpages.py   copies the selected pages of a PDF and nothing else
+  pdfresources.py  finds the shared images and fonts that the selected pages use
   pagecontent.py  what a PDF page leaves unfinished, so that ink can follow it
   textpdf.py    text boxes as selectable text in PDFs
   inkraster.py  ink drawn into images (PNG export, image documents)

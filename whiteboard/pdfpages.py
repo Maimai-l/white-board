@@ -2,18 +2,19 @@
 
 pypdf 的 ``add_page`` 顺着引用拷贝：页上有个链接指向第 9 页，第 9 页就整页跟过来，页数里没有它，内容却在文件里。
 用户只想发一页给别人时，会多发出去。所以拷贝之前先告诉 pypdf 哪些对象不要（别的页、那些页上的批注和表单域），
-再把指到那些页的链接去掉、把几页共用的资源里只有别的页用的去掉，最后没有人指着的对象也不写进文件。
+再把指到那些页的链接去掉、把几页共用的资源里只有别的页用的去掉（:mod:`.pdfresources`），最后没有人指着的对象也不写进文件。
 """
 
 from __future__ import annotations
 
+import functools
 import io
 import logging
-import re
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
-from . import formfields
+from . import formfields, pdfresources
 from .annots import _get, _items
+from .pdfresources import _number, _plain
 
 log = logging.getLogger(__name__)
 
@@ -25,8 +26,6 @@ _PAGE_LINKS = ("/B", "/DPart", "/PresSteps")
 _WHOLE_FILE = ("/Page", "/Pages", "/Catalog", "/StructTreeRoot", "/StructElem", "/Outlines")
 # add_page 本来就不顺着走的
 _NOT_FOLLOWED = ("/Parent", "/StructParents", *_PRIVATE)
-_NAME = re.compile(rb"/([^/\x00\t\n\x0c\r ()<>\[\]{}%]*)")
-_ESCAPED = re.compile(rb"#([0-9A-Fa-f]{2})")
 _MAX_DEPTH = 32
 
 
@@ -36,13 +35,43 @@ def open_reader(source):
     pypdf 读交叉引用流时把那个流记在缓存里。追加保存时，它的编号可以给别的对象用（macOS 的「预览」就这样给填好的
     表单域），再按这个编号去要，拿到的还是旧的那个流，填的内容就没了。所以打开以后先把它们从缓存里去掉。
     """
-    import pypdf  # noqa: WPS433
-
-    reader = pypdf.PdfReader(source)
+    reader = _reader_class()(source)
     for key, value in list(reader.resolved_objects.items()):
         if isinstance(value, dict) and value.get("/Type") == "/XRef":
             del reader.resolved_objects[key]
     return reader
+
+
+@functools.lru_cache(maxsize=None)
+def _reader_class():
+    import pypdf  # noqa: WPS433
+
+    class Reader(pypdf.PdfReader):
+        """追加保存时在交叉引用流里标成删掉的对象，pypdf 不理会，给出删掉以前的内容；屏幕上（pdfium）没有它。
+
+        写成表格的交叉引用不管：那里标成删掉的，pdfium 也照样画。
+        """
+
+        def _read_xref_subsections(self, idx_pairs, get_entry, used_before):
+            numbers = (n for start, size in zip(idx_pairs[::2], idx_pairs[1::2]) for n in range(start, start + size))
+            freed = []
+
+            def entry(index):
+                value = get_entry(index)
+                if index == 0:  # 每个对象的第一项：0 是删掉的
+                    number = next(numbers)
+                    if value == 0:
+                        freed.append(number)
+                return value
+
+            super()._read_xref_subsections(idx_pairs, entry, used_before)
+            for number in freed:
+                # 从新往旧读，后来又用上的不算
+                if number not in self.xref_objStm and not any(number in table for table in self.xref.values()):
+                    self.xref.setdefault(0, {})[number] = 0
+                    self.xref_free_entry.setdefault(0, {})[number] = True
+
+    return Reader
 
 
 def copy_pages(reader, sources: Iterable[Optional[int]], blank: Callable[[int], bytes] = lambda index: b""):
@@ -106,10 +135,9 @@ class _Left:
         leave(_number(root))
 
         links = _Links([_number(page) for page in reader.pages], self.numbers, self.chosen, root)
-        strange = _registered(others)
         for page in chosen:
             links.clean(page)
-            _trim(page, strange)
+        pdfresources.trim(chosen, others, root)
         self._leave_whole_file(chosen)
 
     def _leave(self, number: Optional[int], wanted: bool = False) -> None:
@@ -320,189 +348,7 @@ class _Links:
         return found.get_object() if found is not None else None
 
 
-# ------------------------------------------------------------ 共用的资源
-
-
-def _registered(pages: Iterable[Any]) -> Set[Any]:
-    """这些页的资源里登记了哪些图片、字体……，见 :func:`_mark`。"""
-    found: Set[Any] = set()
-    seen: Set[int] = set()
-    for page in pages:
-        for _key, entries in _kinds(_get(page, "/Resources")):
-            if id(entries) not in seen:
-                seen.add(id(entries))
-                found.update(_mark(value) for value in entries.values())
-    return found
-
-
-def _kinds(resources) -> List[Tuple[str, Any]]:
-    """资源里的每一类：图片、字体、图案……"""
-    if not isinstance(resources, dict):
-        return []
-    found = [(key, _get(resources, key)) for key in resources]
-    return [(key, entries) for key, entries in found if isinstance(entries, dict)]
-
-
-def _mark(value) -> Any:
-    """同一样东西的记号：有编号的是编号，直接写在字典里的看内容（几页各抄一份的也算同一样）。"""
-    number = getattr(value, "idnum", None)
-    return number if number is not None else repr(value)
-
-
-def _trim(page, strange: Set[Any]) -> None:
-    """页面的资源里，别的页也登记了、这一页又没有用到的去掉。说不准用没用到的都留着，记日志。
-
-    很多软件让所有的页共用一份资源，每一页都登记着整份文档的图片。
-    """
-    if not strange:
-        return
-    from . import docs  # noqa: WPS433 - docs 也用这个模块
-
-    streams = docs._content_streams(page)
-    names: Set[bytes] = set()  # 页面自己用到的；没写资源的外观、表单也到页面上找
-    for item in _items(page):
-        for look in _looks(_get(item, "/AP")):
-            streams.append(look)
-        text = _get(item, "/DA")
-        names.update(_names(_plain(text)) if isinstance(text, (str, bytes)) else ())
-    plans: List[Tuple[Any, Set[bytes]]] = []
-    owners = [stream for stream in streams if _get(stream, "/Resources") is not None]
-    streams = [stream for stream in streams if _get(stream, "/Resources") is None]
-    seen: Set[int] = set()
-    owner = page
-    while True:
-        used = _used(streams, _get(owner, "/Resources"))
-        if used is None:
-            log.info("pdfpages._trim：有内容流解不开，共用的资源照原样带上")
-            return
-        own, loose, inside = used
-        plans.append((owner, own))
-        names |= loose
-        owners.extend(inside)
-        while owners and id(owners[-1]) in seen:
-            owners.pop()
-        if not owners:
-            break
-        owner = owners.pop()
-        seen.add(id(owner))
-        streams = _drawn_by(owner)
-    plans[0][1].update(names)
-    for owner, own in plans:
-        _drop_unused(owner, own, strange)
-
-
-def _drop_unused(owner, names: Set[bytes], strange: Set[Any]) -> None:
-    from pypdf.generic import DictionaryObject, NameObject  # noqa: WPS433
-
-    resources = _get(owner, "/Resources")
-    fresh = None
-    for key, entries in _kinds(resources):
-        kept = DictionaryObject(
-            (name, value)
-            for name, value in entries.items()
-            # 不是 ASCII 的名字，pypdf 读出来的不一定是原来的字节，比不了
-            if _mark(value) not in strange or not str(name).isascii() or _plain(name)[1:] in names
-        )
-        if len(kept) < len(entries):
-            fresh = fresh if fresh is not None else DictionaryObject(resources)  # 原来那份别的页也在用
-            fresh[NameObject(key)] = kept
-    if fresh is not None:
-        owner[NameObject("/Resources")] = fresh
-
-
-def _used(streams, resources) -> Optional[Tuple[Set[bytes], Set[bytes], List[Any]]]:
-    """``(这些内容流里出现过的名字, 其中没带资源的东西里的名字, 画出来的东西里自己带资源的)``。
-
-    凡是写成 /名字 的都算用到，多算不要紧。有解不开的返回 None。
-    """
-    from . import docs  # noqa: WPS433
-
-    names: Set[bytes] = set()
-    loose: Set[bytes] = set()
-    inside: List[Any] = []
-    seen: Set[int] = set()
-    opened: Set[int] = set()
-    kinds = _kinds(resources)
-    waiting, first = list(streams), True
-    while waiting:
-        batch = [item for item in waiting if hasattr(item, "get_data") and id(item) not in seen]
-        seen.update(id(item) for item in batch)
-        waiting = []
-        parts, sound = docs._decoded(batch)
-        if parts is None or not sound:
-            return None
-        found = set().union(*(_names(part) for part in parts)) if parts else set()
-        names |= found
-        if not first:
-            loose |= found
-        first = False
-        for key, entries in kinds:
-            if key not in _DRAWING:
-                continue
-            for name, value in entries.items():
-                if id(value) in opened or (str(name).isascii() and _plain(name)[1:] not in names):
-                    continue
-                opened.add(id(value))
-                for item in _DRAWING[key](value.get_object()):
-                    if _get(item, "/Resources") is not None:
-                        inside.append(item)
-                    else:
-                        waiting.extend(_drawn_by(item))
-    return names, loose, inside
-
-
-def _names(data: bytes) -> Set[bytes]:
-    return {_ESCAPED.sub(lambda m: bytes([int(m.group(1), 16)]), name) for name in _NAME.findall(data)}
-
-
-def _drawn_by(item) -> List[Any]:
-    """一个表单、图案是它自己；一个 Type 3 字体是它的每个字。"""
-    glyphs = _get(item, "/CharProcs")
-    return [glyph.get_object() for glyph in glyphs.values()] if isinstance(glyphs, dict) else [item]
-
-
-def _form_of(value) -> List[Any]:
-    return [value] if hasattr(value, "get_data") and _get(value, "/Subtype") != "/Image" else []
-
-
-def _mask_of(value) -> List[Any]:
-    mask = _get(_get(value, "/SMask"), "/G") if isinstance(_get(value, "/SMask"), dict) else None
-    return [mask] if mask is not None else []
-
-
-def _glyphs_of(value) -> List[Any]:
-    return [value] if isinstance(_get(value, "/CharProcs"), dict) else []
-
-
-# 资源里哪几类本身又是内容流
-_DRAWING = {"/XObject": _form_of, "/Pattern": _form_of, "/ExtGState": _mask_of, "/Font": _glyphs_of}
-
-
-def _looks(appearance) -> List[Any]:
-    """批注的各种外观（内容流）。"""
-    found = []
-    for value in appearance.values() if isinstance(appearance, dict) else ():
-        value = value.get_object()
-        if hasattr(value, "get_data"):
-            found.append(value)
-        elif isinstance(value, dict):
-            found.extend(look for look in (item.get_object() for item in value.values()) if hasattr(look, "get_data"))
-    return found
-
-
 # ------------------------------------------------------------ 小工具
-
-
-def _plain(name) -> bytes:
-    """名字、字符串的原始字节，拿来比是不是同一个。"""
-    if isinstance(name, bytes):
-        return bytes(name)
-    raw = getattr(name, "original_bytes", None)
-    return raw if isinstance(raw, bytes) else str(name).encode("utf-8", "surrogateescape")
-
-
-def _number(item) -> Optional[int]:
-    return getattr(getattr(item, "indirect_reference", None), "idnum", None)
 
 
 def _pointer(item) -> Any:

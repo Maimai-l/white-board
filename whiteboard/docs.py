@@ -602,12 +602,12 @@ def export_pdf(
         else:
             contents.append(add_stream(ending.before if ending else b"q\n"))
             existing = page.get(NameObject("/Contents"))
-            if existing is not None:
-                resolved = existing.get_object()
-                if isinstance(resolved, ArrayObject):
-                    contents.extend(resolved)
-                else:
-                    contents.append(existing)
+            resolved = existing.get_object() if existing is not None else None
+            existing = resolved if isinstance(resolved, ArrayObject) else [existing]
+            # 指不到东西的不带：有的阅读器（poppler）遇到它，整页都不画，笔迹也就没了
+            contents.extend(
+                item for item in existing if item is not None and isinstance(item.get_object(), StreamObject)
+            )
             contents.append(add_stream(ending.after if ending else b"Q\n"))
         if forms:
             objects = resources.get("/XObject")

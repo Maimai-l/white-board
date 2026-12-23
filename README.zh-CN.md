@@ -741,6 +741,7 @@ whiteboard/
   annots.py     导出 PDF 时处理笔迹下面的批注和表单域
   formfields.py  一页一页拷贝 PDF 时接好表单域
   pdfpages.py   只拷贝 PDF 中选中的页，不带出别的页
+  pdfresources.py  找出共用的图片、字体里哪些是选中的页用到的
   pagecontent.py  检查 PDF 页面的内容流有没有收尾，笔迹才能接在后面
   textpdf.py    将文字框写为 PDF 中能选中的文字
   inkraster.py  将笔迹画进图片（PNG 导出、图片原件）
