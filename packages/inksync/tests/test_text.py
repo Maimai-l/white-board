@@ -49,6 +49,24 @@ def test_bad_text_fields_are_dropped_not_guessed():
     assert "b" not in models.sanitize_stroke(text(b=[0, 3, 2, 5]))  # 区间重叠
 
 
+def test_positions_count_an_emoji_as_two():
+    """位置按 UTF-16 数，和页面里的一样：粗体到末尾的表情为止时不能当成超出了字的长度。"""
+    assert models.sanitize_stroke(text(x="好的😀", b=[2, 4]))["b"] == [2, 4]
+    assert models.sanitize_stroke(text(x="😀好的", b=[2, 4], br=[3]))["br"] == [3]
+    assert "b" not in models.sanitize_stroke(text(x="好的😀", b=[2, 5]))
+    assert "br" not in models.sanitize_stroke(text(x="好的😀", br=[4]))
+
+
+def test_half_an_emoji_does_not_stop_the_board_from_saving(tmp_path):
+    """半个表情写不成 UTF-8：换成占同样长度的「�」，后面的粗体不错位，整块白板照样存得下来。"""
+    store = FileStorage(tmp_path)
+    clean = models.sanitize_stroke(text(x="好\ud83d的字", b=[2, 3]))
+    assert clean["x"] == "好\ufffd的字" and clean["b"] == [2, 3]
+    store.write_file(models.new_board_meta("half", {}), [{**clean, "n": 0}])
+    _, strokes, problem = store.read_file("half")
+    assert problem is None and strokes[0]["x"] == "好\ufffd的字"
+
+
 def test_line_endings_become_newlines():
     assert models.sanitize_stroke(text(x="a\r\nb\rc"))["x"] == "a\nb\nc"
 

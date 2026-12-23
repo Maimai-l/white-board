@@ -34,29 +34,68 @@ export function textFrame(stroke) {
   return { x0: p[0], y0: p[1], x1: p[3], y1: p[4] };
 }
 
-/** 一段字里每个位置是不是粗体：返回判断函数。 */
-function boldAt(stroke) {
-  const ranges = stroke.b || [];
-  return (i) => {
-    for (let k = 0; k + 1 < ranges.length; k += 2) {
-      if (i >= ranges[k] && i < ranges[k + 1]) return true;
-    }
-    return false;
-  };
+// 接在前一个字后面、和它合成一个表情的字：零宽连接符、变体选择符、键帽、肤色、地区旗的标记
+const JOINS_BEFORE = /^[\u200d\ufe00-\ufe0f\u20e3\u{1f3fb}-\u{1f3ff}\u{e0020}-\u{e007f}]/u;
+const AFTER_JOINER = /^[\u2190-\u2bff\u{1f000}-\u{1faff}]/u; // 零宽连接符后面能连上的图形
+const FLAG_LETTER = /^[\u{1f1e6}-\u{1f1ff}]/u; // 两个一对是一面国旗
+
+/**
+ * 把字从头走一遍，返回函数：字里的位置（UTF-16）落在一个表情中间时，换成这个表情前面的位置，
+ * 切开的半个表情画出来是方框。导出按同样的规则（whiteboard/textpdf.py 的 _emoji_starts）。
+ */
+function emojiStarts(text) {
+  if (!/[\u200d\u20e3\ud800-\udfff\ufe00-\ufe0f]/.test(text)) return (i) => i;
+  const starts = new Int32Array(text.length + 1);
+  let start = 0;
+  let flags = 0; // 前面挨着几个国旗字母
+  let before = "";
+  for (let i = 0; i < text.length; ) {
+    const char = String.fromCodePoint(text.codePointAt(i));
+    const flag = FLAG_LETTER.test(char);
+    const joined =
+      JOINS_BEFORE.test(char) || (before === "\u200d" ? AFTER_JOINER.test(char) : flag && flags % 2 === 1);
+    if (!joined || before === "\n") start = i;
+    starts.fill(start, i, i + char.length);
+    flags = flag ? flags + 1 : 0;
+    before = char;
+    i += char.length;
+  }
+  starts[text.length] = text.length;
+  return (i) => starts[Math.min(Math.max(i, 0), text.length)];
 }
 
-/** 把 [start, end) 按粗细切成几段：[{start, end, bold}]。 */
-export function runsOf(stroke, start, end) {
-  const bold = boldAt(stroke);
+/** 粗体的区间 [起, 止, ...]，表情不切开。 */
+export function boldRanges(stroke) {
+  const ranges = stroke.b || [];
+  return ranges.length ? ranges.map(emojiStarts(stroke.x || "")) : ranges;
+}
+
+/**
+ * 把 [start, end) 按粗细切成几段：[{start, end, bold}]。一行一行切同一个框时，``ranges`` 只算一次
+ * 传进来：换行和粗体区间都很多时，每行重算会卡住。
+ */
+export function runsOf(stroke, start, end, ranges = boldRanges(stroke)) {
   const runs = [];
-  let i = start;
-  while (i < end) {
-    const b = bold(i);
-    let j = i + 1;
-    while (j < end && bold(j) === b) j++;
-    runs.push({ start: i, end: j, bold: b });
-    i = j;
+  const add = (to, bold) => {
+    const last = runs[runs.length - 1];
+    const from = last ? last.end : start;
+    if (to <= from) return;
+    if (last && last.bold === bold) last.end = to;
+    else runs.push({ start: from, end: to, bold });
+  };
+  // 二分找第一个止在 start 之后的区间
+  let low = 0;
+  let high = ranges.length >> 1;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (ranges[2 * middle + 1] > start) high = middle;
+    else low = middle + 1;
   }
+  for (let k = 2 * low; k + 1 < ranges.length && ranges[k] < end; k += 2) {
+    add(ranges[k], false);
+    add(Math.min(ranges[k + 1], end), true);
+  }
+  add(end, false);
   return runs;
 }
 
@@ -80,7 +119,7 @@ export function textLines(stroke) {
   const text = stroke.x || "";
   // 自动宽度的字只在换行符处换行
   const soft = stroke.aw ? [] : validBreaks(stroke) || (canMeasure() ? measureBreaks(stroke) : []);
-  const cuts = new Set(soft);
+  const cuts = new Set(soft.length ? soft.map(emojiStarts(text)) : soft);
   const lines = [];
   let start = 0;
   for (let i = 0; i <= text.length; i++) {
@@ -111,6 +150,7 @@ export function textLayout(stroke) {
   const contentHeight = lines.length * lineHeight + 2 * fs * PAD_Y;
   const layout = {
     lines,
+    bold: boldRanges(stroke),
     fs,
     lineHeight,
     padX: fs * PAD_X,
@@ -174,7 +214,7 @@ export function drawText(ctx, stroke) {
   layout.lines.forEach((line, row) => {
     let x = frame.x0 + padX;
     const y = frame.y0 + padY + row * lineHeight + base;
-    for (const run of runsOf(stroke, line.start, line.end)) {
+    for (const run of runsOf(stroke, line.start, line.end, layout.bold)) {
       const piece = text.slice(run.start, run.end);
       ctx.font = fontFor(fs, run.bold);
       ctx.fillText(piece, x, y);
@@ -271,6 +311,7 @@ export function measureBreaks(stroke, width) {
   el.style.width = `${Math.max(1, inner * scale)}px`;
   fillRuns(el, stroke);
   const breaks = [];
+  const startOf = emojiStarts(text);
   const range = document.createRange();
   let offset = 0;
   let lastTop = null;
@@ -293,7 +334,8 @@ export function measureBreaks(stroke, width) {
       // 一个字的框横跨两行时取后一个；行首的空格被吞掉时没有框，跳过
       const top = rect.top;
       if (lastTop !== null && top > lastTop + MEASURE_SIZE * 0.5 && at > 0 && text[at - 1] !== "\n") {
-        breaks.push(at);
+        const start = startOf(at);
+        if (start > (breaks[breaks.length - 1] || 0)) breaks.push(start);
       }
       lastTop = top;
     }
