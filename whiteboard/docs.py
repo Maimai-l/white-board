@@ -19,6 +19,7 @@ import math
 import threading
 from collections import Counter, OrderedDict
 from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
@@ -488,7 +489,7 @@ def export_pdf(
     groups = group_by_page(strokes, boxes)
 
     try:
-        writer = _copied(src, sources, lambda index: blank_page and blank_page(index, groups[index]))
+        writer, needs_drawing = _copied(src, sources, lambda index: blank_page and blank_page(index, groups[index]))
         _separate_pages(writer)
     except DocError:
         raise
@@ -505,6 +506,23 @@ def export_pdf(
 
     uses = Counter(id(stream) for page in writer.pages for stream in _content_streams(page))
     annot_uses = annots.count(writer.pages)
+    redrawn: Optional[Dict[int, List[Any]]] = None
+
+    def drawn(source: int) -> List[Any]:
+        """原件一页的批注，表单域是按填的值现画的。用到才画，写了字的页一次画完。"""
+        nonlocal redrawn
+        if redrawn is None:
+            wanted = {s for s, group in zip(sources, groups) if s is not None and group}
+            with _PDFIUM_LOCK:
+                pdf = _open_with_forms(src)
+                try:
+                    redrawn = annots.drawn_by_pdfium(pdf, sorted(wanted))
+                finally:
+                    pdf.close()
+        if source not in redrawn:
+            raise ValueError("外观画不出来")
+        return redrawn[source]
+
     inked = set()
     for index, page in enumerate(writer.pages):
         if index >= len(boxes) or sources[index] is None:
@@ -529,7 +547,15 @@ def export_pdf(
             page[NameObject("/Resources")] = resources
 
         covered, forms = annots.bake(
-            writer, page, groups[index], origin, geometry, annot_uses, page.raw_get("/Resources")
+            writer,
+            page,
+            groups[index],
+            origin,
+            geometry,
+            annot_uses,
+            page.raw_get("/Resources"),
+            needs_drawing,
+            partial(drawn, sources[index]),
         )
 
         streams = _content_streams(page)
@@ -581,7 +607,10 @@ def export_pdf(
 
 
 def _copied(src: Path, sources: Sequence[Optional[int]], blank_page: Callable[[int], Optional[bytes]]):
-    """一份要往上写笔迹的 PDF（pypdf 的 writer）：白板上每一页取原件的哪一页看 ``sources``，None 是空白页。"""
+    """一份要往上写笔迹的 PDF（pypdf 的 writer）：白板上每一页取原件的哪一页看 ``sources``，None 是空白页。
+
+    一起返回的是原件里表单域的外观是不是都不算数（``annots.needs_appearances``）；只取几页时 writer 里没有这一项。
+    """
     pypdf = _pypdf()
     reader = pypdf.PdfReader(str(src))
     if reader.is_encrypted:
@@ -593,8 +622,9 @@ def _copied(src: Path, sources: Sequence[Optional[int]], blank_page: Callable[[i
             raise
         except Exception as exc:  # noqa: BLE001 - pypdf 的异常类型不稳定
             raise DocError("这份 PDF 有密码，导不出来") from exc
+    needs_drawing = annots.needs_appearances(reader.trailer["/Root"])
     if sources == list(range(len(reader.pages))):
-        return pypdf.PdfWriter(clone_from=reader)  # 一页对一页：整份克隆，书签、元数据都留着
+        return pypdf.PdfWriter(clone_from=reader), needs_drawing  # 一页对一页：整份克隆，书签、元数据都留着
     writer = pypdf.PdfWriter()
     for index, source in enumerate(sources):
         if source is None:
@@ -606,7 +636,7 @@ def _copied(src: Path, sources: Sequence[Optional[int]], blank_page: Callable[[i
             if source >= len(reader.pages):
                 raise DocError(f"原件没有第 {source + 1} 页")
             writer.add_page(reader.pages[source])
-    return writer
+    return writer, needs_drawing
 
 
 def _separate_pages(writer) -> None:

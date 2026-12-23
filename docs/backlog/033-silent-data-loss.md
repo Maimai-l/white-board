@@ -57,6 +57,7 @@ A1 到 A3、C1、C2 是平时就会碰到的，先修。
 | B9 | 原件里同一个页对象当了两页用（重复的页、空白页会这样省地方），导出后两页都是后一页的笔迹，前一页写的没了，不报错 | 各是各的 | `docs.py` 的 `_separate_pages` | 已修，`claude/pdf-content-state` |
 | B10 | **优先**：写在原件批注或表单域上面的笔迹，导出后被批注盖住，不报错；屏幕和导出的 PNG 上都看得见。在可填写的表单上手写是平常用法 | 和屏幕上一致 | `annots.py` 的 `bake` | 已修，`claude/export-over-annotations` |
 | B11 | PDF 表单里已经填好的内容（文本域、勾选），屏幕上和导出的 PNG 上都看不见，导出的 PDF 里又有；用户以为是空的，会在上面再写一遍 | 屏幕上看得见 | `docs.py` 的 `shown_page` | 已修，`claude/export-over-annotations` |
+| B12 | 填好的 PDF 表单只导出几页（或者导入时只选了几页、插了空白页），导出的 PDF 里没被笔迹碰到的表单域在 pdfium 一类的阅读器（Chrome）里看不见 | 和屏幕上一致 | `docs.py` 的 `_copied`：逐页拼的 writer 没有带上原件的 AcroForm | 已重现（做 B10 时发现），等安排 |
 
 ## C 平时会碰到的小毛病
 

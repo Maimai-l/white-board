@@ -22,6 +22,8 @@
   改 `inkpdf.unclosed_states` 之后跑 `tests/test_export_content_state.py`，里面拿随机拼的内容流逐个像素和 pdfium 比。
 - **批注总在页面内容上面，表单域又在别的批注上面**：笔迹写进页面内容会被盖住，写成批注也盖不过表单域。`annots.bake` 把碰到的画进页面。
   原来的批注要设为隐藏，还要换成空的外观：只隐藏，macOS 的快速查看（qlmanage）照样画；只换空外观，PDFKit 和 poppler 会给高亮这类自己画一份。
+- **表单域文件里的外观可能是空的或者旧的**：AcroForm 带 `/NeedAppearances`，或者根本没有 `/AP`，阅读器按填的值现画；程序填的表单常这样。
+  直接拿 `/AP` 画，填的字就没了。pdfium 建好表单环境、打开页面以后存一份，里面就是现画的外观（`annots.drawn_by_pdfium`）。
 - **pdfium 不建表单环境就不画表单域，也不报错**；建了以后每开一页要把整份文件的表单域过一遍（2000 个约 50 毫秒），所以只给有表单域的页建。
 - **pypdf 的 `dict.get` 不跟着引用走，也不把 null 当成没有**：读原件里的字典用 `annots._get`，或者先判断有没有再用方括号。
 - **原件里几页可能是同一个页对象**：pypdf 整份克隆后写出去只有一份，改了后一页，前一页就没了。`docs._separate_pages` 先把它们分开。

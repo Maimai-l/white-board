@@ -9,10 +9,11 @@
 
 from __future__ import annotations
 
+import io
 import logging
 import math
 from collections import Counter
-from typing import Any, Dict, List, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Sequence, Tuple
 
 from . import inkpdf
 
@@ -47,12 +48,13 @@ _FAINT = 8
 class _Annot:
     """一个能画进页面的批注：外观、摆在哪里。"""
 
-    def __init__(self, index: int, item, matrix: Sequence[float]):
+    def __init__(self, index: int, item, matrix: Sequence[float], drawn=None):
+        # ``drawn`` 是 pdfium 现画了外观的同一个批注（:func:`drawn_by_pdfium`），没有就用文件里的
         self.index = index  # 在 /Annots 里第几个
         self.item = item
         self.widget = _kind(item) == "/Widget"
         left, bottom, right, top = _rect(item["/Rect"])
-        self.form = _appearance(item)
+        self.form = _appearance(item if drawn is None else drawn)
         box = _rect(self.form["/BBox"])
         own = [float(v.get_object()) for v in _get(self.form, "/Matrix") or ()] or [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
         corners = [_apply(own, x, y) for x in (box[0], box[2]) for y in (box[1], box[3])]
@@ -69,11 +71,14 @@ class _Annot:
             raise ValueError("坐标不是有限的数")
 
 
-def bake(writer, page, strokes, origin, geometry, uses: Counter, page_resources) -> Tuple[bytes, Dict[str, Any]]:
+def bake(
+    writer, page, strokes, origin, geometry, uses: Counter, page_resources, needs_drawing: bool, drawn: Callable
+) -> Tuple[bytes, Dict[str, Any]]:
     """把 ``strokes`` 碰到的批注画进页面。返回 ``(接在原内容后面、笔迹前面的内容流, 用到的外观)``。
 
     ``geometry`` 是 ``inkpdf.page_geometry`` 的结果，``uses`` 是每个批注对象在几页里出现（:func:`count`）。
-    批注写坏了就让它留在原样，只记日志，不影响导出。
+    ``needs_drawing`` 是文件里表单域的外观都不算数（:func:`needs_appearances`），``drawn()`` 是 pdfium 按填的值现画的
+    这一页的批注（:func:`drawn_by_pdfium`）。批注写坏了就让它留在原样，只记日志，不影响导出。
     """
     from pypdf.generic import ArrayObject, NameObject  # noqa: WPS433
 
@@ -81,8 +86,14 @@ def bake(writer, page, strokes, origin, geometry, uses: Counter, page_resources)
     found = []
     for index, item in enumerate(items):
         try:
-            if _covers(item, page):
-                found.append(_Annot(index, item, geometry[0]))
+            if not _covers(item, page):
+                continue
+            fresh = None
+            if _kind(item) == "/Widget" and (needs_drawing or _get(item, "/AP") is None):
+                fresh = drawn()[index]
+                if _kind(fresh) != "/Widget":
+                    raise ValueError("和 pdfium 写出来的对不上")
+            found.append(_Annot(index, item, geometry[0], fresh))
         except Exception as exc:  # noqa: BLE001 - 写坏的批注什么样都有
             log.info("annots.bake：第 %d 个批注（%s）没法画进页面，留在原样：%r", index + 1, _kind(item), exc)
     touched = _touched(found, strokes, origin, geometry[1], geometry[2])
@@ -96,6 +107,8 @@ def bake(writer, page, strokes, origin, geometry, uses: Counter, page_resources)
     # 表单域画在别的批注上面，画进页面也照这个先后
     for annot in sorted(touched, key=lambda a: a.widget):
         form = annot.form
+        if form.indirect_reference.pdf is not writer:
+            form = form.clone(writer)
         form[NameObject("/Subtype")] = NameObject("/Form")  # 有的文件漏写，当批注外观时没关系，用 Do 画就不认了
         if _get(form, "/Resources") is None:
             form[NameObject("/Resources")] = page_resources
@@ -115,6 +128,36 @@ def bake(writer, page, strokes, origin, geometry, uses: Counter, page_resources)
     page[NameObject("/Annots")] = refs
     log.info("annots.bake：笔迹碰到了 %d 个批注，画进页面", len(touched))
     return b"".join(parts), forms
+
+
+def needs_appearances(root) -> bool:
+    """文件说了表单域的外观不算数，要阅读器按填的值现画。程序填的表单常常这样，外观是空的或者是旧的。"""
+    flag = _get(_get(root, "/AcroForm"), "/NeedAppearances")
+    return bool(getattr(flag, "value", flag))
+
+
+def drawn_by_pdfium(pdf, indexes: Sequence[int]) -> Dict[int, List[Any]]:
+    """原件这几页（从 0 起）的批注，表单域的外观是 pdfium 按填的值画的，也就是屏幕上看到的。
+
+    ``pdf`` 是建好表单环境的 pypdfium2 文档：打开页面时它把该重画的外观画好，存一份出来就读得到。
+    画不出来返回空的，记日志。
+    """
+    import pypdf  # noqa: WPS433
+    import pypdfium2.raw as raw  # noqa: WPS433
+
+    try:
+        pages = [pdf[index] for index in indexes]
+        try:
+            buffer = io.BytesIO()
+            pdf.save(buffer, flags=raw.FPDF_REMOVE_SECURITY)
+        finally:
+            for page in pages:
+                page.close()
+        reader = pypdf.PdfReader(buffer)
+        return {index: _items(reader.pages[index]) for index in indexes}
+    except Exception as exc:  # noqa: BLE001 - 两个库的异常类型都不稳定
+        log.warning("annots.drawn_by_pdfium：表单域的外观画不出来，笔迹下面的留在原样：%r", exc)
+        return {}
 
 
 def count(pages) -> Counter:
@@ -155,7 +198,7 @@ def _covers(item, page) -> bool:
         return False  # 不跟着页面转的，画进页面就跟着转了
     if _get(item, "/OC") is not None:
         return False  # 跟着图层显示、隐藏的
-    return _get(item, "/AP") is not None
+    return _get(item, "/AP") is not None or _kind(item) == "/Widget"
 
 
 def _appearance(item):
@@ -263,8 +306,8 @@ def _silence(writer, item, keep_visible: bool) -> None:
     empty[NameObject("/BBox")] = ArrayObject([FloatObject(v) for v in (0, 0, 1, 1)])
     empty[NameObject("/Resources")] = DictionaryObject()
     ref = writer._add_object(empty)
-    normal = item["/AP"]["/N"].get_object()
-    if not isinstance(normal, StreamObject):
+    normal = _get(_get(item, "/AP"), "/N")
+    if isinstance(normal, DictionaryObject) and not isinstance(normal, StreamObject):
         # 勾选框的状态名就写在这里，留着，填的数据才说得清
         normal = DictionaryObject({NameObject(state): ref for state in normal})
         ref = normal

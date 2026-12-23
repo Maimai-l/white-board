@@ -25,15 +25,21 @@ def annot(kind, extra=b"", rect=RECT, look=b"/AP<</N 101 0 R>>", flags=b"/F 4"):
     return b"<</Type/Annot/Subtype/" + kind + rect + look + flags + extra + b">>"
 
 
-def annotated(item, *more, page=MEDIA, content=BLOCK, form_fields=None):
-    """一页，上面一个批注（100 号对象），101 号起是 ``more``。``form_fields`` 是 AcroForm 的 /Fields 里的内容。"""
+def annotated(item, *more, page=MEDIA, content=BLOCK, form_fields=None, acroform=b""):
+    """一页，上面一个批注（100 号对象），101 号起是 ``more``。
+
+    ``form_fields`` 是 AcroForm 的 /Fields 里的内容，``acroform`` 是 AcroForm 里别的项。
+    """
     data = raw_pdf(page + b"/Annots[100 0 R]", content=content, more=[item, *more])
     if form_fields is not None:
         root = b"<</Type/Catalog/Pages 2 0 R>>"
         assert data.count(root) == 1
         # 直接加在文件里会让后面对象的位置错开：放在 trailer 后面再写一份目录（增量更新）
         start = len(data) + 1
-        catalog = b"1 0 obj\n<</Type/Catalog/Pages 2 0 R/AcroForm<</Fields[%s]>>>>\nendobj\n" % form_fields
+        catalog = b"1 0 obj\n<</Type/Catalog/Pages 2 0 R/AcroForm<</Fields[%s]%s>>>>\nendobj\n" % (
+            form_fields,
+            acroform,
+        )
         previous = int(data.rsplit(b"startxref\n", 1)[1].split()[0])
         table = b"xref\n1 1\n%010d 00000 n \ntrailer\n<</Size 200/Root 1 0 R/Prev %d>>\nstartxref\n%d\n%%%%EOF" % (
             start,
@@ -161,6 +167,53 @@ def test_ink_over_a_form_field_stays_on_top(tmp_path, name):
     assert [str(f["/V"]) for f in fields.values()] == ["/Yes" if name == "checkbox" else "Field value"]
     if name == "checkbox":
         assert set(annots_of(pdf)[0]["/AP"]["/N"]) == {"/Yes", "/Off"}
+
+
+TYPED = b"/FT/Tx/T(name)/V(HHHHHH)/DA(/Helv 30 Tf 0 g)"
+CHOSEN = b"/FT/Ch/Ff 131072/Opt[(HHHHHH)(II)]/T(name)/V(HHHHHH)/DA(/Helv 30 Tf 0 g)"
+STALE = b"/AP<</N 101 0 R>>"
+# 程序填的表单常常只写值：外观是空的或者没有，靠阅读器按值现画
+UNDRAWN = {
+    "stale-text": (field(TYPED, look=STALE), b"/NeedAppearances true"),
+    "stale-choice": (field(CHOSEN, look=STALE), b"/NeedAppearances true"),
+    "no-appearance": (field(TYPED, look=b""), b""),
+}
+
+
+def letters(image):
+    """表单域里有多少黑色的像素（填的字）。"""
+    return sum(max(image.getpixel((x, y))) < 80 for x in range(100, 300) for y in range(160, 200))
+
+
+@pytest.mark.parametrize("name", UNDRAWN)
+def test_a_value_the_reader_has_to_draw_is_not_lost(tmp_path, name):
+    """文件里的外观过时了、没有外观的表单域：画进页面的是屏幕上看到的样子，不能画成空的。"""
+    item, acroform = UNDRAWN[name]
+    data = annotated(item, form(b"/Tx BMC EMC"), form_fields=b"100 0 R", acroform=acroform)
+    screen, png, pdf = roundtrip(tmp_path, data, OVER)
+    assert letters(screen) > 300
+    for image, what in zip((png, *both_views(pdf)), ("PNG", "PDF", "画表单域的阅读器")):
+        row = [image.getpixel((x, 180)) for x in range(64, 337)]
+        assert all(r > 200 and g < 60 and b < 60 for r, g, b in row), f"{what}：笔迹被盖住了"
+        assert letters(image) > 150, f"{what}：填的字没了"
+    (kept,) = pypdf.PdfReader(io.BytesIO(pdf)).get_fields().values()
+    assert kept["/V"] == "HHHHHH"
+
+
+def test_a_value_that_cannot_be_drawn_stays_a_field(tmp_path, monkeypatch, caplog):
+    """按值画不出外观：表单域留在原样（阅读器自己会画），不能拿过时的外观顶替。"""
+
+    def fail(self, *args, **kwargs):
+        raise pdfium.PdfiumError("no")
+
+    monkeypatch.setattr(pdfium.PdfDocument, "save", fail)
+    item, acroform = UNDRAWN["stale-text"]
+    data = annotated(item, form(b"/Tx BMC EMC"), form_fields=b"100 0 R", acroform=acroform)
+    _, _, pdf = roundtrip(tmp_path, data, OVER)
+    (kept,) = annots_of(pdf)
+    assert kept["/F"] == 4 and kept["/AP"]["/N"].get_data() == b"/Tx BMC EMC"
+    assert letters(both_views(pdf)[1]) > 300
+    assert "annots.drawn_by_pdfium" in caplog.text
 
 
 def test_a_filled_form_shows_in_the_thumbnail_and_the_import_dialog(tmp_path):
