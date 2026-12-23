@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
-from . import docs, inkpdf, inkraster, models, pagination
+from . import docs, formfields, inkpdf, inkraster, models, pagination
 
 log = logging.getLogger(__name__)
 
@@ -473,6 +473,9 @@ def _doc_pdf(meta, strokes, pages, indices, path: Path) -> bytes:
         writer = pypdf.PdfWriter()
         for index in indices:
             writer.add_page(reader.pages[index])
+        formfields.attach(
+            writer, reader.trailer["/Root"], zip(writer.pages, [reader.pages[index] for index in indices])
+        )
         buffer = io.BytesIO()
         writer.write(buffer)
         return buffer.getvalue()

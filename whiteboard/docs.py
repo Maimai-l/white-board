@@ -24,7 +24,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
-from . import annots, inkpdf, inkraster, pagecontent
+from . import annots, formfields, inkpdf, inkraster, pagecontent
 
 log = logging.getLogger(__name__)
 
@@ -659,6 +659,11 @@ def _copied(src: Path, sources: Sequence[Optional[int]], blank_page: Callable[[i
             if source >= len(reader.pages):
                 raise DocError(f"原件没有第 {source + 1} 页")
             writer.add_page(reader.pages[source])
+    formfields.attach(
+        writer,
+        reader.trailer["/Root"],
+        [(page, reader.pages[source]) for page, source in zip(writer.pages, sources) if source is not None],
+    )
     return writer, needs_drawing
 
 
