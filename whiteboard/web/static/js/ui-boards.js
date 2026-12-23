@@ -18,7 +18,7 @@ import { startCardDrag } from "./dragsort.js";
 import { closeMenu, dropChromeFocus, menuOpen, showMenu } from "./ui-menu.js";
 import { leave } from "./motion.js";
 import { dialogOpen } from "./ui-dialogs.js";
-import { KIND_NAMES, boardLabel, iconButton } from "./ui-common.js";
+import { KIND_NAMES, boardLabel, byName, iconButton } from "./ui-common.js";
 import { boardDate, dayStart, recentGroup } from "./library-days.js";
 import { barButton, macIcon } from "./mac-chrome.js";
 import { el, isComposing } from "/inksync/util.js";
@@ -169,7 +169,7 @@ const methods = {
 
   /** 现有的文件夹名，按名字排序。空文件夹也在里面，所以名单是服务端给的。 */
   folderNames() {
-    return [...this.folders].sort((a, b) => a.localeCompare(b, "zh"));
+    return [...this.folders].sort(byName);
   },
 
   /** 还没用过的文件夹名，用来给新建的文件夹起个默认名。 */
@@ -192,7 +192,7 @@ const methods = {
     const list = [...boards];
     if (this.libSort === "manual") return list;
     if (this.libSort === "name") {
-      list.sort((a, b) => boardLabel(a).localeCompare(boardLabel(b), "zh"));
+      list.sort((a, b) => byName(boardLabel(a), boardLabel(b)));
     } else {
       list.sort((a, b) => (b.updated || 0) - (a.updated || 0));
     }
@@ -253,7 +253,6 @@ const methods = {
     const wasOpen = !!this.gallery;
     if (this.gallery) this.gallery.remove();
     this.gallery = null;
-    this.closeSheet();
     this.rerendering = false;
 
     const gallery = el("div", {

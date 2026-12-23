@@ -24,7 +24,10 @@ def open_more(page):
 
 def close_more(page):
     if page.locator(MORE).count():
-        page.click(BUTTON)
+        if page.locator('#pk-host .pk-pop[data-side="over"]').count():
+            page.touchscreen.tap(160, 110)  # 窄窗口里它盖住了「…」，像用户一样点外面
+        else:
+            page.click(BUTTON)
     page.wait_for_selector(MORE, state="detached")
 
 

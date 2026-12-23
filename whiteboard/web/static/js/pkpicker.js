@@ -350,6 +350,10 @@ function makeClass(Base) {
         }
         return true;
       });
+      // 笔具盘还在展开或滑过去时就点开了弹层：它停稳后按停下的位置再摆一次，否则会歪在一边、压住笔具盘
+      this.picker.addEventListener("transitionend", (event) => {
+        if (event.target === this.picker && this._popKind) this._placePop();
+      });
       this._on(window, "pointermove", (event) => this._dragMove(event));
       this._on(window, "pointerup", (event) => this._dragFinish(event));
       this._on(window, "pointercancel", (event) => this._dragFinish(event));
@@ -844,8 +848,12 @@ function makeClass(Base) {
 
     /** 顶部停靠时面板往下开；其余方向沿用原实现。 */
     _placePop() {
-      if (this.dock !== "top") return super._placePop();
       const pop = this.pop;
+      if (this.dock !== "top") {
+        super._placePop();
+        this._popOverBar();
+        return;
+      }
       pop.style.setProperty("--pk-pop-scale", "1");
       const anchor = this._popAnchor.getBoundingClientRect();
       const root = this.root.getBoundingClientRect();
@@ -869,6 +877,32 @@ function makeClass(Base) {
       // 缩放以左上角为基准，横向位置要按原始尺寸折算回去
       pop.style.left = x - arrow * (1 - scale) + "px";
       pop.style.top = y + "px";
+    }
+
+    /**
+     * 分屏（窗口只有 320 宽）时笔具盘停在一侧，旁边剩下的地方放不下弹层，那份实现会把它缩到字都看不清：
+     * 改成盖住笔具盘，按整个窗口的宽度放，点外面照样关。
+     */
+    _popOverBar() {
+      if (this.dock === "bottom") return;
+      const pop = this.pop;
+      const width = pop.offsetWidth;
+      const height = pop.offsetHeight;
+      const beside = Number(pop.style.getPropertyValue("--pk-pop-scale")) || 1;
+      if (beside >= 0.75 || (this.H - 16) / height <= beside) return;
+      const scale = Math.min(1, (this.W - 16) / width, (this.H - 16) / height);
+      const anchor = this._popAnchor.getBoundingClientRect();
+      const cy = anchor.top - this.root.getBoundingClientRect().top + anchor.height / 2;
+      const y = clamp(cy - (height * scale) / 2, 8, this.H - height * scale - 8);
+      const x = this.dock === "left" ? this.W - width * scale - 8 : 8;
+      const origin = { x: this.dock === "left" ? 0 : width, y: clamp((cy - y) / scale, 24, height - 24) };
+      pop.style.setProperty("--pk-pop-scale", String(scale));
+      pop.style.setProperty("--ox", `${origin.x}px`);
+      pop.style.setProperty("--oy", `${origin.y}px`);
+      pop.dataset.side = "over"; // 没有小三角：它就盖在按钮上
+      // 缩放以小三角那一点为基准，位置按原始尺寸折算回去
+      pop.style.left = `${x - origin.x * (1 - scale)}px`;
+      pop.style.top = `${y - origin.y * (1 - scale)}px`;
     }
 
     /* ---------------- 布局 ---------------- */

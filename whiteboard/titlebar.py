@@ -32,6 +32,10 @@ LIGHTS_GAP = 8
 # 标题栏那层只留到绿灯右边这么宽：它盖在网页上面，太宽会挡住顶栏里的按钮
 CONTAINER_PAD = 12
 
+# 页面画出来之前窗口的底色，等待页和错误页（app._page）也用它。深色和 app.css 的底色一样
+BACKDROP = "#fdfbff"
+BACKDROP_DARK = "#1c1c1e"
+
 FULLSCREEN_MASK = 1 << 14  # NSWindowStyleMaskFullScreen
 
 
@@ -56,6 +60,21 @@ def container_width(sizes: Sequence[Tuple[float, float]]) -> float:
 def window_mode(fullscreen: bool) -> str:
     """网页 <html data-window> 的值：平时给红绿灯让出位置，全屏时不用。"""
     return "full" if fullscreen else "inset"
+
+
+def backdrop(platform: str = sys.platform) -> str:
+    """建窗口时的底色：跟着系统现在的外观，深色外观下打开窗口不先闪一下白。"""
+    if platform != "darwin":
+        return BACKDROP
+    try:
+        import Foundation
+
+        # 「自动」外观时系统也会改这一项；浅色时没有它
+        style = Foundation.NSUserDefaults.standardUserDefaults().stringForKey_("AppleInterfaceStyle")
+    except Exception:  # noqa: BLE001 - 读不到只是底色不对，不能让窗口开不了
+        log.exception("titlebar.backdrop：读不到系统外观")
+        return BACKDROP
+    return BACKDROP_DARK if style == "Dark" else BACKDROP
 
 
 def place_traffic_lights(ns_window: Any) -> bool:
