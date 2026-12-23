@@ -181,6 +181,7 @@ class Principal:
 | --- | --- |
 | `can_open(who, board_id, meta) -> bool` | True |
 | `can_create(who, board_id, spec) -> bool` | True |
+| `can_deliver_late(who, board_id, meta) -> bool` | False. Whether to accept ink written offline, or still on its way, for a board that `can_open` refuses but that the device has opened (checked by the server). It covers `add`, `restore`, `update`, `remove` and `mask` only, and `can_write` is asked as well. |
 | `can_write(who, meta) -> bool` | True |
 | `can_clear(who, meta) -> bool` | True |
 | `can_edit_meta(who, meta, patch) -> bool` | `who.local` |
@@ -261,7 +262,7 @@ Read-only properties:
 | `caps` | `caps` | Permissions change. |
 | `deleted` | `{board}` | The current board was deleted. |
 | `error` | `{reason, detail}` | The server refused: `board` (missing and no `create`), `create` (invalid `create`), `denied` (refused by the rules), `rate` (creating too fast), `space`, `version`. |
-| `rejected` | `{board, op, reason}` | An operation already shown on this device was rejected by the server (`denied`, `locked`, `deleted`, `invalid`). The pad then reloads the server's content. |
+| `rejected` | `{board, op, reason, held, again}` | An operation of this device was rejected by the server (`denied`, `locked`, `deleted`, `invalid`, `error`). When `held` is true, the content stays in the outbox and is sent again later (except for `deleted`); `again` is true when the same operation was rejected before. When `held` is false, the pad reloads the server's content. |
 | `interrupted` | `{count}` | Strokes were repeatedly interrupted by the system. |
 | `outdated` | `{sdk, server}` | The server was upgraded while the page still runs the old front-end files. The host decides when to reload the page. |
 | `shell` | the `shell` property | The shell handshake completed. |

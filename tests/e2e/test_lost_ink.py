@@ -1,0 +1,151 @@
+"""会悄悄丢掉的笔迹和字（docs/backlog/033-silent-data-loss.md 的 A1 到 A3，和离线改文字框）。
+
+都是两台设备：一台 Mac，一台 iPad。iPad 照默认设置没有「管理白板」权限，只能跟着 Mac 换白板。
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from e2e.screen import ink
+from e2e.support import (
+    LIBRARY,
+    draw,
+    go_offline,
+    go_online,
+    gone,
+    new_board,
+    open_gallery,
+    open_mac,
+    poll_page,
+    stroke_count,
+    wait_delivered,
+    wait_strokes,
+)
+from e2e.test_chrome import remote_ipad
+
+BOARD = "() => whiteboard.state.id"
+UNSENT = '.notice:not(.leaving):has-text("有内容没能同步")'
+# 三笔的位置，和它们在 iPad 屏幕上占的那一块。在屏幕正中：iPad 重新打开一块白板时把内容居中
+LINES = [[(540, y), (590, y + 20), (640, y)] for y in (300, 400, 500)]
+LINES_BOX = (530, 290, 650, 530)
+
+
+def current(page):
+    return page.evaluate(BOARD)
+
+
+def wait_board(page, board, timeout=15_000):
+    page.wait_for_function("(id) => whiteboard.state.id === id", arg=board, timeout=timeout)
+
+
+def pick_board(mac, board):
+    """Mac 上从白板库打开一块白板。"""
+    open_gallery(mac)
+    mac.dblclick(f'{LIBRARY} .board-item[data-board="{board}"] .board-card')
+    wait_board(mac, board)
+    gone(mac, ".gallery")
+
+
+def write_lines(page):
+    before = stroke_count(page)
+    for line in LINES:
+        draw(page, line)
+    wait_strokes(page, before + len(LINES))
+
+
+# ----------------------------------------------------- 换了白板之后才送到的（A2）
+
+
+def test_ink_written_offline_reaches_its_board_after_the_mac_moved_on(browser, server):
+    """iPad 断线时写了三笔，期间 Mac 换了白板：连上之后三笔都在原来那块上，新的那块是空的。"""
+    mac, ipad = open_mac(browser, server.port), remote_ipad(browser, server.port)
+    old = current(mac)
+    go_offline(ipad)
+    write_lines(ipad)
+    new = new_board(mac)
+    go_online(ipad)
+    wait_board(ipad, new)
+    wait_delivered(ipad)
+    assert stroke_count(ipad) == 0 and stroke_count(mac) == 0, "写在原来那块上的，不该出现在新的一块上"
+
+    pick_board(mac, old)
+    wait_strokes(mac, 3)
+    wait_board(ipad, old)
+    wait_strokes(ipad, 3)
+    assert ink(ipad, LINES_BOX) > 0, "iPad 的屏幕上没有画出来"
+    assert ipad.locator(UNSENT).count() == 0
+
+
+def test_ink_on_its_way_while_the_mac_changes_boards_is_kept(browser, server, make_gate):
+    """没断线，换白板那一刻有一笔还在路上：照样落在原来那块。"""
+    gate = make_gate(server.port)
+    mac, ipad = open_mac(browser, server.port), remote_ipad(browser, gate.port)
+    old = current(mac)
+    gate.freeze()
+    draw(ipad, LINES[0])
+    new = new_board(mac)
+    gate.thaw()
+    wait_board(ipad, new)
+    wait_delivered(ipad)
+    pick_board(mac, old)
+    wait_strokes(mac, 1)
+
+
+def test_ink_written_offline_survives_a_restart_of_the_mac_app(browser, server, make_server):
+    """iPad 断线期间，Mac 上的应用重开过，又换了白板。"""
+    mac, ipad = open_mac(browser, server.port), remote_ipad(browser, server.port)
+    old = current(mac)
+    go_offline(ipad)
+    write_lines(ipad)
+    server.stop()
+    mac.wait_for_function("() => whiteboard.net.status === 'offline'")
+    make_server(port=server.port)
+    mac.wait_for_function("() => whiteboard.net.status === 'online'", timeout=15_000)
+    new = new_board(mac)
+    go_online(ipad)
+    wait_board(ipad, new)
+    wait_delivered(ipad)
+    pick_board(mac, old)
+    wait_strokes(mac, 3)
+
+
+def test_ink_the_mac_refuses_is_kept_and_said_and_sent_later(browser, server, monkeypatch):
+    """Mac 上是旧版本，还是不收换白板之前写的：iPad 说出来，内容留着，回到那块白板时送到。"""
+    from whiteboard.hub import WhiteboardPolicy
+
+    monkeypatch.setattr(WhiteboardPolicy, "can_deliver_late", lambda *_args: False)
+    mac, ipad = open_mac(browser, server.port), remote_ipad(browser, server.port)
+    old = current(mac)
+    go_offline(ipad)
+    write_lines(ipad)
+    new = new_board(mac)
+    go_online(ipad)
+    wait_board(ipad, new)
+    ipad.wait_for_selector(UNSENT)
+    assert ipad.locator(UNSENT).count() == 1, "三笔只说一次"
+    # 刷新页面也不丢：待发队列停笔几秒后写进浏览器的缓存，等它写完
+    saved = "async () => ((await whiteboard.cache.loadPending()) || []).filter((one) => one.held).length === 3"
+    assert poll_page(ipad, saved, timeout=15_000)
+    ipad.reload()
+    wait_board(ipad, new)
+
+    pick_board(mac, old)
+    wait_strokes(mac, 3)
+    wait_board(ipad, old)
+    wait_strokes(ipad, 3)
+    wait_delivered(ipad)
+
+
+def test_ink_for_a_board_deleted_for_good_is_not_dropped_silently(browser, server):
+    """断线时写的那块白板已经在 Mac 上彻底删除：说出来，不再重发。"""
+    mac, ipad = open_mac(browser, server.port), remote_ipad(browser, server.port)
+    old = current(mac)
+    go_offline(ipad)
+    write_lines(ipad)
+    new = new_board(mac)
+    mac.evaluate("(id) => { for (const t of ['delboard', 'purge']) whiteboard.net.send({ t, board: id }); }", old)
+    mac.wait_for_function("(id) => !whiteboard.ui.boards.some((one) => one.id === id)", arg=old)
+    go_online(ipad)
+    wait_board(ipad, new)
+    ipad.wait_for_selector(f'{UNSENT}:has-text("那块白板已经彻底删除")')

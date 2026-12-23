@@ -6,7 +6,8 @@
 //   open(board, options)   在同一连接上换一块白板（options：create、readonly）
 //   send(msg)              发一条控制消息（例如 unlock），发不出去返回 false
 //   sendLive(msg)          实时笔迹，丢了无妨
-//   sendOp(op)             正式操作，返回 cid；收到回执前留在 outbox 里，并记下所属的白板
+//   sendOp(op, from)       正式操作，返回 cid；收到回执前留在 outbox 里。from 是写它的那块白板
+//                          {board, epoch, transient}，省略时是 boardId
 //   restoreOutbox(items)   把上次没发出去的操作放回 outbox
 //   close()                停止同步
 //   outbox / boardId / lastSeq / epoch / status   手写板读写的状态
@@ -26,6 +27,10 @@ const PROBE_TIMEOUT = 3000; // 回到前台时先问一声，这么久没回音�
 const WATCH_INTERVAL = 1000;
 // 最后一档也是 Mac 回来之后最多要等的时间
 const BACKOFF = [400, 800, 1500, 3000];
+// 服务端不收时留在队列里的操作：写上去的和擦掉的一起留，先写后擦的东西才不会只留下写的
+const INK_OPS = new Set(["add", "restore", "update", "remove", "mask"]);
+const CONTENT_OPS = new Set(["add", "restore", "update"]);
+const HOLD_REASONS = new Set(["denied", "locked", "deleted", "error"]);
 
 export class Net {
   /**
@@ -48,7 +53,9 @@ export class Net {
     this.boardId = this.target.follow ? null : this.target.board || null;
     this.lastSeq = 0;
     this.epoch = null;
-    this.outbox = []; // [{cid, board, op}]：尚未收到回执的操作，重连后按序重发
+    // [{cid, board, op, epoch?, transient?, held?}]：尚未收到回执的操作，重连后按序重发。
+    // held 是服务端不收的原因：内容留着，见 _hold
+    this.outbox = [];
     this.opCounter = 0;
     this.status = "offline";
     this.attempt = 0;
@@ -294,14 +301,24 @@ export class Net {
   }
 
   /** 正式操作：进待发队列，收到回执才移除，断线重连后重发。 */
-  sendOp(op) {
+  sendOp(op, { board = this.boardId, epoch = this.epoch, transient = false } = {}) {
     // 用自增计数器而不是队列长度，避免回执之后再发时撞上同一个 cid。
     const cid = `${this.clientId}-${Date.now().toString(36)}-${(this.opCounter++).toString(36)}`;
-    const item = { cid, board: this.boardId, op };
+    const item = { cid, board, op };
+    if (epoch) item.epoch = epoch;
+    if (transient) item.transient = true;
     this.outbox.push(item);
     this.onOutboxChange(this.outbox);
-    this.send({ t: "op", cid, board: item.board, op });
+    this._sendItem(item);
     return cid;
+  }
+
+  /** 发一项。不是现在这块白板的，带上在那块上收到的 epoch：证明这台设备打开过它。 */
+  _sendItem(item) {
+    const board = item.board || this.boardId;
+    const msg = { t: "op", cid: item.cid, board, op: item.op };
+    if (item.epoch && board !== this.boardId) msg.epoch = item.epoch;
+    this.send(msg);
   }
 
   restoreOutbox(items) {
@@ -314,27 +331,56 @@ export class Net {
   }
 
   _ack(msg) {
-    const index = this.outbox.findIndex((item) => item.cid === msg.cid);
-    const item = index >= 0 ? this.outbox[index] : null;
-    if (index >= 0) {
-      this.outbox.splice(index, 1);
+    const item = this.outbox.find((one) => one.cid === msg.cid) || null;
+    const again = !!(item && item.held);
+    const held = !!item && !!msg.rejected && this._hold(item, msg.rejected);
+    if (item) {
+      if (!held) this.outbox.splice(this.outbox.indexOf(item), 1);
       this.onOutboxChange(this.outbox);
     }
     const board = msg.board || (item && item.board) || this.boardId;
     if (typeof msg.seq === "number" && board === this.boardId) this.lastSeq = Math.max(this.lastSeq, msg.seq);
     if (msg.rejected && item) {
-      this.onMessage({ t: "rejected", board, op: item.op, reason: msg.rejected });
+      this.onMessage({ t: "rejected", board, op: item.op, reason: msg.rejected, held, again });
     } else if (msg.op) {
       this.onMessage({ t: "op", op: msg.op, src: this.clientId, mine: true, board });
     }
-    this._setStatus(this.outbox.length ? "syncing" : "online");
+    this._settle();
+  }
+
+  /**
+   * 服务端不收这一项：要不要留在队列里。留下的（``held`` 记着原因）下次收到快照时再发一次：
+   * 回到那块白板、解除只读、Mac 换了新版本之后就收了。白板已经删除的不再发，内容还在。
+   *
+   * 不留的照旧丢掉：清空、改元数据；临时白板的；正显示着的白板不让写（宿主的规则，接口文档写明重新载入）；
+   * 内容不合法的（再发也一样）。
+   */
+  _hold(item, reason) {
+    if (item.op.op === "clear") {
+      // 清空不留（隔了很久再清，会清掉别人后来写的），它之前写的、留着没送到的也不用送了
+      const at = this.outbox.indexOf(item);
+      this.outbox = this.outbox.filter((one, i) => i >= at || !one.held || one.board !== item.board);
+    }
+    if (!INK_OPS.has(item.op.op) || !HOLD_REASONS.has(reason) || item.transient) return false;
+    if (reason === "denied" && item.board === this.boardId) return false;
+    if (reason === "deleted" && !CONTENT_OPS.has(item.op.op)) return false;
+    item.held = reason;
+    return true;
+  }
+
+  /** 白板解除了只读：留着的再发一次。 */
+  retryHeld() {
+    for (const item of this.outbox) if (item.held && item.held !== "deleted") this._sendItem(item);
   }
 
   _flush() {
-    for (const item of this.outbox) {
-      this.send({ t: "op", cid: item.cid, board: item.board || this.boardId, op: item.op });
-    }
-    this._setStatus(this.outbox.length ? "syncing" : "online");
+    for (const item of this.outbox) if (item.held !== "deleted") this._sendItem(item);
+    this._settle();
+  }
+
+  /** 还有没收到回执的就是同步中；服务端不收、留着的不算。 */
+  _settle() {
+    this._setStatus(this.outbox.some((item) => !item.held) ? "syncing" : "online");
   }
 }
 

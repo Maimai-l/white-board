@@ -18,7 +18,10 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import logging
+import secrets
 import time
 import zlib
 from collections import OrderedDict, deque
@@ -39,6 +42,10 @@ IDLE_UNLOAD = 120.0
 # 一台设备收得慢时，别的设备最多等它这么久（秒）
 SLOW_SEND = 1.0
 MAX_OP_STROKES = 2000
+# 书写类操作：换了白板之后才送到的也收（见 Hub._late_ink），清空和改元数据不收
+INK_OPS = frozenset({"add", "restore", "update", "remove", "mask"})
+# epoch 的签名密钥在 space.json 里的键（见 Hub.new_epoch）
+EPOCH_KEY = "epoch_key"
 
 
 def _list(value: Any) -> List[Any]:
@@ -265,6 +272,7 @@ class Conn:
         "connected_at",
         "hub",
         "backlog",
+        "opened",
     )
 
     def __init__(
@@ -286,6 +294,8 @@ class Conn:
         self.request = request
         self.device = device
         self.board: Optional[str] = None
+        # 这条连接正当打开过的白板 → 当时的 epoch，见 Hub._late_ink
+        self.opened: Dict[str, str] = {}
         self.readonly = readonly
         self.caps: Dict[str, bool] = {}
         self.legacy = legacy
@@ -331,6 +341,47 @@ class Hub:
         self._encoder: Optional[Callable[[Conn, Dict[str, Any]], Optional[Dict[str, Any]]]] = None
         self._limiter = RateLimiter()
         self._task: Optional[asyncio.Task] = None
+        self._epoch_key: Optional[bytes] = None
+
+    # ------------------------------------------------------------ epoch
+
+    def _key(self) -> bytes:
+        """签 epoch 用的密钥：每个空间一把，第一次用时生成，存在 ``space.json`` 里，重启后还是它。"""
+        if self._epoch_key is None:
+            saved = self.storage.kv.get(EPOCH_KEY)
+            if not isinstance(saved, str) or len(saved) < 32:
+                saved = secrets.token_hex(32)
+                try:
+                    self.storage.kv.set(EPOCH_KEY, saved)
+                except (OSError, ValueError) as exc:
+                    log.warning("hub._key：密钥存不下，重启后认不出之前发的 epoch：%s", exc)
+            self._epoch_key = saved.encode("utf-8")
+        return self._epoch_key
+
+    def _sign(self, board_id: str, nonce: str) -> str:
+        return hmac.new(self._key(), f"{board_id}:{nonce}".encode("utf-8"), hashlib.sha256).hexdigest()[:32]
+
+    def new_epoch(self, board_id: str) -> str:
+        """新的 epoch：``<随机>-<签名>``。
+
+        epoch 只随快照发给打开这块白板的连接，带着签名，所以它同时是「打开过这块白板」的凭据：
+        服务端不用记住谁打开过什么，重启之后照样认得（:meth:`issued`）。"""
+        nonce = models.new_id()
+        return f"{nonce}-{self._sign(board_id, nonce)}"
+
+    def issued(self, board_id: str, epoch: Any) -> bool:
+        """``epoch`` 是不是这个空间为 ``board_id`` 发出去的（可以是重启之前、释放之前的）。"""
+        if not isinstance(epoch, str) or len(epoch) > 128:
+            return False
+        nonce, _, signature = epoch.partition("-")
+        expected = self._sign(board_id, nonce)
+        return hmac.compare_digest(signature.encode("utf-8"), expected.encode("utf-8"))
+
+    def recall(self, conn: Conn, board_id: Any, epoch: Any) -> None:
+        """重连的 ``hello`` 带着上次那块白板和它的 epoch：对得上就记下这条连接打开过它。
+        旧页面不会在操作里带 epoch，靠这里认。"""
+        if isinstance(board_id, str) and self.issued(board_id, epoch):
+            conn.opened.setdefault(board_id, epoch)
 
     # ------------------------------------------------------------ 扩展
 
@@ -412,7 +463,7 @@ class Hub:
         if indexed is not None and not self.storage.board_path(board_id).exists():
             meta = indexed  # 新建之后还没写过盘
         epoch, seq = self._retained.pop(board_id, (None, 0))
-        runtime = BoardRuntime(meta, strokes, problem, epoch=epoch, seq=seq)
+        runtime = BoardRuntime(meta, strokes, problem, epoch=epoch or self.new_epoch(board_id), seq=seq)
         self._runtimes[board_id] = runtime
         return runtime
 
@@ -492,7 +543,7 @@ class Hub:
         loop = asyncio.get_running_loop()
         mtime = await loop.run_in_executor(self._io, self.storage.write_file, meta, [])
         self.storage.put_meta(meta, mtime)
-        self._runtimes[board_id] = BoardRuntime(dict(meta), [])
+        self._runtimes[board_id] = BoardRuntime(dict(meta), [], epoch=self.new_epoch(board_id))
         log.info("新建白板 %s（空间 %r）", board_id, self.name)
         self._emit("created", board_id, _copy_meta(meta))
         return _copy_meta(meta)
@@ -509,7 +560,7 @@ class Hub:
         self._deleted.discard(board_id)
         self._retained.pop(board_id, None)
         self._transient.add(board_id)
-        self._runtimes[board_id] = BoardRuntime(dict(meta), [])
+        self._runtimes[board_id] = BoardRuntime(dict(meta), [], epoch=self.new_epoch(board_id))
         log.info("新建临时白板 %s（空间 %r）", board_id, self.name)
         return _copy_meta(meta)
 
@@ -596,7 +647,7 @@ class Hub:
         runtime.strokes = OrderedDict((stroke["id"], stroke) for stroke in kept)
         runtime.next_n = max((stroke.get("n", 0) for stroke in kept), default=-1) + 1
         runtime.ops.clear()
-        runtime.epoch = models.new_id()
+        runtime.epoch = self.new_epoch(board_id)
         runtime.version += 1
         runtime.touch()
         if board_id not in self._transient:
@@ -727,6 +778,7 @@ class Hub:
         if runtime is None:
             return False
         conn.board = board_id
+        conn.opened[board_id] = runtime.epoch
         message = self.snapshot(conn, runtime, reply, since, epoch, requested)
         if extra:
             message.update(extra)
@@ -783,28 +835,41 @@ class Hub:
 
     # ------------------------------------------------------------ 操作
 
-    async def handle_op(self, conn: Conn, board_id: Optional[str], raw: Any, cid: Any) -> None:
-        """一条 ``op`` 消息：按规则检查、应用、回执、广播。每条消息都回执且只回执一次。"""
+    def _late_ink(self, conn: Conn, board_id: str, runtime: BoardRuntime, kind: Any, epoch: Any) -> bool:
+        """这台设备现在不能打开 ``board_id``，还收不收它在上面写的（断线时写的、换白板那一刻还在路上的）。
+
+        三条都要成立：规则允许（:meth:`Policy.can_deliver_late`）；是书写类操作；这台设备确实打开过
+        这块白板。最后一条不看客户端自己报的 id，只认服务端给的凭据：这条连接上打开过，或者操作、
+        ``hello`` 带着那时的 epoch。临时白板的 id 会重复用，要是现在这一块的 epoch。"""
+        if kind not in INK_OPS or not self.policy.can_deliver_late(conn.principal, board_id, runtime.meta):
+            return False
+        if board_id in self._transient:
+            return runtime.epoch in (conn.opened.get(board_id), epoch)
+        return board_id in conn.opened or self.issued(board_id, epoch)
+
+    async def _reject(self, conn: Conn, ack: Dict[str, Any], kind: Any, reason: str) -> None:
+        log.info("hub.handle_op：不收 %s 在白板 %s 上的 %s：%s", conn.id, ack["board"], kind, reason)
+        await conn.send({**ack, "rejected": reason})
+
+    async def handle_op(self, conn: Conn, board_id: Optional[str], raw: Any, cid: Any, epoch: Any = None) -> None:
+        """一条 ``op`` 消息：按规则检查、应用、回执、广播。每条消息都回执且只回执一次。
+
+        ``epoch``：操作所属的白板不是现在这块时，客户端在那块上收到的 epoch，见 :meth:`_late_ink`。"""
         board_id = board_id if isinstance(board_id, str) else conn.board
         ack: Dict[str, Any] = {"t": "ack", "cid": cid, "board": board_id, "seq": 0}
 
-        if board_id is None or not self.exists(board_id):
-            ack["rejected"] = "deleted"
-            await conn.send(ack)
-            return
-        runtime = await self.load(board_id)
+        kind = raw.get("op") if isinstance(raw, dict) else None
+        runtime = await self.load(board_id) if board_id is not None and self.exists(board_id) else None
         if runtime is None:
-            ack["rejected"] = "deleted"
-            await conn.send(ack)
+            await self._reject(conn, ack, kind, "deleted")
             return
         ack["seq"] = runtime.seq
         who = conn.principal
         meta = runtime.meta
-        kind = raw.get("op") if isinstance(raw, dict) else None
 
         denied = conn.readonly
-        if not denied and board_id != conn.board:
-            denied = not self.policy.can_open(who, board_id, meta)
+        if not denied and board_id != conn.board and not self.policy.can_open(who, board_id, meta):
+            denied = not self._late_ink(conn, board_id, runtime, kind, epoch)
         if not denied:
             if kind == "meta":
                 patch = raw.get("meta")
@@ -820,15 +885,15 @@ class Hub:
             else:
                 denied = not self.policy.can_write(who, meta)
         if denied:
-            ack["rejected"] = "denied"
-            await conn.send(ack)
+            await self._reject(conn, ack, kind, "denied")
             return
 
         op, reason = runtime.apply(raw, self.policy.allow_src, self.policy.validate_data)
         if op is None:
             if reason is not None:
-                ack["rejected"] = reason
-            await conn.send(ack)
+                await self._reject(conn, ack, kind, reason)
+            else:
+                await conn.send(ack)
             return
         ack["seq"] = op["seq"]
         ack["op"] = op

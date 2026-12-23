@@ -15,7 +15,8 @@
 //   change    {board}：白板内容变了（本机或其他设备）
 //   op        {board, op}：本机发出一个操作
 //   deleted   {board}：当前白板被删除
-//   rejected  {board, op, reason}：本机的操作被服务端拒绝
+//   rejected  {board, op, reason, held, again}：本机的操作被服务端拒绝。held：内容还留在待发队列里，
+//             之后会再试；again：这一项以前已经被拒绝过
 //   error     {reason, detail}：服务端拒绝了连接或切换
 //   outdated  {sdk, server}：服务端已经升级，页面还是旧的
 //   shell     {active, version, bridge}：iPad 外壳握手完成
@@ -119,6 +120,7 @@ export class InkPad {
     this.eraseFlush = 0;
     this.viewAnim = 0;
     this.pendingRestored = false;
+    this.boardEpoch = null; // 正显示的这块白板的 epoch（net.epoch 可能已经是下一块的）
     this.tool = options.tool || defaultTool();
 
     this.perf = new PerfMonitor();
@@ -247,7 +249,7 @@ export class InkPad {
   /** 发一个正式操作：先通知宿主（``op`` 事件），再交给传输。 */
   sendOp(op) {
     this.emit("op", { board: this.state.id, op });
-    return this.net.sendOp(op);
+    return this.net.sendOp(op, { board: this.state.id, epoch: this.boardEpoch, transient: !!this.transient });
   }
 
   /** 内容变了：写、擦、撤销、清空之后调用。 */
@@ -266,16 +268,14 @@ export class InkPad {
         this.applyBoard(cached.meta, cached.strokes || [], 0, { fromCache: true });
         this.net.boardId = cached.meta.id;
         // epoch 对得上才能按序号续传；服务端重启过就会对不上，届时补整块白板。
-        this.net.epoch = cached.epoch || null;
+        this.net.epoch = this.boardEpoch = cached.epoch || null;
         this.net.lastSeq = cached.epoch ? cached.seq || 0 : 0;
       }
     }
     const pending = await this.cache.loadPending();
     if (pending && pending.length) {
       this.net.restoreOutbox(pending);
-      for (const item of pending) {
-        if (!item.board || item.board === this.state.id) this.applyOp(item.op, { local: true });
-      }
+      this.applyPending();
     }
     this.pendingRestored = true;
     if (this.net.local) this.loadLocal();
@@ -773,15 +773,19 @@ export class InkPad {
         this.setCaps(msg.caps);
         break;
       case "locked":
-        if (msg.board === this.state.id) this.setLocked(msg.board, msg.locked);
+        if (msg.board !== this.state.id) break;
+        this.setLocked(msg.board, msg.locked);
+        if (!msg.locked && this.net.retryHeld) this.net.retryHeld(); // 只读期间没收下的再发一次
         break;
       case "deleted":
         this.emit("deleted", { board: msg.board });
         break;
       case "rejected":
-        this.emit("rejected", { board: msg.board, op: msg.op, reason: msg.reason });
-        // 本机已经显示了这个操作，重新取一次服务端的内容，两边对齐
-        if (msg.board === this.state.id) this.resync();
+        this.emit("rejected", {
+          board: msg.board, op: msg.op, reason: msg.reason, held: !!msg.held, again: !!msg.again,
+        });
+        // 本机已经显示了这个操作，重新取一次服务端的内容，两边对齐。内容还留着的不用：它照样显示，之后再试
+        if (msg.board === this.state.id && !msg.held) this.resync();
         break;
       case "error":
         this.emit("error", { reason: msg.reason, detail: msg.detail || null, board: msg.board || null });
@@ -846,6 +850,7 @@ export class InkPad {
     this.net.boardId = msg.board.id;
     this.net.lastSeq = msg.seq || 0;
     if (msg.epoch) this.net.epoch = msg.epoch;
+    this.boardEpoch = msg.epoch || null;
     this.remoteLive.clear();
     this.renderer.clearLive();
     if (switched || replaced) {
@@ -867,6 +872,7 @@ export class InkPad {
       this.emit("info", msg.info);
     }
     this.checkVersion(msg.server);
+    if (msg.epoch) this.boardEpoch = msg.epoch;
     if (msg.caps) this.setCaps(msg.caps);
     if (msg.board) this.setLocked(msg.board.id, msg.locked);
     if (msg.board) {
@@ -905,8 +911,12 @@ export class InkPad {
 
   /** 快照会覆盖本地内容，这里把还没发出去的操作重新贴回来。 */
   reapplyPending() {
-    if (!this.pendingRestored) return;
+    if (this.pendingRestored) this.applyPending();
+  }
+
+  applyPending() {
     for (const item of this.net.outbox) {
+      if (item.held === "deleted") continue; // 那块白板已经删了；同一个 id 又建起来的是另一块
       if (!item.board || item.board === this.state.id) this.applyOp(item.op, { local: true });
     }
   }
@@ -1102,10 +1112,10 @@ export class InkPad {
     this.syncHistory();
     if (cached && cached.meta) {
       this.applyBoard(cached.meta, cached.strokes || [], 0, { fromCache: true });
-      this.net.epoch = cached.epoch || null;
+      this.net.epoch = this.boardEpoch = cached.epoch || null;
       this.net.lastSeq = cached.epoch ? cached.seq || 0 : 0;
     } else {
-      this.net.epoch = null;
+      this.net.epoch = this.boardEpoch = null;
       this.net.lastSeq = 0;
       if (this.net.local) this.load({});
     }

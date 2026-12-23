@@ -116,10 +116,11 @@ The page stays writable and pages can be turned while it is offline. After recon
 
 Every operation first goes into the outbox and leaves it only when the matching `ack` arrives.
 
-- Each item records `{cid, board, op}`: the board the operation belongs to. After switching boards, unsent operations of the previous board are still sent to that board.
+- Each item records `{cid, board, op, epoch}`: the board the operation belongs to, and the `epoch` of that board when the operation was made. After switching boards, unsent operations of the previous board are still sent to that board.
 - `cid` has the form `<client id>-<time in base 36>-<counter in base 36>`.
 - The outbox is stored in the browser cache (IndexedDB) and restored after a reload.
-- After every `init`, `sync` or `switch`, the client resends the whole outbox in order, each item with its own `board`.
+- After every `init`, `sync` or `switch`, the client resends the whole outbox in order, each item with its own `board`. An item for another board also carries its `epoch`, which proves that the device has opened that board; see [Operations](#operations).
+- Ink operations that the server rejects are not dropped silently; see [Acknowledgements](#acknowledgements).
 - After a snapshot, the client reapplies the pending operations of that board to the local board.
 
 ## Client-to-server messages
@@ -130,7 +131,7 @@ Core messages:
 | --- | --- | --- |
 | `hello` | See [Handshake](#handshake) | `init` or `sync` to the sender |
 | `open` | `board`, `since`, `epoch`, `create`, `readonly` | `init`, `sync` or `error` to the sender |
-| `op` | `cid`, `op`, `board` (default: the connection's current board) | `ack` to the sender; when accepted, `op` to the other connections showing the board |
+| `op` | `cid`, `op`, `board` (default: the connection's current board), `epoch` (optional, when `board` is not the current board: the `epoch` the client received for it) | `ack` to the sender; when accepted, `op` to the other connections showing the board |
 | `live` | `id`, `phase` and the fields of each phase | Forwarded with `src` added to the other connections showing the same board |
 | `ping` | `ts` | `pong` with the same `ts` |
 | `unlock` | — | If the policy's `can_unlock` allows it, ends read-only and sends `locked` to the connections showing the board |
@@ -300,6 +301,14 @@ An operation is the `op` object inside an `op` message; every accepted operation
 
 If the operation's board is not the connection's current board, the policy's `can_open` must also allow it. Every operation from a read-only connection is rejected.
 
+When `can_open` refuses, ink that was written offline, or that was on its way when the board changed, is still accepted if all of these hold:
+
+- the policy's `can_deliver_late` allows it (off by default; the whiteboard app allows it);
+- the operation is `add`, `restore`, `update`, `remove` or `mask`, and `can_write` allows it. `clear` and `meta` are never accepted this way;
+- the device has opened the board: this connection showed it, or the `op`, or the `hello` naming that `board`, carries an `epoch` the server issued for the board. The id of a temporary board is reused, so its `epoch` must be the current one.
+
+The client id is chosen by the client and is not used as evidence. An `epoch` is sent only in snapshots to connections that opened the board, and its second half is a signature by the server, so holding one shows that the board was opened. It stays valid after a server restart; see [Sequence numbers, epochs and reconnection](#sequence-numbers-epochs-and-reconnection).
+
 | `op` | Fields | Policy | Server behavior | Broadcast as |
 | --- | --- | --- | --- | --- |
 | `add` | `strokes` | `can_write` | Validates each stroke, ignores IDs that already exist, assigns a new `n` to each stroke. At most 2000 strokes per operation. | `add` |
@@ -351,7 +360,9 @@ The server answers every `op` message with exactly one `ack` to the sender; `boa
 | Deleted board | The same plus `"rejected":"deleted"`; the deleted board is not loaded or written back because of it |
 | Server error while handling | The same plus `"rejected":"error"` |
 
-On `ack` the client removes `cid` from the outbox and applies the returned `op` (`net.js` `_ack`), so the sender's board matches the server's normalized result. On an `ack` with `rejected`, the client emits the `rejected` event with the operation and then fetches the whole current board again, so its display matches the server. A duplicate is not a rejection: resending after a reconnect is normal.
+On `ack` the client removes `cid` from the outbox and applies the returned `op` (`net.js` `_ack`), so the sender's board matches the server's normalized result.
+
+On an `ack` with `rejected`, the client emits the `rejected` event with the operation. An ink operation rejected with `locked` or `error`, or with `denied` on a board that is not the current one, stays in the outbox (`held` is true in the event) and is sent again after every snapshot and when the board stops being read-only. An `add`, `restore` or `update` rejected with `deleted` also stays, but is not sent again. Any other rejected operation is removed, and the client fetches the whole current board again, so its display matches the server. A duplicate is not a rejection: resending after a reconnect is normal.
 
 > **Warning**
 > The client skips its own `mask` operations when they return in an `ack` (`pad.js` `applyOp`, `context.mine`). The local mask may already have grown since the operation was sent; applying the older full mask would undo the newer erasing. For this reason the server limit `MAX_MASK_SEGMENTS` (1024) must accept every mask the client can produce (`MASK_LIMIT` = 400); `tests/test_models.py` checks this.
@@ -367,7 +378,7 @@ The client records the last `seq` and `epoch` it received and sends them in `hel
 | The opened board is the requested `board`, `epoch` matches, `since` is an integer ≥ 0, and the history covers every operation after `since` | `sync` with the missing operations (empty if none) |
 | Any other case: different board, different `epoch`, missing `since`, or history no longer covers `since` | `init` with the full board |
 
-A new `epoch` is generated each time the server process loads a board into memory. `seq` restarts at 0 after a server restart; without `epoch`, a client with an older, larger `seq` would think the board had not changed. When `epoch` changes, the client receives a full snapshot.
+A new `epoch` is generated each time the server process loads a board into memory. Its form is `<random>-<signature>`: the signature is computed from the key of the space (`epoch_key` in `space.json`) and the board id, so only the server can issue and check it. Clients treat it as an opaque string. `seq` restarts at 0 after a server restart; without `epoch`, a client with an older, larger `seq` would think the board had not changed. When `epoch` changes, the client receives a full snapshot.
 
 A board with no connections and no unsaved changes for a while is unloaded from memory (120 s by default), keeping only `(epoch, seq)`. When it is loaded again it keeps that pair, so a client at the latest `seq` gets an empty `sync`, and a client behind gets `init` because the operation history is gone.
 
@@ -421,6 +432,7 @@ Every inksync connection has an identity (`Principal`: `id`, `local`, `address`,
 | Method | Used for |
 | --- | --- |
 | `can_open`, `can_create`, `create_limit` | Opening and creating boards (`hello`, `open`, and an `op` for a board other than the current one) |
+| `can_deliver_late` | Late ink for a board that `can_open` refuses (see [Operations](#operations)) |
 | `can_write` | `add`, `restore`, `remove`, `mask`, `live` |
 | `can_clear` | `clear` |
 | `can_edit_meta`, `protected_data_keys` | `meta` |

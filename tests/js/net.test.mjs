@@ -176,3 +176,92 @@ test("服务端拒绝了握手就不再重连", () => {
   pass(60_000);
   assert.equal(FakeSocket.all.length, 1);
 });
+
+// 服务端不收的操作（docs/backlog/033 的 A2）：内容留着，之后再试
+
+const opsSent = () => latest().sent.filter((msg) => msg.t === "op");
+const reject = (item, reason) => latest().receive({ t: "ack", cid: item.cid, board: item.board, seq: 1, rejected: reason });
+
+function recordRejected() {
+  const got = [];
+  net.onMessage = (msg) => { if (msg.t === "rejected") got.push(msg); };
+  return got;
+}
+
+/** 在白板 b 上写了 ``op``，还没送到，服务端换到了白板 next。 */
+function writtenBeforeSwitch(...ops) {
+  join();
+  latest().die();
+  for (const op of ops) net.sendOp(op);
+  pass(3000);
+  latest().open();
+  latest().receive({ t: "init", board: { id: "next" }, epoch: "e2", seq: 5 });
+}
+
+test("换了白板之后补发原来那块的：带上那块的 epoch；现在这块的不带", () => {
+  writtenBeforeSwitch({ op: "add", n: 1 });
+  net.sendOp({ op: "add", n: 2 });
+  assert.deepEqual(opsSent().map(({ board, epoch }) => [board, epoch]), [["b", "e"], ["next", undefined]]);
+});
+
+test("不收换白板之前写的：留在队列里，不算同步中，下次连上再发", () => {
+  writtenBeforeSwitch({ op: "add", n: 1 });
+  const rejected = recordRejected();
+  reject(net.outbox[0], "denied");
+  assert.equal(net.outbox.length, 1);
+  assert.equal(net.status, "online");
+  assert.deepEqual(rejected.map(({ held, again }) => [held, again]), [[true, false]]);
+
+  latest().die();
+  pass(3000);
+  latest().open();
+  latest().receive({ t: "init", board: { id: "next" }, epoch: "e2", seq: 5 });
+  assert.equal(opsSent().length, 1);
+  reject(net.outbox[0], "denied");
+  assert.deepEqual(rejected.map(({ again }) => again), [false, true], "第二次不该再当成新的");
+  latest().receive({ t: "ack", cid: net.outbox[0].cid, board: "b", seq: 2, op: { op: "add" } });
+  assert.equal(net.outbox.length, 0);
+});
+
+test("白板彻底删除了：内容留着，不再发", () => {
+  writtenBeforeSwitch({ op: "add", n: 1 }, { op: "remove", ids: ["x"] });
+  for (const item of [...net.outbox]) reject(item, "deleted");
+  assert.deepEqual(net.outbox.map((item) => item.op.op), ["add"], "擦掉的不用留");
+  latest().receive({ t: "switch", board: { id: "b" }, epoch: "e3", seq: 0 });
+  assert.equal(opsSent().length, 2);
+});
+
+test("留着的内容，写了又擦、写了又清空的，顺序不乱", () => {
+  writtenBeforeSwitch({ op: "add", n: 1 }, { op: "remove", ids: ["x"] });
+  for (const item of [...net.outbox]) reject(item, "denied");
+  assert.deepEqual(net.outbox.map((item) => item.op.op), ["add", "remove"]);
+
+  net.outbox = [];
+  net.sendOp({ op: "add", n: 1 }, { board: "b", epoch: "e" });
+  net.sendOp({ op: "clear" }, { board: "b", epoch: "e" });
+  net.sendOp({ op: "add", n: 3 }, { board: "b", epoch: "e" });
+  for (const item of [...net.outbox]) reject(item, "denied");
+  assert.deepEqual(net.outbox.map((item) => item.op.n), [3], "清空之前写的不该再送过去");
+});
+
+test("不留的：宿主不让写正显示的白板、内容不合法、速写板的", () => {
+  join();
+  const rejected = recordRejected();
+  net.sendOp({ op: "add", n: 1 });
+  reject(net.outbox[0], "denied");
+  net.sendOp({ op: "add", n: 2 });
+  reject(net.outbox[0], "invalid");
+  net.sendOp({ op: "add", n: 3 }, { board: "sketch", epoch: "s", transient: true });
+  reject(net.outbox[0], "deleted");
+  assert.equal(net.outbox.length, 0);
+  assert.deepEqual(rejected.map(({ held }) => held), [false, false, false]);
+});
+
+test("只读期间没收下的，解除只读后再发", () => {
+  join();
+  net.sendOp({ op: "add", n: 1 });
+  reject(net.outbox[0], "locked");
+  assert.equal(opsSent().length, 1);
+  net.retryHeld();
+  assert.equal(opsSent().length, 2);
+});

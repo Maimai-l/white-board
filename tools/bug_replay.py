@@ -689,6 +689,30 @@ REPLAYS: List[Replay] = [
         "        this.editReport = 0;",
         ["tests/e2e/test_edit_lock.py::test_a_device_that_silently_drops_off_gives_up_the_lock_within_ten_seconds"],
     ),
+    Replay(
+        "late-ink-denied",
+        "iPad 断线时写的字，Mac 换了白板之后被拒收（033 的 A2）",
+        "whiteboard/hub.py",
+        "        # 还在路上的照样收，不然就悄悄没了（docs/backlog/033 的 A2）\n        return True\n",
+        "        return False\n",
+        ["tests/e2e/test_lost_ink.py::test_ink_written_offline_reaches_its_board_after_the_mac_moved_on"],
+    ),
+    Replay(
+        "late-ink-after-restart",
+        "断线期间 Mac 上的应用重开过，断线时写的字照样被拒收（033 的 A2）",
+        "packages/inksync/inksync/hub.py",
+        "        return hmac.compare_digest(signature.encode(\"utf-8\"), expected.encode(\"utf-8\"))\n",
+        "        return False\n",
+        ["tests/e2e/test_lost_ink.py::test_ink_written_offline_survives_a_restart_of_the_mac_app"],
+    ),
+    Replay(
+        "refused-ink-dropped",
+        "Mac 不收的笔迹从待发队列里悄悄删掉（033 的 A2）",
+        "packages/inksync/inksync/web/net.js",
+        "    const held = !!item && !!msg.rejected && this._hold(item, msg.rejected);\n",
+        "    const held = false;\n",
+        ["tests/e2e/test_lost_ink.py::test_ink_the_mac_refuses_is_kept_and_said_and_sent_later"],
+    ),
 ]
 
 

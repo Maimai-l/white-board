@@ -200,7 +200,7 @@ class Session:
         if conn is None or hub is None:
             return  # 未握手前只接受 hello
         if kind == "op":
-            await hub.handle_op(conn, msg.get("board"), msg.get("op"), msg.get("cid"))
+            await hub.handle_op(conn, msg.get("board"), msg.get("op"), msg.get("cid"), msg.get("epoch"))
         elif kind == "live":
             if conn.readonly or conn.board is None or hub.is_deleted(conn.board):
                 return
@@ -276,6 +276,7 @@ class Session:
 
         self.hub = hub
         self.conn = conn
+        hub.recall(conn, msg.get("board"), msg.get("epoch"))
         hub.attach(conn)
         log.info(
             "连接建立：%s（空间 %r，%s%s，在线 %d）",

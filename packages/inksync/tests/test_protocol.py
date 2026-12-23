@@ -205,6 +205,60 @@ def test_policy_decides_open_create_and_protected_data(tmp_path):
     run(main())
 
 
+class Follower(DefaultPolicy):
+    """只能打开 ``now`` 那一块；``late`` 是换走之后还收不收。"""
+
+    def __init__(self, late):
+        self.now, self.late = "q1", late
+
+    def can_open(self, who, board_id, meta):
+        return board_id == self.now
+
+    def can_deliver_late(self, who, board_id, meta):
+        return self.late
+
+
+def test_late_ink_is_refused_unless_the_policy_takes_it(tmp_path):
+    """换走之后才送到的笔迹：默认的规则不收，嵌入的站点升级之后不会多放行什么。"""
+    assert DefaultPolicy().can_deliver_late(None, "q1", {}) is False
+
+    async def main(late):
+        policy = Follower(late)
+        async with serve(tmp_path / str(late), policy=policy) as (client, hub):
+            ws, _ = await hello(client, "q1", {})
+            await hub.create_board("q2", {})
+            policy.now = "q2"
+            ack = await send_op(ws, "c1", {"op": "add", "strokes": [stroke("s")]}, board="q1")
+            # 正显示的那块按规则不许再打开了，但它就是这条连接当前的白板
+            assert "rejected" not in ack
+            await ws.send_json({"t": "open", "board": "q2"})
+            await receive(ws, "init")
+            ack = await send_op(ws, "c2", {"op": "add", "strokes": [stroke("t")]}, board="q1")
+            assert ack.get("rejected") == (None if late else "denied")
+            assert [s["id"] for s in await hub.strokes("q1")] == (["s", "t"] if late else ["s"])
+            await ws.close()
+
+    run(main(False))
+    run(main(True))
+
+
+def test_a_read_only_connection_cannot_deliver_late(tmp_path):
+    async def main():
+        policy = Follower(True)
+        async with serve(tmp_path, policy=policy) as (client, hub):
+            ws, init = await hello(client, "q1", {}, readonly=True)
+            await hub.create_board("q2", {})
+            policy.now = "q2"
+            await ws.send_json({"t": "open", "board": "q2", "readonly": True})
+            await receive(ws, "init")
+            msg = {"t": "op", "cid": "c1", "board": "q1", "epoch": init["epoch"]}
+            await ws.send_json({**msg, "op": {"op": "add", "strokes": [stroke("s")]}})
+            assert (await receive(ws, "ack"))["rejected"] == "denied"
+            await ws.close()
+
+    run(main())
+
+
 def test_default_policy_limits_remote_meta_and_creation_rate(tmp_path):
     class Tight(DefaultPolicy):
         def create_limit(self, who):

@@ -111,6 +111,11 @@ class WhiteboardPolicy(Policy):
     def can_create(self, who, board_id, spec):
         return "manage" in perms_of(who)
 
+    def can_deliver_late(self, who, board_id, meta):
+        # 没有「管理白板」的设备只能跟着当前白板。Mac 换了白板之后，它在原来那块上断线时写的、
+        # 还在路上的照样收，不然就悄悄没了（docs/backlog/033 的 A2）
+        return True
+
     def can_write(self, who, meta):
         return True
 

@@ -179,6 +179,7 @@ class Principal:
 | --- | --- |
 | `can_open(who, board_id, meta) -> bool` | True |
 | `can_create(who, board_id, spec) -> bool` | True |
+| `can_deliver_late(who, board_id, meta) -> bool` | False。`can_open` 不许打开这块白板了，但这台设备确实打开过（服务端核对过）：断线时写的、还在路上的笔迹还收不收。只管 `add`、`restore`、`update`、`remove`、`mask`，收之前照样再问 `can_write`。 |
 | `can_write(who, meta) -> bool` | True |
 | `can_clear(who, meta) -> bool` | True |
 | `can_edit_meta(who, meta, patch) -> bool` | `who.local` |
@@ -258,7 +259,7 @@ class Principal:
 | `caps` | `caps` | 权限变化。 |
 | `deleted` | `{board}` | 当前白板被删除。 |
 | `error` | `{reason, detail}` | 服务端拒绝：`board`（不存在且没有 `create`）、`create`（`create` 不合法）、`denied`（规则拒绝）、`rate`（新建过于频繁）、`space`、`version`。 |
-| `rejected` | `{board, op, reason}` | 已在本机显示的操作被服务端拒绝（`denied`、`locked`、`deleted`、`invalid`）。之后手写板重新载入服务端的内容。 |
+| `rejected` | `{board, op, reason, held, again}` | 本机的操作被服务端拒绝（`denied`、`locked`、`deleted`、`invalid`、`error`）。`held` 为真时内容还留在待发队列里，之后会再发（`deleted` 的不再发）；`again` 为真时这个操作以前已经被拒绝过。`held` 为假时手写板重新载入服务端的内容。 |
 | `interrupted` | `{count}` | 笔画连续被系统打断。 |
 | `outdated` | `{sdk, server}` | 服务端已升级，页面仍在使用旧的前端文件。宿主决定何时重新载入页面。 |
 | `shell` | `shell` 属性 | 外壳握手完成。 |
@@ -366,3 +367,4 @@ class Principal:
 | 2026-10-17 | inksync 0.2.1：`mount` 增加 `allowed_origins`、`allowed_hosts`，握手前检查 `Origin` 和 `Host`；新增 `guard_middleware`。 |
 | 2026-10-17 | inksync 0.3.0：临时白板（`create_transient`、`drop_transient`、`is_transient`，快照中的 `transient`）；`detached` 事件；`exportPNG` 的 `background` 选项；修正 `exportPNG` 传入 `scale` 时边长上限失效的问题。 |
 | 2026-12-23 | inksync 0.4.0：`attached` 事件；`Hub.replace_board`；没有 `src` 的 `sheet` 图层画成空白页；画板的 `view` 事件；`update` 操作和 `updateStrokes`、`insertStrokes`、`deleteStrokes`；`setClaim` 的 `second`、`lift`；`selection.js`。有 `sheet` 图层的白板只能在页面上写。 |
+| 2026-12-23 | 0.4.0 之后：规则 `can_deliver_late`，`op` 消息可带 `epoch`，`epoch` 带服务端的签名（密钥在 `space.json` 的 `epoch_key`）；`rejected` 事件带 `held`、`again`，被拒绝的书写内容留在待发队列里。旧前端不带 `epoch`，靠同一条连接打开过、或 `hello` 里的 `board` 和 `epoch` 认。 |
