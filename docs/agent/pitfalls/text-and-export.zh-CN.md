@@ -40,7 +40,12 @@
 - **pypdf 的 `dict.get` 不跟着引用走，也不把 null 当成没有**：读原件里的字典用 `annots._get`，或者先判断有没有再用方括号。
 - **`writer.add_page` 不带表单**：AcroForm 不在页面上，批注里的 `/Parent` 也被它去掉（它不拷贝任何一层的 `/Parent`），表单域的名字、值常在上级里。
   逐页拼完要调 `formfields.attach`。原件里没写的联系不要补上（没列进 `/Fields`、没写 `/Parent`），pdfium 会换一种画法。
-- **`writer.add_page` 会顺着链接把别的页也拷贝进来**（033 的 B14，没修）。
+- **不直接用 `writer.add_page` 拷贝原件的页，用 `pdfpages.copy_pages`**：它顺着引用把别的页也拷贝进来（链接、批注的 `/P`、文章串、结构树……），
+  页数里没有，内容却在文件里。先登记成「拷贝过了」它就不往下走。共用一份资源的，还会带上整份文档的图片，要看内容流里用到哪些名字。
+  图层的开关（`/OCProperties`）又要自己带上，不然藏着的图层会显示出来。
+  改它之后跑 `tests/test_export_left_out.py`，里面把导出的文件拆开找别的页的记号，光看画面看不出来。
+- **打开原件用 `pdfpages.open_reader`，不直接 `PdfReader`**：pypdf 把读过的交叉引用流留在缓存里，追加保存的文件会把它的编号给别的对象，
+  再要那个编号拿到的还是旧的流。导入时的页数、大小、旋转由 pdfium 读，没有这个问题。
 - **改了页面画出来的样子（`docs.shown_page`、`render_page`、升级 pypdfium2），`models.DOC_RENDER` 加一**：浏览器把页图存一年，地址不变就一直是旧图。
 - **原件里几页可能是同一个页对象**：pypdf 整份克隆后写出去只有一份，改了后一页，前一页就没了。`docs._separate_pages` 先把它们分开。
 - **笔迹轮廓的标准只有 `tests/fixtures/outlines/samples.json`**：测试红了改代码，不重新生成样例；什么时候能动样例见旁边的 `make.py`。
