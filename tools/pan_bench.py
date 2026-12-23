@@ -4,20 +4,26 @@
 画这么大一块画布的速度），然后：
 
 - 大白板：铺满约 1500 笔手写，一根手指拖着平移；
-- 文档板：导入一份 12 页的 PDF，每页写几十笔，一根手指往上翻页。
+- 文档板：导入一份有文字、照片和曲线图的 15 页 PDF（tests/fixtures/paper_pdf.py 自己生成的，不是空白页），
+  每页写几笔，然后按人读 PDF 的样子翻：顺着往下读、连着快翻、马上翻回头、拖滑条跳到后面。
 
-打印拖动期间相邻两帧的间隔（中位数、95 分位、最长）和每帧画布重画花的时间。
+打印拖动期间相邻两帧的间隔（中位数、95 分位、最长）和每帧画布重画花的时间；文档板另外记取图次数、
+视野还在动时整屏重画了几次、一共画了几屏像素、屏幕上有页却没有图的时间、停下到页图清楚的时间。
 数字只用来前后对比，不当绝对值：真机上的快慢以发版检查表里的真机为准。
 
 用法::
 
-    python tools/pan_bench.py            # 两种都量
-    python tools/pan_bench.py board      # 只量大白板
+    python tools/pan_bench.py                    # 都量一遍
+    python tools/pan_bench.py board              # 只量大白板
+    python tools/pan_bench.py doc --runs 5       # 文档板量 5 次取中位数（每次一块新白板、一个新页面）
+    python tools/pan_bench.py doc --engine webkit --runs 5   # WebKit：没有 CPU 降速，手势用合成事件
 """
 
 from __future__ import annotations
 
+import argparse
 import json
+import re
 import statistics
 import subprocess
 import sys
@@ -32,19 +38,11 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 from playwright.sync_api import sync_playwright  # noqa: E402
 
-from e2e.support import TABLET_UA, chromium_path, touch_frames, wait_online  # noqa: E402
-from e2e.test_doc_pages import pdf_base64  # noqa: E402
+from e2e.support import TABLET_UA, chromium_path, fire, touch_frames, wait_online  # noqa: E402
+from fixtures.paper_pdf import paper_pdf  # noqa: E402
 from fixtures.recorded_strokes import REAL_FAST_STROKE  # noqa: E402
 
 PORT = 8975
-DROP_FILE = """([name, type, b64]) => {
-  const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-  const file = new File([bytes], name, { type });
-  const data = new DataTransfer();
-  data.items.add(file);
-  document.getElementById('stage').dispatchEvent(new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true }));
-}"""
-
 # 一笔手写：真机录的那一笔缩到字的大小
 GLYPH = [(x / 2667 * 40, y / 710 * 30, p) for x, y, p in REAL_FAST_STROKE]
 
@@ -137,10 +135,12 @@ def open_page(browser):
     page = context.new_page()
     page.goto(f"http://127.0.0.1:{PORT}/?role=ipad")
     wait_online(page)
-    cdp = context.new_cdp_session(page)
-    cdp.send("Emulation.setCPUThrottlingRate", {"rate": 4})
-    cdp.send("Performance.enable")
-    page.bench_cdp = cdp
+    page.bench_cdp = None
+    if browser.browser_type.name == "chromium":
+        cdp = context.new_cdp_session(page)
+        cdp.send("Emulation.setCPUThrottlingRate", {"rate": 4})
+        cdp.send("Performance.enable")
+        page.bench_cdp = cdp
     return page
 
 
@@ -186,34 +186,205 @@ def bench_pinch(browser):
     return results
 
 
-def bench_doc(browser):
-    # 文档在 Mac 窗口里导入（拖进来、选页），iPad 跟着打开同一块板
-    mac_context = browser.new_context(viewport={"width": 1200, "height": 800})
-    mac = mac_context.new_page()
-    mac.goto(f"http://127.0.0.1:{PORT}/?role=mac")
-    wait_online(mac)
-    before = mac.evaluate("() => whiteboard.state.id")
-    mac.evaluate(DROP_FILE, ["讲义.pdf", "application/pdf", pdf_base64(12, (595, 842))])
-    mac.click(".import-dialog .lib-btn.primary")
-    mac.wait_for_function(
-        "(was) => whiteboard.state.id !== was && whiteboard.state.layers.some((l) => l.sheet)",
-        arg=before,
-        timeout=30000,
-    )
+# 文档板：记下每一帧视野动没动、屏幕上的页有没有图。画没画上看底层画布真的收到了哪几页的图
+# （包住 drawImage），不看应用自己的记录，这样改前改后的代码量法一样。
+DOC_RECORD = """() => {
+  const r = whiteboard.renderer;
+  const w = (window.__doc = { frames: [], moving: [], blank: [], sharp: [], full: 0, area: 0, longest: 0 });
+  w.still = 0;
+  if (!r.__docWrapped) {
+    r.__docWrapped = true;
+    window.__drawn = new Map(); // 页 -> 画布上那张图的宽度
+    const ctx = r.baseCtx;
+    const draw = ctx.drawImage.bind(ctx);
+    ctx.drawImage = (img, ...rest) => {
+      const found = /\\/api\\/doc\\/[^/]+\\/(\\d+)\\?w=(\\d+)/.exec(img.currentSrc || img.src || img.__src || '');
+      if (found) window.__drawn.set(+found[1], +found[2]);
+      return draw(img, ...rest);
+    };
+    // 画了多大一块：整屏算 1，补边、补页按面积算
+    const full = r.fullRedraw.bind(r);
+    r.fullRedraw = () => { const d = window.__doc; d.area += 1; if (d.isMoving) d.full += 1; full(); };
+    const part = r.redrawScreen.bind(r);
+    r.redrawScreen = (x0, y0, x1, y1) => {
+      window.__doc.area += ((x1 - x0) * (y1 - y0)) / (r.viewW * r.viewH);
+      part(x0, y0, x1, y1);
+    };
+  }
+  let last = null;
+  const loop = (t) => {
+    if (window.__doc !== w || w.stop) return;
+    const v = whiteboard.viewport;
+    const key = [v.x, v.y, v.scale].join();
+    if (key !== last) w.movedAt = t;
+    last = key;
+    // 手还没停：正按着，或者松手后还在滑（最后一次动之后 60 ms 以内）
+    w.isMoving = t - w.movedAt < 60;
+    const view = v.visibleRect(r.viewW, r.viewH);
+    let blank = false;
+    let sharp = true;
+    whiteboard.state.layers.forEach((layer, i) => {
+      if (!layer.src) return;
+      const seen = layer.y * 1 < view.y1 && layer.y + layer.height > view.y0;
+      if (!seen) { window.__drawn.delete(i); return; }
+      const width = window.__drawn.get(i) || 0;
+      if (!width) blank = true;
+      if (width < Math.min(2400, layer.width * v.scale * r.dpr)) sharp = false;
+    });
+    w.frames.push(t);
+    w.moving.push(w.isMoving);
+    w.blank.push(blank);
+    w.sharp.push(sharp);
+    requestAnimationFrame(loop);
+  };
+  requestAnimationFrame(loop);
+}"""
+
+# 视野停住 150 ms 以上、屏幕上每一页都是清楚的
+DOC_SHARP = "() => { const w = window.__doc; const n = w.sharp.length; return n > 0 && w.sharp[n - 1] && w.frames[n - 1] - w.movedAt > 150; }"
+
+DOC_STOP = """() => {
+  const w = window.__doc;
+  w.stop = true;
+  let blank = 0;
+  let sharpAt = w.frames.length - 1;
+  while (sharpAt > 0 && w.sharp[sharpAt - 1]) sharpAt -= 1;
+  const gaps = [];
+  for (let i = 1; i < w.frames.length; i++) {
+    const gap = w.frames[i] - w.frames[i - 1];
+    if (w.blank[i]) blank += gap;
+    if (w.moving[i]) gaps.push(gap);
+  }
+  return { gaps, blank, full: w.full, area: w.area, wait: Math.max(0, w.frames[sharpAt] - w.movedAt) };
+}"""
+
+
+def swipe(page, start, delta, frames):
+    """一根手指划一下：``frames`` 帧划过 ``delta``，松手时带着惯性。"""
+    path = [[(start[0], start[1] + delta * i / frames)] for i in range(frames + 1)]
+    if page.bench_cdp:
+        touch_frames(page, path)
+        return
+    fire(page, "down", *path[0][0], "touch", 31, 0.5)
+    for ((x, y),) in path[1:]:
+        page.wait_for_timeout(16)
+        fire(page, "move", x, y, "touch", 31, 0.5)
+    fire(page, "up", *path[-1][0], "touch", 31, 0)
+
+
+def read_on(page):
+    """顺着往下读：一次划大半屏，停下来看一眼再划。"""
+    for _ in range(8):
+        swipe(page, (590, 700), -520, 14)
+        page.wait_for_timeout(700)
+
+
+def flip_on(page):
+    """连着快翻：手指很快地划 7 下，中间几乎不停。"""
+    for _ in range(7):
+        swipe(page, (590, 700), -500, 6)
+        page.wait_for_timeout(80)
+
+
+def flip_back(page):
+    """马上翻回头。"""
+    for _ in range(7):
+        swipe(page, (590, 200), 500, 6)
+        page.wait_for_timeout(80)
+
+
+def jump(page):
+    """按住页码滑条拖到八成的地方。"""
+    swipe(page, (590, 500), -60, 4)
+    page.wait_for_function("() => document.querySelector('.scrubber').dataset.state !== 'hidden'")
+    thumb = page.locator(".scrubber-hit").bounding_box()
+    track = page.locator(".scrubber").bounding_box()
+    x, y = thumb["x"] + thumb["width"] / 2, thumb["y"] + thumb["height"] / 2
+    frames = 20
+    path = [(x, y + (track["y"] + track["height"] * 0.8 - y) * i / frames) for i in range(frames + 1)]
+    if page.bench_cdp:
+        touch_frames(page, [[point] for point in path])
+        return
+    page.mouse.move(*path[0])
+    page.mouse.down()
+    for point in path[1:]:
+        page.wait_for_timeout(16)
+        page.mouse.move(*point)
+    page.mouse.up()
+
+
+DOC_SCENES = (("顺着读", read_on), ("快翻", flip_on), ("翻回头", flip_back), ("拖滑条跳转", jump))
+
+
+def bench_doc(browser, pages=15):
+    """一次完整的翻阅：新白板、新页面，四个场景接着做（翻回头接在快翻后面，才量得出刚看过的还在不在）。"""
+    body = paper_pdf(pages)
+    request = urllib.request.Request(f"http://127.0.0.1:{PORT}/api/doc?name=paper.pdf", data=body, method="POST")
+    urllib.request.urlopen(request).read()
     page = open_page(browser)
-    page.wait_for_function("() => whiteboard.state.layers.some((l) => l.sheet)", timeout=30000)
-    page.evaluate(SEED, [GLYPH, 12, 120, 44, 40, 60])
-    page.wait_for_timeout(1500)  # 页面图片从 Mac 那边下载、解码
-    results = []
-    for delta in ((0, -500), (0, -500), (0, -500)):
-        results.append(summary("文档板 翻页", drag(page, (590, 650), delta)))
+    requests = []
+    page.on("request", lambda r: requests.append(r.url) if "/api/doc/" in r.url else None)
+    page.wait_for_function("(n) => whiteboard.state.layers.filter((l) => l.sheet).length === n", arg=pages)
+    page.evaluate(SEED, [GLYPH, 12, 60, 44, 40, 60])
+    page.evaluate(DOC_RECORD)
+    page.evaluate("() => whiteboard.renderer.requestFull()")
+    page.wait_for_function(DOC_SHARP, timeout=20000)
+    page.wait_for_timeout(1500)  # 打开之后看了一会儿第一页
+    out = {}
+    seen = set()
+    for label, act in DOC_SCENES:
+        requests.clear()
+        page.evaluate(DOC_RECORD)
+        before = metrics(page.bench_cdp) if page.bench_cdp else None
+        act(page)
+        page.wait_for_function(DOC_SHARP, timeout=20000)
+        data = page.evaluate(DOC_STOP)
+        gaps = sorted(data["gaps"])
+        found = [re.search(r"/(\d+)\?w=(\d+)", url).groups() for url in requests if "?w=" in url]
+        wide = [item for item in found if int(item[1]) > 1024]
+        out[label] = {
+            "取图": len(found),
+            "清楚的图": len(wide),
+            "重复取": len([item for item in found if item in seen]) + len(found) - len(set(found)),
+            "动着时整屏重画": data["full"],
+            "画了几屏": round(data["area"], 1),
+            "帧中位": round(statistics.median(gaps), 1),
+            "帧95": round(gaps[min(len(gaps) - 1, int(len(gaps) * 0.95))], 1),
+            "最长帧": round(gaps[-1], 1),
+            "超过50ms": sum(1 for gap in gaps if gap > 50),
+            "超过100ms": sum(1 for gap in gaps if gap > 100),
+            "没有图ms": round(data["blank"]),
+            "停下到清楚ms": round(data["wait"]),
+        }
+        seen.update(found)
+        if before:
+            out[label]["主线程ms"] = round((metrics(page.bench_cdp)["TaskDuration"] - before["TaskDuration"]) * 1000)
+        page.wait_for_timeout(600)
     page.context.close()
-    mac_context.close()
-    return results
+    return out
+
+
+def doc_summary(runs):
+    """几次运行每一项取中位数，后面括号里是最小和最大。"""
+    out = {}
+    for label, _ in DOC_SCENES:
+        print(f"文档板 {label}（{len(runs)} 次的中位数，括号里是最小–最大）", flush=True)
+        out[label] = {}
+        for key in runs[0][label]:
+            values = [run[label][key] for run in runs]
+            out[label][key] = statistics.median(values)
+            print(f"  {key}：{statistics.median(values):g}（{min(values):g}–{max(values):g}）", flush=True)
+    return out
 
 
 def main(argv):
-    which = argv or ["board", "pinch", "doc"]
+    parser = argparse.ArgumentParser(description="量拖动、缩放、翻页卡不卡")
+    parser.add_argument("which", nargs="*", help="board、pinch、doc，不写就都量")
+    parser.add_argument("--runs", type=int, default=1, help="文档板量几次取中位数")
+    parser.add_argument("--pages", type=int, default=15, help="文档板的 PDF 有几页")
+    parser.add_argument("--engine", default="chromium", choices=["chromium", "webkit"])
+    args = parser.parse_args(argv)
+    which = args.which or (["board", "pinch", "doc"] if args.engine == "chromium" else ["doc"])
     with tempfile.TemporaryDirectory() as data:
         server = subprocess.Popen(
             [sys.executable, "run.py", "--headless", "--port", str(PORT), "--data-dir", data, "--no-mdns"],
@@ -230,13 +401,16 @@ def main(argv):
                     time.sleep(0.2)
             out = {}
             with sync_playwright() as pw:
-                browser = pw.chromium.launch(executable_path=chromium_path())
+                if args.engine == "chromium":
+                    browser = pw.chromium.launch(executable_path=chromium_path())
+                else:
+                    browser = pw.webkit.launch()
                 if "board" in which:
                     out["board"] = bench_board(browser)
                 if "pinch" in which:
                     out["pinch"] = bench_pinch(browser)
                 if "doc" in which:
-                    out["doc"] = bench_doc(browser)
+                    out["doc"] = doc_summary([bench_doc(browser, args.pages) for _ in range(args.runs)])
                 browser.close()
             print(json.dumps(out, ensure_ascii=False))
         finally:
