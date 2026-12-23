@@ -175,17 +175,19 @@ impl Writer {
         changes.items.iter().for_each(|item| self.item(item));
     }
 
-    /// `MAGIC | 原文的 crc32 | 原文长度 | deflate(号的表 + 内容)`
+    /// `MAGIC | 后面全部的 crc32 | 原文长度 | deflate(号的表 + 内容)`。校验盖住压缩后的字节，坏一位也认得出
     pub fn finish(self, level: u32) -> Vec<u8> {
         let mut plain = Vec::with_capacity(self.out.len() + 16 * self.replicas.len());
         put(&mut plain, self.replicas.len() as u64);
         self.replicas.iter().for_each(|one| plain.extend_from_slice(&one.to_le_bytes()));
         plain.extend_from_slice(&self.out);
-        let mut head = MAGIC.to_vec();
-        head.extend_from_slice(&crc(&plain).to_le_bytes());
+        let mut head = [&MAGIC[..], &[0; 4]].concat();
         put(&mut head, plain.len() as u64);
         let mut packer = DeflateEncoder::new(head, Compression::new(level));
-        packer.write_all(&plain).and_then(|()| packer.finish()).expect("写进内存不会失败")
+        let mut out = packer.write_all(&plain).and_then(|()| packer.finish()).expect("写进内存不会失败");
+        let sum = crc(&out[8..]);
+        out[4..8].copy_from_slice(&sum.to_le_bytes());
+        out
     }
 }
 
@@ -199,10 +201,13 @@ pub fn crc(bytes: &[u8]) -> u32 {
 pub fn unpack(blob: &[u8]) -> Result<Vec<u8>, String> {
     let rest = blob.strip_prefix(MAGIC).ok_or("不是白板的改动")?;
     let (sum, mut rest) = rest.split_first_chunk::<4>().ok_or("内容不完整")?;
+    if crc(rest) != u32::from_le_bytes(*sum) {
+        return Err("内容不完整".into());
+    }
     let length = get(&mut rest).filter(|length| *length <= MAX_PLAIN).ok_or("内容不完整")?;
     let mut plain = Vec::new();
     DeflateDecoder::new(rest).take(length + 1).read_to_end(&mut plain).map_err(|exc| format!("内容不完整：{exc}"))?;
-    if plain.len() as u64 != length || crc(&plain) != u32::from_le_bytes(*sum) {
+    if plain.len() as u64 != length {
         return Err("内容不完整".into());
     }
     Ok(plain)

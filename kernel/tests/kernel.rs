@@ -117,9 +117,9 @@ fn a_damaged_file_is_shown_locked_and_never_written() {
     newer[4] = 9;
     // 截断在每一处、改掉每一个字节，都要认出来
     let cut = (0..whole.len()).step_by(7).map(|end| whole[..end].to_vec());
-    let flipped = (0..whole.len()).step_by(5).map(|i| {
+    let flipped = (0..whole.len()).step_by(3).map(|i| {
         let mut one = whole.clone();
-        one[i] ^= 0x10;
+        one[i] ^= 1 << (i % 8);
         one
     });
     for blob in cut.chain(flipped).chain([newer]) {
@@ -227,6 +227,8 @@ fn old_files_come_in_and_go_out_unchanged() {
         for key in ["name", "created", "updated"] {
             assert_eq!(first["meta"][key], expected["meta"][key], "{id} 的 {key}");
         }
+        // 旧文件里背景是一个字，现在是 {"pattern"}
+        assert_eq!(first["meta"]["background"]["pattern"], expected["file"]["meta"]["background"], "{id}");
         // 笔迹一个字节都不变
         let exported = kernel.export_wbz(id).unwrap();
         assert_eq!(unzip(&exported)["strokes"], expected["file"]["strokes"], "{id}");

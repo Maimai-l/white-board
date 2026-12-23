@@ -50,7 +50,7 @@ pub fn canvas(raw: &Value) -> Option<Value> {
 }
 
 pub fn background(raw: Option<&Value>) -> Value {
-    let pattern = raw.and_then(|raw| raw.as_str().or(raw.get("pattern")?.as_str()));
+    let pattern = raw.and_then(|raw| raw.as_str().or_else(|| raw.get("pattern")?.as_str()));
     let known = pattern.filter(|one| ["blank", "grid", "lines", "dots"].contains(one)).unwrap_or("grid");
     let mut out = json!({"pattern": known});
     if let Some(paper) = raw.and_then(|raw| raw.get("paper")?.as_str()).filter(|one| parse_color(one).is_some()) {
