@@ -17,6 +17,10 @@ const OUTSIDE = "#e5e5ea";
 // 这么久，就把露出来的边补上
 const SETTLE_IDLE_MS = 60;
 const SETTLE_EVERY_MS = 250;
+// 停下这么久才把页上的小图换成清楚的：连着翻页时两下之间会顿一下，那时换图正好卡住下一下
+const SWAP_IDLE_MS = 120;
+// 动着的时候隔这么久重新算一次该取哪些页图
+const PLAN_EVERY_MS = 50;
 // 纸的边缘不描线，改成一层投影：线在高分屏上是一根硬边，纸看着像贴在底色上；
 // 投影才有纸浮在上面的意思。颜色用 iOS 分隔线那一套的基色 rgb(60,60,67)。
 const SHADOW = "rgba(60, 60, 67, .2)";
@@ -189,9 +193,15 @@ export class Renderer {
     this.movedAt = 0;
     this.settledAt = 0;
     // 画了几次：整屏、挪动后补边、补块，以及拖动中只用 CSS 挪的帧。测试和性能面板看
-    this.stats = { full: 0, scroll: 0, rect: 0, moved: 0 };
-    // 图片层（题图、文档页）：解码完一张就重画一次
-    this.images = new ImageLayers(() => this.requestFull());
+    this.stats = { full: 0, scroll: 0, rect: 0, moved: 0, page: 0 };
+    // 图片层（题图、文档页）。有新的图能画了只记下来，由 paintImages 挑时候画那一页
+    this.images = new ImageLayers(() => {
+      this.imagesDirty = true;
+    });
+    this.imagesDirty = false;
+    this.plannedAt = 0;
+    // 屏幕上的每一层现在画的是多宽的图（0：还没有图）。补边补出来的几条不一样时记最糊的
+    this.painted = new Map();
     this.resize();
   }
 
@@ -356,9 +366,66 @@ export class Renderer {
     this.images.setLayers(this.state.id, layers);
     if (layers.length) {
       const view = this.viewport.visibleRect(this.viewW, this.viewH);
-      this.images.update(view, this.viewport.scale, this.dpr);
+      const now = performance.now();
+      this.plannedAt = now;
+      this.images.update(view, this.viewport.scale, this.dpr, this.moving(now), now);
     }
     return layers;
+  }
+
+  /**
+   * 视野还在动：手指拖着、松手后在滑，或者刚停下一小会儿。这一帧刚挪了、还没画的也算：一帧拖得久了，
+   * 只看上次是什么时候动的，会以为手已经停了。
+   */
+  moving(now) {
+    return this.viewDirty || (this.movedAt > 0 && now - this.movedAt < SETTLE_IDLE_MS);
+  }
+
+  /**
+   * 新到的页图什么时候画上去。手没停时不为它重画：动着的时候画一整页要整屏处理一次像素，
+   * 拖动就顿一下（backlog 031）。停下之后，还是白纸的页马上画，糊的等 SWAP_IDLE_MS 再换清楚的；
+   * 只重画那一页在屏幕上的部分。
+   */
+  paintImages(now) {
+    const layers = this.state.layers;
+    if (!layers.length) return;
+    const moving = this.moving(now);
+    // 停下之后还要再算两回：刚停下时，以及「翻得飞快」过去之后（那时才去要清楚的图）
+    if (moving || this.images.motion.fast ? now - this.plannedAt >= PLAN_EVERY_MS : this.wasMoving) this.syncImages();
+    if (this.imagesDirty && !moving) this.syncImages(); // 恢复取图、重新连上：没有动过也要重新算
+    this.wasMoving = moving;
+    if (!this.imagesDirty || moving || this.offset || this.fullDirty) return;
+    const idle = now - this.movedAt >= SWAP_IDLE_MS;
+    let waiting = false;
+    for (const [index, width] of [...this.painted]) {
+      const best = this.images.sharpness(index);
+      if (best <= width) continue;
+      if (width && !idle) {
+        waiting = true;
+        continue;
+      }
+      this.stats.page += 1;
+      if (!(layers[index].height > 0)) {
+        this.requestFull(); // 没给高度的图取到之后才知道多高，占的地方变了
+        break;
+      }
+      const box = this.images.box(index);
+      this.requestRect(box.x, box.y, box.x + box.w, box.y + box.h);
+    }
+    this.imagesDirty = waiting;
+  }
+
+  /** 这一页（或它落在 clipRect 里的那一条）刚画上了 ``width`` 宽的图。 */
+  notePainted(index, width, left, top, right, bottom) {
+    const clip = this.clipRect;
+    const whole =
+      !clip ||
+      (clip.left <= Math.max(0, left) &&
+        clip.top <= Math.max(0, top) &&
+        clip.right >= Math.min(this.viewW, right) &&
+        clip.bottom >= Math.min(this.viewH, bottom));
+    const before = this.painted.get(index);
+    this.painted.set(index, whole || before === undefined ? width : Math.min(before, width));
   }
 
   /**
@@ -379,7 +446,10 @@ export class Renderer {
       if (which === "above" ? !above : above) continue;
       if ((which === "sheets") !== !!layer.sheet && which !== "above") continue;
       const box = this.images.box(index);
-      if (box.y + box.h < view.y0 || box.y > view.y1 || box.x + box.w < view.x0 || box.x > view.x1) continue;
+      if (box.y + box.h < view.y0 || box.y > view.y1 || box.x + box.w < view.x0 || box.x > view.x1) {
+        this.painted.delete(index);
+        continue;
+      }
       const left = x + box.x * scale;
       const top = y + box.y * scale;
       const width = box.w * scale;
@@ -398,6 +468,7 @@ export class Renderer {
         continue;
       }
       const img = this.images.get(index);
+      this.notePainted(index, this.images.sharpness(index), left, top, left + width, top + height);
       if (!img) continue;
       try {
         this.drawImagePart(ctx, img, left, top, width, height);
@@ -485,6 +556,7 @@ export class Renderer {
     this.drawn = { scale: this.viewport.scale, x: this.viewport.x, y: this.viewport.y };
     this.setOffset(null);
     this.settledAt = performance.now();
+    this.painted.clear();
     const ctx = this.baseCtx;
     this.drawBackground(ctx);
     // 拖动中画布被挪开时露出来的是它后面的底色：和这块板纸外（或纸）的颜色一致，看着
@@ -677,7 +749,8 @@ export class Renderer {
     const dx = x - drawn.x;
     const dy = y - drawn.y;
     if (!dx && !dy) return true;
-    if (Math.abs(dx) * this.viewH + Math.abs(dy) * this.viewW > this.viewW * this.viewH * 0.6) return false;
+    // 几乎没有能留下的：不如整屏来
+    if (this.kept(dx, dy) < 0.1) return false;
     this.stats.scroll += 1;
     const ctx = this.baseCtx;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -693,6 +766,11 @@ export class Renderer {
     if (dy > 0) this.redrawScreen(0, 0, W, Math.min(H, Math.ceil(dy) + 1));
     if (dy < 0) this.redrawScreen(0, Math.max(0, Math.floor(H + dy) - 1), W, H);
     return true;
+  }
+
+  /** 挪了 (dx, dy) 之后，画好的内容还有多少留在屏幕上（0–1）。 */
+  kept(dx, dy) {
+    return Math.max(0, 1 - Math.abs(dx) / this.viewW) * Math.max(0, 1 - Math.abs(dy) / this.viewH);
   }
 
   tick() {
@@ -721,7 +799,7 @@ export class Renderer {
    * 拖动和双指缩放：画布一个像素都不画，用 CSS 把已经画好的内容挪过去、放大缩小，和手指
    * 一起走。iPad 上整屏画布每帧改一遍（重画也好、自己挪自己也好）都要整屏拷一次像素，
    * 拖动就卡；挪图层是合成器的事，几乎不花时间。露出来的边、缩放时糊掉的笔迹留给 settle
-   * 补画。挪出大半屏、缩放超过一倍返回 false，整屏重画。
+   * 补画。挪出一整屏、缩放超过一倍返回 false，整屏重画。
    *
    * 画布上的点按 drawn 画在 p = 世界 * drawn.scale + drawn.x；现在应该在
    * 世界 * scale + x = (p - drawn.x) * k + x，k = scale / drawn.scale。
@@ -735,8 +813,7 @@ export class Renderer {
     if (k < 0.5 || k > 2) return false;
     const tx = x - drawn.x * k;
     const ty = y - drawn.y * k;
-    if (k === 1 && Math.abs(tx) * this.viewH + Math.abs(ty) * this.viewW > this.viewW * this.viewH * 0.6) return false;
-    if (Math.abs(tx) > this.viewW || Math.abs(ty) > this.viewH) return false;
+    if (k === 1 ? this.kept(tx, ty) < 0.1 : Math.abs(tx) > this.viewW || Math.abs(ty) > this.viewH) return false;
     this.stats.moved += 1;
     this.setOffset(tx || ty || k !== 1 ? { x: tx, y: ty, k } : null);
     return true;
@@ -748,12 +825,36 @@ export class Renderer {
    */
   settle() {
     if (!this.scrollDrawn()) this.fullDirty = true;
-    if (!this.fullDirty) this.setOffset(null);
+    if (!this.fullDirty) {
+      this.setOffset(null);
+      this.fillBlankPages();
+    }
     this.settledAt = performance.now();
+  }
+
+  /**
+   * 翻得比图快，屏幕上露出来的是白纸：图到了就趁补边画上去，不等手停。糊的换清楚的不在这里做
+   * （见 paintImages）。
+   */
+  fillBlankPages() {
+    if (!this.imagesDirty) return;
+    const { scale, x, y } = this.viewport;
+    for (const [index, width] of [...this.painted]) {
+      if (width || !this.images.get(index) || !(this.state.layers[index].height > 0)) continue;
+      const box = this.images.box(index);
+      const left = Math.max(0, Math.floor(box.x * scale + x));
+      const top = Math.max(0, Math.floor(box.y * scale + y));
+      const right = Math.min(this.viewW, Math.ceil((box.x + box.w) * scale + x));
+      const bottom = Math.min(this.viewH, Math.ceil((box.y + box.h) * scale + y));
+      if (right <= left || bottom <= top) continue;
+      this.stats.page += 1;
+      this.redrawScreen(left, top, right, bottom);
+    }
   }
 
   paintFrame() {
     const now = performance.now();
+    this.paintImages(now);
     if (this.viewDirty) {
       this.viewDirty = false;
       this.movedAt = now;
@@ -761,7 +862,9 @@ export class Renderer {
     }
     if (this.offset && !this.fullDirty) {
       // 停下来了、挪着太久了、或者有地方要重画（它要按现在的视野画）：先把挪动落实
-      if (this.dirty || now - this.movedAt >= SETTLE_IDLE_MS || now - this.settledAt >= SETTLE_EVERY_MS) {
+      const { x, y, k } = this.offset;
+      const uncovered = k === 1 && this.kept(x, y) < 0.4; // 露出大半屏了，别等
+      if (this.dirty || uncovered || now - this.movedAt >= SETTLE_IDLE_MS || now - this.settledAt >= SETTLE_EVERY_MS) {
         this.settle();
       }
     }

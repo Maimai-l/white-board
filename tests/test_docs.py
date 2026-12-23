@@ -322,6 +322,32 @@ def test_render_rejects_bad_index(tmp_path):
         docs.render_page(src, 5, 400)
 
 
+def test_a_page_drawn_once_is_kept_for_the_next_device(tmp_path, monkeypatch):
+    """两台设备看同一页：第二台要同一张图时不再画一遍；原件换了、宽度不同时照样重新画。"""
+    drawn = []
+    real = docs.render_page
+    monkeypatch.setattr(docs, "render_page", lambda *args: drawn.append(args[1:]) or real(*args))
+    monkeypatch.setattr(docs, "_page_cache", docs.OrderedDict())
+    src = make_pdf(tmp_path / "a.pdf")
+    first = docs.cached_page(src, 0, 400)
+    assert docs.cached_page(src, 0, 400) == first
+    assert drawn == [(0, 400)]
+    docs.cached_page(src, 0, 640)
+    make_pdf(src, sizes=((300, 300), (300, 300)))
+    assert docs.cached_page(src, 0, 400) != first
+    assert drawn == [(0, 400), (0, 640), (0, 400)]
+
+
+def test_kept_pages_stay_under_the_limit_and_the_oldest_goes_first(tmp_path, monkeypatch):
+    src = make_pdf(tmp_path / "a.pdf")
+    monkeypatch.setattr(docs, "_page_cache", docs.OrderedDict())
+    monkeypatch.setattr(docs, "render_page", lambda path, index, width: (b"x" * 40, "image/jpeg"))
+    monkeypatch.setattr(docs, "PAGE_CACHE_BYTES", 100)
+    for width in (200, 300, 200, 400):  # 200 又用了一次，最久没用的是 300
+        docs.cached_page(src, 0, width)
+    assert [key[-1] for key in docs._page_cache] == [200, 400]
+
+
 # -------------------------------------------------------------- 模型与存储
 
 
