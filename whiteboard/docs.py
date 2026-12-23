@@ -17,6 +17,7 @@ import io
 import logging
 import math
 import threading
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -199,6 +200,35 @@ def render_page(path: str | Path, index: int, width: int) -> Tuple[bytes, str]:
     return _encode(image, "png" if has_alpha else "jpeg")
 
 
+# 画好的页图留着这么多字节：两台设备看同一块板时，第二台要的同一张图不用再画（清楚的一张要 0.1 秒）。
+# 一张清楚的 A4 约 0.7–1.2 MB，够留五十张上下。
+PAGE_CACHE_BYTES = 64 * 1024 * 1024
+_page_cache: "OrderedDict[tuple, Tuple[bytes, str]]" = OrderedDict()
+_page_cache_lock = threading.Lock()
+
+
+def cached_page(path: str | Path, index: int, width: int) -> Tuple[bytes, str]:
+    """和 :func:`render_page` 一样，但画过的留着，按最近用过的先后淘汰。"""
+    path = Path(path)
+    try:
+        stat = path.stat()
+    except OSError as exc:
+        raise DocError("文件不存在") from exc
+    key = (str(path), stat.st_mtime_ns, stat.st_size, index, width)
+    with _page_cache_lock:
+        found = _page_cache.get(key)
+        if found is not None:
+            _page_cache.move_to_end(key)
+            return found
+    made = render_page(path, index, width)
+    with _page_cache_lock:
+        _page_cache[key] = made
+        _page_cache.move_to_end(key)
+        while len(_page_cache) > 1 and sum(len(body) for body, _ in _page_cache.values()) > PAGE_CACHE_BYTES:
+            _page_cache.popitem(last=False)
+    return made
+
+
 # 量正文字号时只认这个范围里的字号（pt），页码、上标和大标题不会占多数，夹一下防止怪数
 MIN_TEXT_PT = 5.0
 MAX_TEXT_PT = 40.0
@@ -305,7 +335,8 @@ def _encode(image, fmt: str) -> Tuple[bytes, str]:
     if fmt == "png":
         image.save(buffer, "PNG", optimize=True)
         return buffer.getvalue(), "image/png"
-    image.save(buffer, "JPEG", quality=82, optimize=True, progressive=False)
+    # 不开 optimize：清楚的一张要多花 20 ms（一共 110 ms 左右），只小 5%；这时翻页的人在等
+    image.save(buffer, "JPEG", quality=82, progressive=False)
     return buffer.getvalue(), "image/jpeg"
 
 
