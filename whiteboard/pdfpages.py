@@ -24,6 +24,22 @@ _PRIVATE = ("/PieceInfo",)
 _PAGE_LINKS = ("/B", "/DPart", "/PresSteps")
 # 不管从哪里指过来都不跟着拷贝的
 _WHOLE_FILE = ("/Page", "/Pages", "/Catalog", "/StructTreeRoot", "/StructElem", "/Outlines")
+# 目录里管整份文件的几项。另外的（打开时做的动作、附件、软件自己加的）可能和页上的是同一个对象：
+# 有的软件把内容一样的对象并成一个。页上用着的就要带走
+_ONLY_IN_ROOT = (
+    "/Pages",
+    "/AcroForm",
+    "/Names",
+    "/Dests",
+    "/Outlines",
+    "/StructTreeRoot",
+    "/Threads",
+    "/PageLabels",
+    "/OCProperties",
+    "/DPartRoot",
+    "/Collection",
+    "/Metadata",
+)
 # add_page 本来就不顺着走的
 _NOT_FOLLOWED = ("/Parent", "/StructParents", *_PRIVATE)
 _MAX_DEPTH = 32
@@ -36,6 +52,10 @@ def open_reader(source):
     表单域），再按这个编号去要，拿到的还是旧的那个流，填的内容就没了。所以打开以后先把它们从缓存里去掉。
     """
     reader = _reader_class()(source)
+    if reader.lost_root():
+        # 目录也标成删掉的，那一段信不过。pdfium 读不到目录时不管交叉引用，照文件里有的重新列
+        reader = _reader_class()(source, heed_deleted=False)
+    reader.settle_numbers()
     for key, value in list(reader.resolved_objects.items()):
         if isinstance(value, dict) and value.get("/Type") == "/XRef":
             del reader.resolved_objects[key]
@@ -45,12 +65,22 @@ def open_reader(source):
 @functools.lru_cache(maxsize=None)
 def _reader_class():
     import pypdf  # noqa: WPS433
+    from pypdf.generic import IndirectObject  # noqa: WPS433
 
     class Reader(pypdf.PdfReader):
-        """追加保存时在交叉引用流里标成删掉的对象，pypdf 不理会，给出删掉以前的内容；屏幕上（pdfium）没有它。
+        """一个编号指的是哪个对象，照屏幕上的（pdfium）来。pypdf 有两处不一样：
 
-        写成表格的交叉引用不管：那里标成删掉的，pdfium 也照样画。
+        - 追加保存时在交叉引用流里标成删掉的对象，pypdf 不理会，给出删掉以前的内容；屏幕上没有它。
+          写成表格的交叉引用不管：那里标成删掉的，pdfium 也照样画。
+        - 编号删掉以后给了别的对象，「世代」加一，引用写成 ``11 1 R``。旧的引用（``11 0 R``）可能还留着，也有的文件
+          写错。pdfium 不看引用里写的世代，一个编号就是一个对象；pypdf 按写的去找，找到旧的，或者找不到、当成空的。
         """
+
+        def __init__(self, source, heed_deleted: bool = True):
+            self._heed_deleted = heed_deleted
+            self._deleted: Set[int] = set()
+            self._generations: Dict[int, int] = {}
+            super().__init__(source)
 
         def _read_xref_subsections(self, idx_pairs, get_entry, used_before):
             numbers = (n for start, size in zip(idx_pairs[::2], idx_pairs[1::2]) for n in range(start, start + size))
@@ -65,11 +95,48 @@ def _reader_class():
                 return value
 
             super()._read_xref_subsections(idx_pairs, entry, used_before)
-            for number in freed:
+            for number in freed if self._heed_deleted else ():
                 # 从新往旧读，后来又用上的不算
                 if number not in self.xref_objStm and not any(number in table for table in self.xref.values()):
-                    self.xref.setdefault(0, {})[number] = 0
-                    self.xref_free_entry.setdefault(0, {})[number] = True
+                    self._delete(number)
+
+        def _delete(self, number: int) -> None:
+            self._deleted.add(number)
+            self.xref.setdefault(0, {})[number] = 0
+            self.xref_free_entry.setdefault(0, {})[number] = True
+
+        def _rebuild_xref_table(self, stream) -> None:
+            """交叉引用坏了，照文件里有的对象重新列：哪些标成删掉也就不知道了。"""
+            self._deleted.clear()
+            self.xref_free_entry.clear()
+            super()._rebuild_xref_table(stream)
+
+        def lost_root(self) -> bool:
+            """目录，或者装着目录的对象流，标成删掉了。"""
+            root = getattr(self.trailer.raw_get("/Root") if "/Root" in self.trailer else None, "idnum", None)
+            return bool({root, self.xref_objStm.get(root, (None,))[0]} & self._deleted)
+
+        def settle_numbers(self) -> None:
+            """整份读完以后，定下每个编号指哪个对象。"""
+            for number, (holder, _index) in list(self.xref_objStm.items()):
+                if holder in self._deleted:  # 装着它的对象流删掉了
+                    del self.xref_objStm[number]
+                    self._delete(number)
+            latest = {number: generation for generation in sorted(self.xref) for number in self.xref[generation]}
+            # 都是 0 代的不记，绝大多数文件一个也没有
+            self._generations = {
+                n: generation for n, generation in latest.items() if generation and n not in self._deleted
+            }
+
+        def get_object(self, indirect_reference):
+            ref = indirect_reference
+            if isinstance(ref, IndirectObject):
+                generation = self._generations.get(ref.idnum, 0)
+                if generation != ref.generation and (
+                    generation or ref.idnum in self.xref_objStm or ref.idnum in self.xref.get(0, ())
+                ):
+                    ref = IndirectObject(ref.idnum, generation, self)
+            return super().get_object(ref)
 
     return Reader
 
@@ -129,13 +196,16 @@ class _Left:
             leave(number, number in self.chosen)
         for page in others:
             for ref in _refs(page, "/Annots"):
-                if ref.idnum not in ours:
+                if ref.idnum not in ours and _is_note(ref.get_object()):
                     leave(ref.idnum)
         for number, field in _fields(root):
-            if number not in ours:
+            if number not in ours and _is_note(field):
                 leave(number, _get(field, "/Kids") is not None)  # 这几页上的域的上级，接好以后要指对
-        for key in root:
-            leave(getattr(root.raw_get(key), "idnum", None))
+        for key in _ONLY_IN_ROOT:
+            value = _get(root, key)
+            # 空的没有东西可漏，倒可能和页上空的资源、空的批注名单是同一个。没有别的键的流也算「空」字典，不是空的
+            if value or hasattr(value, "get_data"):
+                leave(getattr(root.raw_get(key), "idnum", None))
         leave(_number(root))
 
         links = _Links([_number(page) for page in reader.pages], self.numbers, self.chosen, root)
@@ -380,6 +450,11 @@ def _reachable(items: Iterable[Any]) -> Set[int]:
             if isinstance(value, (dict, list)):
                 waiting.append(value)
     return found
+
+
+def _is_note(item) -> bool:
+    """是批注或者表单域。名单里旧的编号后来可能给了别的东西，页上正画着它。"""
+    return isinstance(item, dict) and any(key in item for key in ("/Rect", "/Kids", "/Parent", "/T"))
 
 
 def _refs(page, key: str) -> List[Any]:
