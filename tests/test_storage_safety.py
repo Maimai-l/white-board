@@ -236,7 +236,7 @@ def test_a_document_whose_original_cannot_be_copied_leaves_no_partial_file(tmp_p
         Path(target).write_bytes(b"%PDF half")
         raise OSError(28, "磁盘满")
 
-    monkeypatch.setattr("whiteboard.store.shutil.copy2", half)
+    monkeypatch.setattr("whiteboard.store.shutil.copyfile", half)
     store.save_board(meta, [])
     assert sorted(p.name for p in (tmp_path / "docs").iterdir()) == [f"{meta['id']}.pdf"]
     (copy,) = store.core.take_copies()
@@ -368,3 +368,42 @@ def test_a_migration_stopped_by_a_full_disk_is_finished_on_the_next_start(tmp_pa
         BoardStore(tmp_path / "full")
     monkeypatch.undo()
     assert state(tmp_path / "full") == expected
+
+
+def test_a_killed_app_leaves_no_partial_originals_or_thumbnails(tmp_path):
+    """缩略图和文档原件写到一半被杀，下次启动时清掉半截的文件。"""
+    script = (
+        "import os, signal, sys\nfrom pathlib import Path\nfrom whiteboard.store import BoardStore, atomic_write\n"
+        "BoardStore(sys.argv[1])\nos.fsync = lambda fd: os.kill(os.getpid(), signal.SIGKILL)\n"
+        "atomic_write(Path(sys.argv[1]) / sys.argv[2], b'x' * 1000)\n"
+    )
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(ROOT), *sys.path])}
+    for name in ("docs/a.pdf", "thumbs/a.png"):
+        subprocess.run([sys.executable, "-c", script, str(tmp_path), name], env=env, timeout=60)
+        assert len(list((tmp_path / name).parent.glob(".tmp*"))) == 1
+    BoardStore(tmp_path).core.close()
+    assert not list(tmp_path.rglob(".tmp*"))
+
+
+def test_devices_are_not_told_where_the_files_are(tmp_path, caplog):
+    """白板打不开时，发给设备的原因里没有这台电脑上的路径；日志里有。"""
+
+    async def main():
+        async with running(tmp_path) as client:
+            ws, init = await connect(client)
+            board = init["board"]["id"]
+            await write(ws, "c1", "first")
+            await save_now(client, board)
+            await ws.close()
+        path = tmp_path / "data" / "boards" / f"{board}.wbz"
+        path.unlink()
+        path.mkdir()  # 名字还在，内容读不到
+        async with running(tmp_path) as client:
+            ws = await client.ws_connect("/ws")
+            await ws.send_json({"t": "hello", "v": 2, "client": "pad-1", "board": board})
+            locked = (await ws.receive_json(timeout=5))["locked"]
+            await ws.close()
+        assert locked["reason"] == "unreadable" and locked["detail"]
+        assert str(tmp_path) not in json.dumps(locked, ensure_ascii=False) and str(path) in caplog.text
+
+    asyncio.run(main())

@@ -1,6 +1,6 @@
 # 会悄悄丢内容的地方
 
-状态：进行中（A1 到 A3 在 `claude/lost-ink`，A4 到 A7 和 A14 在 `claude/storage-safety`，其余分在 034 的各条线）　　优先：1　　来源：健壮性审查 2026-12-23
+状态：进行中（A1 到 A3 在 `claude/lost-ink`，A4 到 A7、A14、C6、C8 在 `claude/storage-safety`，其余分在 034 的各条线）　　优先：1　　来源：健壮性审查 2026-12-23
 
 ## 为什么
 
@@ -65,13 +65,15 @@ A1 到 A3、C1、C2 是平时就会碰到的，先修。
 | C6 | 白板打不开时，给每台设备的原因里带着这台电脑上的完整路径（含用户名） | 核心 `storage.py:406` 的 `detail` | 已重现（`tests/contract/`） |
 | C7 | 没有改动的操作，回执抢在别人的改动前面发出去：回执说「第 5 步以前都有了」，第 5 步还在路上。这时断线，那一步要等下次整块重传才补得回来 | 核心 `hub.py` 的 `handle_op`，没有改动时直接发回执 | 已重现（`tests/fault/test_random_sessions.py`）；断线后真的少一步没有单独试 |
 | C8 | 写盘写到一半进程被杀，`boards/` 里留下 `.tmp-` 开头的临时文件，没有人清，每次一份 | 核心 `storage.py` 的 `atomic_write` | 已重现（`tests/fault/test_power_cut.py`） |
+| C9 | 握手消息的 `info.data_dir` 是存储目录的完整路径（含用户名），发给每台设备；只有白板设置里用得到 | `whiteboard/server.py` 的 `server_info`，没有「管理白板」权限的设备不给 | 读代码确认，没有重现脚本 |
 
 ## 由契约测试和故障测试守着的
 
-A17 到 A23、C6 到 C8 是 2026-12-23 写 034 第 6 条线的测试时发现的，状态都是**待修**。A17、A18、A19、C6、C7 归第 11 条
-（同步内核），A20、A21、A22 归第 10 条（页面状态），C8 归第 2 条（存储），A23 要第 10、11 条一起定办法。
+A17 到 A23、C6 到 C8 是 2026-12-23 写 034 第 6 条线的测试时发现的，除了 C6、C8 都是**待修**。A17、A18、A19、C7 归第 11 条
+（同步内核），A20、A21、A22 归第 10 条（页面状态），A23 要第 10、11 条一起定办法。
 
-- 每条都有一个标了 `xfail(strict=True)` 的测试，A3 到 A9、A13 也有。修好之后它会变红，提示「XPASS(strict)」，把那个标记去掉就行。
+- 没修的每条都有一个标了 `xfail(strict=True)` 的测试，A3、A8、A9、A13 也有。A18 的标记已经去掉：
+  现在两边一样，但改的名仍然丢，没有测试守着。修好之后它会变红，提示「XPASS(strict)」，把那个标记去掉就行。
 - 离线改文字框的规则（032「文字框怎么合」）写在 `tests/contract/test_text_contract.py`。服务端收得到「改之前是什么」以后，
   要在 `tests/contract/adapter_inksync.py` 的 `apply` 里把 `before` 传下去，这些测试才会跟着变。
 - `tests/fault/` 里随机跑的部分避开了没修的几条（`test_page_sessions.py` 的 `LEFT_OUT`、`world.py` 的 `EVERYDAY`）；
@@ -93,7 +95,8 @@ A17 到 A23、C6 到 C8 是 2026-12-23 写 034 第 6 条线的测试时发现的
 - 2026-12-23：审查、复核、写脚本，等开发。谁来做、改哪些文件见 034。
 - 2026-12-23：A4、A5、A6、A7、A14 在存储里修好（分支 `claude/storage-safety`），规则写在 docs/format.zh-CN.md。
   `033-repro/server.py` 的 A4 改成真的起第二个进程，加了 A14。文档板另存的那份带自己的原件（`whiteboard/store.py`）。
-  五条都有 bug 重放（`tools/replays/storage-*.py`）。还要别的线配合的见下一节。
+  C6、C8 也在这条分支修好：路径只进日志；没写完的临时文件下次打开时清掉（`inksync/tempfiles.py`）。
+  都有 bug 重放（`tools/replays/storage-*.py`）。还要别的线配合的见下一节。
 
 ## 存储这条线留给别人的
 

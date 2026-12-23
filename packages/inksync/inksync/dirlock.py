@@ -27,6 +27,8 @@ try:
 except ImportError:  # 忽略：Windows 没有 flock，下面按「不支持锁」处理并记日志
     fcntl = None  # type: ignore[assignment]
 
+from .tempfiles import is_running
+
 log = logging.getLogger(__name__)
 
 LOCK_NAME = ".lock"
@@ -175,10 +177,4 @@ def _is_gone(holder: Dict[str, Any]) -> bool:
     pid = holder.get("pid")
     if holder.get("host") != socket.gethostname() or not isinstance(pid, int) or pid <= 0:
         return False
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:  # 忽略：这就是要找的答案，由 acquire 记日志
-        return True
-    except OSError as exc:
-        log.debug("dirlock._is_gone：查不了进程 %s，当作还在：%s", pid, exc)
-    return False
+    return not is_running(pid)

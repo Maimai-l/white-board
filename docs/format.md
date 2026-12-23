@@ -38,6 +38,8 @@ The storage directory can be changed in the Mac's board settings, or set for one
 
 `.wbz` files and `space.json` are written atomically: the data goes to a temporary file in the same directory, is flushed with `fsync`, and then replaces the target.
 
+Temporary files are named `.tmp-<host tag>-<process ID>-<random>`. Opening the storage directory removes those whose process ended during the write. Files still being written are left alone. Files of unknown origin (written by an older version or another computer) are removed only after 24 hours.
+
 ### One process at a time
 
 A storage directory is open in one process at a time. The process holds an exclusive `flock` on `.lock`; the operating system releases it when the process ends, including after a crash.
@@ -407,7 +409,7 @@ A stroke of 500 points is usually under 2 KB. The code is in `packages/inksync/i
 | `reason` | Condition | Extra field |
 | --- | --- | --- |
 | `missing` | The board has been saved before, but its file is gone (moved, or not downloaded yet by a sync service). May be temporary. | `detail`: error text |
-| `unreadable` | The file cannot be opened (permissions, external disk not mounted). May be temporary. | `detail`: error text |
+| `unreadable` | The file cannot be opened (permissions, external disk not mounted). May be temporary. | `detail`: error text, without the path |
 | `corrupt` | The file opens, but decompression or JSON parsing fails, or the top level is not an object. No stroke is read. | `detail`: error text |
 | `partial` | Most of the file is read, but some strokes cannot be decoded or are invalid. | `dropped`: number of strokes |
 | `newer` | `v` is greater than `FILE_VERSION` or is not an integer. The file was written by a newer version. | `version`: the value of `v` |

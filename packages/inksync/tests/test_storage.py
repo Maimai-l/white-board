@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from inksync import codec, models, storage
-from inksync.storage import FileStorage
+from inksync.storage import BoardFileError, FileStorage
 
 
 def write_v1(path, meta, strokes=()):
@@ -599,3 +599,13 @@ def test_killed_at_each_step_of_a_save(tmp_path, step):
     assert problem is None
     assert len(strokes) == (40 if step == "after:replace" else 1)
     assert again.ids() == ["a"]
+
+
+def test_a_file_that_cannot_be_imported_is_reported_without_its_path(tmp_path, caplog):
+    store = FileStorage(tmp_path / "data")
+    missing = tmp_path / "不在了.wbz"
+    with pytest.raises(BoardFileError) as caught:
+        store.copy_in(missing, "b1")
+    assert str(caught.value).startswith("文件打不开") and str(tmp_path) not in str(caught.value)
+    assert str(missing) in caplog.text
+    store.close()

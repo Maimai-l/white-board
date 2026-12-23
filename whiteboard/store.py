@@ -20,6 +20,7 @@ import zlib
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from inksync import tempfiles
 from inksync.storage import (  # noqa: F401 - 白板应用和测试沿用这些名字
     BOARD_SUFFIX,
     FILE_VERSION,
@@ -50,6 +51,8 @@ class BoardStore:
         self.thumbs_dir.mkdir(parents=True, exist_ok=True)
         self.docs_dir.mkdir(parents=True, exist_ok=True)
         self.core = FileStorage(root, convert_meta=models.convert_v1_meta, convert_copy=self._own_original)
+        for folder in (self.thumbs_dir, self.docs_dir):
+            tempfiles.clear(folder)
         self.boards_dir = self.core.boards_dir
         self.kv = self.core.kv
         self._migrate()
@@ -494,13 +497,12 @@ class BoardStore:
             log.warning("store._own_original：文档板 %s 的原件不见了，另存的 %s 也没有原件", source_id, meta["id"])
             return meta
         target = self.docs_dir / f"{_safe(meta['id'])}{original.suffix.lower()}"
-        partial = self.docs_dir / f".tmp-{target.name}"
         try:
-            shutil.copy2(original, partial)
-            partial.replace(target)
+            with tempfiles.beside(target) as partial:
+                shutil.copyfile(original, partial)
+                os.replace(partial, target)
         except OSError as exc:
             log.error("store._own_original：给另存的 %s 复制原件失败：%s", meta["id"], exc)
-            partial.unlink(missing_ok=True)
             return meta
         return {**meta, "layers": models.doc_layers(meta["id"], doc)}
 

@@ -27,7 +27,6 @@ import logging
 import os
 import shutil
 import sqlite3
-import tempfile
 import threading
 import time
 import weakref
@@ -37,7 +36,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable, Deque, Dict, Iterable, List, NamedTuple, Optional, Set, Tuple
 
-from . import codec, dirlock, models
+from . import codec, dirlock, models, tempfiles
 
 log = logging.getLogger(__name__)
 
@@ -89,29 +88,23 @@ def _digest(data: bytes) -> bytes:
     return hashlib.blake2b(data, digest_size=16).digest()
 
 
-def _write_temp(path: Path, data: bytes) -> str:
-    """在 ``path`` 旁边写好并落盘一个临时文件，返回它的路径，由调用方替换过去。"""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".tmp-")
-    try:
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(data)
-            handle.flush()
-            os.fsync(handle.fileno())
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
-    return tmp
+def _fill(tmp: str, data: bytes) -> None:
+    with open(tmp, "wb") as handle:
+        handle.write(data)
+        handle.flush()
+        os.fsync(handle.fileno())
 
 
 def atomic_write(path: Path, data: bytes) -> None:
     """先写临时文件再替换，避免关机 / 断电时留下半截文件。"""
-    tmp = _write_temp(path, data)
-    try:
+    with tempfiles.beside(path) as tmp:
+        _fill(tmp, data)
         os.replace(tmp, path)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+
+
+def _why(exc: OSError) -> str:
+    """给用户和其他设备看的原因：不带这台电脑上的路径，完整的只写进日志。"""
+    return exc.strerror or type(exc).__name__
 
 
 # 旧名字，白板应用沿用
@@ -355,6 +348,8 @@ class FileStorage:
         self._index = _Index(self.root / "index.sqlite")
         self._closed = False
         try:
+            tempfiles.clear(self.boards_dir)
+            tempfiles.clear(self.root)
             self._open_index()
         except BaseException:
             self._lock.release()
@@ -656,10 +651,10 @@ class FileStorage:
             if known is None or not self._mtimes.get(board_id):
                 return fallback, [], None
             log.error("白板 %s 的文件不在了：%s", board_id, exc)
-            problem = {"reason": "missing", "detail": exc.strerror or ""}
+            problem = {"reason": "missing", "detail": _why(exc)}
         except OSError as exc:
             log.error("白板 %s 读取失败：%s", board_id, exc)
-            problem = {"reason": "unreadable", "detail": str(exc)}
+            problem = {"reason": "unreadable", "detail": _why(exc)}
         except (ValueError, zlib.error) as exc:
             log.error("白板 %s 文件损坏：%s", board_id, exc)
             problem = {"reason": "corrupt", "detail": str(exc)}
@@ -770,17 +765,14 @@ class FileStorage:
 
         先把新内容整个写好、落盘，再比对和替换：比对到替换之间只隔一次系统调用。"""
         path = self._path(board_id)
-        tmp = _write_temp(path, blob)
-        try:
+        with tempfiles.beside(path) as tmp:
+            _fill(tmp, blob)
             with self._files:
                 self._keep_outside_change(board_id, path, blob, based_on or self._seen.get(board_id))
                 os.replace(tmp, path)
                 stat = path.stat()
                 self._seen[board_id] = _Stamp.of(stat, blob)
                 self._doubt.pop(board_id, None)
-        except BaseException:
-            Path(tmp).unlink(missing_ok=True)
-            raise
         return stat.st_mtime
 
     def _keep_outside_change(self, board_id: str, path: Path, blob: bytes, seen: Optional[_Stamp]) -> None:
@@ -950,7 +942,8 @@ class FileStorage:
         try:
             payload = self._parse(path.read_bytes())
         except OSError as exc:
-            raise BoardFileError(f"文件打不开：{exc}") from exc
+            log.warning("FileStorage.copy_in：%s 打不开：%s", path, exc)
+            raise BoardFileError(f"文件打不开：{_why(exc)}") from exc
         except (ValueError, zlib.error) as exc:
             raise BoardFileError("文件已损坏，读不出来") from exc
         raw_meta = payload.get("meta") if isinstance(payload.get("meta"), dict) else {}
