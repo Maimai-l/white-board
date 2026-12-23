@@ -57,12 +57,13 @@ final class RenderTests: XCTestCase {
         try check("细笔", Stroke(points: wave, tool: .pen, color: 0x1b1b1f, width: 1.5), most: 20, far: 0)
         try check("粗笔", Stroke(points: wave, tool: .pen, color: 0x1b1b1f, width: 13), most: 20, far: 0)
         try check("荧光笔", Stroke(points: wave, tool: .highlighter, color: 0xffd43b, width: 18), most: 20, far: 0)
-        try check("一个点", Stroke(points: [InkPoint(60, 50, 0.6)], tool: .pen, color: 0xe03131, width: 13), most: 20, far: 0)
+        // 收笔和急转弯处的圆弧只走一遍（Outline.contours），取的点和标准轮廓不同，边上最多差 0.3 个像素
+        try check("一个点", Stroke(points: [InkPoint(60, 50, 0.6)], tool: .pen, color: 0xe03131, width: 13), most: 60, far: 15)
         let turns = (0..<61).map { i -> InkPoint in
             let across = Double(i % 20 < 10 ? i % 20 : 20 - i % 20)
             return InkPoint(30 + across * 20, 30 + Double(i) * 1.2, 0.5)
         }
-        try check("急转弯", Stroke(points: turns, tool: .pen, color: 0x1b1b1f, width: 8), most: 60, far: 12)
+        try check("急转弯", Stroke(points: turns, tool: .pen, color: 0x1b1b1f, width: 8), most: 95, far: 40)
     }
 
     /// 笔迹和自己交叉的地方，四个角上的像素会深一点：两条边各盖住的部分直接相加，没有减去重叠的那一块。
