@@ -589,32 +589,76 @@ def _decoded(streams: Sequence[Any]) -> Tuple[Optional[List[bytes]], bool]:
     """
     parts, sound = [], True
     for number, stream in enumerate(streams, 1):
-        data = _unpacked(stream)
-        if data is None:
-            try:
-                data = stream.get_data()
-            except Exception as exc:  # noqa: BLE001 - pypdf 的异常类型不稳定
-                log.info("docs._decoded：第 %d 段内容流解不开：%s", number, exc)
-                return None, False
-            if stream.get("/Filter") == "/FlateDecode" and "/DecodeParms" not in stream:
-                # 压缩的数据坏了，pypdf 能救多少算多少，一点都救不出来时当成空的；pdfium 那时会照着原始字节读，
-                # 屏幕上看到的就是那样
-                log.info("docs._decoded：第 %d 段内容流的压缩数据坏了，或者太大", number)
-                sound = False
-                data = data or stream._data
-            if hasattr(stream, "decoded_self"):
-                stream.decoded_self = None  # pypdf 会一直留着解开的那一份，几百页的图纸放不下
+        layers = _filters(stream)
+        try:
+            if layers and layers[-1][0] == "/FlateDecode":
+                packed = _unfiltered(stream._data, layers[:-1])
+                data = _inflated(packed)
+                if data is None:
+                    # 压缩的数据坏了，pypdf 能救多少算多少，一点都救不出来时当成空的；pdfium 那时会照着原始字节读，
+                    # 屏幕上看到的就是那样
+                    log.info("docs._decoded：第 %d 段内容流的压缩数据坏了，或者太大", number)
+                    sound = False
+                    data = _unfiltered(packed, layers[-1:]) or stream._data
+                elif layers[-1][1].get("/Predictor", 1) != 1:  # 解开以后还要还原，由 pypdf 来做
+                    data = _unfiltered(packed, layers[-1:])
+            else:
+                data = _unfiltered(stream._data, layers)
+        except Exception as exc:  # noqa: BLE001 - pypdf 的异常类型不稳定
+            log.info("docs._decoded：第 %d 段内容流解不开：%s", number, exc)
+            return None, False
         parts.append(data)
     return parts, sound
 
 
-def _unpacked(stream) -> Optional[bytes]:
-    """只用 Flate 压缩、数据没坏的内容流（几乎都是）解开的样子；别的返回 None，交给 pypdf。"""
-    if stream.get("/Filter") != "/FlateDecode" or "/DecodeParms" in stream:
-        return None
+# 压缩方式的简写。规范只准内嵌图片用，pypdf 不认，pdfium 在哪里都认
+_SHORT_FILTERS = {
+    "/A85": "/ASCII85Decode",
+    "/AHx": "/ASCIIHexDecode",
+    "/Fl": "/FlateDecode",
+    "/LZW": "/LZWDecode",
+    "/RL": "/RunLengthDecode",
+}
+
+
+def _filters(stream) -> List[Tuple[str, Any]]:
+    """内容流从外到里压缩了哪几层：``(压缩方式, 参数)``。
+
+    同一件事有好几种写法：名字或者数组、直接写或者写成引用、全名或者简写、带不带参数。
+    """
+    from pypdf.generic import ArrayObject, DictionaryObject, NullObject  # noqa: WPS433
+
+    def items(key) -> List[Any]:
+        value = stream.get(key)
+        value = value.get_object() if value is not None else None
+        if value is None or isinstance(value, NullObject):
+            return []
+        return [item.get_object() for item in value] if isinstance(value, ArrayObject) else [value]
+
+    names, settings = items("/Filter"), items("/DecodeParms")
+    settings = [item if isinstance(item, DictionaryObject) else DictionaryObject() for item in settings]
+    settings += [DictionaryObject()] * (len(names) - len(settings))
+    return [(_SHORT_FILTERS.get(name, name), options) for name, options in zip(names, settings)]
+
+
+def _unfiltered(data: bytes, layers: Sequence[Tuple[str, Any]]) -> bytes:
+    """用 pypdf 去掉这几层压缩。"""
+    from pypdf.generic import ArrayObject, EncodedStreamObject, NameObject  # noqa: WPS433
+
+    if not layers:
+        return data
+    stream = EncodedStreamObject()
+    stream._data = data
+    stream[NameObject("/Filter")] = ArrayObject(NameObject(name) for name, _options in layers)
+    stream[NameObject("/DecodeParms")] = ArrayObject(options for _name, options in layers)
+    return stream.get_data()
+
+
+def _inflated(packed: bytes) -> Optional[bytes]:
+    """解开 Flate 压缩的数据；坏了的、太大的返回 None。"""
     engine = zlib.decompressobj()
     try:
-        data = engine.decompress(stream._data, MAX_CONTENT)
+        data = engine.decompress(packed, MAX_CONTENT)
     except zlib.error:  # 忽略：数据坏了，调用的 _decoded 会记日志
         return None
     if engine.unconsumed_tail or not (data or engine.eof):  # 太大，或者没有结尾又什么都没解出来
