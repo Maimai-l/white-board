@@ -21,6 +21,7 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import logging
@@ -33,10 +34,11 @@ import weakref
 import zlib
 from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Deque, Dict, Iterable, List, NamedTuple, Optional, Set, Tuple
 
-from . import codec, dirlock, models, tempfiles
+from . import codec, dirlock, models, reconcile, tempfiles
 
 log = logging.getLogger(__name__)
 
@@ -48,9 +50,19 @@ BOARD_SUFFIX = ".wbz"
 MAX_KV_BYTES = 1024 * 1024
 # 启动时没读出来的白板文件，列表再用到时隔多久重读一次（秒）
 RETRY_UNREAD = 5.0
+# 启动时文件不在的白板记多久（秒）。这期间文件回来就重新出现；过了就当成真的删了，同一个 id 可以再新建
+REMEMBER_GONE = 30 * 86400.0
+# 别处改过的那份另存之后，这么久之内（秒，每次合并重新算）又有新的，合并到同一份里
+MERGE_COPIES = 600.0
+# 读白板时文件又变了，最多重读几次
+READ_ATTEMPTS = 3
+# 写白板时文件一直在变，另存几次之后这次先不写
+KEEP_ATTEMPTS = 5
 
 ConvertMeta = Callable[[Dict[str, Any]], Dict[str, Any]]
 ConvertCopy = Callable[[str, Dict[str, Any]], Dict[str, Any]]
+# 元数据、笔画、哪里不对（None 是完整读了出来）
+Loaded = Tuple[Dict[str, Any], List[Dict[str, Any]], Optional[Dict[str, Any]]]
 
 
 class BoardFileError(ValueError):
@@ -84,6 +96,26 @@ class _Doubt(NamedTuple):
     stand_in: bool
 
 
+class _Gone(NamedTuple):
+    """启动时文件不在的白板：最后知道的元数据和文件修改时间，``since`` 是发现不在的时刻。"""
+
+    meta: Dict[str, Any]
+    mtime: float
+    since: float
+
+
+@dataclass
+class _Kept:
+    """替一块白板另存的那一份，短时间内别处又改了就合并进去。"""
+
+    copy: Dict[str, Any]  # 另存成的白板的元数据
+    stamp: _Stamp  # 我们写下时的样子；变了说明有人动过它
+    source: Any  # 别处那份的元数据（不含 updated），变了就另起一份
+    digests: Set[bytes]  # 已经留在里面的那几版内容
+    at: float
+    opened: bool = False  # 打开过的不再往里加：内存里已经有一份了
+
+
 def _digest(data: bytes) -> bytes:
     return hashlib.blake2b(data, digest_size=16).digest()
 
@@ -100,6 +132,13 @@ def atomic_write(path: Path, data: bytes) -> None:
     with tempfiles.beside(path) as tmp:
         _fill(tmp, data)
         os.replace(tmp, path)
+
+
+def _copy_whole(source: Path, target: Path) -> None:
+    """整份复制，保留修改时间。中途失败（磁盘满）时 ``target`` 不会出现半份。"""
+    with tempfiles.beside(target) as tmp:
+        shutil.copy2(source, tmp)
+        os.replace(tmp, target)
 
 
 def _why(exc: OSError) -> str:
@@ -127,66 +166,131 @@ def outside_name(name: str, changed: float) -> str:
 class KeyValue:
     """空间级的小数据，存在 ``space.json``。每次修改同步写入。
 
-    文件在别处改过时，写入前先读进来，只改这次的这一项；读不出来时把它改名留下，不覆盖。"""
+    文件在别处改过时，写入前先读进来，只改这次的这一项。文件暂时读不出来（同步盘还没下载）时不动它：
+    改动先放在内存里，读得出来了再合进去。内容坏了（不是 JSON）才改名留下，重新写一份。"""
 
     def __init__(self, path: Path):
         self.path = path
         self._data: Dict[str, Any] = {}
         self._stamp: Optional[_Stamp] = None
-        self._loaded = self._load()
+        self._corrupt = False
+        # 文件读不出来的这段时间里的改动：键 -> （改之前的值，改成的值）
+        self._pending: Dict[str, Tuple[Any, Any]] = {}
+        self._guesses: Dict[str, Any] = {}
+        self._readable = self._load()
+
+    @property
+    def readable(self) -> bool:
+        """文件里的内容已经知道（包括还没有这个文件）。"""
+        return self._readable
 
     def _load(self) -> bool:
         """读进内存；文件在、却读不出来时返回 False，内存里的保持不变。"""
         try:
             stamp = _Stamp.of(self.path.stat())
-            raw = json.loads(self.path.read_text("utf-8"))
-            if not isinstance(raw, dict):
-                raise ValueError("顶层不是对象")
-        except FileNotFoundError:  # 忽略：还没写过
+            text = self.path.read_text("utf-8")
+        except FileNotFoundError:  # 忽略：还没写过，或者被删了，之后用内存里的重新写出
             self._stamp = None
             return True
-        except (OSError, ValueError) as exc:
-            log.error("KeyValue._load：%s 读不出来：%s", self.path, exc)
+        except OSError as exc:
+            log.error("KeyValue._load：%s 读不出来，先不动它：%s", self.path, exc)
             return False
-        self._data, self._stamp = raw, stamp
+        except ValueError as exc:  # 不是 UTF-8
+            text, reason = "", str(exc)
+        else:
+            reason = ""
+        try:
+            raw = json.loads(text)
+            if not isinstance(raw, dict):
+                raise ValueError("顶层不是对象")
+        except ValueError as exc:
+            log.error("KeyValue._load：%s 的内容坏了：%s", self.path, reason or exc)
+            self._corrupt = True
+            return True
+        self._data, self._stamp, self._corrupt = raw, stamp, False
         return True
 
     def _catch_up(self) -> None:
         """写入之前：磁盘上的和上次读写时不一样，就以磁盘上的为底。"""
-        try:
-            now = _Stamp.of(self.path.stat())
-        except FileNotFoundError:  # 忽略：第一次写，或者文件被删了，用内存里的重新写出
-            return
-        if self._stamp is not None and now.same_file(self._stamp):
-            return
-        self._loaded = self._load()
-        if self._loaded:
+        if self._readable:
+            try:
+                now = _Stamp.of(self.path.stat())
+            except FileNotFoundError:  # 忽略：第一次写，或者文件被删了，用内存里的重新写出
+                return
+            if not self._corrupt and self._stamp is not None and now.same_file(self._stamp):
+                return
+        self._readable = self._load()
+        if self._readable and not self._corrupt:
             log.warning("KeyValue._catch_up：%s 在别处改过，已重新读入", self.path)
-            return
-        aside = self.path.with_name(f"{self.path.stem}.unreadable-{time.strftime('%Y%m%d-%H%M%S')}{self.path.suffix}")
-        os.replace(self.path, aside)
-        self._loaded = True
-        log.error("KeyValue._catch_up：%s 读不出来，原文件留在 %s", self.path, aside.name)
+        elif self._corrupt:
+            aside = self.path.with_name(
+                f"{self.path.stem}.unreadable-{time.strftime('%Y%m%d-%H%M%S')}{self.path.suffix}"
+            )
+            os.replace(self.path, aside)
+            self._corrupt = False
+            log.error("KeyValue._catch_up：%s 的内容坏了，原文件留在 %s", self.path, aside.name)
+
+    def recover(self) -> bool:
+        """上次没读出来就再读一次，把这期间的改动合进去。读出来了（或者本来就好好的）返回 True。"""
+        if self._readable:
+            return True
+        if not self._load():
+            return False
+        data = dict(self._data)
+        for key, (base, value) in self._pending.items():
+            data[key] = reconcile.merge_value(base, value, data.get(key))
+        try:
+            if self._pending:
+                self._write({key: value for key, value in data.items() if value is not None})
+        except (OSError, ValueError) as exc:
+            log.error("KeyValue.recover：%s 读出来了，但改动写不进去，稍后再试：%s", self.path, exc)
+            return False
+        log.warning("KeyValue.recover：%s 读出来了，合进这期间改的 %s", self.path, "、".join(self._pending) or "（无）")
+        self._pending, self._guesses, self._readable = {}, {}, True
+        return True
 
     def get(self, key: str, default: Any = None) -> Any:
-        if not self._loaded:
-            self._loaded = self._load()  # 打开时没读出来，可能只是暂时的
-        value = self._data.get(key, default)
+        self.recover()
+        value = self._peek(key)
         return json.loads(json.dumps(value)) if value is not None else default
 
-    def set(self, key: str, value: Any) -> None:
+    def _peek(self, key: str) -> Any:
+        if key in self._pending:
+            return self._pending[key][1]
+        return self._guesses.get(key, self._data.get(key))
+
+    def set(self, key: str, value: Any, guess: bool = False) -> None:
+        """改一项并写盘。``guess``：程序自己推出来的值（不是用户改的），文件读不出来时只先用着，
+        读出来以后以文件里的为准。"""
+        self.recover()
         self._catch_up()
+        if not self._readable:
+            if guess:
+                self._guesses[key] = value
+                return
+            base = self._pending[key][0] if key in self._pending else self._peek(key)
+            self._pending[key] = (base, value)
+            log.warning("KeyValue.set：%s 现在读不出来，%s 的改动先放在内存里", self.path, key)
+            return
         data = dict(self._data)
         if value is None:
             data.pop(key, None)
         else:
             data[key] = value
+        self._write(data)
+
+    def _write(self, data: Dict[str, Any]) -> None:
         blob = json.dumps(data, ensure_ascii=False).encode("utf-8")
         if len(blob) > MAX_KV_BYTES:
             raise ValueError("space.json 超过 1 MB")
         atomic_write(self.path, blob)
         self._data = data
         self._stamp = _Stamp.of(self.path.stat())
+
+    def close(self) -> None:
+        """关掉之前最后试一次；仍然读不出来，这期间的改动就存不下来了，文件保持原样。"""
+        if not self.recover() and self._pending:
+            log.error("KeyValue.close：%s 一直读不出来，没有存上：%s", self.path, "、".join(self._pending))
 
     def keys(self) -> List[str]:
         return list(self._data)
@@ -212,6 +316,10 @@ class _Index:
             db.execute(
                 "CREATE TABLE IF NOT EXISTS boards (id TEXT PRIMARY KEY, meta TEXT NOT NULL, mtime REAL NOT NULL)"
             )
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS gone "
+                "(id TEXT PRIMARY KEY, meta TEXT NOT NULL, mtime REAL NOT NULL, since REAL NOT NULL)"
+            )
             db.commit()
             self._local.db = db
         return db
@@ -230,19 +338,49 @@ class _Index:
 
         return self.call(run)
 
-    def load(self) -> Dict[str, Tuple[Dict[str, Any], float]]:
+    def load(self) -> Tuple[Dict[str, Tuple[Dict[str, Any], float]], Dict[str, "_Gone"]]:
+        """在用的行，和文件不在了的行。"""
+
         def run():
-            rows = self._db().execute("SELECT id, meta, mtime FROM boards").fetchall()
-            out = {}
-            for board_id, text, mtime in rows:
+            rows, gone = {}, {}
+            for board_id, text, mtime in self._db().execute("SELECT id, meta, mtime FROM boards"):
                 try:
-                    out[board_id] = (json.loads(text), float(mtime))
+                    rows[board_id] = (json.loads(text), float(mtime))
                 except ValueError as exc:
                     log.warning("_Index.load：索引里白板 %s 的元数据读不出来，从文件重建：%s", board_id, exc)
-                    continue
-            return out
+            for board_id, text, mtime, since in self._db().execute("SELECT id, meta, mtime, since FROM gone"):
+                try:
+                    gone[board_id] = _Gone(json.loads(text), float(mtime), float(since))
+                except ValueError as exc:
+                    log.warning("_Index.load：不在的白板 %s 的元数据读不出来，不再记着：%s", board_id, exc)
+            return rows, gone
 
         return self.call(run).result()
+
+    def set_gone(self, items: Dict[str, "_Gone"]) -> Future:
+        """这些白板的文件不在了：从在用的行里挪走，另外记着。"""
+        rows = [
+            (board_id, json.dumps(gone.meta, ensure_ascii=False), gone.mtime, gone.since)
+            for board_id, gone in items.items()
+        ]
+
+        def run():
+            db = self._db()
+            db.executemany("DELETE FROM boards WHERE id = ?", [(row[0],) for row in rows])
+            db.executemany("INSERT OR REPLACE INTO gone (id, meta, mtime, since) VALUES (?, ?, ?, ?)", rows)
+            db.commit()
+
+        return self.write(run)
+
+    def forget_gone(self, board_ids: Iterable[str]) -> Future:
+        ids = [(board_id,) for board_id in board_ids]
+
+        def run():
+            db = self._db()
+            db.executemany("DELETE FROM gone WHERE id = ?", ids)
+            db.commit()
+
+        return self.write(run)
 
     def put(self, meta: Dict[str, Any], mtime: float) -> Future:
         text = json.dumps(meta, ensure_ascii=False)
@@ -332,6 +470,8 @@ class FileStorage:
         self.legacy_index: Optional[Dict[str, Any]] = None
         self._metas: Dict[str, Dict[str, Any]] = {}
         self._mtimes: Dict[str, float] = {}
+        # 启动时文件不在的：不显示，但记得有过，不能当成没有的再建一块
+        self._gone: Dict[str, _Gone] = {}
         # 上次完整读出或写入时文件的样子。不在这里、磁盘上却有的文件，写之前先另存一份
         self._seen: Dict[str, _Stamp] = {}
         # 上次没读全的文件：整块写它之前要先另存，除非已经备份过
@@ -344,6 +484,12 @@ class FileStorage:
         self._copies: List[Dict[str, Any]] = []
         # 改元数据时发现文件在别处改过，写进文件的不是调用方给的那份：登记时用这一份
         self._rebased: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+        # 替每块白板另存的最近一份
+        self._kept: Dict[str, _Kept] = {}
+        # 每块白板写过几次：读的这会儿写过，读到的就是旧的
+        self._writes: Dict[str, int] = {}
+        # 刚从索引里去掉、文件还没删的：最后登记的元数据和没读全的记录，删文件时要核对
+        self._leaving: Dict[str, Tuple[Dict[str, Any], Optional[_Doubt]]] = {}
         self._files = threading.Lock()  # 比对和替换白板文件之间不能插进另一次写
         self._index = _Index(self.root / "index.sqlite")
         self._closed = False
@@ -380,7 +526,7 @@ class FileStorage:
             log.warning("FileStorage._read_legacy：上次从 1.0.x 迁移没做完，接着做（%s 已有）", "、".join(done))
         self.legacy_index = {**raw, **done}
 
-    def _load_index(self) -> Dict[str, Tuple[Dict[str, Any], float]]:
+    def _load_index(self) -> Tuple[Dict[str, Tuple[Dict[str, Any], float]], Dict[str, _Gone]]:
         try:
             return self._index.load()
         except sqlite3.DatabaseError as exc:
@@ -398,11 +544,11 @@ class FileStorage:
         else:
             path = None
         self._index = _Index(path)
-        return {}
+        return {}, {}
 
     def _open_index(self) -> None:
         self._read_legacy()
-        rows = self._load_index()
+        rows, gone = self._load_index()
         on_disk: Dict[str, os.stat_result] = {}
         for path in self.boards_dir.glob(f"*{BOARD_SUFFIX}"):
             if not models.is_board_id(path.stem):
@@ -416,7 +562,11 @@ class FileStorage:
                 log.debug("FileStorage._open_index：%s 读不到修改时间（可能刚被删掉），跳过：%s", path.name, exc)
                 continue
 
-        stale = [board_id for board_id in rows if board_id not in on_disk]
+        now = time.time()
+        stale = {board_id: _Gone(*row, now) for board_id, row in rows.items() if board_id not in on_disk}
+        # 过了期限的不再记着；文件回来的下面重新登记
+        over = [board_id for board_id, item in gone.items() if board_id in on_disk or now - item.since > REMEMBER_GONE]
+        self._gone = {**{key: item for key, item in gone.items() if key not in over}, **stale}
         refreshed: List[Tuple[Dict[str, Any], float]] = []
         for board_id, stat in on_disk.items():
             row = rows.get(board_id)
@@ -442,9 +592,13 @@ class FileStorage:
         self._retried = time.monotonic()
         if stale:
             log.warning(
-                "FileStorage._open_index：%d 块白板的文件不在了，移出列表：%s", len(stale), "、".join(stale[:20])
+                "FileStorage._open_index：%d 块白板的文件不在了，移出列表：%s",
+                len(stale),
+                "、".join(list(stale)[:20]),
             )
-            self._index.delete(stale)
+            self._index.set_gone(stale)
+        if over:
+            self._index.forget_gone(over)
         if refreshed:
             self._index.put_many(refreshed)
             log.info("索引补齐 %d 块白板", len(refreshed))
@@ -468,26 +622,47 @@ class FileStorage:
             return None
 
     def _retry_unread(self) -> None:
-        """启动时没读出来的，用到列表时在工作线程里重读，读出来的下次 :meth:`_settle` 换上。"""
-        if not self._unread or self._closed or time.monotonic() - self._retried < RETRY_UNREAD:
+        """启动时没读出来的和文件不在的，用到列表时在工作线程里再看一次，读出来的下次 :meth:`_settle` 换上。"""
+        if not (self._unread or self._gone) or self._closed or time.monotonic() - self._retried < RETRY_UNREAD:
             return
         self._retried = time.monotonic()
-        waiting = list(self._unread)
+        waiting = [*self._unread, *self._gone]
 
         def run() -> None:
             for board_id in waiting:
-                found = self._read_meta(board_id)
+                found = self._read_meta(board_id) if self._path(board_id).exists() else None
                 if found is None:
                     continue
                 meta, stamp, mtime = found
                 with self._files:
-                    if board_id not in self._unread:
+                    if board_id not in self._unread and board_id not in self._gone:
                         continue  # 这期间已经由 read_file 读出来了
                     if board_id not in self._doubt:  # 已经以只读打开的，内存里仍是没读出来的那份
                         self._seen[board_id] = stamp
                     self._arrived.append((meta, mtime, False))
 
         self._index.call(run)
+
+    def refresh(self, board_id: str) -> bool:
+        """文件和登记时不是同一份就重读元数据（事件循环线程，没有载入内存的白板），换了返回 True。
+
+        不动「上次读写的是哪一份」：要是内存里其实有一份，之后写它仍然会先把别处的另存。"""
+        self._settle()
+        try:
+            if board_id not in self._metas or self._path(board_id).stat().st_mtime == self._mtimes.get(board_id):
+                return False
+        except OSError as exc:
+            log.debug("FileStorage.refresh：白板 %s 的文件看不了，沿用登记的：%s", board_id, exc)
+            return False
+        found = self._read_meta(board_id)
+        if found is None:
+            return False
+        meta, _stamp, mtime = found
+        changed = meta != self._metas[board_id]
+        self._register(meta, mtime)
+        if changed:
+            log.info("FileStorage.refresh：白板 %s 的文件在别处改过，已重读元数据", board_id)
+        return changed
 
     def _clean_meta(self, raw: Dict[str, Any], version: Any) -> Dict[str, Any]:
         v1 = version == 1 or "canvas" not in raw
@@ -509,7 +684,7 @@ class FileStorage:
             meta, mtime, is_copy = self._arrived.popleft()
             if is_copy:
                 self._copies.append(meta)
-            elif meta["id"] not in self._metas:
+            elif meta["id"] not in self._metas and meta["id"] not in self._gone:
                 continue  # 读的这会儿已经删掉了
             self._unread.discard(meta["id"])
             self._register(meta, mtime)
@@ -528,8 +703,10 @@ class FileStorage:
         return json.loads(json.dumps(meta)) if meta is not None else None
 
     def exists(self, board_id: str) -> bool:
+        """有没有这块白板。启动时文件不在的也算有（打开时是只读的 ``missing``），只是不列出来，
+        ``get_meta`` 也不给。"""
         self._settle()
-        return board_id in self._metas
+        return board_id in self._metas or board_id in self._gone
 
     def ids(self) -> List[str]:
         self._settle()
@@ -571,25 +748,39 @@ class FileStorage:
         rebased = self._rebased.pop(meta["id"], None)
         if rebased is not None and rebased[0] == mtime:
             meta = rebased[1]
+        gone = self._gone.get(meta["id"])
+        if gone is not None and mtime is None:
+            # 文件还是不在，只是只读的那块改了名：记下来，不当成它回来了
+            self._gone[meta["id"]] = gone._replace(meta=meta)
+            if not self._closed:
+                self._index.set_gone({meta["id"]: self._gone[meta["id"]]})
+            return
         self._unread.discard(meta["id"])
         self._register(meta, mtime)
 
     def _register(self, meta: Dict[str, Any], mtime: Optional[float]) -> None:
         board_id = meta["id"]
+        if self._gone.pop(board_id, None) is not None and not self._closed:
+            self._index.forget_gone([board_id])
         self._metas[board_id] = meta
         self._mtimes[board_id] = self._mtimes.get(board_id, 0.0) if mtime is None else mtime
         if not self._closed:
             self._index.put(meta, 0.0 if mtime is None else mtime)
 
     def drop(self, board_id: str) -> bool:
+        """从索引中去掉（事件循环线程），之后在工作线程中调用 :meth:`delete_file`。"""
         self._settle()
-        if self._metas.pop(board_id, None) is None:
+        gone = self._gone.pop(board_id, None)
+        meta = gone.meta if gone is not None else self._metas.pop(board_id, None)
+        if meta is None:
             return False
         self._mtimes.pop(board_id, None)
         self._unread.discard(board_id)
-        self._doubt.pop(board_id, None)
+        self._leaving[board_id] = (meta, self._doubt.pop(board_id, None))
         if not self._closed:
             self._index.delete([board_id])
+            if gone is not None:
+                self._index.forget_gone([board_id])
         return True
 
     def flush(self) -> None:
@@ -602,6 +793,7 @@ class FileStorage:
             return
         self._settle()
         self._closed = True
+        self.kv.close()
         try:
             self._index.close()
         finally:
@@ -622,7 +814,7 @@ class FileStorage:
             raise BoardFileError("文件内容不是预期的结构")
         return payload
 
-    def read_file(self, board_id: str) -> Tuple[Dict[str, Any], List[Dict[str, Any]], Optional[Dict[str, Any]]]:
+    def read_file(self, board_id: str) -> Loaded:
         """读一块白板，返回 ``(meta, strokes, problem)``。
 
         ``problem`` 为 None 表示文件完整读了出来；否则说明哪里不对，调用方据此
@@ -638,7 +830,22 @@ class FileStorage:
         前三种情况下元数据是上次登记的那份。登记过但从没写过盘的白板，以及没登记过的 id，
         返回空白板（元数据由调用方补上）。
         """
-        known = self._metas.get(board_id)
+        with self._files:
+            for kept in self._kept.values():
+                if kept.copy["id"] == board_id:
+                    kept.opened = True
+        for attempt in range(READ_ATTEMPTS):
+            writes = self._writes.get(board_id, 0)
+            result, stamp, mtime = self._read_once(board_id)
+            if self._note_read(board_id, result, stamp, mtime, writes, attempt == READ_ATTEMPTS - 1):
+                break
+            log.info("FileStorage.read_file：白板 %s 读的这会儿文件变了，重读", board_id)
+        return result
+
+    def _read_once(self, board_id: str) -> Tuple[Loaded, Optional[_Stamp], Optional[float]]:
+        """读一遍文件：``(元数据, 笔画, 问题)``、读到的是哪一份、它的修改时间（没读出元数据时为 None）。"""
+        gone = self._gone.get(board_id)
+        known = gone.meta if gone is not None else self._metas.get(board_id)
         fallback = models.sanitize_meta(known or {"id": board_id}, self.allow_src)
         path = self._path(board_id)
         stamp: Optional[_Stamp] = None
@@ -648,8 +855,8 @@ class FileStorage:
             stamp = _Stamp.of(stat, data)
             payload = self._parse(data)
         except FileNotFoundError as exc:
-            if known is None or not self._mtimes.get(board_id):
-                return fallback, [], None
+            if gone is None and (known is None or not self._mtimes.get(board_id)):
+                return (fallback, [], None), None, None
             log.error("白板 %s 的文件不在了：%s", board_id, exc)
             problem = {"reason": "missing", "detail": _why(exc)}
         except OSError as exc:
@@ -659,34 +866,44 @@ class FileStorage:
             log.error("白板 %s 文件损坏：%s", board_id, exc)
             problem = {"reason": "corrupt", "detail": str(exc)}
         else:
-            meta, strokes, problem = self._decode(board_id, payload)
-            self._note_read(board_id, meta, stamp, stat.st_mtime, problem)
-            return meta, strokes, problem
-        self._note_read(board_id, fallback, stamp, None, problem)
-        return fallback, [], problem
+            return self._decode(board_id, payload), stamp, stat.st_mtime
+        return (fallback, [], problem), stamp, None
 
     def _note_read(
-        self,
-        board_id: str,
-        meta: Dict[str, Any],
-        stamp: Optional[_Stamp],
-        mtime: Optional[float],
-        problem: Optional[Dict[str, Any]],
-    ) -> None:
-        """记下读到的是哪一份。读全了的以后可以直接覆盖，没读全的要先另存。"""
+        self, board_id: str, result: Loaded, stamp: Optional[_Stamp], mtime: Optional[float], writes: int, last: bool
+    ) -> bool:
+        """记下读到的是哪一份：读全了的以后可以直接覆盖，没读全的要先另存。
+
+        读的这会儿文件又变了（改了名、同步盘换掉了）时不记，返回 False 让调用方重读；已经是最后
+        一次（``last``）就记下读到的那份，之后写它时会先把磁盘上的另存。"""
+        meta, _strokes, problem = result
+        if stamp is None and problem is None:
+            return True  # 从没写过盘
         with self._files:
+            fresh = self._writes.get(board_id, 0) == writes and self._is_current(board_id, stamp)
+            if not fresh and not last:
+                return False
             before = self._seen.pop(board_id, None)
             if problem is None and stamp is not None:
                 self._seen[board_id] = stamp
                 self._doubt.pop(board_id, None)
             else:
                 self._doubt[board_id] = _Doubt(meta, stamp, stand_in=mtime is None)
-            if mtime is not None and stamp is not None and (before is None or not before.same_file(stamp)):
+            if fresh and mtime is not None and stamp is not None and (before is None or not before.same_file(stamp)):
                 self._arrived.append((meta, mtime, False))  # 索引里的是旧的，换成刚读到的
+        return True
 
-    def _decode(
-        self, board_id: str, payload: Dict[str, Any]
-    ) -> Tuple[Dict[str, Any], List[Dict[str, Any]], Optional[Dict[str, Any]]]:
+    def _is_current(self, board_id: str, stamp: Optional[_Stamp]) -> bool:
+        """磁盘上现在还是读到的那份。读的时候就看不到的，不再比。"""
+        if stamp is None:
+            return True
+        try:
+            return _Stamp.of(self._path(board_id).stat()).same_file(stamp)
+        except OSError as exc:
+            log.debug("FileStorage._is_current：白板 %s 的文件看不了，当作变了：%s", board_id, exc)
+            return False
+
+    def _decode(self, board_id: str, payload: Dict[str, Any]) -> Loaded:
         problem: Optional[Dict[str, Any]] = None
         version = payload.get("v", 1)
         if not isinstance(version, int) or isinstance(version, bool) or version > FILE_VERSION:
@@ -768,54 +985,113 @@ class FileStorage:
         with tempfiles.beside(path) as tmp:
             _fill(tmp, blob)
             with self._files:
-                self._keep_outside_change(board_id, path, blob, based_on or self._seen.get(board_id))
+                # 另存要读、要写，这会儿文件可能又被换掉：另存到没有新的为止
+                seen = based_on or self._seen.get(board_id)
+                for _ in range(KEEP_ATTEMPTS):
+                    if self._keep_outside_change(board_id, path, blob, seen):
+                        break
+                    seen = self._seen[board_id]
+                else:
+                    raise OSError(errno.EBUSY, f"白板 {board_id} 的文件一直在变，这次不写")
                 os.replace(tmp, path)
                 stat = path.stat()
                 self._seen[board_id] = _Stamp.of(stat, blob)
                 self._doubt.pop(board_id, None)
+                self._writes[board_id] = self._writes.get(board_id, 0) + 1
         return stat.st_mtime
 
-    def _keep_outside_change(self, board_id: str, path: Path, blob: bytes, seen: Optional[_Stamp]) -> None:
+    def _keep_outside_change(self, board_id: str, path: Path, blob: bytes, seen: Optional[_Stamp]) -> bool:
         """要被换掉的文件不是我们上次读写的那份时，把它另存成一块新白板。存不下来就抛 OSError，
-        这次不写。"""
+        这次不写。没有要另存的返回 True。"""
         try:
             stat = path.stat()
         except FileNotFoundError:
             if seen is not None:
                 log.warning("FileStorage._keep_outside_change：白板 %s 的文件不见了，重新写出", board_id)
-            return
+            return True
         if seen is not None and seen.same_file(_Stamp.of(stat)):
-            return
+            return True
         try:
             data: Optional[bytes] = path.read_bytes()
         except OSError as exc:
             log.error("FileStorage._keep_outside_change：白板 %s 现在的文件读不出来，原样留下：%s", board_id, exc)
             data = None
-        if data is not None and (data == blob or (seen is not None and seen.digest == _digest(data))):
-            return  # 只是时间变了，内容还是那一份
-        copy = self._save_outside(board_id, path, data, stat.st_mtime)
-        # 换不成的话下一轮还会再来，那时不用再存一份
+        if data is None or (data != blob and (seen is None or seen.digest != _digest(data))):
+            self._save_outside(board_id, path, data, stat.st_mtime)
+        # 记下这一份已经留好了（或者只是时间变了）；换不成的话下一轮还会再来，那时不用再存一份
         self._seen[board_id] = _Stamp.of(stat, data)
-        log.warning("白板 %s 的文件在别处改过，那一份另存为 %s（%s）", board_id, copy["id"], copy["name"])
+        return False
 
-    def _save_outside(self, board_id: str, path: Path, data: Optional[bytes], mtime: float) -> Dict[str, Any]:
-        new_id = models.new_id()
-        target = self._path(new_id)
-        known = self._metas.get(board_id) or {}
+    def _save_outside(self, board_id: str, path: Path, data: Optional[bytes], mtime: float) -> None:
+        """留下别处改过的那份：短时间内留过的合并进去，否则另存成一块新白板。"""
         payload: Optional[Dict[str, Any]] = None
         if data is not None:
             try:
                 payload = self._parse(data)
             except (ValueError, zlib.error) as exc:
                 log.warning("FileStorage._save_outside：白板 %s 在别处改过的那份读不全，原样留下：%s", board_id, exc)
+        if data is not None and self._add_to_kept(board_id, _digest(data), payload):
+            return
+        raw_meta = payload.get("meta") if payload is not None else None
+        source = {**raw_meta, "updated": None} if isinstance(raw_meta, dict) else None
+        copy, stamp = self._make_copy(board_id, path, payload, mtime)
+        digests = {_digest(data)} if data is not None else set()
+        self._kept[board_id] = _Kept(copy, stamp, source, digests, time.monotonic())
+        log.warning("白板 %s 的文件在别处改过，那一份另存为 %s（%s）", board_id, copy["id"], copy["name"])
+
+    def _add_to_kept(self, board_id: str, digest: bytes, payload: Optional[Dict[str, Any]]) -> bool:
+        """别处那份已经留着，或者能合并到刚才另存的那份里，就返回 True。
+
+        两个程序轮流写同一块白板时每次保存都会走到这里，每次另存一块的话白板库很快就满了。合并之后
+        两版的笔画都在；那份打开过、改过，或者合起来会少东西，就不动它，由调用方另存一份。"""
+        kept = self._kept.get(board_id)
+        if kept is None:
+            return False
+        target = self._path(kept.copy["id"])
+        try:
+            if not _Stamp.of(target.stat()).same_file(kept.stamp):
+                return False
+            if digest in kept.digests:
+                return True
+            if kept.opened or payload is None or time.monotonic() - kept.at >= MERGE_COPIES:
+                return False
+            old = self._parse(target.read_bytes())
+        except (OSError, ValueError, zlib.error) as exc:
+            log.debug("FileStorage._add_to_kept：另存的 %s 用不了了：%s", kept.copy["id"], exc)
+            return False
+        raw_meta, versions = payload.get("meta"), (old.get("v"), payload.get("v"))
+        if not isinstance(raw_meta, dict) or {**raw_meta, "updated": None} != kept.source:
+            return False
+        if not all(isinstance(v, int) and BASE_FILE_VERSION <= v <= FILE_VERSION for v in versions):
+            return False
+        strokes = reconcile.merge_strokes(old.get("strokes"), payload.get("strokes"))
+        if strokes is None:
+            return False
+        meta = self._clean_meta({**old["meta"], "updated": raw_meta.get("updated")}, max(versions))
+        merged = {**old, "v": max(versions), "meta": meta, "strokes": strokes}
+        atomic_write(target, zlib.compress(json.dumps(merged, ensure_ascii=False).encode("utf-8"), 6))
+        stat = target.stat()
+        kept.copy, kept.stamp, kept.at = meta, _Stamp.of(stat), time.monotonic()
+        kept.digests.add(digest)
+        self._seen[meta["id"]] = kept.stamp
+        self._arrived.append((meta, stat.st_mtime, False))
+        log.warning("白板 %s 的文件又在别处改过，合并到另存的 %s 里", board_id, meta["id"])
+        return True
+
+    def _make_copy(
+        self, board_id: str, path: Path, payload: Optional[Dict[str, Any]], mtime: float
+    ) -> Tuple[Dict[str, Any], _Stamp]:
+        new_id = models.new_id()
+        target = self._path(new_id)
+        known = self._metas.get(board_id) or {}
         if payload is None:
             name = outside_name(known.get("name", ""), mtime)
             meta = models.sanitize_meta({**known, "id": new_id, "name": name}, self.allow_src)
             try:
                 os.link(path, target)  # 不用读内容也能留下来
             except OSError as exc:
-                log.debug("FileStorage._save_outside：%s 建不了硬链接，改用复制：%s", path, exc)
-                shutil.copy2(path, target)
+                log.debug("FileStorage._make_copy：%s 建不了硬链接，改用复制：%s", path, exc)
+                _copy_whole(path, target)
         else:
             raw_meta = payload.get("meta") if isinstance(payload.get("meta"), dict) else {}
             name = raw_meta["name"] if isinstance(raw_meta.get("name"), str) else known.get("name", "")
@@ -825,7 +1101,7 @@ class FileStorage:
         stat = target.stat()
         self._seen[new_id] = _Stamp.of(stat)
         self._arrived.append((meta, stat.st_mtime, True))
-        return meta
+        return meta, self._seen[new_id]
 
     def _adopt(
         self, payload: Dict[str, Any], raw_meta: Dict[str, Any], board_id: str, source_id: Optional[str] = None
@@ -871,6 +1147,7 @@ class FileStorage:
         expected = doubt.stamp if doubt is not None else seen
         stamp = _Stamp.of(stat, data)
         rebased = (doubt is not None and doubt.stand_in) or expected is None or not expected.same_file(stamp)
+        given = meta
         if rebased:
             base = doubt.meta if doubt is not None else self._metas.get(board_id, {})
             raw_meta = payload.get("meta") if isinstance(payload.get("meta"), dict) else {}
@@ -884,38 +1161,85 @@ class FileStorage:
         blob = zlib.compress(json.dumps(payload, ensure_ascii=False).encode("utf-8"), 6)
         mtime = self._replace(board_id, blob, based_on=stamp)
         if doubt is not None:
-            # 笔画还是没读全的那些：之后整块写它仍然要先另存
+            # 笔画还是没读全的那些：之后整块写它仍然要先另存。下次比的底是调用方手里现在这份，
+            # 不是最初那份：否则「改回原来的值」会被当成没有改
             with self._files:
-                self._doubt[board_id] = _Doubt(doubt.meta, self._seen.pop(board_id), stand_in=rebased)
+                self._doubt[board_id] = _Doubt(given, self._seen.pop(board_id), stand_in=rebased)
         if rebased:
             self._rebased[board_id] = (mtime, meta)
         return mtime
 
     def delete_file(self, board_id: str) -> None:
-        self._path(board_id).unlink(missing_ok=True)
+        """删掉白板文件（先 :meth:`drop`）。
+
+        回收站里的白板可能已经在另一台电脑上恢复、接着写了：文件和登记的那份不一样时，先另存成
+        一块新白板；读不出来、核对不了的挪到 ``backups/locked/``。另存不了就抛 OSError，不删。"""
+        path = self._path(board_id)
         with self._files:
+            meta, doubt = self._leaving.pop(board_id, (self._metas.get(board_id), self._doubt.get(board_id)))
+            expected = doubt.stamp if doubt is not None else self._seen.get(board_id)
+            if self._keep_before_delete(board_id, path, meta, expected):
+                path.unlink(missing_ok=True)
             self._seen.pop(board_id, None)
             self._doubt.pop(board_id, None)
+            self._kept.pop(board_id, None)
+            self._writes[board_id] = self._writes.get(board_id, 0) + 1
 
-    def backup_file(self, board_id: str) -> Optional[Path]:
-        """把白板文件原样复制到 ``backups/locked/``，返回副本路径；没有文件时返回 None。
+    def _keep_before_delete(
+        self, board_id: str, path: Path, meta: Optional[Dict[str, Any]], expected: Optional[_Stamp]
+    ) -> bool:
+        """删除之前核对。返回 False 表示文件已经挪走，不用再删。"""
+        try:
+            stat = path.stat()
+            if expected is not None and expected.same_file(_Stamp.of(stat)):
+                return True
+            data = path.read_bytes()
+            if expected is not None and expected.digest == _digest(data):
+                return True
+            payload = self._parse(data)
+        except FileNotFoundError:  # 忽略：已经不在了，要的就是这样
+            return True
+        except (OSError, ValueError, zlib.error) as exc:
+            target = self._backup_path(path)
+            os.replace(path, target)
+            log.warning("FileStorage.delete_file：白板 %s 读不出来（%s），挪到 %s", board_id, exc, target)
+            return False
+        raw_meta = payload.get("meta") if isinstance(payload.get("meta"), dict) else {}
+        # 启动后没打开过的只知道大小和时间，按元数据认（改了笔画，``updated`` 也会变）
+        known = expected is not None and expected.digest is not None
+        if known or self._clean_meta({**raw_meta, "id": board_id}, payload.get("v", 1)) != meta:
+            self._save_outside(board_id, path, data, stat.st_mtime)
+        return True
 
-        解锁一块读不全的白板之前调用：之后的存盘会用读得出来的内容覆盖原件。
-        """
-        path = self._path(board_id)
-        if not path.exists():
-            return None
-        target_dir = self.root / "backups" / "locked"
-        target_dir.mkdir(parents=True, exist_ok=True)
-        stamp = time.strftime("%Y%m%d-%H%M%S")
-        target = target_dir / f"{path.stem}-{stamp}{BOARD_SUFFIX}"
+    def _backup_path(self, path: Path) -> Path:
+        """``backups/locked/`` 里还没用过的文件名。"""
+        folder = self.root / "backups" / "locked"
+        folder.mkdir(parents=True, exist_ok=True)
+        stem = f"{path.stem}-{time.strftime('%Y%m%d-%H%M%S')}"
+        target = folder / f"{stem}{BOARD_SUFFIX}"
         counter = 1
         while target.exists():
-            target = target_dir / f"{path.stem}-{stamp}-{counter}{BOARD_SUFFIX}"
+            target = folder / f"{stem}-{counter}{BOARD_SUFFIX}"
             counter += 1
-        shutil.copy2(path, target)
+        return target
+
+    def backup_file(self, board_id: str) -> Optional[Path]:
+        """把白板文件原样复制到 ``backups/locked/``，返回副本路径；从没写过文件的返回 None。
+
+        解锁一块读不全的白板之前调用：之后的存盘会用读得出来的内容覆盖原件。文件不在，或者内容还
+        一次都没读到时抛 OSError，不让解锁：屏幕上是空的，解锁之后写出来的就是一块只有新笔画的板。
+        文件回来以后重新打开就能照常写。"""
+        path = self._path(board_id)
         doubt = self._doubt.get(board_id)
-        if doubt is not None and doubt.stamp is not None:
+        if doubt is not None and doubt.stamp is None:
+            raise OSError(errno.ENOENT, f"白板 {board_id} 的内容还没读到，不能解锁")
+        if not path.exists():
+            if board_id in self._gone or self._mtimes.get(board_id):
+                raise OSError(errno.ENOENT, f"白板 {board_id} 的文件不在，不能解锁")
+            return None
+        target = self._backup_path(path)
+        _copy_whole(path, target)
+        if doubt is not None:
             stamp = _Stamp.of(target.stat(), target.read_bytes())
             if stamp.digest == doubt.stamp.digest:
                 # 备份的就是当时没读全的那份，可以换掉了；这期间变了的话，写的时候会另存一份

@@ -24,7 +24,7 @@ A storage directory holds one space (inksync's `FileStorage`). The whiteboard ap
 ├── backups/upgrade/<...>/       data copied after a version change; see [Backups](#backups)
 ├── backups/locked/<id>-<time>.wbz   read-only board files copied before unlocking
 ├── recordings/<time>[-<name>].json  input recordings; see recording.md
-├── .lock                        held by the process that has the directory open
+├── .lock                        process ID and host name of the process that has the directory open
 └── index.v1.json                the 1.0.x index, renamed after migration and no longer read or written
 ```
 
@@ -42,19 +42,20 @@ Temporary files are named `.tmp-<host tag>-<process ID>-<random>`. Opening the s
 
 ### One process at a time
 
-A storage directory is open in one process at a time. The process holds an exclusive `flock` on `.lock`; the operating system releases it when the process ends, including after a crash.
+A storage directory is open in one process at a time. The process holds an exclusive `flock` on the directory itself; the operating system releases it when the process ends, including after a crash.
 
-- A second process waits up to 5 s for the first one to finish, then fails to start with `inksync.dirlock.StorageBusyError`. The file contains the holder's process ID and host name.
-- The same process may open a directory more than once.
+- A second process waits up to 5 s for the first one to finish, then fails to start with `inksync.dirlock.StorageBusyError`. `.lock` contains the holder's process ID and host name; replacing or deleting it does not affect the lock. Only on a disk where directories cannot be locked is `.lock` locked instead.
+- The same process may open a directory more than once. Directories are identified by device and inode, not by path.
 - If the directory is read-only or its disk does not support locks (some network disks), it is opened without a lock and a warning is logged. If the holder recorded in `.lock` no longer runs on this computer, the directory is opened as well.
 
 ### Files changed by other programs
 
 A board file can change while the application runs, for example when a sync service replaces it or a backup is restored. Before replacing a file, `FileStorage` compares it with the version it last read or wrote. Only the content counts; a changed modification time alone is ignored.
 
-- Saving a board: the outside version is first stored as a new board named `<name> 在别处改过的版本 <MM-DD HH:MM>` (“version changed elsewhere”, with the modification time of that file). If it cannot be stored, nothing is written and the save is retried. A version that cannot be parsed is stored byte for byte.
+- Saving a board: the outside version is first stored as a new board named `<name> 在别处改过的版本 <MM-DD HH:MM>` (“version changed elsewhere”, with the modification time of that file). If it cannot be stored, nothing is written and the save is retried. A version that cannot be parsed is stored byte for byte. If the file changes again within 10 minutes, the new version is merged into the same board: the strokes of both are kept, and a stroke present in both takes the later form. A separate board is stored instead when that board has been opened or edited, when the metadata differs, or when text would be lost.
 - Renaming or filing a board that is not open: only the changed fields are applied to the metadata now in the file.
-- `space.json`: the file is read again, and only the key being set is changed. A file that cannot be read is renamed to `space.unreadable-<time>.json` before a new one is written.
+- Deleting a board permanently: the outside version is stored as a new board first. A file that cannot be read is moved to `backups/locked/`. For boards in the trash, the metadata is read again whenever the board list is built, so a board restored on another computer is not deleted when its time is up.
+- `space.json`: the file is read again, and only the key being set is changed. A file that cannot be read (for example, not downloaded yet) is left alone: changes stay in memory and are merged into the file once it can be read; if that never happens before the application quits, they are lost and the log names the keys. A file whose content is damaged is renamed to `space.unreadable-<time>.json` before a new one is written.
 
 ## Index (`index.sqlite`)
 
@@ -62,14 +63,14 @@ The index holds each board's metadata, so board lists can be shown without decom
 
 | Item | Description |
 | --- | --- |
-| Table | `boards(id TEXT PRIMARY KEY, meta TEXT, mtime REAL)`: the metadata as JSON and the board file's modification time. |
+| Tables | `boards(id TEXT PRIMARY KEY, meta TEXT, mtime REAL)`: the metadata as JSON and the board file's modification time. `gone(id, meta, mtime, since)`: boards whose file was missing at startup, and when that was noticed. |
 | Reading | Loaded into memory at startup; queries then read memory only. |
 | Writing | Row by row (SQLite WAL mode), in order, by one dedicated thread. |
-| Check at startup | The set of file names in `boards/` and each file's modification time are compared with the index: new files and files whose time differs are read again, rows whose file is gone are deleted. A file that cannot be read keeps its place in the list, is not written to the index and is read again later. If the process exits before the index is written, the next start catches up this way. |
+| Check at startup | The set of file names in `boards/` and each file's modification time are compared with the index: new files and files whose time differs are read again, rows whose file is gone move to `gone` and leave the board list. If the file returns, the board is listed again without a restart; until then, opening it by ID gives a read-only board (`missing`), and its ID cannot be used for a new board. After 30 days, or when the board is deleted, the row is removed. A file that cannot be read keeps its place in the list, is not written to the index and is read again later. If the process exits before the index is written, the next start catches up this way. |
 | Missing or damaged | Rebuilt from all board files. |
 | Cannot be opened | When the directory is read-only or the disk is full, the index is kept in memory for this run and the file is left as it is. |
 
-The index can be deleted at any time; it is rebuilt at the next start without losing any content.
+The index can be deleted at any time; it is rebuilt at the next start without losing any content. Only the memory of missing boards (`gone`) is lost.
 
 ## Per-space data (`space.json`)
 
@@ -433,7 +434,7 @@ A board that is not fully readable opens as a read-only board.
 A device with the “管理白板” (Manage boards) permission can choose to edit a read-only board anyway.
 
 1. The server copies the file to `backups/locked/<id>-<YYYYmmdd-HHMMSS>.wbz` (with `-1`, `-2`, … appended if that name exists).
-2. If the copy fails, the board stays read-only.
+2. If the copy fails, or no content has been read yet (`missing`, `unreadable`), the board stays read-only. Opening the board again after the file has returned makes it editable.
 3. Otherwise the board becomes editable and is saved normally. Strokes that could not be read and fields this version does not recognize are lost at the next save.
 
 ## Backups
@@ -443,7 +444,7 @@ The application writes two kinds of backups inside the storage directory.
 | Directory | When | Content | Retention |
 | --- | --- | --- | --- |
 | `backups/upgrade/<time>.<ns>_<old>_to_<new>/` | First start after a version change (upgrade or downgrade), before any board is opened | `boards/`, `index.json`, `index.sqlite`, `space.json` and `spaces/` (whichever exist) | Latest 5 |
-| `backups/locked/` | Before a read-only board is unlocked | The original `.wbz` file | Not pruned |
+| `backups/locked/` | Before a read-only board is unlocked; when a board whose file cannot be read is deleted permanently | The original `.wbz` file | Not pruned |
 
 - `docs/` is not backed up: the application never modifies the originals.
 - `thumbs/` is not backed up: thumbnails are regenerated.

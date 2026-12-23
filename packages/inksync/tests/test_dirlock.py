@@ -79,12 +79,70 @@ def test_the_same_process_may_open_a_directory_twice(tmp_path):
     assert not dirlock._held
 
 
+REFUSED = HOLD.replace("FileStorage(sys.argv[2])", "FileStorage(sys.argv[2], lock_wait=0)").replace(
+    "time.sleep(60)", ""
+)
+
+
+def is_refused(root):
+    tried = subprocess.run(
+        [sys.executable, "-c", REFUSED, PACKAGE, str(root)], capture_output=True, text=True, input=""
+    )
+    return tried.returncode == 1 and "StorageBusyError" in tried.stderr
+
+
+@pytest.mark.parametrize("what", ["replaced", "removed"])
+def test_the_lock_does_not_depend_on_a_file_that_can_be_replaced(tmp_path, what):
+    """同步盘会把目录里的文件换成另一台电脑上的那份，``.lock`` 也不例外。"""
+    store = FileStorage(tmp_path)
+    if what == "replaced":
+        (tmp_path / "theirs").write_text('{"pid": 1, "host": "other-mac"}')
+        os.replace(tmp_path / "theirs", tmp_path / ".lock")
+    else:
+        (tmp_path / ".lock").unlink()
+    assert is_refused(tmp_path)
+    store.close()
+    assert not is_refused(tmp_path)
+
+
+def test_a_directory_is_the_same_one_whatever_it_is_called(tmp_path):
+    """同一个目录换了名字、大小写不同、经过另一个挂载点：认的是目录本身，不是路径。"""
+    first = FileStorage(tmp_path / "data")
+    (tmp_path / "data").rename(tmp_path / "Data")
+    second = FileStorage(tmp_path / "Data", lock_wait=0)
+    assert second._lock.locked and is_refused(tmp_path / "Data")
+    first.close()
+    second.close()
+    assert not dirlock._held
+
+
+def test_a_directory_that_cannot_be_locked_itself_uses_the_file(tmp_path, monkeypatch):
+    """有的网络盘只能锁文件，不能锁目录。"""
+    import stat
+
+    real = dirlock.fcntl.flock
+
+    def files_only(fd, how):
+        if stat.S_ISDIR(os.fstat(fd).st_mode):
+            raise OSError(errno.EBADF, "目录锁不了")
+        real(fd, how)
+
+    monkeypatch.setattr(dirlock.fcntl, "flock", files_only)
+    first = FileStorage(tmp_path, lock_wait=0)
+    assert first._lock.locked
+    other = os.open(tmp_path / ".lock", os.O_RDWR)
+    with pytest.raises(BlockingIOError):
+        real(other, dirlock.fcntl.LOCK_EX | dirlock.fcntl.LOCK_NB)
+    os.close(other)
+    first.close()
+
+
 def test_a_storage_that_is_dropped_without_closing_frees_the_lock(tmp_path):
     import gc
 
     FileStorage(tmp_path)
     gc.collect()
-    assert str(tmp_path) not in {os.path.realpath(key) for key in dirlock._held}
+    assert not dirlock._held
 
 
 def test_garbage_collected_while_another_directory_is_being_locked(tmp_path):
@@ -139,6 +197,7 @@ def test_a_read_only_directory_opens_anyway(tmp_path, monkeypatch, caplog, code)
         return real(path, flags, *args, **kwargs)
 
     monkeypatch.setattr(os, "open", read_only)
+    monkeypatch.setattr(os, "access", lambda *_args, **_kwargs: False)
     store = FileStorage(tmp_path, lock_wait=0)
     assert not store._lock.locked and "不加锁打开" in caplog.text
     assert store.read_file("a")[0]["name"] == "甲"

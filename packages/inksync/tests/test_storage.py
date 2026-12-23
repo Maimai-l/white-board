@@ -378,21 +378,6 @@ def test_a_board_that_was_never_written_opens_empty(tmp_path):
     assert store.read_file("nobody")[2] is None
 
 
-def test_a_file_that_came_back_is_not_overwritten_after_unlocking(tmp_path):
-    """文件不在时选了「仍然编辑」，写之前文件又回来了。"""
-    store = FileStorage(tmp_path)
-    meta = models.new_board_meta("a", {"name": "甲"})
-    save(store, meta, ink("s1"))
-    path = store.board_path("a")
-    path.rename(tmp_path / "aside")
-    store.read_file("a")
-    assert store.backup_file("a") is None
-    (tmp_path / "aside").rename(path)
-    save(store, meta, ink("mine"))
-    found = on_disk(tmp_path)
-    assert found.pop("甲") == ["mine"] and list(found.values()) == [["s1"]]
-
-
 def test_a_backed_up_board_is_overwritten_without_another_copy(tmp_path):
     store = FileStorage(tmp_path)
     meta = models.new_board_meta("a", {"name": "甲"})

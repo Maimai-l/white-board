@@ -68,6 +68,9 @@ class BoardStore:
         legacy = self.core.legacy_index
         if legacy is None:
             return
+        if not self.kv.readable:
+            log.warning("store._migrate：space.json 现在读不出来，1.0.x 的索引下次启动再迁移")
+            return
         boards = legacy.get("boards") if isinstance(legacy.get("boards"), list) else []
         order = [m.get("id") for m in boards if isinstance(m, dict) and isinstance(m.get("id"), str)]
         folders = [models.sanitize_folder(f) for f in legacy.get("folders") or []]
@@ -113,8 +116,13 @@ class BoardStore:
         return [board_id for board_id in order if isinstance(board_id, str)]
 
     def list_metas(self) -> List[Dict[str, Any]]:
-        """全部白板，按界面上的顺序：拖动排过的按排好的顺序，其余的新建的在前。"""
-        return self.core.list(limit=None, order=self.order())
+        """全部白板，按界面上的顺序：拖动排过的按排好的顺序，其余的新建的在前。
+
+        回收站里的先核对一遍文件：可能已经在另一台电脑上恢复了，不能照旧的登记清理掉。"""
+        metas = self.core.list(limit=None, order=self.order())
+        if any([self.core.refresh(m["id"]) for m in metas if models.trashed_at(m) is not None]):
+            metas = self.core.list(limit=None, order=self.order())
+        return metas
 
     def folders(self) -> List[str]:
         return list(self.kv.get("folders") or [])
@@ -140,9 +148,8 @@ class BoardStore:
             return False
         live = self.first_live_id()
         if live is None:
-            self.create_board()
-        else:
-            self.kv.set("current", live)
+            live = self.create_board(make_current=False)["id"]
+        self.kv.set("current", live, guess=True)
         return True
 
     def set_current(self, board_id: str) -> None:
@@ -166,7 +173,7 @@ class BoardStore:
                 known.append(name)
                 added = True
         if added:
-            self.kv.set("folders", known)
+            self.kv.set("folders", known, guess=True)
 
     def create_folder(self, name: str) -> str:
         """新建一个空文件夹，返回规整之后的名字；名字为空或者已经有了就返回空串。"""
