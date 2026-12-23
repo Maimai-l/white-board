@@ -73,6 +73,8 @@ def frame(stroke: Dict[str, Any]) -> Tuple[float, float, float, float]:
 _JOINS_BEFORE = re.compile("[\u200d\ufe00-\ufe0f\u20e3\U0001f3fb-\U0001f3ff\U000e0020-\U000e007f]")
 _AFTER_JOINER = re.compile("[\u2190-\u2bff\U0001f000-\U0001faff]")
 _FLAG_LETTER = re.compile("[\U0001f1e6-\U0001f1ff]")
+# 一个表情最多由几个字合成：现有的最多 10 个，国旗一类用标记字母的留够余地。更长的一段段画
+_LONGEST_EMOJI = 32
 _MAY_JOIN = re.compile("[\u200d\u20e3\ufe00-\ufe0f\U00010000-\U0010ffff]")
 
 
@@ -544,6 +546,8 @@ def _picture_for(chain: Sequence[FacePair], text: str, bold: bool, fs: float) ->
 def layout(strokes: Iterable[Dict[str, Any]], chain: Sequence[FacePair]) -> List[Union[_Piece, _Emoji]]:
     """把文字框排成一段段同字体、同粗细的字（世界坐标，y 是基线），彩色表情一个一段。"""
     pieces: List[Union[_Piece, _Emoji]] = []
+    # 这次问过的图片，画不出来的也记着：同一个表情只画一次、只留一份，画不出来的只记一行日志
+    pictures: Dict[Tuple[str, bool, float], Optional[emoji.Picture]] = {}
     base = baseline_ratio(chain)
     for stroke in strokes:
         text = stroke.get("x") or ""
@@ -562,14 +566,19 @@ def layout(strokes: Iterable[Dict[str, Any]], chain: Sequence[FacePair]) -> List
                 chunk = ""
                 chunk_x = x
                 done = run_start  # 前面的都排好了
+                cut = run_start  # 太长的一组从这里接着画
                 for i in range(run_start, run_end):
                     if i < done:
                         continue
-                    if starts[i] == i:
+                    if starts[i] == i or i == cut:
                         done = i + 1
-                        while done < run_end and starts[done] == i:
+                        while done < min(run_end, i + _LONGEST_EMOJI) and starts[done] == starts[i]:
                             done += 1
-                        picture = _picture_for(chain, text[i:done], bold, fs)
+                        cut = done
+                        key = (text[i:done], bold, emoji.drawn_at(fs))
+                        if key not in pictures:
+                            pictures[key] = _picture_for(chain, text[i:done], bold, fs)
+                        picture = pictures[key]
                         if picture is not None:
                             if chunk and current is not None:
                                 pieces.append(_Piece(current[0], current[1], chunk, chunk_x, y, fs, color))
