@@ -163,6 +163,15 @@ CASES = {
         common=b"/Resources<<>>/Contents[3 0 R 100 0 R]",
         more=[stream(b"junk").replace(b"<<", b"<</Filter/JBIG2Decode", 1)],
     ),
+    **{  # /Filter 写的不是名字：当成解不开，不能因此整份导不出来
+        f"streams-filter-{name}": raw_pdf(
+            MEDIA,
+            content=b"q " + BIG + b" Q",
+            common=b"/Resources<<>>/Contents[3 0 R 100 0 R]",
+            more=[stream(b"junk").replace(b"<<", b"<</Filter" + entry, 1)],
+        )
+        for name, entry in {"dictionary": b"<</A 1>>", "nested-array": b"[[/FlateDecode]]", "number": b" 5"}.items()
+    },
     "stream-damaged": raw_pdf(  # 压缩的数据坏了：pypdf 当成空的，pdfium 照着原始字节读，读到没收尾的字符串
         MEDIA,
         common=b"/Resources<<>>/Contents 100 0 R",

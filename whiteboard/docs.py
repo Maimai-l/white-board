@@ -698,8 +698,8 @@ def _decoded(streams: Sequence[Any]) -> Tuple[Optional[List[bytes]], bool]:
     """
     parts, sound = [], True
     for number, stream in enumerate(streams, 1):
-        layers = _filters(stream)
         try:
+            layers = _filters(stream)
             if layers and layers[-1][0] == "/FlateDecode":
                 packed = _unfiltered(stream._data, layers[:-1])
                 data = _inflated(packed)
