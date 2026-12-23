@@ -120,10 +120,12 @@ Every operation first goes into the outbox and leaves it only when the matching 
 - Each item records `{cid, board, op, epoch}`: the board the operation belongs to, and the `epoch` of that board when the operation was made. After switching boards, unsent operations of the previous board are still sent to that board.
 - `cid` has the form `<client id>-<time in base 36>-<counter in base 36>`.
 - The outbox is stored in the browser cache (IndexedDB) and restored after a reload.
-- After every `init`, `sync` or `switch`, the client resends the whole outbox in order, each item with its own `board`. An item for another board also carries its `epoch`, which proves that the device has opened that board; see [Operations](#operations).
+- After every `init`, `sync` or `switch`, the client sends, in order, the operations in the outbox that have not been sent on this connection, each with its own `board`. An item for another board also carries its `epoch`, which proves that the device has opened that board; see [Operations](#operations).
+- Operations made between `hello` or `open` and the arrival of the board's content wait, and are sent together when it arrives. Pages up to 1.3 send them at once and then send the whole outbox again.
 - Ink operations that the server rejects are not dropped silently; see [Acknowledgements](#acknowledgements).
 - When a snapshot of another board arrives while the pen is down, the client finishes the stroke first and keeps the messages in order until then. The stroke, the erasing and the text being edited are sent with the `board` they were made on. After 3 seconds without a new sample the client assumes that the pen-up was lost and ends the stroke there.
-- `pending` in `hello` and `open` lists the `cid`s in the outbox, and `applied` in the snapshot names those the server has already applied although the acknowledgement never arrived. The client removes them from the outbox before resending the rest. Resending an `add` therefore does not bring back content deleted in the meantime, and resending a `clear` does not clear what others wrote afterwards. The server remembers the last 20000 (`APPLIED_HISTORY`) in memory only; after a restart it does not recognize them and handles them as new.
+- `pending` in `hello` and `open` lists the `cid`s in the outbox, and `applied` in the snapshot names those the server has already applied although the acknowledgement never arrived. The client removes them from the outbox before sending the rest.
+- Before sending the rest, the client joins consecutive edits of the same text box into one: the state before the edit comes from the first, the result and the `cid` from the last, and `covers` lists the `cid`s that were joined. Edits sent to an earlier run of the server (`server.run` has changed) and never acknowledged are not joined.
 - After a snapshot, the client reapplies the pending operations of that board to the local board.
 
 ## Client-to-server messages
@@ -134,7 +136,7 @@ Core messages:
 | --- | --- | --- |
 | `hello` | See [Handshake](#handshake) | `init` or `sync` to the sender |
 | `open` | `board`, `since`, `epoch`, `create`, `readonly`, `pending` | `init`, `sync` or `error` to the sender |
-| `op` | `cid`, `op`, `board` (default: the connection's current board), `epoch` (optional, when `board` is not the current board: the `epoch` the client received for it), `late` (optional, see [Text boxes edited offline](#text-boxes-edited-offline)) | `ack` to the sender; when accepted, `op` to the other connections showing the board |
+| `op` | `cid`, `op`, `board` (default: the connection's current board), `epoch` (optional, when `board` is not the current board: the `epoch` the client received for it), `base` (optional, see [Merging text boxes](#merging-text-boxes)), `covers` (optional, the `cid`s joined into this one, see [Outbox](#outbox)) | `ack` to the sender; when accepted, `op` to the other connections showing the board |
 | `live` | `id`, `phase` and the fields of each phase | Forwarded with `src` added to the other connections showing the same board |
 | `ping` | `ts` | `pong` with the same `ts` |
 | `unlock` | — | If the policy's `can_unlock` allows it, ends read-only and sends `locked` to the connections showing the board |
@@ -173,7 +175,7 @@ The server does not validate or store `live` messages.
 | `sync` | Sender of `hello` or `open` | See [Snapshot fields](#snapshot-fields), with `ops` instead of `strokes` |
 | `switch` | A connection the server moved to another board (in the whiteboard app: following connections) | Same as `init` |
 | `op` | Other connections showing the same board | `op` (with `seq`), `src`, `board` |
-| `ack` | Sender of the `op` | `cid`, `board`, `seq`, `op` (when accepted), `rejected` (when rejected), `forked` (when a text box edited offline conflicts); see [Acknowledgements](#acknowledgements) |
+| `ack` | Sender of the `op` | `cid`, `board`, `seq`, `op` (when accepted), `rejected` (when rejected), `boxes` (when a text box was merged with other edits, see [Merging text boxes](#merging-text-boxes)); see [Acknowledgements](#acknowledgements) |
 | `live` | Other connections showing the same board | The fields of the `live` message plus `src` |
 | `pong` | Sender of the `ping` | `ts` |
 | `caps` | Connections whose permissions changed | `caps`: `{write, clear, meta, unlock}` |
@@ -182,7 +184,7 @@ The server does not validate or store `live` messages.
 | `error` | Sender of a handshake or `open` | `reason`, optionally `detail`, `board`, `supported` |
 
 ```jsonc
-{"t":"init","v":2,"server":{"name":"inksync","version":"0.2.0","protocol":2,"build":"1.1.0"},
+{"t":"init","v":2,"server":{"name":"inksync","version":"0.2.0","protocol":2,"build":"1.1.0","run":"9f2c41d07a3e"},
  "client":"k3m9x0a1b2c4","info":{...},"board":{...},"strokes":[...],"seq":42,"epoch":"a1b2c3d4e5f6",
  "locked":null,"caps":{"write":true,"clear":true,"meta":false,"unlock":false},"readonly":false}
 {"t":"sync","v":2,"server":{...},"client":"k3m9x0a1b2c4","info":{...},"board":{...},"ops":[...],
@@ -201,7 +203,7 @@ The server does not validate or store `live` messages.
 | Field | Type | Description |
 | --- | --- | --- |
 | `v` | integer | Protocol version (in the reply to `hello` only). |
-| `server` | object | `{name, version, protocol, build}` (in the reply to `hello` only). If the front end's build differs from `build`, the page is out of date (the `outdated` event). |
+| `server` | object | `{name, version, protocol, build, run}` (in the reply to `hello` only). `run` differs on every start; its presence means that the server merges text boxes. If the front end's build differs from `build`, the page is out of date (the `outdated` event). |
 | `client` | string | The client ID the server recorded for the connection (in the reply to `hello` only). |
 | `info` | object | Whatever the host's `info(request)` hook returns (in the reply to `hello` only). The whiteboard app's is below. |
 | `board` | object | The board's metadata; see [format.md](format.md#meta-fields). |
@@ -309,15 +311,15 @@ When `can_open` refuses, ink that was written offline, or that was on its way wh
 
 - the policy's `can_deliver_late` allows it (off by default; the whiteboard app allows it);
 - the operation is `add`, `restore`, `update`, `remove` or `mask`, and `can_write` allows it. `clear` and `meta` are never accepted this way;
-- the device has opened the board: this connection showed it, or the `op`, or the `hello` naming that `board`, carries an `epoch` the server issued for the board. The id of a temporary board is reused, so its `epoch` must be the current one.
+- the device has opened the board: this connection showed it, or the `op`, or the `hello` naming that `board`, carries an `epoch` the server issued for the board within the last 30 days (`EPOCH_TTL`). The id of a temporary board is reused, so its `epoch` must be the current one.
 
-The client id is chosen by the client and is not used as evidence. An `epoch` is sent only in snapshots to connections that opened the board, and its second half is a signature by the server, so holding one shows that the board was opened. It stays valid after a server restart; see [Sequence numbers, epochs and reconnection](#sequence-numbers-epochs-and-reconnection).
+The client id is chosen by the client and is not used as evidence. An `epoch` is sent only in snapshots to connections that opened the board, and its second half is a signature by the server, so holding one shows that the board was opened. It stays valid after a server restart. After it expires, the ink stays on the device, and `rejected` has `held` true. See [Sequence numbers, epochs and reconnection](#sequence-numbers-epochs-and-reconnection).
 
 | `op` | Fields | Policy | Server behavior | Broadcast as |
 | --- | --- | --- | --- | --- |
 | `add` | `strokes` | `can_write` | Validates each stroke, ignores IDs that already exist, assigns a new `n` to each stroke. | `add` |
 | `restore` | `strokes` | `can_write` | Same as `add`, but keeps the `n` given in each stroke. | `add` |
-| `update` | `strokes` | `can_write` | Replaces existing strokes with the given full strokes (same `id`), keeping each stroke's `n`. Unknown IDs and unchanged strokes are ignored; invalid strokes are skipped, and an operation with no valid stroke is rejected. The operation carries the result, not a change, so applying it twice changes nothing; senders keep their local copy when their own `update` comes back. Used by the lasso to move and resize ink. | `update`, changed strokes only |
+| `update` | `strokes` | `can_write` | Text boxes are merged first; see [Merging text boxes](#merging-text-boxes). Replaces existing strokes with the given full strokes (same `id`), keeping each stroke's `n`. Unknown IDs and unchanged strokes are ignored; invalid strokes are skipped, and an operation with no valid stroke is rejected. The operation carries the result, not a change, so applying it twice changes nothing; senders keep their local copy when their own `update` comes back. Used by the lasso to move and resize ink. | `update`, changed strokes only |
 | `remove` | `ids` | `can_write` | Removes the listed strokes; unknown IDs are ignored. At most 5000 IDs. | `remove` |
 | `mask` | `masks`: `[{id, m}]` | `can_write` | Replaces each stroke's mask with `m`; an empty `m` removes the mask. Unknown IDs and unchanged masks are ignored. | `mask`, changed entries only |
 | `clear` | — | `can_write` and `can_clear` | Removes all strokes. Ignored on an empty board. | `clear` |
@@ -346,33 +348,44 @@ Stroke fields and limits: [format.md](format.md#stroke-fields). Mask format: [fo
 - **Undo.** Undo and redo run on the client. The client applies the change locally at once and sends the equivalent `remove`, `restore` or `mask`. Undo therefore works offline. Undoing `clear` sends `restore`.
 - **Shape recognition.** A straightened stroke is committed as an ordinary `add` with the same `id` as its live ink; its points lie on the line from the first to the last sample and keep their pressure. The handwritten stroke is never sent unless the user undoes: the client records two undo steps, "added the handwritten stroke" and "replaced it with the line". The first undo sends `remove` for the line and `restore` for the handwritten stroke (new `id`, the line's `n`); the second sends `remove`. No new operation is needed, so older clients follow along.
 - **Order.** Each connection receives `ack` and `op` messages in increasing `seq` order. When an `update` or `mask` from another device arrives, local changes to the same stroke that have no `ack` yet are therefore later in the order: the client applies the received operation and then its own changes again, so that all devices end up equal.
-- **Duplicates.** `add` and `restore` ignore stroke IDs that already exist and still send `ack`, so resending after a reconnect is safe.
+- **Duplicates.** Each `cid` is applied once; when it arrives again it is only acknowledged. Resending an `add` therefore does not bring back content deleted in the meantime, and resending a `clear` does not clear what others wrote afterwards. The server remembers the last 20000 (`APPLIED_HISTORY`) in memory only; after a restart it handles them as new. Even then, `add` and `restore` ignore stroke IDs that already exist, and text boxes are merged against `base`, so nothing is doubled. Exception: on a connection that never sent `pending` (pages up to 1.3), a `cid` that arrives again on the same connection is applied again, because only their second pass is in order.
+- **Old connections.** Operations written to a connection just before the network failed can arrive after the client has moved to a new connection. From the moment a `hello` or `open` lists a `cid` in `pending` and the server has not applied it, only that new connection may deliver it; from the old one it gets `"rejected":"stale"` and is not applied. Broadcasts leave out the sending connection, not the device, so a device's new connection hears about changes applied from its old one.
 - **Invalid data.** Invalid values are dropped or clamped (see [format.md](format.md#stroke-fields)). One invalid message never closes the connection.
 - **Long strokes.** A stroke over 20000 points is dropped as a whole, not truncated. The client splits a longer stroke at commit (`stroke.js` `splitLongStroke`, `MAX_STROKE_POINTS` = 20000): adjacent pieces share one sample point, all ends are round, no `cut` is set, the pieces are sent in one `add` and undone as one step.
 - **Full masks.** `mask` carries the complete current mask of each stroke, not a delta. A full mask is correct after reconnection and under any delivery order.
 - **Erase batching.** During an erase drag the client collects operations and sends them once per animation frame, in the order `remove`, `restore`, `mask`.
 
-### Text boxes edited offline
+### Merging text boxes
 
-An `update` carries a whole text box, and the later arrival replaces the earlier one. While devices are connected, the editing lock ensures that only one of them edits a box. It cannot hold back a device that is offline, so an `update` made offline (or still without an acknowledgement when the connection was lost) carries one more field:
+An `update` carries a whole text box. While devices are connected, the editing lock ensures that only one of them edits a box. It cannot hold back a device that is offline, or one that has not noticed yet that the network is gone. Every `update` and `remove` that touches text boxes therefore carries the whole box as it was before the edit:
 
 ```jsonc
-{"t":"op","cid":"k3m9x0a1b2c4-m1x2y3-9","op":{"op":"update","strokes":[{"id":"t1","tool":"text","x":"Buy milk and eggs",...}]},
- "late":{"base":{"t1":"Buy milk"},"fork":"k3m9x0a1b2c4-m1x2y3-8"}}
+{"t":"op","cid":"k3m9x0a1b2c4-m1x2y3-9",
+ "op":{"op":"update","strokes":[{"id":"t1","tool":"text","x":"Buy milk and eggs",...}]},
+ "base":{"t1":{"id":"t1","tool":"text","x":"Buy milk",...}}}
 ```
 
-`base` holds the text of each box before the edit, and `fork` is the `cid` of the first edit of that box in this offline period. The server (`inksync/latetext.py`) compares `base` with the text now on the board:
+`base` holds only the boxes in this message. The server (`inksync/textmerge.py`) merges three versions: the one before the edit (`base`), the one now on the board, and the one in the message. The result is always in the original box:
 
-| On the board now | This edit changed the text | This edit only moved or restyled the box |
+| Part | Rule |
+| --- | --- |
+| Text | Merged by character. Edits in different places are all kept. Insertions in the same place stand next to each other, the earlier arrival first. If both sides wrote the same, or one insertion begins with the other, it counts once and the longer one stays. Characters deleted by one side and untouched by the other are deleted |
+| Bold | Follows its characters, each merged on its own |
+| Position (`x0` and `y0` together), width, height, font size, colour, automatic width | Each merged on its own; if both sides changed one, the later arrival counts |
+| `br` | Kept when the layout equals one of the two versions; otherwise left out, and the editing device measures the text and sends it again |
+
+| On the board now | `update` | `remove` |
 | --- | --- | --- |
-| The text of `base`, or the same text as this edit | Replaced | Replaced |
-| The box was deleted | The box stays, as this edit left it (broadcast as `add`) | Ignored |
-| Text written by someone else later | The other text stays in place; this edit becomes a new box below it (broadcast as `add`) | The other text stays |
+| Same as `base` | Applied | Deleted |
+| Changed by someone else | Merged | The box stays |
+| Deleted | If the edit changed anything, the box stays, at its old place in the stacking order (broadcast as `add`); otherwise nothing happens | No change |
 
-- The new box's ID is `"t"` plus the first 24 hex digits of the SHA-256 of the original ID and `fork`. Later edits of the same offline period go on in that box, and resending does not create another.
-- Other strokes in the same operation are handled as usual. The result can be one `update` and one `add`, each with its own `seq`; the `ack` carries the latter.
-- On a conflict the `ack` carries `forked`: `[{"from":"t1","to":<new ID or null>,"kept":<the original box as it is now, or null>,"stroke":<new box>}]`. The client shows the other text in the original box, draws the new box, and an open editor continues in the new box.
-- Without `late` (edits made while connected, and old pages) the previous rules apply: existing boxes are replaced and unknown IDs are ignored. Servers up to 1.3 ignore `late` and `pending`.
+- When the result differs from what was sent, the `ack` carries `boxes`: `{"t1":<the box as it is now, or null>}`. The client takes it over and applies its later unacknowledged edits on top.
+- One edit can become an `update` and an `add`, each with its own `seq`. The first is sent as an `op` message to every connection, the sender included; the second is in the `ack`.
+- When `board` is not the connection's current board, the `ack` has no `boxes`, and no `op` if the message carried `base`: what others wrote on that board is not revealed.
+- If the merged text exceeds 20000 characters, the reply is `"rejected":"error"` and the content stays on the device.
+- The web page (`textmerge.js`) uses the same algorithm to compute the result in advance and to merge its unacknowledged edits into changes from others. `packages/inksync/tests/fixtures/textmerge.json` checks both implementations.
+- Without `base` (pages up to 1.3) the previous rules apply: existing boxes are replaced and unknown IDs are ignored. Servers up to 1.3 ignore `base`, `covers` and `pending`, and the later arrival replaces the earlier one.
 
 ## Acknowledgements
 
@@ -385,12 +398,13 @@ The server answers every `op` message with exactly one `ack` to the sender; `boa
 | Invalid | The same plus `"rejected":"invalid"` |
 | Not allowed by the policy, or read-only connection | The same plus `"rejected":"denied"` |
 | Read-only board | The same plus `"rejected":"locked"` |
+| Being resent by the client on another connection | The same plus `"rejected":"stale"` |
 | Deleted board | The same plus `"rejected":"deleted"`; the deleted board is not loaded or written back because of it |
 | Server error while handling | The same plus `"rejected":"error"` |
 
 On `ack` the client removes `cid` from the outbox and applies the returned `op` (`net.js` `_ack`), so the sender's board matches the server's normalized result.
 
-On an `ack` with `rejected`, the client emits the `rejected` event with the operation. An ink operation rejected with `locked` or `error`, or with `denied` on a board that is not the current one, stays in the outbox (`held` is true in the event) and is sent again after every snapshot and when the board stops being read-only. An `add`, `restore` or `update` rejected with `deleted` also stays, but is not sent again. Any other rejected operation is removed, and the client fetches the whole current board again, so its display matches the server. A duplicate is not a rejection: resending after a reconnect is normal.
+On an `ack` with `rejected`, the client emits the `rejected` event with the operation. An ink operation rejected with `locked` or `error`, or with `denied` on a board that is not the current one, stays in the outbox (`held` is true in the event) and is sent again after every snapshot and when the board stops being read-only. An `add`, `restore` or `update` rejected with `deleted` also stays, and is tried again when a snapshot of the same board arrives. Any other rejected operation is removed, and the client fetches the whole current board again, so its display matches the server. A duplicate is not a rejection: resending after a reconnect is normal.
 
 > **Warning**
 > The client skips its own `mask` operations when they return in an `ack` (`pad.js` `applyOp`, `context.mine`). The local mask may already have grown since the operation was sent; applying the older full mask would undo the newer erasing. For this reason the server limit `MAX_MASK_SEGMENTS` (1024) must accept every mask the client can produce (`MASK_LIMIT` = 400); `tests/test_models.py` checks this.
@@ -406,7 +420,7 @@ The client records the last `seq` and `epoch` it received and sends them in `hel
 | The opened board is the requested `board`, `epoch` matches, `since` is an integer ≥ 0, and the history covers every operation after `since` | `sync` with the missing operations (empty if none) |
 | Any other case: different board, different `epoch`, missing `since`, or history no longer covers `since` | `init` with the full board |
 
-A new `epoch` is generated each time the server process loads a board into memory. Its form is `<random>-<signature>`: the signature is computed from the key of the space (`epoch_key` in `space.json`) and the board id, so only the server can issue and check it. Clients treat it as an opaque string. `seq` restarts at 0 after a server restart; without `epoch`, a client with an older, larger `seq` would think the board had not changed. When `epoch` changes, the client receives a full snapshot.
+A new `epoch` is generated each time the server process loads a board into memory. Its form is `<random>.<time issued>-<signature>`: the signature is computed from the key of the space (`epoch_key` in `space.json`) and the board id, so only the server can issue and check it. Clients treat it as an opaque string. `seq` restarts at 0 after a server restart; without `epoch`, a client with an older, larger `seq` would think the board had not changed. When `epoch` changes, the client receives a full snapshot. If a board stays loaded, opening it replaces an `epoch` older than one day, so the 30 days for late ink count from the last time the board was opened.
 
 A board with no connections and no unsaved changes for a while is unloaded from memory (120 s by default), keeping only `(epoch, seq)`. When it is loaded again it keeps that pair, so a client at the latest `seq` gets an empty `sync`, and a client behind gets `init` because the operation history is gone.
 
@@ -460,7 +474,7 @@ Every inksync connection has an identity (`Principal`: `id`, `local`, `address`,
 | Method | Used for |
 | --- | --- |
 | `can_open`, `can_create`, `create_limit` | Opening and creating boards (`hello`, `open`, and an `op` for a board other than the current one) |
-| `can_deliver_late` | Late ink for a board that `can_open` refuses (see [Operations](#operations)) |
+| `can_deliver_late` | Late ink for a board that `can_open` refuses, asked only if the device opened it within 30 days (see [Operations](#operations)) |
 | `can_write` | `add`, `restore`, `remove`, `mask`, `live` |
 | `can_clear` | `clear` |
 | `can_edit_meta`, `protected_data_keys` | `meta` |

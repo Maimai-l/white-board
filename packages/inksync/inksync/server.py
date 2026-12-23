@@ -201,7 +201,13 @@ class Session:
             return  # 未握手前只接受 hello
         if kind == "op":
             await hub.handle_op(
-                conn, msg.get("board"), msg.get("op"), msg.get("cid"), msg.get("epoch"), msg.get("late")
+                conn,
+                msg.get("board"),
+                msg.get("op"),
+                msg.get("cid"),
+                epoch=msg.get("epoch"),
+                base=msg.get("base"),
+                covers=msg.get("covers"),
             )
         elif kind == "live":
             if conn.readonly or conn.board is None or hub.is_deleted(conn.board):
@@ -290,7 +296,7 @@ class Session:
         )
         extra = {
             "v": PROTOCOL,
-            "server": server_field(),
+            "server": {**server_field(), "run": hub.run},
             "client": client_id,
             "info": dict(self.info(self.request)) if self.info else {},
         }

@@ -35,6 +35,7 @@ import {
 import { reportError, reportNote } from "/inksync/report.js";
 import { transformStroke } from "/inksync/selection.js";
 import { strokeBBox } from "/inksync/stroke.js";
+import { mergeBox, mergeText, sameBox } from "/inksync/textmerge.js";
 import { SIZE_STEPS, TEXT_COLORS, TextFormatBar } from "./text-format.js";
 
 const SVG = "http://www.w3.org/2000/svg";
@@ -197,9 +198,14 @@ export class TextTool {
     });
     // 别的设备换了白板：没同步完的字先写进原来那块
     app.on("leave", () => this.finish());
-    app.on("synced", () => this.onSynced());
-    app.on("forking", ({ from }) => this.flush(from));
-    app.on("forked", (forked) => this.onForked(forked));
+    app.on("synced", () => this.onBoardChange());
+    app.on("rebased", ({ id, from, to }) => {
+      const session = this.session;
+      if (!session || session.id !== id || !session.before) return;
+      session.before = stripCache(mergeBox(from, to, session.before));
+      session.rebased = true;
+    });
+    app.on("merged", ({ ids }) => this.relayout(ids));
     app.on("meta", () => {
       this.next = {};
       this.idle = null;
@@ -975,14 +981,12 @@ export class TextTool {
       stroke,
       before: before ? stripCache(before) : null,
       sent: !!before,
-      synced: before ? before.x : null, // 这台最后见到、或者最后发出去的字，见 onSynced
+      base: before ? stripCache(before) : null, // 编辑器里的字是从白板上这个样子改出来的，见 rebase
     };
     this.app.renderer.setHidden([stroke.id]);
     const editor = this.editor;
     editor.hidden = false;
-    fillRuns(editor, stroke);
-    // 以换行结尾的字：最后一个空行要垫一个 <br> 才看得见（readEditor 读的时候不算它）
-    if ((stroke.x || "").endsWith("\n")) editor.append(document.createElement("br"));
+    this.fill(stroke);
     this.place();
     editor.focus({ preventScroll: true });
     this.placeCaret(clientPoint);
@@ -990,6 +994,12 @@ export class TextTool {
     this.renderSelection();
     this.keepVisible();
     this.app.emit("textediting", { id: stroke.id });
+  }
+
+  fill(stroke) {
+    fillRuns(this.editor, stroke);
+    // 以换行结尾的字：最后一个空行要垫一个 <br> 才看得见（readEditor 读的时候不算它）
+    if ((stroke.x || "").endsWith("\n")) this.editor.append(document.createElement("br"));
   }
 
   placeCaret(clientPoint) {
@@ -1114,6 +1124,7 @@ export class TextTool {
 
   /** 把编辑中的字发出去（不记撤销）。空的新框还没发过，就先不发。 */
   sync() {
+    this.rebase();
     const session = this.session;
     if (!session || this.composing) return;
     const stroke = withBreaks(session.stroke);
@@ -1121,7 +1132,7 @@ export class TextTool {
     const first = !session.sent;
     session.sent = true;
     session.stroke = stroke;
-    session.synced = stroke.x;
+    session.base = stroke;
     this.app.previewStrokes([stroke]);
     if (first) this.app.emit("textediting", { id: stroke.id }); // 新框发出去了：报给别的设备
   }
@@ -1133,6 +1144,7 @@ export class TextTool {
     clearTimeout(this.syncTimer);
     this.syncTimer = 0;
     this.composing = false;
+    this.rebase();
     let final = session.stroke;
     try {
       final = withBreaks(this.current());
@@ -1171,59 +1183,45 @@ export class TextTool {
     this.finish();
   }
 
-  /** 断线时一直在编辑的框，期间别人改了字：这台写的已经在新框 ``to`` 里（见 pad.js 的 onForked）。 */
-  onForked({ from, to }) {
+  /**
+   * 正在编辑的框，白板上的那份变了（断线期间别人改过，连上之后合进来的）：把变了的地方并进编辑器。
+   * 光标留在原来那个字的后面；正在选字的拼音先不动，选完再并。
+   */
+  rebase() {
     const session = this.session;
-    if (!session || session.id !== from) return;
-    const twin = to && this.app.state.byId.get(to);
-    if (!twin) {
-      // 这台没写字：编辑器里还是旧字，关掉，留别人写的
-      this.closeEditor();
-      return;
+    const now = session && session.base ? this.app.state.byId.get(session.id) : null;
+    if (!now || this.composing || sameBox(session.base, now)) return;
+    const mine = this.current();
+    const { base } = session;
+    const next = mergeBox(base, now, mine);
+    // 撤销只退回这台写的
+    if (session.before && !session.rebased) session.before = stripCache(mergeBox(base, now, session.before));
+    session.rebased = false;
+    session.base = stripCache(now);
+    session.stroke = next;
+    if (next.x !== mine.x || String(next.b || "") !== String(mine.b || "")) {
+      const { caret } = mergeText(base, now, mine);
+      const range = selectionIn(this.editor);
+      this.fill(next);
+      if (range) select(this.editor, caret(range[0]), caret(range[1]));
     }
-    // 接着打的字进新框。编辑器里的字比已经送到的多，只换编号和位置；synced 不动：它是最后发出去的那一步，
-    // 可能还没收到回执，新框里过一会儿就是它
-    const [left, top, , right, bottom] = session.stroke.p;
-    const [x, y] = twin.p;
-    session.id = to;
-    session.stroke = { ...session.stroke, id: to, p: [x, y, 0, x + right - left, y + bottom - top, 0] };
-    session.before = stripCache(twin);
-    this.app.renderer.setHidden([to]);
     this.place();
     this.renderSelection();
-    this.app.emit("textediting", { id: to });
+    if (!sameBox(next, now)) this.onInput();
   }
 
   /**
-   * 重新连上了。断线期间编辑器一直开着，框里却已经是别人写的字：没打过字就关掉编辑器，显示别人写的；
-   * 打了还没发的，挪到下面一个新框里接着打。
+   * 合并出来的字，框的大小、换行的位置要量过字才知道，服务端量不了：由改它的这台量好再发一次。
    */
-  onSynced() {
-    const session = this.session;
-    const now = session && session.sent ? this.app.state.byId.get(session.id) : null;
-    if (!now || now.x === session.synced) return;
-    if (this.current().x === session.synced) {
-      this.closeEditor();
-      return;
+  relayout(ids) {
+    const fixed = [];
+    for (const id of ids) {
+      const stroke = this.app.state.byId.get(id);
+      if (!stroke || !isText(stroke) || (this.session && this.session.id === id)) continue;
+      const next = withBreaks(stroke);
+      if (!sameBox(next, stroke) || String(next.br || "") !== String(stroke.br || "")) fixed.push(next);
     }
-    const [left, top, , right, bottom] = session.stroke.p;
-    const y = strokeBBox(now).y1 + PAD_Y * 2;
-    session.id = uid(12);
-    session.stroke = { ...session.stroke, id: session.id, p: [left, y, 0, right, y + bottom - top, 0] };
-    Object.assign(session, { before: null, sent: false, synced: null });
-    this.app.renderer.setHidden([session.id]);
-    this.place();
-    this.sync();
-  }
-
-  /** 编辑器里还没发出去的字现在就发，正在选字的拼音也算：选完之后会再发一次。 */
-  flush(id) {
-    const session = this.session;
-    if (!session || session.id !== id || !this.app.state.byId.has(id)) return;
-    const stroke = withBreaks(this.current());
-    if (!stroke.x || stroke.x === this.app.state.byId.get(id).x) return;
-    session.synced = stroke.x;
-    this.app.previewStrokes([stroke]);
+    if (fixed.length) this.app.previewStrokes(fixed);
   }
 
   /** 收起编辑器，不写回任何东西。 */
@@ -1238,11 +1236,15 @@ export class TextTool {
     this.app.emit("textediting", { id: null });
   }
 
-  /** 别的设备删掉了正在编辑的框：不再编辑，也不把它加回来。 */
+  /**
+   * 白板变了。别的设备删掉了正在编辑的框：不再编辑，也不把它加回来；还有没发出去的字时留着，当成新框再发。
+   */
   onBoardChange() {
     const session = this.session;
     if (!session || !session.sent) return;
-    if (!this.app.state.byId.has(session.id)) this.closeEditor();
+    if (this.app.state.byId.has(session.id)) this.rebase();
+    else if (session.base && this.current().x === session.base.x) this.closeEditor();
+    else this.onInput();
   }
 
   /**
@@ -1526,6 +1528,45 @@ export class TextTool {
     this.app.updateStrokes([withBreaks(next)]);
     this.renderSelection();
   }
+}
+
+/** 选中的一段在字里的起止位置；光标不在编辑器里时返回 null。 */
+function selectionIn(root) {
+  const selection = getSelection();
+  if (!selection.rangeCount) return null;
+  const range = selection.getRangeAt(0);
+  if (!root.contains(range.startContainer) || !root.contains(range.endContainer)) return null;
+  return [[range.startContainer, range.startOffset], [range.endContainer, range.endOffset]].map(([node, offset]) => {
+    const head = document.createRange();
+    head.setStart(root, 0);
+    head.setEnd(node, offset);
+    const copy = document.createElement("div");
+    copy.append(head.cloneContents(), "\u0001"); // 垫在后面：末尾的换行不会被当成占位的
+    return readEditor(copy).text.indexOf("\u0001");
+  });
+}
+
+/** 选中编辑器里 [start, end) 这一段；里面是刚填好的字（见 fill）。 */
+function select(root, start, end) {
+  const range = document.createRange();
+  range.selectNodeContents(root);
+  range.collapse(false);
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let at = 0;
+  let from = null;
+  let to = null;
+  while (walker.nextNode()) {
+    const node = walker.currentNode;
+    const { length } = node.nodeValue;
+    if (!from && start <= at + length) from = [node, start - at];
+    if (!to && end <= at + length) to = [node, end - at];
+    at += length;
+  }
+  if (from) range.setStart(...from);
+  if (to) range.setEnd(...to);
+  const selection = getSelection();
+  selection.removeAllRanges();
+  selection.addRange(range);
 }
 
 /** 平移一个文字框。 */

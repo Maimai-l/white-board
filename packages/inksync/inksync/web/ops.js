@@ -1,5 +1,7 @@
 // 正式操作（docs/protocol.md「操作」）里和网络、界面都无关的部分。
 
+import { sameBox } from "./textmerge.js";
+
 // 一条操作最多带这么多笔、这么多个编号。1.3 和更早的服务端一条只收前 2000 笔、前 5000 个编号，
 // 多出来的不声不响地丢掉（docs/backlog/033 的 A3）
 const MAX_STROKES = 1000;
@@ -42,4 +44,54 @@ export function splitOp(op) {
   if (!parts.length) return [op];
   parts.push(part);
   return parts.map((list) => ({ ...op, [key]: list }));
+}
+
+/** 一条操作里动了哪些 id；null 表示全部（清空）。 */
+function touched(op) {
+  if (op.op === "clear") return null;
+  const items = op[LISTS[op.op]];
+  return Array.isArray(items) ? items.map((item) => (typeof item === "string" ? item : item.id)) : [];
+}
+
+/**
+ * 待发队列里对同一个文字框连着改的几步并成一步：改之前的样子用第一步的，改成的样子用最后一步的，编号也用
+ * 最后一步的，并掉的编号记在 ``covers`` 里。打几个字存一步，断线时攒了十几步，一步步和别人的改动合并会合
+ * 出不同的结果；并成一步，「打了又撤销」也就等于没改。
+ *
+ * 只并单个文字框的修改、删除、放回，而且后一步是接着前一步改的（中间收到过别人的改动就不是了）。
+ * ``ready(item)``：这一项能不能并。
+ */
+export function mergeOutbox(items, ready) {
+  const out = [];
+  const open = new Map(); // 文字框 id → {at: 在 out 里的位置, now: 这一步之后的样子（删了是 null）}
+  for (const item of items) {
+    const { op, base, board } = item;
+    const ids = touched(op);
+    const id = ids && ids.length === 1 ? ids[0] : null;
+    const chain = id === null ? null : open.get(id);
+    const stroke = op.strokes ? op.strokes[0] : null;
+    const follows = chain && ready(item) && out[chain.at].board === board;
+    const before = base && base[id];
+    let next = null;
+    if (follows && chain.now && before && sameBox(before, chain.now)) {
+      if (op.op === "update") next = { op, now: stroke };
+      if (op.op === "remove") next = { op, now: null };
+    } else if (follows && !chain.now && op.op === "restore") {
+      next = { op: { op: "update", strokes: [stroke] }, now: stroke };
+    }
+    if (next) {
+      const first = out[chain.at];
+      const covers = [...(first.covers || []), first.cid, ...(item.covers || [])];
+      out[chain.at] = { ...first, cid: item.cid, op: next.op, covers };
+      chain.now = next.now;
+      continue;
+    }
+    out.push(item);
+    if (ids === null) open.clear();
+    else for (const one of ids) open.delete(one);
+    if (before && ready(item) && (op.op === "update" || op.op === "remove")) {
+      open.set(id, { at: out.length - 1, now: op.op === "update" ? stroke : null });
+    }
+  }
+  return out;
 }

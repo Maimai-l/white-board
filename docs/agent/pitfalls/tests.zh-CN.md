@@ -24,4 +24,8 @@
 - **`context.set_offline(True)` 不会马上切断已经连上的 WebSocket**：之后写的还送得出去，测的就不是断线。用 `support.go_offline`
   （另外 `whiteboard.net.ws.close()`，再等 `net.status === 'offline'`）；要测「回执都到了之后才断」，断之前先 `support.wait_delivered`。
 - **白板库里打开一块白板要双击**；iPad 重新打开时把内容居中，要在截图上找墨迹就画在屏幕正中。
+- **断线有两种，都要测**：`go_offline` 是页面马上知道；`gate.freeze()` 是网断了页面还不知道，约 10 秒里写的都进了旧连接。
+  还有一种是旧连接里的数据在重连之后才到：`gate.strand()`、`gate.deliver_stranded()`。
+- **页面代码能在 node 里成批跑**：`tests/fault/` 几百轮随机的断线、重发几分钟就跑完，比开浏览器快得多；改了 `net.js`、`pad.js`
+  的同步先跑它：`WB_FAULT_ROUNDS=300 python -m pytest tests/fault/test_page_sessions.py`。
 - **macOS 上绑定了却没在听的端口不会拒绝连接，是默默丢掉**（Linux 会拒绝）：要模拟「应用退出」就得把端口真的放掉（`gate.py` 的 `refuse`）。

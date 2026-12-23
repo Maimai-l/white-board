@@ -8,13 +8,16 @@
 //   sendLive(msg)          实时笔迹，丢了无妨
 //   sendOp(op, from)       正式操作，返回 cid；收到回执前留在 outbox 里。from 是写它的那块白板
 //                          {board, epoch, transient, base}，board、epoch 省略时是现在这块。base 是
-//                          改文字框之前的字 {编号: 字}，见 _bind
+//                          改掉、删掉的文字框原来的样子 {编号: 文字框}，服务端用它合并别人的改动
 //   restoreOutbox(items)   把上次没发出去的操作放回 outbox
 //   close()                停止同步
 //   outbox / boardId / lastSeq / epoch / status   手写板读写的状态
+//   merges                 服务端会不会合并文字框（1.3 和更早的不会）
 //
 // Net 是 WebSocket 实现：断线重连、按序号补齐、离线操作排队。LocalTransport 不连任何
 // 服务器，内容由宿主通过手写板的事件自行保存。
+
+import { mergeOutbox } from "./ops.js";
 
 export const PROTOCOL = 2;
 // 服务端可能不声不响地没了：Mac 睡着、网络断开、应用卡住时，连接不会报错也不会关闭。浏览器自己要
@@ -54,9 +57,13 @@ export class Net {
     this.boardId = this.target.follow ? null : this.target.board || null;
     this.lastSeq = 0;
     this.epoch = null;
-    // [{cid, board, op, epoch?, transient?, base?, fork?, late?, held?}]：尚未收到回执的操作，重连后按序重发。
-    // held 是服务端不收的原因：内容留着，见 _hold
+    // [{cid, board, op, epoch?, transient?, base?, covers?, run?, link?, held?}]：尚未收到回执的操作，重连后按序重发。
+    // held 是服务端不收的原因：内容留着，见 _hold；covers 是并进这一条的操作编号；run、link 是发给了服务端的
+    // 哪一次运行、从哪条连接发的
     this.outbox = [];
+    this.merges = true;
+    this.run = null; // 现在这个服务端进程的编号
+    this._link = 0; // 第几条连接
     this.opCounter = 0;
     this.status = "offline";
     this.attempt = 0;
@@ -109,7 +116,6 @@ export class Net {
     const ws = this.ws;
     this.ws = null;
     this._joined = false;
-    for (const item of this.outbox) item.late = true; // 送没送到不知道，重发时算断线时改的
     if (!ws) return;
     ws.onopen = ws.onmessage = ws.onclose = ws.onerror = null;
     try {
@@ -149,6 +155,8 @@ export class Net {
   }
 
   _hello() {
+    this._link += 1;
+    this._loading = true;
     const target = this.target;
     const msg = {
       t: "hello",
@@ -223,17 +231,23 @@ export class Net {
     const snapshot = kind === "init" || kind === "sync" || kind === "switch";
     if (snapshot) {
       this._joined = true;
+      this._loading = false;
       this.attempt = 0;
-      this._dropApplied(msg.applied);
+      if (msg.server) {
+        this.run = msg.server.run || null;
+        this.merges = !!this.run;
+      }
       if (msg.board && msg.board.id) this.boardId = msg.board.id;
+      this._settlePending(msg.applied);
       if (msg.epoch) this.epoch = msg.epoch;
       if (typeof msg.seq === "number") this.lastSeq = msg.seq;
       this._setStatus("online");
     } else if (kind === "op" && msg.op && typeof msg.op.seq === "number") {
       if (!msg.board || msg.board === this.boardId) this.lastSeq = msg.op.seq;
     }
+    if (kind === "error") this._loading = false; // 没换成，还在原来那块
     this.onMessage(msg);
-    if (snapshot) this._flush();
+    if (snapshot || kind === "error") this._flush();
   }
 
   _scheduleReconnect() {
@@ -293,6 +307,7 @@ export class Net {
     if (create) msg.create = create;
     if (readonly) msg.readonly = true;
     msg.pending = this._pending();
+    this._loading = true;
     if (this.refused) {
       this.retry();
       return;
@@ -312,42 +327,41 @@ export class Net {
     const item = { cid, board, op };
     if (epoch) item.epoch = epoch;
     if (transient) item.transient = true;
-    if (base) this._bind(item, base);
+    if (base) item.base = base;
     this.outbox.push(item);
     this.onOutboxChange(this.outbox);
-    this._sendItem(item);
+    if (this._ready()) this._sendItem(item);
     return cid;
   }
 
   /**
-   * 文字框的改动记着改之前的字（``base``）。断线时改的（``late``）连同它一起发，服务端比一比就知道
-   * 期间别人有没有改过、删过（docs/protocol.md「断线时改的文字框」）。
-   *
-   * 前一步断线时改的还没收到回执，这一步就跟着算同一次（同一个 ``fork``）：服务端把前一步放进了新框的话，
-   * 这一步也进那个新框。
+   * 白板的内容到了才发：攒着的要先发，这时新写的抢在前面，先后就乱了；而且内容到了之后整个队列会发一遍，
+   * 服务端同一个操作只做第一次，留下的就是乱的那次。
    */
-  _bind(item, base) {
-    item.base = base;
-    item.fork = item.cid;
-    item.late = !this._joined;
-    for (const one of this.outbox) {
-      if (!one.late || !one.base || one.board !== item.board) continue;
-      if (!Object.keys(base).some((id) => id in one.base)) continue;
-      item.late = true;
-      item.fork = one.fork;
-    }
+  _ready() {
+    return this.joined && !this._loading;
   }
 
-  /** 没收到回执的操作编号：问服务端哪些其实已经算过了。 */
+  /** 没收到回执的操作编号：问服务端哪些其实已经收过了。 */
   _pending() {
     return this.outbox.filter((item) => item.held !== "deleted").map((item) => item.cid);
   }
 
-  /** 服务端已经算过、只是回执没到的：不再发。 */
-  _dropApplied(cids) {
-    if (!Array.isArray(cids) || !cids.length) return;
-    const done = new Set(cids);
-    this.outbox = this.outbox.filter((item) => !done.has(item.cid));
+  /**
+   * 快照到了，重发之前先理一遍。``applied``：服务端答复我们问的那些里，哪些已经收过、只是回执没到，不再发。
+   * 剩下的确实没收过，对同一个文字框连着改的几步并成一步，这样和别人的改动只合一次。发给上一次运行的
+   * 服务端、它重启后说不清收没收过的不并，照原样一步步重发；已经从这条连接上发出去的也不并。
+   */
+  _settlePending(applied) {
+    // 白板删除时没收下的：同一块白板又打开了，再试一次
+    for (const item of this.outbox) {
+      if (item.held === "deleted" && item.board === this.boardId) item.held = "again";
+    }
+    if (!Array.isArray(applied) || !this.outbox.length) return;
+    const done = new Set(applied);
+    const left = this.outbox.filter((item) => !done.has(item.cid));
+    const ready = ({ held, run, link }) => held !== "deleted" && link !== this._link && (!run || run === this.run);
+    this.outbox = mergeOutbox(left, ready);
     this.onOutboxChange(this.outbox);
   }
 
@@ -356,23 +370,22 @@ export class Net {
     const board = item.board || this.boardId;
     const msg = { t: "op", cid: item.cid, board, op: item.op };
     if (item.epoch && board !== this.boardId) msg.epoch = item.epoch;
-    if (item.late && item.base) msg.late = { base: item.base, fork: item.fork };
-    this.send(msg);
+    if (item.base) msg.base = item.base;
+    if (item.covers) msg.covers = item.covers;
+    if (this.send(msg)) Object.assign(item, { run: this.run || "?", link: this._link });
   }
 
   restoreOutbox(items) {
     if (!Array.isArray(items) || !items.length) return;
     const known = new Set(this.outbox.map((item) => item.cid));
     for (const item of items) {
-      if (item && item.cid && item.op && !known.has(item.cid)) this.outbox.push({ ...item, late: true });
+      if (item && item.cid && item.op && !known.has(item.cid)) this.outbox.push({ ...item, link: 0 });
     }
     this._flush();
   }
 
   _ack(msg) {
     const item = this.outbox.find((one) => one.cid === msg.cid) || null;
-    // 这一项还在队列里时就处理：这时候接着写的字和它算同一次（见 _bind）
-    if (msg.forked && item) this.onMessage({ t: "forked", board: item.board, cid: item.cid, forked: msg.forked });
     const again = !!(item && item.held);
     const held = !!item && !!msg.rejected && this._hold(item, msg.rejected);
     if (item) {
@@ -383,15 +396,15 @@ export class Net {
     if (typeof msg.seq === "number" && board === this.boardId) this.lastSeq = Math.max(this.lastSeq, msg.seq);
     if (msg.rejected && item) {
       this.onMessage({ t: "rejected", board, op: item.op, reason: msg.rejected, held, again });
-    } else if (msg.op) {
-      this.onMessage({ t: "op", op: msg.op, src: this.clientId, mine: true, board });
+    } else if (msg.op || msg.boxes) {
+      this.onMessage({ t: "op", op: msg.op || null, src: this.clientId, mine: true, board, boxes: msg.boxes || null });
     }
     this._settle();
   }
 
   /**
    * 服务端不收这一项：要不要留在队列里。留下的（``held`` 记着原因）下次收到快照时再发一次：
-   * 回到那块白板、解除只读、Mac 换了新版本之后就收了。白板已经删除的不再发，内容还在。
+   * 回到那块白板、解除只读、Mac 换了新版本之后就收了。白板已经删除的，等这块白板又打得开时再发。
    *
    * 不留的照旧丢掉：清空、改元数据；临时白板的；正显示着的白板不让写（宿主的规则，接口文档写明重新载入）；
    * 内容不合法的（再发也一样）。
@@ -411,11 +424,16 @@ export class Net {
 
   /** 白板解除了只读：留着的再发一次。 */
   retryHeld() {
+    if (!this._ready()) return; // 内容到了会一起发
     for (const item of this.outbox) if (item.held && item.held !== "deleted") this._sendItem(item);
   }
 
+  /** 把没发的都发出去。已经从这条连接上发过的不用再发：连接没断就一定按顺序送到。 */
   _flush() {
-    for (const item of this.outbox) if (item.held !== "deleted") this._sendItem(item);
+    if (!this._ready()) return;
+    for (const item of this.outbox) {
+      if (item.held ? item.held !== "deleted" : item.link !== this._link) this._sendItem(item);
+    }
     this._settle();
   }
 

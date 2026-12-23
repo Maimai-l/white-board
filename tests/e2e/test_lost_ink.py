@@ -114,11 +114,18 @@ def test_ink_written_offline_survives_a_restart_of_the_mac_app(browser, server, 
     wait_strokes(mac, 3)
 
 
-def test_ink_the_mac_refuses_is_kept_and_said_and_sent_later(browser, server, monkeypatch):
-    """Mac 上是旧版本，还是不收换白板之前写的：iPad 说出来，内容留着，回到那块白板时送到。"""
+@pytest.mark.parametrize("why", ["old version", "a month ago"])
+def test_ink_the_mac_refuses_is_kept_and_said_and_sent_later(browser, server, monkeypatch, why):
+    """Mac 上是旧版本，还是不收换白板之前写的；或者那是一个多月前打开的：iPad 说出来，内容留着，回到那块
+    白板时送到。"""
+    from inksync import hub as inksync_hub
+
     from whiteboard.hub import WhiteboardPolicy
 
-    monkeypatch.setattr(WhiteboardPolicy, "can_deliver_late", lambda *_args: False)
+    if why == "old version":
+        monkeypatch.setattr(WhiteboardPolicy, "can_deliver_late", lambda *_args: False)
+    else:
+        monkeypatch.setattr(inksync_hub, "EPOCH_TTL", -1)
     mac, ipad = open_mac(browser, server.port), remote_ipad(browser, server.port)
     old = current(mac)
     go_offline(ipad)
@@ -203,6 +210,46 @@ def test_a_stroke_in_progress_stays_on_its_board_when_the_mac_changes_boards(bro
     pick_board(mac, old)
     wait_strokes(mac, 1)
     assert x_span(mac) == pytest.approx(300, abs=5), "只剩前半截"
+
+
+def test_a_stroke_the_system_interrupted_does_not_continue_on_the_next_board(browser, server):
+    """写到一半换了白板，系统又把这一笔打断（来了通知）：笔还按着，后半截不能画到新的那块上。"""
+    mac, ipad = open_mac(browser, server.port), remote_ipad(browser, server.port)
+    old = current(mac)
+    begin(ipad)
+    new = new_board(mac)
+    told_to_switch(ipad, new)
+    fire(ipad, "cancel", *HALF[-1])
+    wait_board(ipad, new)
+    lift(ipad)
+    wait_delivered(ipad)
+    assert stroke_count(ipad) == 0, "后半截画到了新白板上"
+    pick_board(mac, old)
+    wait_strokes(mac, 1)
+
+
+def test_ink_still_being_written_is_not_shown_live_on_the_next_board(browser, server):
+    """写到一半换了白板，接着写的那一段不发实时笔迹：看着新白板的 Mac 上不会闪出来。"""
+    mac, ipad = open_mac(browser, server.port), remote_ipad(browser, server.port)
+    old = current(mac)
+    mac.evaluate("""() => {
+      const { net } = whiteboard, { onMessage } = net;
+      window.live = [];
+      net.onMessage = (msg) => { if (msg.t === 'live') live.push([net.boardId, msg.phase]); onMessage(msg); };
+    }""")
+    begin(ipad)
+    mac.wait_for_function("() => live.length > 1")
+    new = new_board(mac)
+    told_to_switch(ipad, new)
+    for x, y in REST:
+        fire(ipad, "move", x, y)
+        ipad.evaluate("() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)))")
+    lift(ipad, REST[-1:])
+    wait_board(ipad, new)
+    wait_delivered(ipad)
+    pick_board(mac, old)
+    wait_strokes(mac, 1)
+    assert not mac.evaluate("(id) => live.filter(([board]) => board === id)", new)
 
 
 def test_an_unfinished_stroke_is_kept_when_the_pen_never_reports_lifting(browser, server):

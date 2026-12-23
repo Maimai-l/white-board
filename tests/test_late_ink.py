@@ -7,6 +7,8 @@
 from __future__ import annotations
 
 import asyncio
+import itertools
+import time
 from contextlib import asynccontextmanager
 
 import pytest
@@ -58,8 +60,11 @@ async def wait_for(ws, kinds):
             return msg
 
 
-async def send(ws, board, op, epoch=None):
-    msg = {"t": "op", "cid": "c1", "board": board, "op": op}
+cids = itertools.count()
+
+
+async def send(ws, board, op, epoch=None, **extra):
+    msg = {"t": "op", "cid": f"c{next(cids)}", "board": board, "op": op, **extra}
     if epoch is not None:
         msg["epoch"] = epoch
     await ws.send_json(msg)
@@ -182,6 +187,55 @@ def test_ink_from_an_earlier_sketch_does_not_land_in_the_next_one(tmp_path, monk
             ws, _ = await follow(client, "ipad-2")
             assert (await send(ws, board, add("before"), first["epoch"]))["rejected"] == "denied"
             assert [s["id"] for s in await hub.strokes_of(board)] == ["now"]
+
+    run(main())
+
+
+def test_proof_expires_after_thirty_days(tmp_path, monkeypatch):
+    """旧 iPad 上留着的凭据 30 天后不再管用；白板开着很多天时，每次打开都给新的。"""
+
+    async def main():
+        async with app_server(tmp_path, monkeypatch) as (client, hub):
+            now = time.time()
+            ws, init = await follow(client)
+            old, epoch = init["board"]["id"], init["epoch"]
+            await ws.close()
+            monkeypatch.setattr(time, "time", lambda: now + 29 * 86400)
+            assert hub.core.issued(old, epoch)
+            ws, again = await follow(client, "ipad-2")
+            assert again["board"]["id"] == old and again["epoch"] != epoch
+            await move_on(hub)
+            await ws.close()
+            monkeypatch.setattr(time, "time", lambda: now + 31 * 86400)
+            ws, _ = await follow(client, "ipad-3")
+            assert (await send(ws, old, add("late"), epoch))["rejected"] == "denied"
+            assert "rejected" not in await send(ws, old, add("late"), again["epoch"])
+
+    run(main())
+
+
+def test_late_words_do_not_reveal_what_others_wrote_there(tmp_path, monkeypatch):
+    """晚到的字和别人写的合在一起，但这台设备已经看不到那块白板：回执里不能有别人的字。"""
+
+    def text(words):
+        return {"id": "t1", "tool": "text", "color": "#000000", "w": 1, "p": [0, 0, 0, 90, 30, 0], "x": words, "fs": 18}
+
+    async def main():
+        async with app_server(tmp_path, monkeypatch) as (client, hub):
+            ws, init = await follow(client)
+            old, epoch = init["board"]["id"], init["epoch"]
+            await send(ws, old, {"op": "add", "strokes": [text("公开")]})
+            await move_on(hub)
+            await wait_for(ws, ("switch",))
+            hub.core.board(old).apply({"op": "update", "strokes": [text("公开，后来写的私事")]})
+            for op in (
+                {"op": "update", "strokes": [text("我写的公开")]},
+                {"op": "update", "strokes": [text("公开")]},
+                {"op": "remove", "ids": ["t1"]},
+            ):
+                ack = await send(ws, old, op, epoch, base={"t1": text("公开")})
+                assert "rejected" not in ack and "私事" not in str(ack) and not {"op", "boxes"} & set(ack)
+            assert [s["x"] for s in await hub.strokes_of(old)] == ["我写的公开，后来写的私事"]
 
     run(main())
 

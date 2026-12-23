@@ -181,7 +181,7 @@ class Principal:
 | --- | --- |
 | `can_open(who, board_id, meta) -> bool` | True |
 | `can_create(who, board_id, spec) -> bool` | True |
-| `can_deliver_late(who, board_id, meta) -> bool` | False。`can_open` 不许打开这块白板了，但这台设备确实打开过（服务端核对过）：断线时写的、还在路上的笔迹还收不收。只管 `add`、`restore`、`update`、`remove`、`mask`，收之前照样再问 `can_write`。 |
+| `can_deliver_late(who, board_id, meta) -> bool` | False。`can_open` 不许打开这块白板了，但这台设备 30 天内确实打开过（服务端核对过）：断线时写的、还在路上的笔迹还收不收。只管 `add`、`restore`、`update`、`remove`、`mask`，收之前照样再问 `can_write`。 |
 | `can_write(who, meta) -> bool` | True |
 | `can_clear(who, meta) -> bool` | True |
 | `can_edit_meta(who, meta, patch) -> bool` | `who.local` |
@@ -256,7 +256,7 @@ class Principal:
 | `meta` | 元数据 | 白板载入，或元数据变化（本机或其他设备）。 |
 | `change` | `{board}` | 当前白板的笔迹变化（本机或其他设备）。 |
 | `op` | `{board, op}` | 本机发出一个操作。 |
-| `forked` | `{from, to}` | 断线时改的文字框和别人后写的撞上了：`from` 是别人写的样子，这台写的在新框 `to` 里（null：这台没写字，只留别人的）。 |
+| `merged` | `{ids}` | 这台和别的设备同时改过的文字框，已经换成合并后的样子。自己排版文字的宿主要重新量一遍。 |
 | `leave` | `{board}` | 马上要换到另一块白板。这时做的改动还算 `board` 的。别的设备换了白板而本机的笔还按着时，等这一笔写完才换。 |
 | `strokestart`、`strokeend` | 笔画 | 本机一笔开始、结束。 |
 | `view` | `{x, y, scale}` | 本机的视野平移或缩放了（手势、惯性、动画，或代码直接改了 `viewport`）。每帧最多一次。 |

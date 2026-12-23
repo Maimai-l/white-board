@@ -486,6 +486,11 @@ export class InputController {
     if (this.draw) this.endDraw(null, true);
   }
 
+  /** 白板要换了：刚被系统打断的那一笔不再接着写（canResume），不然后半笔会写到新的那块上。 */
+  forget() {
+    this.canceled = null;
+  }
+
   /** Pencil 正在写，或者刚抬起不久。 */
   penActive() {
     if (this.draw && this.draw.type === "pen") return true;

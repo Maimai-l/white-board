@@ -223,12 +223,16 @@ test("不收换白板之前写的：留在队列里，不算同步中，下次�
   assert.equal(net.outbox.length, 0);
 });
 
-test("白板彻底删除了：内容留着，不再发", () => {
+test("白板彻底删除了：内容留着不再发，等同一块白板又打得开时再试", () => {
   writtenBeforeSwitch({ op: "add", n: 1 }, { op: "remove", ids: ["x"] });
   for (const item of [...net.outbox]) reject(item, "deleted");
   assert.deepEqual(net.outbox.map((item) => item.op.op), ["add"], "擦掉的不用留");
-  latest().receive({ t: "switch", board: { id: "b" }, epoch: "e3", seq: 0 });
+  latest().receive({ t: "switch", board: { id: "other" }, epoch: "e3", seq: 0 });
   assert.equal(opsSent().length, 2);
+  latest().receive({ t: "switch", board: { id: "b" }, epoch: "e4", seq: 0 });
+  assert.equal(opsSent().length, 3);
+  latest().receive({ t: "ack", cid: net.outbox[0].cid, board: "b", seq: 1 });
+  assert.equal(net.outbox.length, 0);
 });
 
 test("留着的内容，写了又擦、写了又清空的，顺序不乱", () => {
@@ -266,47 +270,69 @@ test("只读期间没收下的，解除只读后再发", () => {
   assert.equal(opsSent().length, 2);
 });
 
-// 断线时改的文字框、没收到的回执（docs/protocol.md「断线时改的文字框」）
+// 断线时改的文字框、没收到的回执（docs/protocol.md「合并文字框」「回执」）
 
-const reconnect = (extra = {}) => {
+const box = (x) => ({ id: "t", tool: "text", color: "#000", w: 1, p: [0, 0, 0, 100, 20, 0], fs: 18, x });
+const write = (from, to) => net.sendOp({ op: "update", strokes: [box(to)] }, { base: { t: box(from) } });
+const reconnect = ({ applied = [], run = "r1" } = {}) => {
   latest().die();
   pass(3000);
   latest().open();
-  latest().receive({ t: "sync", board: { id: "b" }, epoch: "e", seq: 1, ops: [], ...extra });
+  latest().receive({ t: "sync", server: { run }, board: { id: "b" }, epoch: "e", seq: 1, ops: [], applied });
 };
+const words = () => opsSent().map(({ op, base, covers }) => [base && base.t.x, op.op, op.strokes && op.strokes[0].x, covers]);
 
-test("连着时改的文字不带 late；断线时改的、断线前没收到回执的都带", () => {
+test("文字框的改动总带着改之前的样子", () => {
   join();
-  net.sendOp({ op: "update", n: 1 }, { base: { x: "旧" } });
-  assert.equal(opsSent()[0].late, undefined);
+  write("旧", "旧一");
+  assert.deepEqual(opsSent()[0].base, { t: box("旧") });
+});
+
+test("没送到的几步，重连之后并成一步：断网了页面还没发现时发出去的也算", () => {
+  start();
+  latest().open();
+  latest().receive({ t: "init", server: { run: "r1" }, board: { id: "b" }, epoch: "e", seq: 1 });
+  write("旧", "旧一"); // 发出去了，没有回音
+  write("旧一", "旧一二");
   latest().die();
-  net.sendOp({ op: "update", n: 2 }, { base: { x: "一" } });
-  net.sendOp({ op: "update", n: 3 }, { base: { y: "别的框" } });
-  net.sendOp({ op: "add", n: 4 });
-  const [first, , third] = net.outbox.map((item) => item.cid);
+  write("旧一二", "旧一二三");
+  const cids = net.outbox.map((item) => item.cid);
   reconnect();
-  assert.deepEqual(opsSent().map((msg) => msg.late), [
-    { base: { x: "旧" }, fork: first },
-    { base: { x: "一" }, fork: first }, // 改的是同一个框，和前一步算同一次
-    { base: { y: "别的框" }, fork: third },
-    undefined,
+  assert.deepEqual(words(), [["旧", "update", "旧一二三", cids.slice(0, 2)]]);
+  assert.equal(opsSent()[0].cid, cids[2]);
+});
+
+test("服务端重启过，说不清收没收过的不并，照原样一步步重发", () => {
+  start();
+  latest().open();
+  latest().receive({ t: "init", server: { run: "r1" }, board: { id: "b" }, epoch: "e", seq: 1 });
+  write("旧", "旧一");
+  write("旧一", "旧一二");
+  reconnect({ run: "r2" });
+  assert.deepEqual(words().map(([from, , to]) => [from, to]), [["旧", "旧一"], ["旧一", "旧一二"]]);
+});
+
+test("并的时候：中间收到过别人的改动就断开；删了又撤销算接着改；改了又删是删", () => {
+  join();
+  latest().die();
+  write("旧", "旧一");
+  write("别人旧一", "别人旧一二"); // 接着改的已经不是上一步的样子
+  net.sendOp({ op: "add", strokes: [{ id: "s" }] });
+  net.sendOp({ op: "remove", ids: ["t"] }, { base: { t: box("别人旧一二") } });
+  net.sendOp({ op: "restore", strokes: [box("别人旧一二")] });
+  net.sendOp({ op: "remove", ids: ["t"] }, { base: { t: box("别人旧一二") } });
+  reconnect();
+  assert.deepEqual(words().map((one) => one.slice(0, 3)), [
+    ["旧", "update", "旧一"],
+    ["别人旧一", "remove", undefined],
+    [undefined, "add", undefined],
   ]);
+  const left = net.outbox.length;
+  net.sendOp({ op: "clear" });
+  assert.equal(net.outbox.length, left + 1);
 });
 
-test("断线时改的还没回执，接着改的算同一次；收到回执之后改的就是平常的", () => {
-  join();
-  latest().die();
-  net.sendOp({ op: "update", n: 1 }, { base: { x: "旧" } });
-  reconnect();
-  const [first] = net.outbox;
-  net.sendOp({ op: "update", n: 2 }, { base: { x: "一" } });
-  assert.deepEqual(opsSent().at(-1).late, { base: { x: "一" }, fork: first.cid });
-  for (const item of [...net.outbox]) latest().receive({ t: "ack", cid: item.cid, board: "b", seq: 2 });
-  net.sendOp({ op: "update", n: 3 }, { base: { x: "二" } });
-  assert.equal(opsSent().at(-1).late, undefined);
-});
-
-test("重连时问哪些已经算过，算过的不再发", () => {
+test("重连时问哪些已经收过，收过的不再发", () => {
   join();
   net.sendOp({ op: "clear" });
   net.sendOp({ op: "add", n: 2 });
@@ -317,4 +343,39 @@ test("重连时问哪些已经算过，算过的不再发", () => {
   assert.deepEqual(latest().sent[0].pending, cids);
   latest().receive({ t: "sync", board: { id: "b" }, epoch: "e", seq: 1, ops: [], applied: [cids[0]] });
   assert.deepEqual(opsSent().map((msg) => msg.op.n), [2]);
+});
+
+test("旧的服务端不会合并：不并、不丢，照以前重发", () => {
+  join();
+  write("旧", "旧一");
+  write("旧一", "旧一二");
+  latest().die();
+  pass(3000);
+  latest().open();
+  latest().receive({ t: "sync", server: { version: "1.3.0" }, board: { id: "b" }, epoch: "e", seq: 1, ops: [] });
+  assert.equal(net.merges, false);
+  assert.equal(opsSent().length, 2);
+});
+
+test("连上了、白板内容还没到：新写的先不发，到了之后按顺序只发一遍", () => {
+  start();
+  net.sendOp({ op: "add", n: 1 });
+  latest().open();
+  net.sendOp({ op: "add", n: 2 });
+  assert.equal(opsSent().length, 0);
+  latest().receive({ t: "init", server: { run: "r1" }, board: { id: "b" }, epoch: "e", seq: 0, applied: [] });
+  assert.deepEqual(opsSent().map((msg) => msg.op.n), [1, 2]);
+  // 换到别的白板：同样等它的内容；已经发出去的不再发
+  net.lastSeq = 0;
+  net.epoch = null;
+  net.open("c");
+  net.sendOp({ op: "add", n: 3 });
+  assert.equal(opsSent().length, 2);
+  latest().receive({ t: "init", server: { run: "r1" }, board: { id: "c" }, epoch: "f", seq: 0, applied: [] });
+  assert.deepEqual(opsSent().map((msg) => [msg.board, msg.op.n]), [["b", 1], ["b", 2], ["c", 3]]);
+  // 没换成：还在原来那块，照常发
+  net.open("nope");
+  net.sendOp({ op: "add", n: 4 }, { board: "c" });
+  latest().receive({ t: "error", reason: "denied" });
+  assert.equal(opsSent().length, 4);
 });

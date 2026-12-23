@@ -181,7 +181,7 @@ class Principal:
 | --- | --- |
 | `can_open(who, board_id, meta) -> bool` | True |
 | `can_create(who, board_id, spec) -> bool` | True |
-| `can_deliver_late(who, board_id, meta) -> bool` | False. Whether to accept ink written offline, or still on its way, for a board that `can_open` refuses but that the device has opened (checked by the server). It covers `add`, `restore`, `update`, `remove` and `mask` only, and `can_write` is asked as well. |
+| `can_deliver_late(who, board_id, meta) -> bool` | False. Whether to accept ink written offline, or still on its way, for a board that `can_open` refuses but that the device has opened within the last 30 days (checked by the server). It covers `add`, `restore`, `update`, `remove` and `mask` only, and `can_write` is asked as well. |
 | `can_write(who, meta) -> bool` | True |
 | `can_clear(who, meta) -> bool` | True |
 | `can_edit_meta(who, meta, patch) -> bool` | `who.local` |
@@ -256,7 +256,7 @@ Read-only properties:
 | `meta` | metadata | A board is loaded, or its metadata changes (on this device or another). |
 | `change` | `{board}` | The ink of the current board changes (on this device or another). |
 | `op` | `{board, op}` | This device sends an operation. |
-| `forked` | `{from, to}` | A text box edited offline conflicts with text written later on another device: `from` keeps the other text, and the text from this device is in the new box `to` (null when this device wrote nothing). |
+| `merged` | `{ids}` | Text boxes that were changed on this device and on another one at the same time now hold the merged text. A host that lays out text measures them again. |
 | `leave` | `{board}` | The pad is about to show another board. Changes made now still belong to `board`. When another device changes the board while the pen is down here, the pad waits for the stroke to end. |
 | `strokestart`, `strokeend` | stroke | A stroke on this device starts or ends. |
 | `view` | `{x, y, scale}` | The view on this device moved or zoomed (gestures, momentum, animations, or code that changes `viewport`). Sent at most once per frame. |
