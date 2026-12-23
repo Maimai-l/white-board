@@ -19,3 +19,5 @@
 - **笔迹轮廓的标准只有 `tests/fixtures/outlines/samples.json`**：测试红了改代码，不重新生成样例；什么时候能动样例见旁边的 `make.py`。
 - **反复改坏同一个 .py 再跑测试，要关掉字节码缓存**（`PYTHONDONTWRITEBYTECODE=1` 并删掉 `__pycache__`）：
   一秒内改两次、长度又一样时，Python 会接着用上一次的 .pyc，结果是假的。
+- **文字里的位置（`b`、`br`）按 UTF-16 数**，一个表情占两个，不是 Python 的下标：在 Python 里切 `x` 之前先过 `textpdf._whole`，
+  校验用 `models.utf16_length`。碰文字的测试都带上表情（行首、行尾、连着几个、带肤色、零宽连接符连成的）。

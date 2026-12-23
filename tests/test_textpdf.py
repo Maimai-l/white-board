@@ -60,6 +60,10 @@ def test_layout_constants_and_fonts_match_the_screen():
     font = re.search(r"export const TEXT_FONT =\s*'([^']+)'", TEXT_JS).group(1)
     families = [name.strip().strip('"') for name in font.split(",")]
     assert families == list(textpdf.TEXT_FAMILIES) + ["sans-serif"]
+    for name in ("JOINS_BEFORE", "AFTER_JOINER", "FLAG_LETTER"):  # 哪些字合成一个表情
+        chars = re.search(rf"^const {name} = /\^(.+)/u;", TEXT_JS, re.M).group(1)
+        chars = re.sub(r"\\u\{?([0-9a-f]+)\}?", lambda m: chr(int(m.group(1), 16)), chars)
+        assert chars == getattr(textpdf, "_" + name).pattern
 
 
 @pytest.mark.parametrize(
@@ -72,6 +76,15 @@ def test_layout_constants_and_fonts_match_the_screen():
         ({"x": "一二三四", "br": [2, 1]}, ["一二三四"]),
         ({"x": "", "br": []}, [""]),  # 空字也有一行
         ({"x": "一\n", "br": []}, ["一", ""]),
+        ({"x": "😀二三四", "br": [3]}, ["😀二", "三四"]),  # 位置按 UTF-16 数，一个表情占两个
+        ({"x": "一二三😀", "br": [3]}, ["一二三", "😀"]),
+        ({"x": "一😀😀", "br": [5]}, ["一😀😀"]),  # 5 是末尾，不合格
+        ({"x": "一😀二", "br": [2]}, ["一", "😀二"]),  # 落在一个表情中间：算在它前面
+        ({"x": "一👍🏽二", "br": [3]}, ["一", "👍🏽二"]),
+        ({"x": "👨\u200d👩\u200d👧二", "br": [3, 8]}, ["👨\u200d👩\u200d👧", "二"]),
+        ({"x": "一❤\ufe0f二", "br": [2, 3]}, ["一", "❤\ufe0f", "二"]),
+        ({"x": "🇨🇳🇯🇵", "br": [4]}, ["🇨🇳", "🇯🇵"]),
+        ({"x": "🇨🇳🇯🇵", "br": [6]}, ["🇨🇳", "🇯🇵"]),
     ],
 )
 def test_lines_follow_the_stored_breaks_and_newlines(stroke, want):
@@ -83,6 +96,40 @@ def test_bold_ranges_split_a_line_into_runs():
     stroke = {"x": "牛顿第二定律", "b": [2, 4]}
     assert textpdf.runs(stroke, 0, 6) == [(0, 2, False), (2, 4, True), (4, 6, False)]
     assert textpdf.runs(stroke, 3, 5) == [(3, 4, True), (4, 5, False)]
+
+
+@pytest.mark.parametrize(
+    ("text", "bold", "want"),
+    [
+        ("好的😀", [2, 4], ["😀"]),
+        ("😀好的", [2, 4], ["好的"]),
+        ("😀😃好的", [4, 5], ["好"]),
+        ("👨\u200d👩\u200d👧好的", [8, 9], ["好"]),
+        ("好😀的", [0, 2], ["好"]),  # 落在表情中间：算在它前面
+        ("好😀的", [2, 4], ["😀的"]),
+    ],
+)
+def test_bold_positions_count_an_emoji_as_two(text, bold, want):
+    runs = textpdf.runs({"x": text, "b": bold}, 0, len(text))
+    assert [text[a:b] for a, b, heavy in runs if heavy] == want
+    assert "".join(text[a:b] for a, b, _ in runs) == text
+
+
+def test_an_emoji_built_of_several_characters_takes_the_room_of_one(monkeypatch):
+    """Mac 上的彩色表情没有轮廓，导出是空白：一家三口占一个字宽，后面的字还在屏幕上的地方。"""
+    needs_font()
+    monkeypatch.setattr(textpdf, "_substitute", lambda ch, bold: None)
+    chain = textpdf.font_chain()
+
+    def end_of(emoji):
+        pieces = textpdf.layout([text_box("t", f"a{emoji}b", aw=1)], chain)
+        assert "".join(piece.text for piece in pieces) == f"a{emoji}b"
+        last = pieces[-1]
+        assert last.text.endswith("b")
+        return last.x + sum(textpdf._advance(last.face, ch) for ch in last.text) * last.fs
+
+    assert end_of("👨\u200d👩\u200d👧") == pytest.approx(end_of("👨"))
+    assert end_of("👍🏽") == pytest.approx(end_of("👍"))
 
 
 def test_the_box_grows_down_to_fit_its_lines():

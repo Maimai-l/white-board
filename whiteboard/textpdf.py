@@ -22,6 +22,7 @@ import hashlib
 import io
 import logging
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -63,23 +64,69 @@ def frame(stroke: Dict[str, Any]) -> Tuple[float, float, float, float]:
     return float(p[0]), float(p[1]), float(p[3]), float(p[4])
 
 
+# 接在前一个字后面、和它合成一个表情的字，和 text.js 的 JOINS_BEFORE、AFTER_JOINER、FLAG_LETTER 一样
+_JOINS_BEFORE = re.compile("[\u200d\ufe00-\ufe0f\u20e3\U0001f3fb-\U0001f3ff\U000e0020-\U000e007f]")
+_AFTER_JOINER = re.compile("[\u2190-\u2bff\U0001f000-\U0001faff]")
+_FLAG_LETTER = re.compile("[\U0001f1e6-\U0001f1ff]")
+
+
+def _inside_emoji(text: str, i: int) -> bool:
+    """下标 ``i`` 是不是落在一个由几个字合成的表情中间。"""
+    if not 0 < i < len(text) or text[i] < "\u200d" or text[i - 1] == "\n":
+        return False
+    if _JOINS_BEFORE.match(text[i]):
+        return True
+    if text[i - 1] == "\u200d":
+        return bool(_AFTER_JOINER.match(text[i]))
+    if not _FLAG_LETTER.match(text[i]):
+        return False
+    letters = 0
+    while letters < i and _FLAG_LETTER.match(text[i - letters - 1]):
+        letters += 1
+    return letters % 2 == 1
+
+
+@lru_cache(maxsize=16)
+def _indexes(text: str) -> Sequence[int]:
+    """UTF-16 的每个位置是 ``text`` 的第几个字；一个字占两个位置时，中间那个也算这个字。"""
+    if text.isascii() or max(text) <= "\uffff":
+        return range(len(text) + 1)
+    out: List[int] = []
+    for i, ch in enumerate(text):
+        out += [i, i] if ch > "\uffff" else [i]
+    return out + [len(text)]
+
+
+def _whole(text: str, offset: int) -> int:
+    """把存着的位置（UTF-16，docs/format.md「文字框」）换成 ``text`` 的下标。
+
+    落在一个表情中间时算成在它前面，和 text.js 的 wholeOffset 一样。"""
+    indexes = _indexes(text)
+    i = indexes[max(0, min(offset, len(indexes) - 1))]
+    while _inside_emoji(text, i):
+        i -= 1
+    return i
+
+
 def _breaks(stroke: Dict[str, Any]) -> List[int]:
+    """自动换行的位置，换成 ``x`` 的下标。"""
     if stroke.get("aw"):
         return []  # 自动宽度的字只在换行符处换行
     text = stroke.get("x") or ""
     br = stroke.get("br")
     if not isinstance(br, list):
         return []
+    length = len(_indexes(text)) - 1
     last = 0
     for b in br:
-        if not isinstance(b, int) or b <= last or b >= len(text):
+        if not isinstance(b, int) or b <= last or b >= length:
             return []  # 和 text.js 的 validBreaks 一样：不合格就当没有
         last = b
-    return br
+    return [_whole(text, b) for b in br]
 
 
 def lines(stroke: Dict[str, Any]) -> List[Tuple[int, int]]:
-    """分行：``[(start, end)]``，end 不含行尾的换行符。空字也有一行。"""
+    """分行：``[(start, end)]``，是 ``x`` 的下标，end 不含行尾的换行符。空字也有一行。"""
     text = stroke.get("x") or ""
     cuts = set(_breaks(stroke))
     out: List[Tuple[int, int]] = []
@@ -99,8 +146,9 @@ def lines(stroke: Dict[str, Any]) -> List[Tuple[int, int]]:
 
 
 def runs(stroke: Dict[str, Any], start: int, end: int) -> List[Tuple[int, int, bool]]:
-    """把 [start, end) 按粗细切段：``[(start, end, bold)]``。"""
-    ranges = stroke.get("b") or []
+    """把 [start, end) 按粗细切段：``[(start, end, bold)]``，都是 ``x`` 的下标。"""
+    text = stroke.get("x") or ""
+    ranges = [_whole(text, offset) for offset in stroke.get("b") or []]
 
     def bold(i: int) -> bool:
         return any(ranges[k] <= i < ranges[k + 1] for k in range(0, len(ranges) - 1, 2))
@@ -456,13 +504,19 @@ def layout(strokes: Iterable[Dict[str, Any]], chain: Sequence[FacePair]) -> List
                 current: Optional[Tuple[Face, bool]] = None
                 chunk = ""
                 chunk_x = x
-                for ch in text[run_start:run_end]:
+                for i in range(run_start, run_end):
+                    ch = text[i]
                     face, fake = _face_for(chain, ch, bold)
                     if current is not None and (face, fake) != current:
                         pieces.append(_Piece(current[0], current[1], chunk, chunk_x, y, fs, color))
                         chunk, chunk_x = "", x
                     current = (face, fake)
                     chunk += ch
+                    if ord(ch) not in face.cmap and _inside_emoji(text, i):
+                        # 几个字合成的表情没有轮廓时整个只占一个字宽：后面的字另起一段，不被推远
+                        pieces.append(_Piece(face, fake, chunk, chunk_x, y, fs, color))
+                        current, chunk, chunk_x = None, "", x
+                        continue
                     x += _advance(face, ch) * fs
                 if chunk and current is not None:
                     pieces.append(_Piece(current[0], current[1], chunk, chunk_x, y, fs, color))

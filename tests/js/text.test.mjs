@@ -39,6 +39,24 @@ test("bold ranges split a line into runs", () => {
   ]);
 });
 
+const slices = (stroke) => textLines(stroke).map(({ start, end }) => stroke.x.slice(start, end));
+
+test("a wrap position inside an emoji counts as the start of that emoji", () => {
+  assert.deepEqual(slices(box({ x: "一😀二", br: [2] })), ["一", "😀二"]);
+  assert.deepEqual(slices(box({ x: "一👍🏽二", br: [3] })), ["一", "👍🏽二"]);
+  assert.deepEqual(slices(box({ x: "👨\u200d👩\u200d👧二", br: [3, 8] })), ["👨\u200d👩\u200d👧", "二"]);
+  assert.deepEqual(slices(box({ x: "一❤\ufe0f二", br: [2, 3] })), ["一", "❤\ufe0f", "二"]);
+  assert.deepEqual(slices(box({ x: "🇨🇳🇯🇵", br: [6] })), ["🇨🇳", "🇯🇵"]);
+});
+
+test("a bold range that ends inside an emoji leaves the emoji whole", () => {
+  const bold = (x, b) =>
+    runsOf(box({ x, b }), 0, x.length).filter((run) => run.bold).map((run) => x.slice(run.start, run.end));
+  assert.deepEqual(bold("好😀的", [0, 2]), ["好"]);
+  assert.deepEqual(bold("好😀的", [2, 4]), ["😀的"]);
+  assert.deepEqual(bold("😀😃好的", [4, 5]), ["好"]);
+});
+
 test("the box grows downward to fit its lines but never shrinks below the drawn size", () => {
   const tall = textBBox(box({ br: [3] }));
   assert.equal(tall.y1, 100 + 3 * 20 * LINE_HEIGHT + 2 * 20 * PAD_Y);

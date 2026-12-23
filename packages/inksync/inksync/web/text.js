@@ -34,9 +34,40 @@ export function textFrame(stroke) {
   return { x0: p[0], y0: p[1], x1: p[3], y1: p[4] };
 }
 
+// 接在前一个字后面、和它合成一个表情的字：零宽连接符、变体选择符、键帽、肤色、地区旗的标记
+const JOINS_BEFORE = /^[\u200d\ufe00-\ufe0f\u20e3\u{1f3fb}-\u{1f3ff}\u{e0020}-\u{e007f}]/u;
+const AFTER_JOINER = /^[\u2190-\u2bff\u{1f000}-\u{1faff}]/u; // 零宽连接符后面能连上的图形
+const FLAG_LETTER = /^[\u{1f1e6}-\u{1f1ff}]/u; // 两个一对是一面国旗
+
+/** 位置 i 是不是落在一个表情中间。 */
+function insideEmoji(text, i) {
+  if (i <= 0 || i >= text.length) return false;
+  const code = text.charCodeAt(i);
+  if (code < 0x200d) return false; // 平常的字很快就过去
+  const before = text.charCodeAt(i - 1);
+  if (code >= 0xdc00 && code <= 0xdfff) return before >= 0xd800 && before <= 0xdbff;
+  if (before === 10) return false;
+  const next = text.slice(i, i + 2);
+  if (JOINS_BEFORE.test(next)) return true;
+  if (before === 0x200d) return AFTER_JOINER.test(next);
+  if (!FLAG_LETTER.test(next)) return false;
+  let letters = 0;
+  while (i >= 2 * (letters + 1) && FLAG_LETTER.test(text.slice(i - 2 * (letters + 1), i - 2 * letters))) letters++;
+  return letters % 2 === 1;
+}
+
+/**
+ * 字里的位置（UTF-16）落在一个表情中间时，算成在这个表情前面：切开的半个表情画出来是方框。
+ * 导出按同样的规则（whiteboard/textpdf.py 的 _whole）。
+ */
+export function wholeOffset(text, i) {
+  while (insideEmoji(text, i)) i--;
+  return i;
+}
+
 /** 一段字里每个位置是不是粗体：返回判断函数。 */
 function boldAt(stroke) {
-  const ranges = stroke.b || [];
+  const ranges = (stroke.b || []).map((i) => wholeOffset(stroke.x || "", i));
   return (i) => {
     for (let k = 0; k + 1 < ranges.length; k += 2) {
       if (i >= ranges[k] && i < ranges[k + 1]) return true;
@@ -80,7 +111,7 @@ export function textLines(stroke) {
   const text = stroke.x || "";
   // 自动宽度的字只在换行符处换行
   const soft = stroke.aw ? [] : validBreaks(stroke) || (canMeasure() ? measureBreaks(stroke) : []);
-  const cuts = new Set(soft);
+  const cuts = new Set(soft.map((i) => wholeOffset(text, i)));
   const lines = [];
   let start = 0;
   for (let i = 0; i <= text.length; i++) {
@@ -293,7 +324,8 @@ export function measureBreaks(stroke, width) {
       // 一个字的框横跨两行时取后一个；行首的空格被吞掉时没有框，跳过
       const top = rect.top;
       if (lastTop !== null && top > lastTop + MEASURE_SIZE * 0.5 && at > 0 && text[at - 1] !== "\n") {
-        breaks.push(at);
+        const start = wholeOffset(text, at);
+        if (start > (breaks[breaks.length - 1] || 0)) breaks.push(start);
       }
       lastTop = top;
     }
