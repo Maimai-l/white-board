@@ -40,12 +40,15 @@ import os
 import re
 import shutil
 import socket
+import stat
 import sys
 import time
 import unicodedata
+from collections import Counter
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Set, Tuple, Union
 
 from .config import Config
 from .startup import StartupError
@@ -56,10 +59,17 @@ log = logging.getLogger(__name__)
 RECENT, DAYS, WEEKS = 5, 7, 8
 # 磁盘不能共用同样的文件时每份都是完整的一遍，少留些
 RECENT_FULL, DAYS_FULL, WEEKS_FULL = 5, 0, 3
+KEPT_FULL = RECENT_FULL + DAYS_FULL + WEEKS_FULL
 # 复制之后磁盘至少还要剩这么多：备份白板时只留一点，够转换格式和接着写；原件不急，多留些给白板
 MARGIN, RESERVE = 20 * 1024 * 1024, 200 * 1024 * 1024
+# 告诉用户要多少空间时多说这么多：腾出来到下次打开之间，日志、索引这些还会占掉一点
+SPARE = 5 * 1024 * 1024
 # 复制时每这么多字节问一次要不要停下，每这么多字节真正写进磁盘一次（不攒到最后，否则停不下来）
 BLOCK, FLUSH = 4 << 20, 64 << 20
+# 一个文件最少占的地方超过这么多就不信：真的大盘最多 256 KB，有的网盘不管文件多小都报 1 MB
+MAX_CLUSTER = 256 * 1024
+# 删掉一份旧备份后，等磁盘报出腾出来的空间最多这么多秒：有的磁盘和网盘报得慢
+SETTLE = 2.0
 # 除 boards/ 以外要备份的文件
 FILES = ("index.json", "index.sqlite", "index.sqlite-wal", "space.json")
 # 正在写的和正在删的备份：以它们开头的都不是可用的备份
@@ -86,15 +96,19 @@ class BackupError(StartupError):
 
 
 class BackupCancelled(RuntimeError):
-    """备份途中应用要退出。"""
+    """备份途中、服务端启动途中应用要退出。"""
 
 
 class _Unreadable(OSError):
     """不能缺的文件读不出来，``filename`` 是哪个。"""
 
 
-class _NoRoom(OSError):
-    """磁盘放不下，``needed`` 是一共要有多少可用空间（字节）。"""
+class _CannotWrite(OSError):
+    """备份自己写不进去，不是原来的文件有问题。"""
+
+
+class _NoRoom(_CannotWrite):
+    """磁盘放不下。``needed`` 是下次打开之前要有多少可用空间（字节），腾到这么多一定够。"""
 
     def __init__(self, needed: int, path: Path):
         super().__init__(errno.ENOSPC, os.strerror(errno.ENOSPC), str(path))
@@ -135,7 +149,7 @@ def backup_if_upgraded(
             log.error("换版本前备份白板失败：%s", exc)
             if convert:
                 # 显示在启动失败的窗口里（docs/ui-text.md），原因已经记在上面的日志里
-                raise BackupError(_cannot_convert(exc)) from exc
+                raise _cannot_convert(exc) from exc
             tell(_not_backed_up("白板", exc))
             return None
         log.info(
@@ -155,13 +169,17 @@ def _not_backed_up(what: str, exc: OSError) -> str:
     return f"{text}\n需要 {_size(exc.needed)} 可用空间" if isinstance(exc, _NoRoom) else text
 
 
-def _cannot_convert(exc: OSError) -> str:
+def _cannot_convert(exc: OSError) -> BackupError:
     if isinstance(exc, _Unreadable):
-        name = os.fsencode(exc.filename).decode("utf-8", "replace")
-        return f"升级前无法备份以下文件\n{name}\n修好或移走它后重新打开白板"
+        file = f"升级前无法备份以下文件\n{os.fsencode(exc.filename).decode('utf-8', 'replace')}"
+        return BackupError(f"{file}\n修好或移走它后重新打开白板", file)
+    failed = "升级前无法备份白板"
     if isinstance(exc, _NoRoom):
-        return f"升级前无法备份白板\n存储目录所在的磁盘需要 {_size(exc.needed)} 可用空间"
-    return "升级前无法备份白板\n请检查存储目录所在磁盘的空间后重新打开"
+        space = f"所在的磁盘需要 {_size(exc.needed)} 可用空间"
+        return BackupError(f"{failed}\n存储目录{space}", f"这个目录{space}")
+    if exc.errno in NO_SPACE:
+        return BackupError(f"{failed}\n请检查存储目录所在磁盘的空间后重新打开", failed)
+    return BackupError(f"{failed}\n请检查存储目录所在的磁盘后重新打开", failed)
 
 
 def _size(count: int) -> str:
@@ -277,8 +295,8 @@ def _copy(
         _writing.discard(tmp)
     if copy.lost_boards:
         tell(f"有 {copy.lost_boards} 块白板没有备份")
-    elif copy.missing and not told:
-        told = f"有 {len(copy.missing)} 个文件没有备份"
+    elif (copy.missing or copy.special) and not told:
+        told = f"有 {len(copy.missing) + copy.special} 个文件没有备份"
     if told:
         tell(told)
     _tidy(data_dir, root, target.name, copy.shares)
@@ -295,15 +313,19 @@ class _Copy:
         self.cancelled = cancelled
         self.links, self.clones = _abilities(tmp)
         self.shares = self.links or self.clones
-        self.earlier = sorted((p for p in tmp.parent.iterdir() if _stamp(p.name) and p.is_dir()), reverse=True)
+        self.earlier = _dated(tmp.parent)[::-1]
         self.placed: Dict[Path, int] = {}  # 放好的文件和大小，改名之前核对
         self.missing: List[str] = []  # 读不出来的文件
         self.lost_boards = 0
+        self.special = 0  # 跳过了几个不是普通文件的
         self._folders = {tmp}
+        self._cluster = _cluster(tmp)
+        self._device = tmp.stat().st_dev
         self._made_room = False
+        self._urgent = True  # 正在备份白板：放不下时可以多淘汰几份旧备份
         self._leave = MARGIN  # 复制之后磁盘还要剩多少
-        self._needed = 0  # 这一批（白板或者原件）一共要有多少可用空间
-        self._board_size = 0
+        self._needed = 0  # 没做成的话，下次这一批（白板或者原件）做得成要有多少可用空间
+        self._full_size = 0  # 全部白板都写一遍占多少
         self._used: Dict[str, str] = {}  # docs/ 里的名字 → 共用文件夹里的名字
         self._added: List[Path] = []  # 这次放进共用文件夹的
 
@@ -311,19 +333,17 @@ class _Copy:
 
     def boards(self, complete: bool) -> None:
         last = self.earlier[0] if self.earlier else None
-        sources = [self.data_dir / name for name in FILES if os.path.lexists(self.data_dir / name)]
+        sources = self._regular(path for path in (self.data_dir / name for name in FILES) if os.path.lexists(path))
         for folder in ("boards", "spaces"):
-            sources.extend(_files(self.data_dir / folder))
+            sources += self._regular(_files(self.data_dir / folder))
         failed: Optional[OSError] = None
 
         def earlier(source: Path) -> Optional[Path]:
             # 索引由 SQLite 原地改写，只有整个替换的白板文件能和上一份备份共用
             return last / source.relative_to(self.data_dir) if last is not None and source.suffix == ".wbz" else None
 
-        self._board_size = sum(map(_length, sources))
-        if not self.clones:
-            linked = [source for source in sources if self.links and _unchanged(earlier(source), source)]
-            self._expect(self._board_size - sum(map(_length, linked)))
+        self._full_size = self._on_disk(sources)
+        self._expect([source for source in sources if not self._is_free(source, earlier(source))])
         for source in sources:
             relative = source.relative_to(self.data_dir)
             shared = earlier(source)
@@ -336,6 +356,17 @@ class _Copy:
         if failed is not None and not any(path.suffix == ".wbz" for path in self.placed):
             raise failed  # 一块都没备份下来，不算备份
 
+    def _regular(self, paths: Iterable[Path]) -> List[Path]:
+        """去掉管道、套接字、设备：它们里面没有内容，打开还会一直等下去。"""
+        found = []
+        for path in paths:
+            if _is_special(path):
+                log.warning("backup：%s 不是普通文件，不备份", path)
+                self.special += 1
+            else:
+                found.append(path)
+        return found
+
     def _give_up(self, source: Path, exc: OSError, complete: bool = False) -> bool:
         """``source`` 没能备份：只有它自己读不出来时才接着备份其余的，返回算不算缺了一个。"""
         if not self.tmp.is_dir() or exc.errno in NO_SPACE:
@@ -343,7 +374,12 @@ class _Copy:
         if not os.path.lexists(source):
             log.info("backup：%s 在备份途中被删掉了", source)
             return False
-        log.error("backup：%s 没能备份：%s", source, exc)
+        if isinstance(exc, _CannotWrite):
+            log.error("backup：%s 没能备份，备份写不进去：%s", source, exc)
+            if complete:
+                raise exc  # 不能怪到好好的原文件上
+        else:
+            log.error("backup：%s 没能备份，它读不出来：%s", source, exc)
         if complete:
             raise _Unreadable(exc.errno, exc.strerror, str(source)) from exc
         self.missing.append(source.relative_to(self.data_dir).as_posix())
@@ -359,16 +395,20 @@ class _Copy:
             return ""
         lost = len(self.missing)
         self._needed = 0
-        # 白板比原件要紧：磁盘上每份备份都是完整的一遍时，给下一次的白板留出地方
-        self._leave = RESERVE + (0 if self.shares else self._board_size)
+        self._urgent = False
+        # 白板比原件要紧：磁盘上每份备份都是完整的一遍时，给以后要攒到的那几份白板都留出地方
+        coming = max(1, KEPT_FULL - len(_dated(self.tmp.parent)) - 1)
+        self._leave = RESERVE + (0 if self.shares else coming * self._full_size)
+        # 下次先备份白板，才轮到原件。上面留的地方里有下次的那一份，除非已经攒够了、只留了一份
+        again = 0 if self.clones or (not self.shares and coming > 1) else self._full_size
         try:
             # docs/staging/ 是还没建成板的，不备份
-            sources = [path for path in _files(folder) if path.parent == folder]
+            sources = self._regular(path for path in _files(folder) if path.parent == folder)
             os.listdir(folder)  # 指向没接上的磁盘时要报错，不能当成没有原件
             if self.shares:
-                self._own_originals(sources)
+                self._own_originals(sources, again)
             else:
-                self._shared_originals(sources)
+                self._shared_originals(sources, again)
         except OSError as exc:
             if not self.tmp.is_dir():
                 raise
@@ -386,22 +426,27 @@ class _Copy:
         lost = len(self.missing) - lost
         return f"有 {lost} 份 PDF 原件没有备份" if lost else ""
 
-    def _own_originals(self, sources: List[Path]) -> None:
+    def _own_originals(self, sources: List[Path], again: int) -> None:
         last = next((path for path in self.earlier if os.path.isdir(path / "docs")), None)
         self._folder(self.tmp / "docs")
 
+        def earlier(source: Path) -> Optional[Path]:
+            return last / "docs" / source.name if last is not None else None
+
+        self._expect([source for source in sources if not self._is_free(source, earlier(source), True)], again)
+
         def put(source: Path) -> None:
-            shared = last / "docs" / source.name if last is not None else None
-            self._place(source, self.tmp / "docs" / source.name, shared, original=True)
+            self._place(source, self.tmp / "docs" / source.name, earlier(source), original=True)
 
         self._each_original(sources, put)
 
-    def _shared_originals(self, sources: List[Path]) -> None:
+    def _shared_originals(self, sources: List[Path], again: int) -> None:
         """没有硬链接的磁盘：原件放进共用的文件夹，备份里只写清单。"""
         pool = _pool(self.tmp.parent)
-        pool.mkdir(exist_ok=True)
+        with _into_backup(pool):
+            pool.mkdir(exist_ok=True)
         # 先算放不放得下：不要复制了几 GB 才发现，又全部删掉
-        self._expect(sum(_length(source) for source in sources if not _stored(pool, source)))
+        self._expect([source for source in sources if not _stored(pool, source)], again)
 
         def put(source: Path) -> None:
             self._used[source.name] = self._share(source, pool)
@@ -435,7 +480,8 @@ class _Copy:
                     _remove_file(incoming)
                     return name
                 if incoming.exists():
-                    incoming.rename(pool / name)
+                    with _into_backup(pool / name):
+                        incoming.rename(pool / name)
                     self._added.append(pool / name)
                     return name
                 # 先在自己的临时文件夹里写完整。写的时候别的进程可能放好了同样的，回头再看一遍
@@ -500,39 +546,116 @@ class _Copy:
     def _place(self, source: Path, target: Path, shared: Optional[Path], original: bool = False) -> None:
         """把 ``source`` 放进备份，怎么省怎么来（见模块说明）。"""
         self._check()
-        self._folder(target.parent)
+        with _into_backup(target):
+            self._folder(target.parent)
         if shared is not None and _same(shared, source) and _link(shared, target):
             pass
         elif not _clone(source, target) and not (original and _link(source.resolve(), target)):
             self._write(source, target)
-        self.placed[target] = target.stat().st_size
+        with _into_backup(target):
+            self.placed[target] = target.stat().st_size
+
+    def _is_free(self, source: Path, shared: Optional[Path], original: bool = False) -> bool:
+        """:meth:`_place` 不用真的写一遍 ``source``。读不出来的不算，轮到它时再处理。"""
+        if self.links and _unchanged(shared, source):
+            return True
+        if not (self.clones or (original and self.links)):
+            return False
+        try:
+            return source.stat().st_dev == self._device
+        except OSError as exc:
+            log.debug("backup._is_free：%s 读不出来，轮到它时再处理：%s", source, exc)
+            return False
 
     def _write(self, source: Path, target: Path) -> None:
-        stat = source.stat()
-        self._make_room(stat.st_size)
+        info = source.stat()
+        # 整批放得下已经算过了，这里防的是别的程序同时在写。文件夹也占一点，所以比那时松一些
+        self._make_room(_rounded(info.st_size, self._cluster) + self._leave - MARGIN // 2)
         try:
             _copy_file(source, target, self._check)
-            os.utime(target, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+            with _into_backup(target):
+                os.utime(target, ns=(info.st_atime_ns, info.st_mtime_ns))
         except OSError:
-            target.unlink(missing_ok=True)
+            _remove_file(target)
             raise
 
-    def _expect(self, size: int) -> None:
-        """这一批要写这么多字节：先看放不放得下，放不下时能说出一共要多少。"""
-        if size:
-            self._needed = size + self._leave
-            self._make_room(size)
+    # -------------------------------------------------------------- 磁盘空间
 
-    def _make_room(self, size: int) -> None:
-        """保证还放得下 ``size`` 字节，不够时先清一次旧备份，还不够就抛 :class:`_NoRoom`。"""
-        needed = size + self._leave
-        root = self.tmp.parent
-        if shutil.disk_usage(root).free < needed and not self._made_room:
+    def _on_disk(self, sources: List[Path]) -> int:
+        """写一遍这些文件一共占多少：每个文件按簇取整，再加上文件夹、清单自己占的。"""
+        if not sources:
+            return 0
+        folders = {source.parent for source in sources}
+        return (
+            sum(_rounded(_length(source), self._cluster) for source in sources)
+            + 2 * (len(folders) + 4) * self._cluster
+            + 256 * len(sources)
+        )
+
+    def _expect(self, sources: List[Path], again: int = 0) -> None:
+        """要写这一批文件：先看放不放得下。``again`` 是下次轮到这一批之前要先写掉的，只用来告诉用户要多少。"""
+        if sources:
+            needed = self._on_disk(sources) + self._leave
+            self._needed = needed + again + SPARE
+            self._make_room(needed)
+
+    def _fits(self, needed: int) -> bool:
+        with _into_backup(self.tmp):
+            return shutil.disk_usage(self.tmp.parent).free >= needed
+
+    def _make_room(self, needed: int) -> None:
+        """保证磁盘还剩 ``needed`` 字节：不够时先清掉该淘汰的旧备份，备份白板时再多淘汰几份，
+        还不够就抛 :class:`_NoRoom`。"""
+        if self._fits(needed):
+            return
+        if not self._made_room:
             self._made_room = True
             log.warning("backup：磁盘快满了，先清掉该淘汰的旧备份")
-            _tidy(self.data_dir, root, self.name, self.shares, self.tmp, self._used.values())
-        if shutil.disk_usage(root).free < needed:
-            raise _NoRoom(max(needed, self._needed), self.tmp)
+            _tidy(self.data_dir, self.tmp.parent, self.name, self.shares, self.tmp, self._used.values())
+        if self._urgent and not self._fits(needed):
+            try:
+                self._evict(needed)
+            except BackupCancelled:
+                raise
+            except Exception:  # noqa: BLE001 - 清不成时按放不下处理
+                log.exception("backup._make_room：没能多淘汰几份旧备份")
+        if not self._fits(needed):
+            raise _NoRoom(max(needed + SPARE, self._needed), self.tmp)
+
+    def _evict(self, needed: int) -> None:
+        """白板放不下：从最旧的起再淘汰几份备份，放得下就停。全淘汰了也放不下时一份都不动。
+
+        删了却没有腾出地方（被本地快照占着、进了网盘的回收站）就停手，不能一直删下去。删不掉的
+        （在访达里锁定了）跳过，删下一份。
+        :func:`_precious` 说的那几份始终留着：新的可能写不成，它们里面也可能有坏的。"""
+        root = self.tmp.parent
+        folders = _dated(root)
+        keep = _precious(folders)
+        if self.links:
+            keep.update(path.name for path in self.earlier[:1])  # 没变的白板正要和它共用
+        spare = [path for path in folders if path.name not in keep]
+        stuck = True  # 又少了一份能删的，要重新算够不够
+        while spare:
+            if stuck and not self._fits(needed - _freed_by(root, spare, self._cluster)):
+                log.warning("backup._evict：再淘汰 %d 份旧备份也放不下新的，不动它们", len(spare))
+                return
+            path = spare.pop(0)
+            log.warning("backup._evict：磁盘放不下新的备份，多淘汰一份旧的：%s", path.name)
+            free, gain = shutil.disk_usage(root).free, _freed_by(root, [path], self._cluster)
+            stuck = not _retire(path)
+            if stuck:
+                continue
+            _clear_leftovers(root)
+            _drop_unused_originals(self.data_dir, root, self.shares, self.tmp, self._used.values())
+            deadline = time.monotonic() + SETTLE
+            while gain and not self._fits(min(needed, free + gain // 2)):
+                self._check()
+                if time.monotonic() > deadline:
+                    log.warning("backup._evict：删了 %s，磁盘却没有多出地方，不再删了", path.name)
+                    return
+                time.sleep(0.05)
+            if self._fits(needed):
+                return
 
     def finish(self) -> None:
         """核对放好的文件都在，写下缺哪些。"""
@@ -559,6 +682,30 @@ def _raise(exc: OSError) -> None:
     raise exc
 
 
+def _is_special(path: Path) -> bool:
+    try:
+        mode = path.stat().st_mode
+    except OSError as exc:
+        log.debug("backup._is_special：%s 读不出来，轮到它时再处理：%s", path, exc)
+        return False
+    return not (stat.S_ISREG(mode) or stat.S_ISDIR(mode))
+
+
+@contextmanager
+def _into_backup(target: Path) -> Iterator[None]:
+    """里面只动备份，不碰原来的文件：出错时抛 :class:`_CannotWrite`。"""
+    try:
+        yield
+    except _CannotWrite:
+        raise
+    except OSError as exc:
+        raise _CannotWrite(exc.errno, exc.strerror, str(target)) from exc
+
+
+def _rounded(size: int, cluster: int) -> int:
+    return math.ceil(size / cluster) * cluster
+
+
 def _length(path: Path) -> int:
     try:
         return path.stat().st_size
@@ -570,20 +717,24 @@ def _length(path: Path) -> int:
 def _copy_file(source: Path, target: Path, check: Callable[[], None]) -> None:
     """复制内容，每一块之前调用 ``check``（要停下时它抛异常）。返回时内容真的在磁盘上：
     不然断电之后名字是完整的，内容却是空的。"""
-    with open(source, "rb") as reader, open(target, "wb") as writer:
-        unflushed = 0
-        while True:
-            check()
-            block = reader.read(BLOCK)
-            if block:
-                writer.write(block)
-                unflushed += len(block)
-            if not block or unflushed >= FLUSH:
-                writer.flush()
-                os.fsync(writer.fileno())
-                unflushed = 0
-            if not block:
-                return
+    with open(source, "rb") as reader:
+        with _into_backup(target):
+            writer = open(target, "wb")  # noqa: SIM115 - 下面的 with 关掉它
+        with writer:
+            unflushed = 0
+            while True:
+                check()
+                block = reader.read(BLOCK)
+                with _into_backup(target):
+                    if block:
+                        writer.write(block)
+                        unflushed += len(block)
+                    if not block or unflushed >= FLUSH:
+                        writer.flush()
+                        os.fsync(writer.fileno())
+                        unflushed = 0
+                if not block:
+                    return
 
 
 def _write_json(path: Path, value: Any) -> None:
@@ -637,6 +788,24 @@ def _abilities(folder: Path) -> Tuple[bool, bool]:
     finally:
         for path in (probe, linked, cloned):
             _remove_file(path)
+
+
+def _cluster(folder: Path) -> int:
+    """这个磁盘上一个文件最少占多少字节：文件都按它取整，exFAT 大盘上有 128 KB。
+
+    写一个字节再看占了多少：macOS 上 exFAT 的 ``statvfs`` 只说 512。超过 :data:`MAX_CLUSTER` 的不信。"""
+    probe = folder / ".size-probe"
+    try:
+        with open(probe, "wb") as handle:
+            handle.write(b"x")
+            handle.flush()
+            os.fsync(handle.fileno())
+        size = getattr(probe.stat(), "st_blocks", 0) * 512
+        if not size and hasattr(os, "statvfs"):
+            size = os.statvfs(folder).f_frsize
+    finally:
+        _remove_file(probe)
+    return min(max(size, 4096), MAX_CLUSTER)
 
 
 def _clone(source: Path, target: Path) -> bool:
@@ -710,35 +879,98 @@ def _tidy(
 
 
 def _prune(root: Path, newest: str, shares: bool) -> None:
-    """淘汰旧备份。``newest`` 时钟错了排在最前面也留着；带全了原件的最近一份也留着，
-    不管后来的几份为什么没带、没带全。"""
-    folders = {path.name: path for path in root.iterdir() if path.is_dir() and not path.name.startswith(".")}
-    keep = to_keep({*folders, newest}, shares) | {newest}
-    carrying = [name for name in sorted(folders) if _stamp(name) and _has_originals(folders[name])]
-    complete = [name for name in carrying if not _lacks_originals(folders[name])]
-    keep.update((complete or carrying)[-1:])
-    for name in sorted(folders.keys() - keep):
-        try:
-            # 先改名再删：删到一半被中断，剩下的不会被当成完整的备份
-            folders[name].rename(root / f"{DELETING}{name}")
-        except OSError as exc:
-            log.warning("backup._prune：旧备份 %s 删不掉：%s", folders[name], exc)
+    """淘汰旧备份。``newest`` 时钟错了排在最前面也留着；带全了原件的最近一份、:func:`_fullest` 说的
+    也留着，不管后来的几份为什么没带、没带全。"""
+    folders = _dated(root)
+    keep = to_keep({*(path.name for path in folders), newest}, shares) | {newest}
+    keep |= _last_with_originals(folders) | _fullest(folders)
+    for path in folders:
+        if path.name not in keep:
+            _retire(path)
 
 
-def _has_originals(folder: Path) -> bool:
-    return os.path.isdir(folder / "docs") or os.path.exists(folder / ORIGINALS)
+def _dated(root: Path) -> List[Path]:
+    """这个程序做的备份，从旧到新。"""
+    return sorted(path for path in root.iterdir() if _stamp(path.name) and path.is_dir())
 
 
-def _lacks_originals(folder: Path) -> bool:
-    """这份备份带的原件不全，有的当时读不出来。"""
+def _retire(folder: Path) -> bool:
+    """淘汰一份备份：只改名，由 :func:`_clear_leftovers` 删。删到一半被中断，剩下的不会被当成完整的备份。
+
+    删不掉时返回 False。"""
+    try:
+        folder.rename(folder.with_name(f"{DELETING}{folder.name}"))
+    except OSError as exc:
+        log.warning("backup._retire：旧备份 %s 删不掉：%s", folder, exc)
+        return False
+    return True
+
+
+def _last_with_originals(folders: List[Path]) -> Set[str]:
+    """原件齐全的最近一份；都不齐时是带了原件的最近一份。"""
+    carrying = [path for path in folders if os.path.isdir(path / "docs") or os.path.exists(path / ORIGINALS)]
+    complete = [path for path in carrying if not _lacks(path, "docs/")]
+    return {path.name for path in (complete or carrying)[-1:]}
+
+
+def _precious(folders: List[Path]) -> Set[str]:
+    """空间再紧也要留着的：真有白板而且齐全的最近两份、:func:`_fullest` 说的、原件齐全的最近一份。
+
+    只留最近一份不够：升级时 ``boards/`` 可能还没同步下来，恢复时可能把里面的白板拖走了，
+    它看上去齐全，其实几乎是空的。"""
+    complete = [path for path in folders if _count_boards(path / "boards") and not _lacks(path, ("boards/", "spaces/"))]
+    return {path.name for path in complete[-2:]} | _fullest(folders) | _last_with_originals(folders)
+
+
+def _fullest(folders: List[Path]) -> Set[str]:
+    """白板最多的一份，和白板有它一半以上的最近一份。平常这两样都是最近的那份，不多占地方；
+    最近几份几乎是空的时，留住的一份最全、一份最近。
+
+    先比用户自己的白板，再比各应用空间的；一样多时先选齐全的，再选最近的。都没有白板时一份也不算。"""
+    counts = {path: (_count_boards(path / "boards"), _count_boards(path / "spaces")) for path in folders}
+    top = max(counts.values(), default=(0, 0))
+    if not any(top):
+        return set()
+    equal = [path for path in folders if counts[path] == top]
+    most = ([path for path in equal if not _lacks(path, ("boards/", "spaces/"))] or equal)[-1]
+    part = 0 if top[0] else 1
+    recent = [path for path in folders if counts[path][part] * 2 >= top[part]][-1]
+    return {most.name, recent.name}
+
+
+def _count_boards(folder: Path) -> int:
+    """里面有几块白板。空文件不算：是写坏了的，或者同步盘还没下载内容的占位文件。"""
+    names = (Path(parent) / name for parent, _, files in os.walk(folder) for name in files)
+    return sum(path.suffix == ".wbz" and not path.name.startswith("._") and _length(path) > 0 for path in names)
+
+
+def _lacks(folder: Path, prefix: Union[str, Tuple[str, ...]]) -> bool:
+    """这份备份里以 ``prefix`` 开头的文件不全，有的当时读不出来。"""
     try:
         missing = json.loads((folder / MISSING).read_text("utf-8"))
-        return any(name.startswith("docs/") for name in missing)
+        return any(name.startswith(prefix) for name in missing)
     except FileNotFoundError:  # 忽略：什么都没缺
         return False
     except (OSError, ValueError, AttributeError, TypeError) as exc:
-        log.warning("backup._lacks_originals：不知道 %s 缺了什么，当作原件不全：%s", folder, exc)
+        log.warning("backup._lacks：不知道 %s 缺了什么，当作不全：%s", folder, exc)
         return True
+
+
+def _freed_by(root: Path, folders: List[Path], cluster: int) -> int:
+    """删掉这几份备份能腾出多少：别处还有硬链接的不算，只有它们用到的共用原件也算。"""
+    seen: Counter = Counter()
+    files = {}
+    for folder in folders:
+        for path in folder.rglob("*"):
+            info = path.lstat()
+            if stat.S_ISREG(info.st_mode):
+                seen[info.st_dev, info.st_ino] += 1
+                files[info.st_dev, info.st_ino] = info
+    freed = sum(_rounded(info.st_size, cluster) for key, info in files.items() if seen[key] >= info.st_nlink)
+    used = _listed_originals(root, {path.name for path in folders})
+    if used is not None and _pool(root).is_dir():
+        freed += sum(_rounded(_length(path), cluster) for path in _pool(root).iterdir() if _key(path.name) not in used)
+    return freed
 
 
 # ------------------------------------------------------------------ 共用的原件
@@ -770,11 +1002,11 @@ def _key(name: str) -> str:
     return unicodedata.normalize("NFC", name).casefold()
 
 
-def _listed_originals(root: Path) -> Optional[Set[str]]:
-    """各份备份（包括正在做的）的清单里用到的共用原件；有一份清单读不出来就不知道，返回 None。"""
+def _listed_originals(root: Path, without: Iterable[str] = ()) -> Optional[Set[str]]:
+    """各份备份（包括正在做的，不算 ``without`` 里的）的清单里用到的共用原件；有一份清单读不出来就不知道，返回 None。"""
     used: Set[str] = set()
     for folder in root.iterdir():
-        if folder.name.startswith(DELETING):
+        if folder.name.startswith(DELETING) or folder.name in without:
             continue
         try:
             listed = json.loads((folder / ORIGINALS).read_text("utf-8"))

@@ -249,7 +249,13 @@ class NativeApi:
     def _change_data_dir(self, new_dir: str) -> Optional[str]:
         advertise, bonjour = self.server.advertise, self.server.bonjour
         # 停下要先等连接断开，最多两秒：先存一次，这期间退出、断电也不丢刚写的
-        save_now(self.server, "app._change_data_dir：换目录之前")
+        if not self.server.try_save("app._change_data_dir：换目录之前"):
+            # 现在换过去，没存上的笔迹就丢了
+            advice = "请检查当前存储目录所在的磁盘"
+            if not self.config.data_dir.is_dir():  # 磁盘拔掉了
+                advice = "接好磁盘前退出会丢失没有保存的笔迹"
+            self._page.say(f"因白板无法保存没有更换存储目录\n{advice}")
+            return None
         self.server.stop()
         messages: List[Any] = []
 
@@ -269,7 +275,7 @@ class NativeApi:
             return None
         except Exception as exc:  # noqa: BLE001 - 新目录用不了就退回原来的，不能让服务端就此停着
             log.warning("app._change_data_dir：在 %s 起不来，退回原来的", new_dir)
-            messages.append(startup.explain("app._change_data_dir", exc).splitlines())
+            messages.append(startup.explain_unused("app._change_data_dir", Path(new_dir), exc))
         else:
             self.config.data_dir = new_dir
             self.config.last_version = backup.opened_by(self.config.data_dir) or ""
@@ -292,7 +298,9 @@ class NativeApi:
         try:
             server.begin()
             if not server.ready_within(PATIENCE):
-                self.window.load_html(_waiting_page(server))
+                backing_up = server.backing_up
+                self.window.load_html(_waiting_page(backing_up))
+                _mention_backup(server, self.window, backing_up)
             server.start()
         except Exception as exc:
             if self._closed:
@@ -334,13 +342,6 @@ class NativeApi:
         if not url.startswith(("http://", "https://")):
             return False
         return webbrowser.open(url)
-
-
-def save_now(server: ServerThread, where: str) -> None:
-    try:
-        server.save_now()
-    except (RuntimeError, TimeoutError) as exc:
-        log.warning("%s保存失败：%s", where, exc)
 
 
 class FileOpener:
@@ -488,8 +489,14 @@ def _page(title: str, lines: List[str], main: bool) -> str:
     )
 
 
-def _waiting_page(server: ServerThread) -> str:
-    return _page("正在打开白板…", ["升级后第一次打开要先备份"] if server.backing_up else [], main=True)
+def _waiting_page(backing_up: bool) -> str:
+    return _page("正在打开白板…", ["升级后第一次打开要先备份"] if backing_up else [], main=True)
+
+
+def _mention_backup(server: ServerThread, window: Any, mentioned: bool) -> None:
+    """:func:`_waiting_page` 显示出来以后才开始备份的（例如先等了一会儿别的进程），换成备份的说明。"""
+    if not mentioned and server.backing_up_after(PATIENCE):
+        window.load_html(_waiting_page(True))
 
 
 def _error_page(message: str, main: bool = False) -> str:
@@ -563,10 +570,11 @@ def run(
         # 拖动区域只认直接点在它上面的（顶栏的空白处），点在顶栏里的按钮上不拖窗口
         webview.settings["DRAG_REGION_DIRECT_TARGET_ONLY"] = True
     options = window_options(server.port)
+    backing_up = server.backing_up
     if not ready:
         log.info("app.run：%s 秒还没就绪，先开窗口等", PATIENCE)
         del options["url"]
-        options["html"] = _waiting_page(server)
+        options["html"] = _waiting_page(backing_up)
     window = webview.create_window("白板", js_api=api, **options)
     titlebar.install(window)
     api.window = window
@@ -582,6 +590,7 @@ def run(
 
     def _wait_until_ready() -> None:
         try:
+            _mention_backup(server, window, backing_up)
             server.start()
         except backup.BackupCancelled:  # 忽略：等的时候用户关了窗口
             return
@@ -596,7 +605,8 @@ def run(
 
     def _on_closing() -> None:
         # 按 Cmd+Q 时这个函数一返回进程就没了，后面的都不会执行；正在换目录的话，等原来的存完
-        save_now(api.server, "app._on_closing：退出之前")
+        if not api.server.try_save("app._on_closing：退出之前"):
+            api.server.stop()  # 停的时候还会再存一次：可能只是一时存不了
 
     window.events.closing += _on_closing
 
@@ -625,6 +635,6 @@ def run(
     finally:
         page.close()
         api._close()
-        save_now(api.server, "app.run：窗口关闭之后")
+        api.server.try_save("app.run：窗口关闭之后")
         api.server.stop()
         config.save()

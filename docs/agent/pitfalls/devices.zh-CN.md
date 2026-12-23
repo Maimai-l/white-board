@@ -30,7 +30,8 @@
   白板一直是空的。浏览器测试和假窗口都看不出来，改 `load_url` 要在测试 Mac 上开真窗口换一次存储目录。
 - **exFAT（外置盘常见）**：没有硬链接也不能克隆（都报 45），`flock` 可以用；修改时间只精确到 10 毫秒；带扩展属性的文件
   （浏览器下载的 PDF）旁边多一个 `._x`，删 `x` 时它跟着消失，Python 3.12 的 `shutil.rmtree` 随后就停下。
-  没有真盘时用磁盘映像试：`hdiutil create -size 200m -fs ExFAT d.dmg`。
+  没有真盘时用磁盘映像试：`hdiutil create -size 200m -fs ExFAT d.dmg`。文件按簇占地方（大盘 128 KB），macOS 的 `statvfs`
+  却只说 512：要写一个字节，再看 `st_blocks`。
 - **按 Cmd+Q 时，`closing` 的处理函数一返回，进程就没了**：`NSApplication` 的 `terminate:` 直接 `exit()`，`webview.start()` 不会返回，
   后面的 `finally`、别的线程没做完的事都不执行。关窗口的红色按钮不是这样，只点它试不出来。退出前要做完的都放在
   `closing` 里，包括等别的线程（例如正在停的服务端）存完。
