@@ -188,10 +188,10 @@ A text box is stored as a stroke with `tool` set to `text`, so stacking order, a
 | --- | --- | --- |
 | `id`, `color`, `n`, `dev` | | Same as for strokes. `color` is the text color. |
 | `p` | points | Exactly two points: the box's top-left and bottom-right corners `[x0, y0, 0, x1, y1, 0]`. Corners are put in order, and the box is at least 1 unit wide and high. The text never gets clipped: when it needs more room the box is drawn taller than `y1`. |
-| `x` | string | The text, at most 20000 characters. `\n` is a line break; `\r\n` and `\r` become `\n`. |
+| `x` | string | The text, at most 20000 characters (counted as Unicode code points). `\n` is a line break; `\r\n` and `\r` become `\n`. An unpaired surrogate (half an emoji) becomes `U+FFFD`. |
 | `fs` | number | Font size in world units, clamped to 1–4000. Default 18. |
-| `b` | integer array | Optional. Bold ranges `[start, end, ...]` as UTF-16 offsets into `x`, increasing and not overlapping. An invalid list is dropped as a whole. |
-| `br` | integer array | Optional. Where lines wrap automatically, as increasing UTF-16 offsets into `x`, computed by the last device that laid the text out. Export follows these breaks so the page matches the screen. An invalid list is dropped. |
+| `b` | integer array | Optional. Bold ranges `[start, end, ...]` as [offsets](#text-offsets) into `x`, increasing and not overlapping. An invalid list is dropped as a whole. |
+| `br` | integer array | Optional. Where lines wrap automatically, as increasing [offsets](#text-offsets) into `x`, computed by the last device that laid the text out. Export follows these breaks so the page matches the screen. An invalid list is dropped. |
 | `aw` | 1 | Optional. Auto width: text started with a click. It wraps only at `\n`, the box is as wide as the longest line, and `br` is not stored. Dragging a side handle turns it into a fixed-width box. |
 | `w`, `m`, `cut` | | Not used. `w` is stored as 1. |
 
@@ -199,6 +199,17 @@ A text box is stored as a stroke with `tool` set to `text`, so stacking order, a
 {"id":"c3f1-90","tool":"text","color":"#1b1b1f","p":[120,40,0,480,180,0],
  "x":"牛顿第二定律：F = ma","fs":18,"b":[0,6],"br":[10],"n":43,"dev":"mac"}
 ```
+
+### Text offsets
+
+Offsets in `b` and `br` count UTF-16 code units from 0, like `length` and `slice` in JavaScript: a Chinese character or a letter takes 1, and a character above `U+FFFF`, such as an emoji, takes 2. A language that counts code points, such as Python, has to convert them before slicing `x`:
+
+| `x` | `😀` | `好` | `的` | End |
+| --- | --- | --- | --- | --- |
+| UTF-16 offset | 0 | 2 | 3 | 4 |
+| Code point index | 0 | 1 | 2 | 3 |
+
+An offset inside an emoji counts as the offset before that emoji, both on screen (`emojiStarts` in `text.js`) and in exports (`_emoji_starts` in `textpdf.py`). An emoji made of several characters (skin tone, zero-width joiner `U+200D`, variation selector, keycap, flag) counts as one.
 
 ## Stroke outline
 

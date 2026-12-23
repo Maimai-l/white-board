@@ -4,7 +4,7 @@ import { test } from "node:test";
 
 import { lassoPick, selectionBounds, transformStroke } from "../../packages/inksync/inksync/web/selection.js";
 import { strokeBBox, strokeHit, splitStroke } from "../../packages/inksync/inksync/web/stroke.js";
-import { LINE_HEIGHT, PAD_Y, runsOf, textBBox, textLines } from "../../packages/inksync/inksync/web/text.js";
+import { LINE_HEIGHT, PAD_Y, runsOf, textBBox, textLayout, textLines } from "../../packages/inksync/inksync/web/text.js";
 
 const box = (extra = {}) => ({
   id: "t1",
@@ -37,6 +37,37 @@ test("bold ranges split a line into runs", () => {
     { start: 2, end: 4, bold: true },
     { start: 4, end: 6, bold: false },
   ]);
+});
+
+const slices = (stroke) => textLines(stroke).map(({ start, end }) => stroke.x.slice(start, end));
+
+test("a wrap position inside an emoji counts as the start of that emoji", () => {
+  assert.deepEqual(slices(box({ x: "一😀二", br: [2] })), ["一", "😀二"]);
+  assert.deepEqual(slices(box({ x: "一👍🏽二", br: [3] })), ["一", "👍🏽二"]);
+  assert.deepEqual(slices(box({ x: "👨\u200d👩\u200d👧二", br: [3, 8] })), ["👨\u200d👩\u200d👧", "二"]);
+  assert.deepEqual(slices(box({ x: "一❤\ufe0f二", br: [2, 3] })), ["一", "❤\ufe0f", "二"]);
+  assert.deepEqual(slices(box({ x: "🇨🇳🇯🇵", br: [6] })), ["🇨🇳", "🇯🇵"]);
+});
+
+test("a bold range that ends inside an emoji leaves the emoji whole", () => {
+  const bold = (x, b) =>
+    runsOf(box({ x, b }), 0, x.length).filter((run) => run.bold).map((run) => x.slice(run.start, run.end));
+  assert.deepEqual(bold("好😀的", [0, 2]), ["好"]);
+  assert.deepEqual(bold("好😀的", [2, 4]), ["😀的"]);
+  assert.deepEqual(bold("😀😃好的", [4, 5]), ["好"]);
+});
+
+test("thousands of positions in one box are laid out in time that follows the length", () => {
+  for (const x of ["🇨".repeat(20000), "👨\u200d".repeat(10000), "一".repeat(20000)]) {
+    const all = Array.from({ length: x.length }, (_, i) => i);
+    const stroke = box({ x, b: all, br: all.slice(1) });
+    const began = process.cpuUsage().user;
+    const { lines, bold } = textLayout(stroke);
+    const runs = lines.flatMap((line) => runsOf(stroke, line.start, line.end, bold));
+    const took = (process.cpuUsage().user - began) / 1e6;
+    assert.equal(runs.map((run) => x.slice(run.start, run.end)).join(""), x);
+    assert.ok(took < 2, `took ${took} s`);
+  }
 });
 
 test("the box grows downward to fit its lines but never shrinks below the drawn size", () => {
