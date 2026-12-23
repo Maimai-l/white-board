@@ -312,8 +312,7 @@ class App extends InkPad {
         this.redo();
       } else if (meta && (event.key === "0" || event.key === ")")) {
         event.preventDefault();
-        this.fit();
-        this.syncZoom();
+        this.actualSize(); // 和缩放菜单里「实际大小 ⌘0」一样
       } else if (meta && (event.key === "=" || event.key === "+")) {
         event.preventDefault();
         this.zoom(1.25);
@@ -607,6 +606,11 @@ class App extends InkPad {
     this.pendingJump = null;
     this.justArrived = true;
     this.jumpToDevice(id);
+  }
+
+  actualSize() {
+    this.zoom(1 / (this.viewport.scale || 1));
+    this.syncZoom();
   }
 
   syncZoom() {
@@ -933,10 +937,7 @@ class App extends InkPad {
         this.syncZoom();
       },
       onReconnect: () => this.net.connect(true),
-      onZoomReset: () => {
-        this.zoom(1 / (this.viewport.scale || 1));
-        this.syncZoom();
-      },
+      onZoomReset: () => this.actualSize(),
       onFit: () => {
         this.fit();
         this.syncZoom();

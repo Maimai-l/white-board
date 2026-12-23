@@ -89,7 +89,7 @@ There are two ways to switch to another Mac:
 | Entry point | Behavior |
 |---|---|
 | iOS Settings app, shell page, switch “重新查找 Mac” (Find Mac again) | On the next launch or return to the foreground, the shell forgets the saved address, resets the switch and starts Bonjour discovery. |
-| Board page, “白板设置” (Board settings), group “Mac”, button “换一台 Mac” (Switch Mac) | The page sends `rediscover` to the shell (section 5.2). |
+| Board page, connection status panel at the top right, button “换一台 Mac” (Switch Mac); also under “连接” (Connection) in the library's settings | The page sends `rediscover` to the shell (section 5.2). |
 
 When the user asks to switch, the shell lists the Macs found even if there is only one, so that it does not reconnect to the same Mac automatically. While the board page is still loaded, the status page has a “取消” (Cancel) button the whole time, while searching, in the list and when nothing is found; it returns to the board.
 
@@ -283,7 +283,7 @@ The page sends messages with `window.webkit.messageHandlers.whiteboard.postMessa
 | Message | When | Shell action |
 |---|---|---|
 | `{"type": "hello", "bridge": [min, max]}` | On page startup (`connectShell` in `shell.js`) | Replies with the handshake result. |
-| `{"type": "rediscover"}` | The user taps “换一台 Mac” (Switch Mac) in “白板设置” (Board settings) | Searches again and lists the Macs on the network (section 4.1). No reply. |
+| `{"type": "rediscover"}` | The user taps “换一台 Mac” (Switch Mac) in the connection status panel | Searches again and lists the Macs on the network (section 4.1). No reply. |
 | `{"type": "scribbleOff"}` / `{"type": "scribbleOn"}` | `scribbleOff` when the page loads and when text editing ends; `scribbleOn` when a text box starts being edited | Turns Scribble off or on by removing or re-adding the `UIIndirectScribbleInteraction` that WebKit attaches to WKContentView. Writing with the Pencil then no longer brings up Scribble's 字 palette in the bottom-left corner, while handwriting into a text box being edited still works. Older shells ignore these. No reply. |
 
 The shell replies to `hello` with:
@@ -343,7 +343,7 @@ Rules:
 - While the shell is `active`, Safari's `pointerType === "pen"` events on `#stage` do not draw. They still update the palm rejection timer, provide the reference for the coordinate deviation (section 7.4), and drive the fallback for 0.9.43 shells (section 12, Q2). Finger and mouse events are unchanged.
 - On `down`, the page checks the point with `document.elementFromPoint`. If the element is not inside `#stage`, the whole stroke is ignored and the control handles its own click events. The Pencil can therefore tap toolbar and tool picker buttons.
 - Predicted samples are drawn on the live layer only. They are never stored in the stroke or sent to other devices.
-- In the shell the page is treated as an iPad: the tool picker is shown, and the “白板设置” (Board settings) button is always present, even without the settings permission, because it contains “换一台 Mac” (Switch Mac).
+- In the shell the page is treated as an iPad: the tool picker is shown, and the connection status panel at the top right also has “换一台 Mac” (Switch Mac), which needs no permission. The “白板设置” (Board settings) button appears only with the settings permission, as in a browser.
 
 ### 7.2 Pressure
 
@@ -563,7 +563,7 @@ Each item in the shell must behave as in Safari:
 
 - After a tag is pushed, the Release contains the Mac zip and the iPad IPA, and the Mac app contains the IPA of the same version.
 - Opening the install page in Safari on the iPad and tapping “安装白板外壳” (Install shell) installs the shell through TrollStore.
-- When the Mac version is newer than the shell, the shell offers an update on launch; after confirmation, TrollStore installs it, and the reopened shell shows the new version.
+- When the Mac version is newer than the shell, the shell hands it to TrollStore on launch without a prompt; after installation, the reopened shell shows the new version.
 
 ## 10. Phase 2: native rendering of the active stroke
 
@@ -618,7 +618,7 @@ Q2 findings and measures:
 | Part | Location |
 |---|---|
 | Shell (section 4) | `ipad/Whiteboard/`: `AppDelegate.swift` (window, URL scheme, foreground), `PencilCapture.swift` (4.2, 5.1), `ConnectionPlan.swift` (the steps of 4.1; tests in `ipad/Tests/`), `ShellViewController.swift` (4.1, 4.1.1, 4.3, 5.2, 8.3), `StatusView.swift` (search, list, error screens), `MacDiscovery.swift` (Bonjour browsing, update check), `MacAddress.swift` (address, saved settings, version comparison), `Settings.bundle` (“重新查找 Mac”, version, current Mac), `Info.plist`; `ipad/project.yml`, `ipad/make_icon.py` |
-| Web page (section 7) | `input.js` shell input section (input source, coordinate deviation, estimate updates, prediction), `shell-fallback.js` (fallback for 0.9.43 shells), `shell.js` (handshake), `recorder.js` (7.3), `perf.js` (7.4), `ui.js` (tool picker, settings button in the shell), `ui-settings.js` (“Mac” section, install page QR code in the Connect iPad panel, connection status and “换一台 Mac” on the iPad), `exporter.js` (4.1.1) |
+| Web page (section 7) | `input.js` shell input section (input source, coordinate deviation, estimate updates, prediction), `shell-fallback.js` (fallback for 0.9.43 shells), `shell.js` (handshake), `recorder.js` (7.3), `perf.js` (7.4), `ui.js` (tool picker in the shell), `ui-settings.js` (install page QR code in the Connect iPad panel, connection status and “换一台 Mac” on the iPad), `exporter.js` (4.1.1) |
 | Mac server (section 8) | `whiteboard/ipadshell.py` (`/ipad`, `/ipad/version`, `/ipad/Whiteboard.ipa`), routes in `whiteboard/server.py`, `netinfo.BonjourService` (8.4), `runner.py`, `run.py` (`--no-bonjour`) |
 | Build (section 8.1) | `ipad` and `package` jobs in `.github/workflows/ci.yml`; `packaging/whiteboard.spec`; `packaging/smoke_ipad.py` (checks that the packaged app serves the IPA and the install page) |
 | Tests | `tests/e2e/test_shell_input.py` (web page, including A2 and A4), `tests/test_ipadshell.py` (install page, version endpoint, Bonjour registration, bridge range, download handling) |

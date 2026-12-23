@@ -4,143 +4,94 @@ This file lists the notable changes to the board app and to inksync. The section
 
 ## 1.3.0 (unreleased)
 
+This version adds text, selection, a ruler and an export dialog, and has a new interface on the Mac.
+
 ### Upgrade notes
 
 - Updates: Version 1.2.0 installs this version through its update dialog. Later updates are installed through the new update window.
+- iPad: The iPad app asks once more to install the version from the Mac. After that it installs new versions through TrollStore without asking.
 
 ### Added
 
-- Mac: V, P, M, H, E and T choose select, pen, marker, highlighter, eraser and text without Command. L still chooses select.
-- Text: A selected text box has a Delete button at the end of its format bar.
-- Text: On a touch device, tapping a text box with a finger selects it with any tool, so it can be deleted or formatted without switching to the Text tool.
-- Text: Right-clicking text on the Mac, or holding it on a touch device, opens a menu to edit, cut, copy, duplicate or delete it.
-- Text: The Text tool can be turned off for one device, in Board settings on the Mac and in the More menu on touch devices. Existing text is still shown, synced and exported.
-- Library: The Library replaces the board picker. A sidebar lists Recent, All Boards, folders, apps and the Trash. Boards are shown as a grid or a list and sorted by date modified, by name or by hand.
-- Library: Right-clicking a board on the Mac, or holding it on the iPad, opens a menu to open, rename, move, duplicate, export or trash it.
-- Library: Several boards are selected with Command-click and moved or trashed together.
-- Library: Boards are moved by dragging them onto a folder, onto All Boards or onto the Trash in the sidebar.
-- Library: Several PDF and image files can be dropped at once. A file dropped on a folder in the sidebar is imported into that folder.
-- Library: A back button at the top of the Library shows the name of the board being edited and returns to it.
-- Mac: The Connect iPad panel shows a QR code of the board address for the iPad camera, the connected devices and a link to install the iPad app.
-- Mac: A message appears when an iPad connects or disconnects.
-- Mac: Check for Updates… is in the app menu, below About.
-- Mac: About is the standard macOS About window, with the full version and links to the changelog and the log file.
-- Mac: The zoom control shows the zoom percentage. Clicking it opens a menu with zoom in, zoom out, actual size and back to content.
-- Boards: A board can be duplicated. The copy has the same ink, background and folder and is placed after the original; a document board is copied with its original file.
-- Export: The export button opens an export dialog that exports the selected pages as a PDF, one PNG file or a ZIP of PNG files.
-- Export: Infinite boards are divided into pages automatically from top to bottom. Each page is as wide as the writing in that part of the board. Note boards are cut by paper length. See README.md.
-- Export: Page frames can be moved, resized, added and deleted on the board before exporting.
-- Export: The whole board can be exported without pagination as one PDF page or one PNG image.
-- Export: The export dialog downloads the board file (`.wbz`). Opening it in the app shows the same board.
-- Export: Pages to export can be typed as page numbers, such as `1-5, 8`. The field and the thumbnails follow each other.
-- Export: Clear removes all page frames, and a drag on the board outside the frames draws a new one. Two fingers, the scroll wheel and the trackpad still move the board.
-- Export: PNG pages are exported at 150, 300 or 600 dpi.
-- Export: PDF pages of infinite and note boards contain vector ink, which stays sharp at any zoom.
-- Text: The Text tool, after the lasso, types text on any board. A click places a caret and the text grows to the right; a diagonal drag makes a box whose text wraps.
-- Text: A click on a text box selects it for moving and resizing; a double click edits its text.
-- Text: A format bar above a text box changes its size, bold and color. Corners and edges resize the box like a window and the text rewraps.
+- Text: The Text tool types text on any board. A click places a caret and the text grows to the right; a diagonal drag makes a box whose text wraps.
+- Text: A selected text box can be moved, resized, deleted and given another size, color or bold. A double click edits its text.
 - Text: A new text box takes its size from nearby text, the body text of a PDF page or nearby handwriting, and is white on dark pages.
 - Text: Text syncs to every device while typing. A box is edited on one device at a time, and each change is undone in one step.
-- Text: Exported PDFs contain the text as real text that can be selected and searched. PNG exports draw it in the same place as the screen.
-- Tool picker: A Text slot follows the lasso. On the iPad, Apple Pencil writing inside an open text box is turned into text by Scribble.
-- Ink: With Shape recognition on, a stroke becomes a straight line when the Pencil stays still for 0.5 s at its end. One undo brings back the handwritten stroke.
-- Tool picker: Shape recognition is turned on in the More menu, next to Draw with finger. It is off by default and remembered per device.
-- Settings: `update_channel` in the configuration file selects `alpha` test builds or `stable` releases.
-- iPad: The Ruler button in the tool picker shows a ruler. Two fingers move and rotate it, and the ruler shows its angle while it turns.
-- iPad: An Apple Pencil stroke started on the ruler or near its edge is drawn as a straight line along the edge. The line syncs; the ruler is not shown on the Mac.
-- Documents: Importing a PDF of more than one page opens an import dialog with page thumbnails. All pages, a range such as `3-15` or the selected pages are imported.
-- Documents: The import dialog can add a blank page after each imported page.
-- Documents: A page scrubber on the right edge of a document board turns to any page by dragging or clicking, and shows the page number while dragging.
-- Documents: The page scrubber can be turned off for each device in the More menu.
+- Text: Exported PDFs contain the text as real text that can be selected and searched. Color emoji are blank in exported files.
+- Text: On the iPad, Apple Pencil writing inside an open text box is turned into text by Scribble.
+- Text: The Text tool can be turned off for each device. Existing text is still shown, synced and exported.
+- Ink: Drawing a loop with the lasso selects ink and text. A selection is moved, scaled, cut, copied, duplicated or deleted, and can be pasted on another board.
+- Ink: On the iPad, a finger drags a selection and two fingers pinch inside it to scale it.
+- Mac: The select tool selects ink or text with a click, outlines what is under the pointer, and adds or removes items with Shift-click.
+- Ink: With Shape recognition on, a stroke becomes a straight line when the Pencil stays still for 0.5 s at its end. It is off by default and set for each device.
+- iPad: The Ruler button in the tool picker shows a ruler that two fingers move and rotate. A Pencil stroke started near its edge is drawn as a straight line.
+- Export: The export dialog exports all pages, the current page, typed page numbers such as `1-5, 8` or selected pages as a PDF, a PNG file or a ZIP of PNG files.
+- Export: Boards are divided into pages automatically. Page frames can be moved, resized, added and deleted on the board before exporting.
+- Export: The paper follows the content by default. A4, A3 and Letter are available, and PNG pages are exported at 150, 300 or 600 dpi.
+- Export: The whole board can be exported without pagination as one PDF page or one PNG image.
+- Export: PDF pages of infinite and note boards contain vector ink, which stays sharp at any zoom.
+- Export: The export dialog saves the board file (`.wbz`). Opening it in the app creates a board with the same content.
+- Library: The Library replaces the board picker. A sidebar lists Recent, All Boards, folders, apps and the Trash, and boards are shown as a grid or a list.
+- Library: Several boards are selected with Command-click and moved or trashed together, also by dragging them onto the sidebar.
+- Library: A board can be duplicated together with its ink, background, folder and original file.
+- Library: Several PDF and image files can be dropped at once. A file dropped on a folder in the sidebar is imported into that folder.
+- Documents: Importing a PDF of more than one page opens a dialog that imports all pages, a range or selected pages, with a blank page after each one if wanted.
 - Documents: Blank pages are inserted before or after a page from its menu: right-click on the Mac, hold a finger on touch devices.
-- Documents: The More menu and the tool picker's More menu insert a blank page after the page in view. Blank pages show the board's background pattern.
-- Documents: A blank page can be deleted with the ink on it. Pages of the original cannot be deleted. Exports include the blank pages.
-- Ink: The lasso selects ink by drawing a loop around it. It is after the eraser in the toolbar and in the tool picker.
-- Ink: A dashed outline and four corner dots mark a lasso selection.
-- Ink: Dragging inside a lasso selection moves the ink, and dragging a corner dot scales it with its line width. Each change is undone in one step.
-- Ink: On the iPad, a finger drags a lasso selection, and two fingers pinch inside it to scale it.
-- Ink: A lasso selection is cut, copied, deleted or duplicated from the menu above it on touch devices, or from the right-click menu and with ⌘X, ⌘C, ⌘D and Delete on the Mac.
-- Ink: Copied ink is pasted with a tap on empty paper on touch devices, or with ⌘V or the right-click menu on the Mac, also on another board.
-- Sync: The connection panels on the Mac and the iPad list the other devices that have the board open, with the page each is on. Go jumps to the area that device sees.
+- Documents: A page scrubber on the right edge of a document board turns to any page. It can be turned off for each device.
+- Mac: The Connect other devices panel shows a QR code of the board address and the connected devices. A message appears when a device connects or disconnects.
+- Mac: V, P, M, H, E and T choose select, pen, marker, highlighter, eraser and text.
+- Mac: The zoom control shows the zoom percentage. Clicking it opens a menu with zoom in, zoom out, actual size and back to content.
+- Sync: The connection panels list the other devices that have the board open. Go jumps to the area that a device shows.
+- Settings: `update_channel` in the configuration file selects `alpha` test builds or `stable` releases.
+- inksync: Version 0.4.0 adds the interfaces below.
 - inksync: Hubs emit an `attached` event when a connection is registered after its handshake.
 - inksync: `Hub.replace_board` replaces a board's metadata and strokes, and connections on the board reopen it with a new epoch.
 - inksync: A `sheet` layer without `src` is drawn as a blank page with the board's background pattern.
 - inksync: Pads emit a `view` event when the view moves or zooms.
 - inksync: An `update` operation replaces existing strokes with new full strokes, keeping their order. Pads add `updateStrokes`, `insertStrokes` and `deleteStrokes`, each undone in one step.
 - inksync: `InputController.setClaim` handlers can take a second finger with `second` and `lift`, and `selection.js` computes the outline of selected strokes.
-- inksync: On a board with sheet layers, strokes start only on a sheet and ink is drawn only on the sheets.
 
 ### Changed
 
-- iPad: The iPad app installs a newer version from the Mac through TrollStore as soon as it finds one, instead of asking. Versions before this one ask once more.
-- iPad: The connection status in the iPad app shows the app version on the Mac, with an Update button that installs it through TrollStore. Older iPad app versions show it too.
-- iPad: Dragging the board, scrolling through PDF pages and pinch zoom move the drawn board instead of redrawing it every frame, so they keep up with the finger on large boards.
-- Mac: A solid top bar holds the Library and the board name on the left, the tools with undo and redo in the middle, and zoom, devices, export and board settings on the right.
-- Mac: The tool icons are redrawn and lined up. Resting the pointer on a button shows its name and shortcut. Each pen's tip in the bar shows its color.
-- Mac: Interface text uses the system font at 13 pt in the regular weight, as in Finder, instead of a heavier medium weight.
-- Mac: The selected row in the Library sidebar, board names and button text are no longer bold.
-- Mac: Colors and widths are in a strip under the tools while a pen is chosen, and each pen keeps its own. The eraser's two kinds are in the same place.
-- Mac: The More menu is gone from the toolbar. Its switches and Clear Board are in Board settings, and back to content is in the zoom menu.
+- Mac: A top bar holds the Library and the board name on the left, the tools in the middle, and zoom, devices, export and board settings on the right.
+- Mac: Colors, widths and text options are in a strip under the tools. Each pen keeps its own color and width.
+- Mac: The interface uses the system font, solid panels and redrawn icons. Resting the pointer on a button shows its name and shortcut.
+- Mac: Clear Board and the switches of the More menu are in Board settings.
+- Mac: Command-0 shows the board at actual size, as in the zoom menu, instead of fitting it to the window.
+- Mac: The menu bar is in Chinese, and About is the standard macOS window with the full version and links to the changelog and the log file.
+- Boards: Deleting a board moves it to the Trash, where it can be restored. Boards in the Trash for more than 30 days are deleted permanently.
+- Updates: The Mac app updates with Sparkle and downloads only the changed parts of the app when updating from one of the three previous versions.
+- iPad: Dragging the board, scrolling through PDF pages and pinch zoom keep up with the finger on large boards.
+- iPad: The Library button is at the top left, and the color of the connection button at the top right shows the connection state.
+- iPad: The connection panel shows the version of the iPad app on the Mac, with a button that installs it through TrollStore.
+- Sync: While the Mac is unreachable, open boards stay writable, show that the Mac was not found within about 10 s, and reconnect automatically when it is back.
 - Documents: Ink is written only on the pages. A stroke cannot start between pages or outside them, and ink running past a page edge is hidden, as in export.
-- Interface: On the Mac, a title bar shows the board name and its folder, with the Library, Connect iPad, Export and Board settings buttons.
-- Mac: The top bar is the window's title bar, with the window buttons at its left end. Clicking it no longer moves the window down.
-- Mac: Dragging an empty part of the top bar moves the window, and double-clicking it zooms the window.
-- Interface: Board settings and Connect other devices open as panels below their buttons.
-- Library: Settings at the bottom of the sidebar shows the connection, the permissions for other devices and the storage location without opening a board.
-- Interface: All settings… at the bottom of the board settings panel opens the settings in the library.
-- Interface: Labels that apply to every device on the network say other devices instead of iPad.
-- Interface: The toolbar stays at the bottom of the window and contains the four tools, the color button, Undo, Redo and More.
-- Interface: Clear is in the More menu. The colors are the system colors.
-- Interface: Buttons, switches, links and cards change when the pointer is over them and when they are pressed.
-- Interface: Menus, panels and dialogs grow from the button that opened them and fade out when they close. With Reduce motion turned on, they appear and disappear at once.
-- Interface: Esc closes the export dialog and confirmation dialogs, like Cancel.
-- Mac: The menu bar and the app name in it are in Chinese.
-- iPad: The Library button is at the top left. The connection state is shown by the color of the connection button at the top right, which replaces the status dot.
-- iPad: The connection panel shows the Mac's address without a colored dot. Switch Mac is only in the connection panel.
-- iPad: The buttons at the top corners have no background while their panel is open and dim while pressed. Their panels line up with the right edge of the group.
-- iPad: The diagnostics panel opens only after three quick taps on the connection button, not when the panel is opened and closed at a normal pace.
-- Export: The export dialog lists the pages in a sidebar. Pages are exported as all pages, a typed range or the pages selected in the sidebar.
-- Sketch: The sketch page shows the connection state as text, and its copy button is named Copy as image.
-- Interface: Labels and messages use consistent wording without full-width brackets or sentence punctuation. Error messages are short, and the details are written to the log file.
-- Boards: Deleting a board moves it to the Trash, where it can be restored or deleted permanently. Boards in the Trash for more than 30 days are deleted permanently.
-- Mac: Failures that used to leave no trace, such as a board thumbnail that could not be uploaded or a port in the configuration file that is not a number, are written to the log file.
-- Updates: The Mac app checks for updates with Sparkle and downloads only the changed parts of the app when updating from one of the three previous versions.
-- Updates: Check for Updates… opens the update window, which shows the result and the release notes.
-- Export: The paper follows the content by default: each page is its frame plus a margin, so the writing keeps its size. A4 and Letter pages are portrait.
-- Export: Document boards are exported through the export dialog, where single pages of the original can be selected.
 - Export: Exporting a document board with many strokes takes about one third of the previous time.
-- Mac: Each line of the log file starts with the date as well as the time.
-- Mac: Error reports from the iPad and browsers in the log file name the device, and include errors in event handlers.
+- Library: Settings in the sidebar shows the connection, the permissions for other devices and the storage location.
+- Interface: Menus, panels and dialogs grow from the button that opened them. With Reduce motion turned on, they appear and disappear at once.
+- Interface: Labels and messages use consistent wording. Error messages are short, and the details are written to the log file.
+- Sketch: The sketch page shows the connection state as text, and its copy button is named Copy as image.
+- inksync: On a board with sheet layers, strokes start only on a sheet and ink is drawn only on the sheets.
 
 ### Fixed
 
-- Export: On the Mac, text in exported PNG files, and in exported PDF files opened in Chrome or Edge, showed the wrong letters or none.
-- iPad: Writing with the Pencil in the iPad app brought up the Scribble palette in the bottom-left corner. Scribble is now on only while a text box is being edited. This needs the updated iPad app.
-- iPad: After the iPad turned to portrait, the ruler could not be dragged into the lower third of the screen.
-- iPad: The tool picker covered the buttons at the top left and top right when it was docked along the top or shrunk into a top corner. It now stays below them, and the buttons stay where they are.
-- iPad: A tool picker panel such as the ink size could not be closed by tapping the board. A tap now closes it without drawing.
-- iPad: The ruler button rises and drops back on each tap, like the iPad's own tool picker, instead of staying raised.
-- Sync: Go in the Settings of the library did nothing. It now closes the library and jumps, and opens the other device's board first when that device shows a different one.
-- Sync: A device that could not report where it was looking, for example while reconnecting, now reports again instead of staying shown as not looking at the board.
-- iPad: The iPad app from 22 November never offered a newer iPad app between alpha builds. The Mac now decides when the iPad app should update, so that app offers the update too.
-- iPad: When TrollStore cannot be opened after tapping Update, the iPad app says so instead of doing nothing.
-- Documents: Nothing could be written with the Pencil or the mouse in a strip along the right edge of a document board, because the hidden page scrubber still took the input there.
-- Documents: An Apple Pencil touching the page scrubber turned pages. The Pencil now writes there, and only fingers and the mouse drag the scrubber.
-- Mac: The window could not be moved while a dialog was open, so a dialog partly off screen could not be reached. The dimmed area behind a dialog now moves the window.
-- iPad: After the browser lost track of a lifted finger, spreading two fingers zoomed out and dragging one finger zoomed. Such fingers are now forgotten when the next touch starts.
-- Documents: Holding a finger on a page of a document board on a touch screen did not open the page menu. It now does.
-- iPad: A tap on a board in the Library opened its menu instead of the board when the finger rested a little. A card is now picked up after half a second.
-- Library: The Library stays open until the chosen board has arrived, instead of showing the previous board first.
-- Updates: The iPad app never offered a newer shell from an alpha build, because alpha builds share one version number. It now offers one when the shell itself changed.
-- iPad: The board settings button did nothing on a document board. It now opens the background of blank pages.
-- Documents: A PDF of more than about 115 pages, such as a textbook, could not be imported, because the board's height was limited to 100,000 points.
-- Documents: The pages of a PDF of more than 400 pages are chosen in the import dialog, instead of the pages after the 400th being left out without a word.
+- iPad: The app stayed on a loading screen or an error page when the Mac was off, asleep or on another network.
+- iPad: The board could not leave the search for another Mac when no Mac was found.
+- Sync: A device stayed offline for minutes after the Mac woke from sleep.
+- Sync: A page that was loading when the Mac became unreachable stayed blank.
+- Sync: An iPad that fell asleep could disconnect the other devices for up to 30 s.
+- Documents: Pages opened while the Mac was unreachable had no background after reconnecting.
+- Boards: Creating or opening a board while the Mac was unreachable had no effect and showed no message.
+- iPad: Writing with the Pencil in the iPad app brought up the Scribble palette in the bottom-left corner.
+- iPad: In Safari in Split View or Stage Manager, ink could land far from the Pencil after the window was resized.
+- iPad: Spreading two fingers sometimes zoomed out, and dragging one finger sometimes zoomed.
+- Tool picker: A panel such as the ink size could not be closed by tapping the board.
+- iPad: Nothing happened after tapping Update in the iPad app when TrollStore could not be opened.
+- Documents: A PDF of more than about 115 pages, such as a textbook, could not be imported.
+- Documents: The pages of a PDF after the 400th were left out without a message. The pages to import are now chosen in the import dialog.
 - Export: The PNG of a widely spread board was blurred, because its long edge was limited to 4096 px.
-- Export: Exported strokes differed from the screen: curves were pulled inward and sharp turns at the end of a stroke were cut short. PDF and PNG now draw the same outline as the screen.
-- Export: PNG exports showed white rings at the ends of strokes and white gaps where a stroke crossed itself.
-- iPad: In Safari in Split View or Stage Manager, ink could land far from the Pencil after the window was resized, because the board kept the old window size.
-- Documents: A blank page could not be added or deleted when the board then had 11 A4 pages; the page stayed and "Could not delete the blank page" appeared.
-- Interface: Messages shown at the same time are listed one under another instead of covering each other. Importing a file shows one message, which turns into the error if the file cannot be opened.
+- Export: In exported PDF files, curves were pulled inward and sharp turns at the end of a stroke were cut short.
+- Interface: Messages shown at the same time covered each other.
 
 ## 1.2.0 (2026-10-22)
 

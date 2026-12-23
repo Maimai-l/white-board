@@ -459,7 +459,7 @@ for stroke in payload["strokes"]:
     print(stroke["tool"], stroke["color"], len(points) // 3, "个点")
 ```
 
-普通白板的 PNG 导出在浏览器中完成（界面上的导出按钮）。`.wbz` 文件只包含矢量数据。
+界面上的「导出」由服务端生成 PDF 和 PNG（见 [protocol.zh-CN.md](protocol.zh-CN.md)）。`.wbz` 文件只包含矢量数据。
 
 ## 文档板
 

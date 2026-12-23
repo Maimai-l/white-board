@@ -19,7 +19,7 @@
   开工先读「新需求」，和用户对齐后整理成 `docs/backlog/` 里的一个文件（格式见 docs/backlog/README.md），
   再把它从「新需求」移到「已转入 backlog」，写上文件名和状态。做完回写状态。
 - **随时接新需求**：用户一说就用 `/intake` 整理好排上队，不等手上的做完。
-- **一个需求一个工作分支，CI 全绿就合进 `dev`**；alpha 攒一批再发，发之前自己在测试 Mac 上测过。
+- **一个需求一个工作分支，按做的事起名（不用会话自动生成的名字），CI 全绿就合进 `dev`**；alpha 攒一批再发，发之前自己在测试 Mac 上测过。
 - **四个流程有现成的 skill**（`.claude/skills/`）：`/intake` 接需求、`/fix-bug` 修 bug、`/ship` 合并和发 alpha、`/release` 发正式版。
 - **合进 `dev` 之后确认 alpha 真的发出去了**：`dev` 上的运行不属于任何 PR，失败了没有人会收到通知。
   合并后等那次运行结束；这次要发 alpha 的话（`[alpha]`），看 `updates` 是否成功、https://maimai-l.github.io/white-board/appcast.xml

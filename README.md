@@ -11,7 +11,7 @@ Whiteboard is a Mac app that serves a handwriting board to the local network. Th
 ```
 ┌──────────── Mac ────────────┐            ┌─────── iPad ───────┐
 │ pywebview window (role=mac) │            │ Home screen icon   │
-│   boards / background       │  WebSocket │   Full-screen page │
+│   library / background      │  WebSocket │   Full-screen page │
 │   zoom / export PDF, PNG    │◀──────────▶│   Apple Pencil     │
 │ aiohttp server + mDNS       │    LAN     │                    │
 │ boards stored as vectors    │            │ IndexedDB cache    │
@@ -26,10 +26,12 @@ Whiteboard is a Mac app that serves a handwriting board to the local network. Th
 - **Ruler on the iPad.** Turn it on in the tool picker, move and rotate it with two fingers, and draw straight lines along its edge with the Pencil. The ruler stays on the iPad; the lines sync.
 - **Shape recognition.** With it turned on, a stroke whose pen stays still for half a second at the end becomes a straight line; one undo brings back the handwriting. It is off by default and turned on per device next to finger drawing.
 - **Two erasers.** The object eraser deletes the stroke it touches; the pixel eraser removes only the swept area and keeps the ink as vectors.
-- **Lasso.** Ink selected with a loop can be dragged, scaled by its corners, cut, copied, deleted, duplicated and pasted. Every device follows, and each action is undone in one step.
+- **Select and lasso.** On touch devices the lasso selects ink and text with a loop; on the Mac the tool is called 选择 (Select) and a click also selects. A selection can be dragged, scaled by its corners, cut, copied, deleted, duplicated and pasted. Every device follows, and each action is undone in one step.
 - **Text.** Click to type, or drag diagonally for a box of fixed width; size, bold and color are changed in the options strip under the tools on the Mac, and in the format bar above the box on touch devices. Every device follows, and exported PDFs contain text that can be selected and searched. See [Text](#text).
-- **Three board kinds**, including document boards for annotating a PDF or an image and exporting it with the ink.
+- **Three board kinds**, including document boards for annotating a PDF or an image and exporting it with the ink; pages are chosen at import, and blank pages can be inserted later.
+- **Export.** Pick pages by thumbnail in a dialog and export PDF, PNG, or a WBZ file that the app can open again; ordinary boards are paginated automatically, and the page frames can be adjusted by hand. See [Export](#export).
 - **Library.** Folders, search, sorting, duplicating and a trash; right-click menus, multiple selection and shortcuts on the Mac, long-press menus on the iPad.
+- **Updates in the app.** From 1.3.0 on, the Mac app checks for, downloads and installs updates through Sparkle. See [Updates](#updates).
 - **Offline writing.** Strokes queue locally and in IndexedDB and are sent in order when the connection returns.
 - **Permissions.** Any device on the network can write. Managing boards, changing settings, clearing and exporting are each granted separately on the Mac.
 - **Sketch.** Write freely on the iPad, then copy a PNG from the sketch that pops up from the Edge toolbar on the Mac into Claude or other pages; it is discarded when closed and never stored. See [docs/sketch.md](docs/sketch.md).
@@ -121,7 +123,7 @@ Pushing a tag builds and publishes a Release, including the iPad shell IPA of th
 git tag v1.1.0 && git push origin v1.1.0
 ```
 
-The “打包 macOS 应用” (Build macOS app) workflow can also run manually from the Actions page; it produces build artifacts without publishing a Release. To build locally:
+The `CI` workflow can also run manually from the Actions page with `jobs` set to `package`; it produces build artifacts without publishing a Release. To build locally:
 
 ```bash
 pip install pyinstaller
@@ -185,7 +187,7 @@ The shell installs through TrollStore, so the iPad must run a version TrollStore
 2. In TrollStore's settings, enable URL schemes. Then tap **安装白板外壳** (Install shell).
 3. Open the shell. With one Mac on the network, it connects directly; with several, it lists them. If the router blocks Bonjour, return to the install page and tap **打开外壳** (Open shell).
 
-- **Updates.** After the Mac is updated, the shell offers to update on its next launch and passes the package to TrollStore.
+- **Updates.** After the Mac is updated, if it carries a newer shell, the shell passes the package to TrollStore by itself the next time it is opened. It shows a prompt only if the last automatic update did not install; you can also tap the connection status at the top right and then 更新 (Update) in the “iPad App” group.
 - **Another Mac.** Use 换一台 Mac (Switch Mac) in the connection status at the top right, or turn on 重新查找 Mac (Find Mac again) under Whiteboard in the iPadOS Settings app. Either way the shell lists what it finds, even a single Mac, so you can confirm the choice.
 - **Discovery.** The Mac registers `_whiteboard._tcp` through the system mDNS responder. `--no-bonjour` turns this off; the install page is then the only way in.
 - **Exports.** The shell receives exported files as downloads and opens the system share sheet, so they can be saved to Files or sent.
@@ -196,12 +198,12 @@ Design and acceptance criteria: [docs/ipad-shell.md](docs/ipad-shell.md).
 
 ### Window
 
-The interface follows the system controls and the system blue accent. The chrome differs by device. Each entry appears only if the device has the matching permission: 白板库 (Library) needs Manage boards, 导出 (Export) needs Export board, and 白板设置 (Board settings) needs Board settings (it always appears in the Mac window and in the iPad shell).
+The interface follows the system controls and the system blue accent. The chrome differs by device. Each entry appears only if the device has the matching permission: 白板库 (Library) needs Manage boards, 导出 (Export) needs Export board, and 白板设置 (Board settings) needs Board settings (it always appears in the Mac window).
 
 **Mac window and desktop browsers**
 
-- **Top bar:** a solid bar along the top. On the left, 白板库 (Library) and the board name, with its folder under the name; in the middle, the tools (select, pen, marker, highlighter, eraser, text) with 撤销 (Undo) and 重做 (Redo) next to them; on the right, zoom (缩小 (zoom out), the current percentage, 放大 (zoom in)), 连接其他设备 (Connect other devices; only in the Mac window, see [Connecting an iPad](#connecting-an-ipad); blue with the device name next to it while a device is connected, or “N 台设备” for several), 导出 (Export) and 白板设置 (Board settings). In the Mac window this bar is the window's title bar: the close, minimize and zoom buttons sit at its left end, dragging an empty part of it moves the window, and double-clicking an empty part zooms the window (or minimizes it, following the setting in System Settings → Desktop & Dock). The library's top bar works the same way. While a dialog (import, export, confirmation) is open, dragging the dimmed area behind it also moves the window; as with Mac sheets, clicking the dimmed area does not close the dialog, its buttons or Esc do.
-- **Options strip (under the tools):** with the pen, marker or highlighter chosen, 8 colors and 5 widths; each pen keeps its own, and its tip in the top bar shows its color. With the eraser chosen, the object and pixel erasers. It is hidden for select and text.
+- **Top bar:** a solid bar along the top. On the left, 白板库 (Library) and the board name, with the folder's name under it when the board is in a folder; in the middle, the tools (select, pen, marker, highlighter, eraser, text) with 撤销 (Undo) and 重做 (Redo) next to them; on the right, zoom (缩小 (zoom out), the current percentage, 放大 (zoom in)), 连接其他设备 (Connect other devices; only in the Mac window, see [Connecting an iPad](#connecting-an-ipad); blue with the device name next to it while a device is connected, or “N 台设备” for several), 导出 (Export) and 白板设置 (Board settings). In the Mac window this bar is the window's title bar: the close, minimize and zoom buttons sit at its left end, dragging an empty part of it moves the window, and double-clicking an empty part zooms the window (or minimizes it, following the setting in System Settings → Desktop & Dock). The library's top bar works the same way. While a dialog (import, export, confirmation) is open, dragging the dimmed area behind it also moves the window; as with Mac sheets, clicking the dimmed area does not close the dialog, its buttons or Esc do.
+- **Options strip (under the tools):** with the pen, marker or highlighter chosen, 8 colors and 5 widths; each pen keeps its own, and its tip in the top bar shows its color. With the eraser chosen, the object and pixel erasers. With text chosen, the size, bold and text colors. With the select tool, the actions for what is selected; it is hidden while nothing is selected.
 - **Tooltips:** resting the pointer on a button in the top bar shows its name and shortcut under it.
 - **Zoom:** clicking the percentage (for example `100%`) opens a menu: zoom in, zoom out, actual size and 回到内容 (back to content). In a window narrower than 940 points only the percentage stays, and the devices button shows only its icon.
 - **Board settings:** the background, the 文字工具 (Text tool) switch under 这台 Mac (This Mac; 这台设备 in a desktop browser) and on document boards the 页码滑条 (page scrubber) switch, the permissions of other devices, the storage location, and 清空白板… (Clear board…) at the bottom.
@@ -223,7 +225,7 @@ The iPad uses the **tool picker**; every other device uses the **classic toolbar
 | --- | --- | --- |
 | Tools | Pen, marker, highlighter, eraser, lasso, text; each pen keeps its own color and width | Pen, marker, highlighter, eraser, lasso (选择 (Select) on the Mac and in desktop browsers), text; on the Mac and in desktop browsers each pen keeps its own color and width |
 | Color and width | Tap the tool in use for the width panel; tap the rainbow swatch for the color picker | Mac and desktop browsers: the options strip under the tools, with 8 colors and 5 widths, or the object and pixel erasers when the eraser is chosen. Touch devices: the 颜色与粗细 (Color and width) button opens the same choices |
-| Other controls | Undo, redo, ruler; ⋯ menu with auto-minimize, finger drawing, shape recognition and clear board | Mac and desktop browsers: 撤销 (Undo), 重做 (Redo) and zoom in the top bar; switches and clearing are in 白板设置 (Board settings). Touch devices: 撤销 (Undo), 重做 (Redo) and the 更多 (More) menu in the toolbar |
+| Other controls | Undo, redo, ruler; ⋯ menu with auto-minimize, finger drawing, shape recognition, the text tool and clear board, and on document boards 在这一页后面插入空白页 (insert a blank page after this page) and 页码滑条 (page scrubber) | Mac and desktop browsers: 撤销 (Undo), 重做 (Redo) and zoom in the top bar; switches and clearing are in 白板设置 (Board settings). Touch devices: 撤销 (Undo), 重做 (Redo) and the 更多 (More) menu in the toolbar |
 | Position | Docks to any of the four edges, or shrinks to a circle in a corner | Mac and desktop browsers: the middle of the top bar. Touch devices: bottom center |
 | Shortcuts | — | Mac and desktop browsers: `V` select (`L` also works), `P` pen, `M` marker, `H` highlighter, `E` eraser, `T` text, without ⌘ |
 
@@ -232,7 +234,10 @@ The 更多 (More) menu of the classic toolbar on touch devices:
 | Item | Detail |
 | --- | --- |
 | 手指书写 (Finger drawing), 形状识别 (Shape recognition) | Switches, only on touch devices without the tool picker. |
-| 回到内容 (Back to content) | Same as in the zoom control. |
+| 在这一页后面插入空白页 (Insert a blank page after this page) | Only on document boards; needs the Manage boards permission. See [Documents (PDF and images)](#documents-pdf-and-images). |
+| 页码滑条 (Page scrubber) | Switch, only on document boards. |
+| 文字工具 (Text tool) | Switch; when off, the toolbar has no Text button. See [Text](#text). |
+| 回到内容 (Back to content) | Moves the view back to the ink, like 回到内容 in the zoom menu on the Mac. |
 | 清空白板… (Clear board) | Clears the whole board after confirmation; needs the Clear board permission. |
 
 The tool picker is the implementation in [static/vendor](whiteboard/web/static/vendor/README.md), with these additions:
@@ -398,10 +403,10 @@ Measurements and details: [docs/eraser.md](docs/eraser.md), [docs/format.md](doc
 | Wheel | Scroll |
 | ⌘/Ctrl + wheel | Zoom |
 | Trackpad pinch | Zoom |
-| `T` | Text |
+| `V` `P` `M` `H` `E` `T` | Select, pen, marker, highlighter, eraser, text |
 | `⌘Z` | Undo |
 | `⌘⇧Z` / `⌘Y` | Redo |
-| `⌘0` | Fit |
+| `⌘0` | Actual size (100%) |
 | `⌘+` / `⌘-` | Zoom in / out |
 
 - Pinch zoom works in both event models: Chrome and Firefox send `ctrl + wheel`; WebKit (Safari and the packaged app's `WKWebView`) sends `gesturestart`/`gesturechange`/`gestureend`. On the wheel path, one event's `deltaY` is clamped to 25, because a trackpad reports a few pixels per event and a mouse wheel notch reports 100.
@@ -415,11 +420,12 @@ Clicking 白板设置 (Board settings) opens a panel under the button. Clicking 
 | Section | Content | Shown on |
 | --- | --- | --- |
 | 背景 (Background) | 空白, 方格, 横线, 点阵 (blank, grid, lines, dots) | Devices with the Board settings permission; on document boards it is called 空白页的背景 (background of blank pages), and the pattern shows only on added blank pages |
+| 这台 Mac (This Mac; 这台设备, this device, in a desktop browser) | The 文字工具 (Text tool) switch and, on document boards, the 页码滑条 (page scrubber) switch; they apply to this device only | The Mac window and desktop browsers |
 | 其他设备可以 (Other devices can) | Switches for other devices' permissions: 管理白板, 设置白板, 清空白板, 导出白板; see [Permissions for other devices](#permissions-for-other-devices) | The Mac window |
 | 存储位置 (Storage) | The storage directory, with 更改… (Change) and 在访达中显示 (Show in Finder) | The Mac window |
 | 首页 (Home) | Whether other devices open the whiteboard or an app; see [docs/embed.md](docs/embed.md) | The Mac window, when apps are installed |
 
-At the bottom of the panel, 所有设置… (All settings) opens the library at its settings.
+At the bottom of the panel, 清空白板… (Clear board; only on the Mac and in desktop browsers, needs the Clear board permission) is on the left, and 所有设置… (All settings; needs the Manage boards permission) on the right opens the library at its settings.
 
 ### Settings in the library
 
@@ -534,13 +540,13 @@ Drop a PDF or an image onto the window, choose 导入 PDF 或图片… (Import P
 
 - It is hidden at first. Scrolling or zooming shows a thin thumb on the right, which fades 1.5 s after the view stops. While hidden it takes no input, so writing near the right edge works as usual.
 - Moving the pointer to the right edge on the Mac, or holding the thumb on a touch device, shows the track and a wider thumb. Dragging moves the pages along and shows the page, such as 12 / 300, beside the thumb; releasing stops at the top of that page. Clicking or tapping the track jumps to that page.
-- To hide it, turn off 页码滑条 (Page scrubber) in the 更多 (More) menu, or the tool picker's “…” menu on the iPad. The setting applies to this device only and is remembered; the item appears only on document boards.
+- To hide it, turn off 页码滑条 (Page scrubber): under 这台 Mac (This Mac) in the board settings on the Mac, in the 更多 (More) menu on touch devices, or in the tool picker's “⋯” menu on the iPad. The setting applies to this device only and is remembered; the item appears only on document boards.
 - Only fingers and the mouse drag the thumb, and dragging it never writes. An Apple Pencil touching the thumb writes as usual, so writing at the right edge does not turn pages. Page images are loaded once the thumb stops, not for every page passed.
 
 **Blank pages.** When the annotations need more room, add blank pages to a document board. This needs the Manage boards permission:
 
 - Right-click a page on the Mac, or hold a finger still on a page on a touch device (with 用手指绘图, draw with finger, on, the finger writes and a hold does nothing). The menu has 在后面插入空白页 (insert a blank page after) and 在前面插入空白页 (insert a blank page before); on a blank page it also has 删除这一空白页 (delete this blank page), which asks first because the ink on it goes too. Pages of the original cannot be deleted.
-- The toolbar's 更多 (More) menu, or the tool picker's “…” menu on the iPad, has 在这一页后面插入空白页 (insert a blank page after this page), which adds one after the page in the middle of the screen.
+- The 更多 (More) menu on touch devices, or the tool picker's “⋯” menu on the iPad, has 在这一页后面插入空白页 (insert a blank page after this page), which adds one after the page in the middle of the screen.
 - A blank page has the size of the page next to it and the pattern of the board's 背景 (Background) setting. Later pages move down with their ink, every device sees the new pages at once, and undo history is cleared after a page is added or deleted.
 
 **Opening files from Finder.** The packaged app is listed under “打开方式” (Open With) for PDF, png, jpeg, gif, bmp, webp and tiff files as an alternative app, so it does not replace the default app. `.wbz` files belong to the app and open with a double-click.
@@ -718,7 +724,9 @@ whiteboard/
   config.py     settings file; command-line values that apply to one run only
   backup.py     copies the boards before a new version first touches them
   docs.py       document boards: reading, rendering and exporting PDFs / images
+  doc_pages.py  inserting and deleting blank pages in document boards
   inkpdf.py     ink as PDF vector paths
+  textpdf.py    text boxes as selectable text in PDFs
   inkraster.py  ink drawn into images (PNG export, image documents)
   pagination.py automatic page frames for export
   export.py     paged export: selected pages as PDF, a ZIP of PNG files or one PNG
@@ -730,6 +738,7 @@ whiteboard/
   resources.py  paths and logging for source and packaged runs
   runner.py     runs the server in a background thread
   app.py        pywebview window and native file dialogs
+  titlebar.py, appmenu.py   title bar of the Mac window; menu bar and About window
   web/          front end (native ES modules, no build step)
     static/js/                      interface; the pad is loaded from /inksync/
       app.js                        whiteboard app on top of the pad: library,
@@ -737,6 +746,8 @@ whiteboard/
       boards.js                     board kind, folder and document in the interface
       ui.js, ui-*.js                chrome, toolbar and tool picker; library,
                                     dialogs, settings, menus
+      mac-*.js                      top bar, options strip and hover outline on the Mac
+      lasso.js, text-*.js           select and lasso; text tool and its format bar
       ruler-view.js                 how the ruler looks (styles in css/app.css)
     static/lab/                     tuning pages (source runs only)
 ipad/           the iPad shell (Swift, project generated by XcodeGen)
@@ -769,13 +780,14 @@ Each CI job has a `make` target with the same name, so a local run uses the same
 make deps      # test dependencies (from requirements-test.lock) and Chromium
 make lock      # regenerate the lock files after editing a requirements*.txt (needs uv)
 make fast      # checks + unit + js, no browser
+make format    # format the Python code with ruff format
 make test      # checks, unit, js, inksync and e2e
 make e2e PYTEST_ARGS="-k sync -x"
 make webkit    # the WebKit smoke subset (WB_BROWSER=webkit)
 make plan FILES="whiteboard/app.py docs/sketch.md"   # which CI jobs a change would run
 ```
 
-- `make checks` runs ruff with the error-only rules (syntax errors, undefined names) the checks of `CHANGELOG.md` and commit messages, and checks that the dependency lock files are up to date.
+- `make checks` runs ruff with the error-only rules (syntax errors, undefined names), the Python format check (`ruff format --check`) and the checks of `CHANGELOG.md` and commit messages, and checks that the dependency lock files are up to date.
 
 - The end-to-end tests live in `tests/e2e/`, one file per area (sync, input, eraser, gallery, picker, …); shared fixtures are in `conftest.py`, shared helpers in `support.py`, and in-page helpers (`window.__t`) in `probe.js`. Pure calculations that need no page go in `tests/js/` instead.
 - The end-to-end tests open two browser pages (the Mac and a touch device) and sync between them. They cover drawing, undo, erasing, clearing, Pencil exclusivity, switching boards, reconnecting with a backlog, folders, read-only boards and the export dialog. They skip themselves if Playwright or the browser is missing.
@@ -807,18 +819,18 @@ To add or upgrade a dependency:
 | Change | Jobs |
 | --- | --- |
 | Documentation only | `checks` |
-| App or inksync code | `checks`, `unit`, `e2e`, `webkit`, `package` (+ `js`, `inksync` where they apply) |
+| App or inksync code | `checks`, `unit`, `e2e`, `webkit` (+ `js`, `inksync` where they apply) |
+| Code that affects packaging (Mac window, menus, Sparkle, …) | also `package`, `ipad` |
 | `ipad/` | `checks`, `ipad` |
 | CI itself, or an unknown path | all |
-| Code merged into `dev` | all tests; nothing is published |
+| Code merged into `dev` | all tests; nothing is published, and packaging runs only when a change affects it |
 | A merge into `dev` whose message contains `[alpha]`, or a `v*` tag | all, then publish an update (`alpha` or `stable`) |
 
 - Pick jobs by hand with `[ci: e2e,webkit]` or `[ci: all]` in the commit message, or with the `jobs` input of a manual run.
-- Other branches rehearse the update publishing at the end of the `package` job: a delta update is generated with a temporary key, its signature is checked, and it is applied to the previous build.
+- Runs that do not publish rehearse the update publishing at the end of the `package` job: a delta update is generated with a temporary key, its signature is checked, and it is applied to the previous build.
 - Failed end-to-end tests upload a screenshot of every open page as the `test-results-*` artifact.
 
 ## Non-goals
 
 - **No accounts or passwords.** The premise is a home or office network: any device that can reach the Mac can write.
-- **Two devices.** More than two devices work at the protocol level but are not tested or supported.
-- **No copy of the iPad selection tool**, which would need artwork.
+- **Not designed for many devices.** The main use is one Mac and one iPad. Automated tests cover four devices (simulated Mac, iPad, Android tablet and desktop browser) writing at once, reconnecting, and changing the same text box at once; more devices have not been tested.

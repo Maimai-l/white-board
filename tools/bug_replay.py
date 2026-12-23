@@ -36,6 +36,14 @@ class Replay:
 
 REPLAYS: List[Replay] = [
     Replay(
+        "command-0-fits",
+        "缩放菜单写着「实际大小 ⌘0」，按 ⌘0 却把内容铺满窗口（2026-12-23 核对文档时发现）",
+        "whiteboard/web/static/js/app.js",
+        "        this.actualSize(); // 和缩放菜单里「实际大小 ⌘0」一样\n",
+        "        this.fit();\n        this.syncZoom();\n",
+        ["tests/e2e/test_mac_bar.py::test_command_0_is_actual_size_as_the_zoom_menu_says"],
+    ),
+    Replay(
         "page-field-keeps-old",
         "Mac 导出对话框里点一下页码框再打字，接在原来的页码后面（2026-12-22 审校）",
         "whiteboard/web/static/js/ui-export.js",
