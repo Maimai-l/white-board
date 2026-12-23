@@ -477,14 +477,14 @@ def _page(title: str, lines: List[str], main: bool) -> str:
     上面让出红绿灯那一条，整页都能拖动窗口。"""
     import html
 
-    body = "<body class='pywebview-drag-region'" if main else "<body"
+    body = "<body class='pywebview-drag-region'>" if main else "<body>"
     top = titlebar.BAR_HEIGHT if main else 28
     return (
-        f"<!doctype html><meta charset='utf-8'>{body} style='margin:0;min-height:100vh;box-sizing:border-box;"
-        f"overflow-wrap:anywhere;font:15px -apple-system,sans-serif;padding:{top}px 28px 28px;color:#1b1b1f;background:#fdfbff'>"
-        f"<h3 style='margin-top:0'>{html.escape(title)}</h3>"
-        + "".join(f"<p>{html.escape(line)}</p>" for line in lines)
-        + "</body>"
+        "<!doctype html><meta charset='utf-8'><style>:root{color-scheme:light dark}"
+        f"body{{margin:0;min-height:100vh;box-sizing:border-box;overflow-wrap:anywhere;font:15px -apple-system,sans-serif;"
+        f"padding:{top}px 28px 28px;color:#1b1b1f;background:{titlebar.BACKDROP}}}h3{{margin-top:0}}"
+        f"@media (prefers-color-scheme:dark){{body{{color:#f2f2f7;background:{titlebar.BACKDROP_DARK}}}}}</style>{body}"
+        f"<h3>{html.escape(title)}</h3>" + "".join(f"<p>{html.escape(line)}</p>" for line in lines) + "</body>"
     )
 
 
@@ -523,7 +523,7 @@ def window_options(port: int, platform: str = sys.platform) -> Dict[str, Any]:
         "width": 1280,
         "height": 860,
         "min_size": (800, 560),
-        "background_color": "#FDFBFF",
+        "background_color": titlebar.backdrop(platform),
         "text_select": False,
         "frameless": mac,
         "easy_drag": False,
@@ -549,7 +549,9 @@ def run(
         ready = server.ready_within(PATIENCE)
     except Exception as exc:  # noqa: BLE001 - 不管什么原因，都要让用户看到
         reason = startup.explain("app.run", exc)
-        webview.create_window("白板", html=_error_page(reason), width=520, height=300)
+        webview.create_window(
+            "白板", html=_error_page(reason), width=520, height=300, background_color=titlebar.backdrop()
+        )
         webview.start()
         return
     api = NativeApi(config, server)

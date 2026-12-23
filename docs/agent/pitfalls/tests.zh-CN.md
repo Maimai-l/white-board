@@ -42,3 +42,11 @@
   各自设 `TMPDIR`；别用 `PYTEST_ADDOPTS=--basetemp`，它会传进 `test_bug_replay.py` 里嵌套的 pytest，让它们全红。
 - **同一个会话的 agent 共用一个 scratchpad 目录**：两个 agent 都写 `mutate.py`，后写的盖掉先写的，跑出来的是别人的脚本。
   临时文件放进自己起名的子目录。
+- **服务端随时会再发一份真的设备名单**（页面报一次视口就发），用例里塞进去的假名单会被它盖掉。`__t.devicesSeen` 已经挡住后来的。
+- **`tests/test_runner.py` 用固定的 8499 端口**：同一台机器上两个工作树同时跑 `make fast` 会撞上，
+  两边都停在 77% 左右一直不动（2026-12-23）。停掉自己的，等对方跑完再来。
+- **真窗口里看深色不用改系统设置**：启动参数加 `-AppleInterfaceStyle Dark`（只影响读设置的地方），
+  再在建窗口之前 `NSApplication.setAppearance_` 成 `NSAppearanceNameDarkAqua`。从窗口出现起每几毫秒截一次自己的窗口，
+  看正中的颜色怎么变，有没有闪白一看就知道。
+- **量「不随白板数变慢」这类开销用 `time.process_time()`**：钟表时间里有等磁盘写完的时间，CI 共享机器的磁盘一慢，
+  取中位数也会误报（2026-12-23，五次的中位数 133 ms，本机不到 1 ms）。

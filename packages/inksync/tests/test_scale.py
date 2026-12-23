@@ -38,13 +38,14 @@ def test_twenty_thousand_boards(tmp_path):
         hub = Hub(store)
         times = []
         for index in range(5):
-            began = time.perf_counter()
+            began = time.process_time()
             await hub.create_board(f"new-board-{index}", {"name": "新的一块"})
-            times.append(time.perf_counter() - began)
+            times.append(time.process_time() - began)
         return times
 
-    # 量五次取中位数：只量一次的话，CI 共享机器上偶尔一次磁盘抖动（2026-11-26 一次到了 100 ms，
-    # 本机 1.5 ms）就会误报。随白板数增长的毛病每次都要几秒，中位数照样拦得住
+    # 量处理器时间，不量钟表时间：新建时要等磁盘写完（fsync），CI 共享机器的磁盘变慢时，
+    # 五次的中位数也到过 133 ms（2026-12-23），本机不到 1 ms。随白板数增长的毛病（扫一遍目录、
+    # 重读白板文件）都要花处理器时间，照样拦得住
     created = statistics.median(asyncio.run(create()))
     assert created < 0.05, created  # 规格 20 ms；CI 上留出余量
     assert store.count() == COUNT + 5
