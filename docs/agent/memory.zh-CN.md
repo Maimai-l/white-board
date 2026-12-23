@@ -90,7 +90,9 @@ CLAUDE.md 写的是长期规则；这里记用户给的规则、踩过的坑、�
 
 ## 手上没做完的事
 
-- 发 1.3.0（`/release`）：功能都在 dev 上。剩下：发候选 alpha，在测试 Mac 上过发版检查表和 1.2.0 升级，收更新日志，打 tag。
+- 发 1.3.0（`/release`）：候选版 1.3.0-alpha.20261223.031339 在测试 Mac 上过完（自动更新、打开 1.2.0 的数据、发版检查表里 Mac 能测的）。
+  剩下：用户定发不发（真 iPad 没测），发的那天核对 CHANGELOG 的日期，再合进 `dev`、快进 `stable`、打 `v1.3.0`，
+  确认从 1.2.0 能实际更新，最后 `dev` 升版本号、合 `claude/requirements-intake`（030）。
 - Mac 界面（backlog 025）五步都在 dev 上。改它时对照原型 https://claude.ai/artifact/TtFvMWJjLxX3XCedScLiWj ，
   画面 https://claude.ai/artifact/J5creKwDbtwGtYeFdu1Zm1 。
   原型的 `#review=0&w=1280&h=800&theme=light&state=pen` 这类地址能直接渲染每个状态，用来对照截图。
