@@ -262,7 +262,7 @@ class Principal:
 | `caps` | `caps` | 权限变化。 |
 | `deleted` | `{board}` | 当前白板被删除。 |
 | `error` | `{reason, detail}` | 服务端拒绝：`board`（不存在且没有 `create`）、`create`（`create` 不合法）、`denied`（规则拒绝）、`rate`（新建过于频繁）、`space`、`version`。 |
-| `rejected` | `{board, op, reason, held, again}` | 本机的操作被服务端拒绝（`denied`、`locked`、`deleted`、`invalid`、`error`）。`held` 为真时内容还留在待发队列里，之后会再发（`deleted` 的不再发）；`again` 为真时这个操作以前已经被拒绝过。`held` 为假时手写板重新载入服务端的内容。 |
+| `rejected` | `{board, op, reason, held, again}` | 本机的操作被服务端拒绝（`denied`、`locked`、`deleted`、`invalid`、`error`）。`held` 为真时内容还留在待发队列里，之后会再发（`deleted` 的等同一块白板又打开时再发）；`again` 为真时这个操作以前已经被拒绝过。`held` 为假时手写板重新载入服务端的内容。 |
 | `interrupted` | `{count}` | 笔画连续被系统打断。 |
 | `outdated` | `{sdk, server}` | 服务端已升级，页面仍在使用旧的前端文件。宿主决定何时重新载入页面。 |
 | `shell` | `shell` 属性 | 外壳握手完成。 |

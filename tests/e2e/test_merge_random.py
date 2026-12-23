@@ -71,9 +71,11 @@ NETWORK = """() => {
   };
 }"""
 
-# 一步改动。返回改完之后这台上还有哪些字
+# 一步改动。返回改之前、改之后这台上有哪些字：一次读出来，分两次读的话中间可能收到别的设备的改动
 ACT = """([kind, pick, at, cut, word, id]) => {
   const pad = whiteboard;
+  const words = () => pad.state.strokes.map((s) => s.x || '').join('');
+  const before = words();
   const boxes = pad.state.strokes.filter((s) => s.tool === 'text').sort((a, b) => (a.id < b.id ? -1 : 1));
   const box = boxes[pick % Math.max(boxes.length, 1)];
   const sized = (s, x) => ({ ...s, x, b: undefined, br: undefined });
@@ -87,9 +89,8 @@ ACT = """([kind, pick, at, cut, word, id]) => {
   } else if (kind === 'move') pad.updateStrokes([{ ...box, p: box.p.map((v, i) => (i % 3 === 0 ? v + at + 1 : v)) }]);
   else if (kind === 'color') pad.updateStrokes([{ ...box, color: ['#ff0000', '#00aa00', '#0000ff'][at % 3] }]);
   else if (kind === 'remove') pad.deleteStrokes([box.id]);
-  return pad.state.strokes.map((s) => s.x || '').join('');
+  return [before, words()];
 }"""
-WORDS = "() => whiteboard.state.strokes.map((s) => s.x || '').join('')"
 STATE = """() => JSON.stringify(whiteboard.state.strokes.filter((s) => s.tool === 'text')
   .sort((a, b) => (a.id < b.id ? -1 : 1))
   .map((s) => [s.id, s.x, s.b || [], s.color, s.fs, s.p.map((v) => Math.round(v * 5))]))"""
@@ -124,8 +125,7 @@ def test_whatever_happens_every_device_agrees_and_no_word_is_lost(browser, serve
         kind = rng.choice(KINDS)
         word = "".join(next(fresh) for _ in range(rng.randint(1, 3)))
         step = [kind, rng.randrange(6), rng.randrange(12), rng.choice([0, 0, 0, 1, 2]), word, f"box-{len(log)}"]
-        before = set(pages[who].evaluate(WORDS))
-        after = set(pages[who].evaluate(ACT, step))
+        before, after = map(set, pages[who].evaluate(ACT, step))
         log.append((who, *step))
         written.update(after)
         deleted.update(before - after)

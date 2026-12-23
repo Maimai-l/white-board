@@ -126,6 +126,7 @@ Every operation first goes into the outbox and leaves it only when the matching 
 - When a snapshot of another board arrives while the pen is down, the client finishes the stroke first and keeps the messages in order until then. The stroke, the erasing and the text being edited are sent with the `board` they were made on. After 3 seconds without a new sample the client assumes that the pen-up was lost and ends the stroke there.
 - `pending` in `hello` and `open` lists the `cid`s in the outbox, and `applied` in the snapshot names those the server has already applied although the acknowledgement never arrived. The client removes them from the outbox before sending the rest.
 - Before sending the rest, the client joins consecutive edits of the same text box into one: the state before the edit comes from the first, the result and the `cid` from the last, and `covers` lists the `cid`s that were joined. Edits sent to an earlier run of the server (`server.run` has changed) and never acknowledged are not joined.
+- If the outbox holds an edit of a text box that was sent but not acknowledged, the client sends no usable `since` and `epoch` in `hello` and so gets the full board. The server may have accepted a delete and kept the box (see [Merging text boxes](#merging-text-boxes)), and then there is no operation to catch up with.
 - After a snapshot, the client reapplies the pending operations of that board to the local board.
 
 ## Client-to-server messages
