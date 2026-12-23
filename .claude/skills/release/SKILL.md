@@ -14,7 +14,8 @@ description: 发正式版（stable）：冻结、重放、审校、在测试机�
 4. **收更新日志。** `make changelog`，再照 `docs/changelog-style.md` 第 6 节的清单通读：重复的合并，
    只在开发中途出现过、上一个正式版没有的 bug 不写进 Fixed。标题改成 `## X.Y.Z (YYYY-MM-DD)`（UTC）。
 5. `README` 两份、`docs/` 的用户文档和实际界面对一遍。
-6. 把 `dev` 合进 `stable`（快进），在 `stable` 上打 `vX.Y.Z` 推上去。
+6. 把 `dev` 合进 `stable`（快进），在 `stable` 上打 `vX.Y.Z` 推上去。云端会话推标签会被代理拒绝，
+   给用户一条能直接粘贴的命令（见 `docs/agent/pitfalls/ci.zh-CN.md`）。
 7. **确认发出去了**：tag 的那次运行全绿，GitHub Release 有 `.zip` 和 `.ipa`、说明是这一节，appcast 里有不带
    `sparkle:channel` 的这个版本。在测试 Mac 上从上一个正式版实际更新一次。
 8. `dev` 上把 `whiteboard/__init__.py` 改成下一个版本号，CHANGELOG 加新的 `(unreleased)` 一节。
