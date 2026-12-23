@@ -1,0 +1,202 @@
+"""往标准样例 samples.json 里添笔画。
+
+samples.json 是笔迹轮廓唯一的标准：屏幕（stroke.js）、导出（whiteboard/inkpdf.py）和以后的原生实现
+都对着它测。里面的轮廓是屏幕那边算出来的，2026-12-23 定下。
+
+``samples.json``：``tolerance`` 是每个坐标最多差多少（白板单位）；``tools`` 是各种笔的不透明度；
+``cases`` 一行一条：
+
+* ``tool``、``w``、``cut``、``p``：输入，和白板文件里存的笔画一样（``p`` 是压平的 x、y、压感；
+  ``cut`` 的第 0、1 位是起笔、收笔画成平口）；
+* ``outline``：期望的轮廓点列。点数必须一样，每个坐标差不超过 ``tolerance``；
+* ``path``（只有几条有）：轮廓点怎样连成闭合路径，``M`` 起点、``Q`` 控制点和终点、``Z`` 闭合，按 nonzero 填充。
+
+**测试红了不要来这里重新生成。** 红了说明有一边画出来的笔迹变了：已经写好的白板打开会变样，或者导出和
+屏幕对不上。要改回去的是代码。所以这个脚本只添新的样例：已有的样例和代码现在算出来的不一样时，它报错，
+什么都不写。
+
+添一条：在 ``cases()`` 里加，跑 ``python tests/fixtures/outlines/make.py``（要有 node），再把它打印的
+校验值写进 tests/test_outline_parity.py 的 ``SAMPLES_SHA256``。
+
+真的决定要改笔迹的样子（用户同意，改之前写的字也会跟着变）：自己动手从 samples.json 里删掉受影响的样例
+再跑，并且在提交说明里写清楚改了什么、为什么。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import random
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+sys.path.insert(0, str(ROOT))
+
+from tests.fixtures.recorded_strokes import REAL_FAST_STROKE, REAL_HOOK_STROKE  # noqa: E402
+
+SAMPLES = HERE / "samples.json"
+STROKE_JS = ROOT / "packages" / "inksync" / "inksync" / "web" / "stroke.js"
+TOLERANCE = 1e-6
+DIGITS = 8  # 轮廓存几位小数：比容差细两位
+
+SCRIPT = """
+const { TOOLS, strokeOutline, buildPath } = await import(process.argv[1]);
+globalThis.Path2D = class {
+  cmds = [];
+  moveTo(...v) { this.cmds.push(["M", ...v]); }
+  quadraticCurveTo(...v) { this.cmds.push(["Q", ...v]); }
+  closePath() { this.cmds.push(["Z"]); }
+};
+let input = "";
+for await (const chunk of process.stdin) input += chunk;
+const outlines = JSON.parse(input).map((s) => {
+  const stroke = { id: "x", color: "#000000", ...s };
+  return { outline: strokeOutline(stroke), path: buildPath(stroke).cmds };
+});
+const tools = Object.fromEntries(Object.entries(TOOLS).map(([k, v]) => [k, { alpha: v.alpha }]));
+process.stdout.write(JSON.stringify({ outlines, tools }));
+"""
+
+
+def flat(points):
+    return [round(v, 4) for point in points for v in point]
+
+
+def cases():
+    """``(名字, 笔, 线宽, 切口, 点列, 要不要连路径一起存)``。点列是压平的 x、y、压感。"""
+    wave = [(4 * i, 30 * math.sin(i / 4) + 3 * math.sin(i * 1.7), 0.02 + 0.1 * (i / 40)) for i in range(41)]
+    sweep = [(5 * i, 8 * math.sin(i / 3), i / 40) for i in range(41)]
+    out_of_range = [(6 * i, 2 * i, [-0.5, 0, 0.4, 1, 1.7][i % 5]) for i in range(20)]
+    for tool, width in (("pen", 0.4), ("pen", 3), ("pen", 13), ("marker", 7.8), ("highlighter", 18)):
+        yield f"{tool}-{width:g}-wave", tool, width, 0, wave, False
+    yield "pen-pressure-0-to-1", "pen", 9, 0, sweep, False
+    yield "marker-ignores-pressure", "marker", 9, 0, sweep, False
+    yield "pen-pressure-out-of-range", "pen", 9, 0, out_of_range, False
+    # 点很少
+    yield "dot-pen-light", "pen", 9, 0, [(5, 5, 0.03)], True
+    yield "dot-pen-full", "pen", 9, 0, [(5, 5, 1)], False
+    yield "dot-marker", "marker", 26, 0, [(-3.25, 7.5, 0.5)], False
+    yield "two-points", "pen", 5, 0, [(0, 0, 0.1), (30, 12, 0.3)], True
+    yield "two-points-under-a-unit", "pen", 5, 0, [(0, 0, 0.1), (0.3, 0.2, 0.3)], False
+    yield "three-points", "pen", 5, 0, [(0, 0, 0.1), (20, 3, 0.2), (31, 24, 0.05)], False
+    # 重复的点：按住不动、整笔都在一个地方
+    held = wave[:12] + [wave[12]] * 9 + wave[12:24] + [wave[24]] * 2 + wave[24:]
+    yield "held-still-in-the-middle", "pen", 6, 0, held, False
+    yield "held-still-at-both-ends", "pen", 6, 0, [wave[0]] * 6 + wave + [wave[-1]] * 6, False
+    yield "all-points-the-same", "marker", 6, 0, [(8, 9, 0.2)] * 7, False
+    # 急转弯：原路折返、尖角、比笔还小的圈、来回涂
+    back = [(3 * i, 0.4 * i, 0.08) for i in range(20)] + [(57 - 3 * i, 7.6 + 0.9 * i, 0.08) for i in range(1, 20)]
+    yield "turn-back", "pen", 8, 0, back, False
+    corners = [(0, 0), (40, 7), (5, 21), (52, 33), (49, -20), (-12, 15)]
+    spiky = []
+    for (ax, ay), (bx, by) in zip(corners, corners[1:]):
+        spiky += [(ax + (bx - ax) * t / 6, ay + (by - ay) * t / 6, 0.05 + t / 60) for t in range(6)]
+    yield "sharp-corners", "pen", 6, 0, spiky, False
+    loop = [(2.6 * math.cos(i / 2.3), 2.1 * math.sin(i / 2.3), 0.06) for i in range(30)]
+    yield "loop-smaller-than-the-nib", "marker", 14, 0, loop, False
+    # 收笔前慢下来，点越来越密：末尾 0.3 个单位里的点不画（END_NOISE_THRESHOLD ÷ INK_SCALE）
+    slow = [(1.5 * i, 0.5 * i, 0.06) for i in range(8)]
+    slow += [(10.5 + 0.11 * i, 3.5 + 0.11 * i / 3, 0.06) for i in range(1, 13)]
+    yield "slows-down-at-the-end", "pen", 0.8, 0, slow, False
+    yield "scribble", "highlighter", 18, 0, [(i * 1.3 + 25 * math.sin(i), i * 0.4, 0.5) for i in range(60)], False
+    # 像素橡皮切出来的平口
+    yield "cut-start", "pen", 16, 1, wave[:20], False
+    yield "cut-end", "pen", 16, 2, wave[:20], False
+    yield "cut-both", "marker", 16, 3, wave[:20], False
+    # 很长的一笔；坐标很大（大白板的边上）
+    rng = random.Random(34)
+    long, x, y, turn = [], 0.0, 0.0, 0.0
+    for i in range(1500):
+        turn += rng.uniform(-0.35, 0.35)
+        x += 2.4 * math.cos(turn)
+        y += 2.4 * math.sin(turn)
+        long.append((x, y, 0.05 + 0.04 * math.sin(i / 30)))
+    yield "long-1500-points", "pen", 5, 0, long, False
+    yield "far-from-the-origin", "pen", 5, 0, [(x + 81234.5, y - 45678.25, p) for x, y, p in wave], False
+    # 真机录的
+    yield "recorded-fast", "pen", 13, 0, REAL_FAST_STROKE, False
+    yield "recorded-hook", "pen", 13, 0, REAL_HOOK_STROKE, False
+
+
+def from_screen(strokes):
+    """屏幕那边（stroke.js）算出来的轮廓、路径，和各种笔的透明度。"""
+    done = subprocess.run(
+        ["node", "--input-type=module", "-e", SCRIPT, STROKE_JS.as_uri()],
+        input=json.dumps(strokes),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return json.loads(done.stdout)
+
+
+def far(a, b):
+    """两个点列差多少；点数不一样就是无穷大。"""
+    if len(a) != len(b):
+        return math.inf
+    return max((abs(p - q) for u, v in zip(a, b) for p, q in zip(u, v)), default=0.0)
+
+
+def nudge(points):
+    """每个点挪动不到 1e-9；重复的点挪得一样，仍然是重复的点。"""
+    rng = random.Random(1)
+    moves = {}
+    out = []
+    for i in range(0, len(points), 3):
+        x, y, pressure = points[i : i + 3]
+        dx, dy = moves.setdefault((x, y), (rng.uniform(-1e-9, 1e-9), rng.uniform(-1e-9, 1e-9)))
+        out += [x + dx, y + dy, pressure]
+    return out
+
+
+def rounded(rows):
+    return [[round(v, DIGITS) if isinstance(v, (int, float)) else v for v in row] for row in rows]
+
+
+def main() -> int:
+    kept = json.loads(SAMPLES.read_text(encoding="utf-8")) if SAMPLES.exists() else {"cases": []}
+    old = {case["name"]: case for case in kept["cases"]}
+    wanted = list(cases())
+    inputs = [{"tool": t, "w": w, "cut": cut, "p": flat(pts)} for _, t, w, cut, pts, _ in wanted]
+    result = from_screen(inputs)
+    if kept.get("tools", result["tools"]) != result["tools"]:
+        print("各种笔的透明度和标准样例里的不一样：改回代码，不要改样例", file=sys.stderr)
+        return 1
+
+    # 输入挪动一点点（1e-9），轮廓也只能动一点点。不然这条样例正好卡在算法的某个判断上，
+    # 换一种语言、换一个数学库就会差出几个点，不能当标准
+    nudged = [dict(s, p=nudge(s["p"])) for s in inputs]
+    for (name, *_), a, b in zip(wanted, result["outlines"], from_screen(nudged)["outlines"]):
+        if name not in old and far(a["outline"], b["outline"]) > TOLERANCE / 2:
+            print(f"{name}：输入差 1e-9 轮廓就变了，换一条", file=sys.stderr)
+            return 1
+
+    changed, added = [], []
+    for (name, *_, with_path), stroke, made in zip(wanted, inputs, result["outlines"]):
+        case = {"name": name, **stroke, "outline": rounded(made["outline"])}
+        if with_path:
+            case["path"] = rounded(made["path"])
+        if name not in old:
+            added.append(case)
+        elif any(old[name].get(k) != case.get(k) for k in ("tool", "w", "cut", "p")):
+            changed.append(f"{name}（输入）")
+        elif far(old[name]["outline"], made["outline"]) > TOLERANCE:
+            changed.append(name)
+    if changed:
+        print("这些样例和代码现在算出来的不一样，什么都没写：" + "、".join(changed), file=sys.stderr)
+        return 1
+
+    body = [json.dumps(case, ensure_ascii=False, separators=(",", ":")) for case in [*kept["cases"], *added]]
+    head = f'{{"tolerance":{TOLERANCE},"tools":{json.dumps(result["tools"])},"cases":[\n'
+    SAMPLES.write_text(head + ",\n".join(body) + "\n]}\n", encoding="utf-8")
+    print(f"添了 {len(added)} 条，一共 {len(body)} 条")
+    print("SAMPLES_SHA256 =", hashlib.sha256(SAMPLES.read_bytes()).hexdigest())
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
