@@ -21,7 +21,7 @@ import {
   strokeHit,
   strokeRadius,
 } from "/inksync/stroke.js";
-import { debounce, isTextField } from "/inksync/util.js";
+import { debounce, isTextField, uid } from "/inksync/util.js";
 import {
   boardView,
   loadFingerDraw,
@@ -103,7 +103,8 @@ class App extends InkPad {
     document.documentElement.dataset.role = role;
     super({
       role,
-      clientId: deviceClientId(),
+      // 每次打开页面都不一样：服务端一个 id 只留最新的那条连接，同一个浏览器的两个标签页不能共用
+      clientId: `${deviceClientId()}-${uid(6)}`,
       // 白板应用的页面跟随 Mac 上的当前白板
       target: { space: "", follow: true },
       fingerDraw: loadFingerDraw(),
@@ -346,6 +347,7 @@ class App extends InkPad {
     addEventListener("pagehide", () => {
       if (this.role === "mac") uploadThumb(this.state, this.state.id);
     });
+    this.on("suspend", () => this.text.flush());
     if (this.role === "mac") this.bindDrop();
     this.bindPageMenu();
     // 文档白板右边的页码滑条（多于一页时才有）

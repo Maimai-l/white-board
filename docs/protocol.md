@@ -42,7 +42,7 @@ The first message on a connection must be `hello`; until then the server ignores
 | `hello` field | Type | Description |
 | --- | --- | --- |
 | `v` | integer | Protocol version, 2. |
-| `client` | string | Client ID, `^[A-Za-z0-9_-]{4,64}$`; otherwise the server assigns a new ID. |
+| `client` | string | Client ID, `^[A-Za-z0-9_-]{4,64}$`; otherwise the server assigns a new ID. Only the newest connection of an ID receives broadcasts, so every open page needs its own ID. |
 | `space` | string | Space name, `^[a-z0-9-]{0,32}$`, default the empty string. In the whiteboard app the empty string is the user's own boards, and each installed app's name is a space. |
 | `board` | string or null | ID of the board to open, `^[A-Za-z0-9_-]{1,64}$`. In follow mode, the board the client showed last. |
 | `since` | integer | The last `seq` the client received on this board. |
@@ -119,12 +119,13 @@ Every operation first goes into the outbox and leaves it only when the matching 
 
 - Each item records `{cid, board, op, epoch}`: the board the operation belongs to, and the `epoch` of that board when the operation was made. After switching boards, unsent operations of the previous board are still sent to that board.
 - `cid` has the form `<client id>-<time in base 36>-<counter in base 36>`.
-- The outbox is stored in the browser cache (IndexedDB) and restored after a reload.
+- The outbox is stored in the browser cache (IndexedDB) and restored after a reload. Each operation is stored on its own when it is made, without waiting for the next save of the board's content. Operations not yet confirmed as stored when the page closes are also put in `localStorage` and read back the next time. Acknowledged operations are removed with the next save of the board's content; if the page is gone before that, `applied` removes them. If the browser cannot store anything, writing and sending continue, and the Mac's log gets one line.
+- Operations that cannot be delivered because the board was deleted for good (`deleted`) are removed from the browser cache after 30 days, the time the trash keeps a board.
 - After every `init`, `sync` or `switch`, the client sends, in order, the operations in the outbox that have not been sent on this connection, each with its own `board` and `epoch`. The `epoch` tells which board it was made on and proves that the device has opened that board; see [Operations](#operations).
 - Operations made between `hello` or `open` and the arrival of the board's content wait, and are sent together when it arrives. Pages up to 1.3 send them at once and then send the whole outbox again.
 - Ink operations that the server rejects are not dropped silently; see [Acknowledgements](#acknowledgements).
 - When a snapshot of another board arrives while the pen is down, the client finishes the stroke first and keeps the messages in order until then. The stroke, the erasing and the text being edited are sent with the `board` they were made on. After 3 seconds without a new sample the client assumes that the pen-up was lost and ends the stroke there.
-- `pending` in `hello` and `open` lists every `cid` in the outbox, including the ones being kept, and `applied` in the snapshot names those the server has already applied although the acknowledgement never arrived. The client removes them from the outbox before sending the rest.
+- `pending` in `hello` and `open` lists every `cid` in the outbox, including the ones being kept, and their `covers`, and `applied` in the snapshot names those the server has already applied although the acknowledgement never arrived. The client removes them from the outbox before sending the rest.
 - A board that was deleted and created again with the same ID is another board; the mark in its `epoch` differs. An `add`, `restore` or `update` made on the earlier one is not sent. It stays in the outbox and raises `rejected` (`deleted`, with `held` true); other operations are dropped. It is sent when the earlier board is open again. A board whose file was moved away and put back is the same board.
 - Before sending the rest, the client joins consecutive edits of the same text box into one: the state before the edit comes from the first, the result and the `cid` from the last, and `covers` lists the `cid`s that were joined. Edits sent to an earlier run of the server (`server.run` has changed) and never acknowledged are not joined: the server may also have been replaced by version 1.3 or earlier, which does not recognise a `cid` it has applied.
 - Once a `remove` or `clear` is accepted, its strokes are taken out of earlier changes that the server rejected and the client kept. A resend therefore does not bring back what was deleted later.

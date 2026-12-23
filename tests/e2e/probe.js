@@ -132,10 +132,22 @@
   /** 浏览器缓存里存着几步没送到、留在这台设备上的操作：刷新之后靠它。 */
   const savedHeld = async () => ((await whiteboard.cache.loadPending()) || []).filter((one) => one.held).length;
 
+  /** 浏览器缓存里还记着几步没有回执的操作。 */
+  const savedUnsent = async () => ((await whiteboard.cache.loadPending()) || []).length;
+
+  /** 系统把浏览器的库关了，页面不知道。 */
+  const closeStore = () => whiteboard.cache.db.close();
+
   /** 连接断掉。页面过一会儿才从 WebSocket 那里知道；``noticed`` 时马上就知道。 */
   function loseConnection({ noticed = false } = {}) {
     whiteboard.net.ws.close();
     if (noticed) whiteboard.net._lost();
+  }
+
+  /** 从现在起连不上 Mac，页面自己知道；刷新之后恢复。刷新时页面还是取得到的（断网时连页面都打不开）。 */
+  function cutOff() {
+    whiteboard.net.connect = () => {};
+    whiteboard.net._lost();
   }
 
   /** 不等重试的间隔，马上换一条新连接。 */
@@ -211,6 +223,9 @@
       width: limits ? limits.x1 - limits.x0 : null,
     };
   }
+
+  /** 正开着的白板有几页。 */
+  const pageCount = () => whiteboard.state.layers.filter((layer) => layer.sheet).length;
 
   /** 服务端让这台设备打开的是哪一块：笔还按着时，屏幕上可能还没换过去。 */
   const toldBoard = () => whiteboard.net.boardId;
@@ -574,9 +589,9 @@
 
   window.__t = {
     ...{ fire, stroke, sample, feed, drive, penAlong, writing, palmGuarded, liveStroke, fingersDown, dropCapture },
-    ...{ online, offline, joined, allSent, unsentTexts, savedHeld, received, stayLocal, delayAcks },
-    ...{ loseConnection, reconnect, askAgain, loseReceipts, holdReceipts, deliverHeld, watchLive, liveBoards },
-    ...{ board, toldBoard, openBoard, chooseBoard, purgeBoard, boards, folders },
+    ...{ online, offline, joined, allSent, unsentTexts, savedHeld, savedUnsent, closeStore, received, stayLocal, delayAcks },
+    ...{ loseConnection, cutOff, reconnect, askAgain, loseReceipts, holdReceipts, deliverHeld, watchLive, liveBoards },
+    ...{ board, pageCount, toldBoard, openBoard, chooseBoard, purgeBoard, boards, folders },
     ...{ strokes, strokeCount, strokePlaces, strokeStart, putStrokes, addStrokes, removeStrokes, undo, redo, clearBoard },
     ...{ band, mask, maskChains, maskSizes, raster, render },
     ...{ textBoxes, changeTexts, holdTyping, watchSync, textsOnSync },

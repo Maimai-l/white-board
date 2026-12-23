@@ -40,7 +40,7 @@ const HOLD_REASONS = new Set(["denied", "locked", "deleted", "error"]);
  * 两个 epoch 是不是同一块白板的。epoch 里带着白板的标记（``<随机>.<时刻>.<标记>-<签名>``）：删掉之后又用同一个
  * id 新建的是另一块，标记不同。没带标记的（旧版本给的）看不出来，当成同一块。
  */
-function sameBoard(a, b) {
+export function sameBoard(a, b) {
   const [one, two] = [a, b].map((epoch) => String(epoch || "").split("-")[0].split(".")[2]);
   return !one || !two || one === two;
 }
@@ -62,15 +62,16 @@ export class Net {
     this.target = { space: "", follow: false, ...(target || {}) };
     this.onMessage = onMessage;
     this.onStatus = onStatus || (() => {});
-    this.onOutboxChange = () => {};
+    this.onOutboxChange = () => {}; // 参数是刚写的一项；别的变化没有参数
+    this._order = 0;
     this.ws = null;
     // 当前显示的白板；跟随模式下由服务端决定
     this.boardId = this.target.follow ? null : this.target.board || null;
     this.lastSeq = 0;
     this.epoch = null;
-    // [{cid, board, op, epoch?, transient?, base?, covers?, run?, link?, held?}]：尚未收到回执的操作，重连后按序重发。
-    // held 是服务端不收的原因：内容留着，见 _hold；covers 是并进这一条的操作编号；run、link 是发给了服务端的
-    // 哪一次运行、从哪条连接发的
+    // [{cid, n, board, op, epoch?, transient?, base?, covers?, run?, link?, held?, since?}]：尚未收到回执的操作，
+    // 重连后按序重发。n 是写的先后；held 是服务端不收的原因：内容留着，见 _hold，since 是什么时候开始的；covers 是
+    // 并进这一条的操作编号；run、link 是发给了服务端的哪一次运行、从哪条连接发的
     this.outbox = [];
     this.merges = true;
     this.run = null; // 现在这个服务端进程的编号
@@ -350,13 +351,15 @@ export class Net {
   sendOp(op, { board = this.boardId, epoch = this.epoch, transient = false, base = null } = {}) {
     // 用自增计数器而不是队列长度，避免回执之后再发时撞上同一个 cid。
     const cid = `${this.clientId}-${Date.now().toString(36)}-${(this.opCounter++).toString(36)}`;
-    const item = { cid, board, op };
+    // 带着时间：两个标签页各写各的，存在一起时也按先后排
+    this._order = Math.max(this._order + 1, Date.now() * 1000);
+    const item = { cid, n: this._order, board, op };
     if (epoch) item.epoch = epoch;
     if (transient) item.transient = true;
     if (base) item.base = base;
     this.outbox.push(item);
-    this.onOutboxChange(this.outbox);
     if (this._ready()) this._sendItem(item);
+    this.onOutboxChange(item);
     return cid;
   }
 
@@ -370,10 +373,10 @@ export class Net {
 
   /**
    * 没收到回执的操作编号，留着的也算：问服务端哪些其实已经收过了，其余的说好由这条连接来发，
-   * 之前的连接上晚到的那一份服务端就不收了。
+   * 之前的连接上晚到的那一份服务端就不收了。并进来的几步也要说：可能是上次打开页面时写的，编号不是这次的。
    */
   _pending() {
-    return this.outbox.map((item) => item.cid);
+    return this.outbox.flatMap((item) => [item.cid, ...(item.covers || [])]);
   }
 
   /** 写在另一块白板上的：那块已经删掉，同一个 id 又新建了一块。不写进新的这块，留着。 */
@@ -387,6 +390,7 @@ export class Net {
     for (const item of kept) {
       const again = !!item.held;
       item.held = "deleted";
+      item.since = Date.now();
       this.onMessage({ t: "rejected", board: item.board, op: item.op, reason: "deleted", held: true, again });
     }
   }
@@ -407,7 +411,7 @@ export class Net {
     const left = this.outbox.filter((item) => !done.has(item.cid));
     const ready = ({ held, run, link }) => held !== "deleted" && link !== this._link && (!run || run === this.run);
     this.outbox = mergeOutbox(left, ready);
-    this.onOutboxChange(this.outbox);
+    this.onOutboxChange();
   }
 
   /** 发一项，带上写它的时候收到的 epoch：证明这台设备打开过那块白板，也说明是哪一块（删掉重建的不是同一块）。 */
@@ -425,7 +429,9 @@ export class Net {
     const known = new Set(this.outbox.map((item) => item.cid));
     for (const item of items) {
       if (item && item.cid && item.op && !known.has(item.cid)) this.outbox.push({ ...item, link: 0 });
+      this._order = Math.max(this._order, (item && item.n) || 0);
     }
+    this.outbox.sort((a, b) => (a.n || 0) - (b.n || 0)); // 读出来之前可能已经写了几笔，那几笔排在后面
     if (this.epoch) this._keepFromNamesake();
     this._flush();
   }
@@ -443,7 +449,7 @@ export class Net {
     const held = !!item && !!msg.rejected && this._hold(item, msg.rejected);
     if (item) {
       if (!held) this.outbox.splice(this.outbox.indexOf(item), 1);
-      this.onOutboxChange(this.outbox);
+      this.onOutboxChange();
     }
     const board = msg.board || (item && item.board) || this.boardId;
     if (typeof msg.seq === "number" && board === this.boardId) this.lastSeq = Math.max(this.lastSeq, msg.seq);
@@ -487,6 +493,7 @@ export class Net {
     if (!INK_OPS.has(item.op.op) || !HOLD_REASONS.has(reason) || item.transient) return false;
     if (reason === "denied" && item.board === this.boardId) return false;
     if (reason === "deleted" && !CONTENT_OPS.has(item.op.op)) return false;
+    if (item.held !== reason) item.since = Date.now();
     item.held = reason;
     return true;
   }

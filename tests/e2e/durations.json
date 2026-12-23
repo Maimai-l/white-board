@@ -47,6 +47,7 @@
  "test_pdf_paging.py": 72.4,
  "test_permissions.py": 6.6,
  "test_picker.py": 30.6,
+ "test_refresh.py": 44.1,
  "test_resize_guards.py": 3.8,
  "test_ruler.py": 8.1,
  "test_shapes.py": 12.3,

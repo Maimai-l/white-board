@@ -23,13 +23,14 @@
 //             之后会再试；again：这一项以前已经被拒绝过
 //   error     {reason, detail}：服务端拒绝了连接或切换
 //   outdated  {sdk, server}：服务端已经升级，页面还是旧的
+//   suspend   页面切到后台或者要关掉了：还没变成操作的（正在打的字）现在就发
 //   shell     {active, version, bridge}：iPad 外壳握手完成
 //   message   服务端发来的扩展消息
 
 import { BoardState } from "./boardstate.js";
-import { Cache, Views } from "./cache.js";
+import { Cache, Journal, Views } from "./cache.js";
 import { InputController } from "./input.js";
-import { LocalTransport, Net } from "./net.js";
+import { LocalTransport, Net, sameBoard } from "./net.js";
 import { splitOp } from "./ops.js";
 import { PerfMonitor } from "./perf.js";
 import { connectShell, disconnectShell } from "./shell.js";
@@ -54,6 +55,12 @@ const SNAP_MS = 180;
 const REMOTE_LIVE_TTL = 5000;
 // 笔还按着时别的设备换了白板：等这一笔写完再换。这么久没有新的采样就当抬笔的信号丢了，见 receive
 const LIFT_LOST = 3000;
+
+/** 画布和各层（文档的每一页）摆得一样。 */
+function sameLayout(a, b) {
+  const layout = (meta) => JSON.stringify([meta && meta.canvas, meta && meta.layers]);
+  return layout(a) === layout(b);
+}
 
 /** 本机的客户端 id，按存储前缀存在 localStorage 里。 */
 export function deviceClientId(storage = "inksync:") {
@@ -145,8 +152,14 @@ export class InkPad {
       onMessage: (msg) => this.receive(msg),
       onStatus: (status) => this.onStatus(status),
     });
-    // 待发队列同样走「空闲才写」，不然每写一笔就有两次写盘插进来。
-    this.net.onOutboxChange = () => this.saveCache();
+    // 刚写的一项马上记下，页面接着就没了也不丢；别的（收到回执等）和白板内容一起等空闲再写
+    this.journal = new Journal(this.cache, () => {
+      reportError("pad 没送到的操作记不进这台设备，页面关掉就没了", { board: this.state.id });
+    });
+    this.net.onOutboxChange = (added) => {
+      if (added && !added.transient) this.journal.add(added);
+      this.saveCache();
+    };
 
     this.input = new InputController({
       stage: options.stage,
@@ -301,9 +314,15 @@ export class InkPad {
         this.net.lastSeq = cached.epoch ? cached.seq || 0 : 0;
       }
     }
-    const pending = await this.cache.loadPending();
-    if (pending && pending.length) {
+    const pending = await this.journal.load();
+    if (pending.length) {
       this.net.restoreOutbox(pending);
+      if (pending.some((item) => item.board === this.net.boardId)) {
+        // 贴上来的可能其实送到过、后来又被别的设备删了：取整块对齐，不按序号补
+        this.net.epoch = null;
+        this.net.lastSeq = 0;
+      }
+      this.journal.sync(this.net.outbox);
       this.applyPending("raw");
     }
     this.pendingRestored = true;
@@ -336,10 +355,18 @@ export class InkPad {
       : null;
     if (observer) observer.observe(this.renderer.base);
     const onHidden = () => {
-      if (document.hidden && !this.destroyed) this.persist();
+      if (!document.hidden || this.destroyed) return;
+      this.emit("suspend");
+      this.persist();
+      this.journal.part(this.lasting());
     };
     const onPageHide = () => {
-      if (!this.destroyed) this.persist();
+      if (this.destroyed) return;
+      this.input.settle(); // 页面要没了，写到哪算到哪
+      this.flushErase();
+      this.emit("suspend");
+      this.persist();
+      this.journal.part(this.lasting());
     };
     addEventListener("resize", onResize);
     addEventListener("orientationchange", onResize);
@@ -926,9 +953,10 @@ export class InkPad {
     // 临时白板（服务端只在内存中保存）：本地也不缓存它的内容、视图和待发操作
     this.transient = msg.transient === true;
     this.setLocked(msg.board.id, msg.locked);
-    // 同一块白板换了 epoch：服务端重启过，或者整块换过内容（文档板插入、删除空白页，
-    // 笔迹挪了位置）。本地的撤销记录对不上了，清掉
-    const replaced = !switched && !!msg.epoch && !!this.net.epoch && msg.epoch !== this.net.epoch;
+    // 同一块白板整块换过内容（文档板插入、删除空白页，笔迹挪了位置），或者删掉重建过：本地的撤销记录对不上了，
+    // 清掉。只看 epoch 变没变不行：服务端重启、白板开了一天以上也会换，内容却没有动
+    const replaced = !switched && msg.epoch !== this.boardEpoch
+      && (!sameLayout(msg.board, this.state.meta) || !sameBoard(msg.epoch, this.boardEpoch));
     this.net.boardId = msg.board.id;
     this.net.lastSeq = msg.seq || 0;
     if (msg.epoch) this.net.epoch = msg.epoch;
@@ -1309,10 +1337,17 @@ export class InkPad {
     // 手上这一笔、正在编辑的字算原来那块的
     this.input.settle();
     if (this.waiting) this.release();
-    if (this.state.id !== board) this.leaveBoard();
-    this.persist();
-    this.target = { ...this.target, board, create, readonly: !!readonly, follow: false };
+    if (this.state.id === board) this.persist();
+    const turn = (this.turn = (this.turn || 0) + 1);
     const cached = await this.cache.loadBoard(board);
+    // 读缓存的时候屏幕上还是原来那块，照样能写：这期间落的笔、打的字也算它的，写完再换
+    await this.lifted();
+    if (turn !== this.turn) throw new Error("superseded"); // 等的时候又要换到别的白板
+    if (this.state.id !== board) {
+      this.leaveBoard();
+      this.persist();
+    }
+    this.target = { ...this.target, board, create, readonly: !!readonly, follow: false };
     this.undoStack = [];
     this.redoStack = [];
     this.syncHistory();
@@ -1339,6 +1374,14 @@ export class InkPad {
     return done;
   }
 
+  /** 等手上这一笔写完；抬笔的信号丢了就写到哪算到哪。 */
+  async lifted() {
+    while (!this.destroyed && this.input.busy() && performance.now() - this.input.lastInputAt < LIFT_LOST) {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    }
+    this.input.settle();
+  }
+
   /** 写缓存要把整块白板序列化一遍，绝不能在落笔前后插进来。 */
   persistWhenIdle() {
     const input = this.input;
@@ -1352,10 +1395,15 @@ export class InkPad {
     idle(() => this.persist(), { timeout: 2000 });
   }
 
+  /** 待发队列里要存的：临时白板上的不存。 */
+  lasting() {
+    return this.net.outbox.filter((item) => !item.transient);
+  }
+
   persist() {
     if (!this.state.meta) return;
     if (this.transient) {
-      this.cache.savePending(this.net.outbox.filter((item) => item.board && item.board !== this.state.id));
+      this.journal.sync(this.lasting());
       return;
     }
     const started = performance.now();
@@ -1371,10 +1419,11 @@ export class InkPad {
       opened: this.boardEpoch, // 打开过这块白板的凭据：离线接着写的，连上之后靠它送到
     };
     const built = performance.now();
+    // 先于内容：收到过回执的留到后面才删的话，中间没了页面，已经被别的设备删掉的笔画会再贴出来
+    this.journal.sync(this.lasting());
     this.cache.saveBoard(this.state.id, payload).then(() => {
       this.perf.mark("写盘", performance.now() - built);
     });
-    this.cache.savePending(this.net.outbox);
     this.perf.mark("序列化", built - started);
   }
 

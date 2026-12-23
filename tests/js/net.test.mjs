@@ -469,3 +469,16 @@ test("上次没收到回执、存在缓存里的，刷新之后照样发：那�
   net.restoreOutbox([{ cid: "old-1", board: "b", op: { op: "add", n: 1 }, epoch: "e", link: net._link, run: "r0" }]);
   assert.deepEqual(opsSent().map(({ cid }) => cid), ["old-1"]);
 });
+
+test("读出缓存之前已经写了几笔：上次的排在前面；并进来的几步也问", () => {
+  net.sendOp({ op: "add", n: 2 }, { board: "b" });
+  net.restoreOutbox([
+    { cid: "x-1", n: 1, board: "b", op: { op: "add", n: 0 } },
+    { cid: "x-3", n: 3, board: "b", op: { op: "add", n: 1 }, covers: ["x-2"] },
+  ]);
+  latest().open();
+  const [hello] = latest().sent;
+  assert.deepEqual(hello.pending, ["x-1", "x-3", "x-2", net.outbox[2].cid]);
+  latest().receive({ t: "init", board: { id: "b" }, epoch: "e", seq: 1, applied: [] });
+  assert.deepEqual(opsSent().map(({ op }) => op.n), [0, 1, 2]);
+});

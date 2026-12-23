@@ -660,7 +660,7 @@ To check your boards before upgrading, run `python tools/check_boards.py`.
 
 ## Offline and reconnection
 
-- Strokes drawn while offline queue locally and in IndexedDB, so a page reload does not lose them. They are sent in order on reconnect, and each step takes effect once.
+- Each stroke drawn while offline is stored in IndexedDB as soon as it is finished, so an immediate page reload or a crash does not lose it. They are sent in order on reconnect, and each step takes effect once.
 - Ink written offline goes to the board it was written on, even if the Mac has moved to another board. If the Mac refuses it (for example, because the board was deleted for good or the device was away for more than 30 days), it stays on the device, the page says why, and it is sent again later.
 - When a text box edited offline conflicts with another device, both edits are merged in the same box: position, size, font size, colour, bold and text are each merged on their own. The text from both sides is kept; where both changed the same place, the two texts stand next to each other. A box that someone else deleted comes back if it was edited offline.
 - A reconnecting client sends its epoch and sequence number. A restarted server has a new epoch and sends the whole board, so the iPad never keeps stale or blank content.

@@ -8,13 +8,22 @@
 //
 //   board:<id>   {meta, strokes, seq, epoch}：一块白板的内容
 //   used         {<id>: 最后使用时间}：清理时按它挑最久没用的
-//   pending      [{cid, board, op}]：待发队列（带着所属的白板）
+//   op:<cid>     {cid, n, board, op, …}：待发队列里的一项（net.js 的 outbox），n 是先后。写一笔记一条，
+//                见 Journal
+//   pending      1.3.0 和更早把整个待发队列存成一条；读出来之后换成上面那种
 //   last         跟随模式下上次显示的白板
 //
 // 每个库最多保留 MAX_BOARDS 块白板的内容，超出时删掉最久没用的；待发队列里还有
 // 它的操作的白板不删。
 
+import { uid } from "./util.js";
+
 const STORE = "kv";
+const OP = "op:";
+// 白板已经彻底删除、送不到的，留这么久（毫秒）；和回收站留白板的时间一样
+const KEEP_UNDELIVERABLE = 30 * 86400 * 1000;
+// 待发队列的一项存哪些（见 net.js 的 outbox）
+const KEPT = ["cid", "n", "board", "op", "epoch", "base", "covers", "held", "since", "run"];
 export const MAX_BOARDS = 200;
 // 1.0.x 的库名（白板应用和嵌入的手写板共用一个）
 const LEGACY_DB = "whiteboard";
@@ -37,6 +46,14 @@ function openDb(name) {
   });
 }
 
+/** 等事务真的存下。只等一个请求成功的话，之后空间不够还会整个撤回。 */
+function txDone(tx) {
+  return new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = tx.onabort = () => reject(tx.error || new Error("没有存下"));
+  });
+}
+
 export class Cache {
   /** ``name`` 是存储前缀，同时是 IndexedDB 的库名。 */
   constructor(name = "inksync:") {
@@ -51,6 +68,7 @@ export class Cache {
       this._opening = (async () => {
         try {
           this.db = await openDb(this.name);
+          this.db.onclose = () => this._forget(); // 系统关掉的（iPad 上切到后台很久）：下次用时重新打开
           if (this.name === "inksync:") await this._migrate();
         } catch (err) {
           this.db = null; // 忽略：隐私模式等环境下没有 IndexedDB，降级为不缓存
@@ -61,10 +79,27 @@ export class Cache {
     return this._opening;
   }
 
+  _forget() {
+    this.db = null;
+    this._opening = null;
+  }
+
+  /**
+   * 开一个事务，返回库里的表；没有 IndexedDB 时是 null。iPad 从后台回来，手上的库可能已经被系统关了而没有
+   * 通知，这时重新打开一次。
+   */
   async _tx(mode) {
-    const db = await this.open();
+    const db = this.db || (await this.open());
     if (!db) return null;
-    return db.transaction(STORE, mode).objectStore(STORE);
+    try {
+      return db.transaction(STORE, mode).objectStore(STORE);
+    } catch (err) {
+      if (err.name !== "InvalidStateError") throw err;
+      console.warn("cache._tx 库已经关了，重新打开", err);
+      if (this.db === db) this._forget();
+      const again = await this.open();
+      return again ? again.transaction(STORE, mode).objectStore(STORE) : null;
+    }
   }
 
   async get(key) {
@@ -117,7 +152,7 @@ export class Cache {
     used[boardId] = Date.now();
     const ids = Object.keys(used);
     if (ids.length > MAX_BOARDS) {
-      const pending = (await this.get("pending")) || [];
+      const pending = await this.loadPending();
       const busy = new Set(pending.map((item) => item && item.board));
       busy.add(boardId);
       ids.sort((a, b) => used[a] - used[b]);
@@ -139,12 +174,57 @@ export class Cache {
     return this.get("last");
   }
 
-  savePending(items) {
-    return this.set("pending", items);
+  /**
+   * 在一个事务里记下、删掉待发队列的几项。库开着时请求当场就交给浏览器，不等下一轮：页面接着就刷新、
+   * 关掉也存得下。不等它落到磁盘上（relaxed）：防的是页面没了，不是断电。返回存下了没有。
+   */
+  async saveOps(items, removed = []) {
+    let tx = null;
+    try {
+      if (this.db) {
+        try {
+          tx = this.db.transaction(STORE, "readwrite", { durability: "relaxed" });
+        } catch (err) {
+          if (err.name !== "InvalidStateError") throw err; // 库被系统关了：走下面，重新打开
+        }
+      }
+      const store = tx ? tx.objectStore(STORE) : await this._tx("readwrite");
+      if (!store) return false;
+      tx = store.transaction;
+      const done = txDone(tx);
+      for (const item of items) store.put(item, OP + item.cid);
+      for (const key of removed) store.delete(key);
+      if (tx.commit) tx.commit();
+      await done;
+      return true;
+    } catch (err) {
+      console.warn(`cache.saveOps 记不下 ${items.length} 项待发的操作`, err);
+      return false;
+    }
   }
 
-  loadPending() {
-    return this.get("pending");
+  /**
+   * 没送到的操作，按写的先后：``{items, old}``。``old`` 是 1.3.0 和更早存成一条的那些里、还没另外记过的，
+   * 都在 ``items`` 前面。
+   */
+  async loadOps() {
+    const before = (await this.get("pending")) || [];
+    let items = [];
+    try {
+      const store = await this._tx("readonly");
+      if (store) items = await idbRequest(store.getAll(IDBKeyRange.bound(OP, `${OP}\uffff`)));
+    } catch (err) {
+      console.warn("cache.loadOps 读不出没送到的操作", err);
+    }
+    items.sort((a, b) => a.n - b.n);
+    const known = new Set(items.map((item) => item.cid));
+    const old = before.filter((item) => item && item.cid && item.op && !known.has(item.cid));
+    return { items, old: old.map((item, i) => ({ ...item, n: i + 1 })) };
+  }
+
+  async loadPending() {
+    const { items, old } = await this.loadOps();
+    return [...old, ...items];
   }
 
   /**
@@ -215,6 +295,133 @@ export class Cache {
       }
     }
   }
+}
+
+/**
+ * 把待发队列记在缓存里，刷新、崩溃、iPad 收回页面都不丢。
+ *
+ * 写完一笔马上记那一笔（``add``），一次只写一条，不和白板的内容一起等到空闲。收到回执的不急着删：删除和存
+ * 白板内容一起做（``sync``），这样缓存里的内容和待发的操作总是同一刻的。来不及删也没关系，下次连上时
+ * 服务端会说哪些已经收过。
+ *
+ * 页面正要没了的时候写的（没抬笔的半笔、刚打的字），WebKit 来不及写进 IndexedDB：还没确认存下的几项另外放进
+ * localStorage（``part``），那是当场写完的。下次打开时一起读出来，写进 IndexedDB 之后再删。
+ *
+ * 只动自己记过、读出来过的那几条：同一个浏览器的别的标签页也往同一个库里记。
+ */
+export class Journal {
+  /** ``onFail()``：写不进去（空间满了、隐私浏览）。一直写不进去只说一次；内容照样在页面上、照样发。 */
+  constructor(cache, onFail = () => {}) {
+    this.cache = cache;
+    this.onFail = onFail;
+    this.saved = new Map(); // cid → {copy, done}：交去写的那一份，和队列里的比，看变了没有；done 是确认存下了
+    this.legacy = false; // 库里还有 1.3.0 和更早存的那一条
+    this.failing = false;
+    this.told = false;
+    this.prefix = `${cache.name}left:`;
+    this.parts = []; // localStorage 里要在存好之后删掉的键
+  }
+
+  /** 上次没送到的，按写的先后。白板早就彻底删除、一直送不到的清掉。 */
+  async load(now = Date.now()) {
+    const { items, old } = await this.cache.loadOps();
+    for (const item of items) this.saved.set(item.cid, { copy: copyOf(item), done: true });
+    this.legacy = old.length > 0;
+    const known = new Set([...items, ...old].map((item) => item.cid));
+    const all = [...old, ...items, ...this._readParts().filter((item) => !known.has(item.cid))];
+    all.sort((a, b) => a.n - b.n);
+    const left = all.filter((item) => !(item.held === "deleted" && now - (item.since || now) > KEEP_UNDELIVERABLE));
+    if (left.length < all.length) {
+      console.warn(`cache.Journal 白板已经彻底删除 30 天，清掉没送到的 ${all.length - left.length} 项`);
+    }
+    return left;
+  }
+
+  _readParts() {
+    const found = new Map();
+    try {
+      for (const key of Object.keys(localStorage)) {
+        if (!key.startsWith(this.prefix)) continue;
+        this.parts.push(key);
+        for (const item of JSON.parse(localStorage.getItem(key))) found.set(item.cid, item);
+      }
+    } catch (err) {
+      console.warn("cache.Journal 读不出页面关掉时留下的几项", err);
+    }
+    return [...found.values()];
+  }
+
+  /** 刚写的一项。正写不进去时不试：每一笔都失败一次没有用，等 ``sync`` 再试。 */
+  add(item) {
+    if (!this.failing) this._write([item], []);
+  }
+
+  /** 和整个队列对齐：变了的重写，不在队列里的删掉。 */
+  sync(outbox) {
+    const kept = new Set(outbox.map((item) => item.cid));
+    const removed = [...this.saved.keys()].filter((cid) => !kept.has(cid));
+    const changed = outbox.filter((item) => !sameCopy(this.saved.get(item.cid), item));
+    if (this.legacy || this.parts.length || removed.length || changed.length) this._write(changed, removed, true);
+  }
+
+  /** 页面要没了：还没确认存下的几项当场放进 localStorage。 */
+  part(outbox) {
+    const items = outbox.filter((item) => {
+      const saved = this.saved.get(item.cid);
+      return !(saved && saved.done && sameCopy(saved, item));
+    });
+    if (!items.length) return;
+    try {
+      const key = this.prefix + uid(8); // 每次一个新的：上一次的可能正等着删
+      localStorage.setItem(key, JSON.stringify(items.map(copyOf)));
+      this.parts.push(key);
+    } catch (err) {
+      console.warn(`cache.Journal.part 页面关掉前留不下 ${items.length} 项`, err);
+    }
+  }
+
+  /** ``whole``：写的是整个队列里变了的，写好之后别处留着的就用不着了。 */
+  async _write(items, removed, whole = false) {
+    const wrote = items.map((item) => ({ copy: copyOf(item), done: false }));
+    for (const one of wrote) this.saved.set(one.copy.cid, one);
+    for (const cid of removed) this.saved.delete(cid);
+    const keys = removed.map((cid) => OP + cid);
+    const legacy = whole && this.legacy;
+    if (legacy) keys.push("pending");
+    const parts = whole ? this.parts.splice(0) : [];
+    this.failing = !(await this.cache.saveOps(wrote.map((one) => one.copy), keys));
+    if (!this.failing) {
+      for (const one of wrote) one.done = true;
+      if (legacy) this.legacy = false;
+      this.told = false;
+      this._dropParts(parts);
+      return;
+    }
+    // 没存下：下次 sync 再写、再删
+    for (const cid of [...items.map((item) => item.cid), ...removed]) this.saved.set(cid, null);
+    this.parts.push(...parts);
+    if (!this.told) this.onFail();
+    this.told = true;
+  }
+
+  _dropParts(keys) {
+    try {
+      for (const key of keys) localStorage.removeItem(key);
+    } catch (err) {
+      console.warn("cache.Journal 删不掉页面关掉时留下的几项", err); // 下次会再读到，服务端认得出收过的
+    }
+  }
+}
+
+/** 存下来的样子。发给了哪条连接（link）不存：再读出来时那条连接已经没了。 */
+function copyOf(item) {
+  const copy = {};
+  for (const key of KEPT) if (item[key] !== undefined) copy[key] = item[key];
+  return copy;
+}
+
+function sameCopy(saved, item) {
+  return !!saved && KEPT.every((key) => saved.copy[key] === item[key]);
 }
 
 /** 视图位置（缩放和平移），每个存储前缀一份，最多记 MAX_BOARDS 块白板。 */

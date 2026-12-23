@@ -223,7 +223,7 @@ class Principal:
 
 | 成员 | 说明 |
 | --- | --- |
-| `open(board, {create, readonly})` | 在同一连接上切换到另一块白板，撤销记录清空。上一块白板尚未送达的书写会继续送达上一块白板。返回 Promise，白板载入后完成；失败时拒绝并触发 `error`。 |
+| `open(board, {create, readonly})` | 在同一连接上切换到另一块白板，撤销记录清空。上一块白板尚未送达的书写会继续送达上一块白板。返回 Promise，白板载入后完成；失败时拒绝并触发 `error`。返回之前屏幕上还是原来那块，这期间落的笔算原来那块的，写完再切换；还没切换又调用一次的，前一次以 `superseded` 失败。 |
 | `setTool(tool)` | 切换工具，格式同 `tool` 选项；只给出的字段被替换（例如 `setTool({ tool: "eraser" })` 保留颜色和粗细）。 |
 | `undo()`、`redo()` | 撤销、重做本设备在当前白板上的修改。 |
 | `clear()` | 清空当前白板（可撤销）。 |
@@ -284,7 +284,7 @@ class Principal:
 
 - 一个页面可以有多块手写板，每块只接收起点位于自身区域内的笔画，外壳的采样也是如此。
 - 手写板只在自身区域内拦截触摸手势；页面其他位置的输入框、按钮和滚动照常工作。外壳关闭了系统的手写文字输入，页面输入框用键盘输入。
-- 离线时的书写保存在 IndexedDB，重连后送达。每个存储前缀一个库，最多缓存 200 块白板的内容，超出时删除最久未用的；有未送达书写的白板不删除。视图位置（缩放和平移）存在 `localStorage` 的 `<storage>views` 中，同样最多 200 块。
+- 离线时的书写写一笔存一笔，保存在 IndexedDB，刷新、崩溃都不丢，重连后送达。每个存储前缀一个库，最多缓存 200 块白板的内容，超出时删除最久未用的；有未送达书写的白板不删除。视图位置（缩放和平移）存在 `localStorage` 的 `<storage>views` 中，同样最多 200 块。
 - SDK 在页面上只安装一个全局对象 `window.whiteboardShell`（外壳调用它）。
 
 ## 5. 数据格式
@@ -376,3 +376,4 @@ class Principal:
 | 2026-12-23 | inksync 0.4.0：`attached` 事件；`Hub.replace_board`；没有 `src` 的 `sheet` 图层画成空白页；画板的 `view` 事件；`update` 操作和 `updateStrokes`、`insertStrokes`、`deleteStrokes`；`setClaim` 的 `second`、`lift`；`selection.js`。有 `sheet` 图层的白板只能在页面上写。 |
 | 2026-12-23 | 0.4.0 之后：规则 `can_deliver_late`，`op` 消息可带 `epoch`，`epoch` 带服务端的签名（密钥在 `space.json` 的 `epoch_key`）；`leave` 事件；笔还按着时换白板，等这一笔写完；一步动了很多笔时分成几条操作发，服务端不再截断；`rejected` 事件带 `held`、`again`，被拒绝的书写内容留在待发队列里。`hello`、`open` 带 `pending`，快照带 `applied`，回执没到的操作不重复生效；动到文字框的 `update`、`remove` 带改之前的样子 `base`，服务端逐项、逐字合并在原来那个框里，和发来的不一样时回执带 `boxes`；`hello` 的应答带 `server.run`（docs/protocol.zh-CN.md「合并文字框」）。同一个 `cid` 只做一次；换了连接之后旧连接上迟到的不做（`rejected: "stale"`）；广播按连接排除发送者；白板内容到了才发待发队列，每条连接只发一遍。`epoch` 作为「打开过」的凭据 30 天有效。旧前端不带 `base`、`pending`：文字框照旧后到的盖掉先到的，同一条连接上重发的照做。旧前端不带 `epoch`，靠同一条连接打开过、或 `hello` 里的 `board` 和 `epoch` 认。 |
 | 2026-12-23 | 独立审查之后：收下的操作编号和内容一起存进白板文件（`cids`，每块最近 5000 个），服务端重启后同一个 `cid` 也只做一次；`FileStorage.write_file`、`encode` 多一个 `cids` 参数，`read_file` 的结果多一个 `cids` 属性。`epoch` 带白板的标记，删掉后用同一个 id 新建的是另一块，旧笔迹不写进去；`op` 总带 `epoch`。`pending` 列出全部待发的，在用着的连接上收到 `stale` 时重连再发。`covers` 只认自己的编号。文字框的字最多 200000 个（打字到 20000 为止由宿主拦）。一条消息的合并工作量有上限，在事件循环之外合并。`hello`、`open` 出错时断开连接。旧前端、旧服务端照旧能用：旧服务端不认得多出来的字段，旧前端不带 `epoch` 时按原来的规则。 |
+| 2026-12-23 | 没送到的操作写一笔存一笔（`cache.js` 的 `Journal`，IndexedDB 里一项一条，键是 `op:<cid>`），1.3.0 存成一条的自动换过来；降回旧版本时旧页面看不到这些，再升级后照样送到。`suspend` 事件：页面切到后台或者要关掉，宿主把还没变成操作的内容现在就发。`open` 等手上这一笔写完再切换，被下一次 `open` 取代时以 `superseded` 失败（以前一直不返回）。`pending` 也列出 `covers` 里的编号。整块换过内容（`replace_board` 换了 `canvas` 或 `layers`）才清空撤销记录，服务端重启、换新 `epoch` 不清。 |

@@ -1166,6 +1166,14 @@ export class TextTool {
     if (first) this.app.emit("textediting", { id: stroke.id }); // 新框发出去了：报给别的设备
   }
 
+  /** 刚打的字不等 ``SYNC_MS``，马上发（页面可能要没了）。还在编辑。 */
+  flush() {
+    if (!this.syncTimer) return;
+    clearTimeout(this.syncTimer);
+    this.syncTimer = 0;
+    this.sync();
+  }
+
   /** 结束编辑：空的删掉；改了的记一步撤销。``keepSelected``：结束后框留在选中的样子（按 Esc）。 */
   finish(keepSelected = false) {
     const session = this.session;
