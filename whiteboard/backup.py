@@ -625,7 +625,8 @@ class _Copy:
     def _evict(self, needed: int) -> None:
         """白板放不下：从最旧的起再淘汰几份备份，放得下就停。全淘汰了也放不下时一份都不动。
 
-        删了却没有腾出地方（被本地快照占着、进了网盘的回收站）就停手，不能一直删下去。
+        删了却没有腾出地方（被本地快照占着、进了网盘的回收站）就停手，不能一直删下去。删不掉的
+        （在访达里锁定了）跳过，删下一份。
         :func:`_precious` 说的那几份始终留着：新的可能写不成，它们里面也可能有坏的。"""
         root = self.tmp.parent
         folders = _dated(root)
@@ -633,13 +634,17 @@ class _Copy:
         if self.links:
             keep.update(path.name for path in self.earlier[:1])  # 没变的白板正要和它共用
         spare = [path for path in folders if path.name not in keep]
-        if not self._fits(needed - _freed_by(root, spare, self._cluster)):
-            log.warning("backup._evict：再淘汰 %d 份旧备份也放不下新的，不动它们", len(spare))
-            return
-        for path in spare:
+        stuck = True  # 又少了一份能删的，要重新算够不够
+        while spare:
+            if stuck and not self._fits(needed - _freed_by(root, spare, self._cluster)):
+                log.warning("backup._evict：再淘汰 %d 份旧备份也放不下新的，不动它们", len(spare))
+                return
+            path = spare.pop(0)
             log.warning("backup._evict：磁盘放不下新的备份，多淘汰一份旧的：%s", path.name)
             free, gain = shutil.disk_usage(root).free, _freed_by(root, [path], self._cluster)
-            _retire(path)
+            stuck = not _retire(path)
+            if stuck:
+                continue
             _clear_leftovers(root)
             _drop_unused_originals(self.data_dir, root, self.shares, self.tmp, self._used.values())
             deadline = time.monotonic() + SETTLE
@@ -874,11 +879,11 @@ def _tidy(
 
 
 def _prune(root: Path, newest: str, shares: bool) -> None:
-    """淘汰旧备份。``newest`` 时钟错了排在最前面也留着；带全了原件的最近一份、白板最多的一份也留着，
-    不管后来的几份为什么没带、没带全。"""
+    """淘汰旧备份。``newest`` 时钟错了排在最前面也留着；带全了原件的最近一份、:func:`_fullest` 说的
+    也留着，不管后来的几份为什么没带、没带全。"""
     folders = _dated(root)
     keep = to_keep({*(path.name for path in folders), newest}, shares) | {newest}
-    keep |= _last_with_originals(folders) | _with_most_boards(folders)
+    keep |= _last_with_originals(folders) | _fullest(folders)
     for path in folders:
         if path.name not in keep:
             _retire(path)
@@ -889,12 +894,16 @@ def _dated(root: Path) -> List[Path]:
     return sorted(path for path in root.iterdir() if _stamp(path.name) and path.is_dir())
 
 
-def _retire(folder: Path) -> None:
-    """淘汰一份备份：只改名，由 :func:`_clear_leftovers` 删。删到一半被中断，剩下的不会被当成完整的备份。"""
+def _retire(folder: Path) -> bool:
+    """淘汰一份备份：只改名，由 :func:`_clear_leftovers` 删。删到一半被中断，剩下的不会被当成完整的备份。
+
+    删不掉时返回 False。"""
     try:
         folder.rename(folder.with_name(f"{DELETING}{folder.name}"))
     except OSError as exc:
         log.warning("backup._retire：旧备份 %s 删不掉：%s", folder, exc)
+        return False
+    return True
 
 
 def _last_with_originals(folders: List[Path]) -> Set[str]:
@@ -905,23 +914,34 @@ def _last_with_originals(folders: List[Path]) -> Set[str]:
 
 
 def _precious(folders: List[Path]) -> Set[str]:
-    """空间再紧也要留着的：真有白板而且齐全的最近两份、白板最多的一份、原件齐全的最近一份。
+    """空间再紧也要留着的：真有白板而且齐全的最近两份、:func:`_fullest` 说的、原件齐全的最近一份。
 
     只留最近一份不够：升级时 ``boards/`` 可能还没同步下来，恢复时可能把里面的白板拖走了，
     它看上去齐全，其实几乎是空的。"""
     complete = [path for path in folders if _count_boards(path / "boards") and not _lacks(path, ("boards/", "spaces/"))]
-    return {path.name for path in complete[-2:]} | _with_most_boards(folders) | _last_with_originals(folders)
+    return {path.name for path in complete[-2:]} | _fullest(folders) | _last_with_originals(folders)
 
 
-def _with_most_boards(folders: List[Path]) -> Set[str]:
-    """白板最多的一份：先比用户自己的，再比各应用空间的，一样多时是最近的。都没有白板时一份也不算。"""
-    counts = [(_count_boards(path / "boards"), _count_boards(path / "spaces"), path.name) for path in folders]
-    return {name for own, spaces, name in sorted(counts)[-1:] if own or spaces}
+def _fullest(folders: List[Path]) -> Set[str]:
+    """白板最多的一份，和白板有它一半以上的最近一份。平常这两样都是最近的那份，不多占地方；
+    最近几份几乎是空的时，留住的一份最全、一份最近。
+
+    先比用户自己的白板，再比各应用空间的；一样多时先选齐全的，再选最近的。都没有白板时一份也不算。"""
+    counts = {path: (_count_boards(path / "boards"), _count_boards(path / "spaces")) for path in folders}
+    top = max(counts.values(), default=(0, 0))
+    if not any(top):
+        return set()
+    equal = [path for path in folders if counts[path] == top]
+    most = ([path for path in equal if not _lacks(path, ("boards/", "spaces/"))] or equal)[-1]
+    part = 0 if top[0] else 1
+    recent = [path for path in folders if counts[path][part] * 2 >= top[part]][-1]
+    return {most.name, recent.name}
 
 
 def _count_boards(folder: Path) -> int:
-    names = (name for _, _, files in os.walk(folder) for name in files)
-    return sum(name.endswith(".wbz") and not name.startswith("._") for name in names)
+    """里面有几块白板。空文件不算：是写坏了的，或者同步盘还没下载内容的占位文件。"""
+    names = (Path(parent) / name for parent, _, files in os.walk(folder) for name in files)
+    return sum(path.suffix == ".wbz" and not path.name.startswith("._") and _length(path) > 0 for path in names)
 
 
 def _lacks(folder: Path, prefix: Union[str, Tuple[str, ...]]) -> bool:

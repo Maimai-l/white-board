@@ -753,12 +753,15 @@ def lose_boards(made: Path, how: str) -> None:
     elif how == "只有一块板":  # 升级时别的板还没同步下来
         for path in sorted((made / "boards").iterdir())[1:]:
             path.unlink()
+    elif how == "都是空文件":  # 同步盘的占位文件，内容还没下载
+        for path in (made / "boards").iterdir():
+            path.write_bytes(b"")
     elif how == "缺板":
         (made / "boards" / "b1.wbz").unlink()
         (made / "missing.json").write_text('["boards/b1.wbz"]')
 
 
-@pytest.mark.parametrize("how", ["没有 boards", "空目录", "没有白板文件", "只有一块板", "缺板"])
+@pytest.mark.parametrize("how", ["没有 boards", "空目录", "没有白板文件", "都是空文件", "只有一块板", "缺板"])
 def test_good_backups_stay_when_the_latest_one_is_nearly_empty(tmp_path, monkeypatch, how):
     """真有白板又齐全的最近两份、白板最多的一份始终留着，新的没写成也还有好的。"""
     config = make_config(tmp_path)
@@ -768,8 +771,9 @@ def test_good_backups_stay_when_the_latest_one_is_nearly_empty(tmp_path, monkeyp
     lose_boards(made[-1], how)
     everything_expendable_goes(monkeypatch, config)
     assert backup.backup_if_upgraded(config, "new") is None
-    # 只有一块板的看不出不对，算齐全的：留它、前一份，前一份也是白板最多的
-    kept = made[3:] if how == "只有一块板" else made[2:4]
+    # 只有一块板的看不出不对，算齐全的：留它、前一份，前一份也是白板最多的。
+    # 只缺一块的还算得上好的，又是最近的，除了齐全的两份也留着
+    kept = {"只有一块板": made[3:], "缺板": made[2:]}.get(how, made[2:4])
     assert names_of(upgrades(config)) == names_of(kept)
     assert len(list((made[3] / "boards").iterdir())) == 20
 
@@ -785,6 +789,165 @@ def test_the_backup_with_the_most_boards_stays(tmp_path, monkeypatch):
     everything_expendable_goes(monkeypatch, config)
     assert backup.backup_if_upgraded(config, "new") is None
     assert names_of(upgrades(config)) == names_of(made[3:])
+
+
+def test_the_latest_good_backup_stays_beside_the_oldest_and_fullest(tmp_path, monkeypatch):
+    """白板最多的是很早的一份，最近两份又几乎是空的：中间最近的那份好的也留着。"""
+    config = make_config(tmp_path)
+    many_boards(config, 22)
+    without_links(monkeypatch)
+    clock = Clock(monkeypatch)
+    made = [backup.backup_if_upgraded(config, "first")]
+    for name in ("b0.wbz", "b1.wbz"):
+        (config.data_dir / "boards" / name).unlink()
+    for version, days in enumerate((8, 8, 1, 1, 1, 1)):  # 隔得开，按平常的规则都留着
+        clock.forward(days)
+        made.append(backup.backup_if_upgraded(config, str(version)))
+    for nearly_empty in made[-2:]:
+        lose_boards(nearly_empty, "只有一块板")
+    everything_expendable_goes(monkeypatch, config)
+    assert backup.backup_if_upgraded(config, "new") is None
+    assert names_of(upgrades(config)) == names_of([made[0], *made[4:]])
+
+
+def test_ordinary_backups_need_no_more_than_two_to_stay(tmp_path, monkeypatch):
+    """平常的情形（白板慢慢变多，偶尔删一块）：必须留的只有最近两份。"""
+    config = make_config(tmp_path)
+    many_boards(config, 30)
+    without_links(monkeypatch)
+    clock, made = Clock(monkeypatch), []
+    for i in range(6):
+        (config.data_dir / "boards" / f"new{i}.wbz").write_bytes(b"board")
+        clock.forward(days=1)
+        made.append(backup.backup_if_upgraded(config, f"v{i}"))
+    everything_expendable_goes(monkeypatch, config)
+    assert backup.backup_if_upgraded(config, "new") is None
+    assert names_of(upgrades(config)) == names_of(made[-2:])
+
+
+def test_a_complete_backup_is_preferred_among_equally_full_ones(tmp_path, monkeypatch):
+    """一样多的几份里，缺了板的不算最多的那份，哪怕它更近。"""
+    config = make_config(tmp_path)
+    many_boards(config, 21)
+    without_links(monkeypatch)
+    made = several_backups(config, Clock(monkeypatch), 6)
+    lose_boards(made[2], "缺板")  # 20 块，清单说缺了一块
+    for path in (made[0], made[1], made[3]):
+        (path / "boards" / "b1.wbz").unlink()  # 20 块，不缺
+    for nearly_empty in made[-2:]:
+        lose_boards(nearly_empty, "只有一块板")
+    (made[3] / "missing.json").write_text('["boards/b1.wbz"]')
+    everything_expendable_goes(monkeypatch, config)
+    assert backup.backup_if_upgraded(config, "new") is None
+    # 最多的里齐全又最近的是 made[1]；不少于一半的最近一份是 made[3]
+    assert names_of(upgrades(config)) == names_of([made[1], *made[3:]])
+
+
+def locked(monkeypatch, *folders: Path) -> None:
+    """访达里勾了「锁定」的文件夹：改不了名，也删不掉。"""
+    real = Path.rename
+
+    def rename(path, target):
+        if path in folders:
+            raise PermissionError(1, "Operation not permitted", str(path))
+        return real(path, target)
+
+    monkeypatch.setattr(Path, "rename", rename)
+
+
+def test_a_locked_backup_is_skipped(tmp_path, monkeypatch, caplog):
+    """最旧的一份删不掉：不等它，删下一份，照常备份。"""
+    config = make_config(tmp_path)
+    small_boards_and_big_originals(config)
+    disk = ExFat(monkeypatch, config)
+    disk.leave(1_000_000_000)
+    made = several_backups(config, Clock(monkeypatch), 5)
+    locked(monkeypatch, made[0])
+    monkeypatch.setattr(backup, "SETTLE", 3)
+    disk.leave(24_000_000)
+    new = backup.backup_if_upgraded(config, "new")
+    assert names_of(upgrades(config)) == names_of([made[0], *made[2:], new])
+    assert f"旧备份 {made[0]} 删不掉" in caplog.text
+
+
+def test_nothing_is_deleted_when_only_a_locked_backup_would_make_room(tmp_path, monkeypatch):
+    """要连删不掉的那份一起才放得下：别的也不删，必须留的更不删。"""
+    config = make_config(tmp_path)
+    small_boards_and_big_originals(config)
+    disk = ExFat(monkeypatch, config)
+    disk.leave(1_000_000_000)
+    made = several_backups(config, Clock(monkeypatch), 5)
+    locked(monkeypatch, made[0])
+    disk.leave(16_000_000)  # 一份 4 MB，要 26 MB：得删三份，不算必须留的和锁定的只有两份
+    told = []
+    assert backup.backup_if_upgraded(config, "new", tell=told.append) is None
+    assert names_of(upgrades(config)) == names_of(made) and "没有备份白板" in told[0]
+
+
+def test_quitting_while_waiting_for_freed_space_stops_at_once(tmp_path, monkeypatch):
+    """删了一份、正等磁盘报出空间时退出：马上停，也不当成空间不足。"""
+    config = make_config(tmp_path)
+    many_boards(config)
+    for path in (config.data_dir / "boards").iterdir():
+        path.write_bytes(b"x" * 200_000)
+    without_links(monkeypatch)
+    made = several_backups(config, Clock(monkeypatch), 5)
+    monkeypatch.setattr(backup, "SETTLE", 5)
+    usage, told = shutil.disk_usage("/"), []
+    monkeypatch.setattr(backup.shutil, "disk_usage", lambda path: usage._replace(free=backup.MARGIN + 100_000))
+    started = time.monotonic()
+    with pytest.raises(backup.BackupCancelled):
+        backup.backup_if_upgraded(config, "new", tell=told.append, cancelled=lambda: len(upgrades(config)) < 5)
+    assert time.monotonic() - started < 4 and told == []
+    assert names_of(upgrades(config)) == names_of(made[1:])
+
+
+def test_originals_that_go_with_old_backups_count_as_room(tmp_path, monkeypatch):
+    """旧备份独自用着的共用原件也会跟着删掉：算上它们才放得下时，也要去删。"""
+    config = make_config(tmp_path)
+    small_boards_and_big_originals(config)
+    disk = ExFat(monkeypatch, config)
+    disk.leave(1_000_000_000)
+    clock = Clock(monkeypatch)
+    made = several_backups(config, clock, 2)
+    for i, path in enumerate(sorted((config.data_dir / "docs").iterdir())):
+        path.unlink()
+        (config.data_dir / "docs" / f"new{i}.pdf").write_bytes(b"new")
+    for i in range(3):
+        clock.forward(days=1)
+        made.append(backup.backup_if_upgraded(config, f"v{i}"))
+    disk.leave(10_000_000)  # 要 25 MB。删三份白板腾出 12 MB 多，差的是前两份用的 12 MB 原件
+    new = backup.backup_if_upgraded(config, "new")
+    assert new is not None and names_of(upgrades(config)) == names_of([*made[2:], new])
+    assert not [path for path in (config.data_dir / "backups" / "originals").iterdir() if path.name.startswith("b")]
+
+
+def test_the_space_asked_for_the_originals_covers_the_next_boards(tmp_path, monkeypatch):
+    """有硬链接、不能克隆：照提示腾出来，下一次先写一遍改过的白板，剩下的还放得下原件。"""
+    config = make_config(tmp_path)
+    small_boards_and_big_originals(config)
+    boards = sorted((config.data_dir / "boards").iterdir())
+    for path in boards:
+        path.write_bytes(b"1" * 400_000)
+    without_clone(monkeypatch)
+    for name, size in (("RESERVE", 2_000_000), ("MARGIN", 1_000_000), ("SPARE", 100_000)):
+        monkeypatch.setattr(backup, name, size)
+    # docs/ 在别的磁盘上：链接不过去，要真的写一遍
+    real, link = backup._Copy._is_free, backup._link
+    monkeypatch.setattr(
+        backup._Copy, "_is_free", lambda self, source, shared, original=False: real(self, source, shared)
+    )
+    monkeypatch.setattr(backup, "_link", lambda source, target: "docs" not in source.parts and link(source, target))
+    usage, folder = shutil.disk_usage("/"), config.data_dir
+    size = disk_use(folder) + 14_000_000
+    monkeypatch.setattr(backup.shutil, "disk_usage", lambda path: usage._replace(free=size - disk_use(folder)))
+    clock, told = Clock(monkeypatch), []
+    assert originals(backup.backup_if_upgraded(config, "1", tell=told.append)) is None
+    size = disk_use(folder) + asked_for(told.pop())
+    for path in boards:
+        path.write_bytes(b"2" * 400_000)
+    clock.forward(days=1)
+    assert len(originals(backup.backup_if_upgraded(config, "2", tell=told.append))) == 3 and told == []
 
 
 def test_many_nearly_empty_backups_do_not_push_out_the_good_one(tmp_path, monkeypatch):
