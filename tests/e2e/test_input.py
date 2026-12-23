@@ -274,11 +274,16 @@ def test_zoom_buttons_and_shortcuts(browser, server):
     assert mac.evaluate(scale) < zoomed
     mac.keyboard.press("Control+=")
     mac.keyboard.press("Control+=")
-    mac.keyboard.press("Control+0")  # 适应内容：回到把笔迹放进窗口的那个比例
+    mac.keyboard.press("Control+0")  # 实际大小
+    assert abs(mac.evaluate(scale) - 1) < 1e-6
+    back = '.menu-layer:not(.leaving) .menu-item:has-text("回到内容")'
+    mac.click("#zoombar .zoom-val")
+    mac.click(back)  # 回到把笔迹放进窗口的那个比例，从哪里回去都一样
     fitted = mac.evaluate(scale)
     mac.click('button[aria-label="放大"]')
+    assert mac.evaluate(scale) != fitted
     mac.click("#zoombar .zoom-val")
-    mac.click('.menu-layer:not(.leaving) .menu-item:has-text("回到内容")')
+    mac.click(back)
     assert abs(mac.evaluate(scale) - fitted) < 1e-6
 
     # ⌘Y 重做

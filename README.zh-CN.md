@@ -406,7 +406,7 @@ Mac 和电脑上的浏览器中，套索叫「选择」，是顶栏上第一件�
 | `V` `P` `M` `H` `E` `T` | 选择、钢笔、马克笔、荧光笔、橡皮擦、文字 |
 | `⌘Z` | 撤销 |
 | `⌘⇧Z` / `⌘Y` | 重做 |
-| `⌘0` | 适应窗口 |
+| `⌘0` | 实际大小（100%） |
 | `⌘+` / `⌘-` | 放大 / 缩小 |
 
 - 双指捏合缩放同时支持两种事件：Chrome 和 Firefox 发送 `ctrl + wheel`；WebKit（Safari 以及打包应用中的 `WKWebView`）发送 `gesturestart` / `gesturechange` / `gestureend`。在滚轮事件中，单次 `deltaY` 限制在 25 以内，因为触控板每次只报告几个像素，而鼠标滚轮每格报告 100。
@@ -822,7 +822,7 @@ make plan FILES="whiteboard/app.py docs/sketch.md"   # 这些改动在 CI 里会
 | Mac 窗口、菜单、Sparkle 等影响打包的代码 | 再加 `package`、`ipad` |
 | `ipad/` | `checks`、`ipad` |
 | CI 本身，或无法识别的路径 | 全部 |
-| 代码合进 `dev` | 全部测试，不打包也不发布 |
+| 代码合进 `dev` | 全部测试，不发布；改了影响打包的代码时也打包 |
 | 合进 `dev` 且提交说明里有 `[alpha]`，或 `v*` tag | 全部，然后发布更新（`alpha` 或 `stable`） |
 
 - 可以在提交说明里写 `[ci: e2e,webkit]` 或 `[ci: all]` 手动指定，也可以在手动运行时填写 `jobs`。

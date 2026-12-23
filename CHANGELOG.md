@@ -57,6 +57,7 @@ This version adds text, selection, a ruler and an export dialog, and has a new i
 - Mac: Colors, widths and text options are in a strip under the tools. Each pen keeps its own color and width.
 - Mac: The interface uses the system font, solid panels and redrawn icons. Resting the pointer on a button shows its name and shortcut.
 - Mac: Clear Board and the switches of the More menu are in Board settings.
+- Mac: Command-0 shows the board at actual size, as in the zoom menu, instead of fitting it to the window.
 - Mac: The menu bar is in Chinese, and About is the standard macOS window with the full version and links to the changelog and the log file.
 - Boards: Deleting a board moves it to the Trash, where it can be restored. Boards in the Trash for more than 30 days are deleted permanently.
 - Updates: The Mac app updates with Sparkle and downloads only the changed parts of the app when updating from one of the three previous versions.

@@ -233,7 +233,6 @@ export class UI {
    *
    * 每个入口对应一项权限：本机全有，别的设备看 Mac 上放开了哪几项。「连接其他设备」
    * 要选文件、看本机地址，只有本机进程里才有意义，所以跟着 native 走，不进权限体系。
-   * 外壳里设置还管着「换一台 Mac」，所以没有设置权限也要给。
    */
   buildChrome() {
     for (const node of this.root.querySelectorAll("#topbar, #topleft, #topright, #zoombar, #bottomleft, #status")) node.remove();

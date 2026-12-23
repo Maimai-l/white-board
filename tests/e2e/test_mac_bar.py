@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from e2e.support import center, open_gallery, open_mac
+from e2e.support import center, draw, menu_pick, open_gallery, open_mac, wait_strokes
 from e2e.test_chrome import native_mac, remote_ipad
 
 TOOL = '#toolbar [role="radio"][aria-label="{}"]'
@@ -132,6 +132,19 @@ def test_the_zoom_percentage_opens_a_menu_with_actual_size_and_back_to_content(b
     assert [item.split("\n")[0].strip() for item in items] == ["放大", "缩小", "实际大小", "回到内容"]
     menu.locator('[role="menuitem"]:has-text("实际大小")').click()
     mac.wait_for_function("() => document.querySelector('#zoombar .zoom-val').textContent === '100%'")
+
+
+def test_command_0_is_actual_size_as_the_zoom_menu_says(browser, server):
+    """缩放菜单里「实际大小」旁边写着 ⌘0：按 ⌘0 也回到 100%，不是把内容铺满窗口。"""
+    mac = open_mac(browser, server.port)
+    draw(mac, [(500, 400), (540, 420), (560, 410)], pointer_type="mouse")
+    wait_strokes(mac, 1)
+    text = "() => document.querySelector('#zoombar .zoom-val').textContent"
+    mac.click("#zoombar .zoom-val")
+    menu_pick(mac, "回到内容")
+    mac.wait_for_function(f"({text})() !== '100%'")  # 一小笔铺满窗口，比例不是 100%
+    mac.keyboard.press("Meta+0")
+    mac.wait_for_function(f"({text})() === '100%'")
 
 
 def test_board_settings_hold_the_text_tool_switch_and_clear_board(browser, server):

@@ -406,7 +406,7 @@ Measurements and details: [docs/eraser.md](docs/eraser.md), [docs/format.md](doc
 | `V` `P` `M` `H` `E` `T` | Select, pen, marker, highlighter, eraser, text |
 | `⌘Z` | Undo |
 | `⌘⇧Z` / `⌘Y` | Redo |
-| `⌘0` | Fit |
+| `⌘0` | Actual size (100%) |
 | `⌘+` / `⌘-` | Zoom in / out |
 
 - Pinch zoom works in both event models: Chrome and Firefox send `ctrl + wheel`; WebKit (Safari and the packaged app's `WKWebView`) sends `gesturestart`/`gesturechange`/`gestureend`. On the wheel path, one event's `deltaY` is clamped to 25, because a trackpad reports a few pixels per event and a mouse wheel notch reports 100.
@@ -823,7 +823,7 @@ To add or upgrade a dependency:
 | Code that affects packaging (Mac window, menus, Sparkle, …) | also `package`, `ipad` |
 | `ipad/` | `checks`, `ipad` |
 | CI itself, or an unknown path | all |
-| Code merged into `dev` | all tests; nothing is packaged or published |
+| Code merged into `dev` | all tests; nothing is published, and packaging runs only when a change affects it |
 | A merge into `dev` whose message contains `[alpha]`, or a `v*` tag | all, then publish an update (`alpha` or `stable`) |
 
 - Pick jobs by hand with `[ci: e2e,webkit]` or `[ci: all]` in the commit message, or with the `jobs` input of a manual run.
