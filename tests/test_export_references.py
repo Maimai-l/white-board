@@ -5,6 +5,7 @@
 """
 
 import io
+import re
 
 import pytest
 
@@ -107,6 +108,16 @@ def test_an_object_that_is_not_listed_is_still_found():
     lost = data.replace(b"\n11 1\n", b"\n99 1\n")
     assert lost != data
     assert pdfpages.open_reader(io.BytesIO(lost)).pages[0]["/Mine"] == "LOST"
+
+
+@pytest.mark.parametrize("way", WAYS)
+def test_a_table_with_shifted_columns_is_still_read(tmp_path, way):
+    """表格的列没有对齐，pypdf 读出来的世代是乱的（其实是位置）：不能当真。"""
+    data = saved(two(b"/Resources<<>>/Contents 5 0 R", PLAIN))
+    shifted = re.sub(rb"\n\d 1\n(\d{10}) (00000 n)", rb"\n\1  \2", data.replace(b"xref\n0 1\n", b"xref\n0 8\n", 1))
+    assert pypdf.PdfReader(io.BytesIO(shifted)).xref.keys() - {0, 65535}, "读得出乱的世代才算数"
+    body, screens = exported(tmp_path, shifted, way, ways=WAYS)
+    assert_same_picture(both_views(body)[1], screens[0], way)
 
 
 # ------------------------------------------------------------------ 目录和页上用着同一个对象
