@@ -1,12 +1,15 @@
 """服务端线程的启动 / 退出，重点是 mDNS 绝不能拖累启动。"""
 
+import asyncio
 import shutil
 import socket
 import threading
 import time
 import urllib.request
 
-from whiteboard import netinfo
+import pytest
+
+from whiteboard import backup, netinfo, runner
 from whiteboard.config import Config
 from whiteboard.runner import ServerThread
 
@@ -173,4 +176,106 @@ def test_saving_while_the_server_is_stopping_waits_until_everything_is_saved(tmp
         assert drawn_in(tmp_path / "copy") == ["last"]
     finally:
         stopping.join(20)
+        sock.close()
+
+
+# ------------------------------------------------------------------ 刚启动就退出
+
+
+class StopNow:
+    """从别的线程停服务端，等停的请求送到服务端线程的事件循环之后才放它往下走。
+
+    请求和启动的最后一步落在事件循环的同一轮里，平时要碰运气，这里每次都碰上。"""
+
+    def __init__(self, server):
+        self.server = server
+        self.thread = threading.Thread(target=self._stop)
+
+    def _stop(self):
+        started = time.monotonic()
+        self.server.stop()
+        self.elapsed = time.monotonic() - started
+
+    def __call__(self):
+        loop, sent = self.server._loop, threading.Event()
+        send = loop.call_soon_threadsafe
+
+        def sending(*args, **kwargs):
+            handle = send(*args, **kwargs)
+            sent.set()
+            return handle
+
+        loop.call_soon_threadsafe = sending
+        self.thread.start()
+        assert sent.wait(10)
+
+    def finished(self):
+        """停用了几秒；服务端的线程要真的停了。"""
+        self.thread.join(20)
+        assert not self.server._thread.is_alive(), "服务端没有停下"
+        return self.elapsed
+
+
+def test_quitting_at_the_moment_the_server_is_ready_saves_and_is_quick(tmp_path):
+    server = ServerThread(make_config(tmp_path, 8530), advertise=False)
+    stop_now, ready = StopNow(server), server._ready.set
+
+    def ready_then_stop():
+        if not server._ready.is_set():
+            draw(server)
+            stop_now()
+            ready()
+
+    server._ready.set = ready_then_stop
+    server.start()
+    assert stop_now.finished() < 5
+    assert drawn_in(tmp_path / "data") == ["last"]
+
+
+def test_quitting_before_the_server_is_ready_stops_it(tmp_path, monkeypatch):
+    server = ServerThread(make_config(tmp_path, 8531), advertise=False)
+    stop_now, create_app = StopNow(server), runner.create_app
+
+    def create_then_stop(*args):
+        app = create_app(*args)
+        stop_now()
+        return app
+
+    monkeypatch.setattr(runner, "create_app", create_then_stop)
+    with pytest.raises(backup.BackupCancelled):
+        server.start()
+    assert stop_now.finished() < 5
+    with pytest.raises(OSError):
+        socket.create_connection(("127.0.0.1", 8531), 1).close()
+
+
+def test_quitting_before_the_server_thread_runs_stops_it(tmp_path, monkeypatch):
+    """线程起来了、事件循环还没有建好：以前这时的停什么也不做，服务端照样起来。"""
+    go, new_loop = threading.Event(), asyncio.new_event_loop
+
+    def late():
+        assert go.wait(20)
+        return new_loop()
+
+    monkeypatch.setattr(runner.asyncio, "new_event_loop", late)
+    server = ServerThread(make_config(tmp_path, 8532), advertise=False)
+    server.begin()
+    server.stop(timeout=0.1)
+    go.set()
+    with pytest.raises(backup.BackupCancelled):
+        server.start()
+    server._thread.join(10)
+    assert not server._thread.is_alive()
+
+
+def test_a_server_that_does_not_stop_in_time_is_logged(tmp_path, caplog):
+    """等不及的时候最后写的几笔可能没有存上，日志里要有。"""
+    server = ServerThread(make_config(tmp_path, 8533), advertise=False)
+    server.start()
+    sock = busy(server)
+    try:
+        server.stop(timeout=0.1)
+        assert "runner.stop" in caplog.text
+    finally:
+        server._thread.join(20)
         sock.close()
