@@ -16,6 +16,7 @@ from e2e.support import (
     draw,
     enable_pk_picker,
     finger_tap,
+    new_board,
     new_page,
     open_mac,
     open_touch,
@@ -60,6 +61,22 @@ HIT = """([x, y]) => {
   if (node.closest('.panel')) return 'panel';
   const button = node.closest('button');
   return button ? button.getAttribute('aria-label') : node.id || node.className;
+}"""
+
+
+# 每点一下按钮，当场（这一下点按处理完时）新开了几条连接：window.triesPerTap
+COUNT_TRIES = """() => {
+  let opened = 0;
+  let before = 0;
+  window.triesPerTap = [];
+  window.WebSocket = class extends WebSocket {
+    constructor(...args) {
+      super(...args);
+      opened += 1;
+    }
+  };
+  addEventListener('click', () => { before = opened; }, true);
+  addEventListener('click', () => window.triesPerTap.push(opened - before));
 }"""
 
 
@@ -335,6 +352,11 @@ def test_losing_the_mac_turns_the_icon_gray_and_offers_a_retry(browser, server, 
     wait_still(ipad, ".panel-status")
     retry = panel.get_by_role("button", name="重试").bounding_box()
     assert panel.get_by_role("button", name="前往").count() == 0
+    # 点下去当场就连一次，不等页面自己隔几秒的那一次
+    ipad.evaluate(COUNT_TRIES)
+    ipad.touchscreen.tap(retry["x"] + retry["width"] / 2, retry["y"] + retry["height"] / 2)
+    ipad.wait_for_function("() => window.triesPerTap.length === 1")
+    assert ipad.evaluate("() => window.triesPerTap") == [1]
     gate.restore()
     # 按位置点：页面自己也在重连，先连上的话重试已经没有了
     ipad.touchscreen.tap(retry["x"] + retry["width"] / 2, retry["y"] + retry["height"] / 2)
@@ -469,6 +491,23 @@ def test_a_change_from_another_device_does_not_interrupt_renaming(browser, serve
     ipad.wait_for_function("() => document.querySelector('#topleft').innerText.trim() === '写到一半'")
 
 
+def test_a_name_half_typed_is_dropped_when_the_mac_changes_boards(browser, server):
+    """正在改名时 Mac 换了白板：输入框收掉，写到一半的名字两块上都没有。"""
+    mac = open_mac(browser, server.port)
+    ipad = open_ipad(browser, server.port)
+    rename(ipad, "原来的")
+    open_more(ipad).get_by_role("button", name="重命名").tap()
+    field = ipad.get_by_role("textbox", name="白板名称")
+    field.press_sequentially("写到一半")
+    new = new_board(mac)
+    ipad.wait_for_function("(id) => __t.board().id === id", arg=new)
+    field.wait_for(state="detached")
+    ipad.keyboard.press("Enter")
+    rename(mac, "新的这块")  # 排在后面的名字到了，前面要是发过也到了
+    ipad.wait_for_function("() => document.querySelector('#topleft').innerText.trim() === '新的这块'")
+    assert sorted(one["name"] for one in ipad.evaluate("() => __t.boards()")) == ["原来的", "新的这块"]
+
+
 def test_the_switches_in_more_work_and_are_remembered(browser, server):
     """几个开关拨了就生效，关上再开、重新载入之后还是那样。"""
     ipad = open_ipad(browser, server.port)
@@ -541,6 +580,22 @@ def test_a_device_without_the_picker_has_the_same_more(browser, server):
     tablet.wait_for_function("() => document.querySelector('#topleft').innerText.trim() === '平板改的'")
     more.get_by_text("导出…").tap()
     tablet.wait_for_selector(".export-dialog")
+
+
+def test_the_keyboard_does_not_close_the_name_field_on_other_tablets(browser, server):
+    """没有笔具盘的平板上改名：屏幕键盘弹出来，窗口矮了一截，输入框还在、露在外面，接着打完名字照样改掉。"""
+    tablet = open_touch(browser, server.port)
+    open_more(tablet).get_by_role("button", name="重命名").tap()
+    field = tablet.get_by_role("textbox", name="白板名称")
+    field.press_sequentially("键盘弹")
+    tablet.set_viewport_size({"width": LANDSCAPE[0], "height": 480})
+    tablet.wait_for_function("""() => {
+      const [name, bar] = ['input[aria-label="白板名称"]', '#toolbar'].map((one) => document.querySelector(one)?.getBoundingClientRect());
+      return innerHeight === 480 && name && name.top >= 0 && name.bottom <= bar.top && bar.bottom <= innerHeight;
+    }""")
+    tablet.keyboard.type("出来了")
+    tablet.keyboard.press("Enter")
+    tablet.wait_for_function("() => document.querySelector('#topleft').innerText.trim() === '键盘弹出来了'")
 
 
 def test_a_picker_that_fails_to_load_leaves_the_same_entries(browser, server):
