@@ -19,6 +19,6 @@ test("同一块文档板上说第几页，无限白板上不说位置", () => {
 
 test("在看别的白板时说是哪一块，照样能前往", () => {
   const names = (id) => (id === "b2" ? "物理笔记" : "");
-  assert.deepEqual(devicePlace({ view: view("b2") }, "b1", noPages, names), { text: "在看 物理笔记", reachable: true });
-  assert.deepEqual(devicePlace({ view: view("b3") }, "b1", noPages, names), { text: "在看另一块白板", reachable: true });
+  assert.deepEqual(devicePlace({ view: view("b2") }, "b1", noPages, names), { text: "正在查看 物理笔记", reachable: true });
+  assert.deepEqual(devicePlace({ view: view("b3") }, "b1", noPages, names), { text: "正在查看另一块白板", reachable: true });
 });
