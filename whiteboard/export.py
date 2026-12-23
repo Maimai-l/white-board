@@ -440,35 +440,6 @@ def _blank_doc_page(meta, page: Dict[str, Any], strokes) -> inkpdf.Ink:
     return _pdf_page_stream(page, strokes, pattern, paper_color, True)
 
 
-def _check_page_sizes(original: Path, merged: Path, sources: Sequence[Optional[int]]) -> None:
-    """导出的每一页必须和屏幕上的原件一样大，不一样就抛 ``docs.DocError``。
-
-    屏幕上的页面由 pdfium 读原件，导出由 pypdf 读原件再写一遍。写坏的数字（``400.5.5``）、指向不存在的
-    对象的页面框，两边读出来不一样，写出去的那一页就换了大小，笔迹和内容会错位。这里拦住，不交出错的文件。
-    """
-    pdfium = docs._pdfium()
-    with docs._PDFIUM_LOCK:
-        before = pdfium.PdfDocument(str(original))
-        try:
-            after = pdfium.PdfDocument(str(merged))
-            try:
-                if len(after) != len(sources):
-                    raise docs.DocError(f"白板有 {len(sources)} 页，导出的 PDF 只写出 {len(after)} 页")
-                for index, source in enumerate(sources):
-                    if source is None:
-                        continue  # 用户加的空白页，不来自原件
-                    shown, written = before.get_page_size(source), after.get_page_size(index)
-                    if any(abs(a - b) > 0.01 for a, b in zip(shown, written)):
-                        raise docs.DocError(
-                            f"原件第 {source + 1} 页的大小写坏了，导不出来：屏幕上是 {shown[0]:g} × {shown[1]:g}，"
-                            f"写进 PDF 后是 {written[0]:g} × {written[1]:g}"
-                        )
-            finally:
-                after.close()
-        finally:
-            before.close()
-
-
 def _doc_pdf(meta, strokes, pages, indices, path: Path) -> bytes:
     doc = docs.doc_of(meta)
     sources = models.doc_sources(doc)
@@ -494,8 +465,7 @@ def _doc_pdf(meta, strokes, pages, indices, path: Path) -> bytes:
 
     with tempfile.TemporaryDirectory(prefix="whiteboard-export-") as folder:
         merged = Path(folder) / "merged.pdf"
-        docs.export_pdf(path, strokes, merged, doc=doc, blank_page=blank_page)
-        _check_page_sizes(path, merged, sources)
+        docs.export_pdf(path, strokes, merged, doc=doc, blank_page=blank_page, wanted=indices)
         if indices == list(range(len(pages))):
             return merged.read_bytes()
         pypdf = docs._pypdf()

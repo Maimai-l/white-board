@@ -206,33 +206,69 @@ def test_a_document_of_odd_pages_keeps_every_page_right(tmp_path):
     assert_page_matches_screen(image, screens[3], "只导出第 4 页")
 
 
-@pytest.mark.parametrize(
-    "data",
-    [
-        raw_pdf(b"/MediaBox[0 0 400.5.5 600]"),
-        raw_pdf(b"/CropBox 99 0 R", tree=MEDIA + b"/CropBox[20 30 300 500]"),
-    ],
-    ids=["broken-number", "missing-object-over-inherited"],
-)
-def test_a_page_that_cannot_be_written_back_is_an_error_not_a_wrong_file(tmp_path, data):
-    """页面大小写坏到 pypdf 和 pdfium 读出来不一样：导出报错并说明是哪一页，不交出错位的文件。"""
+# pypdf 和 pdfium 读出来不一样的写法：写出去的那一页和屏幕上不是同一个样子
+DAMAGED = {
+    "size": raw_pdf(b"/MediaBox[0 0 400.5.5 600]"),
+    "missing-object-over-inherited": raw_pdf(b"/CropBox 99 0 R", tree=MEDIA + b"/CropBox[20 30 300 500]"),
+    "upside-down": raw_pdf(MEDIA + b"/Rotate 180.0.0"),  # 宽高一样，方向不同
+    "upside-down-inherited": raw_pdf(b"/Rotate 99 0 R", tree=MEDIA + b"/Rotate 180"),
+    "shifted": raw_pdf(b"/MediaBox[10.0.0 10 622.0.0 802]"),  # 宽高一样，原点不同
+}
+
+
+@pytest.mark.parametrize("name", DAMAGED)
+def test_a_page_that_cannot_be_written_back_is_an_error_not_a_wrong_file(tmp_path, name):
+    """写了字的页面写出去和屏幕上不一样：报错并说明是哪一页，不交出错位的文件。"""
 
     async def main():
         async with make_client(tmp_path) as (client, _app):
-            board_id = await import_pdf(client, data)
+            board_id = await import_pdf(client, DAMAGED[name])
             ws, _ = await connect(client, board=board_id)
             (box,) = await page_boxes(client, board_id)
             await draw(ws, page_ink("x", box))
             pdf = await export(client, board_id, format="pdf")
             text = await pdf.text() if pdf.status != 200 else ""
+            legacy = await client.get(f"/api/export/{board_id}")  # 不带 format 的旧地址
             png = await export(client, board_id, format="png", dpi=72)
             await ws.close()
-            return pdf.status, text, png.status
+            return pdf.status, text, legacy.status, png.status
 
-    status, text, png = run(main())
-    assert status == 400
+    status, text, legacy, png = run(main())
+    assert (status, legacy) == (400, 400)
     assert "第 1 页" in text
     assert png == 200  # 图片由 pdfium 直接画，照样导得出来
+
+
+def test_a_damaged_page_only_stops_the_exports_it_would_spoil(tmp_path, caplog):
+    """第 2 页写坏了。没在它上面写字，整份和只导出它都照常，日志写一行；写了字，没选中它的导出仍然照常。"""
+    data = raw_pdf(MEDIA, b"/MediaBox[0 0 400.5.5 600]", MEDIA)
+
+    async def main():
+        async with make_client(tmp_path) as (client, _app):
+            board_id = await import_pdf(client, data)
+            ws, _ = await connect(client, board=board_id)
+            boxes = await page_boxes(client, board_id)
+            await draw(ws, page_ink("p0", boxes[0]))
+            screen = await screen_page(client, board_id, 0, boxes[0][2])
+
+            async def attempt(select):
+                response = await export(client, board_id, format="pdf", select=select)
+                return response.status, await response.read()
+
+            clean = [await attempt(select) for select in (None, [0], [1])]
+            logged = caplog.text
+            await draw(ws, page_ink("p1", boxes[1]))
+            inked = [await attempt(select) for select in (None, [0, 2], [1])]
+            await ws.close()
+        return screen, clean, logged, inked
+
+    screen, clean, logged, inked = run(main())
+    assert [status for status, _ in clean] == [200, 200, 200]
+    assert [len(pdf_images(body)) for _, body in clean] == [3, 1, 1]
+    assert "原件第 2 页" in logged
+    assert [status for status, _ in inked] == [400, 200, 400]
+    for _, body in (clean[0], clean[1], inked[1]):
+        assert_page_matches_screen(pdf_images(body)[0], screen, "第 1 页")
 
 
 def test_a_page_with_nothing_visible_is_an_error(tmp_path):
