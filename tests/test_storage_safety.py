@@ -113,7 +113,10 @@ def test_a_second_app_on_the_same_directory_does_not_start(tmp_path):
     try:
         wait_ready(first)
         second, _ = start()
-        output, _ = second.communicate(timeout=60)
+        try:
+            output, _ = second.communicate(timeout=60)
+        finally:
+            second.kill()
         assert second.returncode != 0 and "这些白板正在别处打开" in output
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/boards", timeout=5) as reply:
             assert reply.status == 200
