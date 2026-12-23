@@ -23,7 +23,7 @@ final class ViewController: UIViewController, UIDocumentPickerDelegate {
     private var replay: Replay?
 
     private let openButton = UIButton(type: .system)
-    private let toolPicker = UISegmentedControl(items: tools.map(\.name))
+    private let toolPicker = UISegmentedControl(items: ViewController.tools.map(\.name))
     private let colorButton = UIButton(type: .system)
     private let widthButton = UIButton(type: .system)
     private let numbersButton = UIButton(type: .system)
@@ -69,7 +69,10 @@ final class ViewController: UIViewController, UIDocumentPickerDelegate {
     private let bar = UIStackView()
 
     private func buildBar() {
-        toolPicker.addAction(UIAction { [weak self] _ in self.map { $0.pick($0.toolPicker.selectedSegmentIndex) } }, for: .valueChanged)
+        toolPicker.addAction(UIAction { [weak self] _ in
+            guard let self = self else { return }
+            self.pick(self.toolPicker.selectedSegmentIndex)
+        }, for: .valueChanged)
         openButton.setTitle("打开", for: .normal)
         openButton.menu = UIMenu(children: [
             UIAction(title: "空白白板") { [weak self] _ in self?.openSample(.blank) },
