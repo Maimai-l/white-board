@@ -100,7 +100,11 @@ def app_boards(page, how):
     page.route("**/api/spaces/**", answer)
 
 
-@pytest.mark.parametrize("size_name", list(MAC_SIZES))
+# Mac 的窗口越小越难放下；大窗口由 test_ui_states.py 用平常的内容查，这里再走一遍只多花时间
+mac_only_min = pytest.mark.parametrize("size_name", ["mac-min"])
+
+
+@mac_only_min
 def test_mac_editor_with_hard_content(browser, make_server, size_name):
     """Mac 编辑界面：顶栏上写满 64 个字的名字和文件夹、很多设备、几条消息叠着、各个右键菜单。"""
     server = make_server(prepare=crowded)
@@ -184,7 +188,7 @@ def test_mac_editor_with_hard_content(browser, make_server, size_name):
     tour.done()
 
 
-@pytest.mark.parametrize("size_name", list(MAC_SIZES))
+@mac_only_min
 def test_mac_library_with_hard_content(browser, make_server, size_name):
     server = make_server(prepare=crowded)
     size = MAC_SIZES[size_name]
@@ -276,7 +280,7 @@ def test_mac_library_with_hard_content(browser, make_server, size_name):
     tour.done()
 
 
-@pytest.mark.parametrize("size_name", ["mac-min"])  # 对话框一样大，大窗口里只是居中
+@mac_only_min
 def test_mac_documents_with_hard_content(browser, make_server, size_name):
     """几百页的 PDF：导入、导出对话框，删页的确认，滑条，出错和进行中的消息。"""
     server = make_server(prepare=crowded)
@@ -321,7 +325,7 @@ def test_mac_documents_with_hard_content(browser, make_server, size_name):
     tour.done()
 
 
-@pytest.mark.parametrize("size_name", ["mac-min"])  # 对话框一样大，大窗口里只是居中
+@mac_only_min
 def test_mac_export_with_hard_content(browser, make_server, size_name):
     """导出一块又高又宽的白板：几十页、纸张菜单、调整页框、正在导出和导出失败。"""
 
