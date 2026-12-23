@@ -48,7 +48,7 @@
   改它之后跑 `tests/test_export_left_out.py`（别的页的不能在）和 `tests/test_export_needed.py`（这一页用的不能少），里面把导出的文件拆开找记号，光看画面看不出来。
 - **往 writer 里拷贝原件的对象用 `pdfcopy.copied`、`pdfcopy.whole`，不用 pypdf 的 `clone`、`clone_from`**：它顺着引用递归，
   几百页、页页有链接的文档会超过 Python 的层数上限。不要靠 `sys.setrecursionlimit` 绕过去，线程的栈用完整个应用会退出。
-  同一个编号可能有两代对象（`100 0`、`100 1`），pypdf 的记录只记编号，`copied` 里分开记。
+  `copied` 和 pypdf 一样只按编号记，要用 `pdfpages.open_reader` 打开的原件：那里一个编号只有一个对象（见下一条）。
 - **打开原件用 `pdfpages.open_reader`，不直接 `PdfReader`**：pypdf 把读过的交叉引用流留在缓存里，追加保存的文件会把它的编号给别的对象，
   再要那个编号拿到的还是旧的流。导入时的页数、大小、旋转由 pdfium 读，没有这个问题。
   交叉引用流里标成删掉的对象，pypdf 也会给出删掉以前的内容，`open_reader` 里一起处理了。
