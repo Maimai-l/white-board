@@ -191,6 +191,7 @@ def test_after_flipping_far_the_page_you_stop_at_is_asked_for_before_the_ones_pa
     assert not [index for index in order if index < stopped - 2], (stopped, fetches.all)
 
 
+@pytest.mark.webkit
 def test_pages_just_read_are_still_there_when_the_mac_is_slow(browser, server):
     """往下读了几页再翻回去：刚看过的页马上就有，不用等 Mac（这时 Mac 一张图也不回）。"""
     import_paper(server.port)
@@ -210,6 +211,7 @@ def test_pages_just_read_are_still_there_when_the_mac_is_slow(browser, server):
     assert page_pixels(shot(page)) > 0.03
 
 
+@pytest.mark.webkit
 def test_jumping_with_the_scrubber_shows_the_page_before_its_sharp_image_arrives(browser, server):
     """拖滑条跳到很后面：清楚的图还没到，先看到小图放大的这一页；到了再变清楚。"""
     import_paper(server.port, 40)
@@ -252,6 +254,7 @@ def test_jumping_with_the_scrubber_shows_the_page_before_its_sharp_image_arrives
     assert edges(sharp) > edges(preview) * 1.1
 
 
+@pytest.mark.webkit
 def test_zooming_turning_the_ipad_and_a_stroke_from_the_mac_all_leave_the_page_as_it_should_be(browser, server):
     """放大看细节再翻、翻的时候 Mac 在同一份文档上写字、转成竖屏再翻：每次停下后和整屏重画的一样，有正文。"""
     import_paper(server.port)

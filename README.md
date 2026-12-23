@@ -65,7 +65,7 @@ Builds published from 1.3.0 on update through [Sparkle](https://sparkle-project.
 
 | Channel | Published | Checked |
 | --- | --- | --- |
-| `stable` | for each `v*` tag without a hyphen | once a day |
+| `stable` | for each update of the `stable` branch (CI adds the `v*` tag) | once a day |
 | `alpha` | for a merge into `dev` whose message contains `[alpha]`, after all CI jobs pass, and for prerelease tags such as `v1.3.0-rc.1` | every hour; downloaded automatically and installed when the app quits |
 
 - A build remembers its channel in the configuration file (`update_channel`) on first launch, so an alpha install stays on alpha after a stable release. Set `update_channel` to `stable` to leave the alpha channel.
@@ -117,10 +117,10 @@ python run.py                 # opens the Mac window and serves on the LAN
 
 ### Building
 
-Pushing a tag builds and publishes a Release, including the iPad shell IPA of the same version:
+Updating the `stable` branch tags the version in `whiteboard/__init__.py`, then builds and publishes a Release, including the iPad shell IPA of the same version:
 
 ```bash
-git tag v1.1.0 && git push origin v1.1.0
+git push origin origin/dev:refs/heads/stable
 ```
 
 The `CI` workflow can also run manually from the Actions page with `jobs` set to `package`; it produces build artifacts without publishing a Release. To build locally:
@@ -783,7 +783,7 @@ make fast      # checks + unit + js, no browser
 make format    # format the Python code with ruff format
 make test      # checks, unit, js, inksync and e2e
 make e2e PYTEST_ARGS="-k sync -x"
-make webkit    # the WebKit smoke subset (WB_BROWSER=webkit)
+make webkit    # the tests marked @pytest.mark.webkit, on WebKit (WB_BROWSER=webkit)
 make plan FILES="whiteboard/app.py docs/sketch.md"   # which CI jobs a change would run
 ```
 
@@ -814,7 +814,7 @@ To add or upgrade a dependency:
 
 ### CI
 
-`.github/workflows/ci.yml` is the only workflow. Its `plan` job (`tools/ci_plan.py`) picks the jobs from the changed files, and the run summary lists each job with the file that pulled it in. The full rules are in [docs/design/ci-and-updates.zh-CN.md](docs/design/ci-and-updates.zh-CN.md) (Chinese).
+`.github/workflows/ci.yml` runs the tests and publishes; `release-tag.yml` tags a new version when `stable` is updated and starts it. The `plan` job (`tools/ci_plan.py`) picks the jobs from the changed files (on a work branch, everything changed since it forked from `dev`), the final `checks completed` job fails if a job that was needed did not run and pass, and the run summary lists each job with the file that pulled it in. The full rules are in [docs/design/ci-and-updates.zh-CN.md](docs/design/ci-and-updates.zh-CN.md) (Chinese).
 
 | Change | Jobs |
 | --- | --- |

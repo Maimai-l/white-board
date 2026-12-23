@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from e2e.support import (
     more_pick,
     draw,
@@ -35,6 +37,7 @@ async () => {
 """
 
 
+@pytest.mark.webkit
 def test_drawing_syncs_both_ways(browser, server):
     mac, ipad = open_pages(browser, server.port)
     draw(ipad, [(300, 300), (360, 340), (430, 300), (500, 380)])
@@ -49,6 +52,7 @@ def test_drawing_syncs_both_ways(browser, server):
     assert orders == sorted(orders)
 
 
+@pytest.mark.webkit
 def test_undo_erase_and_clear(browser, server):
     mac, ipad = open_pages(browser, server.port)
     draw(ipad, [(300, 300), (400, 320), (500, 300)])
@@ -76,6 +80,7 @@ def test_undo_erase_and_clear(browser, server):
     wait_strokes(mac, 1)
 
 
+@pytest.mark.webkit
 def test_undo_and_redo_round_trip(browser, server):
     """撤销之后能重做回来，两端都跟着变；新动作会把重做那一支作废。"""
     mac, ipad = open_pages(browser, server.port)
@@ -122,6 +127,7 @@ def test_keyboard_redo(browser, server):
     wait_strokes(mac, 1)
 
 
+@pytest.mark.webkit
 def test_strokes_survive_a_reload_without_id_collisions(browser, server):
     """重新打开页面之后再写，笔画不能因为 id 撞车而在抬笔瞬间消失。"""
     mac, ipad = open_pages(browser, server.port)
@@ -173,6 +179,7 @@ def test_cache_writes_never_land_on_a_stroke(browser, server):
     assert cached == 2
 
 
+@pytest.mark.webkit
 def test_offline_drawing_is_flushed_after_server_restart(browser, server, make_server):
     mac, ipad = open_pages(browser, server.port)
     draw(ipad, [(300, 300), (380, 350)])

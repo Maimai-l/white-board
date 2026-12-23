@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from e2e.support import board_menu, draw, menu_pick, open_gallery, open_mac, open_touch, stroke_count, wait_strokes
 
 TEXT_FIELDS_SELECTABLE = """
@@ -33,6 +35,7 @@ def open_chooser_with_a_named_board(page):
     return page.wait_for_selector("input.board-name")
 
 
+@pytest.mark.webkit
 def test_text_fields_can_take_typing_on_the_ipad(browser, server):
     """iPadOS 的 Safari 里，-webkit-user-select: none 的输入框弹得出键盘，却打不进字。
 
@@ -56,6 +59,7 @@ def test_text_fields_can_take_typing_on_the_ipad(browser, server):
     assert ipad.evaluate("() => document.querySelector('.board-search').value") == "查无此板"
 
 
+@pytest.mark.webkit
 def test_shortcuts_do_not_reach_the_board_while_typing(browser, server):
     """在改名框里按 ⌘Z 撤销的是打的字，不能把白板上的上一笔也撤掉；⌘+ ⌘- 也不能缩放白板。"""
     mac = open_mac(browser, server.port)

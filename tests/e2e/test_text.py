@@ -9,6 +9,8 @@ from __future__ import annotations
 import base64
 import io
 
+import pytest
+
 from e2e.support import (
     IPAD_UA,
     app_constant,
@@ -61,6 +63,7 @@ def world(page, x, y):
     return page.evaluate("([x, y]) => whiteboard.toWorld(x, y)", [x, y])
 
 
+@pytest.mark.webkit
 def test_drag_a_box_type_and_it_appears_on_the_other_device(browser, server):
     mac, other = open_pages(browser, server.port)
     mac.click(TEXT_MAC)
@@ -681,6 +684,7 @@ def test_a_line_break_at_the_end_adds_one_line_not_two(browser, server):
     assert texts(mac)[0]["x"] == "hello\nfjksaldkdald\n"
 
 
+@pytest.mark.webkit
 def test_the_editor_ignores_the_placeholder_break_webkit_puts_inside_a_span(browser, server):
     """WebKit 把垫着的 <br> 放进最后一个 span、b 里面；Chromium 在 pre-wrap 里垫一个 "\\n"。"""
     mac = open_mac(browser, server.port)
@@ -710,6 +714,7 @@ INK_IN_BOX = """() => { const s = whiteboard.state.strokes.find((s) => s.tool ==
   return n; }"""
 
 
+@pytest.mark.webkit
 def test_a_device_that_opens_the_board_later_draws_the_text_already_on_it(browser, server):
     """Mac 上写好的字，iPad 后打开这块白板也要画出来（用户 2026-12-13：iPad 启动之前就有的文字框不显示）。
     只看数据到了不够，要看屏幕上画出来了。"""

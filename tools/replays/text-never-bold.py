@@ -1,0 +1,5 @@
+BUG = "屏幕上的文字永远不加粗（审校 9）"
+FILE = "packages/inksync/inksync/web/text.js"
+OLD = "      ctx.font = fontFor(fs, run.bold);"
+NEW = "      ctx.font = fontFor(fs, false);"
+TESTS = ["tests/e2e/test_sync_on_screen.py::test_bold_text_is_drawn_heavier_on_both_screens"]

@@ -1,0 +1,33 @@
+name: 发正式版
+
+# stable 一更新就发正式版：给 whiteboard/__init__.py 里的版本打 vX.Y.Z 标签，再在这个标签上启动 ci.yml，
+# 由它跑完整门禁并发布（docs/design/ci-and-updates.zh-CN.md 第 2.3 节）。这里自己不发布任何东西。
+#
+# 为什么不在 stable 的推送上直接发布：github-pages 环境只允许 dev 和 v* 标签部署。
+# 为什么要手动启动 ci.yml：用 GITHUB_TOKEN 推的标签不会触发别的工作流，workflow_dispatch 可以。
+on:
+  push:
+    branches: [stable]
+
+concurrency:
+  group: release-tag
+  cancel-in-progress: false
+
+permissions:
+  contents: write # 打标签
+  actions: write # 启动 ci.yml
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: 核对、打标签、启动 ci.yml
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/release_tag.py

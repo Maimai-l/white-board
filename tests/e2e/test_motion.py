@@ -197,6 +197,7 @@ def assert_enters_and_leaves(page, what):
     assert removed and removed[0]["t"] - leaving[-1]["t"] >= 80, f"{what}：退场太快 {log}"
 
 
+@pytest.mark.webkit
 def test_menus_panels_and_dialogs_fade_out_instead_of_vanishing(browser, server):
     mac = native_mac(browser, server.port)
 
@@ -232,6 +233,7 @@ def test_menus_panels_and_dialogs_fade_out_instead_of_vanishing(browser, server)
     assert_enters_and_leaves(mac, "白板库")
 
 
+@pytest.mark.webkit
 def test_a_closing_menu_does_not_get_in_the_way(browser, server):
     """菜单淡出的那一下，紧接着再点按钮要能马上开一张新的，而且页面上只有这一张能用。"""
     mac = native_mac(browser, server.port)

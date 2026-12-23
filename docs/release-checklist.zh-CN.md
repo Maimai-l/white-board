@@ -185,11 +185,13 @@ CI 中的浏览器无法重现 iPadOS 上输入框无法输入文字一类的问
 
 ## 4. 发布正式版
 
-全部检查通过后，在 `stable` 分支上推送不带后缀的 tag（例如 `v1.0.0`）。
+全部检查通过、`dev` 最新提交的 CI 全绿之后，把 `stable` 快进到 `dev`。这一推就是公开发布：
 
 ```bash
-git tag v1.0.0 && git push origin v1.0.0
+git fetch origin && git push origin origin/dev:refs/heads/stable
 ```
+
+`.github/workflows/release-tag.yml` 核对版本号、更新日志和 CI 结果，给这个提交打上 `whiteboard/__init__.py` 里那个版本的标签，并在标签上启动 CI。核对没过时不打标签、不发布，运行日志写明原因。预发布版仍然自己推标签（例如 `v1.0.0-rc.1`）。
 
 | Tag | 发布为 | 应用内更新是否提示 |
 | --- | --- | --- |

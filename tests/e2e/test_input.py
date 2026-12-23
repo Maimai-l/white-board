@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from e2e.support import (
     draw,
     fire,
@@ -20,6 +22,7 @@ from e2e.support import (
 PALM_GONE = "() => !whiteboard.input.penActive()"
 
 
+@pytest.mark.webkit
 def test_touch_pans_by_default_and_only_pencil_draws(browser, server):
     mac, ipad = open_pages(browser, server.port)
     draw(ipad, [(300, 300), (360, 340), (420, 300)], pointer_type="pen", pressure=0.8)

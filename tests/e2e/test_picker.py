@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from e2e.support import (
     touch_frames,
     DESKTOP_SAFARI_UA,
@@ -49,6 +51,7 @@ def wait_state(page, state, timeout=4000):
 # ----------------------------------------------------------------- 谁有笔具盘
 
 
+@pytest.mark.webkit
 def test_picker_is_only_on_ipad(browser, server):
     """笔具盘只给 iPad；别的设备（Mac 窗口、安卓平板）一律是普通工具栏，两条之间没有开关。"""
 
@@ -184,6 +187,7 @@ def test_the_picker_does_not_float_over_the_board_chooser(browser, server):
 # ----------------------------------------------------------------- 驱动白板
 
 
+@pytest.mark.webkit
 def test_pencilkit_picker_drives_the_board(browser, server):
     """笔具盘（beta）：选工具、选颜色、改粗细都落到白板上，画布照常能写。"""
     mac, ipad = open_pages(browser, server.port, picker=True)

@@ -2,6 +2,9 @@
 
 import datetime as dt
 import importlib.util
+import json
+import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -138,6 +141,12 @@ def test_publish_mode_follows_the_ref():
     assert ci_plan.plan("pull_request", "refs/pull/3/merge", ["whiteboard/app.py"]).publish == "dry-run"
 
 
+def test_a_release_started_by_hand_on_a_tag_is_a_full_release():
+    """release-tag.yml 用 workflow_dispatch 在标签上启动 ci.yml：和推标签一样，跑全部并发正式版。"""
+    result = ci_plan.plan("workflow_dispatch", "refs/tags/v1.3.0", None, "", "all")
+    assert result.jobs == ALL and result.publish == "stable"
+
+
 def test_reasons_name_the_file_that_pulled_a_job_in():
     result = ci_plan.plan("push", "refs/heads/claude/x", ["docs/a.md", "whiteboard/web/static/js/ui.js"])
     assert any("whiteboard/web/static/js/ui.js" in reason and "js" in reason for reason in result.reasons)
@@ -194,7 +203,9 @@ def test_first_push_of_a_branch_compares_with_dev(monkeypatch, capsys):
     """新分支第一次推送没有 before：和 dev 的分叉点比，而不是把全部 job 都跑一遍。"""
     calls = []
     monkeypatch.setattr(ci_plan, "merge_base", lambda a, b: "base123" if a == "origin/dev" else "")
-    monkeypatch.setattr(ci_plan, "git_changed", lambda base, head: calls.append(base) or ["whiteboard/server.py"])
+    monkeypatch.setattr(
+        ci_plan, "git_changed", lambda base, head, *options: calls.append(base) or ["whiteboard/server.py"]
+    )
     monkeypatch.setenv("EVENT", "push")
     monkeypatch.setenv("REF", "refs/heads/claude/new")
     monkeypatch.setenv("BEFORE", "0" * 40)
@@ -202,3 +213,215 @@ def test_first_push_of_a_branch_compares_with_dev(monkeypatch, capsys):
     assert ci_plan.main([]) == 0
     assert calls == ["base123"]
     assert "package=false" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------- 和哪个提交比
+
+
+class Repo:
+    """一个真的 git 仓库：origin/dev 停在分支分叉的地方，后面的提交都在工作分支上。"""
+
+    def __init__(self, path):
+        self.path = path
+        self.git("init", "-q", "-b", "work")
+        self.commit("README.md", "start")
+        self.git("update-ref", "refs/remotes/origin/dev", "HEAD")
+
+    def git(self, *args):
+        identity = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+        done = subprocess.run(["git", *identity, *args], cwd=self.path, capture_output=True, text=True, check=True)
+        return done.stdout.strip()
+
+    def commit(self, name, text):
+        target = self.path / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, "utf-8")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", f"Change {name}")
+        return self.git("rev-parse", "HEAD")
+
+
+@pytest.fixture
+def repo(tmp_path):
+    path = tmp_path / "repo"
+    path.mkdir()
+    return Repo(path)
+
+
+@pytest.fixture
+def ci(repo, monkeypatch, tmp_path):
+    """照 ci.yml 的 plan job 跑一遍 main()，返回写进 $GITHUB_OUTPUT 的内容。"""
+
+    def run(ref, before, sha, event="push", message="", root=repo.path):
+        output = tmp_path / "output"
+        output.write_text("", "utf-8")
+        monkeypatch.setattr(ci_plan, "ROOT", root)
+        for name, value in {"EVENT": event, "REF": ref, "BEFORE": before, "SHA": sha, "MESSAGE": message}.items():
+            monkeypatch.setenv(name, value)
+        monkeypatch.setenv("JOBS_INPUT", "")
+        monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+        monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+        assert ci_plan.main([]) == 0
+        return dict(line.split("=", 1) for line in output.read_text("utf-8").splitlines())
+
+    return run
+
+
+def planned(outputs):
+    return {job for job in ALL if outputs[job] == "true"}
+
+
+def test_pushing_documents_after_code_still_tests_the_code(repo, ci):
+    code = repo.commit("whiteboard/server.py", "x = 1")
+    first = ci("refs/heads/claude/x", "0" * 40, code)
+    docs = repo.commit("docs/a.md", "words")
+    second = ci("refs/heads/claude/x", code, docs)
+    assert planned(first) == planned(second) == {"checks", "unit", "e2e", "webkit"}
+
+
+def test_a_branch_that_took_in_dev_is_not_charged_for_what_dev_changed(repo, ci):
+    docs = repo.commit("docs/a.md", "words")
+    repo.git("switch", "-q", "-c", "dev", "origin/dev")
+    repo.commit("ipad/App.swift", "let x = 1")
+    repo.git("update-ref", "refs/remotes/origin/dev", "HEAD")
+    repo.git("switch", "-q", "work")
+    repo.git("merge", "-q", "--no-edit", "dev")
+    assert planned(ci("refs/heads/claude/x", docs, repo.git("rev-parse", "HEAD"))) == {"checks"}
+
+
+def test_moving_code_into_the_documents_still_tests_the_code(repo, ci):
+    before = repo.commit("whiteboard/server.py", "x = 1\n" * 40)
+    repo.git("update-ref", "refs/remotes/origin/dev", "HEAD")
+    (repo.path / "docs").mkdir()
+    repo.git("mv", "whiteboard/server.py", "docs/old-server.md")
+    repo.git("commit", "-q", "-m", "Move it")
+    assert "e2e" in planned(ci("refs/heads/claude/x", before, repo.git("rev-parse", "HEAD")))
+
+
+def test_dev_still_compares_with_the_previous_push(repo, ci):
+    code = repo.commit("whiteboard/server.py", "x = 1")
+    docs = repo.commit("docs/a.md", "words")
+    assert planned(ci("refs/heads/dev", code, docs)) == {"checks"}
+
+
+def test_a_clone_too_shallow_to_reach_the_fork_runs_everything(repo, ci, tmp_path, capsys):
+    before = repo.commit("docs/a.md", "words")
+    head = repo.commit("docs/b.md", "words")
+    shallow = tmp_path / "shallow"
+    repo.git("clone", "-q", "--depth=2", "--branch=work", repo.path.as_uri(), str(shallow))
+    # dev 的提交在，和分支之间的历史不在；这次推送的前后两个提交都在，只比它们会算成只改了文档
+    repo.git("branch", "dev", "origin/dev")
+    subprocess.run(
+        ["git", "fetch", "-q", "--depth=1", "origin", "dev:refs/remotes/origin/dev"], cwd=shallow, check=True
+    )
+    assert planned(ci("refs/heads/claude/x", before, head, root=shallow)) == ALL
+    assert "::warning::git merge-base" in capsys.readouterr().err
+
+
+def test_without_origin_dev_everything_runs(repo, ci):
+    before = repo.commit("docs/a.md", "words")
+    head = repo.commit("docs/b.md", "words")
+    repo.git("update-ref", "-d", "refs/remotes/origin/dev")
+    assert planned(ci("refs/heads/claude/x", before, head)) == ALL
+
+
+# ---------------------------------------------------------------- checks completed：该跑的都跑了
+
+
+def needs(outputs, **results):
+    """ci.yml 里 toJSON(needs) 的样子：计划要跑的都通过了，其余 skipped；``results`` 改掉其中几个。"""
+    table = {job: {"result": "success" if outputs[job] == "true" else "skipped", "outputs": {}} for job in ALL}
+    table["plan"] = {"result": "success", "outputs": outputs}
+    table["updates"] = table["release"] = {"result": "skipped", "outputs": {}}
+    for job, result in results.items():
+        table[job] = {"result": result, "outputs": table[job]["outputs"]}
+    return table
+
+
+def outputs_of(ref, changed, message="", event="push"):
+    return {**ci_plan.plan(event, ref, changed, message).outputs(), **ci_plan.versions(ref, NOW, "1.3.0")}
+
+
+BRANCH = "refs/heads/claude/x"
+
+
+def test_the_summary_passes_when_everything_planned_passed():
+    assert ci_plan.problems(needs(outputs_of(BRANCH, ["docs/a.md"]))) == []
+    assert ci_plan.problems(needs(outputs_of(BRANCH, ["whiteboard/server.py"]))) == []
+
+
+@pytest.mark.parametrize("result", ["skipped", "cancelled", "failure"])
+def test_a_planned_job_that_did_not_pass_turns_the_summary_red(result):
+    found = ci_plan.problems(needs(outputs_of(BRANCH, ["whiteboard/server.py"]), e2e=result))
+    assert len(found) == 1 and "e2e" in found[0] and result in found[0]
+
+
+@pytest.mark.parametrize("result", ["cancelled", "failure"])
+def test_a_plan_that_did_not_finish_turns_the_summary_red(result):
+    nothing = {job: {"result": "skipped", "outputs": {}} for job in (*ALL, "updates", "release")}
+    assert ci_plan.problems({**nothing, "plan": {"result": result, "outputs": {}}})
+    # plan 自己绿了，却没有写出计划
+    assert ci_plan.problems({**nothing, "plan": {"result": "success", "outputs": {}}})
+
+
+def test_the_ipad_shell_counts_when_packaging_built_it():
+    outputs = outputs_of(BRANCH, ["packaging/x.py"])
+    assert ci_plan.problems(needs(outputs, ipad="skipped")) == []
+    assert ci_plan.problems(needs(outputs, ipad="skipped", package="skipped"))
+    assert ci_plan.problems(needs(outputs_of(BRANCH, ["ipad/App.swift"]), ipad="skipped"))
+
+
+def test_alphas_and_releases_are_packaged_by_the_job_that_publishes():
+    """和 2026-12-23 发 v1.3.0 的那次运行一样：package、ipad 都是 skipped，打包在 updates 里。"""
+    alpha = outputs_of("refs/heads/dev", ["whiteboard/server.py"], "[alpha]")
+    assert ci_plan.problems(needs(alpha, package="skipped", ipad="skipped", updates="success")) == []
+    assert ci_plan.problems(needs(alpha, package="skipped", ipad="skipped"))
+    tag = outputs_of("refs/tags/v1.3.0", None, event="workflow_dispatch")
+    published = {"package": "skipped", "ipad": "skipped", "updates": "success"}
+    assert ci_plan.problems(needs(tag, **published, release="success")) == []
+    assert ci_plan.problems(needs(tag, **published))
+
+
+def test_a_commit_message_cannot_hide_the_jobs_the_branch_needs():
+    result = ci_plan.plan("push", BRANCH, ["whiteboard/server.py"], "Try it [ci: unit]")
+    assert result.jobs == {"checks", "unit"} and result.left_out == {"e2e", "webkit"}
+    found = ci_plan.problems(needs(outputs_of(BRANCH, ["whiteboard/server.py"], "Try it [ci: unit]")))
+    assert len(found) == 1 and "e2e,webkit" in found[0]
+    # 拿不到改动列表时按「什么都该跑」算
+    assert ci_plan.plan("push", BRANCH, None, "[ci: unit]").left_out == ALL - {"checks", "unit"}
+    assert ci_plan.plan("push", BRANCH, ["whiteboard/server.py"], "[ci: all]").left_out == set()
+    # 手动运行和 dev 上挑了什么就算什么，和以前一样
+    assert ci_plan.plan("workflow_dispatch", BRANCH, None, "", "unit").left_out == set()
+    assert ci_plan.plan("push", "refs/heads/dev", ["whiteboard/server.py"], "[ci: unit]").left_out == set()
+
+
+def test_verify_exits_with_an_error_and_says_which_job(monkeypatch, capsys, tmp_path):
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
+    good = outputs_of(BRANCH, ["whiteboard/server.py"])
+    monkeypatch.setenv("NEEDS", json.dumps(needs(good)))
+    assert ci_plan.main(["--verify"]) == 0
+    monkeypatch.setenv("NEEDS", json.dumps(needs(good, webkit="skipped")))
+    assert ci_plan.main(["--verify"]) == 1
+    assert "::error::webkit" in capsys.readouterr().out
+    assert "webkit" in (tmp_path / "summary.md").read_text("utf-8")
+
+
+def workflow_jobs():
+    """ci.yml 里每个 job 的那一段文字。"""
+    text = (ROOT / ".github" / "workflows" / "ci.yml").read_text("utf-8").split("\njobs:\n", 1)[1]
+    parts = re.split(r"^  (\w+):\n", text, flags=re.M)
+    return dict(zip(parts[1::2], parts[2::2]))
+
+
+def test_the_summary_job_waits_for_every_job_and_sees_the_whole_plan():
+    blocks = workflow_jobs()
+    waits = set(re.search(r"needs: \[([^\]]+)\]", blocks["completed"])[1].split(", "))
+    assert waits == set(blocks) - {"completed"}
+    assert "if: always()" in blocks["completed"] and "name: checks completed" in blocks["completed"]
+    for key in outputs_of(BRANCH, ["docs/a.md"]):
+        assert f"{key}: ${{{{ steps.plan.outputs.{key} }}}}" in blocks["plan"], key
+
+
+def test_publishing_does_not_depend_on_the_summary_job():
+    blocks = workflow_jobs()
+    assert "completed" not in blocks["updates"] and "completed" not in blocks["release"]

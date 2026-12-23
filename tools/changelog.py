@@ -60,6 +60,8 @@ def collect(changelog: str, texts: Sequence[str]) -> str:
     parts = [head] if head else []
     parts += [f"### {name}\n\n" + "\n".join(sections[name]) for name in SUBSECTIONS if sections.get(name)]
     rest = changelog[end:]
+    if not parts:  # 刚发完版，新的一节还是空的
+        return changelog[: match.end()] + ("\n" + rest if rest else "")
     return changelog[: match.end()] + "\n" + "\n\n".join(parts) + "\n" + ("\n" + rest if rest else "")
 
 

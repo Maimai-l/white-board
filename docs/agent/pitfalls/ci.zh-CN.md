@@ -1,8 +1,14 @@
 # 踩过的坑：CI、发布和提交
 
 - **dev 上的运行没有通知**：合并后盯那次运行（`actions/runs?head_sha=<合并提交>&branch=dev`），失败只表现为「一直没出新版本」。
+- **看 `checks completed` 这一个，不要看「没有红的」**：GitHub 把 skipped 当成通过。它对照计划核对，该跑的没跑就是红的。
+- **工作分支按整个分支的改动挑 job**：和 `origin/dev` 的分叉点比，后来只推文档也会再跑一遍代码的测试。攒着一起推能省时间。
+  提交说明里的 `[ci: unit]` 能少跑，但按改动该跑的没跑全，`checks completed` 就是红的，合并前要推一个不带它的提交。
 - **GitHub Pages 部署**：刚上传的包要过一会儿才出现在列表里，ci.yml 等不过滤的列表、失败重试。
 - **macOS 构建机排不上**（「not acquired by Runner」或排 15 分钟被取消）：不是代码问题，`rerun-failed-jobs`。
 - **CI 的浏览器测试在容器里跑**：环境变量只有列出来的才进得去，给 pytest 的设置用命令行参数。
 - **提交说明只能写英文**，推之前跑 `make checks`（含 ruff format --check）；不能 force push。
 - **e2e 的分片按 `tests/e2e/durations.json` 分**：新加测试文件要补进去，缺三个以上 `make fast` 会失败。
+- **云端会话推不了标签**：`git push origin vX.Y.Z` 得到 403，git 最后还打印「Everything up-to-date」，看着像成功。
+  2026-09-27、10-24、12-23 都碰到过，没有能打开它的设置。正式版的标签由 `release-tag.yml` 打（更新 `stable` 即可），用户 2026-12-23 同意的。
+- **不要在 GitHub 网页上建 Release 来打标签**：CI 的 `gh release create` 会因为 Release 已经存在而失败。
