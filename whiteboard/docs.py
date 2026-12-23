@@ -68,6 +68,9 @@ def _pypdf():
         import pypdf  # noqa: WPS433
     except ImportError as exc:  # pragma: no cover
         raise DocError("缺少 pypdf，无法导出 PDF") from exc
+    if not hasattr(pypdf, "apply_configuration"):  # 7.0 才有。从源码运行、更新以后没有重装依赖
+        log.warning("docs._pypdf：pypdf %s 太旧，要 requirements.txt 里写的版本", pypdf.__version__)
+        raise DocError("pypdf 版本过旧，无法导出 PDF。重新运行 pip install -r requirements.txt 后再试")
     return pypdf
 
 
