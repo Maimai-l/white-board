@@ -1124,8 +1124,8 @@ input.board-name {
   white-space: pre;
   pointer-events: none;
 }
-/* 触摸设备上让开左上角一条，和它下面的录制条（#rec） */
-:root[data-chrome="touch"] #perf { top: calc(120px + env(safe-area-inset-top)); left: calc(20px + env(safe-area-inset-left)); }
+/* 触摸设备上让开左上角一条 */
+:root[data-chrome="touch"] #perf { top: calc(76px + env(safe-area-inset-top)); left: calc(20px + env(safe-area-inset-left)); }
 
 /* 文字链接：在访达中显示、导入、存储描述文件 */
 .link {
@@ -1265,14 +1265,17 @@ input.board-name {
   background: rgba(0, 0, 0, .72);
   font: 500 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
 }
-/* 触摸设备上笔具盘停在哪边都可能占到底下：放在左上角一条和诊断面板之间，停在左右时也够不着这里。
-   停在上面、收成圆放在这里时叠在笔具盘（1）上面 */
+/* 触摸设备上左边会开连接面板，底下和四边会停笔具盘：横着拿放右上角，竖着拿和分屏放右下、笔具盘停在底下时的上面。
+   笔具盘还是碰到它时，它叠在笔具盘（1）上面 */
 :root[data-chrome="touch"] #rec {
   z-index: 2;
-  top: calc(76px + env(safe-area-inset-top));
+  top: calc(20px + env(safe-area-inset-top));
   bottom: auto;
-  left: calc(20px + env(safe-area-inset-left));
-  max-width: calc(100vw - 40px);
+  left: auto;
+  right: calc(20px + env(safe-area-inset-right));
+}
+@media (max-width: 1000px) {
+  :root[data-chrome="touch"] #rec { top: auto; bottom: calc(140px + env(safe-area-inset-bottom)); }
 }
 /* display: flex 会盖掉 hidden 自带的 display: none，得自己写回来 */
 #rec[hidden] { display: none; }
@@ -3516,6 +3519,11 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
 /* 按钮文字是常规体；加粗的只有标题 */
 :root[data-chrome="bar"] .lib-btn,
 :root[data-chrome="bar"] .lib-btn span { font-weight: 400; }
+
+/* 小一点的 iPad 横着拿、边栏开着：返回上的白板名少写几个字，「新建白板」才和别的按钮在一行 */
+@media (min-width: 900px) and (max-width: 1080px) {
+  .gallery.library[data-touch="1"]:not([data-side="hidden"]) .lib-back { max-width: 170px; }
+}
 
 /* ------------------------------------------------------------- iPad 分屏 */
 

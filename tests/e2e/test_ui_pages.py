@@ -93,6 +93,7 @@ def test_dragging_a_file_over_the_window(browser, make_server):
     tour("board")
     page.evaluate("() => document.querySelector('#stage').dispatchEvent(new DragEvent('dragleave', { bubbles: true }))")
     open_gallery(page)
+    page.mouse.move(780, 540)  # 别停在返回按钮上，等下会冒出它的提示
     page.evaluate(DRAG_FILE, [".lib-scroll", f"{ZH}.pdf"])
     page.wait_for_selector(".drop-zone.in-library")
     tour("library")

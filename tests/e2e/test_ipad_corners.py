@@ -251,24 +251,26 @@ def test_many_devices_scroll_above_the_picker(browser, server, size):
 
 
 @pytest.mark.parametrize("where", ["bottom", "left", "top", "tl"])
-@pytest.mark.parametrize("size", [LANDSCAPE, (507, 820)], ids=str)
+@pytest.mark.parametrize("size", [LANDSCAPE, PORTRAIT, (507, 820)], ids=str)
 def test_the_recorder_is_never_under_the_picker(browser, server, size, where):
     """诊断面板开着时，不管笔具盘停在哪一边，录制条都露在外面、点得到。"""
     ipad = open_ipad(browser, server.port, size)
     triple_tap_status(ipad)
     ipad.wait_for_selector("#rec:not([hidden])")
-    ipad.keyboard.press("Escape")  # 点三下也打开了连接面板，先收起
-    ipad.wait_for_selector(".panel-status", state="detached")
-    if where != "bottom":
+    ipad.wait_for_selector(".panel-status")  # 点三下也打开了连接面板：同样不能盖住它
+    wait_still(ipad, ".panel-status")
+    if where != "bottom":  # 笔具盘一动，面板自己收起
         ipad.evaluate("(w) => (w === 'tl' ? __t.minimizePicker(w) : __t.dockPicker(w))", where)
         ipad.wait_for_function(CIRCLE if where == "tl" else DOCKED)
         wait_still(ipad)
     for button in ipad.locator("#rec button:visible").all():
         shape = button.bounding_box()
         for x in (shape["x"] + 3, shape["x"] + shape["width"] / 2, shape["x"] + shape["width"] - 3):
-            assert ipad.evaluate(HIT, [x, shape["y"] + shape["height"] / 2]) != "picker", button.inner_text()
+            assert ipad.evaluate(HIT, [x, shape["y"] + shape["height"] / 2]) not in ("picker", "panel"), (
+                button.inner_text()
+            )
     ipad.click("#rec button:visible >> nth=0")
-    ipad.wait_for_selector('#rec button:has-text("停止")')
+    ipad.wait_for_selector('#rec button:has-text("停止录制")')
 
 
 NAMES = [

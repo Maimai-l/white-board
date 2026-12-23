@@ -556,6 +556,19 @@ def test_ipad_library_with_hard_content(browser, make_server, size_name):
     tour.done()
 
 
+def test_the_ipad_library_keeps_one_row_of_buttons_next_to_the_sidebar(browser, make_server):
+    """横着拿小一点的 iPad（1024 宽），边栏开着、返回上的白板名很长：新建白板不掉到下一行。"""
+    page = open_on_ipad(browser, make_server(prepare=crowded).port, (1024, 768))
+    page.tap('#topleft button[aria-label="白板库"]')
+    page.wait_for_selector('.gallery.library:not([data-side="hidden"])')
+    page.tap('.lib-side [data-nav="all"]')  # 有排序按钮的一页
+    middles = []
+    for one in (".lib-back", ".lib-seg", ".lib-sort", ".search-box", ".lib-new"):
+        shape = page.locator(f".lib-head {one}").bounding_box()
+        middles.append(shape["y"] + shape["height"] / 2)
+    assert max(middles) - min(middles) < 8, f"顶上的按钮不在一行：{middles}"
+
+
 @pytest.mark.parametrize("size_name", list(TOUCH_SIZES))
 def test_ipad_documents_with_hard_content(browser, make_server, size_name):
     """iPad 上的导入、导出对话框，文档板的「更多」和页菜单。"""

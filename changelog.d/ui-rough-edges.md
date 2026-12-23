@@ -10,5 +10,6 @@
 
 - Library: The hint for dropping a file was printed over the names of the boards.
 - iPad: With many devices connected, the connection panel covered the tool picker.
-- iPad: The recording bar of the diagnostics could end up under the tool picker.
+- iPad: The recording bar of the diagnostics could end up under the tool picker or the connection panel.
 - iPad: The menu of the tool picker could open away from its button while the picker was still moving.
+- iPad: On a small iPad held sideways, New Board in the library dropped to a second row while the sidebar was open.
