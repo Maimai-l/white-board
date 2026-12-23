@@ -40,7 +40,7 @@
 | --- | --- |
 | `claude/*` | 工作分支。推送后 CI 按改动跑相关的 job，打包时只演练发布 |
 | `dev` | 合入代码就跑全部测试，不发布；合并的提交说明里写了 `[alpha]` 才打包并发布 alpha（Sparkle，GitHub Pages） |
-| `stable` | 发版用。在这里打 `vX.Y.Z` tag 发正式版，`vX.Y.Z-rc.N` 只进 alpha 通道 |
+| `stable` | 发版用。**一更新就公开发正式版**：CI 自己打 `vX.Y.Z` 标签并发布，所以只在发正式版时快进到 `dev` |
 
 发正式版前按 docs/release-checklist.zh-CN.md 在真机上过一遍。
 

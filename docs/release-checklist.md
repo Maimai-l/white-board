@@ -185,11 +185,13 @@ This section verifies the read-only notice itself.
 
 ## 4. Publish the release
 
-When every item passes, push a tag without a suffix (for example `v1.0.0`) on the `stable` branch.
+When every item passes and CI is green on the latest `dev` commit, fast-forward `stable` to `dev`. This push publishes the release:
 
 ```bash
-git tag v1.0.0 && git push origin v1.0.0
+git fetch origin && git push origin origin/dev:refs/heads/stable
 ```
+
+`.github/workflows/release-tag.yml` checks the version, the changelog and the CI result, tags the commit with the version in `whiteboard/__init__.py`, and starts CI on the tag. If a check fails, nothing is tagged or published, and the run log gives the reason. For a prerelease, push the tag yourself (for example `v1.0.0-rc.1`).
 
 | Tag | Published as | Offered by the in-app updater |
 | --- | --- | --- |

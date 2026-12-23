@@ -65,7 +65,7 @@
 
 | 通道 | 何时发布 | 检查频率 |
 | --- | --- | --- |
-| `stable` | 每个不带连字符的 `v*` tag | 每天一次 |
+| `stable` | 每次更新 `stable` 分支（CI 打上 `v*` 标签） | 每天一次 |
 | `alpha` | 合进 `dev` 的提交说明里写了 `[alpha]` 且所有 CI job 通过；预发布 tag（例如 `v1.3.0-rc.1`） | 每小时一次；自动下载，退出应用时安装 |
 
 - 构建第一次启动时把自己的通道写进配置文件（`update_channel`），所以装了 alpha 的 Mac 在正式版发布后仍留在 alpha。把 `update_channel` 改成 `stable` 即可离开 alpha 通道。
@@ -117,10 +117,10 @@ python run.py                 # 打开 Mac 窗口，同时在局域网上提供�
 
 ### 自行打包
 
-推送 tag 会构建并发布 Release，其中包含同一版本的 iPad 外壳 IPA：
+更新 `stable` 分支会给 `whiteboard/__init__.py` 里的版本打标签，构建并发布 Release，其中包含同一版本的 iPad 外壳 IPA：
 
 ```bash
-git tag v1.1.0 && git push origin v1.1.0
+git push origin origin/dev:refs/heads/stable
 ```
 
 也可以在 Actions 页面手动运行 `CI` 工作流，`jobs` 填 `package`；手动运行只生成构建产物，不发布 Release。本地打包：
@@ -813,7 +813,7 @@ make plan FILES="whiteboard/app.py docs/sketch.md"   # 这些改动在 CI 里会
 
 ### 持续集成
 
-只有一个工作流 `.github/workflows/ci.yml`。其中的 `plan` job（`tools/ci_plan.py`）按改动的文件挑选要跑的 job，运行摘要里列出每个 job 以及是哪个文件让它运行的。完整规则见 [docs/design/ci-and-updates.zh-CN.md](docs/design/ci-and-updates.zh-CN.md)。
+测试和发布都在 `.github/workflows/ci.yml`；`release-tag.yml` 在 `stable` 更新时打标签并启动它。其中的 `plan` job（`tools/ci_plan.py`）按改动的文件挑选要跑的 job，运行摘要里列出每个 job 以及是哪个文件让它运行的。完整规则见 [docs/design/ci-and-updates.zh-CN.md](docs/design/ci-and-updates.zh-CN.md)。
 
 | 改动 | 运行的 job |
 | --- | --- |

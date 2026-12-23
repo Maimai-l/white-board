@@ -6,6 +6,6 @@
 - **CI 的浏览器测试在容器里跑**：环境变量只有列出来的才进得去，给 pytest 的设置用命令行参数。
 - **提交说明只能写英文**，推之前跑 `make checks`（含 ruff format --check）；不能 force push。
 - **e2e 的分片按 `tests/e2e/durations.json` 分**：新加测试文件要补进去，缺三个以上 `make fast` 会失败。
-- 云端会话推不了标签：代理对 `git push origin vX.Y.Z` 返回 403，git 最后还打印「Everything up-to-date」，看着像成功。
-  推完用 `git ls-remote origin refs/tags/vX.Y.Z` 核对。不换接口绕过，请用户推；不要在 GitHub 网页上建 Release 来打标签，
-  CI 的 `gh release create` 会因为 Release 已经存在而失败。
+- **云端会话推不了标签**：`git push origin vX.Y.Z` 得到 403，git 最后还打印「Everything up-to-date」，看着像成功。
+  2026-09-27、10-24、12-23 都碰到过，没有能打开它的设置。正式版的标签由 `release-tag.yml` 打（更新 `stable` 即可），用户 2026-12-23 同意的。
+- **不要在 GitHub 网页上建 Release 来打标签**：CI 的 `gh release create` 会因为 Release 已经存在而失败。

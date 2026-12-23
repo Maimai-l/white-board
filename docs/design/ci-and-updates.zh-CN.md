@@ -88,7 +88,12 @@ checks 总是跑。package 需要 iPad 外壳，所以 package 跑时 ipad 也�
 
 ### 2.3 触发、并发和缓存
 
-- 触发：推送到 `dev` 和 `claude/**`、推 tag `v*`、手动。不监听 PR：PR 都来自本仓库的分支，push 那次运行已经覆盖，检查结果显示在 PR 上；两个都监听时同一个提交跑两遍，macOS 机器要排两份队。`stable` 只接收已经在 dev 通过的提交，不再单独跑。
+- 触发：推送到 `dev` 和 `claude/**`、推 tag `v*`、手动。不监听 PR：PR 都来自本仓库的分支，push 那次运行已经覆盖，检查结果显示在 PR 上；两个都监听时同一个提交跑两遍，macOS 机器要排两份队。`stable` 只接收已经在 dev 通过的提交，不再单独跑测试。
+- 正式版（2026-12-23 起）：`stable` 一更新，`.github/workflows/release-tag.yml` 就运行 `tools/release_tag.py`：核对版本号、更新日志和这个提交在 dev 上的 CI，打 `vX.Y.Z` 标签，再用 `workflow_dispatch` 在标签上启动 `ci.yml`，由它跑完整门禁并发布。之前标签要人推，而云端会话推不了标签，每次发版都卡在这一步。
+  - 不直接在 `stable` 的推送上发布：`github-pages` 环境只允许 `dev` 和 `v*` 标签（第 4 节）。
+  - 要手动启动 `ci.yml`：GitHub 规定用 `GITHUB_TOKEN` 推的标签不触发别的工作流，`workflow_dispatch` 除外。
+  - 版本号忘了改、更新日志没收完、dev 上不是全绿时失败，不打标签。失败后可以直接重跑，不会重复发布。
+  - 预发布 `vX.Y.Z-rc.N` 仍然靠推标签。
 - 并发：工作分支上新的推送会取消正在跑的那次（`cancel-in-progress`）。tag 和 `dev` 不取消，`dev` 上每个提交各跑各的：
   以前会取消，2026-12-21 有个改动合并后被后面两次合并连着打断，37 分钟才发出去。发布到 Pages 的步骤用一个独立的并发组排队，不取消。
 - 依赖和缓存：一律从锁文件安装（`pip install --require-hashes -r …lock`），缓存用 `setup-python` 的 pip 缓存，键是锁文件。测试装 `requirements-test.lock`（本地 `make deps` 和 CI 同一份），打包和发布装 `requirements.lock`（应用依赖 + PyInstaller + cryptography）。锁文件由 `make lock`（`tools/lock_deps.py`，`uv pip compile --universal --generate-hashes`）从 `requirements*.txt` 生成，一份锁覆盖 macOS arm64 和 Linux x86_64；第一行记着输入的指纹，输入改了没重新生成时 checks 失败（`tests/test_dependency_lock.py`）。package 把 `pip freeze` 写进运行摘要，同一个提交两次打包可以直接对比（docs/backlog/006）。
@@ -119,7 +124,7 @@ checks 总是跑。package 需要 iPad 外壳，所以 package 跑时 ipad 也�
 | 通道 | 何时发布 | 谁会收到 |
 | --- | --- | --- |
 | alpha | 合进 `dev` 的提交说明里有 `[alpha]`，CI 全部通过；预发布 tag `vX.Y.Z-rc.N` | 装着 alpha 构建的 Mac（开发者自己） |
-| stable | 推 tag `vX.Y.Z`（不带 `-`） | 所有用户；alpha 用户也会收到更新的正式版 |
+| stable | 更新 `stable` 分支（CI 打 `vX.Y.Z` 标签）；自己推不带 `-` 的 tag 也可以 | 所有用户；alpha 用户也会收到更新的正式版 |
 
 两个通道共用一个 `appcast.xml`。alpha 的条目带 `sparkle:channel=alpha`，正式版的不带。
 应用通过 `allowedChannelsForUpdater:` 决定看不看 alpha：
