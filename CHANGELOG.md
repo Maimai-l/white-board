@@ -78,7 +78,7 @@ This version fixes the loss of ink and text on devices that are offline or refre
 - Storage: Empty folders, the board order and the current board were lost if `space.json` could not be read at startup or the conversion from 1.0.x was interrupted.
 - Export: Lines in a text box that contains an emoji could wrap at a different position in the exported PDF or PNG than on the screen.
 - Export: Images and fonts whose names in the original PDF were not stored as UTF-8, as in some older Chinese files, were missing or replaced in exported PDF files.
-- Export: Long PDF documents with many links between their pages could not be exported as PDF, and the message said that the file was damaged.
+- Export: Long PDF documents with many links between their pages could not be exported as PDF.
 - Export: Handwriting on a PDF whose page box is reversed, empty or larger than the page was missing from the exported PDF or appeared in the wrong place, without an error message.
 - Export: Handwriting over a form field, text box, stamp or other annotation of the original PDF was covered by it in the exported PDF.
 - Export: When only some pages of a PDF form were exported, the form fields and their values were not visible in some PDF readers.
