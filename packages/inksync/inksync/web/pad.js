@@ -152,7 +152,7 @@ export class InkPad {
       hooks: this.inputHooks(),
     });
     this.perf.setInput(this.input.stats);
-    this.perf.setDraws(this.renderer.stats);
+    this.perf.setDraws(this.renderer.stats, this.renderer.images);
     // iPad 外壳：在外壳里时 Pencil 的采样由外壳提供，见 shell.js
     if (options.shell !== false) connectShell(this);
 
