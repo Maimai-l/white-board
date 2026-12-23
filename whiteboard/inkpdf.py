@@ -573,24 +573,28 @@ def _box(page, key: str) -> Tuple[float, float, float, float] | None:
     return (left, bottom, right, top) if left < right and bottom < top else None
 
 
-def visible_box(page) -> Tuple[float, float, float, float]:
-    """屏幕上看到的是页面的哪一块：``(左, 下, 右, 上)``，PDF 用户坐标。
+def usable_size(width: float, height: float) -> bool:
+    """这样大小的页面放得进白板（``models.sanitize_doc`` 只收取整到两位小数后大于 0、小于 1e6 的）。"""
+    return 0.01 <= width < 1e6 and 0.01 <= height < 1e6
+
+
+def page_box(page) -> Tuple[Tuple[float, float, float, float], bool]:
+    """屏幕上看到的是页面的哪一块：``((左, 下, 右, 上), 是不是我们改过的)``，PDF 用户坐标。
 
     屏幕上的页面由 pdfium 画，这里照它的规则（``CPDF_Page::UpdateDimensions``）：CropBox 和 MediaBox
     重叠的那一块；CropBox 用不了就是整个 MediaBox，MediaBox 用不了就当 Letter。
     /UserUnit 不看，pdfium 也不看。``tests/test_export_odd_pages.py`` 拿随机写坏的页面和 pdfium 逐个对。
+
+    按这个规则什么都看不到的页（CropBox 整个在 MediaBox 外面），或者大得没法放的页，和别的阅读器一样
+    改成显示整个 MediaBox，再不行就是 Letter。屏幕那边在 ``docs.open_page`` 里做同样的事。
     """
     media = _box(page, "/MediaBox") or DEFAULT_BOX
-    crop = _box(page, "/CropBox")
-    if crop is None:
-        return media
+    crop = _box(page, "/CropBox") or media
     box = (max(media[0], crop[0]), max(media[1], crop[1]), min(media[2], crop[2]), min(media[3], crop[3]))
-    if box[0] >= box[2] or box[1] >= box[3]:
-        from whiteboard.docs import DocError  # noqa: WPS433 - docs 引用本模块，用到时再取
-
-        # 屏幕上这一页是 0 × 0，笔迹没有地方可放；放到哪里都是错的，不能悄悄写进看不见的地方
-        raise DocError("原件有一页没有可见的区域（CropBox 在 MediaBox 外面），导不出来")
-    return box
+    for candidate in (box, media):
+        if usable_size(candidate[2] - candidate[0], candidate[3] - candidate[1]):
+            return candidate, candidate is not box
+    return DEFAULT_BOX, True
 
 
 def _rotation(page) -> int:
@@ -605,14 +609,14 @@ def _rotation(page) -> int:
 
 
 def page_geometry(page) -> Tuple[List[float], float, float]:
-    """页面的 ``(cm 矩阵, 显示宽, 显示高)``：页面框怎么写都和屏幕上一致，见 :func:`visible_box`。
+    """页面的 ``(cm 矩阵, 显示宽, 显示高)``：页面框怎么写都和屏幕上一致，见 :func:`page_box`。
 
     以前直接用 pypdf 读出的 CropBox：反着写时宽高是负数，空的或者伸到 MediaBox 外面时
     和屏幕上的页面不是一个大小，笔迹落到页面外面或者错位，而且不报错。
     """
     from pypdf.generic import RectangleObject  # 局部导入：没装 pypdf 时其余功能照常
 
-    return page_matrix(_rotation(page), RectangleObject(visible_box(page)))
+    return page_matrix(_rotation(page), RectangleObject(page_box(page)[0]))
 
 
 def page_matrix(rotation: int, box) -> Tuple[List[float], float, float]:

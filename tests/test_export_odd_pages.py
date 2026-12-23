@@ -21,17 +21,21 @@ CONTENT = b"0 0 1 rg 120 120 60 40 re f"
 MEDIA = b"/MediaBox[0 0 400 600]"
 
 
-def raw_pdf(*pages, tree=b"", more=()):
-    """手写的 PDF。``pages`` 是每一页字典里的内容，``tree`` 写在 Pages 节点上（给各页继承），
-    ``more`` 是另外的对象，从 100 号起。pypdf 写不出这些不规范的写法。"""
+def stream(body):
+    return b"<</Length %d>>\nstream\n%s\nendstream" % (len(body), body)
+
+
+def raw_pdf(*pages, tree=b"", root=b"", more=(), content=CONTENT, common=b"/Resources<<>>/Contents 3 0 R"):
+    """手写的 PDF。``pages`` 是每一页字典里的内容，``common`` 是每页都有的，``tree`` 写在 Pages 节点上（给各页
+    继承），``root`` 写在目录里。``content`` 是 3 号内容流，``more`` 是另外的对象，从 100 号起。pypdf 写不出这些不规范的写法。"""
     kids = b" ".join(b"%d 0 R" % (10 + i) for i in range(len(pages)))
     objects = {
-        1: b"<</Type/Catalog/Pages 2 0 R>>",
+        1: b"<</Type/Catalog/Pages 2 0 R%s>>" % root,
         2: b"<</Type/Pages/Kids[%s]/Count %d%s>>" % (kids, len(pages), tree),
-        3: b"<</Length %d>>\nstream\n%s\nendstream" % (len(CONTENT), CONTENT),
+        3: stream(content),
     }
     for i, page in enumerate(pages):
-        objects[10 + i] = b"<</Type/Page/Parent 2 0 R/Resources<<>>/Contents 3 0 R%s>>" % page
+        objects[10 + i] = b"<</Type/Page/Parent 2 0 R%s%s>>" % (common, page)
     for i, body in enumerate(more):
         objects[100 + i] = body
     out, offsets = b"%PDF-1.7\n", {}
@@ -81,6 +85,12 @@ ODD_PAGES = [
     ("media-three-numbers", raw_pdf(b"/MediaBox[0 0 400]"), (612, 792)),
     ("media-empty-under-inherited", raw_pdf(b"/MediaBox[0 0 0 0]", tree=MEDIA), (612, 792)),
     ("media-empty-with-crop", raw_pdf(b"/MediaBox[0 0 0 0]/CropBox[0 0 700 800]"), (612, 792)),
+    # 按规范什么都看不到、或者大得没法放：显示整个 MediaBox，再不行就是 Letter
+    ("crop-outside", raw_pdf(MEDIA + b"/CropBox[1000 1000 1200 1200]"), (400, 600)),
+    ("crop-outside-rotated", raw_pdf(b"", tree=MEDIA + b"/CropBox[400 0 800 600]/Rotate 90"), (600, 400)),
+    ("crop-overlaps-a-hair", raw_pdf(MEDIA + b"/CropBox[399.999 0 800 600]"), (400, 600)),
+    ("crop-outside-letter", raw_pdf(b"/CropBox[1000 1000 1200 1200]"), (612, 792)),
+    ("media-enormous", raw_pdf(b"/MediaBox[0 0 20000000 20000000]"), (612, 792)),
     ("media-missing-with-crop", raw_pdf(b"/CropBox[10 10 200 300]"), (190, 290)),
     # /Rotate 不是 90 的倍数、不是数
     ("rotate-negative", raw_pdf(MEDIA + b"/Rotate -90"), (600, 400)),
@@ -110,6 +120,9 @@ def area_of(image, color, box=None):
 
 
 def assert_same_place(got, want, what, slack=2):
+    if want is None:
+        assert got is None, f"{what}：屏幕上没有，导出在 {got}"
+        return
     assert got is not None, f"{what}：导出里没有"
     assert all(abs(a - b) <= slack for a, b in zip(got, want)), f"{what}：导出在 {got}，屏幕上在 {want}"
 
@@ -271,14 +284,86 @@ def test_a_damaged_page_only_stops_the_exports_it_would_spoil(tmp_path, caplog):
         assert_page_matches_screen(pdf_images(body)[0], screen, "第 1 页")
 
 
-def test_a_page_with_nothing_visible_is_an_error(tmp_path):
-    """CropBox 整个在 MediaBox 外面，屏幕上是 0 × 0：没有地方放笔迹，要报错，不能写进看不见的地方。"""
-    data = raw_pdf(MEDIA, MEDIA + b"/CropBox[1000 1000 1200 1200]")
-    source = tmp_path / "in.pdf"
-    source.write_bytes(data)
-    doc = {"pages": [[400, 600], [400, 600]], "type": "pdf"}
-    with pytest.raises(docs.DocError):
-        docs.export_pdf(source, page_ink("x", (0, 624, 400, 600)), tmp_path / "out.pdf", doc=doc)
+def test_one_page_without_a_visible_area_does_not_stop_the_import(tmp_path, caplog):
+    """第 2 页的 CropBox 整个在 MediaBox 外面（033 的 B8）：以前整份导不进来，只说文件读不出来。
+    现在三页都在，第 2 页显示整页，页号和导出都对得上，日志写明是第几页。"""
+    data = raw_pdf(MEDIA, b"/MediaBox[0 0 300 500]/CropBox[1000 1000 1200 1200]", MEDIA + b"/Rotate 90")
+
+    async def main():
+        async with make_client(tmp_path) as (client, _app):
+            board_id = await import_pdf(client, data)
+            ws, _ = await connect(client, board=board_id)
+            boxes = await page_boxes(client, board_id)
+            for index, box in enumerate(boxes):
+                await draw(ws, page_ink(f"p{index}", box))
+            screens = [await screen_page(client, board_id, i, box[2]) for i, box in enumerate(boxes)]
+            bodies = []
+            for body in (
+                {"format": "pdf"},
+                {"format": "pdf", "select": [1]},
+                {"format": "png", "select": [1], "dpi": 72},
+            ):
+                response = await export(client, board_id, **body)
+                assert response.status == 200, await response.text()
+                bodies.append(await response.read())
+            await ws.close()
+
+            # 导入对话框那条路：先暂存，再只挑第 2、3 页
+            staged = await (await client.post("/api/doc/stage?name=odd.pdf", data=data)).json()
+            thumb = await client.get(f"/api/doc/stage/{staged['stage']}/1?w=300")
+            assert thumb.status == 200
+            made = await client.post(f"/api/doc/stage/{staged['stage']}", json={"pages": [1, 2]})
+            assert made.status == 200, await made.text()
+            picked = await page_boxes(client, (await made.json())["board"]["id"])
+        return boxes, screens, bodies, staged["pages"], picked
+
+    boxes, screens, (whole, one, png), staged, picked = run(main())
+    sizes = [(400, 600), (300, 500), (600, 400)]
+    assert [box[2:] for box in boxes] == sizes
+    assert [tuple(page) for page in staged] == sizes
+    assert [box[2:] for box in picked] == sizes[1:]
+    assert all(area_of(screen, BLUE) for screen in screens)  # 写坏的那一页看得到内容，不是一张白纸
+    for index, image in enumerate(pdf_images(whole)):
+        assert_page_matches_screen(image, screens[index], f"第 {index + 1} 页")
+    assert_page_matches_screen(pdf_images(one)[0], screens[1], "只导出第 2 页")
+    assert_page_matches_screen(Image.open(io.BytesIO(png)).convert("RGB"), screens[1], "第 2 页的 PNG")
+    assert "第 2 页的页面框写坏了" in caplog.text
+
+
+def test_a_page_object_used_twice_keeps_the_ink_of_each_page(tmp_path):
+    """原件里第 1、3 页是同一个页对象（重复的页省地方的写法）：各写各的，导出也各是各的。
+    以前两页都是第 3 页的笔迹，第 1 页写的没了，不报错。"""
+    kids = b"/Kids[10 0 R 11 0 R]/Count 2"
+    data = raw_pdf(MEDIA + b"/StructParents 0", MEDIA)
+    assert data.count(kids) == 1
+    data = data.replace(kids, b"/Kids[10 0 R 11 0 R 10 0 R]/Count 3")
+
+    async def main():
+        async with make_client(tmp_path) as (client, _app):
+            board_id = await import_pdf(client, data)
+            ws, _ = await connect(client, board=board_id)
+            boxes = await page_boxes(client, board_id)
+            red, green = page_ink("first", boxes[0])[0], page_ink("last", boxes[2])[1]
+            await draw(ws, [red, green])
+            bodies = []
+            for body in ({}, {"select": [0]}, {"select": [2]}):
+                response = await export(client, board_id, format="pdf", **body)
+                assert response.status == 200, await response.text()
+                bodies.append(await response.read())
+            await ws.close()
+        return bodies
+
+    images = [[(area_of(i, RED), area_of(i, GREEN), area_of(i, BLUE)) for i in pdf_images(b)] for b in run(main())]
+    whole, only_first, only_last = images
+    assert [(red is not None, green is not None) for red, green, _ in whole] == [
+        (True, False),
+        (False, False),
+        (False, True),
+    ]
+    assert_same_place(whole[0][0], (76, 86, 244, 94), "第 1 页的横线")
+    assert_same_place(whole[2][1], (36, 146, 44, 274), "第 3 页的竖线")
+    assert whole[0][2] == whole[1][2] == whole[2][2] != None  # noqa: E711 - 原件的内容三页一样
+    assert (only_first, only_last) == ([whole[0]], [whole[2]])
 
 
 # ------------------------------------------------------------------ 和 pdfium 逐个对
@@ -304,12 +389,12 @@ def random_keys(rng, share):
 
 
 def pdfium_view(data):
-    """pdfium 说的：显示多大；左上角、右下角在 PDF 坐标里是哪两个点。"""
+    """屏幕上由 pdfium 显示的：显示多大；左上角、右下角在 PDF 坐标里是哪两个点。"""
     import pypdfium2.raw as raw
 
     pdf = pdfium.PdfDocument(data)
     try:
-        page = pdf[0]
+        page = docs.open_page(pdf, 0)
         try:
             rect = raw.FS_RECTF()
             assert raw.FPDF_GetPageBoundingBox(page.raw, rect)
@@ -329,18 +414,14 @@ def pdfium_view(data):
 def test_page_geometry_agrees_with_pdfium_on_random_pages():
     """随机写坏的页面框和 /Rotate：矩阵把显示的左上角、右下角送到 pdfium 说的那两个点。"""
     rng = random.Random(33)
-    checked = 0
+    repaired = 0
     for number in range(600):
         data = raw_pdf(random_keys(rng, 0.7), tree=random_keys(rng, 0.4), more=[b"250", b"[10 20 300 400]"])
         (width, height), corners = pdfium_view(data)
         page = pypdf.PdfWriter(clone_from=pypdf.PdfReader(io.BytesIO(data))).pages[0]
-        if not (width and height):
-            with pytest.raises(docs.DocError):
-                inkpdf.page_geometry(page)
-            continue
         (a, b, c, d, e, f), *shown = inkpdf.page_geometry(page)
         assert shown == pytest.approx([width, height], abs=1e-3), (number, data)
         got = (e, f, a * width + c * height + e, b * width + d * height + f)
         assert got == pytest.approx(corners, abs=1e-3), (number, data)
-        checked += 1
-    assert checked > 400
+        repaired += inkpdf.page_box(page)[1]
+    assert 30 < repaired < 300  # 两种都碰到了：照规则看得见的，和什么都看不到、改成整页的

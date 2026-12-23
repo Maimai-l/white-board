@@ -564,7 +564,7 @@ def _doc_png(meta, strokes, pages, index: int, path: Path, dpi: Optional[float])
         with docs._PDFIUM_LOCK:
             pdf = pdfium.PdfDocument(str(path))
             try:
-                original = pdf[source]  # 白板上这一页对应原件的哪一页
+                original = docs.open_page(pdf, source)  # 白板上这一页对应原件的哪一页
                 try:
                     bitmap = original.render(scale=k)
                     try:

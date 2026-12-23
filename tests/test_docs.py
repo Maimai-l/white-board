@@ -54,6 +54,20 @@ def test_probe_pdf(tmp_path):
     assert [[round(w), round(h)] for w, h in info["pages"]] == [[595, 842], [595, 842], [400, 600]]
 
 
+def test_probe_says_which_pages_it_repaired(tmp_path):
+    """按页面框什么都看不到的页改成显示整页，并说出是哪几页；没有这样的页时不提。"""
+    from pypdf.generic import RectangleObject
+
+    path = make_pdf(tmp_path / "a.pdf")
+    assert "repaired" not in docs.probe(path)
+    writer = pypdf.PdfWriter(clone_from=str(path))
+    writer.pages[1].cropbox = RectangleObject((1000, 1000, 1200, 1200))
+    writer.write(path)
+    info = docs.probe(path)
+    assert info["repaired"] == [1]
+    assert info["pages"][1] == [595.0, 842.0]
+
+
 def test_probe_image(tmp_path):
     info = docs.probe(make_image(tmp_path / "a.png"))
     assert info["type"] == "image"
