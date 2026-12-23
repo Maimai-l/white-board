@@ -1,16 +1,17 @@
-"""Python 那份 perfect-freehand 移植必须和原版给出一模一样的点。
+"""笔迹轮廓的标准样例：导出（Python）画的必须和屏幕（JS）一模一样。
 
-屏幕用的是原版（``packages/inksync/inksync/web/vendor/perfect-freehand.js``），导出用的是
-``whiteboard/freehand.py``——因为导出在服务端跑，碰不到浏览器。两份实现一旦
+屏幕用的是原版 perfect-freehand（``packages/inksync/inksync/web/vendor/perfect-freehand.js``），
+导出用的是 ``whiteboard/freehand.py``——因为导出在服务端跑，碰不到浏览器。两份实现一旦
 漂开，导出的 PDF 和屏幕就不是一个形状，而这种偏差只有把 PDF 打开才看得见。
 
-所以这里不是「差不多就行」：拿真机录的两条笔画，逐点比对，容差 1e-9。升级
-vendor 里那个文件之后第一个要跑的就是这条。JS 那一边用 node 直接跑 stroke.js 的
-``strokeOutline``，不用开浏览器；没装 node 时跳过（CI 上有）。
+标准只有一份：tests/fixtures/outlines/samples.json。这里拿它测 Python 那边，
+tests/js/outline-samples.test.mjs 拿它测 stroke.js，以后的原生实现也对着它测。哪一边改了常数或者
+算法，哪一边的测试就红。样例怎么来的、什么时候能改，写在旁边的 make.py 里。
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import subprocess
@@ -18,38 +19,35 @@ from pathlib import Path
 
 import pytest
 
-from tests.fixtures.recorded_strokes import REAL_FAST_STROKE, REAL_HOOK_STROKE
 from whiteboard import inkpdf
 
 ROOT = Path(__file__).resolve().parents[1]
 STROKE_JS = ROOT / "packages" / "inksync" / "inksync" / "web" / "stroke.js"
+SAMPLES_FILE = ROOT / "tests" / "fixtures" / "outlines" / "samples.json"
+SAMPLES = json.loads(SAMPLES_FILE.read_text(encoding="utf-8"))
+CASES = SAMPLES["cases"]
+
+# samples.json 的校验值。只有添了新样例才改它；代码画得不一样了不要改这里，也不要重新生成样例，
+# 见 tests/fixtures/outlines/make.py 开头
+SAMPLES_SHA256 = "8a89b50b4dda5e921baf48f2aa7fd6740c42a4e3af8378936508d28b99df5a6e"
 
 # 从标准输入读一组笔画，逐条算 strokeOutline，结果写到标准输出
 OUTLINE_SCRIPT = """
 const { strokeOutline } = await import(process.argv[1]);
 let input = "";
 for await (const chunk of process.stdin) input += chunk;
-const out = JSON.parse(input).map(([flat, width, cut]) =>
-  strokeOutline({ id: "x", tool: "pen", color: "#000", w: width, cut, p: flat }));
+const out = JSON.parse(input).map((stroke) => strokeOutline({ id: "x", color: "#000", ...stroke }));
 process.stdout.write(JSON.stringify(out));
 """
-
-CASES = [
-    ("真机-快笔", [list(p) for p in REAL_FAST_STROKE], 13.0, 0),
-    ("真机-回钩", [list(p) for p in REAL_HOOK_STROKE], 13.0, 0),
-    ("切口两头", [[0.0, 0.0, 1.0], [40.0, 0.0, 1.0], [80.0, 0.0, 1.0]], 16.0, 3),
-    ("单点", [[5.0, 5.0, 0.4]], 9.0, 0),
-]
 
 
 def js_outlines(cases):
     node = shutil.which("node")
     if node is None:
         pytest.skip("没有 node")
-    payload = [[[v for p in pts for v in p], width, cut] for _name, pts, width, cut in cases]
     done = subprocess.run(
         [node, "--input-type=module", "-e", OUTLINE_SCRIPT, STROKE_JS.as_uri()],
-        input=json.dumps(payload),
+        input=json.dumps([{key: case[key] for key in ("tool", "w", "cut", "p")} for case in cases]),
         capture_output=True,
         text=True,
         check=True,
@@ -58,29 +56,62 @@ def js_outlines(cases):
     return json.loads(done.stdout)
 
 
-def py_outline(pts, width, cut):
-    # 压感通道和 stroke.js 的 outlinePressure 一样：半径除以笔宽
-    k = inkpdf.INK_SCALE
-    return [
-        (x / k, y / k)
-        for x, y in inkpdf.freehand.get_stroke(
-            [(x * k, y * k, inkpdf.radius("pen", width, pr) / max(width, 1e-6)) for x, y, pr in pts],
-            size=max(width, 0.6) * k,
-            thinning=1.0,
-            smoothing=inkpdf.OUTLINE_SMOOTHING,
-            streamline=inkpdf.OUTLINE_STREAMLINE,
-            cap_start=not cut & 1,
-            cap_end=not cut & 2,
-            last=True,
-            start_noise=inkpdf.START_NOISE * k,
-        )
-    ]
+def py_outline(case):
+    """导出用的那一段代码算出来的轮廓。"""
+    return inkpdf.outline_points(inkpdf.points_of(case), case["tool"], case["w"], case["cut"])
+
+
+def assert_same_points(got, want, tolerance, what):
+    assert len(got) == len(want), f"{what}：{len(got)} 个点，应该是 {len(want)} 个"
+    for i, (a, b) in enumerate(zip(got, want)):
+        assert a == pytest.approx(b, abs=tolerance), f"{what}：第 {i} 个点"
+
+
+def test_the_samples_are_the_agreed_ones():
+    """标准样例没有被人顺手重新生成过。"""
+    assert hashlib.sha256(SAMPLES_FILE.read_bytes()).hexdigest() == SAMPLES_SHA256, (
+        "samples.json 变了。它是笔迹长什么样的标准，不能为了让测试变绿而重新生成，见 tests/fixtures/outlines/make.py"
+    )
+
+
+@pytest.mark.parametrize("case", CASES, ids=[case["name"] for case in CASES])
+def test_the_export_draws_the_sample_outline(case):
+    assert_same_points(py_outline(case), case["outline"], SAMPLES["tolerance"], case["name"])
+
+
+def test_the_export_joins_the_outline_like_the_samples():
+    """轮廓点连成路径的方法：二次贝塞尔穿过相邻两点的中点。PDF 里没有二次的，升成三次再比。"""
+    cases = [case for case in CASES if "path" in case]
+    assert cases
+    for case in cases:
+        want, cursor = [], None
+        for kind, *v in case["path"]:
+            if kind == "M":
+                want.append(("m", *v))
+            elif kind == "Q":
+                (x0, y0), (qx, qy, x, y) = cursor, v
+                want.append(
+                    (
+                        "c",
+                        x0 + 2 / 3 * (qx - x0),
+                        y0 + 2 / 3 * (qy - y0),
+                        x + 2 / 3 * (qx - x),
+                        y + 2 / 3 * (qy - y),
+                        x,
+                        y,
+                    )
+                )
+            cursor = v[-2:]
+        got = inkpdf.outline_path(inkpdf.points_of(case), case["tool"], case["w"], case["cut"])
+        assert [cmd[0] for cmd in got] == [cmd[0] for cmd in want], case["name"]
+        assert_same_points([c[1:] for c in got], [c[1:] for c in want], SAMPLES["tolerance"], case["name"])
+
+
+def test_the_export_uses_the_opacity_of_the_samples():
+    assert inkpdf.ALPHA == {tool: style["alpha"] for tool, style in SAMPLES["tools"].items()}
 
 
 def test_python_outline_matches_perfect_freehand():
-    for (name, pts, width, cut), js in zip(CASES, js_outlines(CASES)):
-        py = py_outline(pts, width, cut)
-        assert len(js) == len(py), (name, len(js), len(py))
-        for i, (a, b) in enumerate(zip(js, py)):
-            assert a[0] == pytest.approx(b[0], abs=1e-9), (name, i, a, b)
-            assert a[1] == pytest.approx(b[1], abs=1e-9), (name, i, a, b)
+    """两边直接比，容差比标准样例更小（1e-9）：升级 vendor 里那个文件之后第一个要跑的就是这条。"""
+    for case, js in zip(CASES, js_outlines(CASES)):
+        assert_same_points(py_outline(case), js, 1e-9, case["name"])
