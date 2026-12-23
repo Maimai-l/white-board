@@ -61,7 +61,7 @@ def test_check_for_updates_in_the_app_menu(tmp_path, monkeypatch):
     monkeypatch.setattr(resources, "is_frozen", lambda: True)
     api.window.scripts.clear()
     api._menu_check_update()
-    assert api.window.scripts == ['whiteboard.ui.message("这个版本不能自动更新")']
+    assert api.window.scripts == ['whiteboard.ui.message("这个版本不支持自动更新")']
 
     monkeypatch.setattr(api.sparkle, "check_now", lambda: True)
     api.window.scripts.clear()
