@@ -116,6 +116,15 @@ jobs:
       - name: 摘要
         if: always()
         run: python3 tools/ci_summary.py "端到端（Chromium，第 ${{ matrix.shard }} 份）" reports/e2e-${{ matrix.shard }}.xml >> "$GITHUB_STEP_SUMMARY"
+      # 每个用例跑了多久：重新算分片用的时长时从这里下载（docs/agent/pitfalls/ci.zh-CN.md）
+      - name: 上传计时报告
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-report-${{ matrix.shard }}
+          path: reports/e2e-${{ matrix.shard }}.xml
+          retention-days: 14
+          if-no-files-found: ignore
       - name: 上传失败截图
         if: failure()
         uses: actions/upload-artifact@v4
