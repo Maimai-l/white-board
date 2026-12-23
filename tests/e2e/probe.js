@@ -448,8 +448,40 @@
   /** 把笔具盘收成圆，停在 ``corner``（tl / tr / bl / br）。 */
   const minimizePicker = (corner) => whiteboard.ui.pk.minimize(corner);
 
+  /** 笔具盘停到哪一边（bottom / top / left / right），不走拖动和落位的动画。 */
+  function dockPicker(side) {
+    const pk = whiteboard.ui.pk;
+    pk.dock = side;
+    pk.minCorner = null;
+    pk._layoutBar();
+    pk._setState("docked");
+    pk._apply(pk._geom());
+  }
+
   /** 界面知道自己是 Mac 上的那个窗口了（版本号这些从本地接口取回来了）。 */
   const nativeReady = () => !!(whiteboard.ui.info && whiteboard.ui.info.native === true);
+
+  /** 界面上冒出一条消息，和应用自己说话走同一条路；数组是几句各占一行。 */
+  const say = (text, icon = "info") => void whiteboard.ui.message(text, icon, 600000);
+
+  /** 一下子新建几个文件夹：「第 1 章」「第 2 章」……。 */
+  function newFolders(count) {
+    for (let n = 1; n <= count; n += 1) whiteboard.net.send({ t: "newfolder", name: `第 ${n} 章` });
+  }
+
+  /** 收起所有消息。 */
+  const hush = () => document.querySelectorAll(".notice").forEach((node) => node.click());
+
+  /** Mac 发来一份打开着白板的设备名单（不含自己）：``[{ label, role, page }]``，``page`` 是在看第几页，不给就是没打开白板。 */
+  function devicesSeen(list) {
+    const devices = list.map(({ label, role = "ipad", page, board }, index) => {
+      const sheet = page && whiteboard.state.layers.filter((layer) => layer.sheet)[page - 1];
+      const at = sheet ? [sheet.x, sheet.y, sheet.x + sheet.width, sheet.y + sheet.height] : [0, 0, 800, 600];
+      const view = page || board ? { board: board || whiteboard.state.id, x0: at[0], y0: at[1], x1: at[2], y1: at[3] } : null;
+      return { id: `seen-${index}`, label, role, view };
+    });
+    whiteboard.onMessage({ t: "devices", devices });
+  }
 
   // ---------------------------------------------------------------- 视口和画面
 
@@ -549,7 +581,7 @@
     ...{ band, mask, maskChains, maskSizes, raster, render },
     ...{ textBoxes, changeTexts, holdTyping, watchSync, textsOnSync },
     ...{ texts, textRows, textOnScreen, watchTexts, textsSeen, bodySizesKnown, hideTexts, missingTexts },
-    ...{ tool, eraserMode, eraserCircle, picker, minimizePicker, nativeReady },
+    ...{ tool, eraserMode, eraserCircle, picker, minimizePicker, dockPicker, nativeReady, say, hush, newFolders, devicesSeen },
     ...{ view, scale, viewStill, toBoard, toWindow, lookAt, fitAll, zoomTo, lookAtPage, paperEdges, drawn, fullRedraws, center },
     ...{ penSource, shellReport, record, stopRecording, replay },
   };

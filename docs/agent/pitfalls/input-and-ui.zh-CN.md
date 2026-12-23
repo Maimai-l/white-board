@@ -40,3 +40,5 @@
 - **白板库重画会换掉正在打字的输入框**：打了的字存在 `this.renameText`、`folderEdit.value`，输入法选词时（`composing`）先不重画。
 - **给面板起类名前先搜一遍**：触摸设备的「更多」叫 `.panel-more`，撞上 Mac 白板设置里的「所有设置…」按钮，按钮被撑成一块面板。
   面板的规则写成 `.panel.panel-more`。
+- **放名字的地方都要想到很长、没有空格的名字**：弹性布局里的子项默认不肯比内容窄，要写 `min-width: 0` 再截断或
+  `overflow-wrap: anywhere`；网格用 `minmax(0, 1fr)`。会滚的弹性竖列里，子项写 `flex-shrink: 0`，不然先被压扁再滚。
