@@ -138,6 +138,12 @@ def test_publish_mode_follows_the_ref():
     assert ci_plan.plan("pull_request", "refs/pull/3/merge", ["whiteboard/app.py"]).publish == "dry-run"
 
 
+def test_a_release_started_by_hand_on_a_tag_is_a_full_release():
+    """release-tag.yml 用 workflow_dispatch 在标签上启动 ci.yml：和推标签一样，跑全部并发正式版。"""
+    result = ci_plan.plan("workflow_dispatch", "refs/tags/v1.3.0", None, "", "all")
+    assert result.jobs == ALL and result.publish == "stable"
+
+
 def test_reasons_name_the_file_that_pulled_a_job_in():
     result = ci_plan.plan("push", "refs/heads/claude/x", ["docs/a.md", "whiteboard/web/static/js/ui.js"])
     assert any("whiteboard/web/static/js/ui.js" in reason and "js" in reason for reason in result.reasons)
