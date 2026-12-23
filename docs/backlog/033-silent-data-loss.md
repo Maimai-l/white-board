@@ -1,6 +1,6 @@
 # 会悄悄丢内容的地方
 
-状态：进行中（A1 到 A3 在 `claude/lost-ink`，其余分在 034 的各条线）　　优先：1　　来源：健壮性审查 2026-12-23
+状态：进行中（A1 到 A3 在 `claude/lost-ink`，A4 到 A7 和 A14 在 `claude/storage-safety`，其余分在 034 的各条线）　　优先：1　　来源：健壮性审查 2026-12-23
 
 ## 为什么
 
@@ -19,7 +19,6 @@ A1 到 A3、C1、C2 是平时就会碰到的，先修。
 | A1 | iPad 写到一半，Mac 换了白板：这一笔落到新白板上，还同步出去 | 归原来那块 | `pad.js:832`、`:483` | 已复核 |
 | A2 | iPad 没有「管理白板」权限（默认）。断线时写了三笔，期间 Mac 换了白板，连上后三笔全没了，没有提示。没断线时，换白板那一刻还在路上的笔画也一样 | 送到原来那块；真的不能收时要告诉用户，内容留着 | 核心 `hub.py:806`、`net.js:316` | 已复核 |
 | A3 | 3000 笔清空后撤销：Mac 上看着都回来了，服务端和 iPad 只有 2000 笔，刷新后也是 | 全部回来 | 核心 `hub.py:41`、`:143`，超过 2000 笔就截断 | 已复核 |
-| A4 | 两个进程开同一个存储目录：都能启动，后存的盖掉先存的 | 第二个说明原因，不启动 | 没有目录锁，`runner.py:98` 端口顺延 | 已复核 |
 | A5 | 白板开着时文件被外部改动（同步盘、恢复备份）：下次保存直接盖掉 | 两份都留 | 核心 `hub.py`、`storage.py` | 已复核 |
 | A6 | 文件暂时不在：打开是空板且不锁，写一笔就生成只有这一笔的新文件 | 锁住并说明 | `storage.py:400` | 已复核 |
 | A7 | 启动时某个文件暂时读不出：空元数据进了索引，之后改名会把画布大小、文件夹、文档信息清空 | 读得出后重读，读不出时不许写 | `storage.py:287`、`:493` | 已复核 |
@@ -101,3 +100,29 @@ A17 到 A23、C6 到 C8 是 2026-12-23 写 034 第 6 条线的测试时发现的
 - 2026-12-23：B2 修好（`claude/export-odd-pdfs`）。导出按 pdfium 的规则认页面框，写坏到两边读出来不一样的页，上面写了字就报错。
   测试在 `tests/test_export_odd_pages.py`，`033-repro/pdf.py` 的 B2 四条都是 0.24、0.24。B7、B8 是修它时发现的，要改
   `docs.py`，归第 13 条线。
+- 2026-12-23：A4、A5、A6、A7、A14 在存储里修好（分支 `claude/storage-safety`），规则写在 docs/format.zh-CN.md。
+  `033-repro/server.py` 的 A4 改成真的起第二个进程，加了 A14。还要别的线配合的见下一节。
+
+## 存储这条线留给别人的
+
+存储已经不丢内容了，下面几处接上之后用户才看得到、用得顺。A4 要接的四处（窗口说明、命令行、备份之前加锁、换目录后放开）
+已由 `claude/startup-backup` 接好。
+
+| 条目 | 文件和位置 | 怎么写 |
+| --- | --- | --- |
+| A5 文档板的另一份没有原件 | `whiteboard/store.py` 的 `BoardStore.__init__` | 传 `convert_copy=self._complete_copy`，写法见下。试过可行。没接之前，另一份的页面借用原来那块的图片：看得到，导出不了 PDF，原来那块彻底删除后页面也没了 |
+| A5 另存之后没有马上通知 | 核心 `hub.py` 的 `_save_done`、`save_all`，在 `storage.put_meta(…, mtime)` 之后 | `for meta in self.storage.take_copies(): self._emit("created", meta["id"], meta)`；白板应用收到后 `broadcast_boards()`，要不要弹一条消息先定文字。没接之前，下一次刷新白板列表就会出现 |
+| A5 开着但没在写的白板 | 核心 `hub.py` | 文件在别处改过时重新读入并发整块快照；现在要写下一笔时才发现，屏幕上一直是旧的 |
+| A6、A7 只读白板改名 | 核心 `hub.py` 的 `edit_meta` | 文件不在时 `rewrite_meta` 返回 None，这时不要 `put_meta`，返回 None 让界面知道没改成 |
+| A8 | 核心 `hub.py` 的 `_save_done`、`save_all` | 存不下别处那份时 `write_file` 也抛 `OSError`，和磁盘满同一种处理 |
+
+```python
+def _complete_copy(self, source_id, meta):
+    doc, original = models.doc_of(meta), self.doc_path(source_id)
+    if doc is None or original is None:
+        return meta
+    shutil.copy2(original, self.docs_dir / f"{meta['id']}{original.suffix.lower()}")
+    return {**meta, "layers": models.doc_layers(meta["id"], doc)}
+```
+
+已知的限制：两台电脑同时开着、用同步盘共享同一个目录时锁不住对方，两边都在写就会不断多出另一份。内容不丢，但会很乱。

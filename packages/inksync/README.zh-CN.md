@@ -127,12 +127,16 @@ from inksync.netinfo import advertise, is_local_request
 
 在 `prefix` 下提供前端文件，入口为 `<prefix>inkpad.js`。所有响应带 `Cache-Control: no-cache`。前端版本与服务端相同。
 
-### 3.4 `FileStorage(root, convert_meta=None)`
+### 3.4 `FileStorage(root, convert_meta=None, convert_copy=None, lock_wait=5.0)`
 
 | 参数 | 说明 |
 | --- | --- |
 | `root` | 存储目录。其中 `boards/<id>.wbz` 是白板文件，`index.sqlite` 是索引（可随时重建），`space.json` 是空间级数据（`storage.kv`）。 |
 | `convert_meta` | 可选。读到 1.0.x 白板文件时调用，参数是已经换成当前字段的元数据，返回补充之后的元数据。 |
+| `convert_copy` | 可选。`(原白板 id, 元数据) -> 元数据`。白板文件被其他程序改过、那一份要另存为新白板时，在工作线程中调用。用来复制使用者自己的文件、更新图片层地址。 |
+| `lock_wait` | 另一个进程打开着这个目录时等待的秒数，超时后抛出 `inksync.dirlock.StorageBusyError`。 |
+
+`storage.take_copies()` 返回上次调用以来这样另存的白板的元数据。`storage.close()` 释放目录。
 
 ### 3.5 `Hub(storage, policy=None, autosave=3.0, idle_unload=120.0)`
 

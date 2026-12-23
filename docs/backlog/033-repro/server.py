@@ -6,6 +6,8 @@
 import asyncio
 import json
 import os
+import signal
+import subprocess
 import sys
 import tempfile
 import time
@@ -33,6 +35,19 @@ def add(*ids):
 
 def read(path):
     return json.loads(zlib.decompress(Path(path).read_bytes()))
+
+
+def everything(d):
+    """目录里的全部白板：{名字: 笔画}。"""
+    boards = [read(path) for path in sorted((Path(d) / "boards").glob("*.wbz"))]
+    return {b["meta"]["name"] or b["meta"]["id"]: [s["id"] for s in b["strokes"]] for b in boards}
+
+
+def another_process(code, *args, **kwargs):
+    head = f"import sys; sys.path[:0] = {sys.path[:2]!r}\n"
+    return subprocess.run(
+        [sys.executable, "-c", head + code, *map(str, args)], capture_output=True, text=True, **kwargs
+    )
 
 
 def ids(path):
@@ -67,15 +82,24 @@ def client(core, name, local=False):
 
 
 def two_processes():
+    """真的起第二个进程；它启动得了就让它写一笔、存一次，看先存的还在不在。"""
     d = folder()
     store, board = made(d)
-    one, two = Hub(store), Hub(BoardStore(d))
-    a, b = one.core.board(board), two.core.board(board)
-    a.apply(add("from-one"))
-    b.apply(add("from-two"))
-    one.save_all()
-    two.save_all()
-    return ids(store.core.board_path(board))
+    code = """
+from whiteboard.hub import Hub
+from whiteboard.store import BoardStore
+hub = Hub(BoardStore(sys.argv[1]))
+hub.core.board(sys.argv[2]).apply({"op": "add", "strokes": [
+    {"id": "sfrom-two", "tool": "pen", "color": "#000000", "w": 3, "p": [0, 0, 0.5, 10, 10, 0.5]}]})
+hub.save_all()
+"""
+    hub = Hub(store)
+    runtime = hub.core.board(board)
+    second = another_process(code, d, board)
+    runtime.apply(add("from-one"))
+    hub.save_all()
+    said = second.stderr.strip().splitlines()[-2:] if second.returncode else "启动了"
+    return {"第二个": said, "盘上": everything(d)}
 
 
 def changed_outside():
@@ -88,7 +112,7 @@ def changed_outside():
     path.write_bytes(zlib.compress(json.dumps(data).encode()))
     runtime.apply(add("mine"))
     hub.save_all()
-    return ids(path)
+    return everything(store.data_dir)
 
 
 def file_missing_for_a_while():
@@ -99,7 +123,7 @@ def file_missing_for_a_while():
     runtime = hub.core.board(board)
     runtime.apply(add("new"))
     hub.save_all()
-    return {"锁住": runtime.problem, "新文件里": ids(path)}
+    return {"锁住": runtime.problem, "新文件里": ids(path) if path.exists() else "没有写文件"}
 
 
 def unreadable_at_start():
@@ -131,6 +155,25 @@ def unreadable_at_start():
     store.rename_board(meta["id"], "改名")
     after = read(path)["meta"]
     return {"改名前": (before["canvas"], before["data"]), "改名后": (after["canvas"], after["data"])}
+
+
+def migration_killed():
+    """1.0.x 的目录第一次打开，搬到一半进程被杀，再打开一次。"""
+    d = folder()
+    meta = {"id": "oldboard0001", "name": "旧板", "kind": "board", "created": 1, "updated": 2}
+    (d / "boards").mkdir()
+    (d / "boards" / "oldboard0001.wbz").write_bytes(zlib.compress(json.dumps({"v": 1, "meta": meta}).encode()))
+    index = {"boards": [meta], "folders": ["空文件夹"], "current": "oldboard0001"}
+    (d / "index.json").write_text(json.dumps(index), "utf-8")
+    code = """
+import os, signal
+os.replace = lambda *_: os.kill(os.getpid(), signal.SIGKILL)
+from whiteboard.store import BoardStore
+BoardStore(sys.argv[1])
+"""
+    assert another_process(code, d).returncode == -signal.SIGKILL
+    store = BoardStore(d)
+    return {"文件夹": store.folders(), "排序": store.order(), "迁移做完": not (d / "index.json").exists()}
 
 
 def disk_full():
@@ -208,6 +251,7 @@ CASES = [
     ("A8 磁盘满", disk_full),
     ("A9 清空的回执丢了，重发", clear_sent_twice),
     ("A10 时钟快 31 天", clock_ahead),
+    ("A14 迁移到一半被杀", migration_killed),
 ]
 
 if __name__ == "__main__":

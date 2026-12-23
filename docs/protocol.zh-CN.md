@@ -383,6 +383,7 @@ WebSocket 握手请求先检查来源，不符合的返回 403、不建立连接
 
 | `reason` | 附加字段 |
 | --- | --- |
+| `missing` | `detail` |
 | `unreadable` | `detail` |
 | `corrupt` | `detail` |
 | `partial` | `dropped` |

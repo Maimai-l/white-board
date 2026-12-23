@@ -383,6 +383,7 @@ A board whose file was not fully read is sent with a non-null `locked`, and the 
 
 | `reason` | Extra field |
 | --- | --- |
+| `missing` | `detail` |
 | `unreadable` | `detail` |
 | `corrupt` | `detail` |
 | `partial` | `dropped` |
