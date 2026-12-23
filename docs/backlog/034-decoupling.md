@@ -105,6 +105,10 @@ A1 到 A3 平时就会碰到，和离线丢字改的是同一批文件，所以�
 ## 进展
 
 - 2026-12-23：七个只读审查的结论合成这份方案。文件归属是从审查和 git 历史得来的，开线时再核对一次。
+- 2026-12-23：第 1 条（[PR 85](https://github.com/Maimai-l/white-board/pull/85)）和第 6 条
+  （[PR 88](https://github.com/Maimai-l/white-board/pull/88)）合进 `dev`；031 也合了（PR 87），第 5 条随即开工。
+  第 2 条做完，独立审查出 12 条，10 条合并前修，2 条要改 `hub.py`，等 `claude/lost-ink`。第 4 条做完在审，另开一条修 B7、B8。
+  第 3、7 条开发中。契约测试新找出 A17 到 A23、C6 到 C8，归哪一条写在 033。
 - 2026-12-23：第 5 条做完（`claude/split-routes`）。`server.py` 从 1071 行变成 98 行，只剩组装；接口在 `whiteboard/routes/` 的
   `pages`、`shell`、`apps`、`diagnostics`、`docs`、`export` 里，权限在 `access`，共用的键和日志在 `common`。
   路由表和每个接口要的权限写死在 `tests/test_routes.py`，加接口时跟着改；谁能引用谁也在那里查。
