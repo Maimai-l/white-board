@@ -1,11 +1,12 @@
 """界面的每个状态都摆出来检查一遍，并且截图存档（test-results/ui-states/）。
 
-每个状态检查四件事，都是看页面上实际画出来的样子：
+每个状态检查五件事，都是看页面上实际画出来的样子：
 
 1. 看得见的控件和弹出层都在窗口里，没有被窗口边裁掉；
 2. 弹出层（菜单、面板、对话框）不盖住工具栏、顶栏、缩放这些常驻的条，常驻的条之间也不互相压；
 3. 每个看得见的按钮正中那一点点下去，点到的就是它自己（没有被别的东西挡住）；
-4. 按钮和单行文字没有被截断（文字比框宽，又没有省略号）。
+4. 按钮和单行文字没有被截断（文字比框宽，又没有省略号）；
+5. 字不叠在别的字上，也不伸出自己那个按钮（菜单里的一行也是按钮）。
 
 另外每个弹出层都要能点外面关上、按 Esc 关上。窗口尺寸取 Mac 窗口允许的最小尺寸
 （800 × 560，见 app.py）和常见的大尺寸，iPad 横竖两种。
@@ -143,6 +144,47 @@ CHECK = """
         range.selectNodeContents(node);
         const tops = new Set([...range.getClientRects()].map((r) => Math.round(r.top)));
         if (tops.size > 1) problems.push(`文字折行：${name(el)} "${node.textContent.trim()}"`);
+      }
+    }
+  }
+  // 5. 字不叠在一起，不伸出自己的按钮。只在同一块界面里比：弹出层盖住底下的字是对的
+  const blocks = [...bars, ...popups, '.text-format', '.text-format-menu', '.gallery'].join(',');
+  const texts = [];
+  const all = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let node = all.nextNode(); node; node = all.nextNode()) {
+    const el = node.parentElement;
+    if (!node.textContent.trim() || !el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+    const block = el.closest(blocks);
+    if (!block) continue;
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    for (const r of range.getClientRects()) {
+      // 量到的一行比字高（上下有字体自己的留白）：取正中一个字号那么高，中文字差不多占满它
+      const middle = (r.top + r.bottom) / 2, half = parseFloat(getComputedStyle(el).fontSize) / 2;
+      const seen = { left: r.left, right: r.right, top: middle - half, bottom: middle + half };
+      // 滚出去的、被裁掉的不算
+      for (let up = el; up && up !== document.body; up = up.parentElement) {
+        const s = getComputedStyle(up);
+        if ((s.position === 'absolute' && s.clipPath !== 'none') || s.clip !== 'auto') { seen.right = seen.left; break; }  // 只给读屏的
+        if (s.overflowX === 'visible' && s.overflowY === 'visible') continue;
+        const c = up.getBoundingClientRect();
+        seen.left = Math.max(seen.left, c.left); seen.right = Math.min(seen.right, c.right);
+        seen.top = Math.max(seen.top, c.top); seen.bottom = Math.min(seen.bottom, c.bottom);
+      }
+      if (seen.right - seen.left <= 1 || seen.bottom - seen.top <= 1) continue;
+      const text = node.textContent.trim().slice(0, 16);
+      const button = el.closest('button');
+      const b = button && button.getBoundingClientRect();
+      if (b && (seen.top < b.top - 1 || seen.bottom > b.bottom + 1 || seen.left < b.left - 1 || seen.right > b.right + 1)) {
+        problems.push(`文字伸出按钮："${text}" ${name(button)}`);
+      }
+      texts.push({ ...seen, text, block });
+    }
+  }
+  for (let i = 0; i < texts.length; i++) {
+    for (let j = i + 1; j < texts.length; j++) {
+      if (texts[i].block === texts[j].block && overlap(texts[i], texts[j])) {
+        problems.push(`文字叠在一起："${texts[i].text}" / "${texts[j].text}"`);
       }
     }
   }
@@ -471,4 +513,51 @@ def test_mac_page_scrubber_states(browser, server, size_name):
     page.mouse.move(thumb["x"] + thumb["width"] / 2, track["y"] + track["height"] * 0.4, steps=8)
     problems += check(page, f"{size_name}-scrubber-drag")
     page.mouse.up()
+    assert not problems, "\n".join(problems)
+
+
+@pytest.mark.webkit
+@pytest.mark.parametrize("size_name", list(MAC_SIZES))
+def test_mac_text_option_states(browser, server, size_name):
+    """选中文字时的选项条和字号菜单。菜单里每一档照自己在屏幕上的大小写，放大白板后几档都很大。"""
+    page = mac_page(browser, server, MAC_SIZES[size_name])
+    problems = []
+    page.click('#toolbar [role="radio"][aria-label="文字"]')
+    page.mouse.click(300, 300)
+    page.wait_for_selector("#ui .text-editor", state="visible")
+    page.keyboard.type("牛顿第二定律")
+    problems += check(page, f"{size_name}-text-editing")
+    # 正在打字时缩放白板（按住 Control 滚动，和触控板捏合一样）：框的字号不变，菜单里的字跟着变大变小
+    for name, wheel in (("actual", 0), ("zoomed-in", -600), ("zoomed-out", 1500)):
+        if wheel:
+            before = page.evaluate("() => __t.scale()")
+            page.mouse.move(320, 320)
+            page.keyboard.down("Control")
+            page.mouse.wheel(0, wheel)
+            page.keyboard.up("Control")
+            page.wait_for_function("(s) => __t.scale() !== s && __t.viewStill()", arg=before)
+        page.click('#props button[aria-label^="字号"]')
+        page.wait_for_selector('[role="menu"][aria-label="字号"]')
+        problems += check(page, f"{size_name}-text-size-menu-{name}")
+        page.keyboard.press("Escape")
+        page.wait_for_selector(".menu", state="detached")
+    assert not problems, "\n".join(problems)
+
+
+@pytest.mark.parametrize("size_name", list(TOUCH_SIZES))
+def test_touch_text_option_states(browser, server, size_name):
+    """触摸设备上文字框上方的格式条，和它的字号、颜色菜单。"""
+    page = new_page(browser, viewport=TOUCH_SIZES[size_name], user_agent=TABLET_UA, touch=True)
+    page.goto(f"http://127.0.0.1:{server.port}/?role=ipad")
+    wait_online(page)
+    page.tap('#toolbar [aria-label="文字"]')
+    draw(page, [(250, 350), (400, 420), (550, 450)])
+    page.wait_for_selector("#ui .text-editor", state="visible")
+    page.keyboard.type("牛顿第二定律")
+    problems = check(page, f"{size_name}-text-format")
+    for name in ("size", "color"):
+        page.tap(f"#ui .text-format .tf-{name}")
+        page.wait_for_selector("#ui .text-format-menu")
+        problems += check(page, f"{size_name}-text-{name}-menu")
+        page.tap(f"#ui .text-format .tf-{name}")
     assert not problems, "\n".join(problems)
