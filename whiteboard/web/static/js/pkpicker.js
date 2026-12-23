@@ -6,7 +6,7 @@
 //
 // 接进来的东西：选工具、每支笔各自的颜色与粗细、点选中的笔弹出粗细面板、
 // 完整的取色器（色板 / 色轮 / RGB 滑块）、拖动换边、丢进角落缩成一个圆、
-// 撤销按钮、「更多」里的自动最小化、手指绘图与形状识别开关，以及开关尺子的按钮。
+// 撤销按钮、「更多」（内容由白板给，见 ui-touch.js 的 moreContent），以及开关尺子的按钮。
 //
 // 拖动与松手按 iPadOS 的手感重写过：圆进入边的触发区要停留一会儿才变成长条，
 // 长条一出触发区立即变回圆；松手时按惯性推算停点，决定去哪个角（圆）或哪条边（长条）。
@@ -248,6 +248,8 @@ export const TUNING = {
 const EDGE_DEG = { left: 90, right: -90, top: 0, bottom: 0 };
 // vendor 里拖动中圆的直径（MOVE_D）
 const MOVE_D = 105;
+// 停下来时离屏幕边多远
+const EDGE = 20;
 
 /** 把 "cubic-bezier(a, b, c, d)" 变成一个函数：输入时间进度 0–1，返回动画进度。其他写法按匀速处理。 */
 function easeFn(css) {
@@ -281,7 +283,7 @@ export async function loadPicker() {
     loading = import("../vendor/pencilkit-picker.js").then(() => window.PencilBoard);
   }
   const Base = await loading;
-  if (!Base) throw new Error("笔具盘没能载入");
+  if (!Base) throw new Error("无法载入笔具盘");
   return makeClass(Base);
 }
 
@@ -385,20 +387,10 @@ function makeClass(Base) {
         },
         true
       );
-      // 收起来之后，笔 / 光标靠近就提前展开，不用非得点中那个圆
+      // 收起来之后，笔 / 光标指到那个圆就展开，不用点
       this._on(window, "pointermove", (event) => this._hoverExpand(event));
-      // 「更多」里的开关不发事件，点完之后自己对一次；另外接住我们加的两行
-      this._on(this.pop, "click", (event) => {
-        const row = event.target.closest("[data-wb]");
-        if (!row) {
-          this._sync();
-          return;
-        }
-        const what = row.dataset.wb;
-        this._closePop();
-        if (what === "clear" && this.onClear) this.onClear();
-        if (what === "blank" && this.onBlank) this.onBlank();
-      });
+      // 橡皮面板里的「对象 / 像素」不发事件，点完之后自己对一次
+      this._on(this.pop, "click", () => this._sync());
     }
 
     /* ---------------- 拖动 ---------------- */
@@ -646,15 +638,16 @@ function makeClass(Base) {
       return null;
     }
 
-    /** 悬停到收起来的那个圆附近就展开（手指没有悬停，只能点）。 */
+    /** 悬停到收起来的那个圆上就展开（手指没有悬停，只能点）。只算圆本身：它旁边可能就是返回按钮。 */
     _hoverExpand(event) {
       if (this.state !== "minimized" || event.buttons) return;
       if (event.pointerType === "touch") return;
       const rect = this.picker.getBoundingClientRect();
-      const pad = 56;
-      const inX = event.clientX >= rect.left - pad && event.clientX <= rect.right + pad;
-      const inY = event.clientY >= rect.top - pad && event.clientY <= rect.bottom + pad;
-      if (!inX || !inY) {
+      const far = Math.hypot(
+        event.clientX - (rect.left + rect.width / 2),
+        event.clientY - (rect.top + rect.height / 2)
+      );
+      if (far > rect.width / 2) {
         this._hoverArmed = true;
         return;
       }
@@ -924,85 +917,49 @@ function makeClass(Base) {
         }
       });
       const horiz = this.mode === "h";
-      const avail = horiz ? this.W - 40 : this.H - 20 - this._rowBottom();
+      const avail = (horiz ? this.W : this.H) - 2 * EDGE;
       this._scale = Math.min(1, avail / (horiz ? L.W : L.H));
       bar.style.transform = this._scale < 1 ? `scale(${this._scale})` : "none";
       this._renderUI();
     }
 
-    /**
-     * 顶上一行（左上角的返回、右上角那一组按钮）的下沿，白板那边量好了告诉这里（setTopRow）。
-     * 笔具盘不进这一行：停在顶边、收进左上或右上角、竖着停在两边，都在它下面，两组按钮永远不动、
-     * 不被盖住。用户 2026-12-21：以前右上角那一组被挤到笔具盘底下，挂在页面外面，也和左边对不齐。
-     */
-    _rowBottom() {
-      return Math.max(20, this.topRow || 0);
-    }
-
-    setTopRow(px) {
-      const next = Math.max(0, Math.round(px || 0));
-      if (next === this.topRow) return;
-      this.topRow = next;
-      if (!this.W || this.state === "moving") return;
-      this._layoutBar();
-      this._apply(this._geom(), true);
-    }
-
+    /** 停靠时的位置：离边 20，上下水平居中，左右竖直居中。左上角那一条在它下面一层，盖住就盖住。 */
     _geom(state, pt) {
-      const st = state || this.state;
-      const top = this._rowBottom();
-      if (st !== "docked") {
-        const g = super._geom(state, pt);
-        // 收成圆停在上面两个角：落在顶上那一行下面
-        if (st === "minimized" && this.minCorner && this.minCorner[0] === "t") g.y = Math.max(g.y, top);
-        return g;
-      }
+      if ((state || this.state) !== "docked") return super._geom(state, pt);
       const L = this._layout();
-      const s = this._scale;
-      const w = L.W * s;
-      const h = L.H * s;
-      const r = 52.5 * s;
-      // 竖着停在两边：在顶上那一行下沿和底边之间居中
-      const mid = top + Math.max(0, (this.H - 20 - top - h) / 2);
-      if (this.dock === "left") return { x: 20, y: mid, w, h, r };
-      if (this.dock === "right") return { x: this.W - w - 20, y: mid, w, h, r };
-      if (this.dock === "top") return { x: (this.W - w) / 2, y: top, w, h, r };
-      return { x: (this.W - w) / 2, y: this.H - h - 20, w, h, r };
+      const w = L.W * this._scale;
+      const h = L.H * this._scale;
+      const r = 52.5 * this._scale;
+      const x = { left: EDGE, right: this.W - w - EDGE }[this.dock] ?? (this.W - w) / 2;
+      const y = { top: EDGE, bottom: this.H - h - EDGE }[this.dock] ?? (this.H - h) / 2;
+      return { x, y, w, h, r };
     }
 
-    /**
-     * 「更多」菜单里补上白板自己的两项：形状识别开关、清空白板。
-     *
-     * 形状识别那一行和上面两个开关是同一种写法（``data-toggle``），点它由 vendor
-     * 翻转 ``this.shapeLines`` 并改开关的样子，之后 _sync 把它带给白板。
-     *
-     * 以前这里还有一行「换回普通工具栏」。iPad 上这条笔具盘就是唯一的工具栏，
-     * 那一行连同接它的代码都去掉了。
-     */
-    _popHTML(kind) {
-      const html = super._popHTML(kind);
-      if (kind !== "more") return html;
-      let rows =
-        `<button type="button" class="pk-row" data-toggle="shapeLines"><span>形状识别</span>` +
-        `<span class="pk-switch" role="switch" aria-checked="${!!this.shapeLines}"></span></button>` +
-        // 文字工具：每台设备自己开关，关掉后工具盘上没有「文字」那一格
-        `<button type="button" class="pk-row" data-toggle="textTool"><span>文字工具</span>` +
-        `<span class="pk-switch" role="switch" aria-checked="${this.textTool !== false}"></span></button>`;
-      // 文档板：右边的页码滑条开关，和形状识别同一种写法
-      if (this.allowScrubber) {
-        rows +=
-          `<button type="button" class="pk-row" data-toggle="scrubber"><span>页码滑条</span>` +
-          `<span class="pk-switch" role="switch" aria-checked="${this.scrubber !== false}"></span></button>`;
+    /** 「更多」里全是白板自己的东西：内容由 moreContent 给，点它们也由那边自己处理。 */
+    _fillPop() {
+      const more = this._popKind === "more";
+      this.pop.classList.toggle("pk-more", more);
+      if (!more) {
+        super._fillPop();
+        return;
       }
-      // 清空白板是一项单独的权限，白板那边没给就别把这一行画出来
-      if (this.allowClear !== false) {
-        rows += `<button type="button" class="pk-row" data-wb="clear"><span>清空白板</span></button>`;
-      }
-      // 文档板：最上面一行在屏幕中间那一页后面插一页空白（长按一页不好发现，这里是看得见的入口）
-      const blank = this.allowBlank
-        ? `<button type="button" class="pk-row" data-wb="blank"><span>在这一页后面插入空白页</span></button>`
-        : "";
-      return html.replace(/^<div class="pk-mp">/, `<div class="pk-mp">${blank}`).replace(/<\/div>$/, rows + "</div>");
+      this.pop.classList.remove("pk-cp-pop");
+      this.pop.replaceChildren(this.moreContent());
+      this._placePop();
+    }
+
+    _closePop() {
+      // 正在里面改名：先算改完，再关
+      if (this.pop.contains(document.activeElement)) document.activeElement.blur();
+      super._closePop();
+    }
+
+    closePop() {
+      this._closePop();
+    }
+
+    refreshMore() {
+      if (this._popKind === "more") this._fillPop();
     }
 
     /* ---------------- 和白板对接 ---------------- */
@@ -1075,10 +1032,6 @@ function makeClass(Base) {
         tool,
         color: cfg.color || "#000000",
         sizeIndex: typeof cfg.size === "number" ? cfg.size : 1,
-        fingerDraws: !!this.fingerDraws,
-        shapeLines: !!this.shapeLines,
-        scrubber: this.scrubber !== false,
-        textTool: this.textTool !== false,
         // 橡皮那个面板里的「对象 / 像素」二选一，白板两种都做了，见 app-eraser.js 的 erasePixels
         eraserMode: (this.tools.eraser && this.tools.eraser.mode) === "pixel" ? "pixel" : "object",
       };
@@ -1137,7 +1090,7 @@ function makeClass(Base) {
     }
 
     /** 白板那边改了工具 / 颜色（比如从缓存恢复），推回工具盘。 */
-    applyState({ tool, color, sizeIndex, fingerDraws, shapeLines, scrubber, textTool, eraserMode }) {
+    applyState({ tool, color, sizeIndex, textTool, eraserMode }) {
       // 只改给了的几项：开关单独变的时候不能顺手把工具换回钢笔
       if (tool !== undefined) {
         const art = TOOL_ART[tool] || "pen";
@@ -1151,9 +1104,6 @@ function makeClass(Base) {
         }
       }
       if (textTool !== undefined) this.textTool = !!textTool;
-      if (fingerDraws !== undefined) this.fingerDraws = !!fingerDraws;
-      if (shapeLines !== undefined) this.shapeLines = !!shapeLines;
-      if (scrubber !== undefined) this.scrubber = !!scrubber;
       if (eraserMode !== undefined && this.tools.eraser) {
         this.tools.eraser.mode = eraserMode === "pixel" ? "pixel" : "object";
       }

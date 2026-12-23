@@ -55,6 +55,15 @@
   --tool-body: #b6b3c4;
   --tool-collar: #9996a8;
   --nib-edge: rgba(0, 0, 0, .22);
+
+  /* 触摸设备的左上角一条、连接面板和「更多」（docs/backlog/036-ipad-corners.md） */
+  --panel-solid: #fdfdfe;
+  --panel-line: #e0e0e4;
+  --label-2: #636368;
+  --link: #0068d9;
+  --danger: #d70015;
+  --shadow-corner: 0 0 0 .5px var(--glass-border), 0 1px 4px rgba(20, 20, 30, .05), 0 6px 24px rgba(20, 20, 30, .10);
+  --shadow-panel: 0 0 0 .5px var(--glass-border), 0 4px 14px rgba(20, 20, 30, .08), 0 12px 40px rgba(20, 20, 30, .16);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -89,6 +98,13 @@
     --tool-body: #6f6c7d;
     --tool-collar: #8d8a9b;
     --nib-edge: rgba(255, 255, 255, .5);
+    --panel-solid: #2a292b;
+    --panel-line: #48484a;
+    --label-2: #a1a1a8;
+    --link: #4da3ff;
+    --danger: #ff6961;
+    --shadow-corner: 0 0 0 .5px var(--glass-border), 0 1px 4px rgba(0, 0, 0, .2), 0 6px 24px rgba(0, 0, 0, .3);
+    --shadow-panel: 0 0 0 .5px var(--glass-border), 0 4px 14px rgba(0, 0, 0, .3), 0 12px 40px rgba(0, 0, 0, .4);
   }
 }
 
@@ -296,7 +312,7 @@ select:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
    提示条 4。笔具盘自己带 z-index，不排的话它会浮在白板选择界面上面。 */
 #pk-host {
   position: absolute;
-  inset: 0;
+  inset: env(safe-area-inset-top) 0 0;
   pointer-events: none;
   z-index: 1;
   /* .pk-root 自带一层白底，那是给它自己的画布用的，这里必须透出白板 */
@@ -328,6 +344,13 @@ select:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 #pk-host .pk-pop {
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
+}
+/* 「更多」和连接面板是同一种面板：实色，圆角 16 */
+#pk-host .pk-pop.pk-more {
+  background: var(--panel-solid);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border-radius: 16px;
 }
 
 /*
@@ -448,36 +471,6 @@ select:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .perm-row input[type="checkbox"]:checked { background: #34c759; }
 .perm-row input[type="checkbox"]:checked::after { transform: translateX(18px); }
 
-/* Mac 端右上角功能簇与右下角缩放簇 */
-#topright {
-  position: absolute;
-  top: calc(12px + env(safe-area-inset-top));
-  right: calc(12px + env(safe-area-inset-right));
-  flex-direction: row;
-  transition: opacity var(--motion), transform var(--motion);
-}
-/* 笔具盘挪到这一组底下了：让出去，挪开再回来（见 ui.js 的 watchPickerClash） */
-#topright.shy {
-  opacity: 0;
-  transform: translateY(-8px);
-  pointer-events: none;
-}
-/*
- * 触摸设备上这一组照 iOS 的做法：图标用强调色，按钮之间留开一点。
- * 开了笔具盘之后普通工具栏整条藏起来，管理白板、白板设置、导出就只剩这一个入口。
- */
-.pill.tinted {
-  gap: 6px;
-  padding: 6px 10px;
-}
-.pill.tinted .icon-btn {
-  color: var(--primary);
-}
-.pill.tinted .icon-btn svg {
-  width: 25px;
-  height: 25px;
-}
-.pill.tinted .icon-btn[disabled] { color: var(--on-surface-variant); }
 #zoombar {
   position: absolute;
   right: calc(12px + env(safe-area-inset-right));
@@ -675,8 +668,6 @@ select:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 }
 .lib-side-head { display: flex; align-items: center; justify-content: space-between; padding: 18px 4px 4px 10px; }
 .lib-side-head h2 { margin: 0; font-size: 12px; font-weight: 600; color: var(--on-surface-variant); }
-.lib-side-head .icon-btn { width: 22px; height: 22px; border-radius: 6px; color: var(--on-surface-variant); }
-.lib-side-head .icon-btn svg { width: 14px; height: 14px; }
 .lib-side-spacer { flex: 1; min-height: 16px; }
 
 .lib-main { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; }
@@ -978,8 +969,11 @@ input.board-name {
 .gallery.library[data-touch="1"] .lib-side-title { margin: 4px 14px 14px; }
 .gallery.library[data-touch="1"] .lib-nav { height: 44px; padding: 0 14px; gap: 12px; border-radius: 10px; font-size: 17px; }
 .gallery.library[data-touch="1"] .lib-nav-count { font-size: 15px; }
+.gallery.library[data-touch="1"] .lib-side-head { padding-bottom: 5px; }
 .gallery.library[data-touch="1"] .lib-side-head h2 { font-size: 15px; }
-.gallery.library[data-touch="1"] .lib-side-head .icon-btn { width: 32px; height: 32px; }
+/* 文件夹列表最后的「新建文件夹」（docs/backlog/038-ipad-new-folder.md）。上面没有标题时自己隔开一点 */
+.lib-new-folder .lib-nav-label { color: var(--link); }
+.gallery.library[data-touch="1"] .lib-folder-first { margin-top: 11px; }
 .gallery.library[data-touch="1"] .lib-head { min-height: 60px; padding-left: 20px; padding-right: 20px; border-bottom: 0; }
 .gallery.library[data-touch="1"] .lib-title { font-size: 28px; font-weight: 700; letter-spacing: -.02em; }
 /* 触摸设备像系统的导航栏：返回在左上，按钮靠右，大标题自己占下面一行 */
@@ -1028,7 +1022,7 @@ input.board-name {
   align-items: center;
   gap: 6px;
   width: 100%;
-  height: 26px;
+  min-height: 26px; /* 不写死高度：里面画的东西高时（字号菜单）这一行跟着高，不和下一行叠在一起 */
   padding: 0 10px;
   border: 0;
   border-radius: 5px;
@@ -1055,7 +1049,7 @@ input.board-name {
 .menu-sep { height: 1px; margin: 5px 8px; background: var(--hairline-soft); }
 /* iPad 上的长按菜单：行高 44 点，字大一号 */
 :root[data-role="ipad"] .menu { min-width: 250px; padding: 0; border-radius: 14px; overflow: hidden; }
-:root[data-role="ipad"] .menu-item { height: 44px; padding: 0 16px; border-radius: 0; font-size: 17px; }
+:root[data-role="ipad"] .menu-item { min-height: 44px; padding: 0 16px; border-radius: 0; font-size: 17px; }
 :root[data-role="ipad"] .menu-item:active { background: var(--fill); }
 :root[data-role="ipad"] .menu-sep { height: 7px; margin: 0; background: var(--fill-soft); }
 
@@ -1145,6 +1139,8 @@ input.board-name {
   white-space: pre;
   pointer-events: none;
 }
+/* 触摸设备上让开左上角一条 */
+:root[data-chrome="touch"] #perf { top: calc(76px + env(safe-area-inset-top)); left: calc(20px + env(safe-area-inset-left)); }
 
 /* 文字链接：在访达中显示、导入、存储描述文件 */
 .link {
@@ -1574,6 +1570,7 @@ input.board-name {
 #ui > .export-adjust { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
 #ui[data-adjusting] #toolbar,
 #ui[data-adjusting] #topright,
+#ui[data-adjusting] #topleft,
 #ui[data-adjusting] #props,
 #ui[data-adjusting] #historybar,
 #ui[data-adjusting] #zoombar,
@@ -1783,32 +1780,73 @@ input.board-name {
 
 /* ------------------------------------------------------------- 外框：iPad */
 
+/*
+ * 左上角一条：返回、白板名、连接图标（ui-touch.js）。两个图标离两端都是 15，名字到两个图标的
+ * 空当一样宽（连接图标比返回宽 9，由名字右边的 9 补上）；最窄 156，名字再短也不缩。
+ * 它在笔具盘下面一层，永远不挪。
+ */
 #topleft {
   position: absolute;
   top: calc(20px + env(safe-area-inset-top));
   left: calc(20px + env(safe-area-inset-left));
+  display: flex;
+  align-items: center;
+  height: 44px;
+  min-width: 156px;
+  border-radius: 22px;
+  background: var(--glass-solid);
+  box-shadow: var(--shadow-corner);
 }
-:root[data-chrome="touch"] #topright { top: calc(20px + env(safe-area-inset-top)); right: calc(20px + env(safe-area-inset-right)); }
-:root[data-chrome="touch"] #topleft.pill,
-:root[data-chrome="touch"] #topright.pill { height: 46px; padding: 0 10px; gap: 4px; }
-:root[data-chrome="touch"] #topleft.pill { padding: 0 1px; }
-:root[data-chrome="touch"] #topleft .icon-btn,
-:root[data-chrome="touch"] #topright .icon-btn { width: 44px; height: 44px; }
-/* 连接状态：连着是强调色，断了是灰色 */
-:root[data-chrome="touch"] #status:not([data-status="online"]) { color: var(--on-surface-variant); }
-/* 两组按钮照 iPadOS 导航栏上的按钮：没有底，按下时变淡；弹出面板时按钮上也不留一块底 */
-:root[data-chrome="touch"] #topleft .icon-btn::before,
-:root[data-chrome="touch"] #topright .icon-btn::before { display: none; }
-:root[data-chrome="touch"] #topleft .icon-btn.active,
-:root[data-chrome="touch"] #topright .icon-btn.active { background: transparent; color: var(--primary); }
-:root[data-chrome="touch"] #topleft .icon-btn,
-:root[data-chrome="touch"] #topright .icon-btn { transition: opacity var(--t-press, 90ms) ease-out; }
-:root[data-chrome="touch"] #topleft .icon-btn:active,
-:root[data-chrome="touch"] #topright .icon-btn:active { opacity: .35; scale: none; }
+.corner-btn {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--label-2);
+  transition: opacity var(--t-press) var(--ease-out);
+}
+.corner-btn:active { opacity: .35; }
+.corner-back { padding-left: 15px; }
+.corner-link { justify-content: flex-end; padding-right: 15px; color: #8e8e93; }
+.corner-link[data-status="online"] { color: var(--primary); }
+.corner-link svg { position: relative; }
+/* 连接面板开着时图标后面的圆 */
+.corner-link::before {
+  content: "";
+  position: absolute;
+  right: 5px;
+  top: 4px;
+  width: 36px;
+  height: 36px;
+  border-radius: 18px;
+  background: rgba(120, 120, 128, .16);
+  opacity: 0;
+  transition: opacity var(--t-hover) var(--ease-out);
+}
+.corner-link.active::before { opacity: 1; }
+.corner-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  padding-right: 9px;
+  text-align: center;
+  white-space: nowrap;
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--on-surface);
+}
+/* 没有返回按钮：名字从左边 16 开始，有多长就多宽 */
+#topleft.no-back .corner-name { padding-left: 16px; text-align: left; }
+#topleft.no-back { min-width: 0; }
 
 /* ------------------------------------------------------------- 面板 */
 
-/* 顶栏按钮弹出来的面板：白板设置、连接 iPad、连接状态 */
+/* 按钮弹出来的面板：白板设置、连接其他设备，触摸设备上的连接和「更多」 */
 .panel {
   position: absolute;
   z-index: 6;
@@ -1828,9 +1866,7 @@ input.board-name {
   font-weight: 400;
   animation: pop var(--motion);
 }
-.panel-status { width: 320px; gap: 12px; }
 .panel-section { display: flex; flex-direction: column; gap: 10px; align-self: stretch; }
-.panel-rule { align-self: stretch; height: 1px; background: var(--hairline-soft); }
 .panel-title { margin: 0; font-size: 15px; font-weight: 600; }
 .panel-note { margin: 0; font-size: 12px; color: var(--on-surface-variant); }
 .panel-row { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; }
@@ -1915,12 +1951,106 @@ a.lib-btn { text-decoration: none; }
 .device-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .device-place { font-size: 12px; color: var(--on-surface-variant); }
 .device-go { flex: none; }
-/* iPad：44 pt 高的行，「前往」是不带底色的蓝字（系统列表的样子） */
-:root[data-role="ipad"] .device-row { min-height: 52px; font-size: 15px; }
-:root[data-role="ipad"] .device-place { font-size: 13px; }
-:root[data-role="ipad"] .device-go { min-height: 44px; padding: 0 4px 0 14px; font-size: 15px; }
+/* iPad 上白板库的设置页：44 pt 高的行，「前往」是不带底色的蓝字（系统列表的样子） */
+:root[data-role="ipad"] .device-list .device-row { min-height: 52px; font-size: 15px; }
+:root[data-role="ipad"] .device-list .device-place { font-size: 13px; }
+:root[data-role="ipad"] .device-list .device-go { min-height: 44px; padding: 0 4px 0 14px; font-size: 15px; }
 .device-list .device-row + .device-row { border-top: 1px solid var(--hairline); }
 .device-list { margin-top: 4px; padding-top: 12px; border-top: 1px solid var(--hairline); }
+
+/* 触摸设备的两个面板：左上角的连接、普通工具栏的「更多」（笔具盘里的「更多」见 .pk-more） */
+.panel-status,
+.panel.panel-more {
+  gap: 0;
+  border: 0;
+  border-radius: 16px;
+  background: var(--panel-solid);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: var(--shadow-panel);
+}
+.panel-status { width: max-content; min-width: 216px; max-width: min(320px, calc(100vw - 40px)); padding: 4px 0; }
+/* 写成 .panel.panel-more：白板设置里的「所有设置…」也叫 panel-more */
+.panel.panel-more { width: 304px; padding: 0; }
+
+/* 一行：名字，下面一行小字，右边一个蓝字的动作 */
+.pair-row { display: flex; align-items: center; min-height: 44px; padding: 5px 16px; font-size: 16px; color: var(--on-surface); }
+.pair-text { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
+.pair-row .device-place { font-size: 13px; color: var(--label-2); }
+.pair-go {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 44px;
+  padding: 0 0 0 16px;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--link);
+  text-decoration: none;
+  transition: opacity var(--t-press) var(--ease-out);
+}
+.pair-go:active { opacity: .35; }
+
+/* 「更多」的内容（ui-touch.js 的 moreContent）。带上 #ui：笔具盘自带的样式给它里面的按钮清了一遍 */
+.more { width: 304px; color: var(--on-surface); }
+.more-group { padding: 2px 0; }
+.more-rule { height: 1px; margin: 0 16px; background: var(--panel-line); }
+#ui .more-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  height: 46px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  font: inherit;
+  font-size: 16px;
+  text-align: left;
+  color: var(--on-surface);
+  cursor: default;
+}
+#ui button.more-row { transition: background-color var(--t-hover) var(--ease-out); }
+#ui button.more-row:active { background: var(--fill-soft); }
+#ui .more-row.danger { color: var(--danger); }
+#ui .more-name { height: 50px; font-size: 17px; font-weight: 600; }
+/* 改名：就在原来那一行里改，字的位置不动。user-select 要写明，笔具盘里默认不让选字，Safari 上连带不能输入 */
+#ui .more-input { outline: none; -webkit-user-select: text; user-select: text; box-shadow: inset 0 -2px 0 var(--primary); }
+.more-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.more-icon { display: flex; flex: none; color: var(--label-2); }
+.more-title { margin: 0; padding: 12px 16px 8px; font-size: 13px; font-weight: 600; color: var(--label-2); }
+.more .bg-opts { display: flex; justify-content: space-between; padding: 0 16px 14px; }
+.more .bg-opt { font-size: 13px; }
+.more .bg-swatch { width: 60px; height: 44px; border: 0; box-shadow: 0 0 0 1px var(--outline); }
+.more .bg-opt.active .bg-swatch { box-shadow: 0 0 0 2px var(--primary); }
+.more input[type="checkbox"] {
+  -webkit-appearance: none;
+  appearance: none;
+  position: relative;
+  flex: none;
+  width: 46px;
+  height: 28px;
+  margin: 0;
+  border-radius: 14px;
+  background: rgba(120, 120, 128, .2);
+  transition: background-color var(--motion);
+}
+.more input[type="checkbox"]::after {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 2px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, .22);
+  transition: transform var(--motion);
+}
+.more input[type="checkbox"]:checked { background: #34c759; }
+.more input[type="checkbox"]:checked::after { transform: translateX(18px); }
 
 /* 颜色与粗细：一行颜色，一行粗细，宽 252 */
 .popover { width: 252px; padding: 14px; gap: 14px; border-radius: var(--radius-l); box-shadow: var(--shadow-2); }
@@ -1942,7 +2072,6 @@ a.lib-btn { text-decoration: none; }
 /* ------------------------------------------------------------- 菜单、提示 */
 
 /* 工具栏更多菜单往上开，贴着按钮 */
-.from-toolbar .menu { min-width: 200px; }
 
 /* 消息条：一条磨砂胶囊，Mac 上在顶栏下面靠右，iPad 上居中。几条同时在的时候在 #notices 里往下排 */
 #notices {
@@ -2215,7 +2344,7 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
 /* ------------------------------------------------------------- 页码滑条 */
 
 /* 文档白板右边的页码滑条（page-scrubber.js）。看不到的时候整条不接输入，贴着右边写字不受影响。
-   Mac 上夹在顶栏和右下角缩放之间，触摸设备上夹在右上角那组按钮和底下的笔具盘之间。
+   Mac 上夹在顶栏和右下角缩放之间，触摸设备上从左上角一条的下沿开始，到底下的笔具盘为止。
    选择器要带上 #ui：上面 `#ui > *` 那条给了 pointer-events: auto，权重比 `.scrubber` 高，
    写成 `.scrubber` 的话整条一直接输入，Pencil 和鼠标在右边那一条写不上字（用户反馈）。
    只有滑块和轨道在要用的时候（下面的 data-state）才打开。 */
@@ -2808,7 +2937,7 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
 
 /* 字号菜单：每一档用自己的大小写着「文字」，右边是数字 */
 .size-menu .menu { min-width: 168px; }
-.size-menu .menu-item.with-node { height: auto; min-height: 24px; padding-top: 2px; padding-bottom: 2px; }
+.size-menu .menu-item.with-node { padding-top: 2px; padding-bottom: 2px; }
 .size-sample { display: block; line-height: 1.15; font-family: "PingFang SC", system-ui, sans-serif; }
 
 /* 选择工具在 Mac 上的样子（原型的 .sel-hull、.sel-frame、.lasso-trail）：选中的一圈细虚线是强调色，圈的
@@ -2866,7 +2995,7 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
 @keyframes pop-in { from { opacity: 0; scale: .96; } 40% { opacity: 1; } }
 
 :root[data-chrome="bar"] .menu { min-width: 168px; border-radius: 9px; }
-:root[data-chrome="bar"] .menu-item { height: 24px; color: var(--mac-text); }
+:root[data-chrome="bar"] .menu-item { min-height: 24px; color: var(--mac-text); }
 :root[data-chrome="bar"] .menu-item.marked { padding-left: 6px; }
 :root[data-chrome="bar"] .menu-check { width: 12px; }
 :root[data-chrome="bar"] .menu-shortcut { margin-left: 22px; color: var(--mac-text-3); }

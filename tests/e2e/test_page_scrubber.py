@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+from e2e.more import more_switch
 from e2e.support import draw, enable_pk_picker, finger_drag, open_mac, open_touch, pencil_stroke, wait_strokes
 from e2e.test_doc_pages import DOC, drop_pdf, wait_doc
 
@@ -204,10 +205,9 @@ def test_the_ipad_picker_turns_the_scrubber_off_for_this_device_only(browser, se
     ipad = open_touch(browser, server.port, picker=True)
     enable_pk_picker(ipad)
     ipad.wait_for_function(f"() => !!({DOC})()")
-    ipad.click("#pk-host button[data-act='more']")
-    row = ipad.locator("#pk-host .pk-pop [data-toggle='scrubber']")
-    assert row.locator(".pk-switch").get_attribute("aria-checked") == "true"
-    row.click()
+    switch = more_switch(ipad, "页码滑条")
+    assert switch.is_checked()
+    switch.click()
     ipad.wait_for_function("() => document.querySelector('.scrubber').hidden")
     finger_drag(ipad, (600, 500), (600, 380), steps=6)  # 滚一下也不出现
     ipad.wait_for_timeout(300)  # 滑块要出现的话，滚动之后的这段时间里就出现了

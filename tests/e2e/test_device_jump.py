@@ -56,10 +56,9 @@ def test_the_ipad_jumps_to_where_the_mac_is_looking(browser, server):
 
     ipad.bring_to_front()
     ipad.click("#status")
-    row = ipad.locator('.panel-status .device-row:has-text("Mac")')
+    row = ipad.locator(".panel-status .mac-row")
     go = row.locator('button:has-text("前往")')
     go.wait_for()
-    assert ipad.locator(".panel-status .group-title").inner_text() == "其他设备"
     go.click()
     ipad.wait_for_selector(".panel-status", state="detached")
     settled(ipad)
@@ -100,7 +99,7 @@ def test_the_mac_sees_which_page_the_ipad_is_on_and_jumps_there(browser, server)
     mac.wait_for_selector(".gallery")
     ipad.bring_to_front()
     ipad.click("#status")
-    mac_row = ipad.locator('.panel-status .device-row:has-text("Mac")')
+    mac_row = ipad.locator(".panel-status .mac-row")
     mac_row.locator('.device-place:has-text("没有打开白板")').wait_for()
     assert mac_row.locator("button").count() == 0
 

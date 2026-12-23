@@ -350,7 +350,7 @@ export function mountRecorderPanel(recorder) {
     note.textContent = "正在保存…";
     const data = recorder.stop();
     const res = await recorder.save(data);
-    note.textContent = res && res.path ? `已存到 ${res.path}` : "已下载";
+    note.textContent = res && res.path ? `已保存到 ${res.path}` : "已下载";
   };
   recorder.onChange = paint;
   button.addEventListener("click", () => {

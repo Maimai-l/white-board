@@ -47,7 +47,7 @@ def test_a_board_that_cannot_be_read_opens_read_only_until_unlocked(browser, mak
     # 只有 Mac（有管理权限）才有「仍然编辑」；测试里两边都是本机，所以都有
     ipad.locator(".dialog.locked button.danger").wait_for()
     # 两句话：出了什么事，能怎么办（docs/ui-text.md）
-    assert ipad.locator(".dialog.locked .ask-text").inner_text() == "这块白板没能完整读出来"
+    assert ipad.locator(".dialog.locked .ask-text").inner_text() == "无法完整读取这块白板"
     assert ipad.locator(".dialog.locked .ask-note").inner_text() == "仍然编辑会先备份原文件"
     assert ipad.locator(".dialog.locked button.danger").get_attribute("title") == "仍然编辑"
 

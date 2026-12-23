@@ -127,12 +127,16 @@ Other HTTP routes of the server that change data should be checked the same way:
 
 Serves the front-end files under `prefix`; the entry point is `<prefix>inkpad.js`. Every response carries `Cache-Control: no-cache`. The front-end version equals the server version.
 
-### 3.4 `FileStorage(root, convert_meta=None)`
+### 3.4 `FileStorage(root, convert_meta=None, convert_copy=None, lock_wait=5.0)`
 
 | Argument | Description |
 | --- | --- |
 | `root` | The storage directory. `boards/<id>.wbz` are board files, `index.sqlite` is the index (can be rebuilt at any time), and `space.json` holds space-level data (`storage.kv`). |
 | `convert_meta` | Optional. Called when a 1.0.x board file is read, with metadata already converted to the current fields; returns the completed metadata. |
+| `convert_copy` | Optional. `(source board ID, metadata, save)`, called on a worker thread after a version changed by another program has been written as a new board. Use it to place files of the host's own, then call `save(metadata)` to store updated metadata, such as new layer addresses. If `save` raises, delete the files that were placed. If the function raises, the new board keeps its metadata, and a deletion of the source board is refused. |
+| `lock_wait` | Seconds to wait when another process has the directory open. After that, `inksync.dirlock.StorageBusyError` is raised. |
+
+`storage.take_copies()` returns the metadata of the boards stored this way since the last call. `storage.close()` releases the directory.
 
 ### 3.5 `Hub(storage, policy=None, autosave=3.0, idle_unload=120.0)`
 

@@ -11,6 +11,8 @@ import io
 
 import pytest
 
+from e2e import screen
+from e2e.more import more_switch
 from e2e.support import (
     IPAD_UA,
     app_constant,
@@ -29,20 +31,19 @@ from e2e.support import (
 )
 
 TEXT_MAC = '#toolbar button[aria-label="文字"]'
+PEN_MAC = '#toolbar button[aria-label="钢笔"]'
 STRIP = "#props"  # Mac 工具下面的选项条
 EDITOR = "#ui .text-editor"
 
-TEXTS = "() => whiteboard.state.strokes.filter((s) => s.tool === 'text').map((s) => ({x: s.x, p: s.p, fs: s.fs, b: s.b || null, br: s.br || null}))"
-
 
 def texts(page):
-    return page.evaluate(TEXTS)
+    return page.evaluate("() => __t.texts()")
 
 
 def wait_text(page, want, timeout=4000):
     """等到白板上有一个文字框的字是 ``want``。"""
     page.wait_for_function(
-        f"(want) => ({TEXTS})().some((t) => t.x === want)",
+        "(want) => __t.texts().some((t) => t.x === want)",
         arg=want,
         timeout=timeout,
     )
@@ -56,11 +57,11 @@ def drag(page, start, end, steps=8):
 
 
 def scale(page):
-    return page.evaluate("() => whiteboard.viewport.scale")
+    return page.evaluate("() => __t.scale()")
 
 
 def world(page, x, y):
-    return page.evaluate("([x, y]) => whiteboard.toWorld(x, y)", [x, y])
+    return page.evaluate("([x, y]) => __t.toBoard(x, y)", [x, y])
 
 
 @pytest.mark.webkit
@@ -177,9 +178,7 @@ def test_one_click_selects_a_finished_box_and_two_clicks_edit_it(browser, server
     mac.wait_for_selector("#ui .text-selection", state="hidden")
     before = texts(other)[0]["p"][0]
     drag(mac, middle, (middle[0] + 120, middle[1]))
-    other.wait_for_function(
-        "(want) => Math.abs(whiteboard.state.strokes[0].p[0] - want) < 1", arg=before + 120 / scale(mac)
-    )
+    other.wait_for_function("(want) => Math.abs(__t.texts()[0].p[0] - want) < 1", arg=before + 120 / scale(mac))
     assert mac.is_hidden(EDITOR)
     # 点两下进入编辑
     x0, y0, x1, y1 = box_on_screen(mac)
@@ -201,9 +200,7 @@ def test_long_text_wraps_inside_the_box_and_the_box_grows_down(browser, server):
     [box] = texts(other)
     assert box["br"], "长的一行要在框里换行"
     drawn_bottom = world(mac, 460, 240)[1]
-    grown = other.evaluate(
-        "() => { const s = whiteboard.state.strokes.find((s) => s.tool === 'text'); return whiteboard.strokeBBox(s).y1; }"
-    )
+    grown = world(other, 0, box_on_screen(other)[3])[1]
     assert grown > drawn_bottom + box["fs"]  # 字多了框往下长，不裁字
 
 
@@ -216,11 +213,7 @@ def test_a_box_being_edited_on_one_device_cannot_be_edited_on_another(browser, s
     other.tap(TEXT_MAC)
     # 另一台设备上这个框标着谁在改；点它不进入编辑
     other.wait_for_selector("#ui .text-lock:has-text('正在编辑')")
-    x0, y0, x1, y1 = other.evaluate(
-        "() => { const s = whiteboard.state.strokes.find((s) => s.tool === 'text'); const b = whiteboard.strokeBBox(s); "
-        "const [a, c] = [whiteboard.viewport.toScreen(b.x0, b.y0), whiteboard.viewport.toScreen(b.x1, b.y1)]; "
-        "const r = document.getElementById('stage').getBoundingClientRect(); return [a[0] + r.left, a[1] + r.top, c[0] + r.left, c[1] + r.top]; }"
-    )
+    x0, y0, x1, y1 = box_on_screen(other)
     other.touchscreen.tap((x0 + x1) / 2, (y0 + y1) / 2)  # 点两下想改字
     other.touchscreen.tap((x0 + x1) / 2, (y0 + y1) / 2)
     other.wait_for_selector(".notice:has-text('正在编辑这个文字框')")
@@ -236,10 +229,7 @@ def test_a_box_being_edited_on_one_device_cannot_be_edited_on_another(browser, s
 def test_pinyin_still_being_composed_is_not_sent_to_other_devices(browser, server):
     mac, other = open_pages(browser, server.port)
     # 另一台设备把收到的每一版字都记下来
-    other.evaluate(
-        "() => { window.__seen = []; whiteboard.on('change', () => { for (const s of whiteboard.state.strokes) "
-        "if (s.tool === 'text') window.__seen.push(s.x); }); }"
-    )
+    other.evaluate("() => __t.watchTexts()")
     mac.click(TEXT_MAC)
     drag(mac, (300, 200), (600, 300))
     mac.wait_for_selector(EDITOR, state="visible")
@@ -252,12 +242,12 @@ def test_pinyin_still_being_composed_is_not_sent_to_other_devices(browser, serve
     wait_page_ms(mac, 2 * app_constant("whiteboard/web/static/js/text-tool.js", "SYNC_MS"))
     cdp.send("Input.insertText", {"text": "牛"})
     wait_text(other, "答：牛")
-    seen = other.evaluate("() => window.__seen")
+    seen = other.evaluate("() => __t.textsSeen()")
     assert not any("n" in text for text in seen), seen
     mac.keyboard.press("Escape")
     # 整次输入撤销一步
     mac.keyboard.press("Meta+z")
-    other.wait_for_function("() => !whiteboard.state.strokes.some((s) => s.tool === 'text')")
+    other.wait_for_function("() => __t.texts().length === 0")
 
 
 # ------------------------------------------------------------------ 选中、挪、改大小、格式条
@@ -268,11 +258,7 @@ BAR = "#ui .text-format"
 
 def box_on_screen(page):
     """第一个文字框（含往下长的部分）在屏幕上的 [x0, y0, x1, y1]。"""
-    return page.evaluate(
-        "() => { const s = whiteboard.state.strokes.find((s) => s.tool === 'text'); const b = whiteboard.strokeBBox(s); "
-        "const [a, c] = [whiteboard.viewport.toScreen(b.x0, b.y0), whiteboard.viewport.toScreen(b.x1, b.y1)]; "
-        "const r = document.getElementById('stage').getBoundingClientRect(); return [a[0] + r.left, a[1] + r.top, c[0] + r.left, c[1] + r.top]; }"
-    )
+    return page.evaluate("() => __t.textOnScreen()")
 
 
 def pen_drag(page, start, end, steps=8):
@@ -319,16 +305,14 @@ def test_drag_a_box_to_move_it_and_undo_puts_it_back(browser, server):
     drag(mac, (450, 215), (550, 415))
     k = 1 / scale(mac)
     other.wait_for_function(
-        "(want) => { const s = whiteboard.state.strokes.find((s) => s.tool === 'text'); return s && Math.abs(s.p[1] - want) < 1; }",
+        "(want) => Math.abs(__t.texts()[0].p[1] - want) < 1",
         arg=before[1] + 200 * k,
     )
     after = texts(other)[0]["p"]
     assert abs(after[0] - (before[0] + 100 * k)) < 1
     assert texts(other)[0]["x"] == "牛顿第二定律"
     mac.keyboard.press("Meta+z")
-    other.wait_for_function(
-        "(want) => Math.abs(whiteboard.state.strokes.find((s) => s.tool === 'text').p[1] - want) < 1", arg=before[1]
-    )
+    other.wait_for_function("(want) => Math.abs(__t.texts()[0].p[1] - want) < 1", arg=before[1])
 
 
 def test_corner_resizes_like_a_window_and_keeps_the_type_size(browser, server):
@@ -339,7 +323,7 @@ def test_corner_resizes_like_a_window_and_keeps_the_type_size(browser, server):
     x0, y0, x1, y1 = box_on_screen(tablet)
     pen_drag(tablet, (x1, y1), (x1 - 150, y1 + 120))
     other.wait_for_function(
-        "(w) => { const s = whiteboard.state.strokes.find((s) => s.tool === 'text'); return s.p[3] - s.p[0] < w; }",
+        "(w) => { const [{ p }] = __t.texts(); return p[3] - p[0] < w; }",
         arg=(x1 - x0 - 100) / scale(tablet),
     )
     box = texts(other)[0]
@@ -354,7 +338,7 @@ def test_the_bottom_edge_cannot_go_above_the_last_line(browser, server):
     x0, y0, x1, y1 = box_on_screen(tablet)
     pen_drag(tablet, ((x0 + x1) / 2, y1), ((x0 + x1) / 2, y0 + 10))
     other.wait_for_function(
-        "(h) => { const s = whiteboard.state.strokes.find((s) => s.tool === 'text'); return s.p[4] - s.p[1] < h; }",
+        "(h) => { const [{ p }] = __t.texts(); return p[4] - p[1] < h; }",
         arg=(y1 - y0) / scale(tablet) - 1,
     )
     box = texts(other)[0]
@@ -370,12 +354,12 @@ def test_the_format_bar_changes_size_colour_and_bold(browser, server):
     items = tablet.locator("#ui .text-format-menu [role=menuitemradio]")
     assert items.count() == 4
     items.nth(2).click()  # 大那一档
-    other.wait_for_function("(fs) => whiteboard.state.strokes[0].fs > fs * 1.4", arg=fs)
+    other.wait_for_function("(fs) => __t.texts()[0].fs > fs * 1.4", arg=fs)
     tablet.click(f"{BAR} .tf-color")
     tablet.click('#ui .text-format-menu [aria-label="红色"]')
-    other.wait_for_function("() => whiteboard.state.strokes[0].color === '#ff3b30'")
+    other.wait_for_function("() => __t.texts()[0].color === '#ff3b30'")
     tablet.click(f"{BAR} .tf-bold")
-    other.wait_for_function("() => JSON.stringify(whiteboard.state.strokes[0].b) === '[0,3]'")
+    other.wait_for_function("() => JSON.stringify(__t.texts()[0].b) === '[0,3]'")
     assert tablet.get_attribute(f"{BAR} .tf-bold", "aria-pressed") == "true"
     # 下一次新建的框用上次选的大小和颜色
     draw(tablet, [(900, 650)])
@@ -385,7 +369,7 @@ def test_the_format_bar_changes_size_colour_and_bold(browser, server):
     wait_text(other, "F")
     new = [t for t in texts(other) if t["x"] == "F"][0]
     assert new["fs"] > fs * 1.4
-    assert other.evaluate("() => whiteboard.state.strokes.find((s) => s.x === 'F').color") == "#ff3b30"
+    assert new["color"] == "#ff3b30"
 
 
 def test_bold_while_typing_applies_to_the_selected_words_only(browser, server):
@@ -397,7 +381,7 @@ def test_bold_while_typing_applies_to_the_selected_words_only(browser, server):
         mac.keyboard.press("Shift+ArrowLeft")
     mac.keyboard.press("Meta+b")
     mac.keyboard.press("Escape")
-    other.wait_for_function("() => JSON.stringify((whiteboard.state.strokes[0] || {}).b) === '[5,13]'")
+    other.wait_for_function("() => JSON.stringify((__t.texts()[0] || {}).b) === '[5,13]'")
 
 
 def test_delete_removes_a_selected_box_and_undo_brings_it_back(browser, server):
@@ -424,11 +408,11 @@ def test_the_lasso_picks_up_text_boxes_with_ink_and_moves_them(browser, server):
     mac.wait_for_selector("#ui .lasso-outline", state="visible")
     drag(mac, (450, 230), (450, 430))
     other.wait_for_function(
-        "(want) => Math.abs(whiteboard.state.strokes.find((s) => s.tool === 'text').p[1] - want) < 1",
+        "(want) => Math.abs(__t.texts()[0].p[1] - want) < 1",
         arg=before[1] + 200 / scale(mac),
     )
     assert texts(other)[0]["x"] == "受力分析"
-    line = other.evaluate("() => whiteboard.state.strokes.find((s) => s.tool !== 'text').p[1]")
+    line = other.evaluate("() => __t.strokes().find((s) => s.tool !== 'text').p[1]")
     assert line > before[1] + 200 / scale(mac)  # 那一道也跟着挪了
 
 
@@ -473,29 +457,14 @@ def text_pdf(font_size=11, size=(595, 842)):
 
 
 def drop(page, name, kind, data):
-    before = page.evaluate("() => whiteboard.state.id")
+    before = page.evaluate("() => __t.board().id")
     page.evaluate(DROP_FILE, [name, kind, base64.b64encode(data).decode()])
-    page.wait_for_function(
-        "(was) => whiteboard.state.id !== was && !!(whiteboard.state.meta.data || {}).doc", arg=before, timeout=20000
-    )
+    page.wait_for_function("(was) => __t.board().id !== was && __t.board().kind === 'doc'", arg=before, timeout=20000)
 
 
 def page_middle(page):
     """把第一页的中间滚到屏幕中间，返回它的窗口坐标。"""
-    return page.evaluate(
-        """() => {
-          const layer = whiteboard.state.layers.find((l) => l.sheet);
-          const x = layer.x + layer.width / 2;
-          const y = layer.y + (layer.height || layer.width) / 2;
-          const v = whiteboard.viewport;
-          v.x = whiteboard.renderer.viewW / 2 - x * v.scale;
-          v.y = whiteboard.renderer.viewH / 2 - y * v.scale;
-          whiteboard.renderer.requestFull();
-          whiteboard.emit("view");
-          const rect = whiteboard.input.stage.getBoundingClientRect();
-          return [rect.left + whiteboard.renderer.viewW / 2, rect.top + whiteboard.renderer.viewH / 2];
-        }"""
-    )
+    return page.evaluate("() => __t.lookAtPage(1)")
 
 
 def type_at(page, x, y, text):
@@ -511,7 +480,7 @@ def test_text_below_a_box_continues_with_its_size_and_colour(browser, server):
     mac.click(f'{STRIP} button[aria-label^="字号"]')
     mac.locator("[role=menu] [role=menuitemradio]").nth(3).click()
     mac.click(f'{STRIP} [aria-label="蓝色"]')
-    other.wait_for_function("() => whiteboard.state.strokes[0].color === '#007aff'")
+    other.wait_for_function("() => __t.texts()[0].color === '#007aff'")
     first = texts(other)[0]
     mac.mouse.click(900, 650)  # 取消选中
     _, _, _, y1 = box_on_screen(mac)
@@ -519,7 +488,7 @@ def test_text_below_a_box_continues_with_its_size_and_colour(browser, server):
     wait_text(other, "第二点")
     second = [t for t in texts(other) if t["x"] == "第二点"][0]
     assert second["fs"] == first["fs"]
-    assert other.evaluate("() => whiteboard.state.strokes.find((s) => s.x === '第二点').color") == "#007aff"
+    assert second["color"] == "#007aff"
 
 
 def test_text_on_a_pdf_page_matches_the_body_text(browser, server):
@@ -527,7 +496,7 @@ def test_text_on_a_pdf_page_matches_the_body_text(browser, server):
     drop(mac, "讲义.pdf", "application/pdf", text_pdf(11))
     mac.click(TEXT_MAC)
     x, y = page_middle(mac)
-    mac.wait_for_function("() => { const t = whiteboard.text; return t.docSizes && t.docSizes.sizes; }")
+    mac.wait_for_function("() => __t.bodySizesKnown()")
     type_at(mac, x, y, "答：")
     wait_text(other, "答：")
     assert texts(other)[0]["fs"] == 11
@@ -555,7 +524,9 @@ def test_text_next_to_handwriting_matches_its_height(browser, server):
 
 def test_zooming_in_makes_new_text_smaller_on_the_board_but_the_same_on_screen(browser, server):
     mac, other = open_pages(browser, server.port)
-    mac.evaluate("() => { whiteboard.zoom(2); }")
+    for _ in range(3):
+        mac.keyboard.press("ControlOrMeta+=")  # 每次 1.25 倍
+    assert scale(mac) > 1.9
     mac.click(TEXT_MAC)
     type_at(mac, 500, 400, "小")
     wait_text(other, "小")
@@ -573,15 +544,14 @@ def test_new_text_on_a_dark_page_is_white(browser, server):
     mac.click(TEXT_MAC)
     x, y = page_middle(mac)
     mac.wait_for_function(
-        "([x, y]) => { const c = whiteboard.renderer.base; const r = c.width / whiteboard.renderer.viewW; "
-        "const s = whiteboard.input.stage.getBoundingClientRect(); "
+        "([x, y]) => { const c = document.getElementById('base'); const s = c.getBoundingClientRect(); const r = c.width / s.width; "
         "const d = c.getContext('2d').getImageData(Math.round((x - s.left) * r), Math.round((y - s.top) * r), 1, 1).data; "
         "return d[0] < 80 && d[2] < 100; }",
         arg=[x, y],
     )  # 页面图片画出来了
     type_at(mac, x, y, "标题")
     wait_text(other, "标题")
-    assert other.evaluate("() => whiteboard.state.strokes[0].color") == "#ffffff"
+    assert texts(other)[0]["color"] == "#ffffff"
 
 
 # ------------------------------------------------------------------- iPad
@@ -655,7 +625,7 @@ def test_pencil_writing_inside_the_box_goes_to_the_box_not_the_board(browser, se
     ipad.keyboard.type("学")
     ipad.keyboard.press("Escape")
     wait_text(mac, "力学")
-    assert mac.evaluate("() => whiteboard.state.strokes.filter((s) => s.tool !== 'text').length") == 0
+    assert stroke_count(mac) == 1  # 只有那个文字框
 
 
 # ------------------------------------------------------------------- 编辑器里垫着的换行
@@ -703,15 +673,9 @@ def test_the_editor_ignores_the_placeholder_break_webkit_puts_inside_a_span(brow
         assert (got["text"], got["bold"]) == (text, bold), html
 
 
-# 文字框在屏幕上画出来的深色像素数（只数框里那一块）
-INK_IN_BOX = """() => { const s = whiteboard.state.strokes.find((s) => s.tool === 'text'); if (!s) return -1;
-  const b = whiteboard.strokeBBox(s); const c = document.getElementById('base');
-  const k = c.width / c.getBoundingClientRect().width;
-  const [a, z] = [whiteboard.viewport.toScreen(b.x0, b.y0), whiteboard.viewport.toScreen(b.x1, b.y1)];
-  const d = c.getContext('2d').getImageData(Math.round(a[0] * k), Math.round(a[1] * k),
-    Math.max(1, Math.round((z[0] - a[0]) * k)), Math.max(1, Math.round((z[1] - a[1]) * k))).data;
-  let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] < 300 && d[i + 3] > 200) n++;
-  return n; }"""
+def ink_in_box(page):
+    """第一个文字框那一块屏幕上有多少深色像素。"""
+    return screen.ink(page, box_on_screen(page))
 
 
 @pytest.mark.webkit
@@ -724,41 +688,32 @@ def test_a_device_that_opens_the_board_later_draws_the_text_already_on_it(browse
     mac.keyboard.type("牛顿第二定律")
     mac.keyboard.press("Escape")
     mac.mouse.click(900, 650)
-    mac.wait_for_function("() => !whiteboard.renderer.fullDirty && !whiteboard.renderer.dirty")
-    on_mac = mac.evaluate(INK_IN_BOX)
+    on_mac = ink_in_box(mac)
     assert on_mac > 100
     ipad = open_touch(browser, server.port, picker=True)
-    ipad.wait_for_function("() => whiteboard.state.strokes.some((s) => s.tool === 'text')")
-    ipad.evaluate(
-        "() => { const s = whiteboard.state.strokes[0]; const v = whiteboard.viewport;"
-        " v.x = 200 - s.p[0] * v.scale; v.y = 200 - s.p[1] * v.scale; whiteboard.renderer.requestFull(); }"
-    )
-    ipad.wait_for_function("() => !whiteboard.renderer.fullDirty && !whiteboard.renderer.dirty")
-    assert ipad.evaluate(INK_IN_BOX) > on_mac * 0.5
+    ipad.wait_for_function("() => __t.texts().length > 0")
+    ipad.evaluate("() => { const [{ p }] = __t.texts(); __t.lookAt((p[0] + p[3]) / 2, (p[1] + p[4]) / 2); }")
+    assert ink_in_box(ipad) > on_mac * 0.5
 
 
 def test_a_text_box_that_did_not_draw_is_reported_to_the_mac(browser, server):
     """iPad 上先有的文字框不显示，模拟器重现不出来（用户 2026-12-13）：页面自己查出没画出来的框，送进 Mac 的日志。
-    灰盒：用 setHidden 让它画不出来，这是测试才有的入口。"""
+    灰盒：用 probe.js 的 hideTexts 让它画不出来，再请页面自己查一遍。"""
     mac = open_mac(browser, server.port)
     mac.click(TEXT_MAC)
     drag(mac, (300, 200), (600, 300))
     mac.keyboard.type("牛顿第二定律")
     mac.keyboard.press("Escape")
     mac.mouse.click(900, 650)
-    mac.wait_for_function("() => !whiteboard.renderer.fullDirty && !whiteboard.renderer.dirty")
+    mac.wait_for_function("() => __t.drawn()")
     # 画出来的时候不报
-    assert mac.evaluate("() => whiteboard.text.auditDrawn()") == []
+    assert mac.evaluate("() => __t.missingTexts()") == 0
     with mac.expect_request(
         lambda r: r.url.endswith("/api/debug") and "没画出来" in (r.post_data or ""), timeout=5000
     ) as sent:
-        mac.evaluate(
-            "() => { const s = whiteboard.state.strokes.find((s) => s.tool === 'text');"
-            " whiteboard.renderer.setHidden([s.id]); whiteboard.renderer.requestFull(); }"
-        )
-        mac.wait_for_function("() => !whiteboard.renderer.fullDirty && !whiteboard.renderer.dirty")
-        missing = mac.evaluate("() => whiteboard.text.auditDrawn()")
-    assert len(missing) == 1
+        mac.evaluate("() => __t.hideTexts()")
+        mac.wait_for_function("() => __t.drawn()")
+        assert mac.evaluate("() => __t.missingTexts()") == 1
     body = sent.value.post_data
     assert '"missing":1' in body and '"len":6' in body
 
@@ -780,22 +735,21 @@ def test_board_settings_turn_the_text_tool_off_and_the_text_stays(browser, serve
     mac.keyboard.press("Escape")
     # 正在用文字工具：换回钢笔，「文字」按钮不见了
     mac.wait_for_selector(TEXT_MAC, state="hidden")
-    assert mac.evaluate("() => whiteboard.tool.tool") == "pen"
+    assert mac.get_attribute(PEN_MAC, "aria-checked") == "true"
     assert mac.locator(f'{STRIP} button[aria-label^="字号"]').count() == 0
     # T 键不管用
     mac.mouse.click(900, 650)
     mac.keyboard.press("t")
-    assert mac.evaluate("() => whiteboard.tool.tool") == "pen"
+    assert mac.get_attribute(PEN_MAC, "aria-checked") == "true"
     # 双击字不会编辑，字还在、照常画出来
     mac.mouse.dblclick(400, 230)
     assert mac.locator(EDITOR).count() == 0 or mac.locator(EDITOR).is_hidden()
-    mac.wait_for_function("() => !whiteboard.renderer.fullDirty && !whiteboard.renderer.dirty")
-    assert mac.evaluate(INK_IN_BOX) > 100
+    assert ink_in_box(mac) > 100
     # 另一台设备不受影响
     assert other.locator(TEXT_MAC).is_visible()
     # 这台设备记住：重新打开还是关着
     mac.reload()
-    mac.wait_for_function("() => whiteboard.state.strokes.some((s) => s.tool === 'text')")
+    mac.wait_for_function("() => __t.texts().length > 0")
     assert mac.locator(TEXT_MAC).is_hidden()
     mac.click('#topbar button[aria-label="白板设置"]')
     assert not mac.is_checked(TEXT_SWITCH)
@@ -809,12 +763,11 @@ def test_the_ipad_picker_turns_the_text_tool_off_and_closes_the_gap(browser, ser
     ipad.click(TEXT_PK)
     width = "() => document.querySelector('#pk-host .pk-bar').getBoundingClientRect().width"
     before = ipad.evaluate(width)
-    ipad.click("#pk-host button[data-act='more']")
-    row = ipad.locator("#pk-host .pk-pop [data-toggle='textTool']")
-    assert row.locator(".pk-switch").get_attribute("aria-checked") == "true"
-    row.click()
+    switch = more_switch(ipad, "文字工具")
+    assert switch.is_checked()
+    switch.click()
     ipad.wait_for_selector(TEXT_PK, state="hidden")
-    assert ipad.evaluate("() => whiteboard.tool.tool") == "pen"
+    assert ipad.evaluate("() => __t.tool()") == "pen"
     # 那一格的空位收掉：长条和外面的胶囊都短了，尺子紧挨着套索
     after = ipad.evaluate(width)
     assert after < before - 30, (before, after)
@@ -840,7 +793,7 @@ def test_the_trash_in_the_format_bar_deletes_a_selected_box(browser, server):
     trash = tablet.locator('.text-format button[aria-label="删除"]')
     assert trash.is_visible()
     trash.click()
-    other.wait_for_function("() => !whiteboard.state.strokes.some((s) => s.tool === 'text')")
+    other.wait_for_function("() => __t.texts().length === 0")
     tablet.keyboard.press("Meta+Z")
     wait_text(other, "牛顿第二定律")
     # 打字时格式条上没有删除
@@ -862,11 +815,11 @@ def test_right_click_on_text_offers_edit_copy_and_delete_with_any_tool(browser, 
     assert labels == ["编辑文字", "剪切", "拷贝", "复制", "删除"]
     # 复制：旁边多一个一样的框
     mac.click(MENU_ITEM.format("复制"))
-    other.wait_for_function("() => whiteboard.state.strokes.filter((s) => s.tool === 'text').length === 2")
+    other.wait_for_function("() => __t.texts().length === 2")
     # 删除
     mac.mouse.click((x0 + x1) / 2, (y0 + y1) / 2, button="right")
     mac.click(MENU_ITEM.format("删除"))
-    other.wait_for_function("() => whiteboard.state.strokes.filter((s) => s.tool === 'text').length === 1")
+    other.wait_for_function("() => __t.texts().length === 1")
     # 编辑文字：进入编辑，光标在框里
     x0, y0, x1, y1 = box_on_screen(mac)
     mac.mouse.click((x0 + x1) / 2, (y0 + y1) / 2, button="right")
@@ -885,7 +838,7 @@ def test_copy_a_box_with_command_c_and_paste_it(browser, server):
     mac.click('#toolbar button[aria-label="选择"]')
     mac.mouse.move(700, 600)
     mac.keyboard.press("Meta+V")
-    other.wait_for_function("() => whiteboard.state.strokes.filter((s) => s.tool === 'text').length === 2")
+    other.wait_for_function("() => __t.texts().length === 2")
 
 
 def test_right_click_on_text_on_a_document_page_shows_the_text_menu(browser, server):
@@ -934,7 +887,7 @@ def test_tool_letters_type_into_a_text_box_instead_of_switching_tools(browser, s
     mac.keyboard.type("Help me plan")
     mac.keyboard.press("Escape")
     wait_text(mac, "Help me plan")
-    assert mac.evaluate("() => whiteboard.tool.tool") == "text"
+    assert mac.get_attribute(TEXT_MAC, "aria-checked") == "true"
 
 
 def test_a_finger_tap_selects_a_box_with_any_tool_and_its_trash_deletes_it(browser, server):
@@ -944,7 +897,7 @@ def test_a_finger_tap_selects_a_box_with_any_tool_and_its_trash_deletes_it(brows
     typed_box(mac, ipad)
     mac.mouse.click(900, 650)
     mac.wait_for_selector(SELECTION, state="hidden")
-    assert ipad.evaluate("() => whiteboard.input.tool") != "text"
+    assert ipad.evaluate("() => __t.tool()") == "pen"
     x0, y0, x1, y1 = box_on_screen(ipad)
     finger_hold(ipad, (x0 + x1) / 2, (y0 + y1) / 2, 80)
     ipad.wait_for_selector(SELECTION, state="visible")
@@ -955,7 +908,7 @@ def test_a_finger_tap_selects_a_box_with_any_tool_and_its_trash_deletes_it(brows
     trash = ipad.locator(f'{BAR} button[aria-label="删除"]')
     trash.wait_for(state="visible")
     trash.tap()
-    mac.wait_for_function("() => !whiteboard.state.strokes.some((s) => s.tool === 'text')")
+    mac.wait_for_function("() => __t.texts().length === 0")
     ipad.wait_for_selector(SELECTION, state="hidden")
     before = stroke_count(ipad)
     pencil_stroke(ipad, [(400, 500), (480, 540), (560, 520)])
@@ -972,10 +925,10 @@ OVERLAPS = """(selectors) => {
 
 
 def test_the_format_bar_never_covers_the_buttons_at_the_top_of_the_ipad(browser, server):
-    """文字框靠近屏幕顶边时，框上方的格式条不能盖住左上角的返回按钮、右上角那组按钮：上面不够就放到框下面。"""
+    """文字框靠近屏幕顶边时，框上方的格式条不能盖住左上角一条：上面不够就放到框下面。"""
     ipad = open_touch(browser, server.port, picker=True)
     enable_pk_picker(ipad)
-    corners = ["#topleft", "#topright"]
+    corners = ["#topleft"]
     ipad.click(TEXT_PK)
     # 上面还有地方放格式条，但那里是返回按钮
     pen_drag(ipad, (30, 80), (300, 130))
@@ -986,7 +939,7 @@ def test_the_format_bar_never_covers_the_buttons_at_the_top_of_the_ipad(browser,
     ipad.keyboard.press("Escape")
     ipad.wait_for_selector(SELECTION, state="visible")
     assert ipad.evaluate(OVERLAPS, corners) == []
-    # 右上角：一段字往右写到那组按钮底下
+    # 右上角：现在那里什么都没有，格式条照常放
     draw(ipad, [(600, 600)])
     ipad.wait_for_selector(SELECTION, state="hidden")
     pen_drag(ipad, (900, 80), (1150, 130))
