@@ -152,6 +152,12 @@ CASES = {
         content=BLOCK + b" /OC /L BDC 0 1 1 rg 200 200 90 90 re f",
         more=[b"<</Type/OCG/Name(L)>>"],
     ),
+    "stream-cut-off": raw_pdf(  # 压缩的数据只剩一个头，什么都解不出来
+        MEDIA,
+        common=b"/Resources<<>>/Contents[3 0 R 100 0 R]",
+        content=BLOCK,
+        more=[stream(zlib.compress(BIG)[:2]).replace(b"<<", b"<</Filter/FlateDecode", 1)],
+    ),
     "no-streams": raw_pdf(MEDIA, common=b"/Resources<<>>/Contents[]"),
     "no-contents": raw_pdf(MEDIA, common=b"/Resources<<>>"),
     "contents-missing-object": raw_pdf(MEDIA, common=b"/Resources<<>>/Contents 99 0 R"),
@@ -344,6 +350,31 @@ def test_a_large_drawing_is_scanned_in_one_go(monkeypatch):
     drawing = b"q\n" + b"10.5 20 m 300 400.25 l S\n" * 20000 + b"1 2 3 4 re f\nQ\n"
     assert pagecontent.ending(drawing).tidy
     assert len(calls) == 3
+    calls.clear()  # 文字多的页：一长串 TJ 一次跳过
+    text = b"BT\n" + b"1 0 0 1 9 9 Tm [(He\\)llo)-20(w q)3<51>]TJ\n" * 1000 + b"ET\n"
+    assert pagecontent.ending(text).tidy
+    assert len(calls) < 10
+
+
+def test_scanning_hostile_content_takes_no_longer():
+    """故意写得让正则反复试的内容：步数跟着长度走，不会成倍地涨（涨的话这里永远跑不完）。"""
+    for piece in (
+        b"/a1",
+        b"/a1 ",
+        b"1 ",
+        b"Td",
+        b"Td 1",
+        b"(a)/a1 ",
+        b"[(a)1 ",
+        b"(\\",
+        b"[<1>",
+        b"(a",
+        b"<",
+        b"BI /W 1 ",
+        b"m ",
+    ):
+        pagecontent.ending(b"(x)" + piece * 3000 + b"!")
+        pagecontent.ending(b"BI " + piece * 3000 + b"!")
 
 
 def test_a_page_wrapped_once_is_not_wrapped_again(tmp_path):
@@ -372,6 +403,9 @@ SNIPPETS = [
     b"200 100 m 260 160 l 300 90 l f",
     b"(q Q (Q) \\( q) Tj",
     b"[(Q) 5 <51> (q)] TJ",
+    b"[(q (Q) \\) q)-1.5<71>] TJ",
+    b"[(q) Q] TJ",
+    b"((q) Q) Tj",
     b"<</K[/q (Q)]>> pop",
     b"/q gs",
     b"% Q Q q\n",

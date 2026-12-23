@@ -617,7 +617,9 @@ def _unpacked(stream) -> Optional[bytes]:
         data = engine.decompress(stream._data, MAX_CONTENT)
     except zlib.error:  # 忽略：数据坏了，调用的 _decoded 会记日志
         return None
-    return None if engine.unconsumed_tail else data
+    if engine.unconsumed_tail or not (data or engine.eof):  # 太大，或者没有结尾又什么都没解出来
+        return None
+    return data
 
 
 def _isolated(streams: Sequence[Any], parts: Optional[Sequence[bytes]], box, resources, shared: bool):
