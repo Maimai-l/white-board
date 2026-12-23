@@ -17,8 +17,10 @@ import os
 import socket
 import threading
 import time
+from collections import deque
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Deque, Dict, Iterator, Optional
 
 try:
     import fcntl
@@ -52,6 +54,25 @@ class _Held:
 
 _guard = threading.Lock()
 _held: Dict[str, _Held] = {}
+# 垃圾回收时要放开的锁。回收可能就发生在拿着 _guard 的线程里，不能在那时等 _guard
+_dropped: "Deque[DirLock]" = deque()
+
+
+@contextmanager
+def _exclusive() -> Iterator[None]:
+    with _guard:
+        yield
+    _release_dropped()
+
+
+def _release_dropped() -> None:
+    """放开排着队的锁。别的线程（或者被回收打断的自己）拿着 _guard 时不等，由它做完之后来放。"""
+    while _dropped and _guard.acquire(blocking=False):
+        try:
+            while _dropped:
+                _dropped.popleft()._release()
+        finally:
+            _guard.release()
 
 
 class DirLock:
@@ -65,15 +86,23 @@ class DirLock:
         return self._key is not None
 
     def release(self) -> None:
-        with _guard:
-            key, self._key = self._key, None
-            held = _held.get(key) if key is not None else None
-            if held is None:
-                return
-            held.count -= 1
-            if held.count == 0:
-                del _held[key]
-                os.close(held.fd)  # 关掉文件就放开了锁
+        with _exclusive():
+            self._release()
+
+    def drop(self) -> None:
+        """给垃圾回收的收尾用：不等待，马上或者稍后放开。"""
+        _dropped.append(self)
+        _release_dropped()
+
+    def _release(self) -> None:
+        key, self._key = self._key, None
+        held = _held.get(key) if key is not None else None
+        if held is None:
+            return
+        held.count -= 1
+        if held.count == 0:
+            del _held[key]
+            os.close(held.fd)  # 关掉文件就放开了锁
 
 
 def acquire(root: Path, wait: float = LOCK_WAIT) -> DirLock:
@@ -82,7 +111,7 @@ def acquire(root: Path, wait: float = LOCK_WAIT) -> DirLock:
     path = Path(root) / LOCK_NAME
     deadline = time.monotonic() + wait
     while True:
-        with _guard:
+        with _exclusive():
             held = _held.get(key)
             if held is not None:
                 held.count += 1

@@ -330,7 +330,7 @@ class FileStorage:
         self.boards_dir = self.root / "boards"
         self.boards_dir.mkdir(parents=True, exist_ok=True)
         self._lock = dirlock.acquire(self.root, lock_wait)
-        weakref.finalize(self, self._lock.release)
+        weakref.finalize(self, self._lock.drop)
         self.convert_meta = convert_meta
         self.convert_copy = convert_copy
         self.allow_src = allow_src

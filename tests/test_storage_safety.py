@@ -13,6 +13,7 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import urllib.request
 import zlib
 from contextlib import asynccontextmanager
@@ -98,9 +99,14 @@ def test_a_second_app_on_the_same_directory_does_not_start(tmp_path):
         return process, port
 
     def wait_ready(process):
-        for line in process.stdout:
-            if line.startswith("按 Ctrl+C"):
-                return
+        limit = threading.Timer(60, process.kill)  # 起不来时读输出会一直等
+        limit.start()
+        try:
+            for line in process.stdout:
+                if line.startswith("按 Ctrl+C"):
+                    return
+        finally:
+            limit.cancel()
         raise AssertionError("没有启动")
 
     first, port = start()

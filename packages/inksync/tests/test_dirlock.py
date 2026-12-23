@@ -87,6 +87,28 @@ def test_a_storage_that_is_dropped_without_closing_frees_the_lock(tmp_path):
     assert str(tmp_path) not in {os.path.realpath(key) for key in dirlock._held}
 
 
+def test_garbage_collected_while_another_directory_is_being_locked(tmp_path):
+    """回收可能发生在加锁的过程中、同一个线程里：那时放开旧的锁不能等自己，也不能漏放。"""
+    script = (
+        "import gc, sys\n"
+        "sys.path.insert(0, sys.argv[1])\n"
+        "from pathlib import Path\n"
+        "from inksync import dirlock\n"
+        "from inksync.storage import FileStorage\n"
+        "root = Path(sys.argv[2])\n"
+        "gc.disable()\n"
+        "store = FileStorage(root / 'old')\n"
+        "store.itself = store\n"  # 有引用环，只有垃圾回收才会清掉
+        "del store\n"
+        "real = dirlock._try_lock\n"
+        "dirlock._try_lock = lambda path: (gc.collect(), real(path))[1]\n"
+        "new = FileStorage(root / 'new')\n"
+        "print(len(dirlock._held), new._lock.locked)\n"
+    )
+    done = subprocess.run([sys.executable, "-c", script, PACKAGE, str(tmp_path)], capture_output=True, timeout=20)
+    assert done.stdout.split() == [b"1", b"True"], done.stderr
+
+
 @pytest.mark.parametrize("code", [errno.ENOTSUP, errno.ENOLCK, errno.EINVAL])
 def test_a_disk_without_locks_opens_anyway(tmp_path, monkeypatch, caplog, code):
     """有些网络盘不支持 flock。"""
