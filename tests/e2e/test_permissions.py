@@ -5,25 +5,14 @@
 
 from __future__ import annotations
 
+from e2e.more import more_items
 from e2e.support import TABLET_UA, as_native, open_mac, open_touch, prepare, serve_with_perms, wait_online
 
-# 顶栏（Mac）或左右上角（触摸设备）里的入口；触摸设备上第一个是连接状态，不算
+# Mac 顶栏里的入口
 ENTRIES = (
-    "() => [...document.querySelectorAll('#topbar .bar-l button, #topleft button, #topright button')]"
-    ".filter(b => b.id !== 'status' || document.documentElement.dataset.chrome === 'bar')"
+    "() => [...document.querySelectorAll('#topbar .bar-l button, #topright button')]"
     ".map(b => b.getAttribute('aria-label') || b.title)"
 )
-MORE_LABELS = "() => [...document.querySelectorAll('.menu .menu-label')].map(n => n.textContent)"
-
-
-def more_menu(page):
-    """点工具栏上的更多，返回菜单里的各项，再关上。"""
-    page.click('#toolbar button[title="更多"]')
-    page.wait_for_selector(".menu")
-    labels = page.evaluate(MORE_LABELS)
-    page.keyboard.press("Escape")
-    page.wait_for_selector(".menu", state="detached")
-    return labels
 
 
 def test_permission_switches_are_separate(browser, server):
@@ -84,13 +73,13 @@ def test_the_ui_only_draws_the_entries_it_is_allowed(browser, server):
     assert mac.evaluate(ENTRIES) == []
 
 
-def test_clear_is_missing_from_the_more_menu_without_the_permission(browser, server):
-    """没给清空权限的设备，更多菜单里没有清空白板（权限放开时直接出现）。"""
+def test_clear_is_missing_from_more_without_the_permission(browser, server):
+    """没给清空权限的设备，「更多」里没有清空白板（权限放开时直接出现）。"""
     ipad = open_touch(browser, server.port)
-    assert "清空白板…" in more_menu(ipad)
+    assert "清空白板…" in more_items(ipad)
 
     serve_with_perms(ipad, "export manage settings")
-    assert "清空白板…" not in more_menu(ipad)
+    assert "清空白板…" not in more_items(ipad)
     assert ipad.locator('#toolbar button[aria-label="撤销"]').count() == 1  # 别的按钮照旧
 
 
@@ -104,13 +93,13 @@ def test_permission_changes_update_a_connected_page(browser, server, monkeypatch
     wait_online(page)
     library = 'button[aria-label="白板库"]'
     assert page.query_selector(library) is None
-    assert "清空白板…" not in more_menu(page)
+    assert "清空白板…" not in more_items(page)
 
     server.config.set_remote_permission("manage", True)
     server.config.set_remote_permission("clear", True)
     server.refresh_permissions()
     page.wait_for_selector(library)
-    assert "清空白板…" in more_menu(page)
+    assert "清空白板…" in more_items(page)
 
     server.config.set_remote_permission("manage", False)
     server.refresh_permissions()

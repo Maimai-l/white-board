@@ -6,12 +6,11 @@
 
 from __future__ import annotations
 
+from e2e.more import more_checked, more_pick
 from e2e.support import (
     PICKER,
     TABLET_UA,
     enable_pk_picker,
-    more_checked,
-    more_pick,
     new_page,
     open_pages,
     reload,
@@ -22,7 +21,7 @@ from e2e.support import (
 UNDO = "#pk-host button[data-act='undo']"
 REDO = "#pk-host button[data-act='redo']"
 MORE = "#pk-host button[data-act='more']"
-SWITCH = "#pk-host .pk-pop[data-open] [data-toggle='shapeLines']"
+SWITCH = "#pk-host .pk-pop[data-open] input[aria-label='形状识别']"
 
 # 一笔：[[x, y, 相对落笔的毫秒数], ...]，第一个落笔、最后一个抬笔，全在一次 evaluate
 # 里派发完——中间没有渲染帧，按真实时间补判停顿的那条路不会插进来。
@@ -105,11 +104,9 @@ def close_menu(ipad):
 def set_shapes(ipad, on):
     """在笔具盘「更多」里把形状识别拨到 ``on``。"""
     open_menu(ipad)
-    if ipad.get_attribute(f"{SWITCH} .pk-switch", "aria-checked") != str(on).lower():
+    if ipad.is_checked(SWITCH) != on:
         ipad.click(SWITCH)
-    ipad.wait_for_function(
-        f"() => document.querySelector(\"{SWITCH} .pk-switch\").getAttribute('aria-checked') === '{str(on).lower()}'"
-    )
+    ipad.wait_for_function("([sel, on]) => document.querySelector(sel).checked === on", arg=[SWITCH, on])
     close_menu(ipad)
 
 
@@ -167,7 +164,7 @@ def test_the_switch_turns_it_off(browser, server):
     reload(ipad)
     enable_pk_picker(ipad)
     open_menu(ipad)
-    assert ipad.get_attribute(f"{SWITCH} .pk-switch", "aria-checked") == "true"
+    assert ipad.is_checked(SWITCH)
     close_menu(ipad)
 
     set_shapes(ipad, False)
@@ -256,7 +253,7 @@ def stroke_count_both(mac, ipad):
 
 
 def test_the_plain_toolbar_on_other_tablets_has_the_switch(browser, server):
-    """别的平板用的是普通工具栏：开关和手指书写一起放在更多菜单里，打着勾就是开着。"""
+    """别的平板用的是普通工具栏：开关和用手指绘图一起放在「更多」里。"""
     tablet = new_page(browser, user_agent=TABLET_UA, touch=True)
     tablet.goto(f"http://127.0.0.1:{server.port}/?role=ipad")
     wait_online(tablet)

@@ -1,0 +1,63 @@
+"""谁能做什么：请求来自哪台设备、有哪几项权限。路由只从这里问，换判断办法时只改这里。"""
+
+from __future__ import annotations
+
+from typing import Callable, FrozenSet
+
+from aiohttp import web
+from inksync import Principal
+
+from .. import netinfo
+from ..config import REMOTE_PERMISSIONS, Config
+from ..hub import Hub
+from .common import CONFIG_KEY, HUB_KEY, SPACES_KEY
+
+# 怎么判断权限，由 server.create_app 放进 app（平时就是下面的 permissions）
+PERMISSIONS_KEY: "web.AppKey[Callable[[web.Request], FrozenSet[str]]]" = web.AppKey("permissions")
+
+
+def permissions(request: web.Request) -> FrozenSet[str]:
+    """这个请求被允许做哪几件事。
+
+    本机全给；局域网上的别的设备默认什么都不给，只能写字——换白板、改设置、
+    导出都走不通。判断看的是 TCP 对端地址，不是 ``?role=`` 或者握手里那个
+    role：那两样客户端想填什么填什么。要放开哪一项，在 Mac 的白板设置里
+    一项一项开，见 ``config.REMOTE_PERMISSIONS``。
+
+    检查更新和选存储目录不在这里：它们走 pywebview 的本地接口，别的设备本来
+    就够不着。
+    """
+    if netinfo.is_local_request(request):
+        return frozenset(REMOTE_PERMISSIONS)
+    config: Config = request.app[CONFIG_KEY]
+    return frozenset(name for name, on in config.remote_permissions.items() if on)
+
+
+def granted(request: web.Request) -> FrozenSet[str]:
+    """这个 app 上，这个请求有哪几项权限。路由都问它，不直接调 :func:`permissions`。"""
+    return request.app[PERMISSIONS_KEY](request)
+
+
+def authenticate(request: web.Request) -> Principal:
+    """连接的身份：是否本机，以及四项权限（docs/protocol.md「权限」）。"""
+    return Principal(
+        id=None,
+        local=netinfo.is_local_request(request),
+        address=getattr(request, "remote", None) or "",
+        attrs={"perms": granted(request)},
+    )
+
+
+def require(request: web.Request, permission: str) -> None:
+    if permission not in granted(request):
+        raise web.HTTPForbidden(text="这台设备没有这个权限")
+
+
+async def refresh_permissions(app: web.Application) -> None:
+    """Mac 上改了其他设备的权限：已连接的设备立即按新设置生效，界面入口随之更新。"""
+    hub: Hub = app[HUB_KEY]
+    changed = await hub.core.reauthenticate(authenticate)
+    await hub.send_perms(changed)
+    for name, space in app[SPACES_KEY].hubs().items():
+        if name:
+            await space.reauthenticate(authenticate)

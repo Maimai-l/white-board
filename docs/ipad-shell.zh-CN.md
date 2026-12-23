@@ -89,7 +89,7 @@ cd ipad && xcodegen generate
 | 入口 | 行为 |
 |---|---|
 | iOS「设置」App 中外壳页面的「重新查找 Mac」开关 | 外壳下次启动或回到前台时，清除已保存的地址，复位该开关，并开始 Bonjour 查找。 |
-| 白板页面右上角连接状态面板中的「换一台 Mac」按钮（白板库「设置」的「连接」中也有） | 网页向外壳发送 `rediscover`（5.2 节）。 |
+| 白板页面左上角连接图标的面板中的「换一台 Mac…」（白板库「设置」的「连接」中也有） | 网页向外壳发送 `rediscover`（5.2 节）。 |
 
 用户主动要求切换时，即使只找到一台 Mac，外壳也会列出来由用户确认，以免自动连回原来的 Mac。白板页面仍在加载状态时，从开始查找到列出、找不到，状态页上一直有「取消」按钮，点按回到原来的白板。
 
@@ -115,7 +115,7 @@ cd ipad && xcodegen generate
 
 页面的加载方式：
 
-- 页面地址为 `http://<主机名>.local:<端口><路径>`，路径取自 TXT 记录的 `path`，默认为 `/?role=ipad`。`role=ipad` 使白板服务端返回 iPad 界面（`whiteboard/server.py` 的 `detect_role`）。主机名和端口取自 Bonjour 服务的 TXT 记录（8.4 节）。
+- 页面地址为 `http://<主机名>.local:<端口><路径>`，路径取自 TXT 记录的 `path`，默认为 `/?role=ipad`。`role=ipad` 使白板服务端返回 iPad 界面（`whiteboard/routes/pages.py` 的 `detect_role`）。主机名和端口取自 Bonjour 服务的 TXT 记录（8.4 节）。
 - 每次加载都忽略本地缓存。时限由外壳自己计：5 秒内没有收到页面的第一个字节，或收到之后 10 秒页面还没有运行起来，就停止加载。后一个时限每超时一次加倍，最长 40 秒，网速很慢时也能加载完。`WKWebView` 自己的时限不可用：页面到了、脚本没有回音时，它要等 60 秒才报告（在 macOS 14.5 上测得）。
 - 页面加载完成，或网页发来握手（5.2 节）时，状态页收起。
 - 加载失败、找不到 Mac 时，外壳显示「找不到 Mac」和「重试」按钮，原因写进日志。后台继续查找，并每隔几秒问一次原来的地址，Mac 回来后自动连接；回到前台时马上再试一次。从未连接过这台 Mac 时，说明文字改为第 3 步的操作方法。
@@ -343,7 +343,7 @@ window.whiteboardShell && window.whiteboardShell.hello({"shellVersion": "1.3.0",
 - 外壳处于 `active` 状态时，`#stage` 上 Safari 的 `pointerType === "pen"` 事件不参与书写。这些事件仍用于更新手掌屏蔽的计时、作为坐标偏差的对比基准（7.4 节），以及驱动 0.9.43 版外壳的补救逻辑（12 节 Q2）。手指和鼠标的 pointer 事件照常处理。
 - `down` 时，网页用 `document.elementFromPoint` 判断落点。落点元素不在 `#stage` 内时，整次落笔都不处理，由界面控件自己的点击事件处理。因此 Pencil 仍可以点击工具栏和笔具盘上的按钮。
 - 预测采样点只绘制在实时层上，不写入笔画，也不发送给其他设备。
-- 在外壳中，页面按 iPad 处理：显示笔具盘；右上角的连接状态面板中另有「换一台 Mac」，不需要任何权限。「白板设置」按钮和在浏览器中一样，只在有「设置白板」权限时显示。
+- 在外壳中，页面按 iPad 处理：显示笔具盘；左上角连接图标的面板中另有「换一台 Mac…」，不需要任何权限。「白板设置」按钮和在浏览器中一样，只在有「设置白板」权限时显示。
 
 ### 7.2 压感
 
@@ -449,7 +449,7 @@ iPad 打开安装页的方式与获取描述文件的方式相同：在 Mac 窗�
 
 外壳跟着 Mac 走：Mac 应用附带的外壳比自己新，就不问用户，直接交给 TrollStore 安装（2026-12-21 起；以前是弹窗问，用户不点就一直停在旧版）。
 
-手动更新：外壳里点右上角的连接状态，「iPad App」一组写着 Mac 带的是哪一版，「更新」是一个 `apple-magnifier://install?url=…/ipad/Whiteboard.ipa` 链接。外壳把非网页链接交给系统打开，所以比这个入口早的外壳也能用它更新。白板库「设置」里的「连接」用的是同一块内容。Mac 没带外壳（从源码运行）时没有这一组。
+手动更新：外壳里点左上角的连接图标，「iPad App」一行写着 Mac 带的是哪一版，「更新」是一个 `apple-magnifier://install?url=…/ipad/Whiteboard.ipa` 链接。外壳把非网页链接交给系统打开，所以比这个入口早的外壳也能用它更新。白板库「设置」里的「连接」用的是同一块内容。Mac 没带外壳（从源码运行）时没有这一组。
 
 服务端接口（不需要任何权限，`Cache-Control: no-store`）：
 
@@ -619,7 +619,7 @@ Q2 的结论与措施：
 |---|---|
 | 外壳（第 4 节） | `ipad/Whiteboard/`：`AppDelegate.swift`（窗口、URL scheme、回到前台），`PencilCapture.swift`（4.2、5.1），`ConnectionPlan.swift`（4.1 的每一步怎么走，用例在 `ipad/Tests/`），`ShellViewController.swift`（4.1、4.1.1、4.3、5.2、8.3），`StatusView.swift`（查找、列表、错误页面），`MacDiscovery.swift`（Bonjour 查找、更新检查），`MacAddress.swift`（地址、本机保存、版本比较），`Settings.bundle`（「重新查找 Mac」、版本号、当前 Mac），`Info.plist`；`ipad/project.yml`、`ipad/make_icon.py` |
 | 网页（第 7 节） | `input.js` 的外壳输入部分（输入来源、坐标偏差、估计属性更新、预测），`shell-fallback.js`（0.9.43 版外壳的补救逻辑），`shell.js`（握手），`recorder.js`（7.3），`perf.js`（7.4），`ui.js`（外壳中的笔具盘），`ui-settings.js`（「连接其他设备」面板中的安装页二维码、iPad 上的连接状态和「换一台 Mac」），`exporter.js`（4.1.1） |
-| Mac 端服务（第 8 节） | `whiteboard/ipadshell.py`（`/ipad`、`/ipad/version`、`/ipad/Whiteboard.ipa`），`whiteboard/server.py` 中的路由，`netinfo.BonjourService`（8.4），`runner.py`，`run.py`（`--no-bonjour`） |
+| Mac 端服务（第 8 节） | `whiteboard/ipadshell.py`（`/ipad`、`/ipad/version`、`/ipad/Whiteboard.ipa`），`whiteboard/routes/shell.py` 中的路由，`netinfo.BonjourService`（8.4），`runner.py`，`run.py`（`--no-bonjour`） |
 | 构建（8.1 节） | `.github/workflows/ci.yml` 的 `ipad` 和 `package` 任务；`packaging/whiteboard.spec`；`packaging/smoke_ipad.py`（检查打包后的应用能提供 IPA 和安装页） |
 | 测试 | `tests/e2e/test_shell_input.py`（网页端，含 A2、A4），`tests/test_ipadshell.py`（安装页、版本接口、Bonjour 注册、接口版本范围、下载处理） |
 
