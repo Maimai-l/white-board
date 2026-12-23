@@ -50,7 +50,7 @@ def test_an_update_replaces_the_old_page_images(browser, make_server, monkeypatc
     wait_color(page, RED)
 
     first.stop()
-    page.wait_for_function("() => !whiteboard.net.online")
+    page.wait_for_function("() => !__t.online()")
     wait_color(page, RED)  # 断着的时候旧图照样看得见
 
     draw_pages_in(monkeypatch, BLUE, 2)

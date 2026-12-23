@@ -740,6 +740,7 @@ whiteboard/
   doc_pages.py  inserting and deleting blank pages in document boards
   inkpdf.py     ink as PDF vector paths
   annots.py     annotations and form fields under the ink in exported PDFs
+  formfields.py  form fields when a PDF is exported page by page
   pagecontent.py  what a PDF page leaves unfinished, so that ink can follow it
   textpdf.py    text boxes as selectable text in PDFs
   inkraster.py  ink drawn into images (PNG export, image documents)
