@@ -476,6 +476,7 @@ FORM = {"form_fields": b"100 0 R"}
 UNSEEN = {
     "invisible": (field(flags=b"/F 1"), FORM),
     "invisible-printed": (field(flags=b"/F 5"), FORM),
+    "unknown-type-invisible": (field(b"/FT/Foo/T(a)/V(x)", flags=b"/F 5"), FORM),
     "no-form": (field(), {}),
     "no-type": (field(b"/T(name)/V(x)"), FORM),
     "checked-no-state": (field(b"/FT/Btn/T(a)/V/Yes", look=YES_NO), FORM),
@@ -506,6 +507,8 @@ SEEN = {
     "push-button": field(b"/FT/Btn/Ff 65536/T(a)"),
     "type-from-parent": field(b"/T(a)/Parent 103 0 R"),
     "not-listed": field(b"/FT/Sig/T(a)"),
+    "invisible-signature": field(b"/FT/Sig/T(a)", flags=b"/F 5"),  # 这个标志管不到签名
+    "unknown-type": field(b"/FT/Foo/T(a)"),
 }
 
 
