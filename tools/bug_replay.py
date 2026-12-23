@@ -4,6 +4,9 @@
 （``FILE`` 里的 ``OLD`` 换成 ``NEW``），跑当初为它写的测试（``TESTS``），测试必须失败。
 测试照样通过的就是「放过去了」：那个测试已经保护不了这个修复，要改测试。
 
+只有测试真的失败了（pytest 退出码 1）才算「抓住」。收集出错、写的测试找不到、被中断、超时这些，
+测试根本没跑成，什么也说明不了：算「坏了」，要修这条重放。代码对不上的算「过时」。
+
 用法::
 
     python tools/bug_replay.py            # 全部跑一遍
@@ -66,6 +69,26 @@ def load(folder: Path = FOLDER) -> List[Replay]:
 
 REPLAYS: List[Replay] = load()
 
+TIMEOUT = 900
+# pytest 的退出码：0 全过，1 有测试失败，其余都是没跑成
+NOT_RUN = {
+    2: "被中断，多半是收集测试时出错",
+    3: "pytest 自己出错",
+    4: "pytest 不认识给它的参数，多半是写的测试不在了",
+    5: "一个测试也没找到",
+}
+
+
+def verdict_of(code: int) -> str:
+    return {0: "放过", 1: "抓住"}.get(code, "坏了")
+
+
+def explain(replay: Replay, reason: str, output: str) -> None:
+    """「坏了」的原因和 pytest 最后的输出，写在标准输出里：CI 的摘要只收标准输出。"""
+    print(f"{replay.id}：{reason}")
+    for line in output.strip().splitlines()[-20:]:
+        print(f"    {line}")
+
 
 def run(replay: Replay) -> str:
     path = ROOT / replay.file
@@ -74,16 +97,27 @@ def run(replay: Replay) -> str:
         return "过时"  # 代码改过了，这一条要跟着改
     try:
         path.write_text(original.replace(replay.old, replay.new), encoding="utf-8")
+        # 不加 -x：写了几个测试文件时，加了它收集出错也会以 1 退出，和测试失败分不开
         done = subprocess.run(
-            [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", *replay.tests],
+            [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *replay.tests],
             cwd=ROOT,
             capture_output=True,
             text=True,
-            timeout=900,
+            timeout=TIMEOUT,
         )
+    except subprocess.TimeoutExpired as exc:
+        output = exc.stdout or b""
+        explain(
+            replay, f"跑了 {TIMEOUT} 秒还没完", output if isinstance(output, str) else output.decode("utf-8", "replace")
+        )
+        return "坏了"
     finally:
         path.write_text(original, encoding="utf-8")
-    return "抓住" if done.returncode != 0 else "放过"
+    verdict = verdict_of(done.returncode)
+    if verdict == "坏了":
+        reason = NOT_RUN.get(done.returncode, "意外退出")
+        explain(replay, f"{reason}（pytest 退出码 {done.returncode}）", done.stdout + done.stderr)
+    return verdict
 
 
 def main(argv: List[str]) -> int:

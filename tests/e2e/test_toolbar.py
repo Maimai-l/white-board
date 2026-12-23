@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+from e2e.more import more_pick, more_switch, open_more
 from e2e.support import (
     board_menu,
     draw,
     menu_pick,
-    more_pick,
     new_board,
     open_gallery,
     open_mac,
@@ -26,7 +26,7 @@ def test_toolbar_still_responds_to_taps(browser, server):
     ipad.tap('button[aria-label="钢笔"]')
     assert ipad.evaluate("() => whiteboard.tool.tool") == "pen"
     ipad.tap('#toolbar button[title="更多"]')
-    ipad.tap('.menu .menu-item:has-text("手指书写")')
+    more_switch(ipad, "用手指绘图").tap()
     assert ipad.evaluate("() => whiteboard.input.fingerDraw") is True
 
 
@@ -121,7 +121,7 @@ def test_touch_devices_get_no_hover_styling(browser, server):
     """iPadOS 上点过的元素会一直挂着 :hover，看着像被按住。所有 hover 都关在
     `@media (hover: hover)` 里，触摸设备不给这套反馈。"""
     ipad = open_touch(browser, server.port)
-    ipad.wait_for_selector("#topright")
+    ipad.wait_for_selector("#topleft")
     rules = ipad.evaluate(
         """() => {
           const bare = [];
@@ -141,7 +141,6 @@ def test_touch_devices_get_no_hover_styling(browser, server):
 def test_background_can_be_changed_from_the_ipad(browser, server):
     mac, ipad = open_pages(browser, server.port, picker=True)
     ipad.wait_for_selector("#pk-host .pk-picker", timeout=20000)
-    ipad.tap('#topright button[aria-label="白板设置"]')
-    ipad.tap('.bg-opt[title="点阵"]')
+    open_more(ipad).locator('.bg-opt[title="点阵"]').tap()
     for page in (ipad, mac):
         page.wait_for_function("() => whiteboard.state.meta.background.pattern === 'dots'")

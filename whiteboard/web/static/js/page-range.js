@@ -7,7 +7,7 @@ const SEPARATORS = /[、,，;；\s]+/;
 const NUMBER = /^\d+$/;
 const SPAN = new RegExp(`^(\\d+)${RANGE}(\\d+)$`);
 
-export const SYNTAX_ERROR = "页码格式不对";
+export const SYNTAX_ERROR = "页码格式不正确";
 
 /** 全角数字换成半角：中文输入法下敲出来的「１-３」也认。 */
 function halfWidth(text) {

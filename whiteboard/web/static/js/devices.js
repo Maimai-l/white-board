@@ -55,7 +55,7 @@ export function devicePlace(device, boardId, pageNear, nameOf = () => "") {
   if (!view) return { text: "没有打开白板", reachable: false };
   if (view.board !== boardId) {
     const name = nameOf(view.board);
-    return { text: name ? `在看 ${name}` : "在看另一块白板", reachable: true };
+    return { text: name ? `正在查看 ${name}` : "正在查看另一块白板", reachable: true };
   }
   const page = pageNear([(view.x0 + view.x1) / 2, (view.y0 + view.y1) / 2]);
   return { text: page ? `第 ${page.index + 1} 页` : "", reachable: true };

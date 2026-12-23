@@ -10,6 +10,7 @@ import base64
 import binascii
 import io
 import random
+import time
 import zlib
 
 import pytest
@@ -98,6 +99,41 @@ INLINE_BROKEN = {
 }
 CONTENTS.update({f"image-{name}": HALF + b" q " + image + b" " + BIG for name, image in INLINE.items()})
 CONTENTS.update({f"image-{name}": BLOCK + b" " + image for name, image in INLINE_BROKEN.items()})
+# 两张算不出长度的内嵌图片挨得很近：夹在中间的操作符不能当成第一张的数据跳过
+PACKED = b"BI /W 2 /H 2 /BPC 8 /CS /G /F /RL ID \x03abcd\x80 EI"
+NAMED = b"BI /W 2 /H 2 /BPC 8 /CS /Mine ID \x91\x92\x93\x94 EI"
+CLOSE = {
+    "close-images-q": HALF + b" " + PACKED + b" q " + PACKED + b" " + BIG,
+    "close-images-named-colors": HALF + b" " + NAMED + b" q " + NAMED + b" " + BIG,
+    "close-images-text": BLOCK + b" " + PACKED + b" BT 7 Tr (x) Tj " + PACKED,
+}
+CONTENTS.update(CLOSE)
+
+
+# 「用 Flate 压缩」的几种写法，都是一个意思
+FLATE = {
+    "name": b"/Filter/FlateDecode",
+    "short-name": b"/Filter/Fl",
+    "array": b"/Filter[/FlateDecode]",
+    "with-parameters": b"/Filter/FlateDecode/DecodeParms<</Predictor 1>>",
+    "null-parameters": b"/Filter[/FlateDecode]/DecodeParms[null]",
+    "indirect": b"/Filter 101 0 R",
+    "indirect-in-array": b"/Filter[102 0 R]",
+}
+
+
+def damaged(entry, alone=False):
+    """标着压缩、其实没压缩的内容流：屏幕上照原始字节读，看得到缩小一半的蓝块。"""
+    return raw_pdf(
+        MEDIA,
+        common=b"/Resources<<>>/Contents" + (b"[100 0 R]" if alone else b"[100 0 R 3 0 R]"),
+        content=b"1 g 0 0 9 9 re f",
+        more=[
+            stream(HALF + b" q " + BIG).replace(b"<<", b"<<" + entry, 1),
+            b"[/FlateDecode]",
+            b"/FlateDecode",
+        ],
+    )
 
 
 def pages_pdf(content, count=1):
@@ -139,6 +175,8 @@ CASES = {
         content=HALF + b" Q 1 g 0 0 9 9 re f",
         more=[stream(BLOCK).replace(b"<<", b"<</Filter/FlateDecode", 1)],
     ),
+    **{f"streams-damaged-{name}": damaged(entry) for name, entry in FLATE.items()},
+    **{f"stream-damaged-{name}": damaged(entry, alone=True) for name, entry in FLATE.items()},
     "streams-one-empty": raw_pdf(  # 压缩过的空内容不算坏
         MEDIA,
         common=b"/Resources<<>>/Contents[3 0 R 100 0 R]",
@@ -240,7 +278,7 @@ WRAPPED = {"stray-q-after-scale", "string-left-open", "array-left-open"}
 def test_only_pages_that_cannot_be_closed_are_wrapped(tmp_path, name):
     """能补上收尾的就补，原来的内容流还是页面自己的；包起来的只有说不准怎么收尾的。"""
     page = pypdf.PdfReader(io.BytesIO(export_one(tmp_path, pages_pdf(CONTENTS[name])))).pages[0]
-    wrapped = name in WRAPPED or name.removeprefix("image-") in INLINE_BROKEN
+    wrapped = name in WRAPPED or name in CLOSE or name.removeprefix("image-") in INLINE_BROKEN
     assert ("/XObject" in page["/Resources"]) is wrapped
     if not wrapped:
         assert page["/Contents"][1].get_object().get_data().strip() == CONTENTS[name].strip()
@@ -375,6 +413,19 @@ def test_scanning_hostile_content_takes_no_longer():
     ):
         pagecontent.ending(b"(x)" + piece * 3000 + b"!")
         pagecontent.ending(b"BI " + piece * 3000 + b"!")
+
+
+def test_closing_what_was_never_opened_takes_no_longer():
+    """几十万个没收尾的记号，再来几十万个收不到东西的收尾：以前每个都从头找一遍，几百 KB 的内容要几十秒。"""
+    start = time.process_time()
+    for opening, closing in ((b"q ", b"EMC "), (b"/a BMC ", b"ET "), (b"/a BMC ", b"BT ET "), (b"BT /a BMC ", b"BT ")):
+        pagecontent.ending(opening * 100_000 + closing * 100_000)
+    assert time.process_time() - start < 20  # 现在一共不到一秒，以前每一种都要一分钟以上
+
+
+def test_what_is_open_is_closed_from_the_inside_out():
+    ending = pagecontent.ending(b"q /a BMC BT q /b BMC Q ET q BT EMC")
+    assert ending.after.split() == [b"ET", b"Q", b"EMC", b"Q", b"Q"]
 
 
 def test_a_page_wrapped_once_is_not_wrapped_again(tmp_path):

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
+from e2e.more import more_pick
 from e2e.support import (
-    more_pick,
     draw,
     open_mac,
     open_pages,
