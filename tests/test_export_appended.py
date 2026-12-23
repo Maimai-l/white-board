@@ -25,10 +25,11 @@ OBJECTS = {
 }
 
 
-def section(data, objects, table, previous=None, freed=(), packed=None, trailer=b"/Root 1 0 R", again=1):
+def section(data, objects, table, previous=None, freed=(), packed=None, trailer=b"/Root 1 0 R", again=1, second=()):
     """在 ``data`` 后面写一批对象，再写一段交叉引用流（它自己是 ``table`` 号对象）。
 
     ``packed`` 是 (编号, 里面的对象)：几个对象装在一个对象流里。``freed`` 是删掉的编号，``again`` 是它们再用时的第几代。
+    ``second`` 是写成第 1 代的编号。
     """
     entries = {number: (0, 0, again) for number in freed}
     if packed:
@@ -40,8 +41,8 @@ def section(data, objects, table, previous=None, freed=(), packed=None, trailer=
         objects = {**objects, number: stream(head + b" ".join(bodies)).replace(b"<<", extra, 1)}
         entries.update({inner: (2, number, i) for i, inner in enumerate(inside)})
     for number, body in objects.items():
-        entries[number] = (1, len(data), 0)
-        data += b"%d 0 obj\n%s\nendobj\n" % (number, body)
+        entries[number] = (1, len(data), int(number in second))
+        data += b"%d %d obj\n%s\nendobj\n" % (number, number in second, body)
     entries[table] = (1, len(data), 0)
     numbers = sorted(entries)
     rows = b"".join(bytes([kind]) + a.to_bytes(4) + b.to_bytes(2) for kind, a, b in (entries[n] for n in numbers))
@@ -158,6 +159,18 @@ DELETED = {
         ),
         ({}, 51, {"freed": (10,)}),
     ),
+    # 删掉、又用上（第 1 代）、又删掉
+    "look-that-was-used-again": appended(
+        ({**OBJECTS, 9: NEW}, 50),
+        ({}, 51, {"freed": (9,)}),
+        ({8: FIELD.replace(b"9 0 R", b"9 1 R"), 9: form(GONE + OLD_LOOK)}, 52, {"second": (9,)}),
+        ({}, 53, {"freed": (9,), "again": 2}),
+    ),
+    # 装着外观的对象流删掉了，里面的也就没有了
+    "stream-with-the-look": appended(
+        ({**{k: v for k, v in OBJECTS.items() if k != 8}, 9: form(GONE + OLD_LOOK)}, 50, {"packed": (20, {8: FIELD})}),
+        ({}, 51, {"freed": (20,)}),
+    ),
     # 后来又用上的不算删掉。再用时是第 0 代：pdfium 不认别的代
     "used-again": appended(
         ({**OBJECTS, 3: stream(GONE + b"1 0 0 rg 0 0 400 600 re f"), 9: NEW}, 50),
@@ -174,6 +187,34 @@ def test_a_deleted_object_does_not_come_back(tmp_path, name, way):
     body, screens = exported(tmp_path, DELETED[name], way, [(0, MISS)], ways=ways)
     image = both_views(body)[1]
     assert area_of(screens[0], BLUE) == area_of(image, BLUE) == (300, 520, 360, 560)
-    assert covered(image, 170) == covered(screens[0], 170) == (name != "look")
+    assert (
+        covered(image, 170)
+        == covered(screens[0], 170)
+        == (not name.endswith("look") and name != "look-that-was-used-again")
+    )
     assert area_of(image, RED)[3] < 270, "删掉的内容又出现了"
     assert b"SECRET" not in insides(body)
+
+
+REPAIRED = {
+    # 目录标成删掉的
+    "root": appended(({**OBJECTS, 9: NEW}, 50), ({}, 51, {"freed": (1, 9)})),
+    # 前一段的位置写错了
+    "table": appended(({**OBJECTS, 9: NEW}, 50), ({}, 51, {"freed": (9,)})).replace(b"/Prev ", b"/Prev 9"),
+    "table-and-stream": appended(
+        ({**{k: v for k, v in OBJECTS.items() if k != 8}, 9: NEW}, 50, {"packed": (20, {8: FIELD})}),
+        ({}, 51, {"freed": (20,)}),
+    ).replace(b"/Prev ", b"/Prev 9"),
+}
+
+
+@pytest.mark.parametrize("way", ["whole", "one"])
+@pytest.mark.parametrize("name", REPAIRED)
+def test_marks_do_not_count_when_the_table_cannot_be_trusted(tmp_path, name, way):
+    """pdfium 这时不管交叉引用，照文件里有的重新列：标成删掉的又都在屏幕上了。"""
+    data = REPAIRED[name]
+    ways = {"whole": (None, None, [0]), "one": (([0], True), [0], [0])}
+    body, screens = exported(tmp_path, data, way, [(0, MISS)], ways=ways)
+    image = both_views(body)[1]
+    assert covered(screens[0], 170) and covered(image, 170)
+    assert area_of(image, BLUE) == area_of(screens[0], BLUE)

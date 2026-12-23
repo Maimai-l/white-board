@@ -468,6 +468,7 @@ def _doc_pdf(meta, strokes, pages, indices, path: Path) -> bytes:
         docs.export_pdf(path, strokes, merged, doc=doc, blank_page=blank_page, wanted=indices)
         if indices == list(range(len(pages))):
             return merged.read_bytes()
+        # merged 是上一步自己写出来的，没有追加保存、旧世代这些，用 pypdf 自己的读法也一样；统一用一个入口
         writer = pdfpages.copy_pages(pdfpages.open_reader(str(merged)), indices)
         buffer = io.BytesIO()
         writer.write(buffer)

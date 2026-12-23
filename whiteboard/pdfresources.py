@@ -131,9 +131,11 @@ class _Drawn:
             for name in _names(parts[0]):
                 for kind in _KINDS:
                     shelf = scope.get(kind)
-                    if shelf is not None and name in shelf.names:
+                    mine = shelf is not None and name in shelf.names
+                    if mine:
                         self._use(kind, shelf, name)
-                    else:
+                    # 批注外观、Type 3 字体里的内嵌图（BI … EI），pdfium 到页面的资源里找色彩空间，不看它们自己这份
+                    if not mine or kind == "/ColorSpace":
                         self._loosen(kind, name)
         return True
 
