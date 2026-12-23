@@ -530,12 +530,12 @@ def test_mac_text_option_states(browser, server, size_name):
     # 正在打字时缩放白板（按住 Control 滚动，和触控板捏合一样）：框的字号不变，菜单里的字跟着变大变小
     for name, wheel in (("actual", 0), ("zoomed-in", -600), ("zoomed-out", 1500)):
         if wheel:
-            before = page.evaluate("() => whiteboard.viewport.scale")
+            before = page.evaluate("() => __t.scale()")
             page.mouse.move(320, 320)
             page.keyboard.down("Control")
             page.mouse.wheel(0, wheel)
             page.keyboard.up("Control")
-            page.wait_for_function("(s) => whiteboard.viewport.scale !== s && !whiteboard.viewAnim", arg=before)
+            page.wait_for_function("(s) => __t.scale() !== s && __t.viewStill()", arg=before)
         page.click('#props button[aria-label^="字号"]')
         page.wait_for_selector('[role="menu"][aria-label="字号"]')
         problems += check(page, f"{size_name}-text-size-menu-{name}")
