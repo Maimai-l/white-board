@@ -275,16 +275,14 @@ def test_ipad_install_page(browser, monkeypatch, tmp_path):
 
 
 def test_mac_window_without_a_board(browser):
-    """白板起不来时窗口里的说明，和（有的话）等着打开时的那一页。"""
+    """白板起不来时窗口里的说明，和等着打开时的那一页。"""
     page = new_page(browser, viewport=(520, 260))
     message = "端口 8899 被占用\n换一个端口：在终端运行 python run.py --port 8900"
-    waiting = getattr(mac_app, "_waiting_page", None)
-    if waiting:  # 归 startup-backup 那条线；它也让没有空格的长路径折行，之前的那一版不折
-        message += f"\n/Users/me/Library/Logs/{EN}{EN}/whiteboard.log"
-    pages = {"error": mac_app._error_page(message)}
-    for backing_up in (False, True) if waiting else ():
-        server = type("Server", (), {"backing_up": backing_up})
-        pages[f"waiting-{backing_up}"] = waiting(server)
+    message += f"\n/Users/me/Library/Logs/{EN}{EN}/whiteboard.log"  # 没有空格的长路径也要折行
+    server = type("Server", (), {})
+    pages = {"error": mac_app._error_page(message), "error-main": mac_app._error_page(message, main=True)}
+    for server.backing_up in (False, True):
+        pages[f"waiting-{server.backing_up}"] = mac_app._waiting_page(server)
     problems = []
     for name, html in pages.items():
         page.set_content(html)

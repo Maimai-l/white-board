@@ -64,6 +64,6 @@
   "ui.js：openSheet 一层": {"why": "没有地方调用它，用户看不到"},
   "index.html：页面": {"look": "ipad-mac-lost-light", "shows": "#mac-lost"},
   "sketch.html：页面": {"look": "sketch-320-offline", "shows": "#pad"},
-  "app.py：_error_page 页面": {"look": "mac-page-error-520", "shows": "h3:has-text(\"白板\")"},
+  "app.py：_page 页面": {"look": "mac-page-error-520", "shows": "h3:has-text(\"白板\")"},
   "ipadshell.py：install_page 页面": {"look": "install-bundled-390", "shows": "a:has-text(\"安装白板外壳\")"}
 }

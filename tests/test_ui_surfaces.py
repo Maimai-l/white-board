@@ -24,6 +24,11 @@ def test_the_listed_states_are_still_in_the_tests():
     assert not gone, f"登记的状态在 tests/e2e/test_ui_*.py 里已经没有了：{gone}"
 
 
+def changed(app):
+    """和现在的源码比，多出来的和不见了的。"""
+    return compare(surfaces(app), dict.fromkeys(surfaces(), {}))
+
+
 @pytest.fixture
 def app(tmp_path):
     copy = tmp_path / "whiteboard"
@@ -49,18 +54,18 @@ def test_a_new_surface_is_caught(app, name, code, found):
     path = app / "web" / "static" / "js" / name
     before = path.read_text("utf-8") if path.exists() else ""
     path.write_text(before + "\n" + code, "utf-8")
-    assert compare(surfaces(app), load()) == ([found], [])
+    assert changed(app) == ([found], [])
 
 
 def test_a_new_page_is_caught(app):
     (app / "about.py").write_text('def about_page():\n    return "<!DOCTYPE html><p>x</p>"\n', "utf-8")
     (app / "web" / "help.html").write_text("<!doctype html>", "utf-8")
-    assert sorted(compare(surfaces(app), load())[0]) == ["about.py：about_page 页面", "help.html：页面"]
+    assert sorted(changed(app)[0]) == ["about.py：about_page 页面", "help.html：页面"]
 
 
 def test_a_removed_surface_asks_to_shorten_the_list(app):
     (app / "web" / "static" / "js" / "mac-strip.js").write_text("", "utf-8")
-    assert compare(surfaces(app), load()) == ([], ["mac-strip.js：sizeMenu 菜单"])
+    assert changed(app) == ([], ["mac-strip.js：sizeMenu 菜单"])
 
 
 def test_the_same_kind_twice_in_one_function_is_two_surfaces_and_comments_do_not_count():
