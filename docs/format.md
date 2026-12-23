@@ -209,7 +209,7 @@ Offsets in `b` and `br` count UTF-16 code units from 0, like `length` and `slice
 | UTF-16 offset | 0 | 2 | 3 | 4 |
 | Code point index | 0 | 1 | 2 | 3 |
 
-An offset inside an emoji counts as the offset before that emoji, both on screen (`wholeOffset` in `text.js`) and in exports (`_whole` in `textpdf.py`). An emoji made of several characters (skin tone, zero-width joiner `U+200D`, variation selector, keycap, flag) counts as one.
+An offset inside an emoji counts as the offset before that emoji, both on screen (`emojiStarts` in `text.js`) and in exports (`_emoji_starts` in `textpdf.py`). An emoji made of several characters (skin tone, zero-width joiner `U+200D`, variation selector, keycap, flag) counts as one.
 
 ## Stroke outline
 

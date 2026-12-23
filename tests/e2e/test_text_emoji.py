@@ -21,16 +21,14 @@ raw = pytest.importorskip("pypdfium2.raw")
 FAMILY = "👨\u200d👩\u200d👧"  # 三个人用零宽连接符连成的一个表情
 THUMB = "👍🏽"  # 带肤色
 
-# 屏幕上照着画的分行，和每一行里哪些字是粗的（页面自己的排版函数，画布和编辑器都用它）
-ROWS = """() => import('/inksync/text.js').then(({ textLines, runsOf }) => {
-  const s = whiteboard.state.strokes.find((s) => s.tool === 'text');
-  return textLines(s).map(({ start, end }) => ({ text: s.x.slice(start, end),
-    bold: runsOf(s, start, end).filter((r) => r.bold).map((r) => s.x.slice(r.start, r.end)) }));
-})"""
+
+def rows_on(page):
+    """屏幕上照着画的分行，和每一行里粗的那几段。"""
+    return page.evaluate("() => __t.textRows()")
 
 
 def bold_on(page):
-    return [part for row in page.evaluate(ROWS) for part in row["bold"]]
+    return [part for row in rows_on(page) for part in row["bold"]]
 
 
 def bolden(mac, after, count):
@@ -149,7 +147,7 @@ def test_the_exported_pdf_breaks_lines_and_bolds_like_the_screen_around_emoji(br
     mac.keyboard.press("Escape")
     mac.wait_for_selector(EDITOR, state="hidden")
     wait_text(mac, " ".join(words))
-    screen = mac.evaluate(ROWS)
+    screen = rows_on(mac)
     assert [seen(row["text"]) for row in screen] == [
         "😀😃😄😁😆",
         "acceleration",
@@ -173,11 +171,11 @@ def test_a_position_inside_an_emoji_does_not_tear_it_apart(browser, server):
     mac, other = open_pages(browser, server.port)
     text = "好的😀" + FAMILY + "对"
     mac.evaluate(
-        "(x) => whiteboard.insertStrokes([{ id: 'inside', tool: 'text', color: '#1b1b1f', w: 1,"
+        "(x) => __t.addStrokes([{ id: 'inside', tool: 'text', color: '#1b1b1f', w: 1,"
         " p: [0, 0, 0, 400, 40, 0], x, fs: 18, b: [0, 3], br: [3, 9] }])",
         text,
     )
     wait_text(other, text)
     for page in (mac, other):
-        assert [row["text"] for row in page.evaluate(ROWS)] == ["好的", "😀", FAMILY + "对"]
+        assert [row["text"] for row in rows_on(page)] == ["好的", "😀", FAMILY + "对"]
         assert bold_on(page) == ["好的"]

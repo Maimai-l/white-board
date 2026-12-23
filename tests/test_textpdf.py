@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import pathlib
 import re
+import time
 
 import pytest
 
@@ -113,6 +114,26 @@ def test_bold_positions_count_an_emoji_as_two(text, bold, want):
     runs = textpdf.runs({"x": text, "b": bold}, 0, len(text))
     assert [text[a:b] for a, b, heavy in runs if heavy] == want
     assert "".join(text[a:b] for a, b, _ in runs) == text
+
+
+HEAVY = {
+    "两万个国旗字母": "🇨" * 20000,
+    "两万个连接符": "👨\u200d" * 10000,
+    "平常的字": "一" * 20000,
+}
+
+
+@pytest.mark.parametrize("text", HEAVY.values(), ids=HEAVY.keys())
+def test_a_box_with_thousands_of_positions_is_laid_out_quickly(text):
+    """别的设备能发来的最坏的一框：每个字后面都换行、隔一个字加粗。时间要跟着字数走，不能是它的平方。"""
+    needs_font()
+    length = len(text.encode("utf-16-le")) // 2
+    stroke = text_box("t", text, b=list(range(length)), br=list(range(1, length)))
+    began = time.process_time()
+    pieces = textpdf.layout([stroke], textpdf.font_chain())
+    took = time.process_time() - began
+    assert "".join(piece.text for piece in pieces) == text
+    assert took < 3, f"用了 {took:.1f} 秒"  # 平时不到半秒；每个位置往前数一遍的写法要一分钟以上
 
 
 def test_an_emoji_built_of_several_characters_takes_the_room_of_one(monkeypatch):
