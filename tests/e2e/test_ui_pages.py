@@ -279,10 +279,9 @@ def test_mac_window_without_a_board(browser):
     page = new_page(browser, viewport=(520, 260))
     message = "端口 8899 被占用\n换一个端口：在终端运行 python run.py --port 8900"
     message += f"\n/Users/me/Library/Logs/{EN}{EN}/whiteboard.log"  # 没有空格的长路径也要折行
-    server = type("Server", (), {})
     pages = {"error": mac_app._error_page(message), "error-main": mac_app._error_page(message, main=True)}
-    for server.backing_up in (False, True):
-        pages[f"waiting-{server.backing_up}"] = mac_app._waiting_page(server)
+    for backing_up in (False, True):
+        pages[f"waiting-{backing_up}"] = mac_app._waiting_page(backing_up)
     problems = []
     for name, html in pages.items():
         page.set_content(html)
