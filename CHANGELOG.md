@@ -2,7 +2,7 @@
 
 This file lists the notable changes to the board app and to inksync. The section of a version is used as its GitHub release notes and is shown in the in-app update dialog. Entries follow [docs/changelog-style.md](docs/changelog-style.md).
 
-## 1.3.0 (unreleased)
+## 1.3.0 (2026-12-23)
 
 This version adds text, selection, a ruler and an export dialog, and has a new interface on the Mac.
 
