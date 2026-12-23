@@ -81,6 +81,17 @@ CASES = {
     "streams-with-stray-q": raw_pdf(
         MEDIA, content=HALF + b" Q", common=b"/Resources<<>>/Contents[3 0 R 100 0 R]", more=[stream(BIG)]
     ),
+    "streams-one-unreadable": raw_pdf(  # 有一段解不开：别的照常，不能因此整份导不出来
+        MEDIA,
+        content=b"q " + BIG + b" Q",
+        common=b"/Resources<<>>/Contents[3 0 R 100 0 R]",
+        more=[stream(b"junk").replace(b"<<", b"<</Filter/JBIG2Decode", 1)],
+    ),
+    "stream-damaged": raw_pdf(  # 压缩的数据坏了：pypdf 当成空的，pdfium 照着原始字节读，读到没收尾的字符串
+        MEDIA,
+        common=b"/Resources<<>>/Contents 100 0 R",
+        more=[stream(b"not flate (at all").replace(b"<<", b"<</Filter/FlateDecode", 1)],
+    ),
     "no-streams": raw_pdf(MEDIA, common=b"/Resources<<>>/Contents[]"),
     "no-contents": raw_pdf(MEDIA, common=b"/Resources<<>>"),
     "contents-missing-object": raw_pdf(MEDIA, common=b"/Resources<<>>/Contents 99 0 R"),

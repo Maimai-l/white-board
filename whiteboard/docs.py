@@ -493,11 +493,14 @@ def export_pdf(
 
         streams = _content_streams(page)
         unclosed = _unclosed_states(streams)
-        contents = ArrayObject()
+        form = None
         if unclosed is None:
-            form = _isolated(
-                streams, box, page.raw_get("/Resources"), index, shared=any(uses[id(s)] > 1 for s in streams)
-            )
+            shared = any(uses[id(stream)] > 1 for stream in streams)
+            form = _isolated(streams, box, page.raw_get("/Resources"), shared)
+            if form is None:
+                log.warning("docs.export_pdf：第 %d 页的内容流解不开，照收拾干净的写，笔迹的位置没法保证", index + 1)
+        contents = ArrayObject()
+        if form is not None:
             # 页面自己只剩这一个表单和笔迹，资源也另起一份；原来的资源跟着表单走
             resources = DictionaryObject()
             resources[NameObject("/XObject")] = DictionaryObject()
@@ -515,7 +518,7 @@ def export_pdf(
                     contents.extend(resolved)
                 else:
                     contents.append(existing)
-            contents.append(add_stream(b"Q\n" * (1 + unclosed)))
+            contents.append(add_stream(b"Q\n" * (1 + (unclosed or 0))))
         contents.append(add_stream(ink.content))
         page[NameObject("/Contents")] = contents
         inkpdf.add_resources(writer, resources, ink)
@@ -559,18 +562,23 @@ def _content_streams(page) -> List[Any]:
 def _unclosed_states(streams: Sequence[Any]) -> Optional[int]:
     """整页内容画完还有几个 ``q`` 没收，见 ``inkpdf.unclosed_states``；解不开的也是 None。"""
     try:
+        parts = [stream.get_data() for stream in streams]
+        if any(not part and stream._data for part, stream in zip(parts, streams)):
+            return None  # 压缩的数据坏了：pypdf 不报错，当成空的；pdfium 会照着原始字节读
         # 几段内容流是接在一起读的，中间隔一个空格，和 pdfium 一样
-        return inkpdf.unclosed_states(b" ".join(stream.get_data() for stream in streams))
+        return inkpdf.unclosed_states(b" ".join(parts))
     except Exception as exc:  # noqa: BLE001 - pypdf 的异常类型不稳定
         log.info("docs._unclosed_states：内容流解不开，整个包起来：%s", exc)
         return None
 
 
-def _isolated(streams: Sequence[Any], box, resources, index: int, shared: bool):
+def _isolated(streams: Sequence[Any], box, resources, shared: bool):
     """把一页原来的内容包成一个表单（Form XObject），它改过的坐标系、裁剪、画了一半的路径都留在里面。
 
     以前只在原内容前后各加一个 ``q``、``Q``：原内容少写了 ``Q``，笔迹就落在它的坐标系里；多写了 ``Q``，
     会把我们加的 ``q`` 弹掉，连原来的内容都会变样。包成表单以后，里面怎么写都影响不到外面。
+
+    一个表单只能有一段内容，几段的要解开接成一段；有解不开的（大过 pypdf 的上限、不认识的压缩）返回 None。
     """
     from pypdf.generic import (  # noqa: WPS433
         EncodedStreamObject,
@@ -589,7 +597,8 @@ def _isolated(streams: Sequence[Any], box, resources, index: int, shared: bool):
         try:
             joined = b" ".join(stream.get_data() for stream in streams)
         except Exception as exc:  # noqa: BLE001 - pypdf 的异常类型不稳定
-            raise DocError(f"第 {index + 1} 页的内容解不开，导不出来") from exc
+            log.info("docs._isolated：几段内容流接不起来：%s", exc)
+            return None
         form = StreamObject()
         form._data = inkpdf.flate(joined)
         form[NameObject("/Filter")] = NameObject("/FlateDecode")
