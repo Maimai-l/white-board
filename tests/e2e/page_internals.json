@@ -1,5 +1,4 @@
 {
-  "screen.py": 2,
   "test_audit_1222.py": 10,
   "test_audit_1222_offline.py": 7,
   "test_chrome.py": 15,
@@ -45,7 +44,6 @@
   "test_sketch_page.py": 21,
   "test_sync.py": 21,
   "test_sync_on_screen.py": 8,
-  "test_text.py": 83,
   "test_text_export.py": 9,
   "test_text_on_screen.py": 7,
   "test_toolbar.py": 11,
