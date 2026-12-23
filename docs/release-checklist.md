@@ -168,6 +168,8 @@ If a lasso item fails, send a screen recording and say which device and whether 
 
 - [ ] With both devices open, strokes drawn on the iPad appear on the Mac immediately, and strokes drawn on the Mac appear on the iPad immediately.
 - [ ] Turn off Wi-Fi, draw several strokes, and reconnect. The strokes sync without duplicates.
+- [ ] On an iPad without permission to manage boards, turn off Wi-Fi, draw several strokes, change boards on the Mac, then turn Wi-Fi on again. The new board does not show the strokes; the previous board has all of them when the Mac opens it. If any are missing, send the lines containing `不收` from the Mac log.
+- [ ] Draw one long stroke with the Pencil and change boards on the Mac while the Pencil is still down. The iPad switches after the stroke ends, and the whole stroke is on the previous board. If not, say which board it is on and which part is missing.
 - [ ] Quit and reopen the app on the Mac. The iPad reconnects automatically and no content is lost.
 - [ ] Open the shell without the Mac: quit the app on the Mac, then open the shell from the iPad Home Screen. Within 10 s it shows 找不到 Mac (Mac not found) and 重试 (Retry). Without touching the iPad, open the app on the Mac: the board appears after a few seconds. Repeat with the Mac asleep and with Wi-Fi turned off on the iPad. If it stays on 正在连接 (Connecting) or does not open by itself, send a screenshot and say which case it was and how long you waited.
 - [ ] The Mac falls asleep while a board is open on the iPad. Within about 15 s the iPad shows 找不到 Mac; writing, turning pages and zooming still work. About 10 s after the Mac wakes, the iPad is connected again and the ink appears on the Mac. If the board does not respond, send a screen recording.

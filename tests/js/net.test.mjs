@@ -265,3 +265,56 @@ test("只读期间没收下的，解除只读后再发", () => {
   net.retryHeld();
   assert.equal(opsSent().length, 2);
 });
+
+// 断线时改的文字框、没收到的回执（docs/protocol.md「断线时改的文字框」）
+
+const reconnect = (extra = {}) => {
+  latest().die();
+  pass(3000);
+  latest().open();
+  latest().receive({ t: "sync", board: { id: "b" }, epoch: "e", seq: 1, ops: [], ...extra });
+};
+
+test("连着时改的文字不带 late；断线时改的、断线前没收到回执的都带", () => {
+  join();
+  net.sendOp({ op: "update", n: 1 }, { base: { x: "旧" } });
+  assert.equal(opsSent()[0].late, undefined);
+  latest().die();
+  net.sendOp({ op: "update", n: 2 }, { base: { x: "一" } });
+  net.sendOp({ op: "update", n: 3 }, { base: { y: "别的框" } });
+  net.sendOp({ op: "add", n: 4 });
+  const [first, , third] = net.outbox.map((item) => item.cid);
+  reconnect();
+  assert.deepEqual(opsSent().map((msg) => msg.late), [
+    { base: { x: "旧" }, fork: first },
+    { base: { x: "一" }, fork: first }, // 改的是同一个框，和前一步算同一次
+    { base: { y: "别的框" }, fork: third },
+    undefined,
+  ]);
+});
+
+test("断线时改的还没回执，接着改的算同一次；收到回执之后改的就是平常的", () => {
+  join();
+  latest().die();
+  net.sendOp({ op: "update", n: 1 }, { base: { x: "旧" } });
+  reconnect();
+  const [first] = net.outbox;
+  net.sendOp({ op: "update", n: 2 }, { base: { x: "一" } });
+  assert.deepEqual(opsSent().at(-1).late, { base: { x: "一" }, fork: first.cid });
+  for (const item of [...net.outbox]) latest().receive({ t: "ack", cid: item.cid, board: "b", seq: 2 });
+  net.sendOp({ op: "update", n: 3 }, { base: { x: "二" } });
+  assert.equal(opsSent().at(-1).late, undefined);
+});
+
+test("重连时问哪些已经算过，算过的不再发", () => {
+  join();
+  net.sendOp({ op: "clear" });
+  net.sendOp({ op: "add", n: 2 });
+  const cids = net.outbox.map((item) => item.cid);
+  latest().die();
+  pass(3000);
+  latest().open();
+  assert.deepEqual(latest().sent[0].pending, cids);
+  latest().receive({ t: "sync", board: { id: "b" }, epoch: "e", seq: 1, ops: [], applied: [cids[0]] });
+  assert.deepEqual(opsSent().map((msg) => msg.op.n), [2]);
+});

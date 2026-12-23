@@ -200,7 +200,9 @@ class Session:
         if conn is None or hub is None:
             return  # 未握手前只接受 hello
         if kind == "op":
-            await hub.handle_op(conn, msg.get("board"), msg.get("op"), msg.get("cid"), msg.get("epoch"))
+            await hub.handle_op(
+                conn, msg.get("board"), msg.get("op"), msg.get("cid"), msg.get("epoch"), msg.get("late")
+            )
         elif kind == "live":
             if conn.readonly or conn.board is None or hub.is_deleted(conn.board):
                 return
@@ -292,7 +294,9 @@ class Session:
             "client": client_id,
             "info": dict(self.info(self.request)) if self.info else {},
         }
-        await hub.open(conn, board_id, "init", msg.get("since"), msg.get("epoch"), msg.get("board"), extra)
+        await hub.open(
+            conn, board_id, "init", msg.get("since"), msg.get("epoch"), msg.get("board"), extra, msg.get("pending")
+        )
 
     async def _open(self, msg: Dict[str, Any]) -> None:
         conn, hub = self.conn, self.hub
@@ -305,7 +309,9 @@ class Session:
             conn.readonly = previous
             await conn.send({"t": "error", "reason": reason, "board": board_id})
             return
-        await hub.open(conn, board_id, "init", msg.get("since"), msg.get("epoch"), msg.get("board"))
+        await hub.open(
+            conn, board_id, "init", msg.get("since"), msg.get("epoch"), msg.get("board"), pending=msg.get("pending")
+        )
 
     async def close(self) -> None:
         if self.conn is not None and self.hub is not None:

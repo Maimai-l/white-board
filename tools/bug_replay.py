@@ -383,8 +383,8 @@ REPLAYS: List[Replay] = [
         "ack-before-earlier-op",
         "两台设备的改动挨得很近，有的设备收到的先后和 Mac 上的不一样（027 的多设备测试）",
         "packages/inksync/inksync/hub.py",
-        "        await self._after_op(board_id, runtime, op, source=conn, ack=ack)\n",
-        "        await conn.send(ack)\n        await self._after_op(board_id, runtime, op, source=conn)\n",
+        "        await self._after_ops(board_id, runtime, ops, source=conn, ack=ack)\n",
+        "        await conn.send(ack)\n        await self._after_ops(board_id, runtime, ops, source=conn)\n",
         [
             "packages/inksync/tests/test_protocol.py"
             "::test_every_connection_gets_acks_and_ops_in_the_order_they_were_applied"
@@ -548,9 +548,9 @@ REPLAYS: List[Replay] = [
         "lasso-undo-redraw",
         "撤销套索的缩放之后屏幕不重画（审校 029 第 7 项）",
         "packages/inksync/inksync/web/pad.js",
-        """      this.sendOp({ op: "update", strokes });
+        """      this.sendOp({ op: "update", strokes }, before);
       this.renderer.requestFull();""",
-        '      this.sendOp({ op: "update", strokes });',
+        '      this.sendOp({ op: "update", strokes }, before);',
         ["tests/e2e/test_lasso_on_screen.py::test_each_lasso_action_is_undone_in_one_step"],
     ),
     Replay(
@@ -725,8 +725,8 @@ REPLAYS: List[Replay] = [
         "ink-text-moves",
         "iPad 正在打字，Mac 换了白板，字落到新白板上（033 的 A1）",
         "whiteboard/web/static/js/text-tool.js",
-        '    app.on("leave", () => this.finish());\n    app.on("meta", () => {\n',
-        '    app.on("meta", () => {\n      this.finish();\n',
+        'app.on("leave", () => this.finish());',
+        'app.on("meta", () => this.finish());',
         ["tests/e2e/test_lost_ink.py::test_text_being_typed_stays_on_its_board"],
     ),
     Replay(
@@ -756,6 +756,30 @@ REPLAYS: List[Replay] = [
                 valid += 1
                 if stroke["id"] in self.strokes:""",
         ["packages/inksync/tests/test_protocol.py::test_an_operation_on_many_strokes_is_applied_whole"],
+    ),
+    Replay(
+        "offline-text-deleted",
+        "断线时在文字框里写的字，框被别的设备删了就没了",
+        "packages/inksync/inksync/latetext.py",
+        "        elif current is None:\n            if wrote:\n",
+        "        elif current is None:\n            if False:\n",
+        ["tests/e2e/test_offline_text.py::test_words_written_offline_survive_the_box_being_deleted"],
+    ),
+    Replay(
+        "offline-text-overwrites",
+        "断线时的旧改动连上后盖掉别的设备后写的字",
+        "packages/inksync/inksync/latetext.py",
+        'elif current.get("x") in (before, stroke["x"]):',
+        "elif current is not None:",
+        ["tests/e2e/test_offline_text.py::test_words_written_on_both_sides_are_both_kept"],
+    ),
+    Replay(
+        "offline-text-comes-back",
+        "新建文字框的回执没到就断线，期间框被删掉，重连后又回来了",
+        "packages/inksync/inksync/hub.py",
+        'message["applied"] = [cid for cid in pending if isinstance(cid, str) and cid in self._applied]',
+        'message["applied"] = []',
+        ["tests/e2e/test_offline_text.py::test_a_deleted_box_does_not_come_back_when_its_receipt_was_lost"],
     ),
 ]
 

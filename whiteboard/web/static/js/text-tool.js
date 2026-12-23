@@ -197,6 +197,9 @@ export class TextTool {
     });
     // 别的设备换了白板：没同步完的字先写进原来那块
     app.on("leave", () => this.finish());
+    app.on("synced", () => this.onSynced());
+    app.on("forking", ({ from }) => this.flush(from));
+    app.on("forked", (forked) => this.onForked(forked));
     app.on("meta", () => {
       this.next = {};
       this.idle = null;
@@ -972,6 +975,7 @@ export class TextTool {
       stroke,
       before: before ? stripCache(before) : null,
       sent: !!before,
+      synced: before ? before.x : null, // 这台最后见到、或者最后发出去的字，见 onSynced
     };
     this.app.renderer.setHidden([stroke.id]);
     const editor = this.editor;
@@ -1117,6 +1121,7 @@ export class TextTool {
     const first = !session.sent;
     session.sent = true;
     session.stroke = stroke;
+    session.synced = stroke.x;
     this.app.previewStrokes([stroke]);
     if (first) this.app.emit("textediting", { id: stroke.id }); // 新框发出去了：报给别的设备
   }
@@ -1166,20 +1171,78 @@ export class TextTool {
     this.finish();
   }
 
+  /** 断线时一直在编辑的框，期间别人改了字：这台写的已经在新框 ``to`` 里（见 pad.js 的 onForked）。 */
+  onForked({ from, to }) {
+    const session = this.session;
+    if (!session || session.id !== from) return;
+    const twin = to && this.app.state.byId.get(to);
+    if (!twin) {
+      // 这台没写字：编辑器里还是旧字，关掉，留别人写的
+      this.closeEditor();
+      return;
+    }
+    // 接着打的字进新框。编辑器里的字比已经送到的多，只换编号和位置；synced 不动：它是最后发出去的那一步，
+    // 可能还没收到回执，新框里过一会儿就是它
+    const [left, top, , right, bottom] = session.stroke.p;
+    const [x, y] = twin.p;
+    session.id = to;
+    session.stroke = { ...session.stroke, id: to, p: [x, y, 0, x + right - left, y + bottom - top, 0] };
+    session.before = stripCache(twin);
+    this.app.renderer.setHidden([to]);
+    this.place();
+    this.renderSelection();
+    this.app.emit("textediting", { id: to });
+  }
+
+  /**
+   * 重新连上了。断线期间编辑器一直开着，框里却已经是别人写的字：没打过字就关掉编辑器，显示别人写的；
+   * 打了还没发的，挪到下面一个新框里接着打。
+   */
+  onSynced() {
+    const session = this.session;
+    const now = session && session.sent ? this.app.state.byId.get(session.id) : null;
+    if (!now || now.x === session.synced) return;
+    if (this.current().x === session.synced) {
+      this.closeEditor();
+      return;
+    }
+    const [left, top, , right, bottom] = session.stroke.p;
+    const y = strokeBBox(now).y1 + PAD_Y * 2;
+    session.id = uid(12);
+    session.stroke = { ...session.stroke, id: session.id, p: [left, y, 0, right, y + bottom - top, 0] };
+    Object.assign(session, { before: null, sent: false, synced: null });
+    this.app.renderer.setHidden([session.id]);
+    this.place();
+    this.sync();
+  }
+
+  /** 编辑器里还没发出去的字现在就发，正在选字的拼音也算：选完之后会再发一次。 */
+  flush(id) {
+    const session = this.session;
+    if (!session || session.id !== id || !this.app.state.byId.has(id)) return;
+    const stroke = withBreaks(this.current());
+    if (!stroke.x || stroke.x === this.app.state.byId.get(id).x) return;
+    session.synced = stroke.x;
+    this.app.previewStrokes([stroke]);
+  }
+
+  /** 收起编辑器，不写回任何东西。 */
+  closeEditor() {
+    clearTimeout(this.syncTimer);
+    this.syncTimer = 0;
+    this.session = null;
+    this.editor.hidden = true;
+    this.editor.textContent = "";
+    this.frame.hidden = true;
+    this.app.renderer.setHidden([]);
+    this.app.emit("textediting", { id: null });
+  }
+
   /** 别的设备删掉了正在编辑的框：不再编辑，也不把它加回来。 */
   onBoardChange() {
     const session = this.session;
     if (!session || !session.sent) return;
-    if (!this.app.state.byId.has(session.id)) {
-      clearTimeout(this.syncTimer);
-      this.syncTimer = 0;
-      this.session = null;
-      this.editor.hidden = true;
-      this.editor.textContent = "";
-      this.frame.hidden = true;
-      this.app.renderer.setHidden([]);
-      this.app.emit("textediting", { id: null });
-    }
+    if (!this.app.state.byId.has(session.id)) this.closeEditor();
   }
 
   /**

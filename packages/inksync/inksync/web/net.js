@@ -7,7 +7,8 @@
 //   send(msg)              发一条控制消息（例如 unlock），发不出去返回 false
 //   sendLive(msg)          实时笔迹，丢了无妨
 //   sendOp(op, from)       正式操作，返回 cid；收到回执前留在 outbox 里。from 是写它的那块白板
-//                          {board, epoch, transient}，省略时是 boardId
+//                          {board, epoch, transient, base}，board、epoch 省略时是现在这块。base 是
+//                          改文字框之前的字 {编号: 字}，见 _bind
 //   restoreOutbox(items)   把上次没发出去的操作放回 outbox
 //   close()                停止同步
 //   outbox / boardId / lastSeq / epoch / status   手写板读写的状态
@@ -53,7 +54,7 @@ export class Net {
     this.boardId = this.target.follow ? null : this.target.board || null;
     this.lastSeq = 0;
     this.epoch = null;
-    // [{cid, board, op, epoch?, transient?, held?}]：尚未收到回执的操作，重连后按序重发。
+    // [{cid, board, op, epoch?, transient?, base?, fork?, late?, held?}]：尚未收到回执的操作，重连后按序重发。
     // held 是服务端不收的原因：内容留着，见 _hold
     this.outbox = [];
     this.opCounter = 0;
@@ -108,6 +109,7 @@ export class Net {
     const ws = this.ws;
     this.ws = null;
     this._joined = false;
+    for (const item of this.outbox) item.late = true; // 送没送到不知道，重发时算断线时改的
     if (!ws) return;
     ws.onopen = ws.onmessage = ws.onclose = ws.onerror = null;
     try {
@@ -169,6 +171,7 @@ export class Net {
       }
     }
     if (target.readonly) msg.readonly = true;
+    msg.pending = this._pending();
     return msg;
   }
 
@@ -221,6 +224,7 @@ export class Net {
     if (snapshot) {
       this._joined = true;
       this.attempt = 0;
+      this._dropApplied(msg.applied);
       if (msg.board && msg.board.id) this.boardId = msg.board.id;
       if (msg.epoch) this.epoch = msg.epoch;
       if (typeof msg.seq === "number") this.lastSeq = msg.seq;
@@ -288,6 +292,7 @@ export class Net {
     const msg = { t: "open", board, since: this.lastSeq, epoch: this.epoch };
     if (create) msg.create = create;
     if (readonly) msg.readonly = true;
+    msg.pending = this._pending();
     if (this.refused) {
       this.retry();
       return;
@@ -301,16 +306,49 @@ export class Net {
   }
 
   /** 正式操作：进待发队列，收到回执才移除，断线重连后重发。 */
-  sendOp(op, { board = this.boardId, epoch = this.epoch, transient = false } = {}) {
+  sendOp(op, { board = this.boardId, epoch = this.epoch, transient = false, base = null } = {}) {
     // 用自增计数器而不是队列长度，避免回执之后再发时撞上同一个 cid。
     const cid = `${this.clientId}-${Date.now().toString(36)}-${(this.opCounter++).toString(36)}`;
     const item = { cid, board, op };
     if (epoch) item.epoch = epoch;
     if (transient) item.transient = true;
+    if (base) this._bind(item, base);
     this.outbox.push(item);
     this.onOutboxChange(this.outbox);
     this._sendItem(item);
     return cid;
+  }
+
+  /**
+   * 文字框的改动记着改之前的字（``base``）。断线时改的（``late``）连同它一起发，服务端比一比就知道
+   * 期间别人有没有改过、删过（docs/protocol.md「断线时改的文字框」）。
+   *
+   * 前一步断线时改的还没收到回执，这一步就跟着算同一次（同一个 ``fork``）：服务端把前一步放进了新框的话，
+   * 这一步也进那个新框。
+   */
+  _bind(item, base) {
+    item.base = base;
+    item.fork = item.cid;
+    item.late = !this._joined;
+    for (const one of this.outbox) {
+      if (!one.late || !one.base || one.board !== item.board) continue;
+      if (!Object.keys(base).some((id) => id in one.base)) continue;
+      item.late = true;
+      item.fork = one.fork;
+    }
+  }
+
+  /** 没收到回执的操作编号：问服务端哪些其实已经算过了。 */
+  _pending() {
+    return this.outbox.filter((item) => item.held !== "deleted").map((item) => item.cid);
+  }
+
+  /** 服务端已经算过、只是回执没到的：不再发。 */
+  _dropApplied(cids) {
+    if (!Array.isArray(cids) || !cids.length) return;
+    const done = new Set(cids);
+    this.outbox = this.outbox.filter((item) => !done.has(item.cid));
+    this.onOutboxChange(this.outbox);
   }
 
   /** 发一项。不是现在这块白板的，带上在那块上收到的 epoch：证明这台设备打开过它。 */
@@ -318,6 +356,7 @@ export class Net {
     const board = item.board || this.boardId;
     const msg = { t: "op", cid: item.cid, board, op: item.op };
     if (item.epoch && board !== this.boardId) msg.epoch = item.epoch;
+    if (item.late && item.base) msg.late = { base: item.base, fork: item.fork };
     this.send(msg);
   }
 
@@ -325,13 +364,15 @@ export class Net {
     if (!Array.isArray(items) || !items.length) return;
     const known = new Set(this.outbox.map((item) => item.cid));
     for (const item of items) {
-      if (item && item.cid && item.op && !known.has(item.cid)) this.outbox.push(item);
+      if (item && item.cid && item.op && !known.has(item.cid)) this.outbox.push({ ...item, late: true });
     }
     this._flush();
   }
 
   _ack(msg) {
     const item = this.outbox.find((one) => one.cid === msg.cid) || null;
+    // 这一项还在队列里时就处理：这时候接着写的字和它算同一次（见 _bind）
+    if (msg.forked && item) this.onMessage({ t: "forked", board: item.board, cid: item.cid, forked: msg.forked });
     const again = !!(item && item.held);
     const held = !!item && !!msg.rejected && this._hold(item, msg.rejected);
     if (item) {

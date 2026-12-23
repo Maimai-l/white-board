@@ -179,7 +179,7 @@ def test_two_devices_moving_the_same_box_at_once_agree_with_everyone(four):
 
 
 def test_a_box_changed_on_two_devices_while_one_was_offline_ends_up_the_same(four):
-    """一台断线时改了同一个框，别的设备也改了：重新连上之后，每台都是最后送到的那一份。"""
+    """一台断线时改了同一个框，别的设备也改了：重新连上之后两份都在，每台看到的都一样。"""
     pages, (_gate, away) = four
     mac, browser_page = pages[0], pages[3]
     type_box(mac, "初稿")
@@ -198,8 +198,11 @@ def test_a_box_changed_on_two_devices_while_one_was_offline_ends_up_the_same(fou
 
     away.restore()
     for page in pages:
-        page.wait_for_function(f"() => ({BOX})()[0].x === '断线时写的'", timeout=15_000)
-    assert_same_picture(pages, 1)
+        page.wait_for_function(
+            f"() => JSON.stringify(({BOX})().map((one) => one.x)) === JSON.stringify(['别人写的', '断线时写的'])",
+            timeout=15_000,
+        )
+    assert_same_picture(pages, 2)
 
 
 def test_a_box_edited_by_one_device_is_free_again_after_it_disappears(four):

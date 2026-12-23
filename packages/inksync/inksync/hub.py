@@ -29,7 +29,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Deque, Dict, List, Optional, Set, Tuple
 
-from . import models
+from . import latetext, models
 from .policy import DefaultPolicy, Policy, Principal, RateLimiter
 from .storage import BoardFileError, FileStorage
 
@@ -45,6 +45,8 @@ SLOW_SEND = 1.0
 INK_OPS = frozenset({"add", "restore", "update", "remove", "mask"})
 # epoch 的签名密钥在 space.json 里的键（见 Hub.new_epoch）
 EPOCH_KEY = "epoch_key"
+# 记住最近这么多个应用过的操作编号，见 Hub.applied
+APPLIED_HISTORY = 20000
 
 
 def _list(value: Any) -> List[Any]:
@@ -344,6 +346,8 @@ class Hub:
         self._limiter = RateLimiter()
         self._task: Optional[asyncio.Task] = None
         self._epoch_key: Optional[bytes] = None
+        # 应用过的操作的 cid，旧的在前
+        self._applied: Dict[str, None] = {}
 
     # ------------------------------------------------------------ epoch
 
@@ -774,8 +778,11 @@ class Hub:
         epoch: Any = None,
         requested: Any = None,
         extra: Optional[Dict[str, Any]] = None,
+        pending: Any = None,
     ) -> bool:
-        """把连接移到 ``board_id`` 并发送快照。白板不存在时返回 False。"""
+        """把连接移到 ``board_id`` 并发送快照。白板不存在时返回 False。
+
+        ``pending``：客户端没收到回执的操作编号，其中应用过的在快照的 ``applied`` 里告诉它。"""
         runtime = await self.load(board_id)
         if runtime is None:
             return False
@@ -784,6 +791,8 @@ class Hub:
         message = self.snapshot(conn, runtime, reply, since, epoch, requested)
         if extra:
             message.update(extra)
+        if isinstance(pending, list):
+            message["applied"] = [cid for cid in pending if isinstance(cid, str) and cid in self._applied]
         sent = message.get("strokes") if message["t"] != "sync" else None
         log.info(
             "hub.open：连接 %s（%s）打开白板 %s：%s",
@@ -853,10 +862,23 @@ class Hub:
         log.info("hub.handle_op：不收 %s 在白板 %s 上的 %s：%s", conn.id, ack["board"], kind, reason)
         await conn.send({**ack, "rejected": reason})
 
-    async def handle_op(self, conn: Conn, board_id: Optional[str], raw: Any, cid: Any, epoch: Any = None) -> None:
+    def _remember(self, cid: Any) -> None:
+        """记下应用过的操作。回执没到就断线时，客户端重连后先问哪些已经算过（``hello`` 的 ``pending``），
+        不再重发：重发新建会让期间被删的东西回来，重发清空会清掉别人后写的。只记在内存里，重启后不认得，
+        和以前一样照重发的做。"""
+        if not isinstance(cid, str) or len(cid) > 64:
+            return
+        self._applied[cid] = None
+        if len(self._applied) > APPLIED_HISTORY:
+            del self._applied[next(iter(self._applied))]
+
+    async def handle_op(
+        self, conn: Conn, board_id: Optional[str], raw: Any, cid: Any, epoch: Any = None, late: Any = None
+    ) -> None:
         """一条 ``op`` 消息：按规则检查、应用、回执、广播。每条消息都回执且只回执一次。
 
-        ``epoch``：操作所属的白板不是现在这块时，客户端在那块上收到的 epoch，见 :meth:`_late_ink`。"""
+        ``epoch``：操作所属的白板不是现在这块时，客户端在那块上收到的 epoch，见 :meth:`_late_ink`。
+        ``late``：断线时改的文字框，``{"base": {编号: 改之前的字}, "fork": …}``，见 :mod:`inksync.latetext`。"""
         board_id = board_id if isinstance(board_id, str) else conn.board
         ack: Dict[str, Any] = {"t": "ack", "cid": cid, "board": board_id, "seq": 0}
 
@@ -890,16 +912,35 @@ class Hub:
             await self._reject(conn, ack, kind, "denied")
             return
 
-        op, reason = runtime.apply(raw, self.policy.allow_src, self.policy.validate_data)
-        if op is None:
+        raws, forked = [raw], []
+        if (
+            kind == "update"
+            and not runtime.locked
+            and isinstance(raw.get("strokes"), list)
+            and isinstance(late, dict)
+            and isinstance(late.get("base"), dict)
+            and isinstance(late.get("fork"), str)
+        ):
+            raws, forked = latetext.settle(runtime.strokes, meta.get("canvas"), raw, late["base"], late["fork"])
+        ops = []
+        reason = None
+        for one in raws:
+            op, reason = runtime.apply(one, self.policy.allow_src, self.policy.validate_data)
+            if op is not None:
+                ops.append(op)
+        if forked:
+            log.info("hub.handle_op：%s 断线时改的文字框和别人的撞上了：%s", conn.id, [f["from"] for f in forked])
+            ack["forked"] = [{**one, "stroke": runtime.strokes.get(one["to"])} for one in forked]
+        if not ops:
             if reason is not None:
                 await self._reject(conn, ack, kind, reason)
             else:
                 await conn.send(ack)
             return
-        ack["seq"] = op["seq"]
-        ack["op"] = op
-        await self._after_op(board_id, runtime, op, source=conn, ack=ack)
+        self._remember(cid)
+        ack["seq"] = ops[-1]["seq"]
+        ack["op"] = ops[-1]
+        await self._after_ops(board_id, runtime, ops, source=conn, ack=ack)
 
     async def _after_op(
         self,
@@ -909,17 +950,29 @@ class Hub:
         source: Optional[Conn],
         ack: Optional[Dict[str, Any]] = None,
     ) -> None:
+        await self._after_ops(board_id, runtime, [op], source, ack)
+
+    async def _after_ops(
+        self,
+        board_id: str,
+        runtime: BoardRuntime,
+        ops: List[Dict[str, Any]],
+        source: Optional[Conn],
+        ack: Optional[Dict[str, Any]] = None,
+    ) -> None:
         # 回执和广播一次排好，从 apply 到这里中间不能有 await：每条连接收到的顺序就是 seq 的顺序。
         # 先等回执发完再广播的话，两台同时改一个东西时，后一步的回执会赶在前一步的广播前面，
         # 那台设备就停在前一步的样子上，和别的设备不一样
-        message = {"t": "op", "op": op, "src": source.id if source else "", "board": board_id}
+        src = source.id if source else ""
+        messages = [{"t": "op", "op": op, "src": src, "board": board_id} for op in ops]
         others = [c for c in self.connections() if c.board == board_id and (source is None or c.id != source.id)]
         sends = [self.send(source, ack)] if source and ack else []
-        sending = asyncio.gather(*sends, *(self.send(c, message) for c in others))
-        if op["op"] == "meta" and board_id not in self._transient:
+        sending = asyncio.gather(*sends, *(self.send(c, message) for message in messages for c in others))
+        if any(op["op"] == "meta" for op in ops) and board_id not in self._transient:
             self.storage.put_meta(runtime.meta)
         await sending
-        self._emit("changed", board_id, _copy_meta(runtime.meta), op)
+        for op in ops:
+            self._emit("changed", board_id, _copy_meta(runtime.meta), op)
 
     # ------------------------------------------------------------ 发送
 
