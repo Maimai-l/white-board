@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from e2e.support import (
@@ -13,11 +15,48 @@ from e2e.support import (
     open_pages,
     open_touch,
     pick_pixel_eraser,
+    reload,
+    stroke_count,
     wait_seq,
     wait_strokes,
 )
 
 LINE = [(200 + i * 20, 400) for i in range(30)]  # 一条横线
+
+# 像素橡皮多粗由笔身和屏幕的夹角决定（input-erase.js 的 ERASER_CURVE）：要半径 r，笔压到多少度
+TILT = {5: 76.67, 6: 74, 9: 36.84, 12: 36.19, 16: 35.32, 24: 32.71, 25: 32.35}
+
+# 笔身 deg 度时在 (x, y) 按一下，看橡皮那个圈有多大（白板坐标的半径），马上抬起
+CIRCLE = """([x, y, deg]) => {
+  const init = { pointerId: 4, altitudeAngle: (deg * Math.PI) / 180, azimuthAngle: 0.8 };
+  __t.fire('pointerdown', x, y, init);
+  const radius = __t.eraserCircle();
+  __t.fire('pointerup', x, y, init);
+  return radius;
+}"""
+
+# 板上只放一条横着的长笔画（白板坐标，从 0 到 length，粗 w），改动不发出去
+ONE_LINE = """([id, w, length]) => {
+  const p = [];
+  for (let x = 0; x <= length; x += 10) p.push(x, 0, 1);
+  __t.putStrokes([{ id, tool: 'pen', color: '#1b1b1f', w, p, n: 0 }]);
+}"""
+
+
+def circle(page, deg, at=(500, 400)):
+    return page.evaluate(CIRCLE, [*at, deg])
+
+
+def pen_along(page, points, radius):
+    """拿笔沿着白板坐标里的 ``points`` 擦一遍，笔压到像素橡皮的半径正好是 ``radius``。"""
+    page.evaluate("([points, tilt]) => __t.penAlong(points, tilt)", [points, TILT[radius]])
+
+
+def pick_object_eraser(page):
+    """橡皮已经选着：在面板里换回对象橡皮。"""
+    page.click('button[title="颜色与粗细"]')
+    page.click(".popover .seg button:nth-child(1)")
+    page.keyboard.press("Escape")
 
 
 def test_eraser_panel_offers_only_the_two_modes(browser, server):
@@ -30,15 +69,10 @@ def test_eraser_panel_offers_only_the_two_modes(browser, server):
     ipad.keyboard.press("Escape")
 
     # 曲线本身在 tests/js/eraser.test.mjs 里对照实测；这里只看它确实接到了输入上
-    radius = """([deg, mode]) => {
-      whiteboard.tool.eraserMode = mode;
-      return whiteboard.input.eraserRadius({
-        pointerType: 'pen', altitudeAngle: (deg * Math.PI) / 180 });
-    }"""
-    assert ipad.evaluate(radius, [15, "object"]) == 3
-    assert ipad.evaluate(radius, [15, "pixel"]) * 2 > 78
-    assert ipad.evaluate(radius, [88, "pixel"]) * 2 < 8
-    ipad.evaluate("() => { whiteboard.tool.eraserMode = 'object'; }")
+    assert circle(ipad, 15) == 3
+    pick_pixel_eraser(ipad)
+    assert circle(ipad, 15) * 2 > 78
+    assert circle(ipad, 88) * 2 < 8
 
 
 def test_pixel_eraser_severs_without_splitting(browser, server):
@@ -50,19 +84,19 @@ def test_pixel_eraser_severs_without_splitting(browser, server):
     mac, ipad = open_pages(browser, server.port)
     draw(ipad, LINE)
     wait_strokes(mac, 1)
-    original = ipad.evaluate("() => whiteboard.state.strokes[0].id")
+    original = ipad.evaluate("() => __t.strokes()[0].id")
 
     pick_pixel_eraser(ipad)
     draw(ipad, [(400, 380), (400, 400), (400, 420)])  # 从线的正中间竖着划过去
 
     ipad.wait_for_function(mask_chains("> 0"), arg=[original])
     mac.wait_for_function(mask_chains("> 0"), arg=[original])  # 对端也收到了
-    assert ipad.evaluate("() => whiteboard.state.strokes.length") == 1  # 没被拆成两条
+    assert stroke_count(ipad) == 1  # 没被拆成两条
 
     # 墨迹真的断了：沿中心线采样，橡皮走过的那一小段不许有墨
     gaps = ipad.evaluate(
         """() => {
-          const s = whiteboard.state.strokes[0];
+          const s = __t.strokes()[0];
           const { canvas, bounds, data } = __t.render();
           const y = Math.round(s.p[1] - bounds.y0);
           const runs = [];
@@ -80,7 +114,7 @@ def test_pixel_eraser_severs_without_splitting(browser, server):
     ipad.click('button[aria-label="撤销"]')
     ipad.wait_for_function(mask_chains("=== 0"), arg=[original])
     mac.wait_for_function(mask_chains("=== 0"), arg=[original])
-    assert ipad.evaluate("() => whiteboard.state.strokes[0].id") == original
+    assert ipad.evaluate("() => __t.strokes()[0].id") == original
 
 
 def test_object_eraser_still_deletes_whole_strokes(browser, server):
@@ -88,7 +122,7 @@ def test_object_eraser_still_deletes_whole_strokes(browser, server):
     mac, ipad = open_pages(browser, server.port)
     draw(ipad, LINE)
     wait_strokes(mac, 1)
-    assert ipad.evaluate("() => whiteboard.tool.eraserMode") == "object"
+    assert ipad.evaluate("() => __t.eraserMode()") == "object"
 
     ipad.click('button[aria-label="橡皮擦"]')
     draw(ipad, [(400, 380), (400, 400), (400, 420)])
@@ -100,12 +134,15 @@ def test_object_eraser_still_deletes_whole_strokes(browser, server):
 def test_bite_syncs_and_undoes(browser, server):
     """啃出来的遮罩要同步到对端，撤销要把它收回去。"""
     mac, ipad = open_pages(browser, server.port)
-    # 马克笔画一条粗的：笔尖那么大的橡皮切不断它，只能啃
-    ipad.evaluate("() => { whiteboard.tool.tool = 'marker'; whiteboard.tool.width = 12; }")
+    # 最粗的马克笔画一条：笔尖那么大的橡皮切不断它，只能啃
+    ipad.click('button[aria-label="马克笔"]')
+    ipad.click('button[title="颜色与粗细"]')
+    ipad.click('.popover .width-opt[title="极粗"]')
+    ipad.keyboard.press("Escape")
     draw(ipad, [(200 + i * 20, 400) for i in range(20)], pressure=1.0)
     wait_strokes(mac, 1)
-    ident = ipad.evaluate("() => whiteboard.state.strokes[0].id")
-    half = ipad.evaluate("() => whiteboard.state.strokes[0].w / 2")
+    ident = ipad.evaluate("() => __t.strokes()[0].id")
+    half = ipad.evaluate("() => __t.strokes()[0].w / 2")
     assert half > 8, half  # 确实比橡皮尖（半径 3）粗得多
 
     pick_pixel_eraser(ipad)
@@ -115,7 +152,7 @@ def test_bite_syncs_and_undoes(browser, server):
 
     ipad.wait_for_function(mask_chains("> 0"), arg=[ident])
     mac.wait_for_function(mask_chains("> 0"), arg=[ident])  # 对端也收到了
-    assert ipad.evaluate("() => whiteboard.state.strokes.length") == 1  # 没被切断
+    assert stroke_count(ipad) == 1  # 没被切断
 
     ipad.click('button[aria-label="撤销"]')
     ipad.wait_for_function(mask_chains("=== 0"), arg=[ident])
@@ -134,27 +171,36 @@ def test_eraser_size_is_fixed_on_screen(browser, server):
     是 360 px，而且放大完全不提高擦除精度。
     """
     ipad = open_touch(browser, server.port)
-    radius = """([scale]) => {
-      whiteboard.viewport.scale = scale;
-      whiteboard.tool = { ...whiteboard.tool, tool: 'eraser', eraserMode: 'object' };
-      const input = whiteboard.input;
-      let seen = null;
-      const real = input.hooks.onErase;
-      input.hooks.onErase = (x, y, r) => { seen = r; return []; };
-      const at = (x) => __t.sample(x, 300, { pointerId: 1, tiltX: 0, tiltY: 0 });
-      input.onDown(at(300));
-      input.onMove(at(310));
-      const cursor = whiteboard.renderer.cursor.r;
-      input.hooks.onErase = real;
-      input.onUp({ ...at(310), buttons: 0 });
-      return [seen, cursor];
+    ipad.click('button[aria-label="橡皮擦"]')
+    # 对象橡皮：离一条细线多远点一下还删得掉它（白板坐标），二分着找
+    reach = """([zoom]) => {
+      __t.lookAt(0, 0, zoom);
+      let near = 0, far = 20;
+      for (let i = 0; i < 14; i++) {
+        const y = (near + far) / 2;
+        __t.putStrokes([{ id: 'thin', tool: 'pen', color: '#000', w: 2, p: [-50, 0, 1, 50, 0, 1], n: 1 }]);
+        __t.penAlong([[0, y], [0, y]], 60);
+        if (__t.strokeCount() === 0) near = y; else far = y;
+      }
+      return near;
     }"""
-    at1 = ipad.evaluate(radius, [1])
-    at4 = ipad.evaluate(radius, [4])
+    # 够得着的距离 = 线的半宽 + 橡皮半径；半宽一样，差的就是半径：屏幕上 3 像素，放大 4 倍时只剩四分之一
+    assert ipad.evaluate(reach, [1]) - ipad.evaluate(reach, [4]) == pytest.approx(3 - 3 / 4, abs=0.01)
+    circles = []
+    for zoom in (1, 4):
+        ipad.evaluate("(zoom) => __t.lookAt(0, 0, zoom)", zoom)
+        circles.append(circle(ipad, 60))
     # 世界半径随缩放反比变化，屏幕上看到的那个圈大小不变
-    assert abs(at4[0] - at1[0] / 4) < 1e-6
-    assert at4[1] == at4[0]  # 光标圈和判定用的是同一个值
-    ipad.evaluate("() => { whiteboard.viewport.scale = 1; }")
+    assert abs(circles[1] - circles[0] / 4) < 1e-6
+
+    # 像素橡皮：光标圈和擦掉的那一道用的是同一个值
+    pick_pixel_eraser(ipad)
+    for zoom in (1, 4):
+        ipad.evaluate("(zoom) => { __t.band(); __t.lookAt(0, -10, zoom); }", zoom)
+        shown = circle(ipad, 60, at=(590, 410))
+        [chain] = ipad.evaluate("() => __t.mask()")
+        assert chain[0] == shown
+        assert shown * zoom == pytest.approx(16.5 / 2)
 
 
 def test_eraser_keeps_its_screen_size_at_every_zoom(browser, server):
@@ -168,14 +214,14 @@ def test_eraser_keeps_its_screen_size_at_every_zoom(browser, server):
     都没留下。会话 c 在同样的缩放下擦得很彻底，那次是整条橡皮没被记录下来。
     """
     ipad = open_touch(browser, server.port)
-    world = """([scale]) => {
-      whiteboard.viewport.scale = scale;
-      return whiteboard.input.worldRadius(12);
-    }"""
-    at1 = ipad.evaluate(world, [1])
-    for scale in (2, 4, 0.5, 0.25):
-        assert ipad.evaluate(world, [scale]) == pytest.approx(at1 / scale)
-    ipad.evaluate("() => { whiteboard.viewport.scale = 1; }")
+    pick_pixel_eraser(ipad)
+    sizes = {}
+    for zoom in (1, 2, 4, 0.5, 0.25):
+        ipad.evaluate("(zoom) => __t.lookAt(0, 0, zoom)", zoom)
+        sizes[zoom] = circle(ipad, 10.4)
+    for zoom, size in sizes.items():
+        assert size == pytest.approx(sizes[1] / zoom)
+    assert sizes[0.25] * 2 * 0.25 == pytest.approx(81)
 
 
 def test_eraser_width_follows_the_tilt_within_a_stroke(browser, server):
@@ -183,11 +229,10 @@ def test_eraser_width_follows_the_tilt_within_a_stroke(browser, server):
 
     宽度每个采样点按 ERASER_SMOOTH 向当前倾角对应的宽度靠拢一部分：从立着（60°）
     慢慢压到 20°，擦痕从笔尖那么细逐渐变到最粗，中间没有一下跳到位的台阶。
-    悬停时的光标圈同样跟着倾斜走。
+    光标圈同样跟着倾斜走。
     """
     ipad = open_touch(browser, server.port)
-    out = ipad.evaluate("""() => {
-      const input = whiteboard.input;
+    radii = ipad.evaluate("""() => {
       __t.band();
       // 前 20 个采样立着（60°），之后 40 个采样里匀速压到 20°，最后 20 个停在 20°
       const deg = (k) => (k < 20 ? 60 : k < 60 ? 60 - (k - 20) : 20);
@@ -196,27 +241,20 @@ def test_eraser_width_follows_the_tilt_within_a_stroke(browser, server):
       const samples = [];
       for (let k = 0; k <= 80; k++) samples.push(at(k));
       __t.drive(samples);
-      const hover = (d) => ({ ...at(0), altitudeAngle: (d * Math.PI) / 180 });
-      const target = (d) => input.worldRadius(input.eraserRadius(hover(d)));
-      input.updateCursor(hover(80));
-      const a = whiteboard.renderer.cursor.r;
-      input.updateCursor(hover(30));
-      const b = whiteboard.renderer.cursor.r;
-      return { radii: __t.mask().map((c) => c[0]), upright: target(60), flat: target(20),
-               cursorMoves: a !== b };
+      return __t.mask().map((c) => c[0]);
     }""")
-    radii = out["radii"]
+    upright, flat = circle(ipad, 60), circle(ipad, 20)
     assert len(radii) > 1, radii
     # 笔一路往下压，宽度只增不减
     assert radii == sorted(radii), radii
     # 开头是立着的宽度，结尾到了压平的宽度
-    assert abs(radii[0] - out["upright"]) / out["upright"] < 0.1, (radii[0], out["upright"])
-    assert abs(radii[-1] - out["flat"]) / out["flat"] < 0.1, (radii[-1], out["flat"])
+    assert abs(radii[0] - upright) / upright < 0.1, (radii[0], upright)
+    assert abs(radii[-1] - flat) / flat < 0.1, (radii[-1], flat)
     assert radii[-1] > radii[0] * 3, radii
     # 逐步变化：曲线在 37°～35° 之间宽度翻倍，平滑之后相邻两段的比值也不超过 1.5
     steps = [b / a for a, b in zip(radii, radii[1:])]
     assert max(steps) < 1.5, steps
-    assert out["cursorMoves"], "悬停光标要跟着倾斜走"
+    assert circle(ipad, 80) < circle(ipad, 30), "光标圈要跟着倾斜走"
 
 
 def test_the_stylus_erases_as_evenly_as_the_mouse(browser, server):
@@ -259,13 +297,12 @@ def test_eraser_reaches_where_the_pen_left_the_screen(browser, server):
     的硬边，而笔真正压过的地方还留着墨。
     """
     ipad = open_touch(browser, server.port)
-    ipad.evaluate("() => { whiteboard.tool = { ...whiteboard.tool, tool: 'pen', w: 8 }; }")
     draw(ipad, [(300, 200 + i * 6) for i in range(90)], pressure=0.9)
     wait_strokes(ipad, 1)
-    sizes = "() => whiteboard.state.strokes.map((s) => whiteboard.maskSize(s))"
+    sizes = "() => __t.maskSizes()"
     pen = "{ altitudeAngle: 0.9, azimuthAngle: 0.8, pointerId: %d }"
 
-    ipad.evaluate("() => { whiteboard.tool = { ...whiteboard.tool, tool: 'eraser', eraserMode: 'pixel' }; }")
+    pick_pixel_eraser(ipad)
     # 橡皮停在笔画左边，抬笔那一下才压到笔画上
     ipad.evaluate(f"""() => {{
       const init = {pen % 9};
@@ -298,9 +335,8 @@ def test_eraser_uses_every_coalesced_sample(browser, server):
     判据是「一帧里五个点」和「五帧各一个点」擦出来的遮罩完全一样。
     """
     ipad = open_touch(browser, server.port)
-    # getCoalescedEvents 造不出来，只能直接喂给 input——回放走的也是这条路
+    # getCoalescedEvents 造不出来，只能直接喂给输入层——回放走的也是这条路
     probe = """([coalesce]) => {
-      const input = whiteboard.input;
       __t.band({ count: 80, from: -260, step: 6 });
       // 一笔走了一段圆弧，六个采样点：落笔一个，之后五个在同一帧里
       const arc = [];
@@ -308,13 +344,13 @@ def test_eraser_uses_every_coalesced_sample(browser, server):
         arc.push(__t.sample(300 + i * 9, 400 - Math.sin((i / 5) * Math.PI) * 8,
                             { altitudeAngle: 0.9, azimuthAngle: 0.8 }));
       }
-      input.onDown(arc[0]);
+      __t.feed('down', arc[0]);
       if (coalesce) {
-        input.onMove({ ...arc[5], getCoalescedEvents: () => arc.slice(1) });
+        __t.feed('move', { ...arc[5], getCoalescedEvents: () => arc.slice(1) });
       } else {
-        for (const sample of arc.slice(1)) input.onMove(sample);
+        for (const sample of arc.slice(1)) __t.feed('move', sample);
       }
-      input.onUp({ ...arc[5], buttons: 0 });
+      __t.feed('up', arc[5]);
       return __t.mask();
     }"""
     one_frame = ipad.evaluate(probe, [True])
@@ -343,8 +379,7 @@ def test_one_drag_stays_one_mask_chain(browser, server):
                                 { altitudeAngle: 0.9 + k * 0.0008, azimuthAngle: 0.8 }));
       }
       __t.drive(samples);
-      const m = __t.mask();
-      return { chains: m.length, segs: whiteboard.maskSize({ m }) };
+      return { chains: __t.mask().length, segs: __t.maskSizes()[0] };
     }""")
     assert chains["segs"] >= 100, chains
     # 一次拖动、一条链。允许因为半径真的走远了而断开几次，但不能一下一条
@@ -373,9 +408,9 @@ def test_mask_is_thinned_before_it_is_baked_into_cuts(browser, server):
       }
       __t.drive(samples);
       return {
-        strokes: whiteboard.state.strokes.length,
-        segs: whiteboard.state.strokes.map((s) => whiteboard.maskSize(s)),
-        cut: whiteboard.state.strokes.reduce((a, s) => a + (s.cut ? 1 : 0), 0),
+        strokes: __t.strokeCount(),
+        segs: __t.maskSizes(),
+        cut: __t.strokes().filter((s) => s.cut).length,
       };
     }""")
     assert out["cut"] == 0, out
@@ -395,7 +430,8 @@ def test_erased_trace_is_continuous(browser, server):
     所以全绿也测不出来。这里必须是连续拖动。
     """
     ipad = open_touch(browser, server.port)
-    result = """([radius]) => {
+    pick_pixel_eraser(ipad)
+    result = """([tilt]) => {
       // 一大片实心墨迹，像用马克笔来回涂出来的那样
       const strokes = [];
       for (let row = 0; row < 12; row++) {
@@ -403,9 +439,7 @@ def test_erased_trace_is_continuous(browser, server):
         for (let i = 0; i <= 24; i++) p.push(120 + i * 22, 160 + row * 16, 1);
         strokes.push({ id: 'f' + row, tool: 'marker', color: '#1b1b1f', w: 34, p, n: row });
       }
-      whiteboard.state.reset(whiteboard.state.meta, strokes);
-      whiteboard.net.send = () => {};
-      whiteboard.tool.eraserMode = 'pixel';
+      __t.putStrokes(strokes);
 
       // 橡皮走一条带弯的路径，一路擦过去
       const path = [];
@@ -413,23 +447,17 @@ def test_erased_trace_is_continuous(browser, server):
         const t = i / 69;
         path.push([180 + t * 440, 200 + Math.sin(t * 5) * 70 + t * 40]);
       }
-      let prev = null;
-      for (const pt of path) {
-        whiteboard.input.hooks.onErase(pt[0], pt[1], radius, prev);
-        prev = pt;
-      }
-      whiteboard.flushErase();
+      __t.penAlong(path, tilt);
 
       // 把这一块单独渲染出来，逐点看橡皮中心还有没有墨
       const { inkAt } = __t.render();
       const left = path.slice(3, -3).filter(([x, y]) => inkAt(x, y) === true).length;
-      return { 残留: left, 带遮罩: whiteboard.state.strokes.filter(s => s.m && s.m.length).length };
+      return { 残留: left, 带遮罩: __t.strokes().filter((s) => s.m.length).length };
     }"""
     for radius in (5, 9, 16):
-        got = ipad.evaluate(result, [radius])
+        got = ipad.evaluate(result, [TILT[radius]])
         assert got["带遮罩"] > 0, got
         assert got["残留"] == 0, (radius, got)
-    ipad.evaluate("() => { whiteboard.tool.eraserMode = 'object'; }")
 
 
 # ----------------------------------------------------------------- 遮罩与切分
@@ -443,33 +471,23 @@ def test_pixel_eraser_always_masks(browser, server):
     后半截变成啃，来回跳。原生也是只记遮罩。
     """
     ipad = open_touch(browser, server.port)
-    setup = """([half, radius, offset]) => {
-      const p = [];
-      for (let x = 0; x <= 400; x += 10) p.push(x, 0, 1);
-      const stroke = { id: 'wide', tool: 'pen', color: '#1b1b1f', w: half * 2, p, n: 0 };
-      whiteboard.state.reset(whiteboard.state.meta, [stroke]);
-      whiteboard.net.send = () => {};
-      whiteboard.tool.eraserMode = 'pixel';
-      whiteboard.input.hooks.onErase(320, offset, radius, [80, offset]);
-      whiteboard.flushErase();
-      const now = whiteboard.state.strokes;
-      return [now.length, now[0] && now[0].id, now[0] && (now[0].m || []).length];
-    }"""
+    pick_pixel_eraser(ipad)
+    state = "() => __t.strokes().map((s) => [s.id, s.m.length])"
     # 笔半宽 15、橡皮半径 5：切不断，只能沿上沿啃一道 —— 笔画还是那一条，多了遮罩
-    assert ipad.evaluate(setup, [15, 5, -12]) == [1, "wide", 1]
+    ipad.evaluate(ONE_LINE, ["wide", 30, 400])
+    pen_along(ipad, [[80, -12], [320, -12]], 5)
+    assert ipad.evaluate(state) == [["wide", 1]]
 
-    # 同一条笔画上再啃一道，接成同一条链而不是两条
-    again = ipad.evaluate(
-        "() => { whiteboard.input.hooks.onErase(360, -12, 5, [320, -12]);"
-        " whiteboard.flushErase();"
-        " return whiteboard.state.strokes[0].m.map((c) => (c.length - 1) / 2); }"
-    )
-    assert again == [3]  # 一条链、三个点，不是两条链
+    # 从停下的地方接着啃，接成同一条链而不是两条
+    pen_along(ipad, [[320, -12], [360, -12]], 5)
+    [chain] = ipad.evaluate("() => __t.mask('wide')")
+    assert sorted({round(x) for x in chain[1::2]}) == [80, 320, 360]
 
     # 橡皮和笔一样粗也还是遮罩，不会把笔画拆成两条——拆不拆由遮罩的形状决定，
     # 不是另一种模式。
-    assert ipad.evaluate(setup, [5, 6, 0]) == [1, "wide", 1]
-    ipad.evaluate("() => { whiteboard.tool.eraserMode = 'object'; }")
+    ipad.evaluate(ONE_LINE, ["wide", 10, 400])
+    pen_along(ipad, [[80, 0], [320, 0]], 6)
+    assert ipad.evaluate(state) == [["wide", 1]]
 
 
 def test_mask_does_not_grow_without_bound(browser, server):
@@ -479,74 +497,48 @@ def test_mask_does_not_grow_without_bound(browser, server):
     落实成独立笔画、把用掉的胶囊丢掉。
     """
     ipad = open_touch(browser, server.port)
-    wide = """(length) => {
-      const p = [];
-      for (let x = 0; x <= length; x += 10) p.push(x, 0, 1);
-      whiteboard.state.reset(whiteboard.state.meta,
-        [{ id: 'wide', tool: 'pen', color: '#1b1b1f', w: 40, p, n: 0 }]);
-      whiteboard.net.send = () => {};
-      whiteboard.tool.eraserMode = 'pixel';
-    }"""
-    scrub = """([passes]) => {
-      for (let i = 0; i < passes; i++) {
-        const y = -16;
-        whiteboard.input.hooks.onErase(560, y, 6, [40, y]);   // 来回涂同一条
-        whiteboard.input.hooks.onErase(40, y, 6, [560, y]);
-      }
-      whiteboard.flushErase();
-      const s = whiteboard.state.byId.get('wide');
-      return s ? whiteboard.maskSize(s) : 0;
-    }"""
-    ipad.evaluate(wide, 600)
-    assert ipad.evaluate(scrub, [1]) <= 4
+    pick_pixel_eraser(ipad)
+    sizes = "() => __t.maskSizes()"
+    ipad.evaluate(ONE_LINE, ["wide", 40, 600])
+    pen_along(ipad, [[40, -16], [560, -16], [40, -16]], 6)
+    assert max(ipad.evaluate(sizes)) <= 4
     # 涂五十个来回，胶囊数不该跟着涨五十倍
-    ipad.evaluate(wide, 600)
-    assert ipad.evaluate(scrub, [50]) <= 8
+    ipad.evaluate(ONE_LINE, ["wide", 40, 600])
+    pen_along(ipad, [[40, -16], [560, -16]] * 50 + [[40, -16]], 6)
+    assert 0 < max(ipad.evaluate(sizes)) <= 8
 
     # 擦够 MASK_LIMIT 次不同的地方，遮罩落实成切分、清空
-    baked = """([passes]) => {
+    dabs = """([passes, tilt]) => {
       for (let i = 0; i < passes; i++) {
         const x = 20 + i * 20;
-        whiteboard.input.hooks.onErase(x, 16, 6, [x, -16]);  // 每次擦一个新地方
+        __t.penAlong([[x, -16], [x, 16]], tilt);  // 每次擦一个新地方
       }
-      whiteboard.flushErase();
-      const strokes = whiteboard.state.strokes;
-      return [strokes.length, Math.max(...strokes.map((s) => whiteboard.maskSize(s)))];
     }"""
-    ipad.evaluate(wide, 12000)
-    count, biggest = ipad.evaluate(baked, [60])
-    assert count == 1 and biggest == 60  # 没到上限，还是一条笔画挂着遮罩
-    ipad.evaluate(wide, 12000)
-    count, biggest = ipad.evaluate(baked, [500])
-    assert count > 1  # 过了上限，落实成了好几条
-    assert biggest <= 400
-    ipad.evaluate("() => { whiteboard.tool.eraserMode = 'object'; }")
+    ipad.evaluate(ONE_LINE, ["wide", 40, 12000])
+    ipad.evaluate(dabs, [60, TILT[6]])
+    assert ipad.evaluate(sizes) == [60]  # 没到上限，还是一条笔画挂着遮罩
+    ipad.evaluate(ONE_LINE, ["wide", 40, 12000])
+    ipad.evaluate(dabs, [500, TILT[6]])
+    baked = ipad.evaluate(sizes)
+    assert len(baked) > 1  # 过了上限，落实成了好几条
+    assert max(baked) <= 400
 
 
-CUT_THEN_TOUCH_LEFT = """() => {
-  const w = window.whiteboard;
-  const p = [];
-  for (let x = 0; x <= 400; x += 10) p.push(x, 0, 1);
-  w.state.reset(w.state.meta, [{ id: 'long', tool: 'pen', color: '#1b1b1f', w: 6, p, n: 0 }]);
-  w.net.send = () => {};
-  // 像素橡皮在正中间横着擦一刀，把它断成两截
-  w.tool.eraserMode = 'pixel';
-  w.input.hooks.onErase(200, 0, 24, [200, -40]);
-  w.input.hooks.onErase(200, 0, 24, [200, 40]);
-  w.flushErase();
-  w.input.hooks.onEraseEnd();
-  const afterCut = w.state.strokes.map((s) => ({ id: s.id, masked: !!(s.m && s.m.length) }));
-  // 换对象橡皮，点左边那一截
-  w.tool.eraserMode = 'object';
-  w.input.hooks.onErase(60, 0, 6, [60, 0]);
-  w.input.hooks.onEraseEnd();
-  const span = (s) => {
-    let x0 = Infinity, x1 = -Infinity;
-    for (let i = 0; i < s.p.length; i += 3) { x0 = Math.min(x0, s.p[i]); x1 = Math.max(x1, s.p[i]); }
-    return [x0, x1];
-  };
-  return { afterCut, spans: w.state.strokes.map(span) };
-}"""
+def cut_then_touch_left(ipad):
+    """一条从 0 到 400 的横线：像素橡皮在正中间横着擦一刀，把它断成两截，再换对象橡皮点左边那一截。
+    返回擦完那一刀时板上的笔画 ``[(id, 有没有擦痕)]``。"""
+    pick_pixel_eraser(ipad)
+    ipad.evaluate(ONE_LINE, ["long", 6, 400])
+    pen_along(ipad, [[200, -40], [200, 0], [200, 40]], 24)
+    after_cut = ipad.evaluate("() => __t.strokes().map((s) => [s.id, s.m.length > 0])")
+    pick_object_eraser(ipad)
+    pen_along(ipad, [[60, 0], [60, 0]], 6)
+    return after_cut
+
+
+def spans(page):
+    """每一笔从哪个 x 到哪个 x。"""
+    return [(min(s["p"][0::3]), max(s["p"][0::3])) for s in page.evaluate("() => __t.strokes()")]
 
 
 def test_object_eraser_deletes_only_the_piece_you_touch(browser, server):
@@ -558,12 +550,12 @@ def test_object_eraser_deletes_only_the_piece_you_touch(browser, server):
     现在对象橡皮碰到带遮罩的笔画时先按缺口切成独立的几条，再只删碰到的那一条。
     """
     ipad = open_touch(browser, server.port)
-    out = ipad.evaluate(CUT_THEN_TOUCH_LEFT)
     # 像素橡皮擦完仍然是一条（挂着遮罩），这是设计如此
-    assert out["afterCut"] == [{"id": "long", "masked": True}], out
+    assert cut_then_touch_left(ipad) == [["long", True]]
     # 对象橡皮点左边：左边没了，右边还在
-    assert not [s for s in out["spans"] if s[0] < 100], out
-    assert [s for s in out["spans"] if s[1] > 300], out
+    left = spans(ipad)
+    assert not [s for s in left if s[0] < 100], left
+    assert [s for s in left if s[1] > 300], left
 
 
 def test_undo_after_erasing_one_piece_brings_the_whole_stroke_back(browser, server):
@@ -573,19 +565,11 @@ def test_undo_after_erasing_one_piece_brings_the_whole_stroke_back(browser, serv
     「这一截被删了」两件事，合成一条：换回原来那一条，把切出来的段全部清掉。
     """
     ipad = open_touch(browser, server.port)
-    ipad.evaluate(CUT_THEN_TOUCH_LEFT)
-    out = ipad.evaluate("""() => {
-      whiteboard.undo();
-      const back = whiteboard.state.strokes;
-      let x0 = Infinity, x1 = -Infinity;
-      for (const s of back) for (let i = 0; i < s.p.length; i += 3) {
-        x0 = Math.min(x0, s.p[i]); x1 = Math.max(x1, s.p[i]);
-      }
-      return { count: back.length, span: [x0, x1] };
-    }""")
-    assert out["count"] == 1, out
+    cut_then_touch_left(ipad)
+    ipad.click('button[aria-label="撤销"]')
     # 换回来的是完整的那一条，从 0 铺到 400
-    assert out["span"][0] <= 1 and out["span"][1] >= 399, out
+    [(start, end)] = spans(ipad)
+    assert start <= 1 and end >= 399
 
 
 # ----------------------------------------------------------------- 性能
@@ -598,7 +582,8 @@ def test_erase_keeps_up_on_a_crowded_board(browser, server):
     现在按空间网格取候选，插入和删除也改成只动该动的那几条。
     """
     ipad = open_touch(browser, server.port)
-    bench = """([count]) => {
+    pick_pixel_eraser(ipad)
+    bench = """([count, tilt]) => {
       const strokes = [];
       for (let i = 0; i < count; i++) {
         const p = [];
@@ -607,21 +592,16 @@ def test_erase_keeps_up_on_a_crowded_board(browser, server):
         for (let j = 0; j < 14; j++) p.push(x0 + j * 1.8, y0 + j * 0.4, 0.6);
         strokes.push({ id: 'b' + i, tool: 'pen', color: '#1b1b1f', w: 3, p, n: i });
       }
-      whiteboard.state.reset(whiteboard.state.meta, strokes);
-      whiteboard.net.send = () => {};
-      whiteboard.tool.eraserMode = 'pixel';
+      __t.putStrokes(strokes);
       const t0 = performance.now();
-      let prev = null;
-      for (let i = 0; i < 60; i++) {
-        const pt = [120 + i * 7, 300];
-        whiteboard.input.hooks.onErase(pt[0], pt[1], 25, prev);
-        prev = pt;
-        whiteboard.flushErase();
-      }
-      return performance.now() - t0;
+      // 每一步都抬一次笔，撤销记录、要发出去的操作都在里面
+      for (let i = 0; i < 60; i++) __t.penAlong([[120 + i * 7, 300], [127 + i * 7, 300]], tilt);
+      const took = performance.now() - t0;
+      return [took, __t.strokes().filter((s) => s.m.length).length];
     }"""
-    small = ipad.evaluate(bench, [400])
-    large = ipad.evaluate(bench, [4000])
+    small, few = ipad.evaluate(bench, [400, TILT[25]])
+    large, many = ipad.evaluate(bench, [4000, TILT[25]])
+    assert few and many, "两次都要真的擦到"
     # 笔画数翻十倍，耗时不该跟着翻。留足余量，这是防回归不是跑分
     assert large < small * 4 + 20, (small, large)
 
@@ -638,28 +618,26 @@ def test_erase_only_repaints_what_it_touched(browser, server):
         draw(ipad, [(200 + i * 18, 250 + row * 60) for i in range(35)])
     wait_strokes(mac, 5)
 
-    result = ipad.evaluate("""() => {
-      const r = whiteboard.renderer;
-      r.requestFull();
-      r.tick();
-      let fulls = 0;
-      const realFull = r.fullRedraw.bind(r);
-      r.fullRedraw = () => { fulls += 1; realFull(); };
-      whiteboard.tool.eraserMode = 'pixel';
-      const p = whiteboard.state.strokes[2].p;
-      const at = Math.floor(p.length / 3 / 2) * 3;
-      let prev = null;
-      for (let i = 0; i < 6; i++) {
-        const pt = [p[at] + i * 3, p[at + 1]];
-        whiteboard.input.hooks.onErase(pt[0], pt[1], 12, prev);
-        prev = pt;
-        whiteboard.flushErase();
-        r.tick();                       // 每帧一次
+    pick_pixel_eraser(ipad)
+    ipad.bring_to_front()  # 后面那个页面不跑动画帧
+    ipad.wait_for_function("() => __t.drawn()")
+    result = ipad.evaluate(
+        """async ([tilt]) => {
+      const before = __t.fullRedraws();
+      const init = { pointerId: 5, altitudeAngle: (tilt * Math.PI) / 180, azimuthAngle: 0.8 };
+      const frame = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      __t.fire('pointerdown', 500, 370, init);  // 中间那一条上
+      for (let i = 1; i < 6; i++) {
+        __t.fire('pointermove', 500 + i * 3, 370, init);
+        await frame();                  // 每一步都画出来
       }
-      r.fullRedraw = realFull;
-      return { fulls, strokes: whiteboard.state.strokes.length,
-               masked: whiteboard.state.strokes.filter(x => x.m && x.m.length).length };
-    }""")
+      __t.fire('pointerup', 515, 370, init);
+      await frame();
+      return { fulls: __t.fullRedraws() - before, strokes: __t.strokeCount(),
+               masked: __t.strokes().filter((s) => s.m.length).length };
+    }""",
+        [TILT[12]],
+    )
     assert result["fulls"] == 0  # 一次整屏重绘都没有
     assert result["strokes"] == 5  # 像素橡皮不拆笔画，只记遮罩
     assert result["masked"] > 0  # 确实擦到了
@@ -674,24 +652,30 @@ def test_erase_sends_one_batch_per_frame(browser, server):
     draw(ipad, LINE)
     wait_strokes(mac, 1)
 
-    ops = ipad.evaluate("""() => {
-      const sent = [];
-      const real = whiteboard.net.send.bind(whiteboard.net);
-      whiteboard.net.send = (m) => { if (m.t === 'op') sent.push(m.op.op); real(m); };
-      whiteboard.tool.eraserMode = 'pixel';
-      // onErase 收的是世界坐标，照着那一笔自己的点走
-      const p = whiteboard.state.strokes[0].p;
-      let prev = null;
-      for (let i = 0; i < 12; i++) {           // 一帧之内连发 12 个事件
-        const at = (Math.floor(p.length / 3 / 2) + i) * 3;
-        const pt = [p[at], p[at + 1]];
-        whiteboard.input.hooks.onErase(pt[0], pt[1], 12, prev);
-        prev = pt;
-      }
-      whiteboard.flushErase();                  // 到帧末才冲出去
-      whiteboard.net.send = real;
-      return sent;
-    }""")
+    # 重新载入，从连接的开头看起：之后发出去的每一条操作都记下来
+    ops = []
+
+    def sent(frame):
+        message = json.loads(frame)
+        if message["t"] == "op":
+            ops.append(message["op"]["op"])
+
+    ipad.on("websocket", lambda socket: socket.on("framesent", sent))
+    reload(ipad)
+    wait_strokes(ipad, 1)
+    pick_pixel_eraser(ipad)
+    ipad.bring_to_front()  # 两个页面里只有前面那个一直在跑动画帧
+    ipad.evaluate(
+        """async ([tilt]) => {
+      const init = { pointerId: 5, altitudeAngle: (tilt * Math.PI) / 180, azimuthAngle: 0.8 };
+      __t.fire('pointerdown', 400, 400, init);
+      for (let i = 1; i < 12; i++) __t.fire('pointermove', 400 + i * 20, 400, init);  // 一帧之内连发 12 个事件
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));  // 到帧末才发出去
+      __t.fire('pointerup', 620, 400, init);
+    }""",
+        [TILT[12]],
+    )
+    ipad.wait_for_function("() => __t.maskSizes()[0] > 0 && __t.allSent()")
     assert ops == ["mask"]  # 十二个事件合成一条遮罩操作
 
 
@@ -707,35 +691,27 @@ def test_a_long_erase_survives_the_round_trip(browser, server):
     擦过的地方该没墨才是用户看到的东西。
     """
     mac, ipad = open_pages(browser, server.port)
-    ipad.evaluate("() => { whiteboard.tool = { ...whiteboard.tool, tool: 'pen', w: 8 }; }")
     draw(ipad, [(200 + i * 8, 400) for i in range(100)], pressure=0.9)
     wait_strokes(ipad, 1)
     wait_strokes(mac, 1)
 
+    ink = """(spots) => {
+      const { inkAt } = __t.render();
+      return spots.filter(([x, y]) => inkAt(x, y)).length;
+    }"""
+    spots = ipad.evaluate("() => Array.from({ length: 80 }, (_, i) => __t.toBoard(221 + i * 9, 400))")
+    assert ipad.evaluate(ink, spots) == mac.evaluate(ink, spots) == 80  # 擦之前这些地方都有墨
+
     # 沿着这条笔画一下一下地点着擦：每一下都是独立的一笔，各自成一条链
-    spots = ipad.evaluate("""() => {
-      whiteboard.tool = { ...whiteboard.tool, tool: 'eraser', eraserMode: 'pixel' };
+    pick_pixel_eraser(ipad)
+    ipad.evaluate("""() => {
       const init = { pointerId: 5, altitudeAngle: 1.1, azimuthAngle: 0.8 };
-      const out = [];
-      for (let i = 0; i < 80; i++) {
-        const x = 220 + i * 9;
-        __t.fire('pointerdown', x, 400, init);
-        __t.fire('pointermove', x + 3, 400, init);
-        __t.fire('pointerup', x + 3, 400, init);
-        out.push(whiteboard.input.toWorld({ clientX: x + 1, clientY: 400 }));
-      }
-      return out;
+      for (let i = 0; i < 80; i++) __t.stroke([[220 + i * 9, 400], [223 + i * 9, 400]], init);
     }""")
     # 回执都回来了（本机被盖回的话这时已经盖完），Mac 也收齐了全部广播
-    ipad.wait_for_function("() => whiteboard.net.outbox.length === 0")
+    ipad.wait_for_function("() => __t.allSent()")
     wait_seq(mac, ipad)
-
-    left = """([spots]) => {
-      const s = whiteboard.state.strokes[0];
-      return spots.filter(([x, y]) => whiteboard.strokeHit(s, x, y, 0)).length;
-    }"""
-    here = ipad.evaluate(left, [spots])
-    there = mac.evaluate(left, [spots])
+    here, there = ipad.evaluate(ink, spots), mac.evaluate(ink, spots)
     assert here == 0, f"本机上还有 {here} 处擦过的地方留着墨"
     assert there == 0, f"对端上还有 {there} 处擦过的地方留着墨"
 
@@ -754,22 +730,18 @@ def test_our_own_mask_echo_does_not_rewind_the_erase(browser, server):
     判据：一次连续拖动只攒一条链、一个点都不少，而且对端拿到的是同一份。
     """
     mac, ipad = open_pages(browser, server.port)
-    ipad.evaluate("() => { whiteboard.tool = { ...whiteboard.tool, tool: 'pen', w: 13 }; }")
     draw(ipad, [(150 + i * 6, 400) for i in range(120)], pressure=0.9)
     wait_strokes(ipad, 1)
     wait_strokes(mac, 1)
-    ipad.wait_for_function("() => whiteboard.net.outbox.length === 0")
+    ipad.wait_for_function("() => __t.allSent()")
+    pick_pixel_eraser(ipad)
 
     steps = 120
-    # 回执慢一点回来，把真机上的局域网往返放大出来。这是故意注入的延迟：
-    # 换的是 net 收回执的那一个入口，别的照旧走真的网络。
+    # 回执慢一点回来，把真机上的局域网往返放大出来：故意注入的延迟，别的照旧走真的网络
     got = ipad.evaluate(
         """async ([steps]) => {
-      const net = whiteboard.net;
-      const real = net._ack.bind(net);
-      net._ack = (msg) => setTimeout(() => real(msg), 60);
+      __t.delayAcks(60);
       const init = { pointerId: 9, tiltX: 47, tiltY: 20 };
-      whiteboard.tool = { ...whiteboard.tool, tool: 'eraser', eraserMode: 'pixel' };
       __t.fire('pointerdown', 160, 400, init);
       for (let k = 1; k <= steps; k++) {
         __t.fire('pointermove', 160 + k * 5, 400, init);
@@ -777,13 +749,12 @@ def test_our_own_mask_echo_does_not_rewind_the_erase(browser, server):
         await new Promise((r) => requestAnimationFrame(r));
       }
       __t.fire('pointerup', 160 + steps * 5, 400, init);
-      // 等推迟的回执都回来（待发队列清空），再换回原来的入口
+      // 等推迟的回执都回来
       const end = performance.now() + 5000;
-      while (net.outbox.length && performance.now() < end) {
+      while (!__t.allSent() && performance.now() < end) {
         await new Promise((r) => requestAnimationFrame(r));
       }
-      net._ack = real;
-      const m = whiteboard.state.strokes[0].m || [];
+      const m = __t.strokes()[0].m;
       return { chains: m.length, pts: m.reduce((a, c) => a + (c.length - 1) / 2, 0) };
     }""",
         [steps],
@@ -792,6 +763,6 @@ def test_our_own_mask_echo_does_not_rewind_the_erase(browser, server):
     assert got["pts"] == steps + 1, got
 
     # 对端还是要收得到：不回放自己的回执，不等于不发给别人
-    mac.wait_for_function("() => (whiteboard.state.strokes[0] || {}).m")
-    mine = ipad.evaluate("() => JSON.stringify(whiteboard.state.strokes[0].m)")
-    assert mac.evaluate("(m) => JSON.stringify(whiteboard.state.strokes[0].m) === m", mine), "对端的遮罩要和本机一致"
+    wait_seq(mac, ipad)
+    mark = "() => __t.strokes()[0].m"
+    assert mac.evaluate(mark) == ipad.evaluate(mark), "对端的遮罩要和本机一致"

@@ -8,7 +8,21 @@ from __future__ import annotations
 
 import pytest
 
-from e2e.support import FIRE, IPAD_UA, app_constant, enable_pk_picker, open_pages, wait_page_ms, wait_still
+from e2e.more import more_checked
+from e2e.support import (
+    FIRE,
+    IPAD_UA,
+    app_constant,
+    enable_pk_picker,
+    new_page,
+    open_pages,
+    pick_pixel_eraser,
+    stroke_count,
+    view,
+    wait_page_ms,
+    wait_still,
+    wait_strokes,
+)
 
 # 外壳这一笔多久没送采样就算断流，网页改用 Safari 的 pen 事件（shell-fallback.js）
 SHELL_STALL_MS = app_constant("packages/inksync/inksync/web/shell-fallback.js", "SHELL_STALL_MS")
@@ -64,8 +78,7 @@ def send(page, batches):
 
 def test_web_page_says_hello_to_the_shell(browser, server):
     """在外壳里（有 messageHandlers.whiteboard）时，页面加载后发出握手。"""
-    context = browser.new_context(viewport={"width": 1180, "height": 820}, user_agent=IPAD_UA, has_touch=True)
-    page = context.new_page()
+    page = new_page(browser, user_agent=IPAD_UA, touch=True)
     page.add_init_script(
         """
         window.__sent = [];
@@ -75,25 +88,25 @@ def test_web_page_says_hello_to_the_shell(browser, server):
     page.goto(f"http://127.0.0.1:{server.port}/?role=ipad")
     # 握手只发一次；页面还会发别的命令（例如 scribbleOff，见 test_text.py），这里只看握手
     hellos = "() => window.__sent.filter((m) => m.type === 'hello')"
-    page.wait_for_function(f"() => window.whiteboard && ({hellos})().length > 0")
+    page.wait_for_function(f"() => ({hellos})().length > 0")
     assert page.evaluate(hellos) == [{"type": "hello", "bridge": [1, 1]}]
-    assert page.evaluate("() => whiteboard.input.stats.source") == "browser"
+    assert page.evaluate("() => __t.penSource()") == "browser"
 
     page.evaluate(HELLO, ACTIVE)
-    assert page.evaluate("() => whiteboard.input.stats.source") == "shell"
-    assert page.evaluate("() => whiteboard.input.stats.shellVersion") == "1.3.0"
-    context.close()
+    assert page.evaluate("() => __t.penSource()") == "shell"
+    assert page.evaluate("() => __t.shellReport().version") == "1.3.0"
+    page.context.close()
 
 
 def test_incompatible_bridge_keeps_the_browser_source(browser, server):
     """外壳的接口版本不在网页认得的范围里：不切过去，Pencil 照旧走指针事件。"""
     mac, ipad = open_pages(browser, server.port)
     ipad.evaluate(HELLO, {"shellVersion": "9.0.0", "bridge": 99, "active": True})
-    assert ipad.evaluate("() => whiteboard.input.stats.source") == "browser"
+    assert ipad.evaluate("() => __t.penSource()") == "browser"
     ipad.evaluate(FIRE, ["pointerdown", 300, 300, "pen", 1, 0.5])
     ipad.evaluate(FIRE, ["pointermove", 340, 330, "pen", 1, 0.5])
     ipad.evaluate(FIRE, ["pointerup", 360, 340, "pen", 1, 0])
-    assert ipad.evaluate("() => whiteboard.state.strokes.length") == 1
+    assert stroke_count(ipad) == 1
     mac.close()
     ipad.close()
 
@@ -106,32 +119,28 @@ def test_shell_samples_draw_and_safari_pen_events_are_ignored(browser, server):
     # 同一笔 Safari 也会发 pen 事件（整数坐标）：只拿来比对，不能再画出第二笔。
     # 直接交给处理函数（和回放一样），时间戳才能照真机那样与采样对齐：
     # 第 3 个采样在落笔之后 12.5 ms
-    safari = """([type, x, y, t]) => {
-      const e = { clientX: x, clientY: y, pointerType: 'pen', pointerId: 7, pressure: 0.3,
-                  tiltX: 0, tiltY: 0, buttons: type === 'up' ? 0 : 1, button: 0, isPrimary: true,
-                  timeStamp: 1000 + t, preventDefault() {}, getCoalescedEvents: () => [] };
-      const input = whiteboard.input;
-      if (type === 'down') input.onDown(e); else if (type === 'move') input.onMove(e); else input.onUp(e);
-    }"""
+    safari = """([type, clientX, clientY, t]) => __t.feed(type, __t.sample(0, 0, {
+      clientX, clientY, pointerId: 7, pressure: 0.3, tiltX: 0, tiltY: 0,
+      timeStamp: 1000 + t, getCoalescedEvents: () => [] }))"""
     ipad.evaluate(safari, ["down", 300, 301, 0])
     ipad.evaluate(safari, ["move", 309, 307, 12.5])
     send(ipad, batches)
     ipad.evaluate(safari, ["up", 309, 307, 12.5])
-    ipad.wait_for_function("() => whiteboard.state.strokes.length === 1")
-    mac.wait_for_function("() => whiteboard.state.strokes.length === 1")
+    wait_strokes(ipad, 1)
+    wait_strokes(mac, 1)
 
-    stroke = ipad.evaluate("() => whiteboard.state.strokes[0]")
+    stroke = ipad.evaluate("() => __t.strokes()[0]")
     xs = stroke["p"][0::3]
     # 坐标带小数，原样进了笔画
-    expected = ipad.evaluate("() => whiteboard.input.toWorld({ clientX: 300.37, clientY: 300.61 })")
+    expected = ipad.evaluate("() => __t.toBoard(300.37, 300.61)")
     assert [xs[0], stroke["p"][1]] == pytest.approx(expected)
     assert any(abs(x - round(x)) > 1e-3 for x in xs)
-    stats = ipad.evaluate("() => whiteboard.input.stats")
-    assert stats["shellHz"] >= 30 and stats["shellMoveHz"] >= 30
+    report = ipad.evaluate("() => __t.shellReport()")
+    assert report["perSecond"] >= 30 and report["movesPerSecond"] >= 30
     # 坐标偏差：Safari 报的是同一批采样取整之后的样子。
     # (300.37, 300.61) 对 (300, 301)，(309.37, 306.61) 对 (309, 307)
-    assert stats["shellDev"] == pytest.approx(0.39)
-    assert stats["shellDevN"] == 3
+    assert report["offset"] == pytest.approx(0.39)
+    assert report["offsetFrom"] == 3
     mac.close()
     ipad.close()
 
@@ -144,7 +153,7 @@ def test_estimated_force_updates_fix_the_open_stroke_only(browser, server):
     # 不带更新的同一笔，作对照
     plain = [{**b, "updates": []} for b in batches]
     send(ipad, plain)
-    ipad.wait_for_function("() => whiteboard.state.strokes.length === 1")
+    wait_strokes(ipad, 1)
     send(
         ipad,
         [
@@ -157,15 +166,15 @@ def test_estimated_force_updates_fix_the_open_stroke_only(browser, server):
             for b in batches
         ],
     )
-    ipad.wait_for_function("() => whiteboard.state.strokes.length === 2")
-    first, second = ipad.evaluate("() => whiteboard.state.strokes.map((s) => s.p)")
+    wait_strokes(ipad, 2)
+    first, second = ipad.evaluate("() => __t.strokes().map((s) => s.p)")
     assert len(first) == len(second)
     # 前面的点力度被改大了，后面那几个的更新在抬笔之后才到，保持原样
     assert second[2] > first[2]
     assert second[-1] == first[-1]
-    stats = ipad.evaluate("() => whiteboard.input.stats")
-    assert stats["shellUpd"] > 0
-    assert stats["shellUpdLate"] > 0
+    report = ipad.evaluate("() => __t.shellReport()")
+    assert report["forceFixed"] > 0
+    assert report["forceTooLate"] > 0
     mac.close()
     ipad.close()
 
@@ -176,14 +185,12 @@ def test_prediction_is_drawn_live_but_never_stored(browser, server):
     ipad.evaluate(HELLO, ACTIVE)
     batches = shell_batches(ipad, count=20, per_batch=4)
     send(ipad, batches[:3])
-    live, real = ipad.evaluate(
-        "() => [whiteboard.renderer.liveStrokes.get('local').p.length, whiteboard.input.draw.stroke.p.length]"
-    )
-    assert live == real + 9, "三个预测点接在后面"
+    live = ipad.evaluate("() => __t.liveStroke()")
+    assert live["shown"] == live["written"] + 3, "三个预测点接在后面"
     send(ipad, batches[3:])
-    ipad.wait_for_function("() => whiteboard.state.strokes.length === 1")
-    xs = ipad.evaluate("() => whiteboard.state.strokes[0].p.filter((_, i) => i % 3 === 0)")
-    last = ipad.evaluate("() => whiteboard.input.toWorld({ clientX: 300.37 + 3 * 19, clientY: 0 })")[0]
+    wait_strokes(ipad, 1)
+    xs = ipad.evaluate("() => __t.strokes()[0].p.filter((_, i) => i % 3 === 0)")
+    last = ipad.evaluate("() => __t.toBoard(300.37 + 3 * 19, 0)")[0]
     assert max(xs) <= last + 1e-6
     mac.close()
     ipad.close()
@@ -198,8 +205,8 @@ def test_shell_pencil_on_the_toolbar_does_not_draw(browser, server):
     y = box["y"] + box["height"] / 2
     send(ipad, shell_batches(ipad, x0=x, y0=y, dx=0.2, dy=0.1, count=6, per_batch=2))
     # 外壳的采样是同步处理的，最后一批里就有抬笔：要落笔的话这时已经提交了
-    assert ipad.evaluate("() => whiteboard.state.strokes.length") == 0
-    assert ipad.evaluate("() => whiteboard.input.draw") is None
+    assert stroke_count(ipad) == 0
+    assert not ipad.evaluate("() => __t.writing()")
     mac.close()
     ipad.close()
 
@@ -210,13 +217,13 @@ def test_palm_is_ignored_while_the_shell_pencil_writes(browser, server):
     ipad.evaluate(HELLO, ACTIVE)
     batches = shell_batches(ipad, count=20, per_batch=4)
     send(ipad, batches[:2])
-    before = ipad.evaluate("() => [whiteboard.viewport.x, whiteboard.viewport.y]")
+    before = view(ipad)
     ipad.evaluate(FIRE, ["pointerdown", 600, 500, "touch", 30, 0])
     ipad.evaluate(FIRE, ["pointermove", 660, 560, "touch", 30, 0])
     ipad.evaluate(FIRE, ["pointerup", 660, 560, "touch", 30, 0])
     send(ipad, batches[2:])
-    ipad.wait_for_function("() => whiteboard.state.strokes.length === 1")
-    assert ipad.evaluate("() => [whiteboard.viewport.x, whiteboard.viewport.y]") == before
+    wait_strokes(ipad, 1)
+    assert view(ipad) == before
     mac.close()
     ipad.close()
 
@@ -230,14 +237,14 @@ def test_shell_recording_replays_exactly(browser, server):
     """
     mac, ipad = open_pages(browser, server.port)
     ipad.evaluate(HELLO, ACTIVE)
-    ipad.evaluate("() => whiteboard.recorder.start('外壳')")
+    ipad.evaluate("() => __t.record('外壳')")
     ipad.evaluate(FIRE, ["pointerdown", 300, 301, "pen", 7, 0.3])
     send(ipad, shell_batches(ipad, stroke_id=1, count=40))
     ipad.evaluate(FIRE, ["pointerup", 417, 379, "pen", 7, 0])
-    ipad.wait_for_function("() => whiteboard.state.strokes.length === 1")
-    ipad.evaluate("() => { whiteboard.tool = { ...whiteboard.tool, tool: 'eraser', eraserMode: 'pixel' }; }")
+    wait_strokes(ipad, 1)
+    pick_pixel_eraser(ipad)
     send(ipad, shell_batches(ipad, stroke_id=2, x0=350, y0=250, dx=0.5, dy=6, count=24))
-    data = ipad.evaluate("() => whiteboard.recorder.stop()")
+    data = ipad.evaluate("() => __t.stopRecording()")
 
     assert data["source"] == "shell"
     assert data["shell"] == {"version": "1.3.0", "bridge": 1}
@@ -251,10 +258,10 @@ def test_shell_recording_replays_exactly(browser, server):
     after = data["after"]
     assert len(after) >= 1 and any(s.get("m") for s in after), "橡皮那一笔应该留下遮罩"
 
-    replayed = ipad.evaluate("async ([data]) => whiteboard.recorder.replay(data, { wait: false })", [data])
+    replayed = ipad.evaluate("(data) => __t.replay(data)", data)
     assert replayed == after
     # 回放完恢复原来的输入来源
-    assert ipad.evaluate("() => whiteboard.input.stats.source") == "shell"
+    assert ipad.evaluate("() => __t.penSource()") == "shell"
     mac.close()
     ipad.close()
 
@@ -274,25 +281,25 @@ def test_stroke_is_closed_when_the_shell_never_sends_up(browser, server):
     # 抬笔和检查放在同一次调用里：网页 150 ms 后就会替外壳收尾，分两次调用的话
     # 机器一忙，检查时这一笔可能已经收完了
     still_open = ipad.evaluate(
-        f"(args) => {{ ({FIRE})(args); return whiteboard.input.draw !== null; }}",
+        f"(args) => {{ ({FIRE})(args); return __t.writing(); }}",
         ["pointerup", 417, 379, "pen", 7, 0],
     )
     assert still_open
-    ipad.wait_for_function("() => whiteboard.state.strokes.length === 1", timeout=2000)
-    assert ipad.evaluate("() => whiteboard.input.draw") is None
-    assert ipad.evaluate("() => whiteboard.input.stats.shellOrphan") == 1
+    wait_strokes(ipad, 1, timeout=2000)
+    assert not ipad.evaluate("() => __t.writing()")
+    assert ipad.evaluate("() => __t.shellReport().closedByPage") == 1
 
     # 外壳后来又送来这一笔的采样：不能再开出一笔
     send(ipad, batches[3:])
-    assert ipad.evaluate("() => whiteboard.state.strokes.length") == 1
+    assert stroke_count(ipad) == 1
 
     # 手指照常平移（等过手掌屏蔽的 500 ms）
-    ipad.wait_for_function("() => !whiteboard.input.penActive()")
-    before = ipad.evaluate("() => [whiteboard.viewport.x, whiteboard.viewport.y]")
+    ipad.wait_for_function("() => !__t.palmGuarded()")
+    before = view(ipad)
     ipad.evaluate(FIRE, ["pointerdown", 600, 500, "touch", 30, 0])
     ipad.evaluate(FIRE, ["pointermove", 660, 560, "touch", 30, 0])
     ipad.evaluate(FIRE, ["pointerup", 660, 560, "touch", 30, 0])
-    after = ipad.evaluate("() => [whiteboard.viewport.x, whiteboard.viewport.y]")
+    after = view(ipad)
     assert after != before
     mac.close()
     ipad.close()
@@ -302,14 +309,14 @@ def test_closing_an_orphan_stroke_is_recorded_and_replays(browser, server):
     """替外壳收尾的那一批也进录像，回放结果与 after 一致。"""
     mac, ipad = open_pages(browser, server.port)
     ipad.evaluate(HELLO, ACTIVE)
-    ipad.evaluate("() => whiteboard.recorder.start('断笔')")
+    ipad.evaluate("() => __t.record('断笔')")
     ipad.evaluate(FIRE, ["pointerdown", 300, 301, "pen", 7, 0.3])
     send(ipad, shell_batches(ipad, count=40, per_batch=4)[:3])
     ipad.evaluate(FIRE, ["pointerup", 417, 379, "pen", 7, 0])
-    ipad.wait_for_function("() => whiteboard.state.strokes.length === 1", timeout=2000)
-    data = ipad.evaluate("() => whiteboard.recorder.stop()")
+    wait_strokes(ipad, 1, timeout=2000)
+    data = ipad.evaluate("() => __t.stopRecording()")
     assert any(e["type"] == "shell" and e["batch"].get("orphan") for e in data["events"])
-    replayed = ipad.evaluate("async ([data]) => whiteboard.recorder.replay(data, { wait: false })", [data])
+    replayed = ipad.evaluate("(data) => __t.replay(data)", data)
     assert replayed == data["after"]
     mac.close()
     ipad.close()
@@ -327,16 +334,16 @@ def test_safari_pen_events_finish_a_stalled_shell_stroke(browser, server):
     for i in range(1, 11):
         ipad.evaluate(FIRE, ["pointermove", 324 + 10 * i, 316 + 5 * i, "pen", 7, 0.3])
     ipad.evaluate(FIRE, ["pointerup", 440, 370, "pen", 7, 0])
-    ipad.wait_for_function("() => whiteboard.state.strokes.length === 1", timeout=1000)
-    stroke = ipad.evaluate("() => whiteboard.state.strokes[0].p")
-    end = ipad.evaluate("() => whiteboard.input.toWorld({ clientX: 440, clientY: 370 })")
+    wait_strokes(ipad, 1, timeout=1000)
+    stroke = ipad.evaluate("() => __t.strokes()[0].p")
+    end = ipad.evaluate("() => __t.toBoard(440, 370)")
     assert stroke[-3:-1] == pytest.approx(end), "笔画一直画到 Safari 报的抬笔位置"
-    stats = ipad.evaluate("() => whiteboard.input.stats")
-    assert stats["shellFallback"] == 11
-    assert stats["shellOrphan"] == 1
+    report = ipad.evaluate("() => __t.shellReport()")
+    assert report["fromSafari"] == 11
+    assert report["closedByPage"] == 1
     send(ipad, batches[2:])
-    assert ipad.evaluate("() => whiteboard.state.strokes.length") == 1
-    assert ipad.evaluate("() => whiteboard.input.draw") is None
+    assert stroke_count(ipad) == 1
+    assert not ipad.evaluate("() => __t.writing()")
     mac.close()
     ipad.close()
 
@@ -354,18 +361,26 @@ def test_safari_pen_events_draw_when_the_shell_sends_nothing(browser, server):
     for i in range(1, 11):
         ipad.evaluate(FIRE, ["pointermove", 300 + 12 * i, 300 + 6 * i, "pen", 7, 0.3])
     ipad.evaluate(FIRE, ["pointerup", 420, 360, "pen", 7, 0])
-    ipad.wait_for_function("() => whiteboard.state.strokes.length === 1", timeout=1000)
-    assert ipad.evaluate("() => whiteboard.input.draw") is None
+    wait_strokes(ipad, 1, timeout=1000)
+    assert not ipad.evaluate("() => __t.writing()")
+    # 中间那些点也都在，不只是落笔到抬笔的一条直线
+    assert ipad.evaluate("() => __t.strokes()[0].p.length / 3") >= 10
     # 外壳这一笔的采样后来才到
     send(ipad, shell_batches(ipad, stroke_id=5, x0=299.63, y0=299.39, count=12, per_batch=4))
-    assert ipad.evaluate("() => whiteboard.state.strokes.length") == 1
+    assert stroke_count(ipad) == 1
 
     # 点一下就抬起
     ipad.evaluate(FIRE, ["pointerdown", 600, 500, "pen", 8, 0.3])
     ipad.evaluate(FIRE, ["pointerup", 600, 500, "pen", 8, 0])
-    ipad.wait_for_function("() => whiteboard.state.strokes.length === 2", timeout=1000)
+    wait_strokes(ipad, 2, timeout=1000)
     mac.close()
     ipad.close()
+
+
+def picker_settings(page):
+    """面板里能改的几样设置。看开关要打开「更多」，所以只在开头和最后看。"""
+    switches = {label: more_checked(page, label) for label in ("自动最小化", "用手指绘图")}
+    return {**switches, "橡皮": page.evaluate("() => __t.eraserMode()")}
 
 
 @pytest.mark.parametrize("panel", ["width", "more", "eraser"])
@@ -380,14 +395,15 @@ def test_a_closed_picker_panel_does_not_block_the_pencil(browser, server, panel)
     mac, ipad = open_pages(browser, server.port, picker=True)
     enable_pk_picker(ipad)
     ipad.evaluate(HELLO, ACTIVE)
+    before = picker_settings(ipad)
     if panel == "eraser":
         # 橡皮的面板里是对象 / 像素二选一：关上之后不能再被笔误点切换
         ipad.click('#pk-host [data-tool="eraser"]')
-        ipad.wait_for_function("() => whiteboard.tool.tool === 'eraser'")
+        ipad.wait_for_function("() => __t.tool() === 'eraser'")
         ipad.click('#pk-host [data-tool="eraser"]')
         ipad.wait_for_selector("#pk-host .pk-pop[data-open]")
         ipad.click('#pk-host [data-tool="pen"]')  # 换回钢笔，面板跟着关上
-        assert ipad.evaluate("() => whiteboard.tool.tool") == "pen"
+        assert ipad.evaluate("() => __t.tool()") == "pen"
     else:
         opener = '#pk-host [data-tool="pen"]' if panel == "width" else "#pk-host button[data-act='more']"
         ipad.click(opener)
@@ -401,19 +417,15 @@ def test_a_closed_picker_panel_does_not_block_the_pencil(browser, server, panel)
     )
     # 面板确实还留在那里（有尺寸），但命中的是画布
     assert ipad.evaluate("() => document.querySelector('#pk-host .pk-pop').getBoundingClientRect().width") > 0
-    assert ipad.evaluate("([x, y]) => whiteboard.input.onStage(x, y)", [x, y])
+    assert ipad.evaluate("([x, y]) => document.elementFromPoint(x, y).closest('#stage') !== null", [x, y])
 
     send(ipad, shell_batches(ipad, stroke_id=31, x0=x - 40, y0=y, dx=2, dy=0, count=40))
-    ipad.wait_for_function("() => whiteboard.state.strokes.length === 1")
-    mac.wait_for_function("() => whiteboard.state.strokes.length === 1")
+    wait_strokes(ipad, 1)
+    wait_strokes(mac, 1)
 
     # 在那块地方点几下（Safari 的点击）：碰不到看不见的按钮，设置不会被悄悄改掉
-    before = ipad.evaluate("() => [whiteboard.tool.eraserMode, whiteboard.ui.pk.autoMin, whiteboard.input.fingerDraw]")
     for px in range(-120, 121, 20):
         ipad.mouse.click(x + px, y)
-    assert (
-        ipad.evaluate("() => [whiteboard.tool.eraserMode, whiteboard.ui.pk.autoMin, whiteboard.input.fingerDraw]")
-        == before
-    )
+    assert picker_settings(ipad) == before
     mac.close()
     ipad.close()
