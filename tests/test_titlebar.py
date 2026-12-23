@@ -10,6 +10,8 @@ from __future__ import annotations
 import sys
 import types
 
+import pytest
+
 from whiteboard import app, titlebar
 
 
@@ -185,3 +187,19 @@ def test_the_mac_window_has_no_system_title_bar():
     other = app.window_options(8848, "linux")
     assert other["frameless"] is False
     assert "window=" not in other["url"]
+
+
+@pytest.mark.parametrize("style, color", [("Dark", titlebar.BACKDROP_DARK), (None, titlebar.BACKDROP)])
+def test_the_window_opens_in_the_colour_of_the_system_appearance(monkeypatch, style, color):
+    """深色外观下建窗口的底色就是深的，不等页面画出来才变。"""
+    defaults = types.SimpleNamespace(stringForKey_=lambda key: style if key == "AppleInterfaceStyle" else None)
+    fake = types.SimpleNamespace(NSUserDefaults=types.SimpleNamespace(standardUserDefaults=lambda: defaults))
+    monkeypatch.setitem(sys.modules, "Foundation", fake)
+    assert titlebar.backdrop("darwin") == color
+    assert app.window_options(8421, "darwin")["background_color"] == color
+    assert titlebar.backdrop("linux") == titlebar.BACKDROP
+
+
+def test_an_unreadable_appearance_still_opens_a_window(monkeypatch):
+    monkeypatch.setitem(sys.modules, "Foundation", types.SimpleNamespace())
+    assert titlebar.backdrop("darwin") == titlebar.BACKDROP
