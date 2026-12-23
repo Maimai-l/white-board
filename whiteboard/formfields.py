@@ -21,16 +21,17 @@ _LINKS = ("/Parent", "/Kids", "/P")
 _MAX_DEPTH = 32  # 和 pdfium 一样，再深的它也不看
 
 
-def attach(writer, root, pages: Iterable[Tuple[Any, Any]]) -> None:
+def attach(writer, root, pages: Iterable[Tuple[Any, Any]]) -> Dict[int, Any]:
     """``pages`` 是 ``(writer 里的一页, 它来自原件的哪一页)``，``root`` 是原件的目录。
 
     只带这几页上的表单域，和它们各级上级里除了联系以外的内容。这几页上没有表单域、原件没有写表单的，什么都不加。
+    返回带上了哪些：原件里的表单域、上级（对象的 id）→ writer 里的编号。
     """
     from pypdf.generic import ArrayObject, DictionaryObject, NameObject  # noqa: WPS433
 
     whole = _get(root, "/AcroForm")
     if not isinstance(whole, DictionaryObject):
-        return
+        return {}
     listed = _get(whole, "/Fields")
     listed = [item.get_object() for item in listed] if isinstance(listed, list) else []
     above = _above(listed)
@@ -58,7 +59,7 @@ def attach(writer, root, pages: Iterable[Tuple[Any, Any]]) -> None:
     for parent, below in parents.values():
         _copy_parent(writer, parent, below, kept)
     if not kept:
-        return
+        return kept
     form = DictionaryObject()
     for key, value in whole.items():
         if key not in _WHOLE_FORM:
@@ -66,6 +67,7 @@ def attach(writer, root, pages: Iterable[Tuple[Any, Any]]) -> None:
     # 原件没有列进去的也不列：有的是没有名字、没有类型的，列进去阅读器就按表单域重新画，和屏幕上不一样
     form[NameObject("/Fields")] = ArrayObject(kept[id(field)] for field in listed if id(field) in kept)
     writer.root_object[NameObject("/AcroForm")] = writer._add_object(form)
+    return kept
 
 
 def _copy_parent(writer, parent, below: List[Any], kept: Dict[int, Any]) -> None:

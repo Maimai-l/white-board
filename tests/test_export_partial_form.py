@@ -78,9 +78,9 @@ WAYS = {
 }
 
 
-def exported(tmp_path, data, way="whole", strokes=()):
+def exported(tmp_path, data, way="whole", strokes=(), ways=WAYS):
     """导入、写字、导出。``strokes`` 是 ``(白板上第几页, 一笔的两头)``。返回 ``(导出的 PDF, 每一页在屏幕上的图)``。"""
-    chosen, select, sources = WAYS[way]
+    chosen, select, sources = ways[way]
 
     async def main():
         async with make_client(tmp_path) as (client, _app):
@@ -264,7 +264,7 @@ def test_only_the_fields_of_the_chosen_pages_are_in_the_file(tmp_path):
     """别的页上填的内容不能悄悄留在导出的文件里；整份表单的计算次序、XFA 也不带：缺了页就对不上了。"""
     body, _ = exported(tmp_path, filled_form(FONT + b"/CO[100 0 R 110 0 R]/XFA(<xdp/>)/NeedAppearances true"), "one")
     reader = pypdf.PdfReader(io.BytesIO(body))
-    everything = b"".join(repr(reader.get_object(n)).encode() for n in range(1, len(reader.xref[0]) + 1))
+    everything = b"".join(repr(reader.get_object(n)).encode() for n in reader.xref[0] if n)
     assert b"VALUE1" in everything and b"VALUE0" not in everything and b"FIRST2" not in everything
     acroform = reader.trailer["/Root"]["/AcroForm"]
     assert acroform["/NeedAppearances"].value is True and "/Font" in acroform["/DR"]

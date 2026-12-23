@@ -24,7 +24,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
-from . import annots, formfields, inkpdf, inkraster, pagecontent
+from . import annots, inkpdf, inkraster, pagecontent, pdfpages
 
 log = logging.getLogger(__name__)
 
@@ -635,7 +635,7 @@ def _copied(src: Path, sources: Sequence[Optional[int]], blank_page: Callable[[i
     一起返回的是原件里的表单域怎么画（``annots.form_fields``）；只取几页时 writer 里没有表单。
     """
     pypdf = _pypdf()
-    reader = pypdf.PdfReader(str(src))
+    reader = pdfpages.open_reader(str(src))
     if reader.is_encrypted:
         # pdfium 打得开空密码的加密文件，pypdf 得自己先解一次
         try:
@@ -648,22 +648,17 @@ def _copied(src: Path, sources: Sequence[Optional[int]], blank_page: Callable[[i
     fields = annots.form_fields(reader.trailer["/Root"])
     if sources == list(range(len(reader.pages))):
         return pypdf.PdfWriter(clone_from=reader), fields  # 一页对一页：整份克隆，书签、元数据都留着
-    writer = pypdf.PdfWriter()
-    for index, source in enumerate(sources):
-        if source is None:
-            blank = blank_page(index)
-            if not blank:
-                raise DocError("缺少空白页的生成方法")
-            writer.add_page(pypdf.PdfReader(io.BytesIO(blank)).pages[0])
-        else:
-            if source >= len(reader.pages):
-                raise DocError(f"原件没有第 {source + 1} 页")
-            writer.add_page(reader.pages[source])
-    formfields.attach(
-        writer,
-        reader.trailer["/Root"],
-        [(page, reader.pages[source]) for page, source in zip(writer.pages, sources) if source is not None],
-    )
+
+    def blank(index: int) -> bytes:
+        page = blank_page(index)
+        if not page:
+            raise DocError("缺少空白页的生成方法")
+        return page
+
+    for source in sources:
+        if source is not None and source >= len(reader.pages):
+            raise DocError(f"原件没有第 {source + 1} 页")
+    writer = pdfpages.copy_pages(reader, sources, blank)
     return writer, fields
 
 

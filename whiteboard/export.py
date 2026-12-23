@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
-from . import docs, formfields, inkpdf, inkraster, models, pagination
+from . import docs, inkpdf, inkraster, models, pagination, pdfpages
 
 log = logging.getLogger(__name__)
 
@@ -468,14 +468,7 @@ def _doc_pdf(meta, strokes, pages, indices, path: Path) -> bytes:
         docs.export_pdf(path, strokes, merged, doc=doc, blank_page=blank_page, wanted=indices)
         if indices == list(range(len(pages))):
             return merged.read_bytes()
-        pypdf = docs._pypdf()
-        reader = pypdf.PdfReader(str(merged))
-        writer = pypdf.PdfWriter()
-        for index in indices:
-            writer.add_page(reader.pages[index])
-        formfields.attach(
-            writer, reader.trailer["/Root"], zip(writer.pages, [reader.pages[index] for index in indices])
-        )
+        writer = pdfpages.copy_pages(pdfpages.open_reader(str(merged)), indices)
         buffer = io.BytesIO()
         writer.write(buffer)
         return buffer.getvalue()
