@@ -186,11 +186,14 @@ def test_the_circle_only_opens_when_the_pencil_is_right_over_it(browser, server)
     """收在左上角时 Pencil 去点旁边的连接图标：指到圆上才展开，旁边不展开。"""
     ipad = open_ipad(browser, server.port)
     move_picker(ipad, "tl")
-    link = corner(ipad)["link"]
+    link = box(ipad, "#status")
     circle = box(ipad, PICKER)
-    x, y = link["left"] + link["width"] / 2, link["top"] + link["height"] / 2
+    x, y = link["x"] + 2, link["y"] + link["height"] / 2  # 按钮靠圆的那一边，以前离圆 56 点就展开
+    assert x < circle["x"] + circle["width"] + 56
     assert x > circle["x"] + circle["width"]
+    ipad.mouse.move(700, 500)  # 先离开过圆，再靠近才算数
     ipad.mouse.move(x, y)
+    assert ipad.evaluate(CIRCLE)
     ipad.mouse.click(x, y)
     ipad.wait_for_selector(".panel-status")
     assert ipad.evaluate(CIRCLE)
@@ -306,6 +309,8 @@ def test_the_connection_panel_only_has_the_connection(browser, server):
     host = ipad.evaluate("() => whiteboard.ui.info.hostname").removesuffix(".local")
     names = panel.locator(".device-name").all_inner_texts()
     assert names[0] == host and len(names) == 2
+    # 「前往」等那台设备报了自己在看哪里才有
+    ipad.wait_for_function("() => document.querySelectorAll('.panel-status .device-row button').length === 2")
     assert panel.locator("button").all_inner_texts() == ["前往", "前往"]
     assert "已连接" not in panel.inner_text()
     # 设备走了，开着的面板跟着少一行
