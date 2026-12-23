@@ -65,11 +65,12 @@ iPad:
   - The toolbar is the tool picker (PencilKit style): undo, redo, pen,
     marker, highlighter, eraser, and colors. Tap the selected tool to change
     its width. Drag the tool picker to another edge or corner.
-  - "更多" (More) in the tool picker contains auto-minimize, finger drawing,
-    shape recognition, and clear board.
-  - "白板库" (Library) at the top left opens the library. At the top right:
-    the connection status (blue while connected to the Mac), "导出"
-    (Export), and "白板设置" (Board settings).
+  - "更多" (More) in the tool picker contains the board name (tap to rename),
+    "导出" (Export), the background, finger drawing, shape recognition, and
+    clear board. Items without permission do not appear.
+  - At the top left: "白板库" (Library), the board name, and the connection
+    icon (blue while connected to the Mac; while it is gray, tap it to
+    retry).
   - By default only the Apple Pencil draws. One finger pans, two fingers
     zoom, and a resting palm leaves no mark.
   - Without an Apple Pencil, turn on finger drawing: one finger draws, and
@@ -80,9 +81,9 @@ iPad:
 Mac and other devices (classic toolbar):
   - The bottom toolbar contains pen, marker, highlighter, eraser, "颜色与粗细"
     (Color and width), undo, redo, and "更多" (More). More returns to the
-    content and clears the board; on touch devices it also has the finger
-    drawing and shape recognition switches. "关于白板" (About) is in the
-    app menu "白板" in the menu bar.
+    content and clears the board; on touch devices it has the same items as
+    More in the iPad's tool picker. "关于白板" (About) is in the app menu
+    "白板" in the menu bar.
   - Mouse: the left button draws. Space + drag or the middle button pans.
     The scroll wheel pans. Cmd + scroll wheel zooms.
   - Keys: Cmd+Z undo, Cmd+Shift+Z redo, Cmd+= / Cmd+- zoom, Cmd+0 fit content.

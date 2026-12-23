@@ -5,8 +5,8 @@
 // - Mac（以及电脑上的浏览器）：顶上一条磨砂标题栏，左边是白板库和白板名字，右边
 //   是连接其他设备、导出、白板设置；底部正中一条工具栏（笔、颜色、撤销、更多），
 //   右下角是缩放。
-// - iPad（以及别的触摸设备）：左上角一个返回白板库的按钮，右上角一组连接状态、
-//   导出、白板设置；工具栏是 pkpicker.js 接进来的那条 PencilKit 笔具盘（只给 iPad，
+// - iPad（以及别的触摸设备）：左上角一条，返回、白板名、连接图标，别的都在「更多」里
+//   （ui-touch.js）；工具栏是 pkpicker.js 接进来的那条 PencilKit 笔具盘（只给 iPad，
 //   见 isIPad），别的触摸设备用普通工具栏。
 //
 // 白板库、对话框、设置面板各放一个文件，方法装回 UI 上（见文件末尾）。
@@ -21,6 +21,7 @@ import { SelectionStrip, TextStrip } from "./mac-strip.js";
 import { installBoards } from "./ui-boards.js";
 import { installDialogs } from "./ui-dialogs.js";
 import { installSettings } from "./ui-settings.js";
+import { installTouch } from "./ui-touch.js";
 import { closeMenu, dropChromeFocus, showMenu } from "./ui-menu.js";
 import { leave } from "./motion.js";
 import { el, clamp } from "/inksync/util.js";
@@ -229,15 +230,14 @@ export class UI {
   }
 
   /**
-   * 工具栏以外的外框：Mac 上是顶栏和缩放，iPad 上是左右上角两组按钮。
+   * 工具栏以外的外框：Mac 上是顶栏和缩放，触摸设备上是左上角一条（ui-touch.js）。
    *
    * 每个入口对应一项权限：本机全有，别的设备看 Mac 上放开了哪几项。「连接其他设备」
    * 要选文件、看本机地址，只有本机进程里才有意义，所以跟着 native 走，不进权限体系。
    */
   buildChrome() {
     for (const node of this.root.querySelectorAll("#topbar, #topleft, #topright, #zoombar, #bottomleft, #status")) node.remove();
-    this.corner = null;
-    if (this.touchDevice) this.buildPills();
+    if (this.touchDevice) this.buildCorner();
     else this.buildBar();
     this.setUndoEnabled(this.undoEnabled);
     this.setRedoEnabled(this.redoEnabled);
@@ -300,13 +300,13 @@ export class UI {
       left.querySelector(".topbar-title").append(this.status);
     }
     if (this.may("export")) {
-      buttons.push((this.exportButton = barButton("share", "导出", () => this.actions.onExport())));
+      buttons.push(barButton("share", "导出", () => this.actions.onExport()));
     }
     if (this.may("settings") || this.native) {
       buttons.push(barButton("sliders", "白板设置", (event) => this.togglePanel("settings", event.currentTarget)));
     }
-    this.corner = el("div", { id: "topright", class: "grp" }, buttons);
-    bar.append(left, center, el("div", { class: "bar-r pywebview-drag-region" }, [zoom, this.corner]));
+    const corner = el("div", { id: "topright", class: "grp" }, buttons);
+    bar.append(left, center, el("div", { class: "bar-r pywebview-drag-region" }, [zoom, corner]));
     this.root.append(bar);
     this.watchNarrow();
     if (!this.tipsOff) this.tipsOff = watchTips(document.body);
@@ -336,35 +336,9 @@ export class UI {
     );
   }
 
-  /** iPad：左上角回白板库，右上角连接状态、导出、设置。 */
-  buildPills() {
-    if (this.may("manage")) {
-      this.root.append(
-        el("div", { id: "topleft", class: "pill tinted" }, [iconButton("back", "白板库", () => this.openBoards())])
-      );
-    }
-    this.status = iconButton("connect", "连接状态", (event) => {
-      this.countStatusTaps();
-      this.togglePanel("status", event.currentTarget);
-    });
-    this.status.id = "status";
-    const buttons = [this.status];
-    if (this.may("export")) {
-      buttons.push((this.exportButton = iconButton("download", "导出", () => this.actions.onExport())));
-    }
-    if (this.may("settings")) {
-      buttons.push(iconButton("settings", "白板设置", (event) => this.togglePanel("settings", event.currentTarget)));
-    }
-    this.corner = el("div", { id: "topright", class: "pill tinted" }, buttons);
-    this.root.append(this.corner);
-    if (this.pkHost) {
-      if (this.clashStop) this.clashStop();
-      this.watchPickerClash();
-    }
-  }
-
-  /** 顶栏里的白板名字和所在的文件夹。 */
+  /** 白板的名字：Mac 写在顶栏里，下面一行是所在的文件夹；触摸设备写在左上角一条里。 */
   syncTitle() {
+    if (this.touchDevice) this.fitCornerName();
     if (!this.titleName) return;
     const meta = this.meta;
     this.titleName.textContent = meta ? boardLabel(meta) : "";
@@ -384,19 +358,14 @@ export class UI {
   }
 
   /**
-   * Mac 上改了这台设备的权限：外框、更多菜单和笔具盘里的清空跟着变，失去权限时
-   * 关掉对应的界面。真正的拦截在服务端，这里只是不再显示入口。
+   * Mac 上改了这台设备的权限：外框和「更多」跟着变，失去权限时关掉对应的界面。真正的拦截在服务端，这里只是不再显示入口。
    */
   setPerms(perms) {
     this.perms = perms;
     this.closePanel();
     closeMenu();
+    this.closeMore();
     this.buildChrome();
-    if (this.pk) this.pk.allowClear = this.may("clear");
-    if (this.pk) {
-      this.pk.allowBlank = this.canAddPages();
-      this.pk.allowScrubber = this.isDocBoard();
-    }
     if (!this.may("manage")) this.closeGallery();
     if (!this.may("export") && this.exportDialog) this.exportDialog.close();
   }
@@ -446,7 +415,6 @@ export class UI {
         if (key === "text") button.style.display = this.textToolOn ? "" : "none";
         bar.append(button);
       }
-      this.moreButton = null;
       this.buildProps();
       return;
     }
@@ -468,33 +436,8 @@ export class UI {
     this.undoButton = iconButton("undo", "撤销", () => this.actions.onUndo());
     this.redoButton = iconButton("redo", "重做", () => this.actions.onRedo());
     bar.append(this.undoButton, this.redoButton, el("div", { class: "sep" }));
-    this.moreButton = iconButton("more", "更多", (event) => this.moreMenu(event.currentTarget));
-    bar.append(this.moreButton);
-  }
-
-  /**
-   * 工具栏上的更多：回到内容、清空；触摸设备上多手指书写和形状识别两个开关。
-   * 关于白板和检查更新在 Mac 菜单栏的应用菜单里（appmenu.py），不放在这里。
-   */
-  moreMenu(anchor) {
-    const items = [];
-    if (this.touchDevice) {
-      items.push(
-        { label: "手指书写", checked: this.fingerDraw, onSelect: () => this.toggleFingerDraw() },
-        { label: "形状识别", checked: this.shapeLines, onSelect: () => this.toggleShapeLines() },
-        "-"
-      );
-    }
-    // 文档板：屏幕中间那一页后面插一页空白，批注写不下时接着写
-    if (this.canAddPages()) items.push({ label: "在这一页后面插入空白页", onSelect: () => this.actions.onInsertBlankHere() }, "-");
-    // 文档板右边的页码滑条：每台设备自己开关（和形状识别一样）
-    if (this.isDocBoard()) items.push({ label: "页码滑条", checked: this.scrubberOn, onSelect: () => this.toggleScrubber() }, "-");
-    // 文字工具：每台设备自己开关，关掉后工具栏上没有「文字」，T 键也不管用
-    items.push({ label: "文字工具", checked: this.textToolOn, onSelect: () => this.setTextTool(!this.textToolOn) }, "-");
-    items.push({ label: "回到内容", onSelect: () => this.actions.onFit() });
-    if (this.may("clear")) items.push("-", { label: "清空白板…", danger: true, onSelect: () => this.confirmClear() });
-    this.closePopover();
-    showMenu(items, anchor, { root: this.root, label: "更多", className: "from-toolbar" });
+    // 没有笔具盘的设备：「更多」的内容和笔具盘里的一样（ui-touch.js 的 moreContent）
+    bar.append(iconButton("more", "更多", (event) => this.togglePanel("more", event.currentTarget)));
   }
 
   /** 这块白板能不能加空白页：文档板，并且有管理白板的权限（改的是白板的结构）。 */
@@ -545,27 +488,19 @@ export class UI {
       pk.onChange = (state) => this.onPickerChange(state);
       pk.onUndo = () => this.actions.onUndo();
       pk.onRedo = () => this.actions.onRedo();
-      pk.allowClear = this.may("clear");
-      pk.onClear = () => this.confirmClear();
-      pk.allowBlank = this.canAddPages();
-      pk.allowScrubber = this.isDocBoard();
-      pk.onBlank = () => this.actions.onInsertBlankHere();
+      pk.moreContent = () => this.moreContent();
       // 尺子只在笔具盘里有，也就是只在 iPad 上有（见 isIPad）
       pk.onRuler = (shown) => this.actions.onRuler(shown);
       pk.applyState({
         tool: this.tool.tool,
         color: this.ink.color,
         sizeIndex: this.ink.widthIndex,
-        fingerDraws: this.fingerDraw,
-        shapeLines: this.shapeLines,
-        scrubber: this.scrubberOn,
         textTool: this.textToolOn,
         eraserMode: this.tool.eraserMode,
       });
       this.pk = pk;
       pk.setHistory(this.undoEnabled, this.redoEnabled);
       this.toolbar.classList.add("hidden");
-      this.watchPickerClash();
     } catch (err) {
       reportError("ui.mountPicker 笔具盘没能载入", { message: String(err) });
       this.picker = false;
@@ -575,96 +510,8 @@ export class UI {
     }
   }
 
-  /**
-   * 笔具盘和顶上一行（左上角的返回、右上角那一组）的关系。
-   *
-   * 停下来的笔具盘不进顶上那一行：这里量出那一行的下沿交给笔具盘，它停在顶边、收进上面两个角、
-   * 竖着停在两边时都摆在这条线下面，两组按钮永远不动。拖动经过时那一组淡出。
-   *
-   * 位置是写在 .pk-picker 的行内 style 上的（left / top / width / height），
-   * 动画交给 CSS 过渡，所以：改 style 时量一次（拖动过程中每帧都改），过渡结束
-   * 再量一次（飞过去、展开这些是松手之后才走完的），窗口尺寸变了也量一次。
-   */
-  watchPickerClash() {
-    if (!this.corner || !this.pkHost || this.clashStop) return;
-    const picker = this.pkHost.querySelector(".pk-picker");
-    if (!picker) return;
-    // 顶上一行的下沿告诉笔具盘：它停靠、收角时都在这一行下面，两组按钮不用挪
-    const row = () => {
-      if (!this.pk || !this.pk.setTopRow) return;
-      const host = this.pkHost.getBoundingClientRect();
-      const bottoms = [this.root.querySelector("#topleft"), this.corner]
-        .filter((node) => node && node.offsetParent)
-        .map((node) => node.getBoundingClientRect().bottom);
-      if (bottoms.length) this.pk.setTopRow(Math.max(...bottoms) - host.top + 12);
-    };
-    const check = () => {
-      row();
-      this.syncPickerClash(picker);
-    };
-    const observer = new MutationObserver(check);
-    observer.observe(picker, { attributes: true, attributeFilter: ["style", "data-state"] });
-    picker.addEventListener("transitionend", check);
-    addEventListener("resize", check);
-    this.clashStop = () => {
-      observer.disconnect();
-      picker.removeEventListener("transitionend", check);
-      removeEventListener("resize", check);
-      this.corner.classList.remove("shy");
-      this.corner.style.transform = "";
-      this.cornerShift = null;
-      this.clashStop = null;
-    };
-    check();
-  }
-
-  /**
-   * 拖着笔具盘经过右上角那一组时让它淡出。停下来的笔具盘不进顶上那一行（pkpicker 的 setTopRow），
-   * 那一组永远在原处。cornerShift 只用来撤掉以前版本留下的位移。留一点余量，贴着边也算挨上。
-   */
-  syncPickerClash(picker) {
-    if (!this.corner) return;
-    const gap = 8;
-    // 笔具盘要去的地方写在行内 style 上；量 getBoundingClientRect 量到的是过渡动画走到一半的位置
-    const st = picker.style;
-    const host = picker.offsetParent ? picker.offsetParent.getBoundingClientRect() : { left: 0, top: 0 };
-    const [left, top, width, height] = [st.left, st.top, st.width, st.height].map(parseFloat);
-    const a = [left, top, width, height].every(Number.isFinite)
-      ? { left: host.left + left, top: host.top + top, right: host.left + left + width, bottom: host.top + top + height, width, height }
-      : picker.getBoundingClientRect();
-    const b = this.corner.getBoundingClientRect();
-    const shift = this.cornerShift || { x: 0, y: 0 };
-    // 挪开之前的位置：量到的是挪过之后的，减回去
-    const home = { left: b.left - shift.x, right: b.right - shift.x, top: b.top - shift.y, bottom: b.bottom - shift.y };
-    const hit =
-      a.left < home.right + gap && a.right > home.left - gap && a.top < home.bottom + gap && a.bottom > home.top - gap;
-    const moving = picker.dataset.state === "moving";
-    // 拖着笔具盘经过时淡一下；停下来的笔具盘本来就不进顶上那一行（setTopRow），那一组不挪
-    this.corner.classList.toggle("shy", hit && moving);
-    const next = { x: 0, y: 0 };
-    if (next.x === shift.x && next.y === shift.y) return;
-    this.cornerShift = next;
-    this.corner.style.transform = next.x || next.y ? `translate(${next.x}px, ${next.y}px)` : "";
-  }
-
-  /** 工具盘那边改了工具 / 颜色 / 粗细 / 手指书写 / 形状识别，同步到白板。 */
+  /** 工具盘那边改了工具 / 颜色 / 粗细，同步到白板。 */
   onPickerChange(state) {
-    if (state.fingerDraws !== this.fingerDraw) {
-      this.fingerDraw = state.fingerDraws;
-      this.actions.onFingerDraw(this.fingerDraw);
-    }
-    if (state.shapeLines !== this.shapeLines) {
-      this.shapeLines = state.shapeLines;
-      this.actions.onShapeLines(this.shapeLines);
-    }
-    if (state.scrubber !== this.scrubberOn) {
-      this.scrubberOn = state.scrubber;
-      this.actions.onScrubber(this.scrubberOn);
-    }
-    if (state.textTool !== undefined && state.textTool !== this.textToolOn) {
-      this.setTextTool(state.textTool);
-      if (!state.textTool && state.tool === "text") return;
-    }
     const entry = this.tool[state.tool];
     if (entry) {
       entry.color = state.color;
@@ -842,23 +689,25 @@ export class UI {
     this.actions.onToolChange(this.toolState());
   }
 
-  toggleFingerDraw() {
-    this.fingerDraw = !this.fingerDraw;
-    this.actions.onFingerDraw(this.fingerDraw);
-    this.toast(this.fingerDraw ? "hand" : "pen");
+  // 「更多」里的几个开关（Mac 上文字工具、页码滑条在白板设置里）：每台设备自己开关
+
+  setFingerDraw(on) {
+    if (on === this.fingerDraw) return;
+    this.fingerDraw = on;
+    this.actions.onFingerDraw(on);
   }
 
   isDocBoard() {
     return !!(this.meta && this.meta.kind === "doc");
   }
 
-  /** 更多菜单里的页码滑条开关。 */
-  toggleScrubber() {
-    this.scrubberOn = !this.scrubberOn;
-    this.actions.onScrubber(this.scrubberOn);
+  setScrubber(on) {
+    if (on === this.scrubberOn) return;
+    this.scrubberOn = on;
+    this.actions.onScrubber(on);
   }
 
-  /** 更多菜单里的文字工具开关：关掉时正在用文字工具就换回钢笔。 */
+  /** 文字工具开关：关掉时正在用文字工具就换回钢笔。 */
   setTextTool(on) {
     this.textToolOn = !!on;
     if (this.toolButtons && this.toolButtons.text) this.toolButtons.text.style.display = this.textToolOn ? "" : "none";
@@ -868,10 +717,10 @@ export class UI {
     if (fallback) this.selectTool("pen");
   }
 
-  /** 普通工具栏更多菜单里的形状识别开关。 */
-  toggleShapeLines() {
-    this.shapeLines = !this.shapeLines;
-    this.actions.onShapeLines(this.shapeLines);
+  setShapeLines(on) {
+    if (on === this.shapeLines) return;
+    this.shapeLines = on;
+    this.actions.onShapeLines(on);
   }
 
   rememberTool() {
@@ -1194,11 +1043,9 @@ export class UI {
   setMeta(meta) {
     this.meta = meta;
     if (meta) this.boardArrived(meta.id);
-    if (this.pk) {
-      this.pk.allowBlank = this.canAddPages();
-      this.pk.allowScrubber = this.isDocBoard();
-    }
+    this.nameSent = null;
     this.syncTitle();
+    this.refreshMore();
     if (this.panel && this.panel.kind === "settings") this.refreshPanel();
   }
 
@@ -1220,5 +1067,6 @@ export class UI {
 installBoards(UI.prototype);
 installDialogs(UI.prototype);
 installSettings(UI.prototype);
+installTouch(UI.prototype);
 
 export { boardLabel };
