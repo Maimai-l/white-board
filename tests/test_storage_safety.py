@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import io
 import json
 import os
@@ -21,6 +22,7 @@ import zlib
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import inksync.storage
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
@@ -226,24 +228,120 @@ def test_the_other_version_of_a_document_has_its_own_original(tmp_path, version)
     asyncio.run(main())
 
 
-def test_a_document_whose_original_cannot_be_copied_leaves_no_partial_file(tmp_path, monkeypatch, caplog):
+@pytest.fixture
+def changed_document(tmp_path):
+    """一块文档板，文件在别处多了一笔，下次保存要另存。"""
     store = BoardStore(tmp_path)
     meta = store.import_doc(pdf_bytes(), "讲义.pdf")
-    path = store.core.board_path(meta["id"])
-    data = read(path)
-    data["meta"]["name"] = "别处改的名字"
-    path.write_bytes(zlib.compress(json.dumps(data).encode()))
+    store.save_board(meta, [stroke("s1")])
+    change(store.core.board_path(meta["id"]), "theirs")
+    yield store, meta
+    store.core.close()
 
-    def half(_source, target):
-        Path(target).write_bytes(b"%PDF half")
-        raise OSError(28, "磁盘满")
 
-    monkeypatch.setattr("whiteboard.store.shutil.copyfile", half)
+def originals(store):
+    return sorted(path.stem for path in store.docs_dir.iterdir())
+
+
+def no_links(*_args, **_kwargs):
+    raise OSError(errno.EPERM, "这个磁盘没有硬链接")
+
+
+def full(*_args, **_kwargs):
+    raise OSError(errno.ENOSPC, "磁盘满")
+
+
+def test_the_other_version_of_a_document_takes_no_extra_space(changed_document):
+    store, meta = changed_document
     store.save_board(meta, [])
-    assert sorted(p.name for p in (tmp_path / "docs").iterdir()) == [f"{meta['id']}.pdf"]
     (copy,) = store.core.take_copies()
-    assert [layer["src"] for layer in copy["layers"]] == [layer["src"] for layer in meta["layers"]]
-    assert "复制原件失败" in caplog.text
+    assert os.path.samefile(store.doc_path(copy["id"]), store.doc_path(meta["id"]))
+
+
+def test_a_full_disk_leaves_no_original_without_a_board(changed_document, monkeypatch):
+    """另存的那份写不下：这次不保存，也不留下没有主人的原件；腾出空间之后照常存上。"""
+    store, meta = changed_document
+    with monkeypatch.context() as patch:
+        patch.setattr("inksync.storage.atomic_write", full)
+        for _ in range(2):
+            with pytest.raises(OSError):
+                store.save_board(meta, [])
+    assert originals(store) == [meta["id"]] and store.core.take_copies() == []
+    store.save_board(meta, [])
+    (copy,) = store.core.take_copies()
+    assert originals(store) == sorted([meta["id"], copy["id"]])
+
+
+@pytest.mark.parametrize("step", ["original", "board"])
+def test_a_document_that_cannot_have_its_own_original_uses_the_first_one(changed_document, monkeypatch, caplog, step):
+    """原件放不下，或者放好之后白板文件写不进去：不留下原件，也不留下半份，页面仍然取原来那块的。"""
+    store, meta = changed_document
+    if step == "original":
+
+        def half(_source, target):
+            Path(target).write_bytes(b"%PDF half")
+            full()
+
+        monkeypatch.setattr("whiteboard.store.os.link", no_links)
+        monkeypatch.setattr("whiteboard.store.shutil.copyfile", half)
+    else:
+        write_file = inksync.storage.atomic_write
+        monkeypatch.setattr(
+            "inksync.storage.atomic_write",
+            lambda path, data: full() if path.exists() else write_file(path, data),
+        )
+    store.save_board(meta, [])
+    assert originals(store) == [meta["id"]] and "磁盘满" in caplog.text
+    (copy,) = store.core.take_copies()
+    assert copy["layers"] == meta["layers"] == read(store.core.board_path(copy["id"]))["meta"]["layers"]
+    assert ids(store.core.board_path(copy["id"])) == ["s1", "theirs"]
+
+
+def test_other_boards_are_saved_while_a_large_original_is_copied(changed_document, monkeypatch):
+    store, meta = changed_document
+    other, copyfile, saved = store.create_board("别的", make_current=False), shutil.copyfile, []
+
+    def slow(source, target):
+        writing = threading.Thread(target=lambda: saved.append(store.core.write_file(other, [])), daemon=True)
+        writing.start()
+        writing.join(5)
+        assert saved
+        copyfile(source, target)
+
+    monkeypatch.setattr("whiteboard.store.os.link", no_links)
+    monkeypatch.setattr("whiteboard.store.shutil.copyfile", slow)
+    store.save_board(meta, [])
+    (copy,) = store.core.take_copies()
+    assert saved and store.doc_path(copy["id"]).read_bytes() == store.doc_path(meta["id"]).read_bytes()
+
+
+def test_a_document_is_not_deleted_while_the_other_version_needs_its_original(changed_document, monkeypatch):
+    store, meta = changed_document
+    monkeypatch.setattr("whiteboard.store.os.link", no_links)
+    monkeypatch.setattr("whiteboard.store.shutil.copyfile", full)
+    with pytest.raises(OSError):
+        store.delete_board(meta["id"])
+    assert originals(store) == [meta["id"]] and store.core.board_path(meta["id"]).exists()
+
+
+def test_a_board_trashed_while_its_file_was_away_leaves_nothing_behind(tmp_path):
+    """文件不在的时候移进回收站，文件原样回来，再清空回收站：没有人在别处改过，不多出一块。"""
+
+    async def main():
+        store = BoardStore(tmp_path)
+        board = store.create_board("线性代数", make_current=False)["id"]
+        path = store.core.board_path(board)
+        store.save_board(store.get_meta(board), [stroke("s1")])
+        hub, away = Hub(store), path.with_suffix(".away")
+        path.rename(away)
+        await hub.core.load(board)
+        assert await hub.trash_board(board)
+        away.rename(path)
+        assert await hub.empty_trash() == 1
+        assert not [m["name"] for m in store.list_metas() if "线性代数" in m["name"]] and not path.exists()
+        store.core.close()
+
+    asyncio.run(main())
 
 
 def test_a_board_whose_file_is_away_opens_read_only(tmp_path):

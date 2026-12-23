@@ -464,3 +464,43 @@ def test_space_data_that_becomes_unreadable_keeps_what_was_set(tmp_path, unreada
     store.close()
     unreadable_space(False)
     assert json.loads((tmp_path / "space.json").read_text()) == {"folders": ["化学"]} and "current" in caplog.text
+
+
+def test_space_data_that_turns_out_to_be_damaged_is_kept_aside(tmp_path, unreadable_space):
+    """先是读不出来，后来读到的是下载了一半的：坏的那份改名留下，不能直接盖掉。"""
+    store = FileStorage(tmp_path)
+    store.kv.set("folders", ["数学"])
+    store.close()
+    path = tmp_path / "space.json"
+    half = path.read_bytes()[:-3]
+    unreadable_space(True)
+    store = FileStorage(tmp_path)
+    store.kv.set("folders", ["物理"])
+    path.write_bytes(half)
+    unreadable_space(False)
+    assert store.kv.get("folders") == ["物理"] and json.loads(path.read_text()) == {"folders": ["物理"]}
+    assert [aside.read_bytes() for aside in tmp_path.glob("space.unreadable-*.json")] == [half]
+    store.close()
+
+
+@pytest.mark.parametrize("opened", [True, False])
+def test_a_change_never_written_to_the_file_is_not_taken_for_someone_elses(tmp_path, opened):
+    """文件不在的时候改了元数据，文件原样回来：删掉时和文件里原来那份比，不多留一块。"""
+    store = FileStorage(tmp_path)
+    put(store, models.new_board_meta("a", {"name": "甲"}), ink("s1"))
+    store.close()
+    store = FileStorage(tmp_path)
+    path = store.board_path("a")
+    content = path.read_bytes()
+    path.unlink()
+    if opened:
+        assert store.read_file("a")[2]["reason"] == "missing"
+    for data in ({"n": 1}, {"n": 2}):
+        meta = {**store.get_meta("a"), "data": data}
+        store.put_meta(meta, store.rewrite_meta(meta))
+    path.write_bytes(content)
+    os.utime(path, (1, 1))
+    store.drop("a")
+    store.delete_file("a")
+    assert on_disk(tmp_path) == {}
+    store.close()

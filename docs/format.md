@@ -515,7 +515,7 @@ A document board (beta) is created from a PDF or image; the ink is stored in the
 | PDF | `.pdf` |
 | Image | `.png`, `.jpg`, `.jpeg`, `.gif`, `.bmp`, `.webp`, `.tif`, `.tiff` |
 
-A new document board uses the file name without extension as `name`, `background` = `blank`, and stores the original as `docs/<board id><ext>`.
+A new document board uses the file name without extension as `name`, `background` = `blank`, and stores the original as `docs/<board id><ext>`. When a version of a document board changed elsewhere is stored as a new board, the new board's original is a hard link to the first one, or a copy if the disk does not support hard links.
 
 ### Page layout
 

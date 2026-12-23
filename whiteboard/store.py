@@ -18,7 +18,7 @@ import os
 import shutil
 import zlib
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from inksync import tempfiles
 from inksync.storage import (  # noqa: F401 - 白板应用和测试沿用这些名字
@@ -37,6 +37,19 @@ log = logging.getLogger(__name__)
 
 def _safe(board_id: str) -> str:
     return "".join(ch for ch in board_id if ch.isalnum() or ch in "-_")
+
+
+def _place_original(original: Path, target: Path) -> None:
+    """让 ``target`` 也是这份原件。原件从不就地改写，同一个磁盘上用硬链接就行，不占地方；
+    建不了硬链接的磁盘（exFAT、有的网络盘）才复制。"""
+    try:
+        os.link(original, target)
+        return
+    except OSError as exc:
+        log.info("store._place_original：%s 建不了硬链接，改用复制：%s", target.name, exc)
+    with tempfiles.beside(target) as partial:
+        shutil.copyfile(original, partial)
+        os.replace(partial, target)
 
 
 class BoardStore:
@@ -492,26 +505,24 @@ class BoardStore:
             return
         shutil.copy2(original, self.docs_dir / f"{_safe(board_id)}{original.suffix.lower()}")
 
-    def _own_original(self, source_id: str, meta: Dict[str, Any]) -> Dict[str, Any]:
-        """白板在别处改过、那一份另存成新白板时：文档板带上自己的一份原件，页面图片换成自己的地址。
+    def _own_original(self, source_id: str, meta: Dict[str, Any], save: Callable[[Dict[str, Any]], None]) -> None:
+        """白板在别处改过、那一份另存成新白板之后：文档板带上自己的一份原件，页面图片换成自己的地址。
 
-        由存储在工作线程中调用（``FileStorage`` 的 ``convert_copy``），所以不碰索引。原件不在或者
-        复制不了时元数据不变：页面仍然取原来那块的图片。"""
+        由存储在工作线程中调用（``FileStorage`` 的 ``convert_copy``），所以不碰索引。原件放不下，或者
+        元数据写不进去时，不留下原件，另存的那份仍然取原来那块的图片。"""
         doc, original = models.doc_of(meta), self.doc_path(source_id)
         if doc is None:
-            return meta
+            return
         if original is None:
             log.warning("store._own_original：文档板 %s 的原件不见了，另存的 %s 也没有原件", source_id, meta["id"])
-            return meta
+            return
         target = self.docs_dir / f"{_safe(meta['id'])}{original.suffix.lower()}"
+        _place_original(original, target)
         try:
-            with tempfiles.beside(target) as partial:
-                shutil.copyfile(original, partial)
-                os.replace(partial, target)
-        except OSError as exc:
-            log.error("store._own_original：给另存的 %s 复制原件失败：%s", meta["id"], exc)
-            return meta
-        return {**meta, "layers": models.doc_layers(meta["id"], doc)}
+            save({**meta, "layers": models.doc_layers(meta["id"], doc)})
+        except BaseException:
+            target.unlink(missing_ok=True)
+            raise
 
     def copy_doc_original(self, path: Path, old_id: str, board_id: str, meta: Dict[str, Any]) -> None:
         """导入 ``.wbz`` 文档板时复制原件：在文件旁边的 ``docs/`` 或上一级的 ``docs/`` 里按原 id 查找。"""
