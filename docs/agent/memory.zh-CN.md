@@ -97,9 +97,10 @@ CLAUDE.md 写的是长期规则；这里记用户给的规则、踩过的坑、�
 
 - 1.3.0 已于 2026-12-23 发布，在测试 Mac 上从 1.2.0 实际更新过，旧白板逐笔一致。
   没在真 iPad 上测：TrollStore 更新、Pencil 写进文字框、拖动跟不跟手。
-- 1.3.1：031、036、B2、拆 `server.py` 已在 `dev`。在做的线和谁等谁看 034 的「进展」。**`claude/storage-safety` 和
-  `claude/startup-backup` 都合了才能发版**：前一条不让第二个实例打开同一个目录，说明原因的窗口在后一条里。
-- 1.3.1 发布后要用户在真 iPad 上看（036）：Pencil 悬停、中文输入法改名、mini 横屏停在左边。
+- 1.3.1：哪条线合了、哪条在做、谁等谁，看 034「进展」的最后一条。发版前在测试 Mac 上把合起来的 `dev` 整体测一遍，
+  需求池加一行，033、034 的状态一起更新。改了同步、存储、导出、更新的，合并前都要没参与的 agent 审。
+- 1.3.1 要写进发布说明的已知问题：断线时写完要等几秒再刷新页面（`claude/refresh-keeps-ink` 合了就不用写）。
+- 1.3.1 发布后要用户在真 iPad 上看（036）：Pencil 悬停、中文输入法改名、mini 横屏停在左边；新建文件夹时的屏幕键盘（038）。
 - 等用户定：存储白板的外置盘找不到时，说明窗口里要不要加「选择其他目录」按钮；要加就先出设计稿。
 - Mac 界面（backlog 025）五步都在 dev 上。改它时对照原型 https://claude.ai/artifact/TtFvMWJjLxX3XCedScLiWj ，
   画面 https://claude.ai/artifact/J5creKwDbtwGtYeFdu1Zm1 。
