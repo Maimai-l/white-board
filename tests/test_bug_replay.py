@@ -77,3 +77,58 @@ def test_part_of_an_id_picks_the_replays_that_contain_it(monkeypatch, capsys):
     # 写错了 id 不能报成「0/0 条被抓住」
     assert bug_replay.main(["no-such-replay"]) == 2
     assert "no-such-replay" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "new, tests, verdict, said",
+    [
+        ("value = 2", {"test_a.py": "import product\ndef test_it():\n    assert product.value == 1\n"}, "抓住", ""),
+        ("value = 2", {"test_a.py": "import product\ndef test_it():\n    assert product.value\n"}, "放过", ""),
+        # 改坏之后连导入都不行：测试没跑，不能算抓住
+        ("value = (", {"test_a.py": "import product\ndef test_it():\n    assert product.value == 1\n"}, "坏了", "收集"),
+        (
+            "value = 2",
+            {"test_a.py": "import gone\n", "test_b.py": "def test_it():\n    assert False\n"},
+            "坏了",
+            "No module named 'gone'",
+        ),
+        ("value = 2", {"test_a.py::test_gone": "def test_it():\n    assert False\n"}, "坏了", "test_gone"),
+        ("value = 2", {"test_a.py": "value = 1\n"}, "坏了", "一个测试也没找到"),
+        ("value = 2", {"test_a.py": "def test_it():\n    raise KeyboardInterrupt\n"}, "坏了", "中断"),
+        ("value = 2", {"test_a.py": "import os\ndef test_it():\n    os._exit(9)\n"}, "坏了", "退出码 9"),
+        ("value = 2", {"test_a.py": "import time\ndef test_it():\n    time.sleep(600)\n"}, "坏了", "还没完"),
+    ],
+    ids=[
+        "fails",
+        "passes",
+        "broken-import",
+        "one-of-two-files",
+        "no-such-test",
+        "empty",
+        "interrupted",
+        "killed",
+        "hangs",
+    ],
+)
+def test_only_a_test_that_fails_counts_as_caught(tmp_path, monkeypatch, capsys, new, tests, verdict, said):
+    """真的起 pytest 跑一遍。测试没跑成时说是重放坏了，写明原因；不管怎样都把代码还原。"""
+    (tmp_path / "product.py").write_text("value = 1\n", "utf-8")
+    for name, text in tests.items():
+        (tmp_path / name.split("::")[0]).write_text(text, "utf-8")
+    monkeypatch.setattr(bug_replay, "ROOT", tmp_path)
+    if said == "还没完":
+        monkeypatch.setattr(bug_replay, "TIMEOUT", 3)
+    replay = bug_replay.Replay("sample", "it broke", "product.py", "value = 1", new, list(tests))
+    assert bug_replay.run(replay) == verdict
+    out = capsys.readouterr().out
+    assert said in out and (verdict == "坏了") == ("sample" in out), out
+    assert (tmp_path / "product.py").read_text("utf-8") == "value = 1\n"
+
+
+def test_a_broken_replay_makes_the_whole_run_fail(monkeypatch, capsys):
+    verdicts = {"text-side-east": "坏了"}
+    monkeypatch.setattr(bug_replay, "run", lambda replay: verdicts.get(replay.id, "抓住"))
+    monkeypatch.setattr(bug_replay.subprocess, "run", lambda *a, **k: type("Clean", (), {"stdout": ""}))
+    assert bug_replay.main(["text-side"]) == 1
+    out = capsys.readouterr().out
+    assert "坏了\ttext-side-east" in out and "1/2 条被测试抓住" in out
