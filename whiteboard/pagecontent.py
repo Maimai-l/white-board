@@ -203,8 +203,8 @@ def _image_end(content: bytes, pos: int) -> Optional[int]:
         start += 1  # ID 后面隔一个空白
     try:
         end = _data_end(content, start, entries)
-    except (ValueError, zlib.error):
-        return None  # 写坏了
+    except (ValueError, zlib.error):  # 忽略：图片写坏了，说不准结尾，整个包起来
+        return None
     if end is not None:
         found = _IMAGE_END.match(content, end)
         return found.end() if found else None

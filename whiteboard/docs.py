@@ -615,7 +615,7 @@ def _unpacked(stream) -> Optional[bytes]:
     engine = zlib.decompressobj()
     try:
         data = engine.decompress(stream._data, MAX_CONTENT)
-    except zlib.error:
+    except zlib.error:  # 忽略：数据坏了，调用的 _decoded 会记日志
         return None
     return None if engine.unconsumed_tail else data
 
