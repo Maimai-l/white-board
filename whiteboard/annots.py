@@ -17,7 +17,7 @@ import math
 from collections import Counter, defaultdict
 from typing import Any, Callable, Dict, List, NamedTuple, Sequence, Tuple
 
-from . import inkpdf
+from . import inkpdf, pdfcopy
 
 log = logging.getLogger(__name__)
 
@@ -142,7 +142,7 @@ def bake(
         if form is None:
             continue
         if form.indirect_reference.pdf is not writer:
-            form = form.clone(writer)
+            form = pdfcopy.copied(writer, form.indirect_reference).get_object()
         form[NameObject("/Subtype")] = NameObject("/Form")  # 有的文件漏写，当批注外观时没关系，用 Do 画就不认了
         if _get(form, "/Resources") is None:
             form[NameObject("/Resources")] = page_resources
@@ -184,6 +184,7 @@ def drawn_by_pdfium(pdf, indexes: Sequence[int]) -> Dict[int, List[Any]]:
             for page in pages:
                 page.close()
         reader = pypdf.PdfReader(buffer)
+        pdfcopy.flatten(reader)
         return {index: _items(reader.pages[index]) for index in indexes}
     except Exception as exc:  # noqa: BLE001 - 两个库的异常类型都不稳定
         log.warning("annots.drawn_by_pdfium：表单域的外观画不出来，笔迹下面的留在原样：%r", exc)

@@ -44,6 +44,9 @@
   页数里没有，内容却在文件里。先登记成「拷贝过了」它就不往下走。共用一份资源的，还会带上整份文档的图片，要看内容流里用到哪些名字。
   图层的开关（`/OCProperties`）又要自己带上，不然藏着的图层会显示出来。
   改它之后跑 `tests/test_export_left_out.py`，里面把导出的文件拆开找别的页的记号，光看画面看不出来。
+- **往 writer 里拷贝原件的对象用 `pdfcopy.copied`、`pdfcopy.whole`，不用 pypdf 的 `clone`、`clone_from`**：它顺着引用递归，
+  几百页、页页有链接的文档会超过 Python 的层数上限。不要靠 `sys.setrecursionlimit` 绕过去，线程的栈用完整个应用会退出。
+  同一个编号可能有两代对象（`100 0`、`100 1`），pypdf 的记录只记编号，`copied` 里分开记。
 - **打开原件用 `pdfpages.open_reader`，不直接 `PdfReader`**：pypdf 把读过的交叉引用流留在缓存里，追加保存的文件会把它的编号给别的对象，
   再要那个编号拿到的还是旧的流。导入时的页数、大小、旋转由 pdfium 读，没有这个问题。
 - **改了页面画出来的样子（`docs.shown_page`、`render_page`、升级 pypdfium2），`models.DOC_RENDER` 加一**：浏览器把页图存一年，地址不变就一直是旧图。

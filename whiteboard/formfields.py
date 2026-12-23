@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, Iterable, List, Tuple
 
+from . import pdfcopy
 from .annots import _get, _items, _kind
 
 log = logging.getLogger(__name__)
@@ -63,7 +64,7 @@ def attach(writer, root, pages: Iterable[Tuple[Any, Any]]) -> Dict[int, Any]:
     form = DictionaryObject()
     for key, value in whole.items():
         if key not in _WHOLE_FORM:
-            form[NameObject(key)] = value.clone(writer)
+            form[NameObject(key)] = pdfcopy.copied(writer, value)
     # 原件没有列进去的也不列：有的是没有名字、没有类型的，列进去阅读器就按表单域重新画，和屏幕上不一样
     form[NameObject("/Fields")] = ArrayObject(kept[id(field)] for field in listed if id(field) in kept)
     writer.root_object[NameObject("/AcroForm")] = writer._add_object(form)
@@ -81,7 +82,7 @@ def _copy_parent(writer, parent, below: List[Any], kept: Dict[int, Any]) -> None
     copy = kept[id(parent)].get_object()
     for key, value in parent.items():
         if key not in _LINKS:
-            copy[NameObject(key)] = value.clone(writer, False, _LINKS)
+            copy[NameObject(key)] = pdfcopy.copied(writer, value, _LINKS)
     copy[NameObject("/Kids")] = ArrayObject(kept[id(node)] for node in below)
 
 

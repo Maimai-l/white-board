@@ -24,7 +24,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
-from . import annots, inkpdf, inkraster, pagecontent, pdfpages
+from . import annots, inkpdf, inkraster, pagecontent, pdfcopy, pdfpages
 
 log = logging.getLogger(__name__)
 
@@ -634,7 +634,6 @@ def _copied(src: Path, sources: Sequence[Optional[int]], blank_page: Callable[[i
 
     一起返回的是原件里的表单域怎么画（``annots.form_fields``）；只取几页时 writer 里没有表单。
     """
-    pypdf = _pypdf()
     reader = pdfpages.open_reader(str(src))
     if reader.is_encrypted:
         # pdfium 打得开空密码的加密文件，pypdf 得自己先解一次
@@ -645,9 +644,10 @@ def _copied(src: Path, sources: Sequence[Optional[int]], blank_page: Callable[[i
             raise
         except Exception as exc:  # noqa: BLE001 - pypdf 的异常类型不稳定
             raise DocError("这份 PDF 有密码，导不出来") from exc
+    pdfcopy.flatten(reader)
     fields = annots.form_fields(reader.trailer["/Root"])
     if sources == list(range(len(reader.pages))):
-        return pypdf.PdfWriter(clone_from=reader), fields  # 一页对一页：整份克隆，书签、元数据都留着
+        return pdfcopy.whole(reader), fields  # 一页对一页：整份克隆，书签、元数据都留着
 
     def blank(index: int) -> bytes:
         page = blank_page(index)

@@ -12,7 +12,7 @@ import logging
 import re
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
-from . import formfields
+from . import formfields, pdfcopy
 from .annots import _get, _items
 
 log = logging.getLogger(__name__)
@@ -63,6 +63,10 @@ def copy_pages(reader, sources: Iterable[Optional[int]], blank: Callable[[int], 
         if source is None:
             writer.add_page(open_reader(io.BytesIO(blank(index))).pages[0])
             continue
+        # 先把这一页用到的都拷贝好，add_page 就不用一层层走进去
+        for key, value in pages[source].items():
+            if key not in _NOT_FOLLOWED:
+                pdfcopy.copied(writer, value, _NOT_FOLLOWED)
         writer.add_page(pages[source], _PRIVATE)
         # add_page 返回的在同一页拷贝两次时不一定是这一份
         pairs.append((writer.pages[index], pages[source]))
@@ -165,7 +169,9 @@ class _Left:
         copies = []
         for source, keys in ((layers, ("/OCGs",)), (shown, ("/BaseState", "/ON", "/OFF", "/AS"))):
             keys = [key for key in keys if _get(source, key) is not None]
-            copies.append(DictionaryObject((NameObject(key), _get(source, key).clone(self.writer)) for key in keys))
+            copies.append(
+                DictionaryObject((NameObject(key), pdfcopy.copied(self.writer, _get(source, key))) for key in keys)
+            )
         copies[0][NameObject("/D")] = copies[1]
         self.writer.root_object[NameObject("/OCProperties")] = self.writer._add_object(copies[0])
 
