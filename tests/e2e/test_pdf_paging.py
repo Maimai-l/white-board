@@ -12,9 +12,10 @@ import urllib.request
 
 import pytest
 
-from e2e.support import wait_strokes
+from e2e.support import open_mac, wait_strokes
 from e2e.test_page_scrubber import CURRENT
 from e2e.test_pan_render import (
+    LATER_STROKE,
     SETTLED,
     full_redraw_shot,
     gesture,
@@ -249,3 +250,35 @@ def test_jumping_with_the_scrubber_shows_the_page_before_its_sharp_image_arrives
         page.wait_for_timeout(100)
         sharp = shot(page)
     assert edges(sharp) > edges(preview) * 1.1
+
+
+def test_zooming_turning_the_ipad_and_a_stroke_from_the_mac_all_leave_the_page_as_it_should_be(browser, server):
+    """放大看细节再翻、翻的时候 Mac 在同一份文档上写字、转成竖屏再翻：每次停下后和整屏重画的一样，有正文。"""
+    import_paper(server.port)
+    mac = open_mac(browser, server.port)
+    page = open_tablet(browser, server.port)
+    wait_open(page, 15)
+    wait_sharp(page)
+
+    def check():
+        page.wait_for_function(SETTLED)
+        after = wait_sharp(page)
+        diff = ImageChops.difference(after, full_redraw_shot(page))
+        assert sum(diff.get_flattened_data()) / (diff.width * diff.height) < 1.0
+
+    down = [[(590, 700 - 500 * i / 30)] for i in range(31)]
+    scale = page.evaluate("() => whiteboard.viewport.scale")
+    gesture(page, [[(590 - (60 + 4 * i), 410), (590 + 60 + 4 * i, 410)] for i in range(21)])
+    assert page.evaluate("() => whiteboard.viewport.scale") > scale * 1.2
+    check()
+
+    points = [[500 + t * 10, 380 + t * 3] for t in range(25)]
+    gesture(page, down, at=(8, lambda: mac.evaluate(LATER_STROKE, points)))
+    wait_strokes(page, 1)
+    check()
+
+    page.set_viewport_size({"width": 820, "height": 1180})
+    page.wait_for_function("() => whiteboard.renderer.viewW === 820")
+    check()
+    gesture(page, down)
+    check()

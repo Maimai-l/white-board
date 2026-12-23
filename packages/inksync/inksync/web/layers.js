@@ -403,10 +403,12 @@ export class ImageLayers {
     if (again) this.onChange();
   }
 
-  /** 暂停取图（``on``）或恢复：恢复之后下一帧按那时的视野去取。 */
+  /** 暂停取图（``on``）或恢复：恢复之后下一帧按那时的视野去取。松手就是停在这一页了，清楚的图马上要。 */
   hold(on) {
     this.held = !!on;
-    if (!this.held) this.onChange();
+    if (this.held) return;
+    this.motion.reset();
+    this.onChange();
   }
 
   /** 能画的图里最清楚的一张。 */

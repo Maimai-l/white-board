@@ -233,17 +233,21 @@ test("清楚的图解码完之前，画的还是小图；飞快翻着时不解�
   assert.equal(images.sharpness(0), 2400);
 });
 
-test("拖滑条时（hold）一张都不要，松手才要", () => {
+test("拖滑条时（hold）一张都不要，松手马上要，清楚的也不等", () => {
   open(50);
   images.hold(true);
   for (let page = 0; page < 40; page += 2) look(page, true);
+  slide(30, 40, 500); // 松手前那一刻还拖得飞快
   assert.equal(FakeImage.all.length, 0);
   let changed = 0;
   images.onChange = () => (changed += 1);
   images.hold(false);
   assert.equal(changed, 1);
   look(40);
-  assert.deepEqual(asked()[0], [40, 640]);
+  assert.deepEqual(asked().slice(0, 2), [
+    [40, 640],
+    [40, 2400],
+  ]);
 });
 
 test("重新连上：卡着没回音的掐掉、换个地址再要，已经有的不重取", async () => {
