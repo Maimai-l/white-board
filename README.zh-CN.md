@@ -717,7 +717,16 @@ packages/inksync/   同步组件，可单独安装（接口见其 README）
         renderer.js、layers.js、   渲染、图片层、
         net.js、cache.js……         同步、本地缓存、导出
 whiteboard/
-  server.py     aiohttp 路由；在 /ws 挂载 inksync，应用空间与权限规则
+  server.py     组装 aiohttp 服务端：中间件、/ws 上的 inksync、各个路由模块
+  routes/       HTTP 接口，按内容分模块
+    pages.py    首页、描述文件、图标、白板列表与缩略图
+    shell.py    iPad 外壳的安装页、版本与 IPA 下载；二维码
+    apps.py     嵌入、速写页面、已安装的应用及其白板空间
+    diagnostics.py   构建号、服务端状态、页面上报的诊断与录像
+    docs.py     文档板：导入、空白页、渲染
+    export.py   分页导出与白板文件下载
+    access.py   权限规则，所有接口都从这里判断
+    common.py   各模块共用的 app 键、日志与请求体读取
   hub.py、store.py   白板应用的扩展：跟随、文件夹、顺序、文档板、缩略图、
                 1.0.x 页面兼容与数据迁移
   config.py     配置文件；只对本次运行有效的命令行参数

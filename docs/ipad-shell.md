@@ -115,7 +115,7 @@ Names follow `^[a-z0-9-]{1,32}$`; a leading `@` is ignored. Services from other 
 
 Page loading:
 
-- The page URL is `http://<host>.local:<port><path>`, where `path` comes from the TXT record and defaults to `/?role=ipad`. `role=ipad` makes the whiteboard server return the iPad interface (`detect_role` in `whiteboard/server.py`). The host and port come from the TXT record of the Bonjour service (section 8.4).
+- The page URL is `http://<host>.local:<port><path>`, where `path` comes from the TXT record and defaults to `/?role=ipad`. `role=ipad` makes the whiteboard server return the iPad interface (`detect_role` in `whiteboard/routes/pages.py`). The host and port come from the TXT record of the Bonjour service (section 8.4).
 - Each load ignores the local cache. The shell keeps its own time limits: it stops loading when the first byte of the page does not arrive within 5 s, or when the page is not running 10 s after that. The second limit doubles after each timeout, up to 40 s, so that the page also loads on a very slow network. The limit of `WKWebView` is not usable: when the page has arrived but its scripts get no answer, it reports nothing for 60 s (measured on macOS 14.5).
 - The status page disappears when the page finishes loading or sends the handshake (section 5.2).
 - When loading fails or no Mac is found, the shell shows “找不到 Mac” (Mac not found) and a “重试” (Retry) button, and writes the reason to the log. It keeps browsing and asks the previous address every few seconds, and connects by itself when the Mac is back. Returning to the foreground tries again at once. If the shell has never connected to a Mac, the text explains step 3 instead.
@@ -619,7 +619,7 @@ Q2 findings and measures:
 |---|---|
 | Shell (section 4) | `ipad/Whiteboard/`: `AppDelegate.swift` (window, URL scheme, foreground), `PencilCapture.swift` (4.2, 5.1), `ConnectionPlan.swift` (the steps of 4.1; tests in `ipad/Tests/`), `ShellViewController.swift` (4.1, 4.1.1, 4.3, 5.2, 8.3), `StatusView.swift` (search, list, error screens), `MacDiscovery.swift` (Bonjour browsing, update check), `MacAddress.swift` (address, saved settings, version comparison), `Settings.bundle` (“重新查找 Mac”, version, current Mac), `Info.plist`; `ipad/project.yml`, `ipad/make_icon.py` |
 | Web page (section 7) | `input.js` shell input section (input source, coordinate deviation, estimate updates, prediction), `shell-fallback.js` (fallback for 0.9.43 shells), `shell.js` (handshake), `recorder.js` (7.3), `perf.js` (7.4), `ui.js` (tool picker in the shell), `ui-settings.js` (install page QR code in the Connect iPad panel, connection status and “换一台 Mac” on the iPad), `exporter.js` (4.1.1) |
-| Mac server (section 8) | `whiteboard/ipadshell.py` (`/ipad`, `/ipad/version`, `/ipad/Whiteboard.ipa`), routes in `whiteboard/server.py`, `netinfo.BonjourService` (8.4), `runner.py`, `run.py` (`--no-bonjour`) |
+| Mac server (section 8) | `whiteboard/ipadshell.py` (`/ipad`, `/ipad/version`, `/ipad/Whiteboard.ipa`), routes in `whiteboard/routes/shell.py`, `netinfo.BonjourService` (8.4), `runner.py`, `run.py` (`--no-bonjour`) |
 | Build (section 8.1) | `ipad` and `package` jobs in `.github/workflows/ci.yml`; `packaging/whiteboard.spec`; `packaging/smoke_ipad.py` (checks that the packaged app serves the IPA and the install page) |
 | Tests | `tests/e2e/test_shell_input.py` (web page, including A2 and A4), `tests/test_ipadshell.py` (install page, version endpoint, Bonjour registration, bridge range, download handling) |
 

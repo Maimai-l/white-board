@@ -6,7 +6,9 @@
 
 from __future__ import annotations
 
+import ast
 import asyncio
+from pathlib import Path
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer, make_mocked_request
@@ -15,6 +17,8 @@ from whiteboard import ipadshell, netinfo
 from whiteboard.config import Config
 from whiteboard.server import CONFIG_KEY, create_app
 from whiteboard.store import BoardStore
+
+ROUTE_FILES = sorted((Path(__file__).resolve().parents[1] / "whiteboard" / "routes").glob("*.py"))
 
 # 方法、路径、处理函数、只有哪项权限的设备能用（None：谁都能用）
 ROUTES = [
@@ -112,3 +116,33 @@ def test_each_route_asks_for_its_own_permission(app, monkeypatch, granted):
                 assert refused == (needs is not None and needs != granted), (method, path, response.status)
 
     asyncio.run(main())
+
+
+def imports_of(path):
+    """一个路由模块引用了哪些模块：同一个包里的写作 ``.docs``，whiteboard/ 里的写作 ``..docs``。"""
+    for node in ast.walk(ast.parse(path.read_text("utf-8"))):
+        if isinstance(node, ast.ImportFrom) and node.level:
+            dots = "." * node.level
+            yield from [dots + node.module] if node.module else [dots + alias.name for alias in node.names]
+
+
+def test_route_modules_depend_on_each_other_in_one_direction():
+    """各条线各改各的文件靠的就是这个：路由模块不回头引用 server，彼此也不绕圈（函数里面的引用也算）。"""
+    allowed = {
+        "common": set(),
+        "access": {".common"},
+        "shell": {".common"},
+        "apps": {".common", ".access"},
+        "diagnostics": {".common", ".access"},
+        "docs": {".common", ".access"},
+        "export": {".common", ".access"},
+        "pages": {".common", ".access", ".apps", ".diagnostics", ".docs"},
+    }
+    found = {path.stem: set(imports_of(path)) for path in ROUTE_FILES if path.stem != "__init__"}
+    assert set(found) == set(allowed)
+    for name, imports in found.items():
+        assert "..server" not in imports, name
+        assert {item for item in imports if not item.startswith("..")} <= allowed[name], name
+        # 读 PDF 和导出只在这两个模块里，挪进单独的进程时别处不用动（034 第 13 条）
+        if name not in ("docs", "export"):
+            assert not imports & {"..docs", "..export", "..pagination"}, name

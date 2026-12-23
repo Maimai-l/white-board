@@ -718,7 +718,16 @@ packages/inksync/   sync component, installable on its own (interface in its REA
         renderer.js, layers.js,    rendering, image layers,
         net.js, cache.js, ...      sync, local cache, export
 whiteboard/
-  server.py     aiohttp routes; mounts inksync at /ws, app spaces and permission rules
+  server.py     puts the aiohttp server together: middleware, inksync at /ws, the route modules
+  routes/       the HTTP routes, one module per subject
+    pages.py    index page, configuration profile, icon, board list and thumbnails
+    shell.py    iPad shell: install page, version, IPA download; the QR code
+    apps.py     embedding, sketch page, installed apps and their board spaces
+    diagnostics.py   build id, server status, diagnostics and recordings sent by pages
+    docs.py     document boards: importing, blank pages, rendering
+    export.py   paged export and download of board files
+    access.py   permission rules; every route asks here
+    common.py   app keys, logger and body reading shared by the modules
   hub.py, store.py   the whiteboard extension: following, folders, order, document
                 boards, thumbnails, 1.0.x page compatibility and data migration
   config.py     settings file; command-line values that apply to one run only

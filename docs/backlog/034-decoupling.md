@@ -105,3 +105,13 @@ A1 到 A3 平时就会碰到，和离线丢字改的是同一批文件，所以�
 ## 进展
 
 - 2026-12-23：七个只读审查的结论合成这份方案。文件归属是从审查和 git 历史得来的，开线时再核对一次。
+- 2026-12-23：第 5 条做完（`claude/split-routes`）。`server.py` 从 1071 行变成 98 行，只剩组装；接口在 `whiteboard/routes/` 的
+  `pages`、`shell`、`apps`、`diagnostics`、`docs`、`export` 里，权限在 `access`，共用的键和日志在 `common`。
+  路由表和每个接口要的权限写死在 `tests/test_routes.py`，加接口时跟着改；谁能引用谁也在那里查。
+  给第 13 条留的边界：
+  - 接口里读 PDF、渲染、导出的只有 `routes/docs.py` 和 `routes/export.py`；封面也走 `routes/docs.py` 的 `doc_thumb`。
+    暂存、建板时读 PDF 在 `hub.stage_doc`、`store.prepare_doc` 里，要从 `docs.py` 那一层换掉。
+  - 渲染的名额 `RENDER_KEY`、字号缓存 `TEXT_SIZE_KEY` 只在 `routes/docs.py` 里建、里面用；导出不占名额，和拆之前一样。
+  - 从访达打开文件（`open_local_file`、`stage_local_file`）和上传共用 `_create_doc`，所以也在 `routes/docs.py`；
+    `runner.py`、`app.py` 照旧从 `whiteboard.server` 导入。
+  「信任」那条接缝：路由只问 `routes/access.py` 的 `granted`、`require`，换判断办法时换 `server.py` 装进去的那个函数。
