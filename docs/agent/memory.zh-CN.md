@@ -91,8 +91,7 @@ CLAUDE.md 写的是长期规则；这里记用户给的规则、踩过的坑、�
 
 ## 手上没做完的事
 
-- 发 1.3.0（`/release`）：`release-tag.yml` 合进 `dev` 之后快进 `stable`，由它打 `v1.3.0` 并发布（第一次走这条路，盯紧）。
-  之后：确认 Release 和 appcast，在测试 Mac 上从 1.2.0 实际更新一次；再把 `dev` 升到 1.3.1、需求池改「完成」。
+- 1.3.0 已于 2026-12-23 发布，在测试 Mac 上从 1.2.0 实际更新过，旧白板逐笔一致。
   没在真 iPad 上测：TrollStore 更新、Pencil 写进文字框、拖动跟不跟手。
 - 1.3.1：翻 PDF 卡（031，`claude/pdf-paging`）、断线和换白板时丢笔迹（033 的 A1 到 A3 和离线改文字框，`claude/lost-ink`）。
   之后按 034 开第一批线；033 其余的条目分在 034 的各条线里。
@@ -101,7 +100,7 @@ CLAUDE.md 写的是长期规则；这里记用户给的规则、踩过的坑、�
   原型的 `#review=0&w=1280&h=800&theme=light&state=pen` 这类地址能直接渲染每个状态，用来对照截图。
 - 反馈和日志（backlog 030）：设计稿 https://claude.ai/artifact/TCvGRdJyYVjzBHWPxdGS1s 已定，排在 031 之后；App 不存令牌，
   用 Mac 上已登录的 `git` / `gh` 推到 ops-exchange 的 `whiteboard-feedback` 分支并在 #1 上评论。
-- 在 PDF、图片页上粘贴图片、能调位置，照 Canva 的操作：还没写 backlog，排在反馈之后。
+- 在 PDF、图片页上粘贴图片（backlog 035）：设计稿已定，等 034 第 12 条；登记表要给「属于哪个组」「是否锁定」留通用字段。
 - iPad 尺寸的导出对话框：要先出设计稿。
 - iPad 拖动、翻页、缩放卡（backlog 028）：等用户真机感觉；还卡就做「画布比屏幕大一圈」。
 - 认 PDF 填写线（backlog 024）：先做原型量准确率，要用户提供真实的作业或讲义 PDF。

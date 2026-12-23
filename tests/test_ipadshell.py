@@ -456,6 +456,7 @@ def legacy_shell_offers(info, own_version="1.3.0"):
 def bundled(tmp_path, monkeypatch, build="20261213.143131", rev="06b9507cdc03"):
     ipa = fake_ipa(tmp_path / "Whiteboard.ipa", build, rev)
     monkeypatch.setattr(ipadshell, "ipa_path", lambda: ipa)
+    monkeypatch.setattr(ipadshell, "__version__", "1.3.0")  # 用户当时的版本；升版本号不影响这些测试
 
 
 def ask(tmp_path, headers=None, params=None):
