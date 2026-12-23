@@ -172,10 +172,18 @@ final class CanvasView: UIView {
         if let sampled = newest {
             let lead = max(0, (predicted.last?.time ?? sampled) - sampled)
             newest = nil
+            #if targetEnvironment(simulator)
+            // 模拟器不报哪一刻显示出来：按这一帧该显示的时间算，偏小
+            let shown = link.targetTimestamp
+            commands.addCompletedHandler { [weak self] _ in
+                DispatchQueue.main.async { self?.meter.shown(at: max(shown, CACurrentMediaTime()), sampled: sampled, lead: lead) }
+            }
+            #else
             drawable.addPresentedHandler { [weak self] drawable in
                 let shown = drawable.presentedTime
                 DispatchQueue.main.async { self?.meter.shown(at: shown, sampled: sampled, lead: lead) }
             }
+            #endif
         }
         commands.addCompletedHandler { [weak self] done in
             if let error = done.error { NSLog("CanvasView.tick 显卡出错：%@", String(describing: error)) }

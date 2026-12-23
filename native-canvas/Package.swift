@@ -9,7 +9,8 @@ var targets: [Target] = [
 #if os(macOS)
 targets += [
     .target(name: "CanvasRender", dependencies: ["CanvasCore"]),
-    .target(name: "CanvasReference", dependencies: ["CanvasRender"]),
+    // 逐像素平均，调试版慢几十倍
+    .target(name: "CanvasReference", dependencies: ["CanvasRender"], swiftSettings: [.unsafeFlags(["-O"])]),
     .executableTarget(name: "CanvasBench", dependencies: ["CanvasReference"]),
     .testTarget(name: "CanvasRenderTests", dependencies: ["CanvasReference"]),
 ]
