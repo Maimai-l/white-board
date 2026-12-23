@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import zlib
 
+import pytest
+
 from e2e.support import draw, gone, open_pages, serve_with_perms, stroke_count, wait_strokes
 from whiteboard.store import BoardStore
 
@@ -33,6 +35,7 @@ def newer_version(path):
     return zlib.compress(json.dumps(payload).encode("utf-8"))
 
 
+@pytest.mark.webkit
 def test_a_board_that_cannot_be_read_opens_read_only_until_unlocked(browser, make_server):
     """文件损坏的白板：两边都提示并停止书写；Mac 上选「仍然编辑」之后，
     先备份原文件，两边一起恢复书写。"""

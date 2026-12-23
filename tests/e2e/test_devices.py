@@ -18,6 +18,9 @@ from e2e.support import (
     wait_strokes,
 )
 
+# 整个文件都在 WebKit 上再跑一遍（make webkit）
+pytestmark = pytest.mark.webkit
+
 # 每台设备在自己的页面里排好一串笔画，隔几毫秒写一笔，几台真的交错着写
 WRITE_A_LOT = """([count, left, top]) => {
   window.__writing = count;

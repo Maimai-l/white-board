@@ -80,6 +80,7 @@ def dialog_open(browser, server, **kwargs):
 # ------------------------------------------------------------------- 样子
 
 
+@pytest.mark.webkit
 def test_the_dialog_has_the_size_and_columns_of_the_prototype(browser, server):
     mac = dialog_open(browser, server)
     d = box(mac, DIALOG)
@@ -241,6 +242,7 @@ def test_the_current_page_is_one_of_the_page_choices(browser, server):
     assert selected(mac) == [3]
 
 
+@pytest.mark.webkit
 def test_clicking_the_page_field_switches_to_it_and_typing_replaces(browser, server):
     """点一下页码框就换到「页码」；框里先写着现在选的页，直接打字就换掉。"""
     mac = dialog_open(browser, server)
@@ -259,6 +261,7 @@ def test_clicking_the_page_field_switches_to_it_and_typing_replaces(browser, ser
 # ------------------------------------------------------------------- 纸张菜单、层级、键盘
 
 
+@pytest.mark.webkit
 def test_the_paper_menu_opens_above_the_dialog(browser, server):
     mac = dialog_open(browser, server)
     assert mac.locator(PAPER).inner_text().strip() == "跟随内容"
@@ -306,6 +309,7 @@ def test_the_dialog_covers_the_options_strip_and_an_open_panel(browser, server):
     assert mac.evaluate(UNDER, [m["x"] + 40, middle_y(m), ".menu"])
 
 
+@pytest.mark.webkit
 def test_shortcuts_do_not_reach_the_board_behind_the_dialog(browser, server):
     """对话框开着时按 E、⌘Z：不切工具，也不撤销后面白板上的笔迹。"""
     mac = notes(browser, server)

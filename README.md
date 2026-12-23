@@ -783,7 +783,7 @@ make fast      # checks + unit + js, no browser
 make format    # format the Python code with ruff format
 make test      # checks, unit, js, inksync and e2e
 make e2e PYTEST_ARGS="-k sync -x"
-make webkit    # the WebKit smoke subset (WB_BROWSER=webkit)
+make webkit    # the tests marked @pytest.mark.webkit, on WebKit (WB_BROWSER=webkit)
 make plan FILES="whiteboard/app.py docs/sketch.md"   # which CI jobs a change would run
 ```
 
@@ -814,7 +814,7 @@ To add or upgrade a dependency:
 
 ### CI
 
-`.github/workflows/ci.yml` runs the tests and publishes; `release-tag.yml` tags a new version when `stable` is updated and starts it. The `plan` job (`tools/ci_plan.py`) picks the jobs from the changed files, and the run summary lists each job with the file that pulled it in. The full rules are in [docs/design/ci-and-updates.zh-CN.md](docs/design/ci-and-updates.zh-CN.md) (Chinese).
+`.github/workflows/ci.yml` runs the tests and publishes; `release-tag.yml` tags a new version when `stable` is updated and starts it. The `plan` job (`tools/ci_plan.py`) picks the jobs from the changed files (on a work branch, everything changed since it forked from `dev`), the final `checks completed` job fails if a job that was needed did not run and pass, and the run summary lists each job with the file that pulled it in. The full rules are in [docs/design/ci-and-updates.zh-CN.md](docs/design/ci-and-updates.zh-CN.md) (Chinese).
 
 | Change | Jobs |
 | --- | --- |

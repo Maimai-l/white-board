@@ -31,6 +31,8 @@ plan ───────┼─ webkit                  plan ──────
             └─ extension
 ```
 
+两种情况最后都有一个 `checks completed`（第 2.4 节），看它一个就知道这次运行算不算通过。
+
 ### 2.1 plan：决定跑哪些 job
 
 `tools/ci_plan.py` 是唯一的决策点，输入事件、改动的文件、提交说明和手动输入，输出每个 job 跑不跑。
@@ -54,14 +56,23 @@ plan ───────┼─ webkit                  plan ──────
 工作分支上改了应用代码不打包（2026-12-09 起）：打包 job 在 macOS 机器上，排队常常比测试本身还久，
 而打包坏掉很少见。发 alpha 时总会打包，坏了在那次运行里发现，按红的 CI 处理。
 
-新分支的第一次推送没有上一个提交可比，和 `origin/dev` 的分叉点比。
+「改动」指什么：
+
+| 推到哪 | 和谁比 |
+| --- | --- |
+| 工作分支 | 和 `origin/dev` 的分叉点，也就是整个分支改了什么，每次推送都一样 |
+| `dev` | 上一次推送 |
+
+2026-12-23 之前工作分支只比这一次推送：先推代码再推文档，后一次只跑 checks，前一次又被它取消，代码没测过却是绿的。
+代价是带着代码的分支每次推文档也要再跑一遍测试。找不到分叉点（浅克隆、没有 `origin/dev`）时跑全部，并留一条警告。
 
 覆盖规则，优先级从高到低：
 
 1. 推到 `dev` 的提交说明里有 `[alpha]`，或推 tag：全部，然后发布。alpha 和正式版都必须过完整门禁。预发布 tag 只发到 alpha 通道，和以前「预发布版不推给用户」一致。
 2. 手动运行时填的 `jobs`（如 `e2e,webkit` 或 `all`）。
 3. 提交说明里的 `[ci: e2e,webkit]` 或 `[ci: all]`。
-4. 按改动的文件。新分支第一次推送拿不到前一个提交，跑全部。
+   工作分支上这样挑，按改动还该跑的 job 没跑全时，`checks completed` 是红的：可以先快快试一次，但不能当成通过。
+4. 按改动的文件。拿不到改动列表，跑全部。
    推到 `dev`、没有标 `[alpha]` 的：只改文档的只跑 checks；动了代码的再加上所有不用 macOS 机器的 job
    （几个分支各自是绿的，合在一起不一定），不发布。
 
@@ -77,7 +88,7 @@ checks 总是跑。package 需要 iPad 外壳，所以 package 跑时 ipad 也�
 | checks | ruff 规则（只开语法错误、未定义名字这类真错误，以及吞掉异常的 S110、BLE001）和 `ruff format --check`+ CHANGELOG 和提交说明的检查 + 锁文件是不是最新的 | ubuntu |
 | unit | `pytest tests --ignore=tests/e2e` | ubuntu |
 | e2e | `pytest tests/e2e`（Chromium），按文件分成三份在三台机器上并行跑 | ubuntu ×3 |
-| webkit | 主要流程用 WebKit 再跑一遍 | ubuntu |
+| webkit | 带 `@pytest.mark.webkit` 的用例（主要流程）用 WebKit 再跑一遍 | ubuntu |
 | js | `node --test tests/js` | ubuntu |
 | inksync | 单独安装 inksync 再测，确认它不依赖白板应用 | ubuntu |
 | ipad | 编译 iPad 外壳，打成 IPA（只在不打包时单独跑） | macos-26 |
@@ -85,6 +96,7 @@ checks 总是跑。package 需要 iPad 外壳，所以 package 跑时 ipad 也�
 | extension | 打包浏览器插件 | ubuntu |
 | updates | 只在 dev 和 tag 上，等其他 job 都过了：在同一台机器上打包（同一个 `.github/actions/package`），再生成 appcast 和增量包，发布到 GitHub Pages | macos-26 |
 | release | 发 GitHub Release（只有 tag） | ubuntu |
+| completed | 显示为 `checks completed`：该跑的 job 是不是都跑了、都通过了 | ubuntu |
 
 ### 2.3 触发、并发和缓存
 
@@ -104,6 +116,9 @@ checks 总是跑。package 需要 iPad 外壳，所以 package 跑时 ipad 也�
 
 ### 2.4 结果要能直接看
 
+- `checks completed` 是最后的汇总（`ci_plan.py --verify`）。GitHub 把 skipped 当成通过，所以它对照 plan 的决定核对每个 job：
+  该跑的没跑、被取消、失败，都是红的，并写明是哪几个。打包时外壳由 package 编译、发布时打包由 updates 做，
+  这两种 skipped 算跑过。发布不等它，它也不改变 updates、release 什么时候跑。
 - 每个 pytest job 输出 JUnit XML，`tools/ci_summary.py` 把通过数和失败的用例名写进运行摘要。
 - e2e 的分片：`make e2e SHARD=2/3` 只跑三份里的第二份（`tests/e2e/conftest.py`）。按 `tests/e2e/durations.json`
   里各文件的时长分，让三台机器差不多同时跑完；新文件按平均时长算。加了很多用例、三份明显不匀时，跑一遍完整的

@@ -11,6 +11,9 @@ import pytest
 from e2e.support import IPAD_UA, TABLET_UA, draw, new_page, open_mac, stroke_count, wait_online, wait_strokes
 from e2e.test_doc_pages import drop_pdf, page_point, wait_doc
 
+# 整个文件都在 WebKit 上再跑一遍（make webkit）
+pytestmark = pytest.mark.webkit
+
 LOST = "找不到 Mac"
 # 从 Mac 没了到页面说出来：页面自己的时限（net.js 的 SILENCE_LIMIT、index.html 的 STALL）加几秒余地。
 # 改之前 Chromium 要 80 秒，iPad 上的 WebKit 一直等不到
