@@ -109,6 +109,8 @@ def backup_if_upgraded(
     convert = needs_conversion(data_dir)
     previous = _previous_version(config, version)
     if previous is None and not convert:
+        if opened_by(data_dir) is None:  # 只在配置里记过
+            _remember_version(config, version)
         return None
     boards = data_dir / "boards"
     target: Optional[Path] = None

@@ -647,6 +647,8 @@ def test_a_store_of_an_older_version_is_not_backed_up_again_for_the_same_version
     many_boards(config)
     config.last_version = "2"
     assert backup.backup_if_upgraded(config, "2") is None
+    config.last_version = ""  # 之后换过目录：存储目录里已经记下了，不用再靠配置
+    assert backup.backup_if_upgraded(config, "2") is None
     assert backup.backup_if_upgraded(config, "3") is not None
 
 
