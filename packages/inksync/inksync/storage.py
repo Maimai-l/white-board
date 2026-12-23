@@ -60,7 +60,7 @@ READ_ATTEMPTS = 3
 KEEP_ATTEMPTS = 5
 
 ConvertMeta = Callable[[Dict[str, Any]], Dict[str, Any]]
-ConvertCopy = Callable[[str, Dict[str, Any]], Dict[str, Any]]
+ConvertCopy = Callable[[str, Dict[str, Any], Callable[[Dict[str, Any]], None]], None]
 # 元数据、笔画、哪里不对（None 是完整读了出来）
 Loaded = Tuple[Dict[str, Any], List[Dict[str, Any]], Optional[Dict[str, Any]]]
 
@@ -157,6 +157,11 @@ def _safe_id(board_id: str) -> str:
     return safe
 
 
+def _is_newer(version: Any) -> bool:
+    """文件是更新版本的程序写的，里面可能有这一版不认识的字段。"""
+    return not isinstance(version, int) or version > FILE_VERSION
+
+
 def outside_name(name: str, changed: float) -> str:
     """别处改过的那一份另存时的名字：原来的名字加上它在别处改动的时间，总长不超过名字的上限。"""
     suffix = " 在别处改过的版本 " + time.strftime("%m-%d %H:%M", time.localtime(changed))
@@ -223,12 +228,14 @@ class KeyValue:
         if self._readable and not self._corrupt:
             log.warning("KeyValue._catch_up：%s 在别处改过，已重新读入", self.path)
         elif self._corrupt:
-            aside = self.path.with_name(
-                f"{self.path.stem}.unreadable-{time.strftime('%Y%m%d-%H%M%S')}{self.path.suffix}"
-            )
-            os.replace(self.path, aside)
-            self._corrupt = False
-            log.error("KeyValue._catch_up：%s 的内容坏了，原文件留在 %s", self.path, aside.name)
+            self._set_aside()
+
+    def _set_aside(self) -> None:
+        """内容坏了的那份改名留下，之后重新写一份。"""
+        aside = self.path.with_name(f"{self.path.stem}.unreadable-{time.strftime('%Y%m%d-%H%M%S')}{self.path.suffix}")
+        os.replace(self.path, aside)
+        self._corrupt = False
+        log.error("KeyValue._set_aside：%s 的内容坏了，原文件留在 %s", self.path, aside.name)
 
     def recover(self) -> bool:
         """上次没读出来就再读一次，把这期间的改动合进去。读出来了（或者本来就好好的）返回 True。"""
@@ -241,6 +248,8 @@ class KeyValue:
             data[key] = reconcile.merge_value(base, value, data.get(key))
         try:
             if self._pending:
+                if self._corrupt:
+                    self._set_aside()
                 self._write({key: value for key, value in data.items() if value is not None})
         except (OSError, ValueError) as exc:
             log.error("KeyValue.recover：%s 读出来了，但改动写不进去，稍后再试：%s", self.path, exc)
@@ -442,8 +451,9 @@ class FileStorage:
     ``convert_meta`` 在读到 1.0.x 的白板文件时调用，参数是已经换成当前字段的元数据，
     返回补充之后的元数据（白板应用用它为文档板生成页面图片层）。
 
-    ``convert_copy(原 id, 元数据)`` 在别处改过的那份另存成新白板时调用（工作线程），返回补充
-    之后的元数据，例如换成新 id 的图片层地址。
+    ``convert_copy(原 id, 元数据, save)`` 在别处改过的那份另存成新白板、文件已经写好之后调用
+    （工作线程），用来放好使用者自己的文件，再用 ``save(元数据)`` 写回补充过的元数据，例如换成新 id 的
+    图片层地址。``save`` 抛出异常时要把放好的文件删掉。钩子抛出异常时，另存的那份保持原来的元数据。
 
     打开时独占整个目录，别的进程占着时最多等 ``lock_wait`` 秒，仍然占着就抛
     :class:`dirlock.StorageBusyError`；:meth:`close` 或对象回收时放开。
@@ -486,9 +496,13 @@ class FileStorage:
         self._rebased: Dict[str, Tuple[float, Dict[str, Any]]] = {}
         # 替每块白板另存的最近一份
         self._kept: Dict[str, _Kept] = {}
+        # 刚另存、还要由 convert_copy 补充的，按原来那块的 id：（元数据，修改时间）
+        self._unfinished: Dict[str, List[Tuple[Dict[str, Any], float]]] = {}
+        # 登记了、还没写进文件的改动（文件不在时移进回收站、改名）：改之前登记的那份，和文件里的是同一份
+        self._filed: Dict[str, Dict[str, Any]] = {}
         # 每块白板写过几次：读的这会儿写过，读到的就是旧的
         self._writes: Dict[str, int] = {}
-        # 刚从索引里去掉、文件还没删的：最后登记的元数据和没读全的记录，删文件时要核对
+        # 刚从索引里去掉、文件还没删的：文件里应有的元数据和没读全的记录，删文件时要核对
         self._leaving: Dict[str, Tuple[Dict[str, Any], Optional[_Doubt]]] = {}
         self._files = threading.Lock()  # 比对和替换白板文件之间不能插进另一次写
         self._index = _Index(self.root / "index.sqlite")
@@ -751,6 +765,7 @@ class FileStorage:
         gone = self._gone.get(meta["id"])
         if gone is not None and mtime is None:
             # 文件还是不在，只是只读的那块改了名：记下来，不当成它回来了
+            self._filed.setdefault(meta["id"], gone.meta)
             self._gone[meta["id"]] = gone._replace(meta=meta)
             if not self._closed:
                 self._index.set_gone({meta["id"]: self._gone[meta["id"]]})
@@ -762,6 +777,10 @@ class FileStorage:
         board_id = meta["id"]
         if self._gone.pop(board_id, None) is not None and not self._closed:
             self._index.forget_gone([board_id])
+        if mtime is not None:
+            self._filed.pop(board_id, None)
+        elif board_id in self._metas:
+            self._filed.setdefault(board_id, self._metas[board_id])
         self._metas[board_id] = meta
         self._mtimes[board_id] = self._mtimes.get(board_id, 0.0) if mtime is None else mtime
         if not self._closed:
@@ -776,7 +795,7 @@ class FileStorage:
             return False
         self._mtimes.pop(board_id, None)
         self._unread.discard(board_id)
-        self._leaving[board_id] = (meta, self._doubt.pop(board_id, None))
+        self._leaving[board_id] = (self._filed.pop(board_id, meta), self._doubt.pop(board_id, None))
         if not self._closed:
             self._index.delete([board_id])
             if gone is not None:
@@ -984,21 +1003,21 @@ class FileStorage:
         path = self._path(board_id)
         with tempfiles.beside(path) as tmp:
             _fill(tmp, blob)
-            with self._files:
-                # 另存要读、要写，这会儿文件可能又被换掉：另存到没有新的为止
-                seen = based_on or self._seen.get(board_id)
-                for _ in range(KEEP_ATTEMPTS):
+            seen = based_on
+            # 另存要读、要写，这会儿文件可能又被换掉：另存到没有新的为止
+            for _ in range(KEEP_ATTEMPTS):
+                with self._files:
+                    seen = seen or self._seen.get(board_id)
                     if self._keep_outside_change(board_id, path, blob, seen):
-                        break
+                        os.replace(tmp, path)
+                        stat = path.stat()
+                        self._seen[board_id] = _Stamp.of(stat, blob)
+                        self._doubt.pop(board_id, None)
+                        self._writes[board_id] = self._writes.get(board_id, 0) + 1
+                        return stat.st_mtime
                     seen = self._seen[board_id]
-                else:
-                    raise OSError(errno.EBUSY, f"白板 {board_id} 的文件一直在变，这次不写")
-                os.replace(tmp, path)
-                stat = path.stat()
-                self._seen[board_id] = _Stamp.of(stat, blob)
-                self._doubt.pop(board_id, None)
-                self._writes[board_id] = self._writes.get(board_id, 0) + 1
-        return stat.st_mtime
+                self._finish_copies(board_id)
+        raise OSError(errno.EBUSY, f"白板 {board_id} 的文件一直在变，这次不写")
 
     def _keep_outside_change(self, board_id: str, path: Path, blob: bytes, seen: Optional[_Stamp]) -> bool:
         """要被换掉的文件不是我们上次读写的那份时，把它另存成一块新白板。存不下来就抛 OSError，
@@ -1096,33 +1115,65 @@ class FileStorage:
             raw_meta = payload.get("meta") if isinstance(payload.get("meta"), dict) else {}
             name = raw_meta["name"] if isinstance(raw_meta.get("name"), str) else known.get("name", "")
             raw_meta = {**raw_meta, "name": outside_name(name, mtime)}
-            meta = self._adopt(payload, raw_meta, new_id, board_id)
+            meta = self._adopt(payload, raw_meta, new_id)
             atomic_write(target, zlib.compress(json.dumps(payload, ensure_ascii=False).encode("utf-8"), 6))
         stat = target.stat()
         self._seen[new_id] = _Stamp.of(stat)
-        self._arrived.append((meta, stat.st_mtime, True))
+        if payload is None or self.convert_copy is None:
+            self._arrived.append((meta, stat.st_mtime, True))
+        else:
+            self._unfinished.setdefault(board_id, []).append((meta, stat.st_mtime))
         return meta, self._seen[new_id]
 
-    def _adopt(
-        self, payload: Dict[str, Any], raw_meta: Dict[str, Any], board_id: str, source_id: Optional[str] = None
-    ) -> Dict[str, Any]:
+    def _finish_copies(self, board_id: str) -> bool:
+        """替 ``board_id`` 刚另存的那几份调用 ``convert_copy``，再登记。有没补充成的返回 False。
+
+        不拿着 ``_files``：使用者可能要复制很大的文件，别的白板这时照样能存。"""
+        done = True
+        for meta, mtime in self._unfinished.pop(board_id, []):
+            saved = [(meta, mtime)]
+            try:
+                self.convert_copy(
+                    board_id,
+                    json.loads(json.dumps(meta)),
+                    lambda changed, saved=saved: saved.append(
+                        self._complete_copy(board_id, saved[0][0]["id"], changed)
+                    ),
+                )
+            except Exception:  # noqa: BLE001 - 钩子出错不能挡住保存
+                done = False
+                log.exception("FileStorage._finish_copies：另存的 %s 没有补充成，保持原样", meta["id"])
+            self._arrived.append((*saved[-1], True))
+        return done
+
+    def _complete_copy(self, board_id: str, copy_id: str, meta: Dict[str, Any]) -> Tuple[Dict[str, Any], float]:
+        """把补充过的元数据写进刚另存的 ``copy_id``，返回元数据和修改时间。更新版本写的文件只改动过的
+        几项。写不进去抛 OSError，文件还是原来那份。"""
+        path = self._path(copy_id)
+        with self._files:
+            if not self._is_current(copy_id, self._seen.get(copy_id)):
+                raise OSError(errno.EBUSY, f"另存的白板 {copy_id} 已经被改过")
+            payload = self._parse(path.read_bytes())
+            raw_meta, version = payload["meta"], payload.get("v", 1)
+            before = self._clean_meta({**raw_meta, "id": copy_id}, version)
+            meta = models.sanitize_meta({**meta, "id": copy_id}, self.allow_src)
+            changed = {key: value for key, value in meta.items() if value != before.get(key)}
+            payload["meta"] = {**raw_meta, **changed} if _is_newer(version) else meta
+            atomic_write(path, zlib.compress(json.dumps(payload, ensure_ascii=False).encode("utf-8"), 6))
+            stat = path.stat()
+            stamp = self._seen[copy_id] = _Stamp.of(stat)
+            kept = self._kept.get(board_id)
+            if kept is not None and kept.copy["id"] == copy_id:
+                kept.copy, kept.stamp = meta, stamp
+        return meta, stat.st_mtime
+
+    def _adopt(self, payload: Dict[str, Any], raw_meta: Dict[str, Any], board_id: str) -> Dict[str, Any]:
         """把一份白板文件的内容改成 id 为 ``board_id`` 的白板：``payload`` 原地改好，返回元数据。
 
-        更新版本写的文件，元数据里不认识的字段原样保留。``source_id`` 给出时是另存，调用
-        ``convert_copy``，它改了的几项更新版本的文件也照改（图片层地址要换成新的 id）。"""
+        更新版本写的文件，元数据里不认识的字段原样保留。"""
         version = payload.get("v", 1)
         meta = self._clean_meta({**raw_meta, "id": board_id}, version)
-        newer = not isinstance(version, int) or version > FILE_VERSION
-        changed: Dict[str, Any] = {}
-        if source_id is not None and self.convert_copy is not None:
-            before = json.loads(json.dumps(meta))
-            try:
-                meta = models.sanitize_meta({**self.convert_copy(source_id, meta), "id": board_id}, self.allow_src)
-                changed = {key: value for key, value in meta.items() if value != before.get(key)}
-            except Exception:  # noqa: BLE001 - 钩子出错不能挡住保存
-                meta = before
-                log.exception("convert_copy 出错：%s", source_id)
-        payload["meta"] = {**raw_meta, **changed, "id": board_id} if newer else meta
+        payload["meta"] = {**raw_meta, "id": board_id} if _is_newer(version) else meta
         if isinstance(version, int) and version < BASE_FILE_VERSION:
             payload["v"] = BASE_FILE_VERSION
         return meta
@@ -1175,20 +1226,26 @@ class FileStorage:
         回收站里的白板可能已经在另一台电脑上恢复、接着写了：文件和登记的那份不一样时，先另存成
         一块新白板；读不出来、核对不了的挪到 ``backups/locked/``。另存不了就抛 OSError，不删。"""
         path = self._path(board_id)
-        with self._files:
-            meta, doubt = self._leaving.pop(board_id, (self._metas.get(board_id), self._doubt.get(board_id)))
-            expected = doubt.stamp if doubt is not None else self._seen.get(board_id)
-            if self._keep_before_delete(board_id, path, meta, expected):
-                path.unlink(missing_ok=True)
-            self._seen.pop(board_id, None)
-            self._doubt.pop(board_id, None)
-            self._kept.pop(board_id, None)
-            self._writes[board_id] = self._writes.get(board_id, 0) + 1
+        meta, doubt = self._leaving.pop(board_id, (self._metas.get(board_id), self._doubt.get(board_id)))
+        expected = doubt.stamp if doubt is not None else self._seen.get(board_id)
+        for _ in range(KEEP_ATTEMPTS):
+            with self._files:
+                if self._keep_before_delete(board_id, path, meta, expected):
+                    path.unlink(missing_ok=True)
+                    self._seen.pop(board_id, None)
+                    self._doubt.pop(board_id, None)
+                    self._kept.pop(board_id, None)
+                    self._writes[board_id] = self._writes.get(board_id, 0) + 1
+                    return
+                expected = self._seen.get(board_id)
+            if not self._finish_copies(board_id):
+                raise OSError(errno.EIO, f"白板 {board_id} 在别处改过的那份还要用它的文件，这次不删")
+        raise OSError(errno.EBUSY, f"白板 {board_id} 的文件一直在变，这次不删")
 
     def _keep_before_delete(
         self, board_id: str, path: Path, meta: Optional[Dict[str, Any]], expected: Optional[_Stamp]
     ) -> bool:
-        """删除之前核对。返回 False 表示文件已经挪走，不用再删。"""
+        """删除之前核对。可以删（或者已经不在了）返回 True；刚留下了一份返回 False，要再核对一遍。"""
         try:
             stat = path.stat()
             if expected is not None and expected.same_file(_Stamp.of(stat)):
@@ -1207,9 +1264,11 @@ class FileStorage:
         raw_meta = payload.get("meta") if isinstance(payload.get("meta"), dict) else {}
         # 启动后没打开过的只知道大小和时间，按元数据认（改了笔画，``updated`` 也会变）
         known = expected is not None and expected.digest is not None
-        if known or self._clean_meta({**raw_meta, "id": board_id}, payload.get("v", 1)) != meta:
-            self._save_outside(board_id, path, data, stat.st_mtime)
-        return True
+        if not known and self._clean_meta({**raw_meta, "id": board_id}, payload.get("v", 1)) == meta:
+            return True
+        self._save_outside(board_id, path, data, stat.st_mtime)
+        self._seen[board_id] = _Stamp.of(stat, data)
+        return False
 
     def _backup_path(self, path: Path) -> Path:
         """``backups/locked/`` 里还没用过的文件名。"""

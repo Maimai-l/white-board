@@ -297,9 +297,9 @@ def test_a_version_from_a_newer_release_is_kept_whole(tmp_path):
 def test_convert_copy_completes_the_outside_version(tmp_path):
     seen = []
 
-    def convert(source_id, meta):
+    def convert(source_id, meta, save):
         seen.append((source_id, meta["id"]))
-        return {**meta, "data": {**meta["data"], "from": source_id}}
+        save({**meta, "data": {**meta["data"], "from": source_id}})
 
     store = FileStorage(tmp_path, convert_copy=convert)
     meta = models.new_board_meta("a", {"name": "甲"})
