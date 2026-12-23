@@ -19,10 +19,12 @@ import math
 import threading
 import zlib
 from collections import Counter, OrderedDict
+from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
-from . import inkpdf, inkraster, pagecontent
+from . import annots, inkpdf, inkraster, pagecontent
 
 log = logging.getLogger(__name__)
 
@@ -90,6 +92,66 @@ def _open_page(pdf, index: int) -> Tuple[Any, bool]:
         if not inkpdf.usable_size(*page.get_size()):
             page.set_mediabox(*inkpdf.DEFAULT_BOX)
     return page, repaired
+
+
+@contextmanager
+def shown_page(path: str | Path, index: int):
+    """打开 PDF 的一页来画（pypdfium2 的页面），用完自己关。屏幕、缩略图和导出的图片都从这里拿页面。
+
+    表单里已经填好的内容也会画出来。pdfium 要先建好表单环境才画表单域，建的时候会把整份文件的表单域都过一遍，
+    所以只在这一页真有表单域时才建：别的页、没有表单的 PDF 都不多花时间。表单写坏了建不起来，就照没有表单的画。
+    """
+    pdfium = _pdfium()
+    with _PDFIUM_LOCK:
+        pdf = pdfium.PdfDocument(str(path))
+        try:
+            if index < 0 or index >= len(pdf):
+                raise DocError("页码超出范围")
+            page = open_page(pdf, index)
+            try:
+                if _has_fields(pdf, page):
+                    # 表单环境要在打开页面之前建，重新打开一次
+                    page.close()
+                    pdf.close()
+                    pdf = _open_with_forms(path)
+                    page = open_page(pdf, index)
+                yield page
+            finally:
+                page.close()  # 页面当场关，不留给垃圾回收（见 probe）
+        finally:
+            pdf.close()
+
+
+def _has_fields(pdf, page) -> bool:
+    """这一页有没有表单域。"""
+    import pypdfium2.raw as raw  # noqa: WPS433
+
+    if pdf.get_formtype() == raw.FORMTYPE_NONE:
+        return False
+    for number in range(raw.FPDFPage_GetAnnotCount(page)):
+        annot = raw.FPDFPage_GetAnnot(page, number)
+        if not annot:
+            continue
+        try:
+            if raw.FPDFAnnot_GetSubtype(annot) == raw.FPDF_ANNOT_WIDGET:
+                return True
+        finally:
+            raw.FPDFPage_CloseAnnot(annot)
+    return False
+
+
+def _open_with_forms(path: str | Path):
+    pdfium = _pdfium()
+    # 每开一份 XFA 表单 pypdfium2 都记一行「没有编译 XFA」，每翻一页一行；这种表单里普通的那一份照样画
+    logging.getLogger("pypdfium2._helpers.document").setLevel(logging.ERROR)
+    pdf = pdfium.PdfDocument(str(path))
+    try:
+        pdf.init_forms()
+    except Exception as exc:  # noqa: BLE001 - pdfium 的异常类型不稳定
+        log.warning("docs.shown_page：%s 的表单读不了，填好的内容画不出来：%r", Path(path).name, exc)
+        pdf.close()
+        pdf = pdfium.PdfDocument(str(path))
+    return pdf
 
 
 def kind_of(path: str | Path) -> str:
@@ -209,25 +271,14 @@ def render_page(path: str | Path, index: int, width: int) -> Tuple[bytes, str]:
     width = max(MIN_RENDER_WIDTH, min(MAX_RENDER_WIDTH, int(width)))
     Image = _pil()
     if kind_of(path) == "pdf":
-        pdfium = _pdfium()
-        with _PDFIUM_LOCK:
-            pdf = pdfium.PdfDocument(str(path))
+        with shown_page(path, index) as page:
+            scale = width / max(1.0, float(page.get_size()[0]))
+            bitmap = page.render(scale=scale)
             try:
-                if index < 0 or index >= len(pdf):
-                    raise DocError("页码超出范围")
-                page = open_page(pdf, index)
-                try:
-                    scale = width / max(1.0, float(page.get_size()[0]))
-                    bitmap = page.render(scale=scale)
-                    try:
-                        # to_pil() 和 pdfium 的位图共享内存，必须复制一份再放掉位图
-                        image = bitmap.to_pil().convert("RGB").copy()
-                    finally:
-                        bitmap.close()
-                finally:
-                    page.close()  # 同上：页面和位图都当场关，不留给垃圾回收
+                # to_pil() 和 pdfium 的位图共享内存，必须复制一份再放掉位图
+                image = bitmap.to_pil().convert("RGB").copy()
             finally:
-                pdf.close()
+                bitmap.close()
         return _encode(image, "jpeg")
 
     if index != 0:
@@ -430,7 +481,7 @@ def export_pdf(
     写完核对写了字的页和屏幕上是不是一样（:func:`_check_pages`）。只要其中几页时给 ``wanted``
     （白板上的页，从 0 起），别的页写坏了不碍事。
     """
-    pypdf = _pypdf()
+    _pypdf()
     from pypdf.generic import (  # noqa: WPS433
         ArrayObject,
         DictionaryObject,
@@ -439,6 +490,7 @@ def export_pdf(
         StreamObject,
     )
 
+    src = Path(src)
     if doc is None:
         info = probe(src)
         boxes = layout(info["pages"])
@@ -450,30 +502,15 @@ def export_pdf(
         sources = doc_sources(doc)
     groups = group_by_page(strokes, boxes)
 
-    reader = pypdf.PdfReader(str(src))
-    if reader.is_encrypted:
-        # pdfium 打得开空密码的加密文件，pypdf 得自己先解一次
-        try:
-            if not reader.decrypt(""):
-                raise DocError("这份 PDF 有密码，导不出来")
-        except DocError:
-            raise
-        except Exception as exc:  # noqa: BLE001 - pypdf 的异常类型不稳定
-            raise DocError("这份 PDF 有密码，导不出来") from exc
-    if sources == list(range(len(reader.pages))):
-        writer = pypdf.PdfWriter(clone_from=reader)  # 一页对一页：整份克隆，书签、元数据都留着
-    else:
-        writer = pypdf.PdfWriter()
-        for index, source in enumerate(sources):
-            if source is None:
-                if blank_page is None:
-                    raise DocError("缺少空白页的生成方法")
-                blank = pypdf.PdfReader(io.BytesIO(blank_page(index, groups[index])))
-                writer.add_page(blank.pages[0])
-            else:
-                if source >= len(reader.pages):
-                    raise DocError(f"原件没有第 {source + 1} 页")
-                writer.add_page(reader.pages[source])
+    try:
+        writer, fields = _copied(src, sources, lambda index: blank_page and blank_page(index, groups[index]))
+        _separate_pages(writer)
+    except DocError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - 文件坏了 pypdf 什么异常都抛：PdfReadError、TypeError、KeyError……
+        # pdfium 会尽量修复，所以屏幕上看得到；pypdf 读不了就写不回 PDF
+        log.warning("docs.export_pdf：%s 读不了，导不出 PDF", src.name, exc_info=True)
+        raise DocError("原件的文件结构有损坏，屏幕上能显示，但写不回 PDF。可以导出 PNG") from exc
 
     def add_stream(raw: bytes):
         stream = StreamObject()
@@ -481,8 +518,25 @@ def export_pdf(
         stream[NameObject("/Filter")] = NameObject("/FlateDecode")
         return writer._add_object(stream)
 
-    _separate_pages(writer)
     uses = Counter(id(stream) for page in writer.pages for stream in _content_streams(page))
+    annot_uses = annots.count(writer.pages)
+    redrawn: Optional[Dict[int, List[Any]]] = None
+
+    def drawn(source: int) -> List[Any]:
+        """原件一页的批注，表单域是按填的值现画的。用到才画，写了字的页一次画完。"""
+        nonlocal redrawn
+        if redrawn is None:
+            wanted = {s for s, group in zip(sources, groups) if s is not None and group}
+            with _PDFIUM_LOCK:
+                pdf = _open_with_forms(src)
+                try:
+                    redrawn = annots.drawn_by_pdfium(pdf, sorted(wanted))
+                finally:
+                    pdf.close()
+        if source not in redrawn:
+            raise ValueError("外观画不出来")
+        return redrawn[source]
+
     inked = set()
     for index, page in enumerate(writer.pages):
         if index >= len(boxes) or sources[index] is None:
@@ -493,8 +547,9 @@ def export_pdf(
             page[NameObject("/CropBox")] = RectangleObject(box)
         if not groups[index]:
             continue
-        matrix, _, _ = inkpdf.page_geometry(page)
-        ink = inkpdf.page_ink(groups[index], origin=(boxes[index]["x"], boxes[index]["y"]), matrix=matrix)
+        geometry = inkpdf.page_geometry(page)
+        origin = (boxes[index]["x"], boxes[index]["y"])
+        ink = inkpdf.page_ink(groups[index], origin=origin, matrix=geometry[0])
         if not ink.content:
             continue
         inked.add(index)
@@ -504,6 +559,18 @@ def export_pdf(
         if not isinstance(resources, DictionaryObject):  # 没有，或者写成了 null
             resources = DictionaryObject()
             page[NameObject("/Resources")] = resources
+
+        covered, forms = annots.bake(
+            writer,
+            page,
+            groups[index],
+            origin,
+            geometry,
+            annot_uses,
+            page.raw_get("/Resources"),
+            fields,
+            partial(drawn, sources[index]),
+        )
 
         streams = _content_streams(page)
         parts, sound = _decoded(streams)
@@ -542,6 +609,15 @@ def export_pdf(
                 else:
                     contents.append(existing)
             contents.append(add_stream(ending.after if ending else b"Q\n"))
+        if forms:
+            objects = resources.get("/XObject")
+            objects = objects.get_object() if objects is not None else None
+            if not isinstance(objects, DictionaryObject):
+                objects = DictionaryObject()
+                resources[NameObject("/XObject")] = objects
+            for name, form in forms.items():
+                objects[NameObject(name)] = form
+            contents.append(add_stream(covered))
         contents.append(add_stream(ink.content))
         page[NameObject("/Contents")] = contents
         inkpdf.add_resources(writer, resources, ink)
@@ -549,8 +625,41 @@ def export_pdf(
     out = Path(out)
     with open(out, "wb") as handle:
         writer.write(handle)
-    _check_pages(Path(src), out, sources, range(len(sources)) if wanted is None else wanted, inked)
+    _check_pages(src, out, sources, range(len(sources)) if wanted is None else wanted, inked)
     return out
+
+
+def _copied(src: Path, sources: Sequence[Optional[int]], blank_page: Callable[[int], Optional[bytes]]):
+    """一份要往上写笔迹的 PDF（pypdf 的 writer）：白板上每一页取原件的哪一页看 ``sources``，None 是空白页。
+
+    一起返回的是原件里的表单域怎么画（``annots.form_fields``）；只取几页时 writer 里没有表单。
+    """
+    pypdf = _pypdf()
+    reader = pypdf.PdfReader(str(src))
+    if reader.is_encrypted:
+        # pdfium 打得开空密码的加密文件，pypdf 得自己先解一次
+        try:
+            if not reader.decrypt(""):
+                raise DocError("这份 PDF 有密码，导不出来")
+        except DocError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - pypdf 的异常类型不稳定
+            raise DocError("这份 PDF 有密码，导不出来") from exc
+    fields = annots.form_fields(reader.trailer["/Root"])
+    if sources == list(range(len(reader.pages))):
+        return pypdf.PdfWriter(clone_from=reader), fields  # 一页对一页：整份克隆，书签、元数据都留着
+    writer = pypdf.PdfWriter()
+    for index, source in enumerate(sources):
+        if source is None:
+            blank = blank_page(index)
+            if not blank:
+                raise DocError("缺少空白页的生成方法")
+            writer.add_page(pypdf.PdfReader(io.BytesIO(blank)).pages[0])
+        else:
+            if source >= len(reader.pages):
+                raise DocError(f"原件没有第 {source + 1} 页")
+            writer.add_page(reader.pages[source])
+    return writer, fields
 
 
 def _separate_pages(writer) -> None:

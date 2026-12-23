@@ -143,3 +143,15 @@ A1 到 A3 平时就会碰到，和离线丢字改的是同一批文件，所以�
 - 2026-12-23：第 7 条除了 iPad 都做完（`claude/kernel-prototype`，只在 `kernel/` 里，没有接进应用）。库从 Loro 换成 yrs，理由和两边的数字在
   `kernel/README.zh-CN.md`。同步内核和文字框的契约测试 80 条全过，包括现在的实现还没做到的。在测试 Mac 上编译、测试过；
   iPad 和 xcframework 没有做，等接进应用时用 CI 的 macOS 机器。接入前的四件事列在「第三批」下面。
+- 2026-12-23：第一批除 `claude/lost-ink` 外都合了。合了的：第 2 条（PR 94）、第 3 条（PR 103）、第 4 条的 B7、B8（PR 99）和批注（PR 102）、
+  第 7 条（PR 101）、第 8 条（PR 97），另有 036、038、字号菜单重叠（PR 98）、表情的粗体（PR 100）。
+  在做的，都算 1.3.1：
+  - `claude/lost-ink`：独立审查退回，修回执丢失加重启后文字重复、`stale` 丢笔迹。合了以后做存储收尾（R4 重读、R9、R11、
+    `take_copies` 通知、文件不在时改名返回失败）、A20、A21，和剩下的界面用词（`app.js`、`text-tool.js`、`ShellViewController.swift`、
+    `ui-boards.js`）。
+  - `claude/refresh-keeps-ink`：断线时写完马上刷新会丢字，两个标签页、换题瞬间、插删页后的撤销。接在 `lost-ink` 后面。
+  - `claude/partial-form-export`：独立审查退回，修共用资源删多了、删漏了。
+  - `claude/backup-space`：备份的空间算少了，提示的数字偏小。
+  - `claude/ui-state-coverage`：把所有菜单、面板、对话框摆进显示检查；合了以后开第 9 条。
+  做完就进 1.3.1、不为它推迟的：`claude/export-many-links`（B21）、`claude/emoji-export`（B19）。
+  `claude/native-canvas-prototype` 是给用户在 iPad 上比较的原型，不进应用。

@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import shutil
+import time
 
 import ink
 import pytest
@@ -360,10 +361,11 @@ def test_saved_is_only_said_for_what_is_on_the_disk_at_that_moment(adapter, tmp_
                 copies.append((seq, shutil.copytree(data, tmp_path / f"copy{len(copies)}")))
 
         kernel.on("saved", saved)
-        sent = 0
-        while len(copies) < 8 and sent < 3000:
+        sent, give_up = 0, time.monotonic() + 20  # 按时间等，不按笔数：慢的磁盘上写完三千笔也存不了八次
+        while len(copies) < 8 and time.monotonic() < give_up:
             sent += 1
             await kernel.apply(B, f"c{sent}", add(stroke(f"s{sent}", sent)))
+            await asyncio.sleep(0.001)
         await kernel.close()
         assert len(copies) == 8, "自动保存一直没有发生"
         for seq, copied in copies:

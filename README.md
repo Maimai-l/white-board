@@ -74,7 +74,7 @@ Builds published from 1.3.0 on update through [Sparkle](https://sparkle-project.
 
 1.2.0 and earlier have their own updater: it reads `releases/latest` on GitHub and offers 1.3.0 in its update dialog. From 1.3.0 on, the app has no updater other than Sparkle. A build without Sparkle (running from source, or a local build without the public key) does not update itself; update it with `git pull` or install a new download.
 
-In the Mac window, the app menu (白板) holds 关于白板 (About) and 检查更新… (Check for Updates…), and the whole menu bar is in Chinese. 检查更新… opens the Sparkle window directly; when running from source it says to update with `git pull`, and in a packaged build without a working Sparkle it reads 这个版本不能自动更新 (this build cannot update automatically), with the reason in the log file. 关于白板 opens the standard macOS About window: the app icon, name and version (an alpha shows its build time in parentheses, for example 版本 1.3.0 (alpha.20261121.150435); a source run shows `branch@commit`), and below them two links: 更新日志 (changelog) and 日志文件 (log file, opens in Console). The address for the iPad is under 连接其他设备 (Connect other devices).
+In the Mac window, the app menu (白板) holds 关于白板 (About) and 检查更新… (Check for Updates…), and the whole menu bar is in Chinese. 检查更新… opens the Sparkle window directly; when running from source it says to update with `git pull`, and in a packaged build without a working Sparkle it reads 这个版本不支持自动更新 (this version does not support automatic updates), with the reason in the log file. 关于白板 opens the standard macOS About window: the app icon, name and version (an alpha shows its build time in parentheses, for example 版本 1.3.0 (alpha.20261121.150435); a source run shows `branch@commit`), and below them two links: 更新日志 (changelog) and 日志文件 (log file, opens in Console). The address for the iPad is under 连接其他设备 (Connect other devices).
 
 ### Running from source
 
@@ -572,6 +572,7 @@ Drop a PDF or an image onto the window, choose 导入 PDF 或图片… (Import P
 The export dialog (see [Export](#export)) uses the board's pages: the original pages chosen at import and the blank pages added, in board order. A PDF keeps the original pages with the ink appended; an image becomes a PDF or a PNG at the chosen resolution; blank pages are exported with the board's background pattern.
 
 - In a PDF, ink is appended as vectors and the original content is not re-encoded. The file grows by a few hundred bytes per stroke; a heavily annotated handout grows by a few hundred KB.
+- Ink written over a form field or an annotation of the original PDF stays on top in the exported PDF. The field or annotation becomes part of the page there and can no longer be edited, and so do those that it overlaps and covers; the values of form fields remain in the file. Other fields and annotations are unchanged. Exceptions, which can still cover the ink: links, sticky notes, attachments, and annotations that the file stores without a drawing of them.
 - Ink in the gap between two pages is assigned to the nearer page; ink outside a page is clipped.
 
 ### Export
@@ -651,7 +652,7 @@ Details: [docs/format.md](docs/format.md).
 
 ### Backups
 
-On the first launch after a version change, `boards/`, `index.sqlite`, `space.json` and `spaces/` (whichever exist) are copied to `backups/upgrade/<time>_<old version>_to_<new version>/` before anything else is touched. The latest 5 copies are kept.
+On the first launch after a version change, `boards/`, `docs/`, `index.sqlite`, `space.json` and `spaces/` (whichever exist) are copied to `backups/upgrade/<time>_<old version>_to_<new version>/` before anything else is touched. Unchanged files are stored only once. The latest 5 copies are kept, plus the first one of each of the last 7 days and 8 weeks with a copy; fewer on disks without hard links, such as exFAT. Files in `apps/` are not copied. To restore one, see [docs/format.md](docs/format.md#backups).
 
 When upgrading from 1.0.x to 1.1 the storage directory must be converted first (see [docs/format.md](docs/format.md#reading-10x-files)); if the backup fails then, the app does not start and shows the reason. Opening a directory converted by 2.0 with 1.0.x is not supported; to go back to 1.0.x, use the copy in `backups/upgrade/`.
 
@@ -740,6 +741,7 @@ whiteboard/
   docs.py       document boards: reading, rendering and exporting PDFs / images
   doc_pages.py  inserting and deleting blank pages in document boards
   inkpdf.py     ink as PDF vector paths
+  annots.py     annotations and form fields under the ink in exported PDFs
   pagecontent.py  what a PDF page leaves unfinished, so that ink can follow it
   textpdf.py    text boxes as selectable text in PDFs
   inkraster.py  ink drawn into images (PNG export, image documents)
