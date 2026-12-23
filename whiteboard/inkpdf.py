@@ -98,6 +98,26 @@ def simplify(points: Sequence[Tuple[float, float, float]], eps: float):
     return [p for p, k in zip(points, keep) if k]
 
 
+def outline_points(
+    points: Sequence[Tuple[float, float, float]], tool: str, width: float, cut: int = 0
+) -> List[Tuple[float, float]]:
+    """笔画的轮廓点列，和 stroke.js 的 strokeOutline 一样；两边都对着 tests/fixtures/outlines/ 的标准样例测。"""
+    half = max(width, 0.6)
+    pts = [(x * INK_SCALE, y * INK_SCALE, radius(tool, width, pr) / max(width, 1e-6)) for x, y, pr in points]
+    outline = freehand.get_stroke(
+        pts,
+        size=half * INK_SCALE,
+        thinning=1.0,
+        smoothing=OUTLINE_SMOOTHING,
+        streamline=OUTLINE_STREAMLINE,
+        cap_start=not cut & 1,
+        cap_end=not cut & 2,
+        last=True,
+        start_noise=START_NOISE * INK_SCALE,
+    )
+    return [(x / INK_SCALE, y / INK_SCALE) for x, y in outline]
+
+
 def outline_path(points: Sequence[Tuple[float, float, float]], tool: str, width: float, cut: int = 0):
     """笔画的形状，和 stroke.js 的 buildPath 画同一个东西。
 
@@ -118,21 +138,7 @@ def outline_path(points: Sequence[Tuple[float, float, float]], tool: str, width:
     """
     if not points:
         return []
-
-    half = max(width, 0.6)
-    pts = [(x * INK_SCALE, y * INK_SCALE, radius(tool, width, pr) / max(width, 1e-6)) for x, y, pr in points]
-    outline = freehand.get_stroke(
-        pts,
-        size=half * INK_SCALE,
-        thinning=1.0,
-        smoothing=OUTLINE_SMOOTHING,
-        streamline=OUTLINE_STREAMLINE,
-        cap_start=not cut & 1,
-        cap_end=not cut & 2,
-        last=True,
-        start_noise=START_NOISE * INK_SCALE,
-    )
-    return quad_commands([(x / INK_SCALE, y / INK_SCALE) for x, y in outline])
+    return quad_commands(outline_points(points, tool, width, cut))
 
 
 def quad_commands(pts: Sequence[Tuple[float, float]]) -> List[Tuple]:
