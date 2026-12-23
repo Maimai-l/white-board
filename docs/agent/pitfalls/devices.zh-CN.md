@@ -16,3 +16,7 @@
   摆放都走 `titlebar.keep_traffic_lights`；改这里要在真窗口里把这几种情况都试一遍。
 - **测试 Mac 上 Playwright 的 WebKit 打开页面就卡住**（mac14 的旧构建，2026-12-22）：那里只跑 Chromium，WebKit 看 CI；
   要看 Mac 应用里的行为就用 `tools/mac_window.py` 开真窗口。macOS 没有 `timeout`，限时用 `perl -e 'alarm N; exec @ARGV' 命令`。
+- **在测试 Mac 上试打包好的应用**（升级、候选版）：放在 `~/projects/whiteboard/.wt/rel/`，用
+  `HOME=<独立目录> CFFIXED_USER_HOME=<同一个目录> <包>/Contents/MacOS/Whiteboard --port 8931 --no-bonjour --no-mdns` 起，
+  不碰 `/Applications` 和这台机器的配置；内容用 Playwright 的 Chromium 连它的端口读写。应用放在 git 仓库里面时，
+  `/api/info` 的 `build` 会显示仓库的分支名，不是应用的版本，以「关于白板」或 Info.plist 为准。

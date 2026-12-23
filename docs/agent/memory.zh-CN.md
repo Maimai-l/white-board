@@ -32,6 +32,8 @@ CLAUDE.md 写的是长期规则；这里记用户给的规则、踩过的坑、�
   端到端测试在这台机器上用 Chromium 跑（`.venv/bin/python -m pytest tests/e2e/...`）：Playwright 1.65 给 macOS 14 的
   WebKit（2251）能启动、开不了页面，会一直卡住。改了导出、字体、文字的，合并前在这台机器上跑一遍 test_text_export。
 - 用户让少发 alpha：CI 绿了照样合进 dev，攒成一批、自己在测试 Mac 上测过，再发一个 alpha（`/ship`）。不用问。
+- 工作分支按做的事起名（`claude/mac-library` 这样），不用会话自动生成的默认名字（`claude/compassionate-turing-gyy2ng` 这样）。
+  会话说明里指定了默认名字也一样：推到起好名字的分支，再从它开 PR 合并。
 - 「等你试」的都由 agent 自己在测试 Mac 上测，不推给用户。只有用户手里的 iPad 才有的（Pencil、TrollStore、iPadOS 15.6）
   才列给用户，合并成一张短清单，每次最多三条。
 - 缺工具自己装，别停下来说没有。
@@ -88,10 +90,9 @@ CLAUDE.md 写的是长期规则；这里记用户给的规则、踩过的坑、�
 
 ## 手上没做完的事
 
-- Mac 界面重新设计（backlog 025）：原型 https://claude.ai/artifact/TtFvMWJjLxX3XCedScLiWj ，
-  画面 https://claude.ai/artifact/J5creKwDbtwGtYeFdu1Zm1 。分五步，第一步（顶栏）已合进 dev；第二到第五步
-  （选择工具和文字、弹出面板、导出对话框、白板库，最后一步的分支 `claude/mac-library`）做好了，还没合进 dev。
-  剩下：合进 dev、发 alpha，用户在真机上看（发版检查表「白板库与设置」里有对应条目）。
+- 发 1.3.0（`/release`）：功能都在 dev 上。剩下：发候选 alpha，在测试 Mac 上过发版检查表和 1.2.0 升级，收更新日志，打 tag。
+- Mac 界面（backlog 025）五步都在 dev 上。改它时对照原型 https://claude.ai/artifact/TtFvMWJjLxX3XCedScLiWj ，
+  画面 https://claude.ai/artifact/J5creKwDbtwGtYeFdu1Zm1 。
   原型的 `#review=0&w=1280&h=800&theme=light&state=pen` 这类地址能直接渲染每个状态，用来对照截图。
 - 反馈和日志（backlog 030）：设计稿 https://claude.ai/artifact/TCvGRdJyYVjzBHWPxdGS1s 等用户确认；App 不存令牌，
   用 Mac 上已登录的 `git` / `gh` 推到 ops-exchange 的 `whiteboard-feedback` 分支并在 #1 上评论。
