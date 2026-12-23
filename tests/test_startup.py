@@ -162,7 +162,7 @@ def test_a_storage_folder_without_permission_to_write_is_explained(tmp_path, des
 
 def test_no_free_port_is_explained_in_a_window(tmp_path, desktop, monkeypatch):
     monkeypatch.setattr(runner, "PORT_ATTEMPTS", 2)
-    port = 8518
+    port = 8521
     with socket.create_server(("0.0.0.0", port)), socket.create_server(("0.0.0.0", port + 1)):
         start_app(make_config(tmp_path, port))
     page = only_window(desktop)
@@ -328,6 +328,20 @@ def test_files_from_finder_open_after_changing_the_storage_folder(tmp_path, desk
     start_app(config)
     assert list((tmp_path / "新目录" / "docs").glob("*.png"))
     assert not list((tmp_path / "data" / "docs").glob("*.png"))
+
+
+def test_the_previous_storage_folder_is_let_go(tmp_path, desktop):
+    """换走以后原来的目录不再开着：索引收好了，别的应用可以打开它。"""
+    leftover = tmp_path / "data" / "index.sqlite-wal"
+
+    def use(window):
+        assert leftover.exists()
+        window.answer = [str(tmp_path / "新目录")]
+        window.options["js_api"].choose_data_dir()
+        assert not leftover.exists()
+
+    desktop.use = use
+    start_app(make_config(tmp_path, 8519))
 
 
 def test_a_file_opened_while_the_storage_folder_changes_goes_to_the_new_one(tmp_path, desktop, finder, monkeypatch):

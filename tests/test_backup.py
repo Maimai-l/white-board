@@ -356,6 +356,47 @@ def test_originals_that_do_not_fit_do_not_stop_the_boards_from_being_backed_up(t
     assert "原件" in caplog.text
 
 
+def test_originals_that_do_not_fit_leave_the_earlier_backup_complete(tmp_path, monkeypatch):
+    """没有硬链接的磁盘上，原件从上一份搬到新的一份；新的放不下时要还回去。"""
+    config = make_config(tmp_path)
+    data = library_with_a_big_original(config)
+
+    def no_links(*args, **kwargs):
+        raise OSError(45, "Operation not supported")
+
+    monkeypatch.setattr(backup.os, "link", no_links)
+    without_clone(monkeypatch)
+    first = backup.backup_if_upgraded(config, "1")
+    (config.data_dir / "docs" / "new.pdf").write_bytes(data)
+    full_disk(monkeypatch, free=backup.RESERVE + 1_000_000)
+    second = backup.backup_if_upgraded(config, "2")
+    assert not (second / "docs").exists()
+    assert [p.name for p in (first / "docs").iterdir()] == ["abc.pdf"]
+    assert (first / "docs" / "abc.pdf").read_bytes() == data
+
+
+def test_an_old_backup_killed_while_being_deleted_does_not_look_complete(tmp_path, monkeypatch):
+    config = make_config(tmp_path)
+    library_with_a_big_original(config, 10)
+    monkeypatch.setattr(backup, "to_keep", lambda names: set(sorted(names)[-1:]))
+    old = backup.backup_if_upgraded(config, "1")
+    real = shutil.rmtree
+
+    def killed(path, *args, **kwargs):
+        (Path(path) / "boards" / "abc.wbz").unlink()  # 删到一半
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(shutil, "rmtree", killed)
+    with pytest.raises(KeyboardInterrupt):
+        backup.backup_if_upgraded(config, "2")
+    assert old not in upgrades(config)
+    assert all((made / "boards" / "abc.wbz").exists() for made in upgrades(config))
+
+    monkeypatch.setattr(shutil, "rmtree", real)
+    backup.backup_if_upgraded(config, "3")
+    assert len(list((config.data_dir / "backups" / "upgrade").iterdir())) == 1  # 剩下的也清掉了
+
+
 # ------------------------------------------------------------------ 启动时限
 
 
