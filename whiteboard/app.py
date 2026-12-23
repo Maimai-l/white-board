@@ -540,12 +540,15 @@ def run(
     def _on_started() -> None:
         # Sparkle 要在主线程、事件循环跑起来之后创建；start 的回调在别的线程，转一下。
         # 应用菜单也是这时候已经建好了，同样在主线程上改
-        api.sparkle.start_on_main_thread()
-        if sys.platform == "darwin":
-            from PyObjCTools import AppHelper
+        try:
+            api.sparkle.start_on_main_thread()
+            if sys.platform == "darwin":
+                from PyObjCTools import AppHelper
 
-            about = appmenu.about_options(__version__, running_build(), RELEASES_URL, str(resources.log_path()))
-            AppHelper.callAfter(appmenu.tidy_app_menu, about)
+                about = appmenu.about_options(__version__, running_build(), RELEASES_URL, str(resources.log_path()))
+                AppHelper.callAfter(appmenu.tidy_app_menu, about)
+        except Exception:  # noqa: BLE001 - 菜单和更新器出错不能让白板打不开
+            log.exception("app._on_started：菜单或更新器没有准备好")
         if not ready:
             _wait_until_ready()
 

@@ -108,6 +108,7 @@ def desktop(monkeypatch):
     module.create_window, module.start = create_window, start
     menu = types.ModuleType("webview.menu")
     menu.Menu = menu.MenuAction = lambda *args: args
+    monkeypatch.setattr(app.titlebar, "install", lambda window: None)  # 红绿灯只有真窗口才有
     monkeypatch.setitem(sys.modules, "webview", module)
     monkeypatch.setitem(sys.modules, "webview.menu", menu)
     return module
@@ -266,6 +267,24 @@ def test_a_long_backup_shows_a_window_first_and_then_the_boards(tmp_path, deskto
     desktop.use = use
     start_app(make_config(tmp_path, 8511))
     assert len(desktop.windows) == 1
+
+
+def test_a_broken_menu_does_not_keep_the_boards_from_opening(tmp_path, desktop, monkeypatch, caplog):
+    """窗口先开着等的时候，菜单或更新器出错只影响它们自己。"""
+    go = slow_backup(monkeypatch)
+
+    def broken(self):
+        raise RuntimeError("菜单坏了")
+
+    monkeypatch.setattr(app.sparkle.Updater, "start_on_main_thread", broken)
+
+    def use(window):
+        go.set()
+        window.until(lambda: len(window.shown) == 2, "白板的页面")
+
+    desktop.use = use
+    start_app(make_config(tmp_path, 8523))
+    assert "菜单坏了" in caplog.text
 
 
 def test_a_failure_after_a_long_backup_is_explained_in_the_same_window(tmp_path, desktop, monkeypatch):

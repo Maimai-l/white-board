@@ -167,7 +167,8 @@ def library_with_a_big_original(config: Config, size: int = 3_000_000) -> bytes:
     return data
 
 
-def test_the_same_original_is_stored_once(tmp_path):
+def test_the_same_original_is_stored_once(tmp_path, monkeypatch):
+    without_clone(monkeypatch)  # 克隆也不占空间，但按 inode 数看不出来；这里数的是硬链接
     config = make_config(tmp_path)
     data = library_with_a_big_original(config)
     for version in ("1", "2", "3", "4"):
