@@ -96,7 +96,7 @@ class BackupError(StartupError):
 
 
 class BackupCancelled(RuntimeError):
-    """备份途中应用要退出。"""
+    """备份途中、服务端启动途中应用要退出。"""
 
 
 class _Unreadable(OSError):

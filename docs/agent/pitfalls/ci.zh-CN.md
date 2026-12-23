@@ -4,6 +4,8 @@
 - **看 `checks completed` 这一个，不要看「没有红的」**：GitHub 把 skipped 当成通过。它对照计划核对，该跑的没跑就是红的。
 - **工作分支按整个分支的改动挑 job**：和 `origin/dev` 的分叉点比，后来只推文档也会再跑一遍代码的测试。攒着一起推能省时间。
   提交说明里的 `[ci: unit]` 能少跑，但按改动该跑的没跑全，`checks completed` 就是红的，合并前要推一个不带它的提交。
+- **在脚本里不要靠 `set -e` 拦住合并**：有的 agent 环境里它不起作用，前面的检查没过，后面照样合并。每一步写 `|| exit 1`，
+  合并用 `tools/github/merge-pr.sh`。
 - **GitHub Pages 部署**：刚上传的包要过一会儿才出现在列表里，ci.yml 等不过滤的列表、失败重试。
 - **macOS 构建机排不上**（「not acquired by Runner」或排 15 分钟被取消）：不是代码问题，`rerun-failed-jobs`。
   重跑还排不上就在测试 Mac 上打包验证：`bash ~/projects/whiteboard/.wt/pack-test.sh <工作树名>`（不带 iPad 外壳和 Sparkle，

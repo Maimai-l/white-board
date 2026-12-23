@@ -201,7 +201,7 @@ def test_the_placeholder_font_of_a_mac_is_not_exported(mac_fonts, caplog):
 
 
 def test_a_font_of_pictures_is_not_embedded(mac_fonts, caplog):
-    """彩色表情的字体里是图片，放不进 PDF 的文字：当成没有，记一行日志，别的字照常。"""
+    """字体里只有图片的字，放不进 PDF 的文字：当成没有，记一行日志，别的字照常。苹果的彩色表情另外画（emoji.py）。"""
     from fontTools.ttLib import TTFont
     from fontTools.ttLib.tables.DefaultTable import DefaultTable
 
