@@ -63,7 +63,7 @@ class Window:
     def _show(self, content):
         with self.changed:
             self.shown.append(content)
-            self.page.load(content)
+            self.page.load()
             self.changed.notify_all()
         self.events.loaded.set()
 
@@ -405,14 +405,16 @@ def test_a_folder_that_cannot_be_used_keeps_the_old_one_and_says_so(tmp_path, de
 
 
 def test_the_page_keeps_room_for_the_window_buttons_after_changing_the_folder(tmp_path, desktop, monkeypatch):
-    """Mac 窗口的地址里有 window=inset；换目录后重新载入的地址以前没带，红绿灯盖在顶栏上。"""
+    """Mac 窗口的地址里有 window=inset；换目录后重新载入的地址以前没带，红绿灯盖在顶栏上。
+
+    地址要和原来的完全一样，不然 WKWebView 里新页面连不上（见 page.py）。"""
     address = page.page_url
-    monkeypatch.setattr(page, "page_url", lambda port, load=0: address(port, "darwin", load))
+    monkeypatch.setattr(page, "page_url", lambda port: address(port, "darwin"))
 
     def use(window):
         window.answer = [str(tmp_path / "新目录")]
         window.options["js_api"].choose_data_dir()
-        assert window.shown[-1].endswith("/?role=mac&window=inset&load=1")
+        assert window.shown[-1].endswith("/?role=mac&window=inset")
 
     desktop.use = use
     start_app(make_config(tmp_path, 8517))
@@ -458,7 +460,7 @@ class Loading:
 
     def load_url(self, url):
         self.shown.append(url)
-        self.page.load(url)
+        self.page.load()
 
     def evaluate_js(self, script):
         self.asked.set()
@@ -500,16 +502,17 @@ def test_a_message_is_shown_once_on_the_last_page_when_loading_twice():
     mac.speak()
     wait_for_messages()
     assert window.page.messages == ["退回原来的目录"]
-    assert [url[-7:] for url in window.shown] == ["&load=1", "&load=2"]
+    assert len(window.shown) == 2
 
 
 def test_nothing_is_asked_of_the_page_that_is_about_to_go(monkeypatch):
-    """换页面时，上一个页面可能还在回答：地址里的次数不对就不算准备好。"""
+    """换页面时，上一个页面可能还在回答：比这次载入早的不算准备好。"""
     monkeypatch.setattr(page, "LIMIT", 0.05)
     monkeypatch.setattr(page, "STEP", 0.01)
     mac = page.Page()
     mac.window = Loading(late=0)
     mac.window.load_url = lambda url: None  # 新页面还没来
+    mac.window.page.origin -= 1000
     mac.load(8848)
     with pytest.raises(page.PageError):
         mac.ask("app.ui.dropFolder(app.state.id)")

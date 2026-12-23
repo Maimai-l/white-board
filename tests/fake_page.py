@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import json
 import re
+import time
 
 MESSAGE = re.compile(r"\bui\.message\((.*?), 'close', 6000\)")
 STAGED = re.compile(r"\bimportStaged\((\{.*?\}), (\".*?\")\)", re.S)
-LOAD = re.compile(r"\|\| '0'\) !== '(\d+)'")
+SINCE = re.compile(r"performance\.timeOrigin < (\d+)\)")
 
 
 class FakePage:
@@ -19,16 +20,16 @@ class FakePage:
         self.folder, self.late = folder, late
         self.messages = []  # 显示过的消息
         self.staged = []  # 弹出过的导入对话框：（暂存的原件，文件夹）
-        self.load("")
+        self.load()
 
-    def load(self, content):
-        self.number = (re.search(r"[?&]load=(\d+)", content) or [0, "0"])[1]
+    def load(self):
+        self.origin = time.time() * 1000
         self.questions = 0
 
     def evaluate(self, script):
         self.questions += 1
-        asked = LOAD.search(script)  # 脚本自己核对页面的：没准备好时回答 null
-        if self.questions <= self.late or (asked and asked[1] != self.number):
+        asked = SINCE.search(script)  # 脚本自己核对页面的：没准备好时回答 null
+        if self.questions <= self.late or (asked and self.origin < int(asked[1])):
             if asked:
                 return None
             raise RuntimeError("ReferenceError: Can't find variable: whiteboard")

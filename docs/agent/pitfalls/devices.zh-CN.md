@@ -26,3 +26,5 @@
   最后一个参数不要给 1：重新打开的应用不带独立的 `HOME`，会用这台机器自己的配置。
 - **pywebview 的 `loaded` 不等于页面能用**：Mac 上它到的时候 `whiteboard` 可能还不存在（ReferenceError），也可能是上一个页面的。
   从 Python 往主窗口的页面里说话、问话都走 `whiteboard/page.py`（`Page.say`、`Page.ask`），它等页面准备好、有上限、消息不丢。
+- **主窗口重新载入时地址不能变**：加了个参数，WKWebView 就把旧页面留在后退缓存里，新页面的 WebSocket 一直连不上，
+  白板一直是空的。浏览器测试和假窗口都看不出来，改 `load_url` 要在测试 Mac 上开真窗口换一次存储目录。

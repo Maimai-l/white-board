@@ -8,7 +8,7 @@ from __future__ import annotations
 import pytest
 
 from e2e.support import new_page
-from whiteboard.page import HAS_BOARDS, Page, PageError, page_url
+from whiteboard.page import HAS_BOARDS, Page, PageError
 
 
 class Window:
@@ -40,9 +40,10 @@ def test_the_page_is_asked_only_once_its_script_has_run(browser, server):
     assert "存储目录打不开" in tab.locator("#notices").inner_text()
     assert mac.ask("app.ui.dropFolder(app.state.id)", HAS_BOARDS) == ""
 
-    # 换了存储目录重新载入：同样等新页面
+    # 换了存储目录重新载入：同样等新页面，不问旧的
+    tab.evaluate("window.old = true")
     mac.load(server.port)
-    assert tab.url == page_url(server.port, load=2)
+    assert mac.ask("window.old === undefined") is True
     assert mac.ask("app.ui.boards.length", HAS_BOARDS) >= 1
     assert window.questions >= 3
     with pytest.raises(PageError, match="脚本出错"):
