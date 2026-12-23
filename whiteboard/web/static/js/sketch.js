@@ -11,7 +11,7 @@ const FIT_DELAY = 120;
 const EXPORT = { scale: 2, background: false };
 const STATUS_NAMES = { online: "已连接", syncing: "同步中", offline: "未连接", local: "本地" };
 
-const NOT_RUNNING = ["连接不到白板应用", "请在 Mac 上打开白板应用"];
+const NOT_RUNNING = ["无法连接白板应用", "请在 Mac 上打开白板应用"];
 
 const $ = (id) => document.getElementById(id);
 
@@ -134,7 +134,7 @@ async function main() {
   pad.on("deleted", () => restart());
   pad.on("error", ({ reason }) => {
     if (reason === "board") restart();
-    else if (reason === "denied") notice("这台设备不能打开速写板", "error");
+    else if (reason === "denied") notice("这台设备无法打开速写板", "error");
   });
 
   $("copy").addEventListener("click", copy);
