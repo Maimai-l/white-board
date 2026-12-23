@@ -27,6 +27,7 @@ import { BoardState } from "./boardstate.js";
 import { Cache, Views } from "./cache.js";
 import { InputController } from "./input.js";
 import { LocalTransport, Net } from "./net.js";
+import { splitOp } from "./ops.js";
 import { PerfMonitor } from "./perf.js";
 import { connectShell, disconnectShell } from "./shell.js";
 import { Renderer } from "./renderer.js";
@@ -251,10 +252,13 @@ export class InkPad {
     };
   }
 
-  /** 发一个正式操作：先通知宿主（``op`` 事件），再交给传输。 */
-  sendOp(op) {
-    this.emit("op", { board: this.state.id, op });
-    return this.net.sendOp(op, { board: this.state.id, epoch: this.boardEpoch, transient: !!this.transient });
+  /** 发一个正式操作：先通知宿主（``op`` 事件），再交给传输。笔数很多时分成几条（见 ops.js）。 */
+  sendOp(whole) {
+    const board = this.state.id;
+    for (const op of splitOp(whole)) {
+      this.emit("op", { board, op });
+      this.net.sendOp(op, { board, epoch: this.boardEpoch, transient: !!this.transient });
+    }
   }
 
   /** 实时笔迹。已经被带到下一块白板了就不发：服务端会把它转给看着那一块的设备。 */

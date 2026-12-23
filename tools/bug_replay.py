@@ -729,6 +729,34 @@ REPLAYS: List[Replay] = [
         '    app.on("meta", () => {\n      this.finish();\n',
         ["tests/e2e/test_lost_ink.py::test_text_being_typed_stays_on_its_board"],
     ),
+    Replay(
+        "ink-big-undo",
+        "3000 笔清空后撤销，服务端和 iPad 上只有 2000 笔（033 的 A3；前端分批）",
+        "packages/inksync/inksync/web/ops.js",
+        "const MAX_STROKES = 1000;",
+        "const MAX_STROKES = 1e9;",
+        ["tests/e2e/test_lost_ink.py::test_undoing_a_big_clear_also_works_with_an_older_mac_app"],
+    ),
+    Replay(
+        "ink-big-undo-server",
+        "3000 笔清空后撤销，服务端和 iPad 上只有 2000 笔（033 的 A3；服务端截断，旧页面不会分批）",
+        "packages/inksync/inksync/hub.py",
+        """            valid = 0
+            for item in raw["strokes"]:
+                stroke = models.sanitize_stroke(item)
+                if stroke is None:
+                    continue
+                valid += 1
+                if stroke["id"] in self.strokes:""",
+        """            valid = 0
+            for item in raw["strokes"][:2000]:
+                stroke = models.sanitize_stroke(item)
+                if stroke is None:
+                    continue
+                valid += 1
+                if stroke["id"] in self.strokes:""",
+        ["packages/inksync/tests/test_protocol.py::test_an_operation_on_many_strokes_is_applied_whole"],
+    ),
 ]
 
 

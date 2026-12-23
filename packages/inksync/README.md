@@ -349,7 +349,7 @@ The stroke outline algorithm is in the whiteboard project's `stroke.js` (front e
 | Space name | `^[a-z0-9-]{0,32}$` |
 | One WebSocket message | 8 MB |
 | Points per stroke | 20000 (the front end splits longer strokes) |
-| Strokes per operation | 2000 |
+| Strokes per operation | No separate limit; bounded by the message size (the front end sends at most 1000 strokes per operation and splits larger ones) |
 | `data` | 16 KB |
 | `layers` | 1000 items |
 | Creation rate | Set by `Policy.create_limit` |

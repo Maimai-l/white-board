@@ -556,11 +556,11 @@ def sanitize_mask(raw: Any) -> List[List[float]]:
     return out
 
 
-def sanitize_ids(raw: Any, limit: int = 5000) -> List[str]:
+def sanitize_ids(raw: Any) -> List[str]:
     if not isinstance(raw, list):
         return []
     out: List[str] = []
-    for value in raw[:limit]:
+    for value in raw:
         if isinstance(value, str) and _ID_RE.match(value):
             out.append(value)
     return out

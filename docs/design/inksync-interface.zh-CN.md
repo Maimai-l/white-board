@@ -253,7 +253,7 @@ class Principal:
 | `history` | `{undo, redo}` | 撤销、重做变为可用或不可用。 |
 | `meta` | 元数据 | 白板载入，或元数据变化（本机或其他设备）。 |
 | `change` | `{board}` | 当前白板的笔迹变化（本机或其他设备）。 |
-| `op` | `{board, op}` | 本机发出一个操作。 |
+| `op` | `{board, op}` | 本机发出一个操作。一步动了很多笔时分成几个。 |
 | `leave` | `{board}` | 马上要换到另一块白板。这时做的改动还算 `board` 的。别的设备换了白板而本机的笔还按着时，等这一笔写完才换。 |
 | `strokestart`、`strokeend` | 笔画 | 本机一笔开始、结束。 |
 | `locked` | `{board, locked, unlock}` | 白板进入或解除只读。`caps.unlock` 为 true 时，调用 `unlock()` 请求服务端允许编辑。 |
@@ -346,7 +346,7 @@ class Principal:
 | 空间名称 | `^[a-z0-9-]{0,32}$` |
 | 单条 WebSocket 消息 | 8 MB |
 | 每笔点数 | 20000（前端自动切分更长的笔画） |
-| 每个操作的笔画数 | 2000 |
+| 每个操作的笔画数 | 不另设上限，受单条消息的大小限制（前端每条最多发 1000 笔，更多时自动分成几条） |
 | `data` | 16 KB |
 | `layers` | 1000 项 |
 | 新建速率 | 由 `Policy.create_limit` 决定 |
@@ -368,4 +368,4 @@ class Principal:
 | 2026-10-17 | inksync 0.2.1：`mount` 增加 `allowed_origins`、`allowed_hosts`，握手前检查 `Origin` 和 `Host`；新增 `guard_middleware`。 |
 | 2026-10-17 | inksync 0.3.0：临时白板（`create_transient`、`drop_transient`、`is_transient`，快照中的 `transient`）；`detached` 事件；`exportPNG` 的 `background` 选项；修正 `exportPNG` 传入 `scale` 时边长上限失效的问题。 |
 | 2026-12-23 | inksync 0.4.0：`attached` 事件；`Hub.replace_board`；没有 `src` 的 `sheet` 图层画成空白页；画板的 `view` 事件；`update` 操作和 `updateStrokes`、`insertStrokes`、`deleteStrokes`；`setClaim` 的 `second`、`lift`；`selection.js`。有 `sheet` 图层的白板只能在页面上写。 |
-| 2026-12-23 | 0.4.0 之后：规则 `can_deliver_late`，`op` 消息可带 `epoch`，`epoch` 带服务端的签名（密钥在 `space.json` 的 `epoch_key`）；`leave` 事件；笔还按着时换白板，等这一笔写完；`rejected` 事件带 `held`、`again`，被拒绝的书写内容留在待发队列里。旧前端不带 `epoch`，靠同一条连接打开过、或 `hello` 里的 `board` 和 `epoch` 认。 |
+| 2026-12-23 | 0.4.0 之后：规则 `can_deliver_late`，`op` 消息可带 `epoch`，`epoch` 带服务端的签名（密钥在 `space.json` 的 `epoch_key`）；`leave` 事件；笔还按着时换白板，等这一笔写完；一步动了很多笔时分成几条操作发，服务端不再截断；`rejected` 事件带 `held`、`again`，被拒绝的书写内容留在待发队列里。旧前端不带 `epoch`，靠同一条连接打开过、或 `hello` 里的 `board` 和 `epoch` 认。 |

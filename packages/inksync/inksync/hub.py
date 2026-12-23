@@ -41,7 +41,6 @@ AUTOSAVE_INTERVAL = 3.0
 IDLE_UNLOAD = 120.0
 # 一台设备收得慢时，别的设备最多等它这么久（秒）
 SLOW_SEND = 1.0
-MAX_OP_STROKES = 2000
 # 书写类操作：换了白板之后才送到的也收（见 Hub._late_ink），清空和改元数据不收
 INK_OPS = frozenset({"add", "restore", "update", "remove", "mask"})
 # epoch 的签名密钥在 space.json 里的键（见 Hub.new_epoch）
@@ -133,7 +132,10 @@ class BoardRuntime:
         validate_data: Optional[Callable[[Dict[str, Any]], Optional[Dict[str, Any]]]] = None,
         touch: bool = True,
     ) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
-        """校验并应用一个操作。返回 ``(规范化并带 seq 的操作, None)``；
+        """校验并应用一个操作。一条里有多少笔不另外设上限（消息本身最多 8 MB）：以前只取前 2000 笔，
+        多出来的不声不响就没了。
+
+        返回 ``(规范化并带 seq 的操作, None)``；
         没有产生改动时返回 ``(None, None)``；不合法时返回 ``(None, "invalid")``。"""
         if not isinstance(raw, dict):
             return None, "invalid"
@@ -147,7 +149,7 @@ class BoardRuntime:
             keep_order = kind == "restore"
             accepted: List[Dict[str, Any]] = []
             valid = 0
-            for item in raw["strokes"][:MAX_OP_STROKES]:
+            for item in raw["strokes"]:
                 stroke = models.sanitize_stroke(item)
                 if stroke is None:
                     continue
@@ -167,7 +169,7 @@ class BoardRuntime:
                 return None, "invalid"
             changed = []
             valid = 0
-            for item in raw["strokes"][:MAX_OP_STROKES]:
+            for item in raw["strokes"]:
                 stroke = models.sanitize_stroke(item)
                 if stroke is None:
                     continue
@@ -197,7 +199,7 @@ class BoardRuntime:
             # 的情况下都不会错，不用管顺序。遮罩整体赋值或删除，不原地修改列表，
             # 工作线程里正在编码的副本不受影响。
             changed: List[Dict[str, Any]] = []
-            for item in _list(raw.get("masks"))[:MAX_OP_STROKES]:
+            for item in _list(raw.get("masks")):
                 if not isinstance(item, dict) or not isinstance(item.get("id"), str):
                     continue
                 stroke = self.strokes.get(item["id"])

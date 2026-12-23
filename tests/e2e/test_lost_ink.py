@@ -25,7 +25,8 @@ from e2e.support import (
     wait_strokes,
 )
 from e2e.test_chrome import remote_ipad
-from e2e.test_text import EDITOR, TEXT_PK, wait_text
+from e2e.test_lasso import mouse_path
+from e2e.test_text import EDITOR, TEXT_PK, drag, wait_text
 
 BOARD = "() => whiteboard.state.id"
 UNSENT = '.notice:not(.leaving):has-text("有内容没能同步")'
@@ -256,3 +257,90 @@ def test_text_being_typed_stays_on_its_board(browser, server):
     assert stroke_count(ipad) == 0 and stroke_count(mac) == 0, "字落到了新白板"
     pick_board(mac, old)
     wait_text(mac, "第一句第二句")
+
+
+# ----------------------------------------------------- 一步动了很多笔（A3）
+
+# 第 k 批 1000 笔短线，每批 20 行、每行 50 笔
+FILL = """(k) => whiteboard.insertStrokes([...Array(1000)].map((_, i) => {
+  const x = (i % 50) * 20, y = (k * 20 + Math.floor(i / 50)) * 12;
+  return { id: `u${k}-${i}`, tool: 'pen', color: '#000000', w: 3, p: [x, y, .5, x + 9, y + 5, .5] };
+}))"""
+# 每一笔的编号和起点，两台设备逐个比
+PLACES = (
+    "() => whiteboard.state.strokes.map((s) => `${s.id}@${Math.round(s.p[0])},${Math.round(s.p[1])}`).sort().join(' ')"
+)
+
+
+def filled(browser, server, batches):
+    """Mac 上有 ``batches`` 千笔、iPad 上也都到了；Mac 的画面缩到全看得见。"""
+    mac, ipad = open_mac(browser, server.port), remote_ipad(browser, server.port)
+    for k in range(batches):
+        mac.evaluate(FILL, k)
+        wait_delivered(mac)
+    wait_strokes(ipad, batches * 1000, 15_000)
+    mac.evaluate("() => whiteboard.fit()")
+    return mac, ipad
+
+
+def assert_same_everywhere(mac, ipad, count):
+    """都送到之后，两台一样多、位置一样；刷新 iPad（重新从 Mac 取）也一样。"""
+    wait_delivered(mac)
+    assert stroke_count(mac) == count
+    wait_strokes(ipad, count, 15_000)
+    want = mac.evaluate(PLACES)
+    ipad.wait_for_function(f"(want) => ({PLACES})() === want", arg=want, timeout=15_000)
+    ipad.evaluate("() => whiteboard.resync()")
+    ipad.wait_for_function(f"(want) => whiteboard.net.joined && ({PLACES})() === want", arg=want, timeout=15_000)
+
+
+def test_undoing_a_clear_of_three_thousand_strokes_brings_them_all_back(browser, server):
+    mac, ipad = filled(browser, server, 3)
+    mac.evaluate("() => whiteboard.actions().onClear()")
+    wait_strokes(ipad, 0, 9000)
+    mac.keyboard.press("ControlOrMeta+z")  # 按一次就全回来
+    assert_same_everywhere(mac, ipad, 3000)
+    mac.keyboard.press("ControlOrMeta+Shift+z")
+    assert_same_everywhere(mac, ipad, 0)
+
+
+def test_moving_copying_and_deleting_six_thousand_strokes_reaches_the_other_device(browser, server):
+    """圈住 6000 笔，拖开、复制一份、删掉、撤销：每一步都是一步，另一台上一笔不少。"""
+    mac, ipad = filled(browser, server, 6)
+    corner = "([x, y]) => { const r = whiteboard.input.rect(), p = whiteboard.viewport.toScreen(x, y); return [p[0] + r.left, p[1] + r.top]; }"
+    mac.keyboard.press("v")
+    around = [(-12, -12), (1005, -12), (1005, 1450), (-12, 1450), (-12, -12)]
+    mouse_path(mac, [mac.evaluate(corner, point) for point in around])
+    middle = mac.evaluate(corner, [405, 602])
+    drag(mac, middle, (middle[0] + 60, middle[1]))
+    assert mac.evaluate("() => whiteboard.state.byId.get('u5-0').p[0]") > 10, "没有拖动"
+    assert_same_everywhere(mac, ipad, 6000)
+    mac.keyboard.press("ControlOrMeta+z")
+    assert_same_everywhere(mac, ipad, 6000)
+    assert mac.evaluate("() => whiteboard.state.byId.get('u5-0').p[0]") == 0, "撤销没有一次全部回到原位"
+
+    mac.keyboard.press("ControlOrMeta+d")
+    assert_same_everywhere(mac, ipad, 12000)
+    mac.keyboard.press("Backspace")  # 选中的是复制出来的那一份
+    assert_same_everywhere(mac, ipad, 6000)
+    mac.keyboard.press("ControlOrMeta+z")
+    assert_same_everywhere(mac, ipad, 12000)
+
+
+def test_undoing_a_big_clear_also_works_with_an_older_mac_app(browser, server, monkeypatch):
+    """1.3 的服务端一条操作只取前 2000 笔：前端自己分批，照样全部回来。"""
+    from inksync.hub import BoardRuntime
+
+    apply = BoardRuntime.apply
+
+    def older(self, raw, *args, **kwargs):
+        if isinstance(raw, dict) and isinstance(raw.get("strokes"), list):
+            raw = {**raw, "strokes": raw["strokes"][:2000]}
+        return apply(self, raw, *args, **kwargs)
+
+    monkeypatch.setattr(BoardRuntime, "apply", older)
+    mac, ipad = filled(browser, server, 3)
+    mac.evaluate("() => whiteboard.actions().onClear()")
+    wait_strokes(ipad, 0, 9000)
+    mac.keyboard.press("ControlOrMeta+z")
+    assert_same_everywhere(mac, ipad, 3000)

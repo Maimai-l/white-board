@@ -312,15 +312,17 @@ The client id is chosen by the client and is not used as evidence. An `epoch` is
 
 | `op` | Fields | Policy | Server behavior | Broadcast as |
 | --- | --- | --- | --- | --- |
-| `add` | `strokes` | `can_write` | Validates each stroke, ignores IDs that already exist, assigns a new `n` to each stroke. At most 2000 strokes per operation. | `add` |
+| `add` | `strokes` | `can_write` | Validates each stroke, ignores IDs that already exist, assigns a new `n` to each stroke. | `add` |
 | `restore` | `strokes` | `can_write` | Same as `add`, but keeps the `n` given in each stroke. | `add` |
-| `update` | `strokes` | `can_write` | Replaces existing strokes with the given full strokes (same `id`), keeping each stroke's `n`. Unknown IDs and unchanged strokes are ignored; invalid strokes are skipped, and an operation with no valid stroke is rejected. At most 2000 strokes. The operation carries the result, not a change, so applying it twice changes nothing; senders keep their local copy when their own `update` comes back. Used by the lasso to move and resize ink. | `update`, changed strokes only |
+| `update` | `strokes` | `can_write` | Replaces existing strokes with the given full strokes (same `id`), keeping each stroke's `n`. Unknown IDs and unchanged strokes are ignored; invalid strokes are skipped, and an operation with no valid stroke is rejected. The operation carries the result, not a change, so applying it twice changes nothing; senders keep their local copy when their own `update` comes back. Used by the lasso to move and resize ink. | `update`, changed strokes only |
 | `remove` | `ids` | `can_write` | Removes the listed strokes; unknown IDs are ignored. At most 5000 IDs. | `remove` |
-| `mask` | `masks`: `[{id, m}]` | `can_write` | Replaces each stroke's mask with `m`; an empty `m` removes the mask. Unknown IDs and unchanged masks are ignored. At most 2000 entries. | `mask`, changed entries only |
+| `mask` | `masks`: `[{id, m}]` | `can_write` | Replaces each stroke's mask with `m`; an empty `m` removes the mask. Unknown IDs and unchanged masks are ignored. | `mask`, changed entries only |
 | `clear` | — | `can_write` and `can_clear` | Removes all strokes. Ignored on an empty board. | `clear` |
 | `meta` | `meta` | `can_edit_meta` | May change `name`, `background`, `layers` and `data`. `data` is merged by key (a key set to null is deleted); the others are replaced. `canvas` cannot change. If `data` contains a key in `protected_data_keys`, the whole operation is rejected. | `meta` with the full resulting `meta` |
 
 An operation that is invalid, rejected by the policy, or changes nothing is not recorded and gets an `ack` without `op`.
+
+The server applies every stroke and id in an operation; only the 8 MB message limit applies. The front end sends at most 1000 strokes or 2000 ids and about 4 MB per operation (`splitOp` in `ops.js`). A larger step (undoing a clear, moving, pasting or deleting many strokes) is sent as several operations in order and is still undone as one step. Servers up to 1.3 take only the first 2000 strokes and 5000 ids of an operation, so splitting also protects content there.
 
 ```jsonc
 {"op":"add","strokes":[{"id":"c3f1-17","tool":"pen","color":"#1b1b1f","w":3,

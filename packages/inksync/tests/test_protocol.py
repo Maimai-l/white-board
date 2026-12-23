@@ -205,6 +205,30 @@ def test_policy_decides_open_create_and_protected_data(tmp_path):
     run(main())
 
 
+def test_an_operation_on_many_strokes_is_applied_whole(tmp_path):
+    """一条操作里有多少笔就算多少笔：清空后撤销、挪一大片、删除，都不许截断。旧页面不会自己分批。"""
+
+    async def main():
+        async with serve(tmp_path) as (client, hub):
+            ws, _ = await hello(client, "q", {})
+            many = [stroke(f"s{i}") for i in range(6000)]
+            for cid, kind in (("c1", "add"), ("c2", "restore")):
+                ack = await send_op(ws, cid, {"op": kind, "strokes": many})
+                assert "rejected" not in ack and len(ack["op"]["strokes"]) == 6000
+                if kind == "add":
+                    await send_op(ws, "clear", {"op": "clear"})
+            moved = [{**one, "p": [v + 1 for v in one["p"]]} for one in many]
+            assert len((await send_op(ws, "c3", {"op": "update", "strokes": moved}))["op"]["strokes"]) == 6000
+            masks = [{"id": one["id"], "m": [[2, 0, 0, 5, 5]]} for one in many]
+            assert len((await send_op(ws, "c4", {"op": "mask", "masks": masks}))["op"]["masks"]) == 6000
+            assert len(await hub.strokes("q")) == 6000
+            await send_op(ws, "c5", {"op": "remove", "ids": [one["id"] for one in many]})
+            assert await hub.strokes("q") == []
+            await ws.close()
+
+    run(main())
+
+
 class Follower(DefaultPolicy):
     """只能打开 ``now`` 那一块；``late`` 是换走之后还收不收。"""
 

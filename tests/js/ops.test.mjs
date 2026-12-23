@@ -1,0 +1,46 @@
+// ops.js：一步动了很多笔时切成几条发（docs/backlog/033-silent-data-loss.md 的 A3）。
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { splitOp } from "../../packages/inksync/inksync/web/ops.js";
+
+const ids = (count) => [...Array(count)].map((_, i) => `s${i}`);
+const strokes = (count, points = 2) => ids(count).map((id) => ({ id, tool: "pen", p: Array(points * 3).fill(0.12345678901234) }));
+
+test("平常的操作原样发一条", () => {
+  for (const op of [
+    { op: "add", strokes: strokes(1) },
+    { op: "restore", strokes: strokes(1000) },
+    { op: "remove", ids: ids(2000) },
+    { op: "clear" },
+    { op: "meta", meta: { name: "a" } },
+  ]) {
+    const parts = splitOp(op);
+    assert.equal(parts.length, 1);
+    assert.equal(parts[0], op);
+  }
+});
+
+for (const [kind, key, most] of [["add", "strokes", 2000], ["restore", "strokes", 2000], ["update", "strokes", 2000], ["mask", "masks", 2000], ["remove", "ids", 5000]]) {
+  test(`${kind}：一万多项切成几条，每条旧版本的服务端也收得全，顺序不变`, () => {
+    const items = key === "ids" ? ids(12345) : key === "masks" ? ids(12345).map((id) => ({ id, m: [] })) : strokes(12345);
+    const parts = splitOp({ op: kind, [key]: items });
+    assert.ok(parts.length > 1 && parts.every((part) => part.op === kind && part[key].length && part[key].length <= most));
+    assert.deepEqual(parts.flatMap((part) => part[key]), items);
+  });
+}
+
+test("点很多的笔画：没有一条消息超过服务端的 8 MB", () => {
+  const items = strokes(40, 20000);
+  const parts = splitOp({ op: "update", strokes: items });
+  assert.ok(parts.every((part) => JSON.stringify(part).length < 8 * 1024 * 1024));
+  assert.equal(parts.flatMap((part) => part.strokes).length, 40);
+});
+
+test("遮罩、很长的文字也算进大小", () => {
+  const masks = ids(200).map((id) => ({ id, m: [Array(2001).fill(123.45678901234)] }));
+  assert.ok(splitOp({ op: "mask", masks }).every((part) => JSON.stringify(part).length < 8 * 1024 * 1024));
+  const texts = ids(100).map((id) => ({ id, tool: "text", p: [0, 0, 0, 1, 1, 0], x: "字".repeat(20000) }));
+  assert.ok(splitOp({ op: "add", strokes: texts }).every((part) => Buffer.byteLength(JSON.stringify(part)) < 8 * 1024 * 1024));
+});
