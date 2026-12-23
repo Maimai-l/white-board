@@ -782,7 +782,7 @@ async def handle_doc_page(request: web.Request) -> web.StreamResponse:
 
     try:
         async with request.app[RENDER_KEY]:
-            body, content_type = await asyncio.to_thread(docs.render_page, path, index, width)
+            body, content_type = await asyncio.to_thread(docs.cached_page, path, index, width)
     except docs.DocError as exc:
         raise web.HTTPNotFound(text=str(exc)) from exc
     except Exception as exc:  # noqa: BLE001
