@@ -153,7 +153,8 @@ def test_switching_questions_in_the_middle_of_a_stroke_keeps_it_on_its_own(brows
     for kind, x, y in (("down", 100, 300), ("move", 160, 340), ("move", 230, 300)):
         pad.evaluate(EMBED_FIRE, [EMBED_STAGE, f"pointer{kind}", x, y, 1, 0.6])
     pad.evaluate("() => document.querySelector(\"[data-question='2']\").click()")
-    pad.wait_for_function("() => pad.board.id === 'q2' && pad.board.data.question === 2")
+    # 按着笔也马上换：等满 3 秒才换的，是当成抬笔的信号丢了（pad.js 的 LIFT_LOST）
+    pad.wait_for_function("() => pad.board.id === 'q2' && pad.board.data.question === 2", timeout=2500)
     for kind, x, y in (("move", 300, 360), ("up", 300, 360)):
         pad.evaluate(EMBED_FIRE, [EMBED_STAGE, f"pointer{kind}", x, y, 1, 0.6])
     pad.wait_for_function("() => pad.status === 'online'")
