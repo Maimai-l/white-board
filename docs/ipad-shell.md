@@ -89,7 +89,7 @@ There are two ways to switch to another Mac:
 | Entry point | Behavior |
 |---|---|
 | iOS Settings app, shell page, switch “重新查找 Mac” (Find Mac again) | On the next launch or return to the foreground, the shell forgets the saved address, resets the switch and starts Bonjour discovery. |
-| Board page, connection status panel at the top right, button “换一台 Mac” (Switch Mac); also under “连接” (Connection) in the library's settings | The page sends `rediscover` to the shell (section 5.2). |
+| Board page, panel under the connection icon at the top left, “换一台 Mac…” (Switch Mac); also under “连接” (Connection) in the library's settings | The page sends `rediscover` to the shell (section 5.2). |
 
 When the user asks to switch, the shell lists the Macs found even if there is only one, so that it does not reconnect to the same Mac automatically. While the board page is still loaded, the status page has a “取消” (Cancel) button the whole time, while searching, in the list and when nothing is found; it returns to the board.
 
@@ -343,7 +343,7 @@ Rules:
 - While the shell is `active`, Safari's `pointerType === "pen"` events on `#stage` do not draw. They still update the palm rejection timer, provide the reference for the coordinate deviation (section 7.4), and drive the fallback for 0.9.43 shells (section 12, Q2). Finger and mouse events are unchanged.
 - On `down`, the page checks the point with `document.elementFromPoint`. If the element is not inside `#stage`, the whole stroke is ignored and the control handles its own click events. The Pencil can therefore tap toolbar and tool picker buttons.
 - Predicted samples are drawn on the live layer only. They are never stored in the stroke or sent to other devices.
-- In the shell the page is treated as an iPad: the tool picker is shown, and the connection status panel at the top right also has “换一台 Mac” (Switch Mac), which needs no permission. The “白板设置” (Board settings) button appears only with the settings permission, as in a browser.
+- In the shell the page is treated as an iPad: the tool picker is shown, and the panel under the connection icon at the top left also has “换一台 Mac…” (Switch Mac), which needs no permission. The “白板设置” (Board settings) button appears only with the settings permission, as in a browser.
 
 ### 7.2 Pressure
 
@@ -449,7 +449,7 @@ The iPad reaches the install page in the same way as the configuration profile: 
 
 The shell follows the Mac: when the IPA bundled in the Mac app is newer, it hands it to TrollStore without asking (since 2026-12-21; before, it showed a prompt and stayed on the old build until the user tapped it).
 
-Manual update: in the shell, the connection status at the top right has an “iPad App” group showing which build the Mac carries; “更新” (Update) is an `apple-magnifier://install?url=…/ipad/Whiteboard.ipa` link. The shell hands non-web links to the system, so shells older than this entry can update through it too. The Connection section of the library's Settings shows the same content. Without a bundled IPA (running from source) the group is not shown.
+Manual update: in the shell, the connection icon at the top left opens a panel with an “iPad App” row showing which build the Mac carries; “更新” (Update) is an `apple-magnifier://install?url=…/ipad/Whiteboard.ipa` link. The shell hands non-web links to the system, so shells older than this entry can update through it too. The Connection section of the library's Settings shows the same content. Without a bundled IPA (running from source) the group is not shown.
 
 Server endpoints (no permission required, `Cache-Control: no-store`):
 

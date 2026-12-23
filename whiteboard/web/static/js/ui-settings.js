@@ -1,4 +1,4 @@
-// 顶栏按钮弹出的几个面板：白板设置、连接其他设备（Mac）、连接状态（iPad），
+// 按钮弹出的几个面板：白板设置、连接其他设备（Mac），连接、更多（触摸设备，内容在 ui-touch.js），
 // 以及白板库左下角「设置」那一页（同样的设置，排成整页）。
 //
 // 这些方法装到 UI.prototype 上（见 ui.js 末尾），里面的 this 就是那个 UI。
@@ -85,21 +85,9 @@ const methods = {
     addEventListener("keydown", state.keys, true);
   },
 
-  /** 面板的右边和按钮的右边对齐，放不下就往左挪。 */
   placePanel(state) {
-    if (!this.touchDevice) {
-      this.placeBarPanel(state);
-      return;
-    }
-    const box = state.anchor.getBoundingClientRect();
-    const width = state.node.offsetWidth;
-    // iPad 右上角那组按钮是一个整体：面板和这一组的右边对齐，不跟着某一个按钮歪出去
-    const group = state.anchor.closest(".pill");
-    const right = group ? group.getBoundingClientRect().right : box.right + 8;
-    const left = Math.max(12, Math.min(right - width, innerWidth - width - 12));
-    state.node.style.left = `${left}px`;
-    const below = group ? group.getBoundingClientRect().bottom : box.bottom;
-    state.node.style.top = `${below + 8}px`;
+    if (this.touchDevice) this.placeTouchPanel(state);
+    else this.placeBarPanel(state);
   },
 
   /** Mac：挂在按钮下面 10 点，右边比按钮宽出 4 点，从按钮正中的下面长出来（原型的 openPop）。 */
@@ -124,6 +112,8 @@ const methods = {
   closePanel() {
     const state = this.panel;
     if (!state) return;
+    // 正在里面改名：先算改完，再关
+    if (state.node.contains(document.activeElement)) document.activeElement.blur();
     this.panel = null;
     removeEventListener("pointerdown", state.outside, true);
     removeEventListener("keydown", state.keys, true);
@@ -148,7 +138,8 @@ const methods = {
   panelContent(kind) {
     if (kind === "settings") return this.settingsContent();
     if (kind === "connect") return this.connectContent();
-    if (kind === "status") return this.statusContent();
+    if (kind === "status") return this.connectionContent();
+    if (kind === "more") return { label: "更多", children: [this.moreContent()] };
     return null;
   },
 
@@ -162,15 +153,15 @@ const methods = {
 
   // ------------------------------------------------------------ 白板设置
 
+  /** Mac 顶栏上的白板设置。触摸设备上没有这个面板：背景、清空在「更多」里（ui-touch.js），别的在白板库的设置里。 */
   settingsContent() {
     const sections = [];
     // 文档板的底是原件本身，背景纹理只铺在用户加的空白页上，这一段在文档板上叫空白页的背景。
-    // 没有空白页时也在：加页之前就能选好；而且 iPad 上这往往是唯一的一段，没有它设置按钮
-    // 点了什么都不会发生。
+    // 没有空白页时也在：加页之前就能选好。
     const isDoc = this.meta && this.meta.kind === "doc";
     if (this.may("settings")) sections.push(this.section(isDoc ? "空白页的背景" : "背景", [this.backgroundOptions()]));
     // Mac 顶栏没有「更多」：这台设备自己的开关（文字工具、文档板上的页码滑条）在这一段
-    if (!this.touchDevice) sections.push(this.section(this.native ? "这台 Mac" : "这台设备", [this.deviceSwitches()]));
+    sections.push(this.section(this.native ? "这台 Mac" : "这台设备", [this.deviceSwitches()]));
     // 选目录要开本地文件对话框，只有 pywebview 窗口里才有；别的设备看不到这几段。
     // 像控制中心：常改的几项在这里随手改，完整的设置在白板库左下角（所有设置…）
     if (this.native) {
@@ -180,13 +171,9 @@ const methods = {
       const apps = (this.info && this.info.apps) || [];
       if (apps.length) sections.push(this.section("首页", [this.ipadHomeRow(apps)]));
     }
-    if (!sections.length) return null;
-    // 触摸设备上段和段之间一道细线；Mac 上每段是一张卡，不用线
-    const rule = () => (this.touchDevice ? [el("div", { class: "panel-rule" })] : []);
-    const children = sections.flatMap((node, index) => (index ? [...rule(), node] : [node]));
-    const clear = !this.touchDevice && this.may("clear");
+    const children = [...sections];
+    const clear = this.may("clear");
     if (this.may("manage") || clear) {
-      children.push(...rule());
       children.push(
         el("div", { class: "panel-foot" }, [
           clear
@@ -224,7 +211,7 @@ const methods = {
       return el("label", { class: "perm-row" }, [el("span", { class: "perm-text" }, [el("span", { class: "perm-title", text: title })]), input]);
     };
     const rows = [row("文字工具", this.textToolOn, (on) => this.setTextTool(on))];
-    if (this.isDocBoard()) rows.push(row("页码滑条", this.scrubberOn, (on) => on !== this.scrubberOn && this.toggleScrubber()));
+    if (this.isDocBoard()) rows.push(row("页码滑条", this.scrubberOn, (on) => this.setScrubber(on)));
     return el("div", { class: "perm-list device-switches" }, rows);
   },
 
@@ -452,10 +439,6 @@ const methods = {
   },
 
   /**
-   * iPad 上的连接状态：连没连上、连的是哪台 Mac；外壳里可以换一台（只在这里，白板设置里不重复放）。
-   * 连没连上已经由按钮的颜色说了（蓝 / 灰），面板里不再加圆点。
-   */
-  /**
    * 名单里的一台设备：图标、名字、它在第几页；在看同一块白板就有「前往」，点了跳到它
    * 看的地方（和它看到的范围一样大）并收起面板。
    */
@@ -485,37 +468,24 @@ const methods = {
     ]);
   },
 
-  /**
-   * 外壳里手动更新：Mac 带着哪一版外壳，「更新」把它交给 TrollStore 装上。用户 2026-12-21：找不到任何
-   * 手动更新外壳的地方。链接是 apple-magnifier:// 的，新旧外壳都会把非网页链接交给系统打开
-   * （ShellViewController 的 decidePolicyFor）。Mac 没带外壳（从源码运行）时这一组不出现。
-   */
+  /** 外壳里手动更新：Mac 带着哪一版外壳，「更新」把它交给 TrollStore 装上。Mac 没带外壳时这一组不出现。 */
   shellAppGroup() {
     const group = el("div", { class: "panel-stack shell-app", hidden: "" });
-    fetch("/ipad/version", { cache: "no-store" })
-      .then((response) => (response.ok ? response.json() : null))
-      .then((info) => {
-        if (!info || !info.ipa) return;
-        // 构建号 YYYYMMDD.HHMMSS 写成「12 月 21 日 09:17」：alpha 的版本号都一样，分得开的是构建时间
-        const m = /^\d{4}(\d{2})(\d{2})\.(\d{2})(\d{2})/.exec(info.build || "");
-        const version = m ? `${Number(m[1])} 月 ${Number(m[2])} 日 ${m[3]}:${m[4]}` : info.version;
-        group.append(
-          el("h3", { class: "group-title", text: "iPad App" }),
-          el("div", { class: "panel-row" }, [
-            el("span", { class: "panel-row-text", text: `Mac 上的版本 ${version}` }),
-            el("a", {
-              class: "lib-btn tinted small",
-              href: `apple-magnifier://install?url=${location.origin}/ipad/Whiteboard.ipa`,
-              text: "更新",
-            }),
-          ])
-        );
-        group.hidden = false;
-      })
-      .catch((err) => reportError("ui-settings.shellAppGroup 读不到 Mac 带的外壳版本", { message: String(err) }));
+    this.shellRelease().then((release) => {
+      if (!release) return;
+      group.append(
+        el("h3", { class: "group-title", text: "iPad App" }),
+        el("div", { class: "panel-row" }, [
+          el("span", { class: "panel-row-text", text: `Mac 上的版本 ${release.version}` }),
+          el("a", { class: "lib-btn tinted small", href: release.href, text: "更新" }),
+        ])
+      );
+      group.hidden = false;
+    });
     return group;
   },
 
+  /** 白板库的设置页上「连接」那一张卡（别的设备上）：连没连上、连的是哪台 Mac、别的设备。 */
   statusContent() {
     const info = this.info || {};
     const online = this.netStatus === "online";
@@ -554,15 +524,5 @@ const methods = {
       );
     }
     return { label: "连接状态", children };
-  },
-
-  /** 兼容老入口：设置、连接都改成从顶栏按钮弹出的面板。 */
-  openSettings() {
-    const anchor = this.root.querySelector('#topright button[title="白板设置"]');
-    if (anchor) this.openPanel("settings", anchor);
-  },
-
-  openConnect() {
-    if (this.status) this.openPanel(this.touchDevice ? "status" : "connect", this.status);
   },
 };

@@ -20,7 +20,8 @@ from e2e.screen import (
     settle,
     shot,
 )
-from e2e.support import MENU, finger_drag, menu_pick, open_mac, open_pages, wait_strokes
+from e2e.more import more_pick
+from e2e.support import MENU, finger_drag, open_mac, open_pages, wait_strokes
 from e2e.test_chrome import native_mac, remote_ipad
 from e2e.test_device_jump import settled
 from e2e.test_doc_pages import DROP_FILE, SOURCES, wait_doc
@@ -55,8 +56,7 @@ def wait_pages(page, want, x):
 def fit_all(page):
     """菜单里的「回到内容」：整块板都放进窗口。Mac 上在缩放菜单，触摸设备上在「更多」。"""
     page.bring_to_front()
-    page.click('#zoombar .zoom-val, #toolbar button[title="更多"]')
-    menu_pick(page, "回到内容")
+    more_pick(page, "回到内容")
     settle(page)
 
 
@@ -138,7 +138,7 @@ def test_go_draws_what_the_mac_is_looking_at_on_the_ipad(browser, server):
     assert ink(ipad, middle) == 0
     ipad.bring_to_front()
     ipad.click("#status")
-    ipad.click('.panel-status .device-row:has-text("Mac") button:has-text("前往")')
+    ipad.click('.panel-status .mac-row button:has-text("前往")')
     ipad.wait_for_selector(".panel-status", state="detached")
     settled(ipad)
     line = ink_box(ipad, middle)
