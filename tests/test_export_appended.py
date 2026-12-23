@@ -8,8 +8,10 @@ import io
 import pytest
 
 from tests.test_export import pypdf
+from tests.test_export_left_out import insides
 from tests.test_export_odd_pages import BLUE, MEDIA, RED, area_of, stream
 from tests.test_export_over_annotations import MISS, OVER, assert_on_top, both_views, covered, form, roundtrip
+from tests.test_export_partial_form import exported
 
 OLD_LOOK = b"1 .8 .8 rg 0 0 200 40 re f"
 FIELD = b"<</Type/Annot/Subtype/Widget/Rect[100 400 300 440]/F 4/FT/Tx/T(name)/V(Value)/AP<</N 9 0 R>>>>"
@@ -23,12 +25,12 @@ OBJECTS = {
 }
 
 
-def section(data, objects, table, previous=None, freed=(), packed=None, trailer=b"/Root 1 0 R"):
+def section(data, objects, table, previous=None, freed=(), packed=None, trailer=b"/Root 1 0 R", again=1):
     """在 ``data`` 后面写一批对象，再写一段交叉引用流（它自己是 ``table`` 号对象）。
 
-    ``packed`` 是 (编号, 里面的对象)：几个对象装在一个对象流里。``freed`` 是删掉的编号。
+    ``packed`` 是 (编号, 里面的对象)：几个对象装在一个对象流里。``freed`` 是删掉的编号，``again`` 是它们再用时的第几代。
     """
-    entries = {number: (0, 0, 1) for number in freed}
+    entries = {number: (0, 0, again) for number in freed}
     if packed:
         number, inside = packed
         bodies = list(inside.values())
@@ -138,3 +140,40 @@ def test_a_protected_file_that_was_saved_again(tmp_path):
     screen, png, pdf = roundtrip(tmp_path, third, MISS)
     for image in (screen, png, both_views(pdf)[1]):
         assert covered(image, 170)
+
+
+# 最后一次保存时删掉了、但还有人指着的对象：屏幕上没有它
+GONE = b"%SECRET\n"
+DELETED = {
+    "content": appended(
+        ({**OBJECTS, 3: stream(GONE + b"1 0 0 rg 0 0 400 600 re f"), 9: NEW}, 50),
+        ({4: OBJECTS[4].replace(b"3 0 R", b"[3 0 R 10 0 R]"), 10: stream(BLOCK)}, 51, {"freed": (3,)}),
+    ),
+    "look": appended(({**OBJECTS, 9: form(GONE + OLD_LOOK)}, 50), ({}, 51, {"freed": (9,)})),
+    "packed-look-of-a-note": appended(
+        (
+            {**OBJECTS, 4: OBJECTS[4].replace(b"8 0 R", b"8 0 R 10 0 R"), 9: NEW},
+            50,
+            {"packed": (20, {10: FIELD.replace(b"/Widget", b"/Square/Contents(SECRET)").replace(b"400", b"200")})},
+        ),
+        ({}, 51, {"freed": (10,)}),
+    ),
+    # 后来又用上的不算删掉。再用时是第 0 代：pdfium 不认别的代
+    "used-again": appended(
+        ({**OBJECTS, 3: stream(GONE + b"1 0 0 rg 0 0 400 600 re f"), 9: NEW}, 50),
+        ({}, 51, {"freed": (3,), "again": 0}),
+        ({3: OBJECTS[3]}, 52),
+    ),
+}
+
+
+@pytest.mark.parametrize("way", ["whole", "one"])
+@pytest.mark.parametrize("name", DELETED)
+def test_a_deleted_object_does_not_come_back(tmp_path, name, way):
+    ways = {"whole": (None, None, [0]), "one": (([0], True), [0], [0])}
+    body, screens = exported(tmp_path, DELETED[name], way, [(0, MISS)], ways=ways)
+    image = both_views(body)[1]
+    assert area_of(screens[0], BLUE) == area_of(image, BLUE) == (300, 520, 360, 560)
+    assert covered(image, 170) == covered(screens[0], 170) == (name != "look")
+    assert area_of(image, RED)[3] < 270, "删掉的内容又出现了"
+    assert b"SECRET" not in insides(body)

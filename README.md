@@ -74,7 +74,7 @@ Builds published from 1.3.0 on update through [Sparkle](https://sparkle-project.
 
 1.2.0 and earlier have their own updater: it reads `releases/latest` on GitHub and offers 1.3.0 in its update dialog. From 1.3.0 on, the app has no updater other than Sparkle. A build without Sparkle (running from source, or a local build without the public key) does not update itself; update it with `git pull` or install a new download.
 
-In the Mac window, the app menu (白板) holds 关于白板 (About) and 检查更新… (Check for Updates…), and the whole menu bar is in Chinese. 检查更新… opens the Sparkle window directly; when running from source it says to update with `git pull`, and in a packaged build without a working Sparkle it reads 这个版本不能自动更新 (this build cannot update automatically), with the reason in the log file. 关于白板 opens the standard macOS About window: the app icon, name and version (an alpha shows its build time in parentheses, for example 版本 1.3.0 (alpha.20261121.150435); a source run shows `branch@commit`), and below them two links: 更新日志 (changelog) and 日志文件 (log file, opens in Console). The address for the iPad is under 连接其他设备 (Connect other devices).
+In the Mac window, the app menu (白板) holds 关于白板 (About) and 检查更新… (Check for Updates…), and the whole menu bar is in Chinese. 检查更新… opens the Sparkle window directly; when running from source it says to update with `git pull`, and in a packaged build without a working Sparkle it reads 这个版本不支持自动更新 (this version does not support automatic updates), with the reason in the log file. 关于白板 opens the standard macOS About window: the app icon, name and version (an alpha shows its build time in parentheses, for example 版本 1.3.0 (alpha.20261121.150435); a source run shows `branch@commit`), and below them two links: 更新日志 (changelog) and 日志文件 (log file, opens in Console). The address for the iPad is under 连接其他设备 (Connect other devices).
 
 ### Running from source
 
@@ -652,7 +652,7 @@ Details: [docs/format.md](docs/format.md).
 
 ### Backups
 
-On the first launch after a version change, `boards/`, `index.sqlite`, `space.json` and `spaces/` (whichever exist) are copied to `backups/upgrade/<time>_<old version>_to_<new version>/` before anything else is touched. The latest 5 copies are kept.
+On the first launch after a version change, `boards/`, `docs/`, `index.sqlite`, `space.json` and `spaces/` (whichever exist) are copied to `backups/upgrade/<time>_<old version>_to_<new version>/` before anything else is touched. Unchanged files are stored only once. The latest 5 copies are kept, plus the first one of each of the last 7 days and 8 weeks with a copy; fewer on disks without hard links, such as exFAT. Files in `apps/` are not copied. To restore one, see [docs/format.md](docs/format.md#backups).
 
 When upgrading from 1.0.x to 1.1 the storage directory must be converted first (see [docs/format.md](docs/format.md#reading-10x-files)); if the backup fails then, the app does not start and shows the reason. Opening a directory converted by 2.0 with 1.0.x is not supported; to go back to 1.0.x, use the copy in `backups/upgrade/`.
 
@@ -743,6 +743,7 @@ whiteboard/
   formfields.py  form fields when a PDF is exported page by page
   pdfcopy.py    copies PDF objects without recursion, for documents with many links
   pdfpages.py   copies the selected pages of a PDF and nothing else
+  pdfresources.py  finds the shared images and fonts that the selected pages use
   pagecontent.py  what a PDF page leaves unfinished, so that ink can follow it
   textpdf.py    text boxes as selectable text in PDFs
   inkraster.py  ink drawn into images (PNG export, image documents)

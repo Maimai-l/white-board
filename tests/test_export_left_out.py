@@ -6,6 +6,7 @@
 import io
 import re
 import zlib
+from types import MappingProxyType
 
 import pytest
 
@@ -15,16 +16,30 @@ from tests.test_export_over_annotations import BLOCK, OVER, assert_on_top, form,
 from tests.test_export_partial_form import assert_same_picture, both_views, exported
 
 PAGES = 3
+HELVETICA = b"/F<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"
 
 
 def secret(page, what="TEXT"):
     return b"SECRET-%s-%d" % (what.encode(), page)
 
 
-def document(first=b"", root=b"", more=(), page=b"", resources=b"", own=lambda number: b"", content=b""):
+def document(
+    first=b"",
+    root=b"",
+    more=(),
+    page=b"",
+    resources=b"",
+    own=lambda number: b"",
+    content=b"",
+    fonts=b"",
+    parts=b"",
+    others=MappingProxyType({}),
+):
     """三页。第 ``n`` 页的内容流里、图片里、批注里各有自己的记号 ``SECRET-…-n``，n 从 0 起。
 
     ``first`` 是第 1 页另外的批注，``page`` 是第 1 页字典里另外的，``own(n)`` 是每页另外的，``more`` 从 120 号起。
+    ``fonts`` 是另外的字体，``parts`` 是第 1 页接在后面的几段内容流，
+    ``others`` 是别的页另外的批注 ``{页: 批注}``。
     第 n 页是 ``10+n``，内容流 ``100+n``，图片 ``105+n``（名字 ``/Im<n>``），批注 ``110+n``。
     """
     objects = {}
@@ -42,10 +57,11 @@ def document(first=b"", root=b"", more=(), page=b"", resources=b"", own=lambda n
     objects[115] = form()
     for number, body in enumerate(more, 120):
         objects[number] = body
-    font = b"/Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>"
+    font = b"/Font<<%s%s>>" % (HELVETICA, fonts)
     pages = [
         MEDIA
-        + b"/Contents %d 0 R/Annots[%d 0 R%s]" % (100 + n, 110 + n, first if n == 0 else b"")
+        + b"/Contents[%d 0 R%s]" % (100 + n, parts if n == 0 else b"")
+        + b"/Annots[%d 0 R%s]" % (110 + n, first if n == 0 else others.get(n, b""))
         + (b"" if resources else b"/Resources<<%s/XObject<</Im%d %d 0 R>>>>" % (font, n, 105 + n))
         + (page if n == 0 else b"")
         + own(n)
@@ -62,6 +78,7 @@ def link(what):
 
 ALL = b"/XObject<</Im0 105 0 R/Im1 106 0 R/Im2 107 0 R>>"
 LINK = {"first": b" 120 0 R"}
+ICON = form(b"q 60 0 0 60 0 0 cm /Im0 Do Q", b"/BBox[0 0 60 60]/Resources<<" + ALL + b">>")
 # 第 1 页怎么牵连到第 2、3 页
 TIES = {
     "nothing": {},
@@ -160,7 +177,117 @@ TIES = {
         "content": b"q 1 0 0 1 200 0 cm /Fm Do Q\n",
         "more": [form(b"q 60 0 0 60 40 40 cm /Im0 Do Q", b"/BBox[0 0 400 600]/Resources<<" + ALL + b">>")],
     },
+    # 要的页另外带着的表单，它们的资源里也登记着每一页的图片
+    "shared-images-on-an-icon": {**LINK, "more": [link(b"/MK<</I 121 0 R>>"), ICON]},
+    "shared-images-in-a-look": {**LINK, "more": [link(b"/AP<</N 121 0 R/D<</Off 121 0 R>>>>"), ICON]},
+    "shared-images-of-the-form": {
+        "first": b" 120 0 R",
+        "more": [
+            b"<</Type/Annot/Subtype/Widget/F 4/Rect[40 60 200 80]/FT/Tx/T(a)/V(MINE)/AP<</N 121 0 R>>>>",
+            form(b"", b"/BBox[0 0 9 9]"),
+        ],
+        "root": b"/AcroForm<</Fields[120 0 R]/DR<<" + ALL + b">>>>",
+    },
+    # 第 1 页自己登记着、没有画，别的页也不登记：那是第 2 页的批注外观、第 3 页的按钮图标，或者外观里的图片
+    "looks-of-other-pages": {
+        "resources": b" ",
+        "own": lambda n: (
+            b"/Resources<<"
+            + (b"/Font<<" + HELVETICA + b">>" + ALL[:-2] if n == 0 else b"/XObject<</Im%d %d 0 R" % (n, 105 + n))
+            + (b"/One 120 0 R/Two 121 0 R/Part 122 0 R>>>>" if n == 0 else b">>/Font<<%s>>>>" % HELVETICA)
+        ),
+        "others": {1: link(b"/AP<</N 120 0 R>>"), 2: link(b"/MK<</I 121 0 R>>")},
+        "more": [
+            form(b"%SECRET-LOOK-1", b"/BBox[0 0 9 9]/Resources<</XObject<</P 122 0 R>>>>"),
+            form(b"%SECRET-LOOK-2"),
+            form(b"%SECRET-PART-1"),
+        ],
+    },
+    # 整份文件的属性，页上也指着它
+    "metadata-of-the-file": {
+        "root": b"/Metadata 120 0 R",
+        "page": b"/Metadata 120 0 R",
+        "more": [stream(b"SECRET-TITLE-1")],
+    },
+    # 按钮要送出去的几个域：别的页的，和哪一页都没有的
+    "sends-other-fields": {
+        **LINK,
+        "more": [
+            b"<</Type/Annot/Subtype/Widget/F 4/Rect[40 60 200 80]/FT/Btn/Ff 65536/T(a)/A<</S/SubmitForm/F(x)"
+            b"/Fields[121 0 R 122 0 R 120 0 R]>>>>",
+            b"<</FT/Tx/T(b)/V(SECRET-VALUE-1)/Kids[123 0 R]>>",
+            b"<</FT/Tx/T(c)/V(SECRET-VALUE-2)>>",
+            b"<</T(d)/Parent 121 0 R/V(SECRET-VALUE-2)>>",
+        ],
+        "root": b"/AcroForm<</Fields[120 0 R 121 0 R 122 0 R]>>",
+    },
 }
+
+
+def shelled(depth, kind="/Form", texts=False):
+    """每一页的内容包在 ``depth`` 层表单里，最里面一层共用一份登记了各页图片的资源；拼版、虚拟打印的软件常这样写。
+
+    ``kind`` 是 ``/Pattern`` 时，最里面一层是图案。``texts`` 时共用的资源里登记的是各页的正文（也是表单）。
+    """
+    from pypdf.generic import ArrayObject, DictionaryObject, FloatObject, NameObject, StreamObject
+
+    writer = pypdf.PdfWriter(clone_from=io.BytesIO(document(resources=ALL)))
+    name, add = NameObject, writer._add_object
+    box = ArrayObject(map(FloatObject, (0, 0, 400, 600)))
+
+    def made(content, resources, pattern=False):
+        item = StreamObject()
+        item.set_data(content)
+        item.update({name("/BBox"): box, name("/Resources"): resources})
+        if pattern:
+            item.update({name(key): FloatObject(1) for key in ("/PatternType", "/PaintType", "/TilingType")})
+            item.update({name("/XStep"): FloatObject(400), name("/YStep"): FloatObject(600)})
+        else:
+            item.update({name("/Type"): name("/XObject"), name("/Subtype"): name("/Form")})
+        return add(item)
+
+    def holding(kind, key, item):
+        return DictionaryObject({name(kind): DictionaryObject({name(key): item})})
+
+    shared = writer.pages[0]["/Resources"]
+    if texts:
+        bodies = [made(page["/Contents"][0].get_object().get_data(), shared) for page in writer.pages]
+        shared = DictionaryObject(
+            {name("/XObject"): DictionaryObject({name(f"/B{n}"): body for n, body in enumerate(bodies)})}
+        )
+    shared = add(shared)
+    for n, page in enumerate(writer.pages):
+        content = b"/B%d Do" % n if texts else page["/Contents"][0].get_object().get_data()
+        inner = made(content, shared, kind == "/Pattern")
+        content = b"/Pattern cs /In scn 0 0 400 600 re f" if kind == "/Pattern" else b"/In Do"
+        resources = holding(kind if kind == "/Pattern" else "/XObject", "/In", inner)
+        for _ in range(depth - 1):
+            resources, content = holding("/XObject", "/In", made(content, resources)), b"/In Do"
+        outer = StreamObject()
+        outer.set_data(content)
+        page[name("/Contents")], page[name("/Resources")] = add(outer), resources
+    for number, item in enumerate(writer._objects):  # 原来的正文没有人用了
+        if texts is False and isinstance(item, StreamObject) and "/Subtype" not in item and "/BBox" not in item:
+            if b"SECRET" in item.get_data():
+                writer._objects[number] = None
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
+@pytest.mark.parametrize("way", ["first", "two-of-three", "with-blanks"])
+@pytest.mark.parametrize(
+    "shell",
+    [{"depth": 1}, {"depth": 2}, {"depth": 2, "kind": "/Pattern"}, {"depth": 1, "texts": True}],
+    ids=["shell", "shell-in-a-shell", "pattern", "texts"],
+)
+def test_pages_wrapped_in_forms_that_share_their_images(tmp_path, shell, way):
+    """选中的页各用各的图片，一个都不能少；没选的页的图片不能在里面。"""
+    body, screens = exported(tmp_path, shelled(**shell), way, ways=WAYS)
+    assert_only(body, WAYS[way][2], way)
+    for index, screen in enumerate(screens):
+        if screen is not None:
+            assert_same_picture(both_views(body, index)[1], screen, (way, index))
 
 
 def insides(data):
@@ -177,7 +304,10 @@ def insides(data):
         item = reader.get_object(number)
         found.append(repr(item).encode())
         if hasattr(item, "get_data"):
-            found.append(item.get_data())
+            try:
+                found.append(item.get_data())
+            except NotImplementedError:  # 压缩方式不认识，原始字节在上面
+                continue
     return b"\n".join(found)
 
 
@@ -209,6 +339,31 @@ def assert_only(body, pages, what):
     assert len(pypdf.PdfReader(io.BytesIO(body)).pages) == len(pages)
     assert count(body, is_page) == len(pages)
     assert count(body, lambda item: item.get("/Subtype") == "/Image") == len(chosen)
+    assert_nothing_dangles(body)
+
+
+def assert_nothing_dangles(body):
+    """每个对象都有人用；跳转都指着文件里的页，没有去掉了一半的。"""
+    reader = pypdf.PdfReader(io.BytesIO(body))
+    pages = {page.indirect_reference.idnum for page in reader.pages}
+    waiting, seen = [reader.trailer], set()
+    while waiting:
+        item = waiting.pop()
+        number = getattr(item, "idnum", None)
+        if number is not None:
+            if number in seen:
+                continue
+            seen.add(number)
+            item = item.get_object()
+        if isinstance(item, dict):
+            waiting.extend(item.values())
+            assert "/SD" not in item, item
+            place = item.get("/Dest", item.get("/D") if item.get("/S") == "/GoTo" else None)
+            assert place is None or place.get_object()[0].idnum in pages, item
+        elif isinstance(item, list):
+            waiting.extend(item)
+    unused = [number for number in reader.xref[0] if number not in seen and reader.xref[0][number]]
+    assert not unused, f"没有人用的对象 {unused}"
 
 
 @pytest.mark.parametrize("name", TIES)
@@ -309,10 +464,19 @@ def test_a_copied_board_with_an_added_blank_page_leaves_out_the_rest(tmp_path):
     assert_on_top(both_views(body)[1], "copy")
 
 
-def test_hidden_layers_stay_hidden_and_other_pages_layers_stay_out(tmp_path):
+@pytest.mark.parametrize(
+    "state",
+    [
+        b"/OFF[121 0 R 122 0 R]/ON[120 0 R]",
+        b"/BaseState/OFF/ON[120 0 R]",
+        b"/OFF[121 0 R]/AS[<</Event/View/Category[/View]/OCGs[120 0 R 121 0 R 122 0 R]>>]",
+    ],
+    ids=["listed", "all-off-but-one", "depends-on-the-use"],
+)
+def test_hidden_layers_stay_hidden_and_other_pages_layers_stay_out(tmp_path, state):
     """屏幕上藏着的图层，只导出那一页也还藏着。"""
     layer = b"<</Type/OCG/Name(%s)>>"
-    layers = b"/OCProperties<</OCGs[120 0 R 121 0 R 122 0 R]/D<</OFF[121 0 R 122 0 R]/ON[120 0 R]"
+    layers = b"/OCProperties<</OCGs[120 0 R 121 0 R 122 0 R]/D<<" + state
     data = document(
         content=b"/OC /Hidden BDC 1 0 0 rg 40 300 100 60 re f EMC /OC /Seen BDC 0 1 0 rg 200 300 100 60 re f EMC\n",
         resources=ALL + b"/Properties<</Seen 120 0 R/Hidden 121 0 R/Other 122 0 R>>",
@@ -323,3 +487,5 @@ def test_hidden_layers_stay_hidden_and_other_pages_layers_stay_out(tmp_path):
     assert area_of(screens[0], "#00ff00") and not area_of(screens[0], RED)
     assert_only(body, [0], "layers")
     assert_same_picture(both_views(body)[1], screens[0], "layers")
+    settings = pypdf.PdfReader(io.BytesIO(body)).root_object["/OCProperties"]["/D"]
+    assert {key for key in ("/BaseState", "/AS") if key.encode() in state} == settings.keys() & {"/BaseState", "/AS"}

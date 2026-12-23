@@ -13,8 +13,9 @@ import re
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterator, List, Optional
 
 log = logging.getLogger(__name__)
 
@@ -56,7 +57,8 @@ class Config:
             # 检查更新、选存储目录不在这里：它们走 pywebview 的本地接口，
             # 别的设备本来就够不着，给个开关反而是骗人。
             "remote_permissions": {},
-            # 上一次运行的版本号。换了版本（升级或降级）时先备份白板，见 backup.py
+            # 上次打开 data_dir 的版本号，换了版本（升级或降级）时先备份白板。1.3.1 起以存储目录里
+            # 记的为准，这一份留给旧版本和从旧版本升上来时用，见 backup.py
             "last_version": "",
             # iPad 打开时进入的应用（存储目录 apps/ 下的文件夹名）；空串是白板本身
             "ipad_home": "",
@@ -204,6 +206,26 @@ class Config:
     def data_dir(self) -> Path:
         raw = self._runtime.get("data_dir", self.values.get("data_dir", default_data_dir()))
         return Path(str(raw)).expanduser()
+
+    @property
+    def uses_saved_data_dir(self) -> bool:
+        """现在用的就是配置文件里存的目录（不是命令行给的、正在试的另一个）。"""
+        saved = Path(str(self.values.get("data_dir", default_data_dir()))).expanduser()
+        return os.path.realpath(saved) == os.path.realpath(self.data_dir)
+
+    @contextmanager
+    def trying_data_dir(self, value: os.PathLike | str) -> Iterator[None]:
+        """先用 ``value`` 试一次，不写进配置；出错时退回原来用的目录（原来是命令行给的，退回后还是）。"""
+        before = self._runtime.get("data_dir")
+        self.set_runtime(data_dir=value)
+        try:
+            yield
+        except BaseException:
+            if before is None:
+                self._runtime.pop("data_dir", None)
+            else:
+                self._runtime["data_dir"] = before
+            raise
 
     @data_dir.setter
     def data_dir(self, value: os.PathLike | str) -> None:
