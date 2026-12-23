@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 import io
+import json
 
 import pytest
 
@@ -699,3 +700,43 @@ def test_a_board_can_be_trashed_from_the_ipad(browser, server):
     for page in (ipad, mac):
         page.wait_for_function(board_field(first, "trashed"), arg=True)
         wait_board(page, second)
+
+
+# 按名称排：数字按大小（第 2 章在第 10 章前），别的和原来一样，中文按拼音
+IN_ORDER = ["3 月", "12 月", "代数", "第 2 章", "第 10 章", "物理", "A 班"]
+
+
+@pytest.mark.parametrize("device", ["mac", "ipad"])
+def test_names_sort_with_numbers_by_their_size(browser, make_server, device):
+    """文件夹在边栏和菜单里、白板在图标和列表里，都是同一个排法，和访达一致。"""
+
+    def seed(config):
+        from whiteboard.store import BoardStore
+
+        store = BoardStore(config.data_dir)
+        for name in sorted(IN_ORDER):
+            store.create_folder(name)
+            store.save_board(store.create_board(name), [])
+
+    port = make_server(prepare=seed).port
+    page = open_mac(browser, port) if device == "mac" else open_touch(browser, port)
+    open_gallery(page)
+    if device == "ipad" and page.locator('.gallery[data-side="hidden"]').count():
+        page.tap(".lib-show-side")
+    assert page.locator('.lib-side [data-nav^="folder:"] .lib-nav-label').all_inner_texts() == IN_ORDER
+
+    page.click('.lib-side [data-nav="all"]')
+    page.click(".lib-sort")
+    page.click('.menu .menu-item:has-text("名称")')
+    names = page.locator(".lib-scroll [data-board] .board-name")
+    seeded = f"JSON.stringify(({SHOWN_NAMES})().filter((n) => {json.dumps(IN_ORDER)}.includes(n)))"  # 不算自带的那一块
+    page.wait_for_function(f"() => {seeded} === JSON.stringify({json.dumps(IN_ORDER)})")
+    page.click('.lib-seg [data-view="list"]')
+    page.wait_for_selector(".lib-table")
+    assert [name for name in names.all_inner_texts() if name in IN_ORDER] == IN_ORDER
+
+    board_menu(page)
+    menu_pick(page, "移到文件夹")
+    page.wait_for_selector('.menu .menu-item:has-text("第 10 章")')
+    rows = [text.strip() for text in page.locator(".menu .menu-item").all_inner_texts()]
+    assert [text for text in rows if text in IN_ORDER] == IN_ORDER

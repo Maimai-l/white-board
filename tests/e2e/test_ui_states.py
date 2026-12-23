@@ -178,6 +178,7 @@ def test_mac_library_states(browser, make_server, size_name):
     assert not problems, "\n".join(problems)
 
 
+@pytest.mark.webkit
 @pytest.mark.parametrize("size_name", list(TOUCH_SIZES))
 def test_ipad_states(browser, server, size_name):
     size = TOUCH_SIZES[size_name]

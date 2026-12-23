@@ -266,14 +266,65 @@ def test_a_long_backup_shows_a_window_first_and_then_the_boards(tmp_path, deskto
     go = slow_backup(monkeypatch)
 
     def use(window):
-        assert "正在打开白板…" in window.shown[0] and "升级后第一次打开要先备份" in window.shown[0]
+        assert "正在打开白板…" in window.shown[0]
+        window.until(lambda: "升级后第一次打开要先备份" in window.shown[-1], "备份的说明")
         go.set()
-        window.until(lambda: len(window.shown) == 2, "白板的页面")
-        assert boards(window.shown[1])
+        window.until(lambda: window.shown[-1].startswith("http"), "白板的页面")
+        assert boards(window.shown[-1])
 
     desktop.use = use
     start_app(make_config(tmp_path, 8511))
     assert len(desktop.windows) == 1
+
+
+@pytest.mark.parametrize("when", ["刚打开", "换目录"])
+def test_a_backup_that_starts_after_the_window_opened_is_mentioned(tmp_path, desktop, monkeypatch, when):
+    """窗口先写着「正在打开白板…」（例如在等别的进程放开目录），这时才开始备份：说明要跟着换。"""
+    held, real = threading.Event(), startup.open_data_dir
+
+    def open_late(data_dir):
+        assert data_dir.name != "旧库" or held.wait(20)
+        return real(data_dir)
+
+    monkeypatch.setattr(startup, "open_data_dir", open_late)
+    go = slow_backup_of("旧库", monkeypatch)
+    if when == "刚打开":
+        monkeypatch.setattr(app, "PATIENCE", 0.05)
+    config = make_config(tmp_path, 8532, "旧库" if when == "刚打开" else "data")
+
+    def use(window):
+        thread = changing(window, tmp_path / "旧库") if when == "换目录" else None
+        window.until(lambda: "正在打开白板…" in window.shown[-1], "窗口")
+        assert "备份" not in window.shown[-1]
+        held.set()
+        window.until(lambda: "升级后第一次打开要先备份" in window.shown[-1], "备份的说明")
+        go.set()
+        window.until(lambda: window.shown[-1].startswith("http"), "白板的页面")
+        assert boards(window.shown[-1])
+        if thread is not None:
+            thread.join(20)
+
+    desktop.use = use
+    start_app(config)
+
+
+def test_a_slow_start_without_a_backup_does_not_mention_one(tmp_path, desktop, monkeypatch):
+    held, real = threading.Event(), startup.open_data_dir
+
+    def open_late(data_dir):
+        assert held.wait(20)
+        return real(data_dir)
+
+    monkeypatch.setattr(startup, "open_data_dir", open_late)
+    monkeypatch.setattr(app, "PATIENCE", 0.5)
+
+    def use(window):
+        held.set()
+        window.until(lambda: window.shown[-1].startswith("http"), "白板的页面")
+        assert not [page for page in window.shown if "备份" in page]
+
+    desktop.use = use
+    start_app(make_config(tmp_path, 8533))
 
 
 def test_a_broken_menu_does_not_keep_the_boards_from_opening(tmp_path, desktop, monkeypatch, caplog):
@@ -287,7 +338,7 @@ def test_a_broken_menu_does_not_keep_the_boards_from_opening(tmp_path, desktop, 
 
     def use(window):
         go.set()
-        window.until(lambda: len(window.shown) == 2, "白板的页面")
+        window.until(lambda: window.shown[-1].startswith("http"), "白板的页面")
 
     desktop.use = use
     start_app(make_config(tmp_path, 8523))
@@ -295,11 +346,11 @@ def test_a_broken_menu_does_not_keep_the_boards_from_opening(tmp_path, desktop, 
 
 
 def test_a_failure_after_a_long_backup_is_explained_in_the_same_window(tmp_path, desktop, monkeypatch):
-    go = slow_backup(monkeypatch, backup.BackupError("升级前无法备份白板\n第二行"))
+    go = slow_backup(monkeypatch, backup.BackupError("升级前无法备份白板\n第二行", ""))
 
     def use(window):
         go.set()
-        window.until(lambda: len(window.shown) == 2, "失败的说明")
+        window.until(lambda: "白板无法启动" in window.shown[-1], "失败的说明")
 
     desktop.use = use
     start_app(make_config(tmp_path, 8512))
@@ -397,7 +448,7 @@ def test_a_folder_that_cannot_be_used_keeps_the_old_one_and_says_so(tmp_path, de
         window.answer = [str(tmp_path / "file")]
         assert window.options["js_api"].choose_data_dir() is None
         window.until(lambda: window.messages, "目录打不开的说明")
-        assert window.messages == [["无法打开存储目录", str(tmp_path / "file"), "接好磁盘或检查权限后重新打开白板"]]
+        assert window.messages == [["无法使用这个目录", str(tmp_path / "file"), "仍在使用原来的目录"]]
         finder(picture)
         wait_for_open_files()
         assert has_board(window.shown[-1], "照片")
@@ -406,6 +457,48 @@ def test_a_folder_that_cannot_be_used_keeps_the_old_one_and_says_so(tmp_path, de
     config = make_config(tmp_path, 8516)
     start_app(config)
     assert Config(path=config.path).data_dir == tmp_path / "data"
+
+
+@pytest.mark.parametrize(
+    "failure, said",
+    [
+        (OSError(28, "No space left on device"), ["这个目录所在的磁盘已满", "{目录}", "仍在使用原来的目录"]),
+        (RuntimeError("没想到的错误"), ["无法使用这个目录", "{目录}", "仍在使用原来的目录"]),
+        ("被占用", ["这些白板正在别处打开", "仍在使用原来的目录"]),
+        ("放不下", ["这个目录所在的磁盘需要 27 MB 可用空间", "仍在使用原来的目录"]),
+    ],
+    ids=["磁盘满了", "没想到的", "被占用", "转换前放不下备份"],
+)
+def test_the_reason_a_folder_was_not_changed_says_the_old_one_is_still_used(
+    tmp_path, desktop, monkeypatch, failure, said
+):
+    folder, real, free = tmp_path / "新目录", backup.backup_if_upgraded, shutil.disk_usage
+    (folder / "boards").mkdir(parents=True)
+
+    def fail(config, *args):
+        if config.data_dir != folder:
+            return real(config, *args)
+        if failure == "被占用":
+            raise startup.dirlock.StorageBusyError(folder, {})
+        if failure != "放不下":
+            raise failure
+        (folder / "index.json").write_text("{}")
+        (folder / "boards" / "a.wbz").write_bytes(b"x")
+        monkeypatch.setattr(backup, "_clone", lambda source, target: False)
+        monkeypatch.setattr(backup.shutil, "disk_usage", lambda path: free(path)._replace(free=1_000_000))
+        return real(config, *args)
+
+    monkeypatch.setattr(backup, "backup_if_upgraded", fail)
+
+    def use(window):
+        window.answer = [str(folder)]
+        assert window.options["js_api"].choose_data_dir() is None
+        window.until(lambda: window.messages, "没有更换的说明")
+        assert window.messages == [[line.replace("{目录}", str(folder)) for line in said]]
+        assert boards(window.shown[-1])
+
+    desktop.use = use
+    start_app(make_config(tmp_path, 8537))
 
 
 def test_the_page_keeps_room_for_the_window_buttons_after_changing_the_folder(tmp_path, desktop, monkeypatch):
@@ -505,7 +598,7 @@ def test_closing_the_window_while_changing_the_folder_stops_the_backup(tmp_path,
 
     def use(window):
         threads.append(changing(window, tmp_path / "旧库"))
-        window.until(lambda: len(window.shown) == 2, "备份的说明")
+        window.until(lambda: "升级后第一次打开要先备份" in window.shown[-1], "备份的说明")
 
     desktop.use = use
     start_app(config)
@@ -513,7 +606,7 @@ def test_closing_the_window_while_changing_the_folder_stops_the_backup(tmp_path,
     assert not threads[0].is_alive()
     assert not [t for t in threading.enumerate() if t.name == "whiteboard-server" and t not in before]
     assert Config(path=config.path).data_dir == tmp_path / "data"
-    assert len(desktop.windows[0].shown) == 2  # 也没有再打开原来的
+    assert "升级后第一次打开要先备份" in desktop.windows[0].shown[-1]  # 也没有再打开原来的
 
 
 @pytest.mark.parametrize("wait", [False, True], ids=["马上退出", "停的途中退出"])
@@ -542,6 +635,145 @@ def test_quitting_while_changing_the_folder_keeps_the_last_strokes(tmp_path, des
     threads[1].join(20)
     threads[0].close()
     assert drawn_in(copy) == ["last"]
+
+
+def disk_full(monkeypatch):
+    """白板文件写不进去；返回恢复正常的函数。"""
+    from inksync.storage import FileStorage
+
+    real, full = FileStorage.write_file, [True]
+
+    def write(self, *args, **kwargs):
+        if full:
+            raise OSError(28, "No space left on device")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(FileStorage, "write_file", write)
+    return full.clear
+
+
+def test_strokes_that_cannot_be_saved_keep_the_folder_and_say_so(tmp_path, desktop, monkeypatch, caplog):
+    """现在换走，没存上的笔迹就丢了：留在原来的目录，说明原因；能存了再换，笔迹都在。"""
+    config = make_config(tmp_path, 8534)
+    monkeypatch.setattr(app, "PATIENCE", 20)
+
+    def use(window):
+        api = window.options["js_api"]
+        old, back_to_normal = api.server, disk_full(monkeypatch)
+        draw(old)
+        window.answer = [str(tmp_path / "新目录")]
+        assert api.choose_data_dir() is None
+        window.until(lambda: window.messages, "没有更换的说明")
+        assert window.messages == [["因白板无法保存没有更换存储目录", "请检查当前存储目录所在的磁盘"]]
+        assert api.server is old and boards(window.shown[-1])
+        assert Config(path=config.path).data_dir == tmp_path / "data"
+        assert "No space left on device" in caplog.text
+        back_to_normal()
+        assert api.choose_data_dir() == str(tmp_path / "新目录")
+
+    desktop.use = use
+    start_app(config)
+    assert drawn_in(tmp_path / "data") == ["last"]
+
+
+def test_unplugging_the_disk_says_that_quitting_loses_the_strokes(tmp_path, desktop, monkeypatch):
+    """白板库所在的磁盘拔掉了，还有没存上的笔迹：接好就能存上，退出就丢了。"""
+    config, away = make_config(tmp_path, 8539), tmp_path / "拔掉的"
+    monkeypatch.setattr(app, "PATIENCE", 20)
+
+    def use(window):
+        api, plug_in = window.options["js_api"], disk_full(monkeypatch)
+        draw(api.server)
+        (tmp_path / "data").rename(away)
+        window.answer = [str(tmp_path / "新目录")]
+        assert api.choose_data_dir() is None
+        window.until(lambda: window.messages, "没有更换的说明")
+        assert window.messages == [["因白板无法保存没有更换存储目录", "接好磁盘前退出会丢失没有保存的笔迹"]]
+        away.rename(tmp_path / "data")
+        plug_in()
+
+    desktop.use = use
+    start_app(config)
+    assert drawn_in(tmp_path / "data") == ["last"]
+
+
+def test_a_read_only_board_does_not_keep_the_folder(tmp_path, desktop, monkeypatch):
+    """只读的白板本来就不写回去，不能因为它说存不了、不让换目录。"""
+    config = make_config(tmp_path, 8540)
+    monkeypatch.setattr(app, "PATIENCE", 20)
+
+    def use(window):
+        api, back_to_normal = window.options["js_api"], disk_full(monkeypatch)
+        draw(api.server)
+        core = api.server.app[server_module.HUB_KEY].core
+        for board_id in core.loaded():
+            core.runtime(board_id).problem = {"reason": "newer"}
+        assert [board_id for board_id in core.loaded() if core.runtime(board_id).dirty]
+        back_to_normal()
+        window.answer = [str(tmp_path / "新目录")]
+        assert api.choose_data_dir() == str(tmp_path / "新目录")
+
+    desktop.use = use
+    start_app(config)
+
+
+async def cannot_save(*args):
+    raise OSError(5, "Input/output error")
+
+
+def test_an_error_while_saving_does_not_skip_the_rest_of_quitting(tmp_path, desktop, monkeypatch, caplog):
+    config, servers = make_config(tmp_path, 8535), []
+
+    def use(window):
+        servers.append(window.options["js_api"].server)
+        monkeypatch.setattr(runner, "_call_save", cannot_save)
+        config.last_version = "没有存过的"
+
+    desktop.use = use
+    start_app(config)
+    assert not servers[0]._thread.is_alive()
+    assert Config(path=config.path).last_version == "没有存过的"
+    assert "Input/output error" in caplog.text
+
+
+def test_quitting_saves_once_more_when_saving_failed(tmp_path, desktop, monkeypatch):
+    """按 Cmd+Q 时 closing 的处理函数一返回进程就没了，后面的收尾都不执行：要在那之前再存一次。"""
+    config, copy = make_config(tmp_path, 8538), tmp_path / "copy"
+
+    def use(window):
+        monkeypatch.setattr(runner, "_call_save", cannot_save)
+        draw(window.options["js_api"].server)
+
+        def process_ends():
+            shutil.copytree(tmp_path / "data", copy, ignore=shutil.ignore_patterns(".lock"))
+
+        window.events.closing += process_ends
+
+    monkeypatch.setattr(app, "PATIENCE", 20)
+    desktop.use = use
+    start_app(config)
+    assert drawn_in(copy) == ["last"]
+
+
+def test_the_command_line_stops_the_server_when_saving_fails(tmp_path, monkeypatch, capsys, caplog):
+    monkeypatch.setattr(run_py, "Config", lambda: Config(path=tmp_path / "config.json"))
+    monkeypatch.setattr(runner, "_call_save", cannot_save)
+    stopped, real, sleep = [], ServerThread.stop, time.sleep
+
+    def stop(self, *args, **kwargs):
+        real(self, *args, **kwargs)
+        stopped.append(not self._thread.is_alive())
+
+    def ctrl_c(seconds):
+        if threading.current_thread() is threading.main_thread() and seconds == 1:
+            raise KeyboardInterrupt
+        sleep(seconds)
+
+    monkeypatch.setattr(ServerThread, "stop", stop)
+    monkeypatch.setattr(time, "sleep", ctrl_c)
+    assert run_py.main(["--headless", "--no-mdns", "--port", "8536", "--data-dir", str(tmp_path / "data")]) == 0
+    assert stopped == [True]
+    assert "Input/output error" in caplog.text
 
 
 def test_a_folder_from_the_command_line_stays_out_of_the_config(tmp_path, desktop):

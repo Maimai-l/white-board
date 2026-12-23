@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import pytest
 
+from e2e.screen import shot
 from e2e.support import (
     IPAD_UA,
     TABLET_UA,
@@ -92,9 +93,19 @@ def test_dragging_a_file_over_the_window(browser, make_server):
     tour("board")
     page.evaluate("() => document.querySelector('#stage').dispatchEvent(new DragEvent('dragleave', { bubbles: true }))")
     open_gallery(page)
+    page.mouse.move(780, 540)  # 别停在返回按钮上，等下会冒出它的提示
     page.evaluate(DRAG_FILE, [".lib-scroll", f"{ZH}.pdf"])
     page.wait_for_selector(".drop-zone.in-library")
     tour("library")
+    # 底下的卡片和白板名一点都不透出来：提示以外的地方是一整片纯色
+    zone, words = (page.locator(one).bounding_box() for one in (".drop-zone.in-library", ".drop-zone-card"))
+    above = (zone["x"] + 12, zone["y"] + 12, zone["x"] + zone["width"] - 12, words["y"] - 8)
+    for picked in ("light", "dark"):
+        page.emulate_media(color_scheme=picked)
+        colors = shot(page, above).getcolors(1 << 20)
+        spread = max(max(c[1][i] for c in colors) - min(c[1][i] for c in colors) for i in range(3))
+        assert spread <= 1, f"{picked}：提示底下透出了别的东西，颜色差 {spread}"  # 混色取整会差 1
+    page.emulate_media(color_scheme="light")
     page.evaluate(DRAG_FILE, [f'.lib-side [data-folder="{FOLDER_EN}"]', f"{EN}.pdf"])
     page.wait_for_selector(".lib-nav.drop-target")
     tour("folder")
@@ -279,14 +290,16 @@ def test_mac_window_without_a_board(browser):
     page = new_page(browser, viewport=(520, 260))
     message = "端口 8899 被占用\n换一个端口：在终端运行 python run.py --port 8900"
     message += f"\n/Users/me/Library/Logs/{EN}{EN}/whiteboard.log"  # 没有空格的长路径也要折行
-    server = type("Server", (), {})
     pages = {"error": mac_app._error_page(message), "error-main": mac_app._error_page(message, main=True)}
-    for server.backing_up in (False, True):
-        pages[f"waiting-{server.backing_up}"] = mac_app._waiting_page(server)
+    for backing_up in (False, True):
+        pages[f"waiting-{backing_up}"] = mac_app._waiting_page(backing_up)
     problems = []
     for name, html in pages.items():
         page.set_content(html)
         for size in ((520, 260), MAC_SIZES["mac-min"]):
             page.set_viewport_size({"width": size[0], "height": size[1]})
-            problems += check(page, f"mac-page-{name}-{size[0]}", dark=False)
+            problems += check(page, f"mac-page-{name}-{size[0]}", dark=True)
+        page.emulate_media(color_scheme="dark")
+        assert page.evaluate("() => getComputedStyle(document.body).backgroundColor") == "rgb(28, 28, 30)", name
+        page.emulate_media(color_scheme="light")
     assert not problems, "\n".join(problems)
