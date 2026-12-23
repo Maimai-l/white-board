@@ -33,6 +33,10 @@
   直接拿 `/AP` 画，填的字就没了。pdfium 建好表单环境、打开页面以后存一份，里面就是现画的外观（`annots.drawn_by_pdfium`）。
 - **pdfium 不建表单环境就不画表单域，也不报错**；建了以后每开一页要把整份文件的表单域过一遍（2000 个约 50 毫秒），所以只给有表单域的页建。
 - **pypdf 的 `dict.get` 不跟着引用走，也不把 null 当成没有**：读原件里的字典用 `annots._get`，或者先判断有没有再用方括号。
+- **`writer.add_page` 不带表单**：AcroForm 不在页面上，批注里的 `/Parent` 也被它去掉（它不拷贝任何一层的 `/Parent`），表单域的名字、值常在上级里。
+  逐页拼完要调 `formfields.attach`。原件里没写的联系不要补上（没列进 `/Fields`、没写 `/Parent`），pdfium 会换一种画法。
+- **`writer.add_page` 会顺着链接把别的页也拷贝进来**（033 的 B14，没修）。
+- **改了页面画出来的样子（`docs.shown_page`、`render_page`、升级 pypdfium2），`models.DOC_RENDER` 加一**：浏览器把页图存一年，地址不变就一直是旧图。
 - **原件里几页可能是同一个页对象**：pypdf 整份克隆后写出去只有一份，改了后一页，前一页就没了。`docs._separate_pages` 先把它们分开。
 - **笔迹轮廓的标准只有 `tests/fixtures/outlines/samples.json`**：测试红了改代码，不重新生成样例；什么时候能动样例见旁边的 `make.py`。
 - **反复改坏同一个 .py 再跑测试，要关掉字节码缓存**（`PYTHONDONTWRITEBYTECODE=1` 并删掉 `__pycache__`）：

@@ -118,6 +118,7 @@ class WhiteboardPolicy(Policy):
         return "clear" in perms_of(who)
 
     def can_edit_meta(self, who, meta, patch):
+        models.from_screen(patch)  # 核心在应用改动之前只让这里看一眼 patch
         return "settings" in perms_of(who)
 
     def can_unlock(self, who, meta):
@@ -233,7 +234,7 @@ class Hub:
                 msg["devices"] = self.devices()
                 conn.ext["devices_sent"] = msg["devices"]
         if not conn.legacy:
-            return msg
+            return models.for_screen(msg)
         # 1.0.x 页面：元数据换回 1.0.x 的字段，1.0.x 不认识的消息不发
         if kind in ("caps", "deleted", "devices"):
             return None
