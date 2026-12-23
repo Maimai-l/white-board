@@ -20,6 +20,7 @@ import zlib
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from inksync import tempfiles
 from inksync.storage import (  # noqa: F401 - 白板应用和测试沿用这些名字
     BOARD_SUFFIX,
     FILE_VERSION,
@@ -49,7 +50,9 @@ class BoardStore:
         self.docs_dir = root / "docs"
         self.thumbs_dir.mkdir(parents=True, exist_ok=True)
         self.docs_dir.mkdir(parents=True, exist_ok=True)
-        self.core = FileStorage(root, convert_meta=models.convert_v1_meta)
+        self.core = FileStorage(root, convert_meta=models.convert_v1_meta, convert_copy=self._own_original)
+        for folder in (self.thumbs_dir, self.docs_dir):
+            tempfiles.clear(folder)
         self.boards_dir = self.core.boards_dir
         self.kv = self.core.kv
         self._migrate()
@@ -64,6 +67,9 @@ class BoardStore:
         备份由 ``backup.backup_if_upgraded`` 在这之前完成。"""
         legacy = self.core.legacy_index
         if legacy is None:
+            return
+        if not self.kv.readable:
+            log.warning("store._migrate：space.json 现在读不出来，1.0.x 的索引下次启动再迁移")
             return
         boards = legacy.get("boards") if isinstance(legacy.get("boards"), list) else []
         order = [m.get("id") for m in boards if isinstance(m, dict) and isinstance(m.get("id"), str)]
@@ -110,8 +116,13 @@ class BoardStore:
         return [board_id for board_id in order if isinstance(board_id, str)]
 
     def list_metas(self) -> List[Dict[str, Any]]:
-        """全部白板，按界面上的顺序：拖动排过的按排好的顺序，其余的新建的在前。"""
-        return self.core.list(limit=None, order=self.order())
+        """全部白板，按界面上的顺序：拖动排过的按排好的顺序，其余的新建的在前。
+
+        回收站里的先核对一遍文件：可能已经在另一台电脑上恢复了，不能照旧的登记清理掉。"""
+        metas = self.core.list(limit=None, order=self.order())
+        if any([self.core.refresh(m["id"]) for m in metas if models.trashed_at(m) is not None]):
+            metas = self.core.list(limit=None, order=self.order())
+        return metas
 
     def folders(self) -> List[str]:
         return list(self.kv.get("folders") or [])
@@ -137,9 +148,8 @@ class BoardStore:
             return False
         live = self.first_live_id()
         if live is None:
-            self.create_board()
-        else:
-            self.kv.set("current", live)
+            live = self.create_board(make_current=False)["id"]
+        self.kv.set("current", live, guess=True)
         return True
 
     def set_current(self, board_id: str) -> None:
@@ -163,7 +173,7 @@ class BoardStore:
                 known.append(name)
                 added = True
         if added:
-            self.kv.set("folders", known)
+            self.kv.set("folders", known, guess=True)
 
     def create_folder(self, name: str) -> str:
         """新建一个空文件夹，返回规整之后的名字；名字为空或者已经有了就返回空串。"""
@@ -481,6 +491,27 @@ class BoardStore:
             log.warning("store.copy_files：文档板 %s 的原件不见了，复制出来的 %s 也没有原件", source_id, board_id)
             return
         shutil.copy2(original, self.docs_dir / f"{_safe(board_id)}{original.suffix.lower()}")
+
+    def _own_original(self, source_id: str, meta: Dict[str, Any]) -> Dict[str, Any]:
+        """白板在别处改过、那一份另存成新白板时：文档板带上自己的一份原件，页面图片换成自己的地址。
+
+        由存储在工作线程中调用（``FileStorage`` 的 ``convert_copy``），所以不碰索引。原件不在或者
+        复制不了时元数据不变：页面仍然取原来那块的图片。"""
+        doc, original = models.doc_of(meta), self.doc_path(source_id)
+        if doc is None:
+            return meta
+        if original is None:
+            log.warning("store._own_original：文档板 %s 的原件不见了，另存的 %s 也没有原件", source_id, meta["id"])
+            return meta
+        target = self.docs_dir / f"{_safe(meta['id'])}{original.suffix.lower()}"
+        try:
+            with tempfiles.beside(target) as partial:
+                shutil.copyfile(original, partial)
+                os.replace(partial, target)
+        except OSError as exc:
+            log.error("store._own_original：给另存的 %s 复制原件失败：%s", meta["id"], exc)
+            return meta
+        return {**meta, "layers": models.doc_layers(meta["id"], doc)}
 
     def copy_doc_original(self, path: Path, old_id: str, board_id: str, meta: Dict[str, Any]) -> None:
         """导入 ``.wbz`` 文档板时复制原件：在文件旁边的 ``docs/`` 或上一级的 ``docs/`` 里按原 id 查找。"""

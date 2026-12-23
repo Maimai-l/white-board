@@ -394,7 +394,7 @@ WebSocket 握手请求先检查来源，不符合的返回 403、不建立连接
 - 针对该白板的每个 `op`（包括 `meta`）都会收到带 `"rejected":"locked"` 的 `ack`，白板内容不变。
 - 客户端停止接受输入，并对每块白板显示一次提示。
 - `rename` 和 `folder` 仍然有效，它们只改写文件中的 `meta`。
-- `unlock` 作用于连接当前的白板，需经规则 `can_unlock` 许可（白板应用：`manage` 权限）。服务端先将文件复制到 `backups/locked/`；复制失败时白板保持只读，不发送任何消息。复制成功后，服务端向显示这块白板的所有连接发送 `{"t":"locked","board":…,"locked":null}`。白板 id 和 `epoch` 不变，客户端保留当前视图和撤销记录。
+- `unlock` 作用于连接当前的白板，需经规则 `can_unlock` 许可（白板应用：`manage` 权限）。服务端先将文件复制到 `backups/locked/`；复制失败，或内容尚未读出（`missing`、`unreadable`）时，白板保持只读，不发送任何消息。复制成功后，服务端向显示这块白板的所有连接发送 `{"t":"locked","board":…,"locked":null}`。白板 id 和 `epoch` 不变，客户端保留当前视图和撤销记录。
 
 ## 错误处理
 

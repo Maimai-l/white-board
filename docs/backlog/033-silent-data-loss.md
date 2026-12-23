@@ -1,6 +1,6 @@
 # 会悄悄丢内容的地方
 
-状态：进行中（A1 到 A3 在 `claude/lost-ink`，A4 到 A7 和 A14 在 `claude/storage-safety`，其余分在 034 的各条线）　　优先：1　　来源：健壮性审查 2026-12-23
+状态：进行中（A1 到 A3 在 `claude/lost-ink`，A4 到 A7、A14、C6、C8 在 `claude/storage-safety`，其余分在 034 的各条线）　　优先：1　　来源：健壮性审查 2026-12-23
 
 ## 为什么
 
@@ -67,13 +67,15 @@ A1 到 A3、C1、C2 是平时就会碰到的，先修。
 | C6 | 白板打不开时，给每台设备的原因里带着这台电脑上的完整路径（含用户名） | 核心 `storage.py:406` 的 `detail` | 已重现（`tests/contract/`） |
 | C7 | 没有改动的操作，回执抢在别人的改动前面发出去：回执说「第 5 步以前都有了」，第 5 步还在路上。这时断线，那一步要等下次整块重传才补得回来 | 核心 `hub.py` 的 `handle_op`，没有改动时直接发回执 | 已重现（`tests/fault/test_random_sessions.py`）；断线后真的少一步没有单独试 |
 | C8 | 写盘写到一半进程被杀，`boards/` 里留下 `.tmp-` 开头的临时文件，没有人清，每次一份 | 核心 `storage.py` 的 `atomic_write` | 已重现（`tests/fault/test_power_cut.py`） |
+| C9 | 握手消息的 `info.data_dir` 是存储目录的完整路径（含用户名），发给每台设备；只有白板设置里用得到 | `whiteboard/server.py` 的 `server_info`，没有「管理白板」权限的设备不给 | 读代码确认，没有重现脚本 |
 
 ## 由契约测试和故障测试守着的
 
-A17 到 A23、C6 到 C8 是 2026-12-23 写 034 第 6 条线的测试时发现的，状态都是**待修**。A17、A18、A19、C6、C7 归第 11 条
-（同步内核），A20、A21、A22 归第 10 条（页面状态），C8 归第 2 条（存储），A23 要第 10、11 条一起定办法。
+A17 到 A23、C6 到 C8 是 2026-12-23 写 034 第 6 条线的测试时发现的，除了 C6、C8 都是**待修**。A17、A18、A19、C7 归第 11 条
+（同步内核），A20、A21、A22 归第 10 条（页面状态），A23 要第 10、11 条一起定办法。
 
-- 每条都有一个标了 `xfail(strict=True)` 的测试，A3 到 A9、A13 也有。修好之后它会变红，提示「XPASS(strict)」，把那个标记去掉就行。
+- 没修的每条都有一个标了 `xfail(strict=True)` 的测试，A3、A8、A9、A13 也有。修好之后它会变红，提示「XPASS(strict)」，
+  把那个标记去掉就行。A18 的标记已经去掉：现在两边一样，但改的名仍然丢，没有测试守着。
 - 离线改文字框的规则（032「文字框怎么合」）写在 `tests/contract/test_text_contract.py`。服务端收得到「改之前是什么」以后，
   要在 `tests/contract/adapter_inksync.py` 的 `apply` 里把 `before` 传下去，这些测试才会跟着变。
 - `tests/fault/` 里随机跑的部分避开了没修的几条（`test_page_sessions.py` 的 `LEFT_OUT`、`world.py` 的 `EVERYDAY`）；
@@ -106,7 +108,12 @@ A17 到 A23、C6 到 C8 是 2026-12-23 写 034 第 6 条线的测试时发现的
   测试在 `tests/test_export_odd_pages.py`，`033-repro/pdf.py` 的 B2 四条都是 0.24、0.24。B7、B8 是修它时发现的，要改
   `docs.py`，归第 13 条线。
 - 2026-12-23：A4、A5、A6、A7、A14 在存储里修好（分支 `claude/storage-safety`），规则写在 docs/format.zh-CN.md。
-  `033-repro/server.py` 的 A4 改成真的起第二个进程，加了 A14。还要别的线配合的见下一节。
+  `033-repro/server.py` 的 A4 改成真的起第二个进程，加了 A14。文档板另存的那份带自己的原件（`whiteboard/store.py`）。
+  C6、C8 也在这条分支修好：路径只进日志；没写完的临时文件下次打开时清掉（`inksync/tempfiles.py`）。
+  独立审查又找出 12 条，存储里能修的都修了：回收站恢复后又被删掉、彻底删除不核对文件、没读到内容就解锁、启动时
+  文件不在就当没有过、锁跟着 `.lock` 文件走、另存的份数没有上限、载入到一半改名、`space.json` 暂时读不出、
+  另存到一半磁盘满。随机操作的测试在 `tests/test_storage_random.py`。
+  都有 bug 重放（`tools/replays/storage-*.py`）。还要别的线配合的见下一节。
 
 ## 存储这条线留给别人的
 
@@ -115,19 +122,14 @@ A17 到 A23、C6 到 C8 是 2026-12-23 写 034 第 6 条线的测试时发现的
 
 | 条目 | 文件和位置 | 怎么写 |
 | --- | --- | --- |
-| A5 文档板的另一份没有原件 | `whiteboard/store.py` 的 `BoardStore.__init__` | 传 `convert_copy=self._complete_copy`，写法见下。试过可行。没接之前，另一份的页面借用原来那块的图片：看得到，导出不了 PDF，原来那块彻底删除后页面也没了 |
-| A5 另存之后没有马上通知 | 核心 `hub.py` 的 `_save_done`、`save_all`，在 `storage.put_meta(…, mtime)` 之后 | `for meta in self.storage.take_copies(): self._emit("created", meta["id"], meta)`；白板应用收到后 `broadcast_boards()`，要不要弹一条消息先定文字。没接之前，下一次刷新白板列表就会出现 |
-| A5 开着但没在写的白板 | 核心 `hub.py` | 文件在别处改过时重新读入并发整块快照；现在要写下一笔时才发现，屏幕上一直是旧的 |
+| A5 另存之后没有马上通知（等 `claude/lost-ink` 合并） | 核心 `hub.py` 的 `_save_done`、`save_all`，在 `storage.put_meta(…, mtime)` 之后 | `for meta in self.storage.take_copies(): self._emit("created", meta["id"], meta)`；白板应用收到后 `broadcast_boards()`，要不要弹一条消息先定文字。没接之前，下一次刷新白板列表就会出现 |
+| A5 开着、已经存好的白板，文件被换成别处的旧版本（审查 R9，等 `claude/lost-ink` 合并） | 核心 `hub.py` 的 `tick`、`save_all`、`stop` | **先留下内存里那份**，不能直接重新读入：屏幕上的笔画可能只在内存里。存储加 `changed_outside(id)`（`_seen` 和现在的 `stat` 比），变了就 `runtime.version += 1`，走平常的保存：`write_file` 会把别处那份另存，内存里的写回去，两份都在。退出时（`stop` 里的 `flush`）也要查一遍 |
+| A5 白板释放后文件被外部换掉（审查 R11，同上） | 核心 `hub.py` 的 `_retained`、`_install` | 换新的 `epoch`，断线的设备才会整块重取；现在沿用旧的 `epoch`、`seq`，补发是空的，设备上一直是旧内容。释放时连同存储记的内容摘要一起留下（`_seen[id].digest`，给它一个公开的方法），载入后不一样就不用留下的 `epoch` |
+| A6 锁住之后文件回来了（审查 R4，同上） | 核心 `hub.py` 的 `load`；`whiteboard/hub.py` 的 `select_board` | `load`：内存里那份的 `problem` 是 `missing` 或 `unreadable` 时先 `forget` 再读，读到了就给显示它的连接重发快照。`select_board`：点的就是当前白板、又锁着时也走这一步，现在直接返回 False。没接之前，换到别的白板再换回来可以恢复，应用的白板要重启 |
+| A6 没读到内容时点「仍然编辑」（审查 R13） | 核心 `hub.py` 的 `unlock`、界面 | 存储已经拒绝（`backup_file` 抛 `OSError`），`unlock` 返回 False，屏幕上没有任何反应。`missing`、`unreadable` 时不显示这个按钮，或者改成「再试一次」；文字先定 |
+| A5 载入刚结束、还没装进内存时改名（审查 R5 剩下的一小段） | `whiteboard/hub.py` 的 `_edit` | 白板正在载入时也走 `core.edit_meta`（它会等载入完）。读文件途中改名的已经在存储里修好；剩下的是读完到装进内存之间的一瞬间 |
 | A6、A7 只读白板改名 | 核心 `hub.py` 的 `edit_meta` | 文件不在时 `rewrite_meta` 返回 None，这时不要 `put_meta`，返回 None 让界面知道没改成 |
 | A8 | 核心 `hub.py` 的 `_save_done`、`save_all` | 存不下别处那份时 `write_file` 也抛 `OSError`，和磁盘满同一种处理 |
 
-```python
-def _complete_copy(self, source_id, meta):
-    doc, original = models.doc_of(meta), self.doc_path(source_id)
-    if doc is None or original is None:
-        return meta
-    shutil.copy2(original, self.docs_dir / f"{meta['id']}{original.suffix.lower()}")
-    return {**meta, "layers": models.doc_layers(meta["id"], doc)}
-```
-
-已知的限制：两台电脑同时开着、用同步盘共享同一个目录时锁不住对方，两边都在写就会不断多出另一份。内容不丢，但会很乱。
+已知的限制：两台电脑同时开着、用同步盘共享同一个目录时锁不住对方，两边都在写时每边替对方留一份「在别处改过的版本」，之后的合并进同一份。
+内容不丢，但两边看到的不一样。比对到替换之间还有一次系统调用的空当，别的程序恰好这时换掉文件的话会被盖掉。

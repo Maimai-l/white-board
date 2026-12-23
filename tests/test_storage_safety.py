@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import os
 import shutil
@@ -14,6 +15,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 import urllib.request
 import zlib
 from contextlib import asynccontextmanager
@@ -23,8 +25,9 @@ import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
 from whiteboard.config import Config
+from whiteboard.hub import Hub
 from whiteboard.server import create_app
-from whiteboard.store import BoardStore
+from whiteboard.store import FILE_VERSION, BoardStore
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests" / "fixtures" / "compat"
@@ -158,6 +161,91 @@ def test_a_board_changed_by_another_program_while_open_keeps_both(tmp_path):
     asyncio.run(main())
 
 
+def pdf_bytes():
+    pypdfium2 = pytest.importorskip("pypdfium2")
+    document = pypdfium2.PdfDocument.new()
+    document.new_page(300, 400)
+    document.new_page(400, 300)
+    out = io.BytesIO()
+    document.save(out)
+    document.close()
+    return out.getvalue()
+
+
+@pytest.mark.parametrize("version", [None, FILE_VERSION + 1])
+def test_the_other_version_of_a_document_has_its_own_original(tmp_path, version):
+    """文档板另存的那份自己带着原件：看得到页、导得出 PDF，原来那块彻底删除之后也一样。
+
+    ``version``：别处那份是更新版本的应用写的（本机以只读打开它）。"""
+
+    async def main():
+        async with running(tmp_path) as client:
+            uploaded = await client.post("/api/doc?name=讲义.pdf", data=pdf_bytes())
+            board = (await uploaded.json())["board"]["id"]
+            ws, init = await connect(client)
+            assert init["board"]["id"] == board
+            await write(ws, "c1", "first")
+            await save_now(client, board)
+            path = tmp_path / "data" / "boards" / f"{board}.wbz"
+            data = read(path)
+            data["strokes"][0]["id"] = "from-sync"
+            if version is not None:
+                data["v"] = version
+            path.write_bytes(zlib.compress(json.dumps(data).encode()))
+            await write(ws, "c2", "second")
+            await save_now(client, board)
+            found = await names(client)
+            ((name, other),) = [item for item in found.items() if "在别处改过的版本" in item[0]]
+            assert name.startswith("讲义 ")
+
+            async def works():
+                for index in (0, 1):
+                    page = await client.get(f"/api/doc/{other}/{index}?w=320")
+                    assert page.status == 200 and page.content_type.startswith("image/")
+                exported = await client.get(f"/api/export/{other}")
+                assert exported.status == 200 and (await exported.read()).startswith(b"%PDF")
+
+            await works()
+            await ws.send_json({"t": "delboard", "board": board})
+            await ws.send_json({"t": "purge", "board": board})
+            await ws.send_json({"t": "ping", "ts": 1})
+            while (await ws.receive_json(timeout=5)).get("t") != "pong":
+                pass
+            assert not path.exists() and (await client.get(f"/api/doc/{board}/0?w=320")).status == 404
+            await works()
+            await ws.close()
+            # 打开另一份：页面上每一页的图片地址都取得到
+            ws = await client.ws_connect("/ws")
+            await ws.send_json({"t": "hello", "v": 2, "client": "mac-2", "board": other})
+            shown = await ws.receive_json(timeout=5)
+            assert shown["board"]["id"] == other and len(shown["board"]["layers"]) == 2
+            for layer in shown["board"]["layers"]:
+                assert (await client.get(layer["src"].replace("{w}", "320"))).status == 200
+            await ws.close()
+
+    asyncio.run(main())
+
+
+def test_a_document_whose_original_cannot_be_copied_leaves_no_partial_file(tmp_path, monkeypatch, caplog):
+    store = BoardStore(tmp_path)
+    meta = store.import_doc(pdf_bytes(), "讲义.pdf")
+    path = store.core.board_path(meta["id"])
+    data = read(path)
+    data["meta"]["name"] = "别处改的名字"
+    path.write_bytes(zlib.compress(json.dumps(data).encode()))
+
+    def half(_source, target):
+        Path(target).write_bytes(b"%PDF half")
+        raise OSError(28, "磁盘满")
+
+    monkeypatch.setattr("whiteboard.store.shutil.copyfile", half)
+    store.save_board(meta, [])
+    assert sorted(p.name for p in (tmp_path / "docs").iterdir()) == [f"{meta['id']}.pdf"]
+    (copy,) = store.core.take_copies()
+    assert [layer["src"] for layer in copy["layers"]] == [layer["src"] for layer in meta["layers"]]
+    assert "复制原件失败" in caplog.text
+
+
 def test_a_board_whose_file_is_away_opens_read_only(tmp_path):
     """服务开着、白板不在内存里时，文件被移走：说明原因，不拿空板盖过去。"""
     store = BoardStore(tmp_path / "data")
@@ -282,3 +370,196 @@ def test_a_migration_stopped_by_a_full_disk_is_finished_on_the_next_start(tmp_pa
         BoardStore(tmp_path / "full")
     monkeypatch.undo()
     assert state(tmp_path / "full") == expected
+
+
+def test_a_killed_app_leaves_no_partial_originals_or_thumbnails(tmp_path):
+    """缩略图和文档原件写到一半被杀，下次启动时清掉半截的文件。"""
+    script = (
+        "import os, signal, sys\nfrom pathlib import Path\nfrom whiteboard.store import BoardStore, atomic_write\n"
+        "BoardStore(sys.argv[1])\nos.fsync = lambda fd: os.kill(os.getpid(), signal.SIGKILL)\n"
+        "atomic_write(Path(sys.argv[1]) / sys.argv[2], b'x' * 1000)\n"
+    )
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(ROOT), *sys.path])}
+    for name in ("docs/a.pdf", "thumbs/a.png"):
+        subprocess.run([sys.executable, "-c", script, str(tmp_path), name], env=env, timeout=60)
+        assert len(list((tmp_path / name).parent.glob(".tmp*"))) == 1
+    BoardStore(tmp_path).core.close()
+    assert not list(tmp_path.rglob(".tmp*"))
+
+
+def test_devices_are_not_told_where_the_files_are(tmp_path, caplog):
+    """白板打不开时，发给设备的原因里没有这台电脑上的路径；日志里有。"""
+
+    async def main():
+        async with running(tmp_path) as client:
+            ws, init = await connect(client)
+            board = init["board"]["id"]
+            await write(ws, "c1", "first")
+            await save_now(client, board)
+            await ws.close()
+        path = tmp_path / "data" / "boards" / f"{board}.wbz"
+        path.unlink()
+        path.mkdir()  # 名字还在，内容读不到
+        async with running(tmp_path) as client:
+            ws = await client.ws_connect("/ws")
+            await ws.send_json({"t": "hello", "v": 2, "client": "pad-1", "board": board})
+            locked = (await ws.receive_json(timeout=5))["locked"]
+            await ws.close()
+        assert locked["reason"] == "unreadable" and locked["detail"]
+        assert str(tmp_path) not in json.dumps(locked, ensure_ascii=False) and str(path) in caplog.text
+
+    asyncio.run(main())
+
+
+# ------------------------------------------------------------ 回收站
+
+
+def change(path, *strokes, **data):
+    """在另一台电脑上改了这块白板：加几笔，改 ``meta.data`` 里的几项（None 是去掉）。"""
+    payload = read(path)
+    payload["strokes"] += [{**payload["strokes"][0], "id": stroke, "n": 9} for stroke in strokes]
+    for key, value in data.items():
+        payload["meta"]["data"].pop(key, None)
+        if value is not None:
+            payload["meta"]["data"][key] = value
+    aside = path.with_name(path.name + ".sync")
+    aside.write_bytes(zlib.compress(json.dumps(payload).encode()))
+    os.replace(aside, path)
+
+
+LINE = {"id": "a", "tool": "pen", "color": "#111111", "w": 3.0, "n": 0, "p": [0.0, 0.0, 0.5, 5.0, 5.0, 0.5]}
+MONTH = 31 * 86400
+
+
+def with_a_board(tmp_path):
+    store = BoardStore(tmp_path)
+    meta = store.create_board("线性代数", make_current=False)
+    store.save_board(meta, [LINE])
+    return store, meta["id"], store.core.board_path(meta["id"])
+
+
+def test_a_board_restored_from_the_trash_is_not_deleted_later(tmp_path):
+    """文件暂时不在时打开过的白板，移到回收站又恢复：重启之后还在用，不会过一个月被清掉。"""
+
+    async def main():
+        store, board, path = with_a_board(tmp_path)
+        hub = Hub(store)
+        path.rename(tmp_path / "away")
+        await hub.core.load(board)
+        (tmp_path / "away").rename(path)
+        assert await hub.trash_board(board) and await hub.restore_board(board)
+        assert await hub.rename_board(board, "别的") and await hub.rename_board(board, "线性代数")
+        store.core.close()
+        store = BoardStore(tmp_path)
+        hub = Hub(store)
+        assert not hub.is_trashed(board) and store.get_meta(board)["name"] == "线性代数"
+        assert await hub.purge_expired(time.time() + MONTH) == [] and ids(path) == ["a"]
+        store.core.close()
+
+    asyncio.run(main())
+
+
+@pytest.mark.parametrize("how", ["expired", "emptied", "one"])
+def test_a_board_restored_on_another_computer_survives_the_trash_here(tmp_path, how):
+    async def main():
+        store, board, path = with_a_board(tmp_path)
+        hub = Hub(store)
+        assert await hub.trash_board(board)
+        change(path, "from-other-mac", trashed=None)
+        if how == "expired":
+            assert await hub.purge_expired(time.time() + MONTH) == []
+        elif how == "emptied":
+            assert await hub.empty_trash() == 0
+        else:  # 界面上还显示它在回收站里，点了彻底删除：删掉登记的那份，别处改的留下
+            assert await hub.purge_board(board)
+        kept = [meta for meta in store.list_metas() if "线性代数" in meta["name"]]
+        assert len(kept) == 1 and "trashed" not in kept[0]["data"]
+        assert ids(store.core.board_path(kept[0]["id"])) == ["a", "from-other-mac"]
+        assert (kept[0]["id"] == board) == (how != "one")
+        store.core.close()
+
+    asyncio.run(main())
+
+
+def test_a_board_nobody_else_touched_is_deleted_when_its_time_is_up(tmp_path):
+    async def main():
+        store, board, path = with_a_board(tmp_path)
+        hub = Hub(store)
+        await hub.trash_board(board)
+        assert await hub.purge_expired(time.time() + MONTH) == [board]
+        assert not path.exists() and len(store.list_metas()) == 1
+        store.core.close()
+
+    asyncio.run(main())
+
+
+# ------------------------------------------------------------ 启动时读不到
+
+
+def test_a_page_that_creates_its_board_does_not_replace_a_missing_one(tmp_path):
+    """应用的页面每次打开都带着「没有就新建」：文件只是暂时不在时，不能新建一块空的顶替。"""
+
+    async def main():
+        async with running(tmp_path) as client:
+            ws = await client.ws_connect("/ws")
+            hello = {"t": "hello", "v": 2, "client": "p1", "board": "lesson-1", "create": {"name": "第一课"}}
+            await ws.send_json(hello)
+            assert (await ws.receive_json(timeout=5))["board"]["id"] == "lesson-1"
+            await ws.send_json({"t": "op", "board": "lesson-1", "cid": "c1", "op": {"op": "add", "strokes": [LINE]}})
+            await ws.close()
+        path = tmp_path / "data" / "boards" / "lesson-1.wbz"
+        path.rename(tmp_path / "away")
+        async with running(tmp_path) as client:
+            ws = await client.ws_connect("/ws")
+            await ws.send_json(hello)
+            shown = await ws.receive_json(timeout=5)
+            assert shown["locked"]["reason"] == "missing"
+            await ws.close()
+        assert not path.exists()
+        (tmp_path / "away").rename(path)
+        async with running(tmp_path) as client:
+            ws = await client.ws_connect("/ws")
+            await ws.send_json(hello)
+            shown = await ws.receive_json(timeout=5)
+            assert shown["locked"] is None and [s["id"] for s in shown["strokes"]] == ["a"]
+            await ws.close()
+
+    asyncio.run(main())
+
+
+def test_the_current_board_missing_at_startup_gives_way_to_another(tmp_path):
+    store, board, path = with_a_board(tmp_path)
+    store.set_current(board)
+    store.core.close()
+    path.rename(tmp_path / "away")
+    store = BoardStore(tmp_path)
+    assert store.current_id != board and board not in [m["id"] for m in store.list_metas()]
+    store.core.close()
+
+
+def test_folders_and_order_survive_a_start_without_space_json(tmp_path, monkeypatch):
+    """启动那一刻 ``space.json`` 读不出来（同步盘还没下载）：空文件夹、排序和当前白板不能丢。"""
+    store, board, _path = with_a_board(tmp_path)
+    store.create_folder("空文件夹")
+    other = store.create_board("另一块")["id"]
+    store.set_order([board, other])
+    store.set_current(board)
+    order, folders = store.order(), store.folders()
+    store.core.close()
+    real = Path.read_text
+    with monkeypatch.context() as patch:
+
+        def read_text(self, *args, **kwargs):
+            if self.name == "space.json":
+                raise OSError(11, "还没下载")
+            return real(self, *args, **kwargs)
+
+        patch.setattr(Path, "read_text", read_text)
+        store = BoardStore(tmp_path)
+        assert store.current_id in (board, other, *order)
+        store.create_folder("新的")
+    assert (store.folders(), store.order(), store.current_id) == (["新的", *folders], order, board)
+    store.core.close()
+    store = BoardStore(tmp_path)
+    assert (store.folders(), store.order(), store.current_id) == (["新的", *folders], order, board)
+    store.core.close()
