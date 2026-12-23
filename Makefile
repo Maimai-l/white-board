@@ -28,6 +28,8 @@ WEBKIT_CASES = test_drawing_syncs_both_ways or test_undo_erase_and_clear \
   or test_drag_a_box_type_and_it_appears_on_the_other_device \
   or test_menus_panels_and_dialogs_fade_out_instead_of_vanishing \
   or test_pan_render \
+  or test_pages_just_read_are_still_there_when_the_mac_is_slow \
+  or test_jumping_with_the_scrubber_shows_the_page_before_its_sharp_image_arrives \
   or test_a_closing_menu_does_not_get_in_the_way \
   or test_tapping_a_card_opens_that_board \
   or test_a_board_can_be_renamed_by_typing_on_the_ipad \

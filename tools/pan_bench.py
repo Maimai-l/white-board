@@ -190,7 +190,7 @@ def bench_pinch(browser):
 # （包住 drawImage），不看应用自己的记录，这样改前改后的代码量法一样。
 DOC_RECORD = """() => {
   const r = whiteboard.renderer;
-  const w = (window.__doc = { frames: [], moving: [], blank: [], sharp: [], full: 0, area: 0, longest: 0 });
+  const w = (window.__doc = { frames: [], moving: [], blank: [], sharp: [], full: 0, area: 0, tick: 0, held: 0 });
   w.still = 0;
   if (!r.__docWrapped) {
     r.__docWrapped = true;
@@ -198,9 +198,18 @@ DOC_RECORD = """() => {
     const ctx = r.baseCtx;
     const draw = ctx.drawImage.bind(ctx);
     ctx.drawImage = (img, ...rest) => {
-      const found = /\\/api\\/doc\\/[^/]+\\/(\\d+)\\?w=(\\d+)/.exec(img.currentSrc || img.src || img.__src || '');
+      const found = /\\/api\\/doc\\/[^/]+\\/(\\d+)\\?w=(\\d+)/.exec(img.currentSrc || img.src || '');
       if (found) window.__drawn.set(+found[1], +found[2]);
       return draw(img, ...rest);
+    };
+    // 渲染器一帧自己占了主线程多久：图没解码好就画的话，解码也算在里面
+    const tick = r.tick.bind(r);
+    r.tick = () => {
+      const t = performance.now();
+      tick();
+      const d = window.__doc;
+      const took = performance.now() - t;
+      if (d.isMoving) { d.tick = Math.max(d.tick, took); d.held += took; }
     };
     // 画了多大一块：整屏算 1，补边、补页按面积算
     const full = r.fullRedraw.bind(r);
@@ -255,7 +264,7 @@ DOC_STOP = """() => {
     if (w.blank[i]) blank += gap;
     if (w.moving[i]) gaps.push(gap);
   }
-  return { gaps, blank, full: w.full, area: w.area, wait: Math.max(0, w.frames[sharpAt] - w.movedAt) };
+  return { gaps, blank, full: w.full, area: w.area, tick: w.tick, held: w.held, wait: Math.max(0, w.frames[sharpAt] - w.movedAt) };
 }"""
 
 
@@ -348,6 +357,8 @@ def bench_doc(browser, pages=15):
             "重复取": len([item for item in found if item in seen]) + len(found) - len(set(found)),
             "动着时整屏重画": data["full"],
             "画了几屏": round(data["area"], 1),
+            "渲染最长ms": round(data["tick"], 1),
+            "渲染合计ms": round(data["held"], 1),
             "帧中位": round(statistics.median(gaps), 1),
             "帧95": round(gaps[min(len(gaps) - 1, int(len(gaps) * 0.95))], 1),
             "最长帧": round(gaps[-1], 1),

@@ -37,6 +37,7 @@
  "test_page_scrubber.py": 22.0,
  "test_pages_on_screen.py": 18.4,
  "test_pan_render.py": 25.5,
+ "test_pdf_paging.py": 59.1,
  "test_permissions.py": 6.6,
  "test_picker.py": 30.6,
  "test_resize_guards.py": 3.8,

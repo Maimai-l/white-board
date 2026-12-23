@@ -36,6 +36,16 @@ class Replay:
 
 REPLAYS: List[Replay] = [
     Replay(
+        "pdf-paging-repaints",
+        "目前 pdf 阅读，翻页性能问题还是比较严重，ipad 很容易卡顿（backlog 031）",
+        "packages/inksync/inksync/web/renderer.js",
+        "      this.imagesDirty = true;\n    });\n",
+        "      this.imagesDirty = true;\n      this.requestFull();\n    });\n",
+        [
+            "tests/e2e/test_pdf_paging.py::test_turning_fifteen_pages_never_repaints_the_screen_under_the_finger",
+        ],
+    ),
+    Replay(
         "command-0-fits",
         "缩放菜单写着「实际大小 ⌘0」，按 ⌘0 却把内容铺满窗口（2026-12-23 核对文档时发现）",
         "whiteboard/web/static/js/app.js",
