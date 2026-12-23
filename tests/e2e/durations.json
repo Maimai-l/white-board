@@ -53,7 +53,10 @@
  "test_text_on_screen.py": 23.5,
  "test_toolbar.py": 8.2,
  "test_typing.py": 4.0,
- "test_ui_states.py": 48.1,
+ "test_ui_check.py": 1.5,
+ "test_ui_hard.py": 88.0,
+ "test_ui_pages.py": 28.7,
+ "test_ui_states.py": 60.0,
  "test_update.py": 3.0,
  "test_window.py": 13.1,
  "test_window_resize.py": 2.1
