@@ -19,7 +19,13 @@ log = logging.getLogger(__name__)
 
 
 class StartupError(RuntimeError):
-    """启动不了，原因用户能处理。说明给用户看：一行一句（docs/ui-text.md），路径单独一行。"""
+    """启动不了，原因用户能处理。说明给用户看：一行一句（docs/ui-text.md），路径单独一行。
+
+    ``unused`` 是换存储目录时怎么说这件事，不带怎么办：原来的目录还在用，不用重新打开。"""
+
+    def __init__(self, text: str, unused: str):
+        super().__init__(text)
+        self.unused = unused
 
 
 def open_data_dir(data_dir: Path) -> dirlock.DirLock:
@@ -40,8 +46,12 @@ def storage_error(data_dir: Path, exc: Exception) -> StartupError:
     log.error("startup.storage_error：存储目录 %s 无法打开：%r", data_dir, exc)
     full = getattr(exc, "errno", None) == errno.ENOSPC or (isinstance(exc, sqlite3.Error) and "full" in str(exc))
     if full:
-        return StartupError(f"存储目录所在的磁盘已满\n{data_dir}\n腾出空间后重新打开白板")
-    return StartupError(f"无法打开存储目录\n{data_dir}\n接好磁盘或检查权限后重新打开白板")
+        return StartupError(
+            f"存储目录所在的磁盘已满\n{data_dir}\n腾出空间后重新打开白板", f"这个目录所在的磁盘已满\n{data_dir}"
+        )
+    return StartupError(
+        f"无法打开存储目录\n{data_dir}\n接好磁盘或检查权限后重新打开白板", f"无法使用这个目录\n{data_dir}"
+    )
 
 
 def explain(where: str, exc: BaseException) -> str:
@@ -51,3 +61,15 @@ def explain(where: str, exc: BaseException) -> str:
         return str(exc)
     log.error("%s：服务端没有启动", where, exc_info=exc)
     return f"启动时出错\n详细信息见日志\n{resources.log_path()}"
+
+
+def explain_unused(where: str, data_dir: Path, exc: BaseException) -> str:
+    """换存储目录时新的用不了：和 :func:`explain` 一样，但是原来的目录还在用。"""
+    explain(where, exc)  # 原因记进日志
+    if isinstance(exc, StartupError):
+        reason = exc.unused
+    elif isinstance(exc, dirlock.StorageBusyError):
+        reason = str(exc).splitlines()[0]
+    else:
+        reason = f"无法使用这个目录\n{data_dir}"
+    return f"{reason}\n仍在使用原来的目录"

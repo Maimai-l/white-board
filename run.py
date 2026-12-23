@@ -76,7 +76,7 @@ def main(argv: list[str] | None = None) -> int:
         server = ServerThread(config, advertise=advertise, bonjour=bonjour)
         server.begin()
         try:
-            if not server.ready_within(1.0) and server.backing_up:
+            if not server.ready_within(1.0) and server.backing_up_after(1.0):
                 print("换了版本，正在备份白板…", flush=True)
             server.start()
         except KeyboardInterrupt:
@@ -102,7 +102,7 @@ def main(argv: list[str] | None = None) -> int:
         except KeyboardInterrupt:
             print("\n正在保存白板…")
         finally:
-            server.save_now()
+            server.try_save("run.main：退出之前")
             server.stop()
         return 0
 
