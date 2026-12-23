@@ -26,6 +26,7 @@ class Device {
       state: new BoardState(),
       listeners: new Map(),
       remoteLive: new Map(),
+      served: new Map(),
       undoStack: [],
       redoStack: [],
       undoLimit: 200,

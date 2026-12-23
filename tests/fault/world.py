@@ -211,10 +211,14 @@ class World:
             ack = link.acks.get(msg["cid"])
             if ack is None:
                 raise Broken(f"{msg['cid']} 没有回执")
+            if ack.get("rejected") == "stale":  # 没有做：设备会在新的连接上重发
+                continue
+            again = msg["cid"] in self.reference.done
             self.reference.apply(msg["cid"], msg["op"])
             op = msg["op"]
             if op["op"] in ("add", "restore"):
-                self.owed |= {stroke["id"] for stroke in op["strokes"]}
+                # 重发的、旧连接上迟到的，第一次到的时候已经算过，之后可能有人删了
+                self.owed |= set() if again else {stroke["id"] for stroke in op["strokes"]}
             elif op["op"] == "remove":
                 self.owed -= set(op["ids"])
             elif op["op"] == "clear":
@@ -410,6 +414,8 @@ EVERYDAY = {
     "recv": 22,
     "join": 9,
     "cut": 4,
+    "stall": 2,
+    "late": 2,
     "burst": 3,
     "save": 2,
     "save-full": 1,

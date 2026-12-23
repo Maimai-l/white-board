@@ -135,6 +135,8 @@ def same_epoch():
         real(self, meta, strokes, problem, "always-the-same", seq)
 
     Runtime.__init__ = __init__
+    # 白板打开着很多天时 Hub 会给它换一个新的，也要是同一个
+    Hub.new_epoch = lambda *_args: "always-the-same"
 
 
 def reordered():

@@ -18,14 +18,6 @@ BOX = {**text(T, WORDS), "aw": 1}
 MOVED = [50.0, 70.0, 0.0, 250.0, 110.0, 0.0]
 
 
-def todo(what):
-    return pytest.mark.xfail(strict=True, raises=AssertionError, reason=f"032「文字框怎么合」：{what}")
-
-
-LAST_WINS = "现在整个框后送到的盖掉前一份（claude/lost-ink 在改）"
-GONE = "现在框删了，不知道的那台接着写的字也没了（claude/lost-ink 在改）"
-
-
 def caught_up(strokes, ops):
     """一直连着的设备：从开头的样子逐条照做，不看快照。"""
     strokes = copy.deepcopy(strokes)
@@ -94,32 +86,27 @@ def test_a_change_nobody_else_got_in_the_way_of_is_kept_as_it_is(adapter, tmp_pa
     assert in_the_box(now) == "鸡蛋" and now[T]["p"] == MOVED
 
 
-@todo(LAST_WINS)
 @both_orders
 def test_words_typed_in_different_places_are_all_kept(adapter, tmp_path, order):
     assert in_the_box(after(adapter, tmp_path, *[MORE, TWO][::order])) == "买两盒牛奶和鸡蛋"
 
 
-@todo(LAST_WINS)
 @both_orders
 def test_words_typed_in_the_same_place_stand_side_by_side(adapter, tmp_path, order):
     words = in_the_box(after(adapter, tmp_path, *[TWO, THREE][::order]))
     assert words in ("买两盒三盒牛奶", "买三盒两盒牛奶")
 
 
-@todo(LAST_WINS)
 def test_what_three_devices_typed_is_all_kept(adapter, tmp_path):
     words = in_the_box(after(adapter, tmp_path, MORE, TWO, changed(x="今天买牛奶")))
     assert words == "今天买两盒牛奶和鸡蛋"
 
 
-@todo(LAST_WINS)
 @both_orders
 def test_words_deleted_by_one_stay_deleted_while_the_other_types(adapter, tmp_path, order):
     assert in_the_box(after(adapter, tmp_path, *[changed(x="牛奶"), MORE][::order])) == "牛奶和鸡蛋"
 
 
-@todo(LAST_WINS)
 @both_orders
 @pytest.mark.parametrize(
     "changes",
@@ -132,13 +119,11 @@ def test_typing_and_another_kind_of_change_are_both_kept(adapter, tmp_path, chan
     assert {key: now[T].get(key) for key in changes} == changes
 
 
-@todo(LAST_WINS)
 def test_place_size_and_colour_are_each_merged_on_their_own(adapter, tmp_path):
     now = after(adapter, tmp_path, MOVE, changed(fs=30.0), changed(color="#ff0000"))
     assert (now[T]["p"], now[T]["fs"], now[T]["color"]) == (MOVED, 30.0, "#ff0000")
 
 
-@todo(LAST_WINS)
 def test_an_edit_sent_again_is_not_merged_a_second_time(adapter, tmp_path):
     assert in_the_box(after(adapter, tmp_path, TWO, MORE, TWO)) == "买两盒牛奶和鸡蛋"
 
@@ -146,13 +131,11 @@ def test_an_edit_sent_again_is_not_merged_a_second_time(adapter, tmp_path):
 # ------------------------------------------------------------ 删除和修改撞上
 
 
-@todo(GONE)
 @pytest.mark.parametrize("gone", [remove(T), CLEAR], ids=["removed", "cleared"])
 def test_a_box_edited_without_knowing_it_was_deleted_stays(adapter, tmp_path, gone):
     assert in_the_box(after(adapter, tmp_path, (gone, BOX), MORE)) == "买牛奶和鸡蛋"
 
 
-@todo("现在删掉就没了，不管删的时候看没看到别人刚写的")
 def test_a_box_deleted_without_knowing_it_was_edited_stays(adapter, tmp_path):
     assert in_the_box(after(adapter, tmp_path, MORE, (remove(T), BOX))) == "买牛奶和鸡蛋"
 

@@ -16,7 +16,6 @@ from ink import CLEAR, add, by_id, mask, remove, rename, restore, stroke, text, 
 from seams import Events
 
 B = "b1"
-CID_ONCE = "033 的 A9 剩下的：服务端不按 cid 去重，同一条再送来一次就再做一次（034 第 11 条）"
 VALUES = "034 同步内核「只传值，不给活对象」：交出去的就是内存里那一份（第 11 条）"
 WHOLE = "033 的 A17、034 同步内核「整条接受或整条拒绝」：不合法的几笔悄悄丢掉，其余照收（第 11 条）"
 
@@ -195,7 +194,6 @@ def test_the_same_op_sent_twice_in_a_row_changes_nothing_more(adapter, tmp_path,
     run(scenario())
 
 
-@todo(CID_ONCE)
 @pytest.mark.parametrize("name, op, between", RESENT)
 def test_an_op_resent_later_does_not_undo_what_others_did_since(adapter, tmp_path, name, op, between):
     async def scenario():
@@ -291,7 +289,6 @@ def test_one_bad_stroke_in_an_op_is_not_dropped_on_the_quiet(adapter, tmp_path, 
 MANY = [stroke(f"s{i}", i) for i in range(5001)]
 
 
-@todo("033 的 A3：一条操作里超过 2000 笔（删除是 5000）的部分悄悄截掉")
 @pytest.mark.parametrize("kind", ["add", "update", "mask", "remove"])
 def test_an_op_on_thousands_of_strokes_is_not_cut_short(adapter, tmp_path, kind):
     async def scenario():
