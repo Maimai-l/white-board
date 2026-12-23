@@ -34,7 +34,7 @@ from e2e.support import (
 
 BOARD_CARD = ".lib-scroll .board-item[data-board] .board-card"
 COUNT_BOARDS = "() => document.querySelectorAll('.lib-scroll .board-item[data-board]').length"
-SAME_ORDER = "(ids) => JSON.stringify(whiteboard.ui.boards.map(b => b.id)) === JSON.stringify(ids)"
+SAME_ORDER = "(ids) => JSON.stringify(__t.boards().map(b => b.id)) === JSON.stringify(ids)"
 SHOWN_NAMES = "() => [...document.querySelectorAll('.lib-scroll .board-name')].map(n => n.textContent)"
 TITLE = "() => document.querySelector('.lib-title').textContent"
 
@@ -111,8 +111,40 @@ def png_base64():
     return base64.b64encode(buffer.getvalue()).decode()
 
 
-def board_ids(page):
-    return page.evaluate("() => whiteboard.ui.boards.map(b => b.id)")
+def current_board(page):
+    """编辑界面上是哪块白板。"""
+    return page.evaluate("() => __t.board().id")
+
+
+def wait_board(page, board_id):
+    page.wait_for_function("(id) => __t.board().id === id", arg=board_id)
+
+
+def wait_other_board(page, board_id):
+    """等编辑界面换到 ``board_id`` 以外的白板上。"""
+    page.wait_for_function("(id) => __t.board().id !== id", arg=board_id)
+
+
+def wait_board_count(page, count):
+    page.wait_for_function("(count) => __t.boards().length === count", arg=count)
+
+
+def find_board(page, board_id):
+    """这台设备收到的名单里的这块白板。"""
+    [board] = [b for b in page.evaluate("() => __t.boards()") if b["id"] == board_id]
+    return board
+
+
+def board_field(board, field):
+    """``wait_for_function`` 用：某块白板的某个字段，参数是期望值。"""
+    return f"(want) => __t.boards().find(b => b.id === '{board}').{field} === want"
+
+
+def wait_folders(page, *names):
+    """等这台设备上的文件夹正好是这几个（不管顺序）。"""
+    page.wait_for_function(
+        "(names) => JSON.stringify(__t.folders().sort()) === JSON.stringify(names.sort())", arg=list(names)
+    )
 
 
 def go(page, label):
@@ -139,24 +171,24 @@ def test_board_switch_and_settings_follow(browser, server):
     mac, ipad = open_pages(browser, server.port)
     draw(ipad, [(300, 300), (400, 350)])
     wait_strokes(mac, 1)
-    first_board = ipad.evaluate("() => whiteboard.state.id")
+    first_board = current_board(ipad)
 
     new_board(mac, "大白板")
-    ipad.wait_for_function("(was) => whiteboard.state.id !== was", arg=first_board)
+    wait_other_board(ipad, first_board)
     assert stroke_count(ipad) == 0  # 新白板是空的
     gone(mac, ".gallery")  # 新建之后直接进到新白板
 
     # 背景改动会同步到 iPad
     mac.click('#topright button[aria-label="白板设置"]')
     mac.click('.bg-opt[title="点阵"]')
-    ipad.wait_for_function("() => whiteboard.state.meta.background.pattern === 'dots'")
+    ipad.wait_for_function("() => __t.board().background === 'dots'")
 
 
 def test_the_library_lists_recent_boards_with_the_current_one_selected(browser, server):
     """打开白板库：边栏有最近、全部白板（带数量），最下面是回收站和设置；最近按今天分段，
     当前那块白板是选中的。单击只是选中，双击才打开。"""
     mac = open_mac(browser, server.port)
-    first = mac.evaluate("() => whiteboard.state.id")
+    first = current_board(mac)
     second = new_board(mac, "笔记")
     open_gallery(mac)
 
@@ -174,10 +206,10 @@ def test_the_library_lists_recent_boards_with_the_current_one_selected(browser, 
     # 单击只是选中，界面不关
     mac.click(f'.board-item[data-board="{first}"] .board-card')
     mac.wait_for_function(f"() => ({selected})().join() === {first!r}")
-    assert mac.evaluate("() => whiteboard.state.id") == second
+    assert current_board(mac) == second
     # 双击打开
     mac.dblclick(f'.board-item[data-board="{first}"] .board-card')
-    mac.wait_for_function("(id) => whiteboard.state.id === id", arg=first)
+    wait_board(mac, first)
     gone(mac, ".gallery")
 
 
@@ -192,7 +224,7 @@ def test_command_click_selects_several_boards(browser, server):
     cards.nth(0).click()
     cards.nth(1).click(modifiers=["ControlOrMeta"])
     mac.wait_for_function("() => document.querySelector('.lib-note').textContent === '已选择 2 项'")
-    board_menu(mac, mac.evaluate("() => whiteboard.ui.boards[0].id"))
+    board_menu(mac)
     menu_pick(mac, "移到文件夹", folder)
     mac.wait_for_function(all_in_folder(folder))
 
@@ -209,10 +241,8 @@ def test_board_cards_show_names_and_dates_and_rename_from_the_menu(browser, serv
     assert mac.evaluate("() => document.querySelectorAll('.board-date').length") == 2
 
     rename_from_menu(mac, board_id, "线性代数")
-    renamed = "() => whiteboard.ui.boards.some(b => b.name === '线性代数')"
-    mac.wait_for_function(renamed, timeout=4000)
-    ipad.wait_for_function(renamed, timeout=4000)
-    mac.wait_for_function(f"() => ({SHOWN_NAMES})()[0] === '线性代数'")
+    mac.wait_for_function(f"() => ({SHOWN_NAMES})()[0] === '线性代数'", timeout=4000)
+    ipad.wait_for_function("() => __t.boards().some(b => b.name === '线性代数')", timeout=4000)
     assert stroke_count(mac) == 0  # 没把整块白板重发一遍
 
 
@@ -222,7 +252,7 @@ def test_board_search_filters_by_name(browser, server):
     board_id = new_board(mac, "笔记")
     open_gallery(mac)
     rename_from_menu(mac, board_id, "线性代数")
-    mac.wait_for_function("() => whiteboard.ui.boards.some(b => b.name === '线性代数')")
+    mac.wait_for_function(f"() => ({SHOWN_NAMES})().includes('线性代数')")
     assert mac.evaluate(COUNT_BOARDS) == 2
 
     mac.click(".board-search")
@@ -251,7 +281,7 @@ def test_list_view_and_sorting_are_remembered(browser, server):
     board_id = new_board(mac, "笔记")
     open_gallery(mac)
     rename_from_menu(mac, board_id, "阿尔法")
-    mac.wait_for_function("() => whiteboard.ui.boards.some(b => b.name === '阿尔法')")
+    mac.wait_for_function(f"() => ({SHOWN_NAMES})().includes('阿尔法')")
     go(mac, "全部白板")
 
     mac.click('.lib-seg button[aria-label="以列表显示"]')
@@ -288,8 +318,8 @@ def test_boards_can_be_moved_into_a_folder(browser, server):
     mac.wait_for_function(f"{COUNT_BOARDS} === 1")
     mac.click(".lib-new")
     mac.click('.kind-tile:has-text("向下延伸")')
-    mac.wait_for_function("() => whiteboard.state.kind === 'note'")
-    mac.wait_for_function("() => whiteboard.ui.boards.length === 2")
+    mac.wait_for_function("() => __t.board().kind === 'note'")
+    wait_board_count(mac, 2)
     assert mac.evaluate(all_in_folder(folder))
 
     open_gallery(mac)
@@ -307,9 +337,8 @@ def test_deleting_a_folder_keeps_the_boards(browser, server):
     assert mac.locator(".dialog.ask .ask-text").inner_text() == "删除这个文件夹"
     assert mac.locator(".dialog.ask .ask-note").inner_text() == "里面的白板会留在全部白板中"
     mac.click('.dialog button[title="删除"]')
-    mac.wait_for_function("() => whiteboard.ui.folders.length === 0")
-    assert mac.evaluate("() => whiteboard.ui.boards.length") == 1
-    assert mac.evaluate("() => whiteboard.ui.boards.every(b => !b.folder)")
+    mac.wait_for_selector(folder_row(folder), state="detached")
+    assert [b["folder"] for b in mac.evaluate("() => __t.boards()")] == [""]  # 那一块还在，不归在哪个文件夹里
 
 
 def test_a_folder_can_be_renamed_from_the_sidebar(browser, server):
@@ -323,9 +352,9 @@ def test_a_folder_can_be_renamed_from_the_sidebar(browser, server):
     mac.keyboard.press("ControlOrMeta+A")
     mac.keyboard.type("数学")
     mac.keyboard.press("Enter")
-    mac.wait_for_function("() => whiteboard.ui.folders.includes('数学')")
+    mac.wait_for_selector(folder_row("数学"))
     assert mac.evaluate(all_in_folder("数学"))
-    ipad.wait_for_function("() => whiteboard.ui.folders.join() === '数学'")
+    wait_folders(ipad, "数学")
 
 
 def test_a_new_folder_is_named_right_away_like_finder(browser, server):
@@ -344,18 +373,18 @@ def test_a_new_folder_is_named_right_away_like_finder(browser, server):
         "() => { const i = document.activeElement; return [i.selectionStart, i.selectionEnd, i.value.length]; }"
     )
     assert start == 0 and end == length > 0
-    assert mac.evaluate("() => whiteboard.ui.folders.length") == 0  # 回车之前还没建
+    assert mac.evaluate("() => __t.folders()") == []  # 回车之前还没建
     mac.keyboard.type("数学")
     mac.keyboard.press("Enter")
     for page in (mac, ipad):
-        page.wait_for_function("() => whiteboard.ui.folders.join() === '数学'")
+        wait_folders(page, "数学")
     mac.wait_for_selector(folder_row("数学"))
 
     # Esc：按默认名建，和访达一样不会撤销新建
     start_new_folder()
     mac.keyboard.type("物理")
     mac.keyboard.press("Escape")
-    mac.wait_for_function("() => whiteboard.ui.folders.includes('未命名文件夹')")
+    mac.wait_for_selector(folder_row("未命名文件夹"))
     assert mac.query_selector(".gallery") is not None, "Esc 只结束起名，不关界面"
 
     # 重名：提示并留在编辑状态
@@ -365,8 +394,8 @@ def test_a_new_folder_is_named_right_away_like_finder(browser, server):
     assert mac.evaluate("() => document.activeElement.dataset.focusKey") == "folder-edit"
     mac.keyboard.type("化学")
     mac.keyboard.press("Enter")
-    mac.wait_for_function("() => whiteboard.ui.folders.includes('化学')")
-    assert sorted(mac.evaluate("() => whiteboard.ui.folders")) == sorted(["数学", "未命名文件夹", "化学"])
+    mac.wait_for_selector(folder_row("化学"))
+    wait_folders(mac, "数学", "未命名文件夹", "化学")
 
 
 @pytest.mark.webkit
@@ -378,30 +407,29 @@ def test_files_dropped_on_the_library_land_in_the_right_folder(browser, server):
     gallery_with_folder(mac, "课件")
     new_folder(mac, "讲义")
     go(mac, "课件")
-    before = mac.evaluate("() => whiteboard.ui.boards.length")
+    before = mac.evaluate("() => __t.boards().length")
 
     mac.evaluate(DROP_FILE, ["第一课.png", "image/png", png, ""])
-    mac.wait_for_function("n => whiteboard.ui.boards.length === n + 1", arg=before)
-    doc = mac.evaluate("() => whiteboard.ui.boards.find(b => b.kind === 'doc')")
-    assert doc["folder"] == "课件"
+    wait_board_count(mac, before + 1)
+    documents = "() => __t.boards().filter(b => b.kind === 'doc').map(b => b.folder)"
+    assert mac.evaluate(documents) == ["课件"]
 
     if not mac.query_selector(".gallery"):
         open_gallery(mac)
     mac.evaluate(DROP_FILE, ["第二课.png", "image/png", png, folder_row("讲义")])
-    mac.wait_for_function("n => whiteboard.ui.boards.length === n + 2", arg=before)
-    folders = mac.evaluate("() => whiteboard.ui.boards.filter(b => b.kind === 'doc').map(b => b.folder)")
-    assert sorted(folders) == sorted(["课件", "讲义"])
+    wait_board_count(mac, before + 2)
+    assert sorted(mac.evaluate(documents)) == sorted(["课件", "讲义"])
 
     # 白板库关着：落在当前白板（刚建的文档板）所在的文件夹
-    mac.wait_for_function("() => whiteboard.state.meta && whiteboard.state.meta.data && whiteboard.state.meta.data.doc")
-    current = mac.evaluate("() => whiteboard.ui.boards.find(b => b.id === whiteboard.state.id).folder")
+    mac.wait_for_function("() => __t.board().kind === 'doc'")
+    current = find_board(mac, current_board(mac))["folder"]
     if mac.query_selector(".gallery"):
         mac.keyboard.press("Escape")
         mac.keyboard.press("Escape")
     mac.wait_for_function("() => !document.querySelector('.gallery')")
     mac.evaluate(DROP_FILE, ["第三课.png", "image/png", png, ""])
-    mac.wait_for_function("n => whiteboard.ui.boards.length === n + 3", arg=before)
-    third = mac.evaluate("() => whiteboard.ui.boards.find(b => b.doc && b.doc.name === '第三课.png').folder")
+    wait_board_count(mac, before + 3)
+    third = mac.evaluate("() => __t.boards().find(b => b.file === '第三课.png').folder")
     assert third == current
 
 
@@ -412,19 +440,19 @@ def test_trash_restore_and_delete_forever(browser, server):
     """移到回收站的白板从最近里消失、在回收站里出现；恢复回到原来的文件夹；
     永久删除和清空回收站要先确认。"""
     mac, ipad = open_pages(browser, server.port)
-    first = mac.evaluate("() => whiteboard.state.id")
+    first = current_board(mac)
     second = new_board(mac, "笔记")
     open_gallery(mac)
     folder = new_folder(mac, "数学")
     go(mac, "最近")
     board_menu(mac, first)
     menu_pick(mac, "移到文件夹", folder)
-    mac.wait_for_function(f"() => whiteboard.ui.boards.find(b => b.id === {first!r}).folder === {folder!r}")
+    mac.wait_for_function(board_field(first, "folder"), arg=folder)
 
     board_menu(mac, first)
     menu_pick(mac, "移到回收站")
     for page in (mac, ipad):
-        page.wait_for_function(f"() => whiteboard.ui.boards.find(b => b.id === {first!r}).trashed > 0")
+        page.wait_for_function(board_field(first, "trashed"), arg=True)
     mac.wait_for_function(f"() => !document.querySelector('.lib-scroll [data-board=\"{first}\"]')")
     assert mac.locator('.lib-side .lib-nav:has-text("回收站") .lib-nav-count').inner_text() == "1"
 
@@ -433,15 +461,15 @@ def test_trash_restore_and_delete_forever(browser, server):
     assert mac.evaluate(f"() => !!document.querySelector('.lib-scroll [data-board=\"{first}\"]')")
     board_menu(mac, first)
     menu_pick(mac, "恢复")
-    mac.wait_for_function(f"() => !whiteboard.ui.boards.find(b => b.id === {first!r}).trashed")
-    assert mac.evaluate(f"() => whiteboard.ui.boards.find(b => b.id === {first!r}).folder") == folder
+    mac.wait_for_function(board_field(first, "trashed"), arg=False)
+    assert find_board(mac, first)["folder"] == folder
 
     # 当前白板也能移进回收站：所有设备换到别的白板上
     go(mac, "最近")
     board_menu(mac, second)
     menu_pick(mac, "移到回收站")
     for page in (mac, ipad):
-        page.wait_for_function("(id) => whiteboard.state.id !== id", arg=second)
+        wait_other_board(page, second)
 
     go(mac, "回收站")
     board_menu(mac, second)
@@ -449,24 +477,24 @@ def test_trash_restore_and_delete_forever(browser, server):
     assert mac.locator(".dialog.ask .ask-text").inner_text() == "永久删除这块白板"
     mac.click('.dialog button[title="删除"]')
     for page in (mac, ipad):
-        page.wait_for_function("(id) => !whiteboard.ui.boards.some(b => b.id === id)", arg=second)
+        page.wait_for_function("(id) => !__t.boards().some(b => b.id === id)", arg=second)
     assert [meta["id"] for meta in server.hub.store.list_metas()] == [first]
     mac.wait_for_selector('.gallery-empty:has-text("回收站是空的")')
 
 
 def test_empty_trash(browser, server):
     mac = open_mac(browser, server.port)
-    first = mac.evaluate("() => whiteboard.state.id")
+    first = current_board(mac)
     second = new_board(mac, "笔记")
     open_gallery(mac)
     board_menu(mac, first)
     menu_pick(mac, "移到回收站")
-    mac.wait_for_function(f"() => whiteboard.ui.boards.find(b => b.id === {first!r}).trashed > 0")
+    mac.wait_for_function(board_field(first, "trashed"), arg=True)
     go(mac, "回收站")
     mac.click('.lib-btn:has-text("清空回收站")')
     assert mac.locator(".dialog.ask .ask-text").inner_text() == "清空回收站"
     mac.click('.dialog button[title="清空"]')
-    mac.wait_for_function("(id) => whiteboard.ui.boards.map(b => b.id).join() === id", arg=second)
+    mac.wait_for_function("(id) => __t.boards().map(b => b.id).join() === id", arg=second)
 
 
 def test_a_board_can_be_duplicated(browser, server):
@@ -474,17 +502,17 @@ def test_a_board_can_be_duplicated(browser, server):
     mac, ipad = open_pages(browser, server.port)
     draw(mac, [(300, 300), (420, 360)])
     wait_strokes(mac, 1)
-    original = mac.evaluate("() => whiteboard.state.id")
+    original = current_board(mac)
     open_gallery(mac)
     board_menu(mac, original)
     menu_pick(mac, "复制")
     for page in (mac, ipad):
-        page.wait_for_function("() => whiteboard.ui.boards.length === 2")
-    copy = mac.evaluate(f"() => whiteboard.ui.boards.find(b => b.id !== {original!r})")
+        wait_board_count(page, 2)
+    [copy] = [b for b in mac.evaluate("() => __t.boards()") if b["id"] != original]
     assert copy["name"].endswith("副本")
-    assert mac.evaluate("() => whiteboard.state.id") == original
+    assert current_board(mac) == original
     mac.dblclick(f'.board-item[data-board="{copy["id"]}"] .board-card')
-    mac.wait_for_function("(id) => whiteboard.state.id === id", arg=copy["id"])
+    wait_board(mac, copy["id"])
     wait_strokes(mac, 1)
 
 
@@ -502,15 +530,15 @@ def test_a_board_can_be_dragged_onto_a_sidebar_folder_and_back_out(browser, serv
 
     go(mac, folder)
     mouse_drag(mac, BOARD_CARD, folder_row(""), DROP_TARGET_LIT)
-    mac.wait_for_function("() => whiteboard.ui.boards.every(b => !b.folder)")
-    assert mac.evaluate("() => whiteboard.ui.folders.length") == 1  # 文件夹还在，只是空了
+    mac.wait_for_function(all_in_folder(""))
+    assert mac.evaluate("() => __t.folders()") == [folder]  # 文件夹还在，只是空了
 
     # 唯一那块白板进了回收站：服务端另建一块空白的当作当前白板
     go(mac, "全部白板")
-    only = mac.evaluate("() => whiteboard.ui.boards[0].id")
+    only = current_board(mac)
     mouse_drag(mac, BOARD_CARD, '.lib-side .lib-nav:has-text("回收站")', DROP_TARGET_LIT)
-    mac.wait_for_function("(id) => whiteboard.ui.boards.find(b => b.id === id).trashed > 0", arg=only)
-    mac.wait_for_function("(id) => whiteboard.state.id !== id", arg=only)
+    mac.wait_for_function(board_field(only, "trashed"), arg=True)
+    wait_other_board(mac, only)
 
 
 def test_boards_can_be_dragged_into_a_new_order_when_arranged_by_hand(browser, server):
@@ -561,12 +589,12 @@ def test_a_long_press_opens_the_menu_instead_of_the_board(browser, server):
     ipad = open_touch(browser, server.port)
     open_gallery(ipad)
     ipad.wait_for_selector(".board-card")
-    before = ipad.evaluate("() => whiteboard.state.id")
+    before = current_board(ipad)
     ipad.evaluate(LONG_PRESS, [BOARD_CARD, HOLD])
     ipad.wait_for_selector(".menu")
     labels = ipad.locator(".menu .menu-label").all_inner_texts()
     assert labels[:2] == ["打开", "重命名"] and labels[-1] == "移到回收站"
-    assert ipad.evaluate("() => whiteboard.state.id") == before
+    assert current_board(ipad) == before
     assert ipad.query_selector(".gallery") is not None
 
 
@@ -584,18 +612,13 @@ def test_a_finger_can_drag_a_board_onto_a_sidebar_folder(browser, server):
 def ipad_with_two_boards(browser, server):
     """Mac 上新建一块笔记，于是一共两块白板；iPad 打开白板库。"""
     mac, ipad = open_pages(browser, server.port, picker=True)
-    first = mac.evaluate("() => whiteboard.state.id")
+    first = current_board(mac)
     second = new_board(mac, "笔记")
-    ipad.wait_for_function("(id) => whiteboard.state.id === id", arg=second)
+    wait_board(ipad, second)
     ipad.wait_for_selector("#pk-host .pk-picker", timeout=20000)
     ipad.tap('#topleft button[aria-label="白板库"]')
     ipad.wait_for_selector(f'.board-item[data-board="{first}"]')
     return mac, ipad, first, second
-
-
-def board_field(board, field):
-    """``wait_for_function`` 用：某块白板的某个字段，参数是期望值。"""
-    return f"(want) => whiteboard.ui.boards.find(b => b.id === '{board}').{field} === want"
 
 
 # 白板库关掉的那一刻，编辑界面上是哪块白板（关掉之前一直开着就是 null）
@@ -604,7 +627,7 @@ WATCH_CLOSE = """() => {
   const gallery = document.querySelector('.gallery');
   new MutationObserver((_, observer) => {
     if (!gallery.isConnected || gallery.classList.contains('leaving')) {
-      window.__closedOn = whiteboard.state.id;
+      window.__closedOn = __t.board().id;
       observer.disconnect();
     }
   }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
@@ -620,11 +643,11 @@ def test_a_finger_tap_of_normal_length_opens_the_board_it_was_on(browser, server
     mac, ipad, first, _second = ipad_with_two_boards(browser, server)
     ipad.evaluate(WATCH_CLOSE)
     finger_tap(ipad, f'.board-item[data-board="{first}"] .board-card', hold_ms=300)
-    ipad.wait_for_function("(id) => whiteboard.state.id === id", arg=first)
+    wait_board(ipad, first)
     gone(ipad, ".gallery")
     assert ipad.evaluate("() => window.__closedOn") == first
     assert ipad.locator(".menu-layer:not(.leaving) .menu").count() == 0
-    mac.wait_for_function("(id) => whiteboard.state.id === id", arg=first)
+    wait_board(mac, first)
 
 
 @pytest.mark.webkit
@@ -632,7 +655,7 @@ def test_tapping_a_card_opens_that_board(browser, server):
     mac, ipad, first, _second = ipad_with_two_boards(browser, server)
     ipad.tap(f'.board-item[data-board="{first}"] .board-card')
     for page in (ipad, mac):
-        page.wait_for_function("(id) => whiteboard.state.id === id", arg=first)
+        wait_board(page, first)
     gone(ipad, ".gallery")
 
 
@@ -648,7 +671,7 @@ def test_a_new_folder_can_be_named_on_the_ipad(browser, server):
     ipad.keyboard.type("英语")
     ipad.keyboard.press("Enter")
     for page in (ipad, mac):
-        page.wait_for_function("() => whiteboard.ui.folders.join() === '英语'")
+        wait_folders(page, "英语")
 
 
 @pytest.mark.webkit
@@ -674,5 +697,5 @@ def test_a_board_can_be_trashed_from_the_ipad(browser, server):
     ipad.evaluate(LONG_PRESS, [f'.board-item[data-board="{first}"] .board-card', HOLD])
     ipad.tap('.menu .menu-item:has-text("移到回收站")')
     for page in (ipad, mac):
-        page.wait_for_function(f"() => whiteboard.ui.boards.find(b => b.id === '{first}').trashed > 0")
-        page.wait_for_function("(id) => whiteboard.state.id === id", arg=second)
+        page.wait_for_function(board_field(first, "trashed"), arg=True)
+        wait_board(page, second)

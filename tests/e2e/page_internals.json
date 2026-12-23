@@ -14,7 +14,6 @@
   "test_export_matches_screen.py": 3,
   "test_export_pens_on_screen.py": 5,
   "test_extension.py": 3,
-  "test_gallery.py": 68,
   "test_ink.py": 15,
   "test_input.py": 14,
   "test_ipad_corners.py": 9,
