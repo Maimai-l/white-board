@@ -1,6 +1,6 @@
 # iPad 顶上重做：左上角一条，其余进笔具盘的更多
 
-状态：进行中（`claude/ipad-corners`，做完等合并和真机验证）　　优先：3　　来源：用户 2026-12-23
+状态：已合进 `dev`，等真机验证　　优先：3　　来源：用户 2026-12-23
 
 设计稿：https://claude.ai/artifact/Jo13qTLrZJ75i5kze5eyWB
 
