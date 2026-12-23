@@ -51,6 +51,7 @@ class ServerThread:
         self._prepared = threading.Event()  # 备份做完（或者没做成）
         self._ready = threading.Event()
         self._stopping = threading.Event()
+        self._quit: Optional[asyncio.Event] = None  # 同一件事，服务端线程的事件循环等的是它
         self._error: Optional[BaseException] = None
         self._waiting: Set[Future] = set()  # 别的线程正等着结果的协程，停下时让它们马上失败
         self._closed = False
@@ -103,12 +104,14 @@ class ServerThread:
 
     def _run(self) -> None:
         loop = asyncio.new_event_loop()
-        self._loop = loop
         asyncio.set_event_loop(loop)
+        self._quit = asyncio.Event()
+        self._loop = loop
         error: Optional[BaseException] = None
         try:
             loop.run_until_complete(self._serve())
-            loop.run_forever()
+            # 不用 loop.stop() 停：它和启动的最后一步落在同一轮时不起作用，服务端就一直跑下去
+            loop.run_until_complete(self._quit.wait())
         except BaseException as exc:  # noqa: BLE001 - 交给主线程报告
             error = exc
         finally:
@@ -124,6 +127,7 @@ class ServerThread:
                 self._ready.set()
 
     async def _serve(self) -> None:
+        self._give_up_if_stopping()
         data_dir = self.config.data_dir
         lock = startup.open_data_dir(data_dir)
         self._locked.set()
@@ -164,6 +168,7 @@ class ServerThread:
             taken = f"端口 {wanted} 到 {port} 都被占用"
             raise startup.StartupError(f"{taken}\n退出占用它们的应用后重新打开白板", taken) from last_error
 
+        self._give_up_if_stopping()
         log.info("服务端已就绪：http://0.0.0.0:%s", self.port)
         self._ready.set()
 
@@ -177,6 +182,10 @@ class ServerThread:
         if self.bonjour:
             self._bonjour = BonjourService(self.port, __version__)
             self._bonjour_task = asyncio.create_task(self._register_bonjour())
+
+    def _give_up_if_stopping(self) -> None:
+        if self._stopping.is_set():
+            raise backup.BackupCancelled("还没有启动完就要退出")
 
     async def _advertise(self) -> None:
         try:
@@ -215,16 +224,18 @@ class ServerThread:
                     log.exception("runner._shutdown：空间 %r 的存储关不掉", name)
 
     def stop(self, timeout: float = 8.0) -> None:
-        self._stopping.set()  # 还在备份的话，做完手上这个文件就停
-        loop = self._loop
-        if loop is None:
+        self._stopping.set()  # 还在备份的话，做完手上这个文件就停；还没有启动完的，启动到一半就停
+        thread, loop = self._thread, self._loop
+        if thread is None:
             return
-        try:
-            loop.call_soon_threadsafe(loop.stop)
-        except RuntimeError as exc:
-            log.debug("runner.stop：已经停了：%s", exc)  # 启动失败的，自己收拾过了
-        if self._thread is not None:
-            self._thread.join(timeout)
+        if loop is not None:
+            try:
+                loop.call_soon_threadsafe(self._quit.set)
+            except RuntimeError as exc:
+                log.debug("runner.stop：已经停了：%s", exc)  # 启动失败的，自己收拾过了
+        thread.join(timeout)
+        if thread.is_alive():
+            log.error("runner.stop：%s 秒还没有停下，最后的改动可能没有存上", timeout)
         self._loop = None
 
     # ------------------------------------------------------------------ 工具

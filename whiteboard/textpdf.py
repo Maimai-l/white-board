@@ -7,7 +7,9 @@
 * 字体和屏幕上用的一样：Mac 上是苹方，其他系统按 text.js 的 ``TEXT_FONT`` 顺序找，
   都没有就和浏览器一样用系统的无衬线字体，中文缺字再落到系统的中文字体上；
 * 主字体里没有的字（苹方没有韩文，也没有 ⇒ ⊂ ✓ 这些符号）问系统用哪个字体补，和浏览器
-  补的是同一个。彩色表情没有轮廓，导出还是空白，日志里有一行。
+  补的是同一个；
+* 彩色表情（Mac）没有轮廓，由系统画成图片（emoji.py），放进一个 Type 3 字体：每个表情是这个字体里的一个字，
+  所以一样能选中、搜索，复制出来是原来的字，几个字合成的也是。画不出来的导出成空白，日志里有一行。
 
 每一页只嵌入这一页用到的字（fontTools 截子集），所以一页几十个字也就几十 KB。字体
 是 TrueType 轮廓的写成 CIDFontType2，CFF 轮廓的写成 CIDFontType0（OpenType 封装），
@@ -28,7 +30,9 @@ import sys
 import threading
 from bisect import bisect_right
 from functools import lru_cache
-from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Sequence, Tuple, Union
+
+from . import emoji
 
 log = logging.getLogger(__name__)
 
@@ -69,6 +73,8 @@ def frame(stroke: Dict[str, Any]) -> Tuple[float, float, float, float]:
 _JOINS_BEFORE = re.compile("[\u200d\ufe00-\ufe0f\u20e3\U0001f3fb-\U0001f3ff\U000e0020-\U000e007f]")
 _AFTER_JOINER = re.compile("[\u2190-\u2bff\U0001f000-\U0001faff]")
 _FLAG_LETTER = re.compile("[\U0001f1e6-\U0001f1ff]")
+# 一个表情最多由几个字合成：现有的最多 10 个，国旗一类用标记字母的留够余地。更长的一段段画
+_LONGEST_EMOJI = 32
 _MAY_JOIN = re.compile("[\u200d\u20e3\ufe00-\ufe0f\U00010000-\U0010ffff]")
 
 
@@ -403,16 +409,19 @@ def _core_text() -> Dict[str, Any]:
     return functions
 
 
-def _mac_substitute(ch: str, bold: bool) -> Optional[Face]:
-    """系统用哪个字体补苹方里没有的字：和 WebKit 问的是同一个接口，所以和屏幕上是同一个字体。"""
+def _mac_font_for(text: str, bold: bool, size: float = 16):
+    """系统用哪个字体画苹方里没有的字（NSFont）：和 WebKit 问的是同一个接口，所以和屏幕上是同一个字体。"""
     import AppKit
 
-    functions = _core_text()
-    base = AppKit.NSFont.fontWithName_size_("PingFangSC-Semibold" if bold else "PingFangSC-Regular", 16)
+    base = AppKit.NSFont.fontWithName_size_("PingFangSC-Semibold" if bold else "PingFangSC-Regular", size)
     if base is None:
-        base = AppKit.NSFont.systemFontOfSize_(16)
-    found = functions["CTFontCreateForString"](base, ch, (0, len(ch.encode("utf-16-le")) // 2))
-    url = functions["CTFontCopyAttribute"](found, "NSCTFontFileURLAttribute")
+        base = AppKit.NSFont.systemFontOfSize_(size)
+    return _core_text()["CTFontCreateForString"](base, text, (0, len(text.encode("utf-16-le")) // 2))
+
+
+def _mac_substitute(ch: str, bold: bool) -> Optional[Face]:
+    found = _mac_font_for(ch, bold)
+    url = _core_text()["CTFontCopyAttribute"](found, "NSCTFontFileURLAttribute")
     if url is None:
         return None
     wanted = str(found.fontName())
@@ -471,6 +480,26 @@ class Embedded(NamedTuple):
     cap_height: int
 
 
+class EmojiFont(NamedTuple):
+    """一页里的彩色表情，写成一个 Type 3 字体：第 n 个字（从 1 起）是第 n 个表情。"""
+
+    name: str
+    glyphs: List[Tuple[str, emoji.Picture]]
+
+
+class _Emoji(NamedTuple):
+    text: str  # 一个表情，可以由几个字合成
+    picture: emoji.Picture
+    x: float
+    y: float
+    fs: float
+
+    @property
+    def key(self) -> Tuple[str, float]:
+        """同一个表情在大字号下是同一张图片，只嵌一份。"""
+        return self.text, emoji.drawn_at(self.fs)
+
+
 class _Piece(NamedTuple):
     face: Face
     fake_bold: bool
@@ -507,9 +536,18 @@ def _advance(face: Face, ch: str) -> float:
         return 0.5
 
 
-def layout(strokes: Iterable[Dict[str, Any]], chain: Sequence[FacePair]) -> List[_Piece]:
-    """把文字框排成一段段同字体、同粗细的字（世界坐标，y 是基线）。"""
-    pieces: List[_Piece] = []
+def _picture_for(chain: Sequence[FacePair], text: str, bold: bool, fs: float) -> Optional[emoji.Picture]:
+    """``text``（一个字，或者合成一个表情的几个字）是彩色表情时，它的图片。"""
+    if len(text) == 1 and (any(ord(text) in pair.regular.cmap for pair in chain) or _substitute(text, bold)):
+        return None
+    return emoji.picture(text, fs)
+
+
+def layout(strokes: Iterable[Dict[str, Any]], chain: Sequence[FacePair]) -> List[Union[_Piece, _Emoji]]:
+    """把文字框排成一段段同字体、同粗细的字（世界坐标，y 是基线），彩色表情一个一段。"""
+    pieces: List[Union[_Piece, _Emoji]] = []
+    # 这次问过的图片，画不出来的也记着：同一个表情只画一次、只留一份，画不出来的只记一行日志
+    pictures: Dict[Tuple[str, bool, float], Optional[emoji.Picture]] = {}
     base = baseline_ratio(chain)
     for stroke in strokes:
         text = stroke.get("x") or ""
@@ -527,7 +565,28 @@ def layout(strokes: Iterable[Dict[str, Any]], chain: Sequence[FacePair]) -> List
                 current: Optional[Tuple[Face, bool]] = None
                 chunk = ""
                 chunk_x = x
+                done = run_start  # 前面的都排好了
+                cut = run_start  # 太长的一组从这里接着画
                 for i in range(run_start, run_end):
+                    if i < done:
+                        continue
+                    if starts[i] == i or i == cut:
+                        done = i + 1
+                        while done < min(run_end, i + _LONGEST_EMOJI) and starts[done] == starts[i]:
+                            done += 1
+                        cut = done
+                        key = (text[i:done], bold, emoji.drawn_at(fs))
+                        if key not in pictures:
+                            pictures[key] = _picture_for(chain, text[i:done], bold, fs)
+                        picture = pictures[key]
+                        if picture is not None:
+                            if chunk and current is not None:
+                                pieces.append(_Piece(current[0], current[1], chunk, chunk_x, y, fs, color))
+                            pieces.append(_Emoji(text[i:done], picture, x, y, fs))
+                            x += picture.advance * fs
+                            current, chunk, chunk_x = None, "", x
+                            continue
+                        done = i + 1  # 不是彩色表情：一个字一个字来
                     ch = text[i]
                     face, fake = _face_for(chain, ch, bold)
                     if current is not None and (face, fake) != current:
@@ -674,7 +733,24 @@ def _rgb(color: str) -> Tuple[float, float, float]:
 
 class TextContent(NamedTuple):
     content: bytes  # 未压缩的内容流；没有字时为空
-    fonts: List[Embedded]
+    fonts: List[Union[Embedded, EmojiFont]]
+
+
+def _emoji_fonts(prefix: str, pieces: Iterable[_Emoji]) -> Tuple[List[EmojiFont], Dict[Tuple[str, float], Any]]:
+    """这一页的表情分进几个字体（一个最多 255 个字）。第二个是 ``{(表情, 字号): (字体名, 第几个字)}``。"""
+    glyphs = {piece.key: piece.picture for piece in pieces}
+    keys = sorted(glyphs)
+    fonts, places = [], {}
+    for start in range(0, len(keys), 255):
+        part = keys[start : start + 255]
+        digest = hashlib.sha1(repr(part).encode())
+        for key in part:
+            digest.update(glyphs[key].rgb)
+        tag = "".join(chr(65 + b % 26) for b in digest.digest()[:6])
+        font = EmojiFont(f"/{prefix}{tag}", [(key[0], glyphs[key]) for key in part])
+        fonts.append(font)
+        places.update({key: (font.name, code) for code, key in enumerate(part, 1)})
+    return fonts, places
 
 
 def text_content(
@@ -694,7 +770,8 @@ def text_content(
     pieces = layout(strokes, chain)
     if not pieces:
         return TextContent(b"", [])
-    missing = sorted({ch for piece in pieces for ch in piece.text if ord(ch) not in piece.face.cmap})
+    letters = [piece for piece in pieces if isinstance(piece, _Piece)]
+    missing = sorted({ch for piece in letters for ch in piece.text if ord(ch) not in piece.face.cmap})
     if missing:
         log.warning(
             "textpdf.text_content：%d 个字在 %s 里都没有字形，导出成空白：%s",
@@ -703,7 +780,7 @@ def text_content(
             " ".join("U+%04X" % ord(ch) for ch in missing[:20]),
         )
     usage: Dict[Face, str] = {}
-    for piece in pieces:
+    for piece in letters:
         usage[piece.face] = usage.get(piece.face, "") + piece.text
     fonts: List[Embedded] = []
     names: Dict[Face, Tuple[str, Dict[str, int]]] = {}
@@ -718,6 +795,8 @@ def text_content(
             continue
         fonts.append(embedded)
         names[face] = (embedded.name, cids)
+    emoji_fonts, places = _emoji_fonts(prefix, [piece for piece in pieces if isinstance(piece, _Emoji)])
+    fonts.extend(emoji_fonts)
     ox, oy = origin
     out: List[bytes] = [b"q "]
     if matrix:
@@ -725,6 +804,13 @@ def text_content(
     out.append(b"\nBT\n")
     color = None
     for piece in pieces:
+        if isinstance(piece, _Emoji):
+            name, code = places[piece.key]
+            out.append(
+                b"%s %s Tf 1 0 0 -1 %s %s Tm <%02X> Tj\n"
+                % (name.encode(), _num(piece.fs), _num(piece.x - ox), _num(piece.y - oy), code)
+            )
+            continue
         if piece.face not in names:
             continue
         name, cids = names[piece.face]
@@ -748,7 +834,8 @@ def text_content(
 # ------------------------------------------------------------------ PDF 对象（pypdf）
 
 
-def _to_unicode_cmap(mapping: Dict[int, str]) -> bytes:
+def _to_unicode_cmap(mapping: Dict[int, str], digits: int = 4) -> bytes:
+    """``digits``：一个字的编号写几位十六进制。"""
     lines_out = [
         "/CIDInit /ProcSet findresource begin",
         "12 dict begin",
@@ -757,7 +844,7 @@ def _to_unicode_cmap(mapping: Dict[int, str]) -> bytes:
         "/CMapName /Adobe-Identity-UCS def",
         "/CMapType 2 def",
         "1 begincodespacerange",
-        "<0000> <FFFF>",
+        "<%s> <%s>" % ("0" * digits, "F" * digits),
         "endcodespacerange",
     ]
     items = sorted(mapping.items())
@@ -765,32 +852,97 @@ def _to_unicode_cmap(mapping: Dict[int, str]) -> bytes:
         block = items[i : i + 100]
         lines_out.append(f"{len(block)} beginbfchar")
         for cid, ch in block:
-            lines_out.append("<%04X> <%s>" % (cid, ch.encode("utf-16-be").hex().upper()))
+            lines_out.append("<%0*X> <%s>" % (digits, cid, ch.encode("utf-16-be").hex().upper()))
         lines_out.append("endbfchar")
     lines_out += ["endcmap", "CMapName currentdict /CMap defineresource pop", "end", "end"]
     return "\n".join(lines_out).encode("ascii")
 
 
-def font_object(writer, font: Embedded):
-    """在 pypdf 的 ``writer`` 里建好一个 Type0 字体，返回它的引用。"""
+def _stream(writer, data: bytes, extra: Optional[Dict[str, Any]] = None):
+    from pypdf.generic import NameObject, StreamObject  # noqa: WPS433
+
+    from whiteboard import inkpdf  # noqa: WPS433 - inkpdf 也引用本模块
+
+    obj = StreamObject()
+    obj._data = inkpdf.flate(data)
+    obj[NameObject("/Filter")] = NameObject("/FlateDecode")
+    for key, value in (extra or {}).items():
+        obj[NameObject(key)] = value
+    return writer._add_object(obj)
+
+
+def _emoji_font_object(writer, font: EmojiFont):
+    """彩色表情的 Type 3 字体：一个字画一张图片。"""
+    from pypdf.generic import (  # noqa: WPS433
+        ArrayObject,
+        BooleanObject,
+        DictionaryObject,
+        FloatObject,
+        NameObject,
+        NumberObject,
+    )
+
+    def dictionary(items: Dict[str, Any]) -> DictionaryObject:
+        return DictionaryObject({NameObject(key): value for key, value in items.items()})
+
+    def image(size: Tuple[int, int], space: str, data: bytes, extra: Optional[Dict[str, Any]] = None):
+        head = {"/Type": NameObject("/XObject"), "/Subtype": NameObject("/Image"), "/ColorSpace": NameObject(space)}
+        head.update({"/Width": NumberObject(size[0]), "/Height": NumberObject(size[1])})
+        head.update({"/BitsPerComponent": NumberObject(8), "/Interpolate": BooleanObject(True)})
+        return _stream(writer, data, {**head, **(extra or {})})
+
+    glyphs, images, widths = {}, {}, []
+    corners = [round(1000 * value) for _, picture in font.glyphs for value in picture.box]
+    for code, (_, picture) in enumerate(font.glyphs, 1):
+        left, low, right, high = (1000 * value for value in picture.box)
+        images[f"/I{code}"] = image(
+            picture.size, "/DeviceRGB", picture.rgb, {"/SMask": image(picture.size, "/DeviceGray", picture.alpha)}
+        )
+        numbers = tuple(_num(value) for value in (1000 * picture.advance, right - left, high - low, left, low))
+        # d0：颜色由这个字自己定，不用文字的颜色
+        glyphs[f"/e{code}"] = _stream(writer, b"%s 0 d0 q %s 0 0 %s %s %s cm /I%d Do Q" % (*numbers, code))
+        widths.append(FloatObject(round(1000 * picture.advance, 2)))
+    box = (min(corners[0::4]), min(corners[1::4]), max(corners[2::4]), max(corners[3::4]))
+    # 0 号不用，也什么都不画：poppler（Linux 上的阅读器）按叫 m 的字的宽度估计字有多大，没有它就把表情当成另外一行，
+    # 复制出来不在原来的地方
+    names = [NumberObject(0), NameObject("/m"), *(NameObject(name) for name in glyphs)]
+    glyphs["/m"] = _stream(writer, b"600 0 d0")
+    return writer._add_object(
+        dictionary(
+            {
+                "/Type": NameObject("/Font"),
+                "/Subtype": NameObject("/Type3"),
+                "/FontBBox": ArrayObject(map(NumberObject, box)),
+                "/FontMatrix": ArrayObject(FloatObject(value) for value in (0.001, 0, 0, 0.001, 0, 0)),
+                "/CharProcs": dictionary(glyphs),
+                "/Encoding": dictionary({"/Type": NameObject("/Encoding"), "/Differences": ArrayObject(names)}),
+                "/FirstChar": NumberObject(0),
+                "/LastChar": NumberObject(len(widths)),
+                "/Widths": ArrayObject([NumberObject(600), *widths]),
+                "/Resources": dictionary({"/XObject": dictionary(images)}),
+                "/ToUnicode": _stream(
+                    writer, _to_unicode_cmap({code: text for code, (text, _) in enumerate(font.glyphs, 1)}, 2)
+                ),
+            }
+        )
+    )
+
+
+def font_object(writer, font: Union[Embedded, EmojiFont]):
+    """在 pypdf 的 ``writer`` 里建好一个字体，返回它的引用。"""
     from pypdf.generic import (  # noqa: WPS433
         ArrayObject,
         DictionaryObject,
         NameObject,
         NumberObject,
-        StreamObject,
         TextStringObject,
     )
 
-    from whiteboard import inkpdf  # noqa: WPS433 - inkpdf 也引用本模块
+    if isinstance(font, EmojiFont):
+        return _emoji_font_object(writer, font)
 
     def stream(data: bytes, extra: Optional[Dict[str, Any]] = None):
-        obj = StreamObject()
-        obj._data = inkpdf.flate(data)
-        obj[NameObject("/Filter")] = NameObject("/FlateDecode")
-        for key, value in (extra or {}).items():
-            obj[NameObject(key)] = value
-        return writer._add_object(obj)
+        return _stream(writer, data, extra)
 
     if font.cff:
         program = stream(font.program, {"/Subtype": NameObject("/OpenType")})

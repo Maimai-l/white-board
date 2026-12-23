@@ -746,6 +746,7 @@ whiteboard/
   pdfpages.py   copies the selected pages of a PDF and nothing else
   pdfresources.py  finds the shared images and fonts that the selected pages use
   pagecontent.py  what a PDF page leaves unfinished, so that ink can follow it
+  emoji.py      draws color emoji for exports, on a Mac
   textpdf.py    text boxes as selectable text in PDFs
   inkraster.py  ink drawn into images (PNG export, image documents)
   pagination.py automatic page frames for export

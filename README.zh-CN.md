@@ -745,6 +745,7 @@ whiteboard/
   pdfpages.py   只拷贝 PDF 中选中的页，不带出别的页
   pdfresources.py  找出共用的图片、字体里哪些是选中的页用到的
   pagecontent.py  检查 PDF 页面的内容流有没有收尾，笔迹才能接在后面
+  emoji.py      导出时画彩色表情，只在 Mac 上
   textpdf.py    将文字框写为 PDF 中能选中的文字
   inkraster.py  将笔迹画进图片（PNG 导出、图片原件）
   pagination.py 导出用的自动分页
