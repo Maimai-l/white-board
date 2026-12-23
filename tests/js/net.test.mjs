@@ -526,3 +526,30 @@ test("别的白板上的几步文字改动不并：服务端重启之后说没�
   latest().receive({ t: "init", server: { run: "r2" }, board: { id: "b" }, epoch: "e", seq: 1, applied: [] });
   assert.deepEqual(opsSent().map(({ cid }) => cid), ["x-1", "x-2", "x-4"]);
 });
+
+test("只读打开失败：连接还是原来那样，没送到的照常发；从只读的换成能写的失败，仍是只读", () => {
+  latest().open();
+  latest().receive({ t: "init", board: { id: "b" }, epoch: "e", seq: 1, readonly: false });
+  net.open("missing", { readonly: true });
+  const cid = net.sendOp({ op: "add", n: 1 }, { board: "b" });
+  latest().receive({ t: "error", reason: "board", board: "missing" });
+  assert.deepEqual(opsSent().map((op) => op.cid), [cid]);
+
+  net.open("b", { readonly: true });
+  latest().receive({ t: "init", board: { id: "b" }, epoch: "e", seq: 1, readonly: true });
+  net.open("missing", {});
+  latest().receive({ t: "error", reason: "board", board: "missing" });
+  net.sendOp({ op: "add", n: 2 }, { board: "b" });
+  assert.equal(opsSent().length, 1);
+});
+
+test("前一次打开的失败晚到，不算在后一次头上", () => {
+  latest().open();
+  latest().receive({ t: "init", board: { id: "b" }, epoch: "e", seq: 1, readonly: false });
+  net.open("missing", {});
+  net.open("b", { readonly: true });
+  latest().receive({ t: "error", reason: "board", board: "missing" });
+  net.sendOp({ op: "add", n: 1 }, { board: "b" });
+  latest().receive({ t: "init", board: { id: "b" }, epoch: "e", seq: 1, readonly: true });
+  assert.deepEqual(opsSent(), []);
+});

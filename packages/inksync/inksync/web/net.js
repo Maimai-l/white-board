@@ -84,6 +84,8 @@ export class Net {
     this.attempt = 0;
     this.refused = null; // 服务端拒绝了握手的原因；之后不再重连
     this._joined = false;
+    this._admitted = !!this.target.readonly; // 服务端上现在是不是只读的，见 _answered
+    this._asks = 0; // 要了几次白板，还没回答
     this._loading = false; // 要了白板，还没给
     this._askedAt = 0; // 什么时候要的
     this._timer = 0;
@@ -173,6 +175,7 @@ export class Net {
 
   _hello() {
     this._link += 1;
+    this._asks = 1;
     this._loading = true;
     this._askedAt = Date.now();
     const target = this.target;
@@ -268,15 +271,30 @@ export class Net {
       }
       if (msg.board && msg.board.id) this.boardId = msg.board.id;
       if (msg.epoch) this.epoch = msg.epoch;
+      if (kind !== "switch") this._answered(msg);
       this._settlePending(msg.applied);
       if (typeof msg.seq === "number") this.lastSeq = msg.seq;
       this._setStatus("online");
     } else if (kind === "op" && msg.op && typeof msg.op.seq === "number") {
       if (!msg.board || msg.board === this.boardId) this.lastSeq = msg.op.seq;
     }
-    if (kind === "error") this._loading = false; // 没换成，还在原来那块
+    if (kind === "error") {
+      this._loading = false; // 没换成，还在原来那块
+      this._answered(msg);
+    }
     this.onMessage(msg);
     if (snapshot || kind === "error") this._flush();
+  }
+
+  /**
+   * 要的白板有回答了（给了，或者不给）。不给的话，服务端上这条连接还是原来那样，只读不只读也跟着回去，不然没送到的
+   * 一直不发。后面又要过一次的不动：等那一次的回答。那样的失败标上 ``superseded``，手写板不当成后一次的。
+   */
+  _answered(msg) {
+    this._asks = Math.max(0, this._asks - 1);
+    if (msg.t !== "error") this._admitted = msg.readonly === undefined ? !!this.target.readonly : !!msg.readonly;
+    else if (this._asks) msg.superseded = true;
+    else this.target = { ...this.target, readonly: this._admitted };
   }
 
   _scheduleReconnect() {
@@ -342,7 +360,8 @@ export class Net {
       this.retry();
       return;
     }
-    if (!this.send(msg)) this.connect(true);
+    if (this.send(msg)) this._asks += 1;
+    else this.connect(true);
   }
 
   /** 实时笔迹：掉线时直接丢弃，笔画结束时的正式操作会补上。 */

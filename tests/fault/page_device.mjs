@@ -37,6 +37,7 @@ class Device {
       role: "ipad",
       target: { space: "", follow: false, board },
       caps: { write: true, clear: true, meta: true },
+      granted: {},
       saveCache: nothing,
       restoreView: nothing,
     });
