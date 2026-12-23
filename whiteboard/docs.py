@@ -19,7 +19,7 @@ import math
 import threading
 from collections import Counter, OrderedDict
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from . import inkpdf, inkraster
 
@@ -405,12 +405,16 @@ def export_pdf(
     out: str | Path,
     doc: Optional[Dict[str, Any]] = None,
     blank_page: Optional[Callable[[int, List[Dict[str, Any]]], bytes]] = None,
+    wanted: Optional[Sequence[int]] = None,
 ) -> Path:
     """把笔迹追加到原 PDF 的页上。原有的内容流不重写；画到最后没有还原坐标系的，整个包起来（:func:`_isolated`）。
 
     不给 ``doc`` 时白板上的页就是原件的每一页。给了 ``doc``（文档板的页面信息）时按白板上的
     页来：每一页取原件的哪一页看 ``doc`` 的页码映射，用户加的空白页由 ``blank_page(序号, 这一页的笔迹)``
     生成（一页的 PDF 字节，墨迹已经画好）。
+
+    写完核对写了字的页和屏幕上是不是一样（:func:`_check_pages`）。只要其中几页时给 ``wanted``
+    （白板上的页，从 0 起），别的页写坏了不碍事。
     """
     pypdf = _pypdf()
     from pypdf.generic import (  # noqa: WPS433
@@ -463,7 +467,9 @@ def export_pdf(
         stream[NameObject("/Filter")] = NameObject("/FlateDecode")
         return writer._add_object(stream)
 
+    _separate_pages(writer)
     uses = Counter(id(stream) for page in writer.pages for stream in _content_streams(page))
+    inked = set()
     for index, page in enumerate(writer.pages):
         if index >= len(boxes) or sources[index] is None:
             continue  # 空白页的墨迹在 blank_page 里已经画好
@@ -477,6 +483,7 @@ def export_pdf(
         ink = inkpdf.page_ink(groups[index], origin=(boxes[index]["x"], boxes[index]["y"]), matrix=matrix)
         if not ink.content:
             continue
+        inked.add(index)
 
         resources = page.get(NameObject("/Resources"))
         resources = resources.get_object() if resources is not None else None
@@ -516,8 +523,27 @@ def export_pdf(
     out = Path(out)
     with open(out, "wb") as handle:
         writer.write(handle)
-    _check_page_sizes(Path(src), out, sources)
+    _check_pages(Path(src), out, sources, range(len(sources)) if wanted is None else wanted, inked)
     return out
+
+
+def _separate_pages(writer) -> None:
+    """同一个页对象在原件里当了好几页用（重复的页、空白页会这样省地方）：给后面的各发一个新编号。
+
+    不分开的话这几页写出去是同一个对象，只剩最后一页的笔迹，还出现在每一页上。内容和资源照旧共用。
+    """
+    from pypdf.generic import NameObject  # noqa: WPS433
+
+    kids = writer.root_object["/Pages"]["/Kids"]
+    first: Dict[int, Any] = {}
+    for index, page in enumerate(writer.pages):
+        number = page.indirect_reference.idnum
+        if first.setdefault(number, page) is page:
+            continue
+        page.indirect_reference = None  # 不清掉的话 _add_object 会把原来那个编号还回来
+        page.pop(NameObject("/StructParents"), None)  # 这个编号只能给一页用
+        kids[index] = writer._add_object(page)
+        writer._replace_object(number, first[number])  # 那个编号下存的是最后一份，换回第一份
 
 
 def _content_streams(page) -> List[Any]:
@@ -575,11 +601,23 @@ def _isolated(streams: Sequence[Any], box, resources, index: int, shared: bool):
     return form
 
 
-def _check_page_sizes(original: Path, written: Path, sources: Sequence[Optional[int]]) -> None:
-    """导出的每一页必须和屏幕上的原件一样大，不一样就抛 :class:`DocError`。
+def _page_view(pdf, index: int) -> Tuple[float, ...]:
+    """pdfium 怎么显示这一页：看到哪一块（左、下、右、上）和转多少度。"""
+    page = open_page(pdf, index)
+    try:
+        return (*page.get_bbox(), page.get_rotation())
+    finally:
+        page.close()
+
+
+def _check_pages(
+    original: Path, written: Path, sources: Sequence[Optional[int]], wanted: Sequence[int], inked: Set[int]
+) -> None:
+    """导出的页必须和屏幕上的原件一样大、一样的朝向、露出同一块，不一样又写了字的抛 :class:`DocError`。
 
     屏幕上的页面由 pdfium 读原件，导出由 pypdf 读原件再写一遍。写坏的数字（``400.5.5``）、指向不存在的
-    对象的页面框，两边读出来不一样，写出去的那一页就换了大小，笔迹和内容会错位。这里拦住，不交出错的文件。
+    对象的页面框，两边读出来不一样，写出去的那一页就变了样，笔迹和内容会错位。这里拦住，不交出错的文件。
+    没有写字的页照样导出，只记日志；没写字的页只比大小，比别的要把整页读进来。
     """
     pdfium = _pdfium()
     with _PDFIUM_LOCK:
@@ -587,23 +625,28 @@ def _check_page_sizes(original: Path, written: Path, sources: Sequence[Optional[
         try:
             after = pdfium.PdfDocument(str(written))
             try:
-                if len(after) != len(sources):
-                    raise DocError(f"白板有 {len(sources)} 页，导出的 PDF 只写出 {len(after)} 页")
-                for index, source in enumerate(sources):
+                for index in wanted:
+                    source = sources[index]
                     if source is None:
                         continue  # 用户加的空白页，不来自原件
-                    shown = before.get_page_size(source)
-                    if not inkpdf.usable_size(*shown):
-                        page = open_page(before, source)
-                        try:
-                            shown = page.get_size()
-                        finally:
-                            page.close()
-                    got = after.get_page_size(index)
-                    if any(abs(a - b) > 0.01 for a, b in zip(shown, got)):
+                    if index >= len(after):
+                        raise DocError(f"白板有 {len(sources)} 页，导出的 PDF 只写出 {len(after)} 页")
+                    if index in inked or not inkpdf.usable_size(*before.get_page_size(source)):
+                        shown, got = _page_view(before, source), _page_view(after, index)
+                    else:
+                        shown, got = before.get_page_size(source), after.get_page_size(index)
+                    if all(abs(a - b) <= 0.01 for a, b in zip(shown, got)):
+                        continue
+                    log.warning(
+                        "docs._check_pages：原件第 %d 页的页面框或者旋转写坏了，屏幕上是 %s，写进 PDF 后是 %s；%s",
+                        source + 1,
+                        shown,
+                        got,
+                        "上面写了字，不导出" if index in inked else "上面没有写字，照样导出",
+                    )
+                    if index in inked:
                         raise DocError(
-                            f"原件第 {source + 1} 页的大小写坏了，导不出来：屏幕上是 {shown[0]:g} × {shown[1]:g}，"
-                            f"写进 PDF 后是 {got[0]:g} × {got[1]:g}"
+                            f"原件第 {source + 1} 页的页面大小或方向写坏了，导出 PDF 后笔迹会错位。可以导出成图片"
                         )
             finally:
                 after.close()

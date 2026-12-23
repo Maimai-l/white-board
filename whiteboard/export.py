@@ -465,7 +465,7 @@ def _doc_pdf(meta, strokes, pages, indices, path: Path) -> bytes:
 
     with tempfile.TemporaryDirectory(prefix="whiteboard-export-") as folder:
         merged = Path(folder) / "merged.pdf"
-        docs.export_pdf(path, strokes, merged, doc=doc, blank_page=blank_page)
+        docs.export_pdf(path, strokes, merged, doc=doc, blank_page=blank_page, wanted=indices)
         if indices == list(range(len(pages))):
             return merged.read_bytes()
         pypdf = docs._pypdf()
