@@ -16,10 +16,14 @@
   不和 MediaBox 取交集，不能直接拿来放笔迹，用 `inkpdf.page_geometry`。改它之后跑 `tests/test_export_odd_pages.py`，里面拿随机写坏的页面和 pdfium 逐个对。
 - **pypdf 读一遍再写出去，页面可能就变了**：写坏的数字（`400.5.5`）、指向不存在的对象，两边读出来不一样。
   写完由 `docs._check_pages` 再用 pdfium 核对（看到哪一块、朝向），写了字的页对不上就报错。
-- **显示 PDF 的页面一律走 `docs.open_page`，不直接 `pdf[index]`**：什么都看不到的页它会改成显示整页，规则和 `inkpdf.page_box` 一样，要改一起改。
+- **画 PDF 的页面走 `docs.shown_page`，只读大小、文字的走 `docs.open_page`，不直接 `pdf[index]`**：什么都看不到的页它会改成显示整页，规则和 `inkpdf.page_box` 一样，要改一起改。
 - **原件的内容流不一定收拾干净**：少写、多写 `Q`，路径、字符串没写完，都会影响接在后面的笔迹。前后加 `q`、`Q` 只对收拾干净的页管用；
   多写的 `Q` 会弹掉我们的 `q`，连原内容都变样。说不准的包成表单（`docs._isolated`）。
   改 `inkpdf.unclosed_states` 之后跑 `tests/test_export_content_state.py`，里面拿随机拼的内容流逐个像素和 pdfium 比。
+- **批注总在页面内容上面，表单域又在别的批注上面**：笔迹写进页面内容会被盖住，写成批注也盖不过表单域。`annots.bake` 把碰到的画进页面。
+  原来的批注要设为隐藏，还要换成空的外观：只隐藏，macOS 的快速查看（qlmanage）照样画；只换空外观，PDFKit 和 poppler 会给高亮这类自己画一份。
+- **pdfium 不建表单环境就不画表单域，也不报错**；建了以后每开一页要把整份文件的表单域过一遍（2000 个约 50 毫秒），所以只给有表单域的页建。
+- **pypdf 的 `dict.get` 不跟着引用走，也不把 null 当成没有**：读原件里的字典用 `annots._get`，或者先判断有没有再用方括号。
 - **原件里几页可能是同一个页对象**：pypdf 整份克隆后写出去只有一份，改了后一页，前一页就没了。`docs._separate_pages` 先把它们分开。
 - **笔迹轮廓的标准只有 `tests/fixtures/outlines/samples.json`**：测试红了改代码，不重新生成样例；什么时候能动样例见旁边的 `make.py`。
 - **反复改坏同一个 .py 再跑测试，要关掉字节码缓存**（`PYTHONDONTWRITEBYTECODE=1` 并删掉 `__pycache__`）：

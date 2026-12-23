@@ -569,6 +569,7 @@ Drop a PDF or an image onto the window, choose 导入 PDF 或图片… (Import P
 The export dialog (see [Export](#export)) uses the board's pages: the original pages chosen at import and the blank pages added, in board order. A PDF keeps the original pages with the ink appended; an image becomes a PDF or a PNG at the chosen resolution; blank pages are exported with the board's background pattern.
 
 - In a PDF, ink is appended as vectors and the original content is not re-encoded. The file grows by a few hundred bytes per stroke; a heavily annotated handout grows by a few hundred KB.
+- Ink written over a form field or an annotation of the original PDF stays on top in the exported PDF. The field or annotation becomes part of the page there and can no longer be edited; the values of form fields remain in the file. Fields and annotations without ink over them are unchanged.
 - Ink in the gap between two pages is assigned to the nearer page; ink outside a page is clipped.
 
 ### Export
@@ -726,6 +727,7 @@ whiteboard/
   docs.py       document boards: reading, rendering and exporting PDFs / images
   doc_pages.py  inserting and deleting blank pages in document boards
   inkpdf.py     ink as PDF vector paths
+  annots.py     annotations and form fields under the ink in exported PDFs
   textpdf.py    text boxes as selectable text in PDFs
   inkraster.py  ink drawn into images (PNG export, image documents)
   pagination.py automatic page frames for export

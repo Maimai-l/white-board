@@ -518,6 +518,7 @@ PDF export appends the ink to each page as a new content stream and leaves the o
 | Opacity | `/ExtGState` entries `/WBa<percent>` with `ca` and `CA`. |
 | Page contents | `/Contents` becomes an array: `q`, original streams, `Q`, ink stream. |
 | Unfinished original content | If the drawing state at the end of the original content is uncertain (a surplus `Q`, an open path, an inline image), the original content is wrapped in a form XObject (`/WBpage`) and the ink follows it. If only `Q` operators are missing, they are added. |
+| Annotations and form fields under the ink | Readers draw annotations above the page contents, so ink in the page contents would be covered. The appearance of each visible annotation that the ink touches (by its rendered shape, not its bounding box) is drawn into the page (`/WBan<object number>`) before the ink. The annotation stays in the file with an empty appearance and the Hidden flag; one with a note (`/Contents`) or a reply is not hidden. Field values are kept. Links, sticky notes, attachments, annotations without an appearance and everything the ink does not touch are unchanged. Code: `whiteboard/annots.py`. |
 | Compression | Ink stream compressed with Flate (zlib level 6). |
 | Rewrite | Each export writes a new file from the original with `PdfWriter(clone_from=...)`, which keeps only reachable objects. |
 

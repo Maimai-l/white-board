@@ -598,7 +598,7 @@ def page_box(page) -> Tuple[Tuple[float, float, float, float], bool]:
     return DEFAULT_BOX, True
 
 
-def _rotation(page) -> int:
+def page_rotation(page) -> int:
     """页面顺时针转多少度（0、90、180、270）。不是 90 的倍数时往 0 取整，和 pdfium 一样。"""
     from pypdf.generic import FloatObject, NumberObject  # noqa: WPS433
 
@@ -617,7 +617,7 @@ def page_geometry(page) -> Tuple[List[float], float, float]:
     """
     from pypdf.generic import RectangleObject  # 局部导入：没装 pypdf 时其余功能照常
 
-    return page_matrix(_rotation(page), RectangleObject(page_box(page)[0]))
+    return page_matrix(page_rotation(page), RectangleObject(page_box(page)[0]))
 
 
 def page_matrix(rotation: int, box) -> Tuple[List[float], float, float]:
