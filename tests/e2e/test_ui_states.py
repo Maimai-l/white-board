@@ -17,6 +17,7 @@ from pathlib import Path
 
 import pytest
 
+from e2e.more import close_more, more_pick, open_more
 from e2e.support import (
     IPAD_UA,
     TABLET_UA,
@@ -41,7 +42,6 @@ BARS = [
     "#historybar",
     "#props",
     "#topleft",
-    "#topright.pill",
 ]
 # 弹出层
 POPUPS = [
@@ -368,13 +368,13 @@ def test_ipad_states(browser, server, size_name):
     wait_online(page)
     page.wait_for_selector("#pk-host .pk-picker", timeout=20000)
     problems = check(page, f"{size_name}-editor")
-    page.tap('#topright button[aria-label="白板设置"]')
-    problems += check(page, f"{size_name}-settings")
-    page.keyboard.press("Escape")
+    open_more(page)
+    problems += check(page, f"{size_name}-more")
+    close_more(page)
     page.tap("#status")
     problems += check(page, f"{size_name}-status")
     page.keyboard.press("Escape")
-    page.tap('#topright button[aria-label="导出"]')
+    more_pick(page, "导出…")
     page.wait_for_selector(".export-card")
     problems += check(page, f"{size_name}-export")
     page.tap('.export-footer button:has-text("取消")')
@@ -388,7 +388,7 @@ def test_ipad_states(browser, server, size_name):
 
 
 def test_tablet_without_picker_states(browser, server):
-    """别的平板：普通工具栏，更多菜单里有手指书写和形状识别。"""
+    """别的平板：普通工具栏，「更多」的内容和笔具盘里的一样。"""
     page = new_page(browser, viewport=(1024, 768), user_agent=TABLET_UA, touch=True)
     page.goto(f"http://127.0.0.1:{server.port}/?role=ipad")
     wait_online(page)
@@ -396,7 +396,7 @@ def test_tablet_without_picker_states(browser, server):
     page.tap('#toolbar button[title="更多"]')
     problems += check(page, "tablet-more")
     page.tap("#stage", position={"x": 500, "y": 300})
-    page.wait_for_selector(".menu", state="detached")
+    page.wait_for_selector(".panel-more", state="detached")
     assert not problems, "\n".join(problems)
 
 
