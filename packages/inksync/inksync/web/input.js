@@ -474,6 +474,18 @@ export class InputController {
     return limits.y1 === undefined || wy <= limits.y1;
   }
 
+  /** 正按着写、擦，或者宿主接管着这一下（拖选区、拖文字框）。 */
+  busy() {
+    return !!(this.draw || this.erase || this.claimed);
+  }
+
+  /** 不等抬笔，就地收尾：写了、擦了的都留下，接管的一下照常结束。 */
+  settle() {
+    this.dropClaim(false);
+    if (this.erase) this.endErase(null);
+    if (this.draw) this.endDraw(null, true);
+  }
+
   /** Pencil 正在写，或者刚抬起不久。 */
   penActive() {
     if (this.draw && this.draw.type === "pen") return true;

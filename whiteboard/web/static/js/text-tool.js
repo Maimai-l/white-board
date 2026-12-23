@@ -195,8 +195,9 @@ export class TextTool {
       if (this.selected && !this.app.state.byId.has(this.selected)) this.select(null);
       else this.renderSelection();
     });
+    // 别的设备换了白板：没同步完的字先写进原来那块
+    app.on("leave", () => this.finish());
     app.on("meta", () => {
-      if (this.session && this.session.board !== app.state.id) this.finish();
       this.next = {};
       this.idle = null;
       this.select(null);
@@ -968,7 +969,6 @@ export class TextTool {
     this.select(null);
     this.session = {
       id: stroke.id,
-      board: this.app.state.id,
       stroke,
       before: before ? stripCache(before) : null,
       sent: !!before,

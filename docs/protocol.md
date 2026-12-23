@@ -121,6 +121,7 @@ Every operation first goes into the outbox and leaves it only when the matching 
 - The outbox is stored in the browser cache (IndexedDB) and restored after a reload.
 - After every `init`, `sync` or `switch`, the client resends the whole outbox in order, each item with its own `board`. An item for another board also carries its `epoch`, which proves that the device has opened that board; see [Operations](#operations).
 - Ink operations that the server rejects are not dropped silently; see [Acknowledgements](#acknowledgements).
+- When a snapshot of another board arrives while the pen is down, the client finishes the stroke first and keeps the messages in order until then. The stroke, the erasing and the text being edited are sent with the `board` they were made on. After 3 seconds without a new sample the client assumes that the pen-up was lost and ends the stroke there.
 - After a snapshot, the client reapplies the pending operations of that board to the local board.
 
 ## Client-to-server messages

@@ -11,6 +11,8 @@ from e2e.screen import ink
 from e2e.support import (
     LIBRARY,
     draw,
+    enable_pk_picker,
+    fire,
     go_offline,
     go_online,
     gone,
@@ -23,6 +25,7 @@ from e2e.support import (
     wait_strokes,
 )
 from e2e.test_chrome import remote_ipad
+from e2e.test_text import EDITOR, TEXT_PK, wait_text
 
 BOARD = "() => whiteboard.state.id"
 UNSENT = '.notice:not(.leaving):has-text("有内容没能同步")'
@@ -149,3 +152,107 @@ def test_ink_for_a_board_deleted_for_good_is_not_dropped_silently(browser, serve
     go_online(ipad)
     wait_board(ipad, new)
     ipad.wait_for_selector(f'{UNSENT}:has-text("那块白板已经彻底删除")')
+
+
+# ----------------------------------------------------- 写到一半换了白板（A1）
+
+HALF = [(300, 300), (360, 340), (420, 300)]
+REST = [(480, 340), (540, 300), (600, 340)]
+
+
+def begin(page, points=HALF):
+    """落笔，写一半，笔还按着。"""
+    fire(page, "down", *points[0])
+    for x, y in points[1:]:
+        fire(page, "move", x, y)
+
+
+def lift(page, points=REST):
+    """接着写完，抬笔。"""
+    for x, y in points:
+        fire(page, "move", x, y)
+    fire(page, "up", *points[-1], pressure=0)
+
+
+def told_to_switch(page, board):
+    """等「换到 ``board``」这条消息到了这台设备（笔还按着，屏幕上可能还没换）。"""
+    page.wait_for_function("(id) => whiteboard.net.boardId === id", arg=board)
+
+
+def x_span(page):
+    """白板上唯一那一笔横向有多宽（世界单位）。"""
+    return page.evaluate(
+        "() => { const x = whiteboard.state.strokes[0].p.filter((_, i) => i % 3 === 0); return Math.max(...x) - Math.min(...x); }"
+    )
+
+
+def test_a_stroke_in_progress_stays_on_its_board_when_the_mac_changes_boards(browser, server):
+    """iPad 写到一半，Mac 新建了一块白板：写完的整笔在原来那块上，新的那块是空的。"""
+    mac, ipad = open_mac(browser, server.port), remote_ipad(browser, server.port)
+    old = current(mac)
+    begin(ipad)
+    new = new_board(mac)
+    told_to_switch(ipad, new)
+    lift(ipad)
+    wait_board(ipad, new)
+    wait_delivered(ipad)
+    assert stroke_count(ipad) == 0 and stroke_count(mac) == 0, "写在原来那块上的，落到了新白板"
+    assert not ink(ipad, (290, 280, 620, 360)), "新白板的屏幕上还画着原来那一笔"
+
+    pick_board(mac, old)
+    wait_strokes(mac, 1)
+    assert x_span(mac) == pytest.approx(300, abs=5), "只剩前半截"
+
+
+def test_an_unfinished_stroke_is_kept_when_the_pen_never_reports_lifting(browser, server):
+    """抬笔的信号丢了：不能一直停在原来那块，已经写的也不能丢。"""
+    mac, ipad = open_mac(browser, server.port), remote_ipad(browser, server.port)
+    old = current(mac)
+    begin(ipad)
+    new = new_board(mac)
+    told_to_switch(ipad, new)
+    wait_board(ipad, new, timeout=10_000)
+    wait_delivered(ipad)
+    assert stroke_count(ipad) == 0
+    pick_board(mac, old)
+    wait_strokes(mac, 1)
+
+
+def test_erasing_in_progress_stays_on_its_board(browser, server):
+    """橡皮擦到一半换了白板：擦的是原来那块上的。"""
+    mac, ipad = open_mac(browser, server.port), remote_ipad(browser, server.port)
+    old = current(mac)
+    write_lines(ipad)
+    wait_strokes(mac, 3)
+    enable_pk_picker(ipad)
+    ipad.click('#pk-host button[aria-label="橡皮擦"]')
+    (x, y), *_ = LINES[0]
+    begin(ipad, [(x, y - 40), (x, y - 20)])
+    new = new_board(mac)
+    told_to_switch(ipad, new)
+    lift(ipad, [(x, y), (x, y + 20)])
+    wait_board(ipad, new)
+    wait_delivered(ipad)
+    pick_board(mac, old)
+    wait_strokes(mac, 2)
+
+
+def test_text_being_typed_stays_on_its_board(browser, server):
+    """iPad 正在打字，Mac 换了白板：没来得及同步的字也在原来那块上。"""
+    mac, ipad = open_mac(browser, server.port), remote_ipad(browser, server.port)
+    old = current(mac)
+    enable_pk_picker(ipad)
+    ipad.click(TEXT_PK)
+    for kind, x, y in (("down", 300, 200), ("move", 420, 250), ("move", 560, 300), ("up", 560, 300)):
+        fire(ipad, kind, x, y)
+    ipad.wait_for_selector(EDITOR)
+    ipad.keyboard.type("第一句")
+    wait_text(mac, "第一句")
+    ipad.evaluate("() => (whiteboard.text.sync = () => {})")  # 换白板时后半句还没到同步的时候
+    ipad.keyboard.type("第二句")
+    new = new_board(mac)
+    wait_board(ipad, new)
+    wait_delivered(ipad)
+    assert stroke_count(ipad) == 0 and stroke_count(mac) == 0, "字落到了新白板"
+    pick_board(mac, old)
+    wait_text(mac, "第一句第二句")

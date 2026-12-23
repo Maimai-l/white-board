@@ -141,6 +141,21 @@ def test_an_embedded_pad_switches_questions_on_one_connection(browser, demo):
     assert pad.evaluate("() => document.getElementById('undo').disabled") is True
 
 
+def test_switching_questions_in_the_middle_of_a_stroke_keeps_it_on_its_own(browser, demo):
+    """笔还按着，页面自己换了题：已经写的那一段归第 1 题，之后的移动不会画到第 2 题上。"""
+    pad = open_demo(browser, demo.port)
+    for kind, x, y in (("down", 100, 300), ("move", 160, 340), ("move", 230, 300)):
+        pad.evaluate(EMBED_FIRE, [EMBED_STAGE, f"pointer{kind}", x, y, 1, 0.6])
+    pad.evaluate("() => document.querySelector(\"[data-question='2']\").click()")
+    pad.wait_for_function("() => pad.board.id === 'q2' && pad.board.data.question === 2")
+    for kind, x, y in (("move", 300, 360), ("up", 300, 360)):
+        pad.evaluate(EMBED_FIRE, [EMBED_STAGE, f"pointer{kind}", x, y, 1, 0.6])
+    pad.wait_for_function("() => pad.status === 'online'")
+    assert pad.evaluate("() => pad.snapshot().strokes.length") == 0
+    assert len(space_strokes(demo, "demo", "q1")) == 1
+    assert space_strokes(demo, "demo", "q2") == []
+
+
 def test_an_embedded_pad_leaves_the_rest_of_the_page_alone(browser, demo):
     """手写板只拦自己区域里的触摸：页面上的输入框照常点得中、打得了字。"""
     pad = open_demo(browser, demo.port)

@@ -701,7 +701,7 @@ REPLAYS: List[Replay] = [
         "late-ink-after-restart",
         "断线期间 Mac 上的应用重开过，断线时写的字照样被拒收（033 的 A2）",
         "packages/inksync/inksync/hub.py",
-        "        return hmac.compare_digest(signature.encode(\"utf-8\"), expected.encode(\"utf-8\"))\n",
+        '        return hmac.compare_digest(signature.encode("utf-8"), expected.encode("utf-8"))\n',
         "        return False\n",
         ["tests/e2e/test_lost_ink.py::test_ink_written_offline_survives_a_restart_of_the_mac_app"],
     ),
@@ -712,6 +712,22 @@ REPLAYS: List[Replay] = [
         "    const held = !!item && !!msg.rejected && this._hold(item, msg.rejected);\n",
         "    const held = false;\n",
         ["tests/e2e/test_lost_ink.py::test_ink_the_mac_refuses_is_kept_and_said_and_sent_later"],
+    ),
+    Replay(
+        "ink-half-stroke-moves",
+        "iPad 写到一半，Mac 换了白板，这一笔落到新白板上（033 的 A1）",
+        "packages/inksync/inksync/web/pad.js",
+        "next !== this.state.id && this.input.busy()",
+        "false",
+        ["tests/e2e/test_lost_ink.py::test_a_stroke_in_progress_stays_on_its_board_when_the_mac_changes_boards"],
+    ),
+    Replay(
+        "ink-text-moves",
+        "iPad 正在打字，Mac 换了白板，字落到新白板上（033 的 A1）",
+        "whiteboard/web/static/js/text-tool.js",
+        '    app.on("leave", () => this.finish());\n    app.on("meta", () => {\n',
+        '    app.on("meta", () => {\n      this.finish();\n',
+        ["tests/e2e/test_lost_ink.py::test_text_being_typed_stays_on_its_board"],
     ),
 ]
 
