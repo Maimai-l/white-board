@@ -137,7 +137,9 @@ const methods = {
     const top = bar.bottom + 8;
     node.style.left = `${left}px`;
     node.style.top = `${top}px`;
-    node.style.maxHeight = `${innerHeight - top - 12}px`;
+    // 设备很多时在面板里滚：下面留到窗口底边；用普通工具栏的设备上留到工具栏，不盖住它
+    const tools = this.toolbar.getBoundingClientRect();
+    node.style.maxHeight = `${(tools.height ? tools.top + 4 : innerHeight) - top - 12}px`;
     node.style.transformOrigin = `${middle - left}px top`;
   },
 

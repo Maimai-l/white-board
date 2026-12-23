@@ -609,6 +609,7 @@ select:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 
 .lib-side {
   flex: 0 0 232px;
+  min-width: 0; /* 文件夹名字再长，边栏也是这么宽（收起时才收得干净） */
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -982,7 +983,7 @@ input.board-name {
 .gallery.library[data-touch="1"] .lib-head > .lib-seg { margin-left: auto; }
 .gallery.library[data-touch="1"] .lib-back { height: 44px; max-width: 260px; margin-left: 0; padding: 0 10px 0 0; font-size: 17px; }
 .gallery.library[data-touch="1"] .lib-back-icon svg { width: 26px; height: 26px; }
-.gallery.library[data-touch="1"] .lib-head .search-box { flex-basis: 240px; flex-shrink: 1; height: 36px; border-radius: 10px; }
+.gallery.library[data-touch="1"] .lib-head .search-box { flex: 1 1 150px; max-width: 240px; height: 36px; border-radius: 10px; }
 .gallery.library[data-touch="1"] .board-search { font-size: 17px; }
 .gallery.library[data-touch="1"] .lib-seg button { width: 40px; height: 32px; }
 .gallery.library[data-touch="1"] .lib-sort,
@@ -1048,7 +1049,7 @@ input.board-name {
 }
 .menu-sep { height: 1px; margin: 5px 8px; background: var(--hairline-soft); }
 /* iPad 上的长按菜单：行高 44 点，字大一号 */
-:root[data-role="ipad"] .menu { min-width: 250px; padding: 0; border-radius: 14px; overflow: hidden; }
+:root[data-role="ipad"] .menu { min-width: 250px; padding: 0; border-radius: 14px; }
 :root[data-role="ipad"] .menu-item { min-height: 44px; padding: 0 16px; border-radius: 0; font-size: 17px; }
 :root[data-role="ipad"] .menu-item:active { background: var(--fill); }
 :root[data-role="ipad"] .menu-sep { height: 7px; margin: 0; background: var(--fill-soft); }
@@ -1343,7 +1344,7 @@ input.board-name {
   border-right: 1px solid var(--hairline);
 }
 .export-main { min-height: 0; display: flex; flex-direction: column; gap: 22px; padding: 20px 28px; overflow-y: auto; }
-.export-title { margin: 0; display: flex; align-items: baseline; gap: 8px; font-size: 15px; font-weight: 600; }
+.export-title { margin: 0; display: flex; white-space: nowrap; align-items: baseline; gap: 8px; font-size: 15px; font-weight: 600; }
 .export-board-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; color: var(--on-surface-variant); }
 .export-pages {
   flex: 1;
@@ -1379,7 +1380,7 @@ input.board-name {
   padding: 4px 18px 18px;
 }
 /* 文档板页多：小缩略图排两列 */
-.export-cards.is-grid { display: grid; grid-template-columns: repeat(2, 1fr); align-content: start; gap: 14px 12px; justify-items: center; }
+.export-cards.is-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: start; gap: 14px 12px; justify-items: center; }
 /* 整张长图的预览、白板文件的卡片：和缩略图那一栏同样的底 */
 .export-panel {
   flex: 1;
@@ -1725,7 +1726,7 @@ input.board-name {
 #topbar .icon-btn.active { background: var(--primary-tint); color: var(--primary); }
 .topbar-title { display: flex; flex-direction: column; margin-left: 8px; min-width: 0; line-height: 1.25; }
 .topbar-name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.topbar-folder { font-size: 11px; font-weight: 400; color: var(--on-surface-variant); }
+.topbar-folder { font-size: 11px; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--on-surface-variant); }
 .topbar-folder[hidden] { display: none; }
 .topbar-spacer { flex: 1; }
 #topbar #topright { position: static; display: flex; gap: 4px; padding: 0; background: none; border: 0; box-shadow: none; }
@@ -1866,6 +1867,7 @@ input.board-name {
   font-weight: 400;
   animation: pop var(--motion);
 }
+.panel > * { flex-shrink: 0; } /* 放不下时面板自己滚，不把里面的行压扁 */
 .panel-section { display: flex; flex-direction: column; gap: 10px; align-self: stretch; }
 .panel-title { margin: 0; font-size: 15px; font-weight: 600; }
 .panel-note { margin: 0; font-size: 12px; color: var(--on-surface-variant); }
@@ -1902,6 +1904,9 @@ a.lib-btn { text-decoration: none; }
   font-size: 13px;
   color: var(--on-surface);
 }
+/* 应用的名字有长有短：下拉框让着左边那句话，放不下时自己截断 */
+.home-row .panel-row-text { flex: 1 0 auto; }
+.home-row .home-select { min-width: 0; text-overflow: ellipsis; }
 /* 权限开关：iOS 那种，开着是强调色 */
 .panel .perm-row input[type="checkbox"]:checked { background: var(--primary); }
 
@@ -2087,6 +2092,10 @@ a.lib-btn { text-decoration: none; }
   pointer-events: none;
 }
 :root[data-chrome="bar"] #notices { left: auto; right: 60px; translate: none; align-items: flex-end; }
+/* iPad 竖着、分屏时一条长消息会压到左上角那一条：排在它下面 */
+@media (max-width: 1170px) {
+  :root:not([data-chrome="bar"]) #notices { top: calc(74px + env(safe-area-inset-top)); }
+}
 #notices:empty { display: none; }
 #notices > .notice { position: relative; top: auto; left: auto; right: auto; transform: none; pointer-events: auto; }
 .notice {
@@ -2099,7 +2108,9 @@ a.lib-btn { text-decoration: none; }
   box-shadow: var(--shadow-2);
   font-size: 13px;
   font-weight: 400;
+  overflow-wrap: anywhere; /* 没有空格的长文件名也折行，不伸出去 */
 }
+.notice > :not(svg) { min-width: 0; }
 :root[data-chrome="bar"] .notice { left: auto; right: 60px; transform: none; }
 .notice svg { width: 18px; height: 18px; }
 
@@ -3143,7 +3154,7 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
 :root[data-chrome="bar"] .gallery.library { background: var(--mac-win); color: var(--mac-text); line-height: 1.35; }
 :root[data-chrome="bar"] .gallery.opening { animation: fade 160ms linear; }
 :root[data-chrome="bar"] .gallery.leaving { animation-timing-function: linear; }
-:root[data-chrome="bar"] .lib-side { box-sizing: border-box; flex-basis: 220px; min-width: 0; padding: 0 10px 10px; background: var(--mac-side); border-right-color: var(--mac-line); }
+:root[data-chrome="bar"] .lib-side { box-sizing: border-box; flex-basis: 220px; padding: 0 10px 10px; background: var(--mac-side); border-right-color: var(--mac-line); }
 /* 红绿灯落在这一条里，返回按钮挨着它；其余的地方能拖动窗口 */
 :root[data-chrome="bar"] .lib-side-top { height: 52px; margin: 0 -10px; padding: 0 8px 0 10px; }
 /* 绿灯画到 78（titlebar.py），返回按钮和它留出 12：再往左就压着绿灯，点不到 */
@@ -3333,8 +3344,8 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
 /* 菜单里的灰色小标题；放不下的菜单在里面滚 */
 .menu-cap { height: 20px; padding: 0 10px; display: flex; align-items: center; font-size: 11px; font-weight: 600; color: var(--mac-text-3); }
 .menu-cap.marked { padding-left: 24px; }
-:root[data-chrome="bar"] .menu { box-sizing: border-box; max-height: calc(100vh - 16px); overflow-y: auto; }
-:root[data-chrome="bar"] .menu > * { flex-shrink: 0; }
+.menu { box-sizing: border-box; max-height: calc(100vh - 16px); overflow: hidden auto; overscroll-behavior: contain; }
+.menu > * { flex-shrink: 0; }
 
 /* 拖着文件经过白板库：盖一层半透的窗口底色，深色外观下也是深的 */
 :root[data-chrome="bar"] .drop-zone.in-library { background: color-mix(in srgb, var(--primary) 6%, color-mix(in srgb, var(--mac-win) 80%, transparent)); }

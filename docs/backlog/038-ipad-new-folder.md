@@ -1,6 +1,6 @@
 # iPad 边栏的新建文件夹改成一整行
 
-状态：进行中（代码在 `claude/ipad-new-folder`，等合并）　　优先：3　　来源：用户 2026-12-23（看配对设计稿时提的）
+状态：完成（随 1.3.1 发布；屏幕键盘要在真 iPad 上看）　　优先：3　　来源：用户 2026-12-23（看配对设计稿时提的）
 
 设计稿：https://claude.ai/artifact/SJNjYvbrxj88Fd1nAUzD6R （iPad 的设置是有文件夹的样子，iPad 还没配对是没有的样子）
 
