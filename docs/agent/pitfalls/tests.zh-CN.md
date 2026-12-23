@@ -55,3 +55,5 @@
 - **真窗口里看深色不用改系统设置**：启动参数加 `-AppleInterfaceStyle Dark`（只影响读设置的地方），
   再在建窗口之前 `NSApplication.setAppearance_` 成 `NSAppearanceNameDarkAqua`。从窗口出现起每几毫秒截一次自己的窗口，
   看正中的颜色怎么变，有没有闪白一看就知道。
+- **量「不随白板数变慢」这类开销用 `time.process_time()`**：钟表时间里有等磁盘写完的时间，CI 共享机器的磁盘一慢，
+  取中位数也会误报（2026-12-23，五次的中位数 133 ms，本机不到 1 ms）。
