@@ -21,7 +21,7 @@ OLD = "买牛奶"
 
 
 def run(coro):
-    return asyncio.run(coro)
+    return asyncio.run(asyncio.wait_for(coro, 60))  # 等的那条消息一直不来时算失败，不卡住
 
 
 def text(words, box=(10, 20, 210, 60), stroke_id="x", **fields):

@@ -19,7 +19,7 @@ from inksync import hub as hub_module
 
 
 def run(coro):
-    return asyncio.run(coro)
+    return asyncio.run(asyncio.wait_for(coro, 60))  # 等的那条消息一直不来时算失败，不卡住
 
 
 def payload(path):
