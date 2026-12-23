@@ -20,7 +20,6 @@
 from __future__ import annotations
 
 import math
-import re
 import zlib
 from typing import Any, Dict, Iterable, List, NamedTuple, Sequence, Set, Tuple
 
@@ -641,67 +640,6 @@ def page_matrix(rotation: int, box) -> Tuple[List[float], float, float]:
         matrix = [1.0, 0.0, 0.0, -1.0, left, bottom + height]
         shown = (width, height)
     return matrix, shown[0], shown[1]
-
-
-# 内容流里要看的记号：字符串、注释、十六进制串、数组和字典的括号，以及单独成词的 q、Q、BI 和画路径的操作符。
-# 词的边界照 pdfium 的字符表：0x80 和 0xFF 也算空白；前面是 / 的是名字，不是操作符
-_BREAK = rb"\x00\t\n\x0c\r \x80\xff()<>\[\]{}%"
-_MARK = re.compile(
-    rb"<<|>>|[(%<\[\]]|(?<![^" + _BREAK + rb"])(?:q|Q|BI|re|[mlcvyh]|W\*?|[fbB]\*?|[FSsn])(?![^/" + _BREAK + rb"])"
-)
-_LINE_END = re.compile(rb"[\r\n]")
-_STRING_MARK = re.compile(rb"\\.|[()]", re.S)
-# 画路径的操作符；画了一半（还没有 f、S、n 这些收尾的）时，后面接着画的东西会和它连成一条
-_PATH = {b"m", b"l", b"c", b"v", b"y", b"h", b"re", b"W", b"W*"}
-
-
-def unclosed_states(content: bytes) -> int | None:
-    """这段内容流结束时还有几个 ``q`` 没有 ``Q``。说不准、或者光补 ``Q`` 收不干净时返回 None。
-
-    返回 None 的：多出来的 ``Q``；内嵌图片（里面是二进制，哪里结束要解码才知道）；没写完的字符串、
-    数组、路径和注释。只有肯定收得干净的才返回数字，所以宁可多返回 None：那时把原内容整个包起来
-    （``docs.export_pdf``），一定是对的，只是多一层。
-    """
-    depth = pos = 0
-    closers: List[bytes] = []
-    path_open = False
-    while True:
-        mark = _MARK.search(content, pos)
-        if mark is None:
-            break
-        token, pos = mark.group(), mark.end()
-        if token == b"(":
-            level = 1
-            while level:
-                paren = _STRING_MARK.search(content, pos)
-                if paren is None:
-                    return None
-                pos = paren.end()
-                level += {b"(": 1, b")": -1}.get(paren.group(), 0)
-        elif token == b"%":
-            end = _LINE_END.search(content, pos)
-            if end is None:
-                return None
-            pos = end.end()
-        elif token == b"<":
-            pos = content.find(b">", pos) + 1
-            if not pos:
-                return None
-        elif token in (b"[", b"<<"):
-            closers.append(b"]" if token == b"[" else b">>")
-        elif token in (b"]", b">>"):
-            if not closers or closers.pop() != token:
-                return None
-        elif token == b"BI" or closers:
-            return None
-        else:
-            if token in (b"q", b"Q"):
-                depth += 1 if token == b"q" else -1
-            else:
-                path_open = token in _PATH
-        if depth < 0:
-            return None
-    return None if closers or path_open else depth
 
 
 def flate(data: bytes) -> bytes:

@@ -727,6 +727,7 @@ whiteboard/
   doc_pages.py  文档板中空白页的插入和删除
   inkpdf.py     将笔迹写为 PDF 矢量路径
   annots.py     导出 PDF 时处理笔迹下面的批注和表单域
+  pagecontent.py  检查 PDF 页面的内容流有没有收尾，笔迹才能接在后面
   textpdf.py    将文字框写为 PDF 中能选中的文字
   inkraster.py  将笔迹画进图片（PNG 导出、图片原件）
   pagination.py 导出用的自动分页

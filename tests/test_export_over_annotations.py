@@ -145,7 +145,9 @@ FIELDS = {
     ),
     "rect-reversed": annotated(field(rect=b"/Rect[300 440 100 400]"), form(), form_fields=b"100 0 R"),
     # 原件的内容没有收拾干净，整个包起来的那种页（B7）
-    "messy-page": annotated(field(), form(), content=BLOCK + b" .5 0 0 .5 0 0 cm Q", form_fields=b"100 0 R"),
+    "messy-page": annotated(
+        field(), form(), content=BLOCK + b" .5 0 0 .5 0 0 cm Q 1 g 0 0 9 9 re f", form_fields=b"100 0 R"
+    ),
     "no-resources": annotated(field(), form(PAINT, b"/BBox[0 0 200 40]"), form_fields=b"100 0 R"),
 }
 
