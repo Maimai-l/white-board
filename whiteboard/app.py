@@ -14,9 +14,9 @@ import sys
 import threading
 import webbrowser
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional
 
-from . import RELEASES_URL, __version__, appmenu, backup, netinfo, profile, resources, sparkle, titlebar
+from . import RELEASES_URL, __version__, appmenu, backup, netinfo, profile, resources, sparkle, startup, titlebar
 from .config import Config
 from .runner import ServerThread
 from .server import list_apps, running_build
@@ -30,6 +30,9 @@ UPDATE_MESSAGES = {
     "unavailable": "这个版本不能自动更新",
 }
 
+# 启动超过这么多秒还没好（在备份很大的白板库、存储目录正被另一个应用占着），先开窗口说一声
+PATIENCE = 1.0
+
 
 class NativeApi:
     """暴露给网页的本地能力（保存文件、选目录、打开浏览器）。"""
@@ -38,8 +41,25 @@ class NativeApi:
         self.config = config
         self.server = server
         self.window = None
+        self._changing = threading.Lock()  # 换存储目录期间拿着
+        self._unsaid: List[Any] = []  # 等页面载入后显示的消息
         # 更新全由 Sparkle 负责（打包好的应用才有）；从源码运行时用 git 更新
         self.sparkle = sparkle.Updater(config)
+
+    # 下划线开头的方法 pywebview 不暴露给网页
+
+    def _current_server(self) -> ServerThread:
+        """现在用着的服务端。正在换存储目录时等它换完；谁都不要把返回值留着以后用。"""
+        with self._changing:
+            return self.server
+
+    def _say(self, text: Any) -> None:
+        """页面载入之后显示一条消息。``text`` 是一句，或者几行的列表。"""
+        self._unsaid.append(text)
+
+    def _on_loaded(self) -> None:
+        while self._unsaid:
+            _message(self.window, self._unsaid.pop(0))
 
     # ------------------------------------------------------------------ 信息
 
@@ -62,7 +82,7 @@ class NativeApi:
 
     # ------------------------------------------------------------------ 更新
 
-    # 下划线开头的方法 pywebview 不暴露给网页：这两个只给菜单栏用
+    # 只给菜单栏用
 
     def _menu_check_update(self) -> None:
         """应用菜单里的「检查更新…」：交给 Sparkle；交不了就在窗口里提示一句。"""
@@ -227,28 +247,38 @@ class NativeApi:
         new_dir = result if isinstance(result, str) else result[0]
         if str(new_dir) == str(self.config.data_dir):
             return str(new_dir)
+        with self._changing:
+            return self._change_data_dir(new_dir)
+
+    def _change_data_dir(self, new_dir: str) -> Optional[str]:
         old_dir = self.config.data_dir
         advertise, bonjour = self.server.advertise, self.server.bonjour
-        self.config.data_dir = new_dir
         self.server.stop()
-        server = ServerThread(self.config, advertise=advertise, bonjour=bonjour)
-        try:
-            server.start()
-        except Exception:  # noqa: BLE001 - 新目录用不了就退回原来的，不能让服务端就此停着
-            log.exception("换存储目录失败，退回 %s", old_dir)
-            self.config.data_dir = old_dir
+        for data_dir in (new_dir, old_dir):
+            self.config.data_dir = data_dir
             server = ServerThread(self.config, advertise=advertise, bonjour=bonjour)
-            server.start()
+            try:
+                server.start()
+            except Exception as exc:  # noqa: BLE001 - 新目录用不了就退回原来的，不能让服务端就此停着
+                log.warning(
+                    "app._change_data_dir：在 %s 起不来，%s", data_dir, "退回原来的" if data_dir is new_dir else "放弃"
+                )
+                reason = startup.explain("app._change_data_dir", exc)
+                self._say(reason.splitlines())
+                continue
             self.server = server
+            for text in server.notices:
+                self._say(text)
             if self.window is not None:
-                self.window.load_url(f"http://127.0.0.1:{server.port}/?role=mac")
-            return None
-        # 新目录真的用上了才写进配置
-        self.config.save()
-        self.server = server
-        if self.window is not None:
-            self.window.load_url(f"http://127.0.0.1:{server.port}/?role=mac")
-        return str(self.config.data_dir)
+                self.window.load_url(page_url(server.port))
+            if data_dir is old_dir:
+                return None
+            # 新目录真的用上了才写进配置
+            self.config.save()
+            return str(self.config.data_dir)
+        self._unsaid.clear()
+        self.window.load_html(_error_page(reason, main=True))
+        return None
 
     def open_data_dir(self) -> bool:
         path = self.config.data_dir
@@ -278,8 +308,9 @@ class FileOpener:
     再按顺序打开。每个文件都放进网页当前所在的文件夹，和拖进窗口相同。
     """
 
-    def __init__(self, server: ServerThread):
-        self.server = server
+    def __init__(self, current_server: Callable[[], ServerThread]):
+        # 每次用的时候再问：换了存储目录就是另一个服务端（033 的 B6）
+        self.current_server = current_server
         self.window = None
         self._pending: list = []
         self._ready = False
@@ -309,7 +340,7 @@ class FileOpener:
             try:
                 if Path(path).suffix.lower() == ".pdf" and self._choose_pages(path):
                     continue
-                self.server.open_file(path, self._folder())
+                self.current_server().open_file(path, self._folder())
             except OpenFileError as exc:
                 log.warning("app.FileOpener 打不开 %s：%s", path, exc)
                 self._message(f"打不开 {Path(path).name}")
@@ -320,7 +351,7 @@ class FileOpener:
     def _choose_pages(self, path: str) -> bool:
         """多于一页的 PDF：在服务端暂存，让页面弹出导入对话框选页（和拖进窗口一样）。
         交给页面了返回 True；只有一页、或者页面不在时返回 False，照旧直接建板。"""
-        staged = self.server.stage_file(path)
+        staged = self.current_server().stage_file(path)
         if len(staged.get("pages") or []) <= 1 or self.window is None:
             return False
         folder = self._folder()
@@ -337,10 +368,15 @@ class FileOpener:
         return folder if isinstance(folder, str) else ""
 
     def _message(self, text: str) -> None:
-        try:
-            self.window.evaluate_js(f"whiteboard.ui.message({json.dumps(text, ensure_ascii=False)}, 'close', 6000)")
-        except Exception:  # noqa: BLE001
-            log.warning("%s", text)
+        _message(self.window, text)
+
+
+def _message(window: Any, text: Any) -> None:
+    """在页面上显示一条消息：一句，或者几行的列表。"""
+    try:
+        window.evaluate_js(f"whiteboard.ui.message({json.dumps(text, ensure_ascii=False)}, 'close', 6000)")
+    except Exception as exc:  # noqa: BLE001 - 页面没准备好，至少留在日志里
+        log.warning("app._message：没能显示 %s：%s", text, exc)
 
 
 def install_open_files_handler(callback) -> bool:
@@ -371,15 +407,24 @@ def install_open_files_handler(callback) -> bool:
     return True
 
 
-def _error_page(message: str) -> str:
+def _page(title: str, lines: List[str], main: bool) -> str:
+    """只有几句话的页面。``main`` 是显示在主窗口里：它没有系统标题栏（window_options），
+    上面让出红绿灯那一条，整页都能拖动窗口。"""
     import html
 
+    body = "<body class='pywebview-drag-region'" if main else "<body"
+    top = titlebar.BAR_HEIGHT if main else 28
     return (
-        "<!doctype html><meta charset='utf-8'><body style='font:15px -apple-system,sans-serif;"
-        "padding:28px;color:#1b1b1f;background:#fdfbff'><h3 style='margin-top:0'>白板没有启动</h3>"
-        + "".join(f"<p>{html.escape(line)}</p>" for line in message.splitlines())
+        f"<!doctype html><meta charset='utf-8'>{body} style='margin:0;min-height:100vh;box-sizing:border-box;"
+        f"font:15px -apple-system,sans-serif;padding:{top}px 28px 28px;color:#1b1b1f;background:#fdfbff'>"
+        f"<h3 style='margin-top:0'>{html.escape(title)}</h3>"
+        + "".join(f"<p>{html.escape(line)}</p>" for line in lines)
         + "</body>"
     )
+
+
+def _error_page(message: str, main: bool = False) -> str:
+    return _page("白板没有启动", message.splitlines(), main)
 
 
 def _decode_data_url(data_url: str) -> Optional[bytes]:
@@ -395,6 +440,11 @@ def _decode_data_url(data_url: str) -> Optional[bytes]:
         return None
 
 
+def page_url(port: int, platform: str = sys.platform) -> str:
+    """主窗口里打开的地址。Mac 上 window=inset 让页面给红绿灯让出位置。"""
+    return f"http://127.0.0.1:{port}/?role=mac" + ("&window=inset" if platform == "darwin" else "")
+
+
 def window_options(port: int, platform: str = sys.platform) -> Dict[str, Any]:
     """主窗口的参数。
 
@@ -405,7 +455,7 @@ def window_options(port: int, platform: str = sys.platform) -> Dict[str, Any]:
     """
     mac = platform == "darwin"
     return {
-        "url": f"http://127.0.0.1:{port}/?role=mac" + ("&window=inset" if mac else ""),
+        "url": page_url(port, platform),
         "width": 1280,
         "height": 860,
         "min_size": (800, 560),
@@ -430,28 +480,54 @@ def run(
     if advertise is None:
         advertise = netinfo.mdns_default()
     server = ServerThread(config, advertise=advertise, bonjour=bonjour)
+    server.begin()
     try:
-        server.start()
-    except backup.BackupError as exc:
-        # 1.0.x 的存储目录要转换格式，转换前的备份没做成：不启动，告诉用户原因
-        log.error("%s", exc)
-        webview.create_window("白板", html=_error_page(str(exc)), width=520, height=260)
+        ready = server.ready_within(PATIENCE)
+    except Exception as exc:  # noqa: BLE001 - 不管什么原因，都要让用户看到
+        reason = startup.explain("app.run", exc)
+        webview.create_window("白板", html=_error_page(reason), width=520, height=260)
         webview.start()
         return
-    config.save()
-    opener = FileOpener(server)
+    api = NativeApi(config, server)
+    opener = FileOpener(api._current_server)
     install_open_files_handler(opener.open)
 
-    api = NativeApi(config, server)
     if sys.platform == "darwin":
         # 拖动区域只认直接点在它上面的（顶栏的空白处），点在顶栏里的按钮上不拖窗口
         webview.settings["DRAG_REGION_DIRECT_TARGET_ONLY"] = True
-    window = webview.create_window("白板", js_api=api, **window_options(server.port))
+    options = window_options(server.port)
+    if not ready:
+        log.info("app.run：%s 秒还没就绪，先开窗口等", PATIENCE)
+        del options["url"]
+        options["html"] = _page("正在打开白板…", ["升级后第一次打开要先备份"] if server.backing_up else [], main=True)
+    window = webview.create_window("白板", js_api=api, **options)
     titlebar.install(window)
     api.window = window
     opener.window = window
-    window.events.loaded += opener.on_loaded
     api.sparkle.remember_channel()
+
+    def _on_ready() -> None:
+        config.save()
+        for text in server.notices:
+            api._say(text)
+        window.events.loaded += api._on_loaded
+        window.events.loaded += opener.on_loaded
+
+    def _wait_until_ready() -> None:
+        try:
+            server.start()
+        except backup.BackupCancelled:  # 忽略：等的时候用户关了窗口
+            return
+        except Exception as exc:  # noqa: BLE001 - 同上
+            window.load_html(_error_page(startup.explain("app.run", exc), main=True))
+            return
+        # 说明页自己的 loaded 过去以后再挂，不然会当成白板的页面
+        window.events.loaded.wait(10)
+        _on_ready()
+        window.load_url(page_url(server.port))
+
+    if ready:
+        _on_ready()
 
     def _on_closing() -> None:
         try:
@@ -470,6 +546,8 @@ def run(
 
             about = appmenu.about_options(__version__, running_build(), RELEASES_URL, str(resources.log_path()))
             AppHelper.callAfter(appmenu.tidy_app_menu, about)
+        if not ready:
+            _wait_until_ready()
 
     try:
         webview.start(

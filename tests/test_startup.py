@@ -1,0 +1,388 @@
+"""启动：起不来时窗口里写着原因，慢的时候先开窗口；换了存储目录以后处处用新的服务端
+（docs/backlog/033-silent-data-loss.md 的 A4、A15、B6）。
+
+窗口用假的 pywebview 代替，其余都是真的：真的服务端、真的端口、真的文件。真窗口在发版检查表里看。
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import socket
+import subprocess
+import sys
+import threading
+import types
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+import run as run_py
+from whiteboard import app, backup, runner, startup
+from whiteboard.config import Config
+from whiteboard.runner import ServerThread
+
+ROOT = Path(__file__).resolve().parents[1]
+PATHS = os.pathsep.join([str(ROOT), str(ROOT / "packages" / "inksync")])
+
+
+class Event:
+    def __init__(self):
+        self.handlers = []
+        self.flag = threading.Event()
+
+    def __iadd__(self, handler):
+        self.handlers.append(handler)
+        return self
+
+    def set(self):
+        self.flag.set()
+        for handler in list(self.handlers):
+            handler()
+
+    def wait(self, timeout=None):
+        return self.flag.wait(timeout)
+
+
+class Window:
+    """记下打开过的地址、页面和脚本；``changed`` 在每次变化时通知。"""
+
+    def __init__(self, title, options):
+        self.options = options
+        self.native = None
+        self.shown = []  # 依次显示过的地址或 HTML
+        self.messages = []
+        self.answer = None  # 下一次选文件夹对话框的结果
+        self.events = types.SimpleNamespace(loaded=Event(), closing=Event())
+        self.changed = threading.Condition()
+
+    def _show(self, content):
+        with self.changed:
+            self.shown.append(content)
+            self.changed.notify_all()
+        self.events.loaded.set()
+
+    load_url = _show
+
+    def load_html(self, html, base_uri=""):
+        self._show(html)
+
+    def evaluate_js(self, script):
+        with self.changed:
+            if script.startswith("whiteboard.ui.message("):
+                self.messages.append(script)
+            self.changed.notify_all()
+        return "" if "dropFolder" in script else None
+
+    def create_file_dialog(self, *args, **kwargs):
+        return self.answer
+
+    def until(self, ready, what):
+        with self.changed:
+            assert self.changed.wait_for(ready, 20), f"等不到：{what}；显示过 {self.shown}，消息 {self.messages}"
+
+
+@pytest.fixture
+def desktop(monkeypatch):
+    """假的 pywebview。``desktop.use(window)`` 是用户在窗口打开期间做的事，做完就关窗口。"""
+    module = types.ModuleType("webview")
+    module.windows, module.settings = [], {}
+    module.SAVE_DIALOG, module.FOLDER_DIALOG = 30, 20
+    module.use = lambda window: None
+
+    def create_window(title, **options):
+        module.windows.append(Window(title, options))
+        return module.windows[-1]
+
+    def start(started=None, **options):
+        window = module.windows[-1]
+        window._show(window.options.get("html") or window.options["url"])
+        background = threading.Thread(target=started or (lambda: None))
+        background.start()
+        module.use(window)
+        window.events.closing.set()
+        background.join(20)
+
+    module.create_window, module.start = create_window, start
+    menu = types.ModuleType("webview.menu")
+    menu.Menu = menu.MenuAction = lambda *args: args
+    monkeypatch.setitem(sys.modules, "webview", module)
+    monkeypatch.setitem(sys.modules, "webview.menu", menu)
+    return module
+
+
+def make_config(tmp_path, port, name="data"):
+    config = Config(path=tmp_path / "config.json")
+    config.data_dir = tmp_path / name
+    config.port = port
+    return config
+
+
+def boards(url):
+    base = url.split("/?")[0]
+    with urllib.request.urlopen(f"{base}/api/boards", timeout=10) as response:
+        return json.loads(response.read())["boards"]
+
+
+def start_app(config):
+    app.run(config, advertise=False, bonjour=False)
+
+
+# ------------------------------------------------------------------ 起不来
+
+
+def only_window(desktop):
+    assert len(desktop.windows) == 1
+    return desktop.windows[0].shown[-1]
+
+
+def test_an_unusable_storage_folder_is_explained_in_a_window(tmp_path, desktop, caplog):
+    """存储目录在没接上的外置盘里（这里是同名的文件）：窗口里说是哪个目录、能怎么办。"""
+    (tmp_path / "disk").write_text("不是文件夹", "utf-8")
+    config = make_config(tmp_path, 8501, "disk/白板")
+    start_app(config)
+    page = only_window(desktop)
+    assert "白板没有启动" in page and "接好磁盘或检查权限后重新打开白板" in page
+    assert str(config.data_dir) in page
+    assert "startup.storage_error" in caplog.text
+
+
+def test_a_storage_folder_without_permission_to_write_is_explained(tmp_path, desktop, monkeypatch):
+    config = make_config(tmp_path, 8502)
+
+    def refuse(*args, **kwargs):
+        raise PermissionError(13, "Permission denied", str(config.data_dir / "boards"))
+
+    monkeypatch.setattr(runner, "create_app", refuse)
+    start_app(config)
+    assert "检查权限" in only_window(desktop)
+
+
+def test_no_free_port_is_explained_in_a_window(tmp_path, desktop, monkeypatch):
+    monkeypatch.setattr(runner, "PORT_ATTEMPTS", 2)
+    port = 8518
+    with socket.create_server(("0.0.0.0", port)), socket.create_server(("0.0.0.0", port + 1)):
+        start_app(make_config(tmp_path, port))
+    page = only_window(desktop)
+    assert f"端口 {port} 到 {port + 1} 都被占用" in page and "退出占用它们的应用后重新打开白板" in page
+
+
+def test_an_unexpected_failure_points_to_the_log(tmp_path, desktop, monkeypatch, caplog):
+    def broken(*args, **kwargs):
+        raise KeyError("想不到的错")
+
+    monkeypatch.setattr(runner, "create_app", broken)
+    start_app(make_config(tmp_path, 8504))
+    page = only_window(desktop)
+    assert "启动时出错" in page and "Whiteboard.log" in page
+    assert "想不到的错" not in page and "想不到的错" in caplog.text
+
+
+def test_the_command_line_explains_a_failure_instead_of_crashing(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(run_py, "Config", lambda: Config(path=tmp_path / "config.json"))
+    (tmp_path / "disk").write_text("不是文件夹", "utf-8")
+    code = run_py.main(["--headless", "--no-mdns", "--port", "8505", "--data-dir", str(tmp_path / "disk" / "白板")])
+    assert code == 1
+    assert "接好磁盘或检查权限后重新打开白板" in capsys.readouterr().err
+
+
+class Busy(RuntimeError):
+    """和 inksync.dirlock.StorageBusyError 一样：说明就是给用户看的两行。"""
+
+
+def test_a_storage_folder_in_use_by_another_instance_is_explained(tmp_path, desktop, monkeypatch):
+    """另一个白板正开着这个目录：说明原因就退出，备份也没有做。"""
+
+    def acquire(root):
+        raise Busy("这些白板正在别处打开\n先退出另一个窗口或另一台电脑上的白板再重新打开")
+
+    lock = types.SimpleNamespace(acquire=acquire, StorageBusyError=Busy)
+    monkeypatch.setattr(startup, "dirlock", lock)
+    config = make_config(tmp_path, 8506)
+    (config.data_dir / "boards").mkdir(parents=True)
+    (config.data_dir / "boards" / "abc.wbz").write_bytes(b"x")
+    start_app(config)
+    page = only_window(desktop)
+    assert "<p>这些白板正在别处打开</p>" in page and "<p>先退出另一个窗口" in page
+    assert not (config.data_dir / "backups").exists()
+
+
+@pytest.mark.skipif(not importlib.util.find_spec("inksync.dirlock"), reason="目录锁还没合进来（claude/storage-safety）")
+def test_a_second_process_on_the_same_folder_explains_itself(tmp_path, monkeypatch, capsys):
+    """真的起第二个进程占着目录。"""
+    folder = tmp_path / "data"
+    folder.mkdir()
+    holder = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            "import sys; from pathlib import Path; from inksync import dirlock\n"
+            "lock = dirlock.acquire(Path(sys.argv[1])); print('held', flush=True); sys.stdin.read()",
+            str(folder),
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+        env={**os.environ, "PYTHONPATH": PATHS},
+    )
+    try:
+        assert holder.stdout.readline().strip() == "held"
+        monkeypatch.setattr(run_py, "Config", lambda: Config(path=tmp_path / "config.json"))
+        assert run_py.main(["--headless", "--no-mdns", "--port", "8507", "--data-dir", str(folder)]) == 1
+        assert "这些白板正在别处打开" in capsys.readouterr().err
+    finally:
+        holder.stdin.close()
+        holder.wait(10)
+
+
+# ------------------------------------------------------------------ 启动得慢
+
+
+def slow_backup(monkeypatch, outcome=None):
+    """备份停住，直到返回的事件被触发；``outcome`` 是之后抛出的异常。"""
+    go = threading.Event()
+
+    def wait(config, version, tell, cancelled):
+        assert go.wait(20)
+        if outcome is not None:
+            raise outcome
+
+    monkeypatch.setattr(backup, "backup_if_upgraded", wait)
+    monkeypatch.setattr(app, "PATIENCE", 0.05)
+    return go
+
+
+def test_a_long_backup_shows_a_window_first_and_then_the_boards(tmp_path, desktop, monkeypatch):
+    go = slow_backup(monkeypatch)
+
+    def use(window):
+        assert "正在打开白板…" in window.shown[0] and "升级后第一次打开要先备份" in window.shown[0]
+        go.set()
+        window.until(lambda: len(window.shown) == 2, "白板的页面")
+        assert boards(window.shown[1])
+
+    desktop.use = use
+    start_app(make_config(tmp_path, 8511))
+    assert len(desktop.windows) == 1
+
+
+def test_a_failure_after_a_long_backup_is_explained_in_the_same_window(tmp_path, desktop, monkeypatch):
+    go = slow_backup(monkeypatch, backup.BackupError("升级前没能备份白板\n第二行"))
+
+    def use(window):
+        go.set()
+        window.until(lambda: len(window.shown) == 2, "失败的说明")
+
+    desktop.use = use
+    start_app(make_config(tmp_path, 8512))
+    assert "升级前没能备份白板" in only_window(desktop)
+
+
+def test_a_skipped_backup_is_mentioned_once_the_page_is_there(tmp_path, desktop, monkeypatch):
+    def skip(config, version, tell, cancelled):
+        tell("因磁盘空间不足没有备份白板")
+
+    monkeypatch.setattr(backup, "backup_if_upgraded", skip)
+    desktop.use = lambda window: window.until(lambda: window.messages, "没有备份的消息")
+    start_app(make_config(tmp_path, 8513))
+    assert "因磁盘空间不足没有备份白板" in desktop.windows[0].messages[0]
+
+
+# ------------------------------------------------------------------ 换存储目录
+
+
+@pytest.fixture
+def finder(monkeypatch):
+    """访达把文件交给应用时调用的函数。"""
+    box = []
+    monkeypatch.setattr(app, "install_open_files_handler", lambda callback: box.append(callback) or True)
+    return lambda *paths: box[0]([str(path) for path in paths])
+
+
+def a_picture(folder):
+    image = pytest.importorskip("PIL.Image")
+    path = folder / "照片.png"
+    image.new("RGB", (40, 30), (200, 200, 200)).save(path)
+    return path
+
+
+def has_board(url, name):
+    return any(meta["name"] == name for meta in boards(url))
+
+
+def test_files_from_finder_open_after_changing_the_storage_folder(tmp_path, desktop, finder):
+    config = make_config(tmp_path, 8514)
+    picture = a_picture(tmp_path)
+
+    def use(window):
+        window.answer = [str(tmp_path / "新目录")]
+        assert window.options["js_api"].choose_data_dir() == str(tmp_path / "新目录")
+        finder(picture)
+        wait_for_open_files()
+        assert window.messages == []
+        assert has_board(window.shown[-1], "照片")
+
+    desktop.use = use
+    start_app(config)
+    assert list((tmp_path / "新目录" / "docs").glob("*.png"))
+    assert not list((tmp_path / "data" / "docs").glob("*.png"))
+
+
+def test_a_file_opened_while_the_storage_folder_changes_goes_to_the_new_one(tmp_path, desktop, finder, monkeypatch):
+    picture = a_picture(tmp_path)
+    real_start = ServerThread.start
+
+    def use(window):
+        def start(server, *args, **kwargs):
+            finder(picture)  # 旧的已经停了，新的还没起来
+            return real_start(server, *args, **kwargs)
+
+        monkeypatch.setattr(ServerThread, "start", start)
+        window.answer = [str(tmp_path / "新目录")]
+        window.options["js_api"].choose_data_dir()
+        wait_for_open_files()
+        assert has_board(window.shown[-1], "照片")
+
+    desktop.use = use
+    start_app(make_config(tmp_path, 8515))
+
+
+def test_a_folder_that_cannot_be_used_keeps_the_old_one_and_says_so(tmp_path, desktop, finder):
+    (tmp_path / "file").write_text("不是文件夹", "utf-8")
+    picture = a_picture(tmp_path)
+
+    def use(window):
+        window.answer = [str(tmp_path / "file")]
+        assert window.options["js_api"].choose_data_dir() is None
+        assert any("打不开" in message for message in window.messages)
+        finder(picture)
+        wait_for_open_files()
+        assert has_board(window.shown[-1], "照片")
+
+    desktop.use = use
+    config = make_config(tmp_path, 8516)
+    start_app(config)
+    assert Config(path=config.path).data_dir == tmp_path / "data"
+
+
+def test_the_page_keeps_room_for_the_window_buttons_after_changing_the_folder(tmp_path, desktop, monkeypatch):
+    """Mac 窗口的地址里有 window=inset；换目录后重新载入的地址以前没带，红绿灯盖在顶栏上。"""
+    address = app.page_url
+    monkeypatch.setattr(app, "page_url", lambda port, platform="darwin": address(port, "darwin"))
+
+    def use(window):
+        window.answer = [str(tmp_path / "新目录")]
+        window.options["js_api"].choose_data_dir()
+        assert window.shown[-1].endswith("/?role=mac&window=inset")
+
+    desktop.use = use
+    start_app(make_config(tmp_path, 8517))
+
+
+def wait_for_open_files():
+    """等 FileOpener 的后台线程做完。"""
+    for thread in [t for t in threading.enumerate() if t.name == "open-files"]:
+        thread.join(20)
+        assert not thread.is_alive()

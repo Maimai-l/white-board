@@ -503,16 +503,3 @@ def test_converting_a_1x_store_refuses_to_start_without_a_backup(tmp_path, monke
     assert (config.data_dir / "index.json").exists() and not (config.data_dir / "index.sqlite").exists()
     monkeypatch.undo()
     assert backup.backup_if_upgraded(config, "1.1.0") is not None
-
-
-def test_only_the_latest_backups_are_kept(tmp_path):
-    from whiteboard import backup
-
-    config = Config(path=tmp_path / "config.json")
-    config.data_dir = tmp_path / "data"
-    BoardStore(config.data_dir)
-    for i in range(backup.KEEP + 3):
-        assert backup.backup_if_upgraded(config, f"1.0.{i}") is not None
-    kept = sorted(p.name for p in (config.data_dir / "backups" / "upgrade").iterdir())
-    assert len(kept) == backup.KEEP
-    assert kept[-1].endswith(f"1.0.{backup.KEEP + 2}")

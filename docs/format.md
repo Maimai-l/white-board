@@ -421,14 +421,17 @@ The application writes two kinds of backups inside the storage directory.
 
 | Directory | When | Content | Retention |
 | --- | --- | --- | --- |
-| `backups/upgrade/<time>.<ns>_<old>_to_<new>/` | First start after a version change (upgrade or downgrade), before any board is opened | `boards/`, `index.json`, `index.sqlite`, `space.json` and `spaces/` (whichever exist) | Latest 5 |
+| `backups/upgrade/<time>.<ns>_<old>_to_<new>/` | First start after a version change (upgrade or downgrade), before any board is opened | `boards/`, `docs/`, `index.json`, `index.sqlite`, `space.json` and `spaces/` (whichever exist) | Latest 5, plus the first one of each of the last 7 days and the last 8 weeks that have backups |
 | `backups/locked/` | Before a read-only board is unlocked | The original `.wbz` file | Not pruned |
 
-- `docs/` is not backed up: the application never modifies the originals.
+- To restore, copy the whole content of a backup into an empty directory, then select it as the storage directory in the board settings (or open it with `run.py --data-dir`). If the backup has no `docs/`, also copy `docs/` from the original storage directory or from another backup; otherwise document boards have no pages.
+- A backup with `docs/` contains all originals of that time. A backup has no `docs/` in three cases: it was written before 1.3.1, the originals did not fit on the disk, or the disk does not support hard links and the originals have moved to a newer backup. `docs/staging/` is not backed up.
+- `.wbz` files and originals whose size and modification time match the previous backup are shared with it through hard links. Other files are cloned on APFS. Where cloning is not possible, originals are hard-linked to the files in the storage directory and board files are copied. On a disk without hard links (for example exFAT), the `docs/` folder of the previous backup moves into the new one, so the originals take up at most one additional copy.
 - `thumbs/` is not backed up: thumbnails are regenerated.
 - No upgrade backup is taken when `boards/` is empty.
-- An upgrade backup is first written to `.partial-<name>` and renamed when complete.
-- If the upgrade backup fails, startup continues and the backup is retried at the next start. Exception: a storage directory still in the 1.0.x format (with `index.json` and without `index.sqlite`) must be converted first; then a failed backup stops the start and the reason is shown.
+- An upgrade backup is first written to `.partial-<name>` and renamed when complete; an old backup is renamed that way before it is deleted. Directories starting with `.partial-` are incomplete and are removed at the next backup. Directories whose name does not start with a time are never removed.
+- The backup does not count towards the startup time limit; if it takes long, the Mac app first shows a window that says so. A file is not copied if less than 200 MB would remain free on the disk.
+- If the upgrade backup fails, startup continues with a message and the backup is retried at the next start. If only the originals do not fit, the backup is kept without `docs/` and a message is shown. Exception: a storage directory still in the 1.0.x format (with `index.json` and without `index.sqlite`) must be converted first; then a failed backup stops the start and the reason is shown.
 
 ## Reading 1.0.x files
 

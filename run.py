@@ -69,11 +69,18 @@ def main(argv: list[str] | None = None) -> int:
     bonjour = False if args.no_bonjour else None
 
     if args.headless:
+        from whiteboard import startup
         from whiteboard.netinfo import candidate_urls
         from whiteboard.runner import ServerThread
 
         server = ServerThread(config, advertise=advertise, bonjour=bonjour)
-        server.start()
+        try:
+            server.start()
+        except Exception as exc:  # noqa: BLE001 - 不管什么原因，都说清楚
+            print("白板没有启动\n" + startup.explain("run.main", exc), file=sys.stderr)
+            return 1
+        for notice in server.notices:
+            print(notice, file=sys.stderr)
         print("白板服务已启动：")
         for url in candidate_urls(server.port):
             print(f"  {url}")

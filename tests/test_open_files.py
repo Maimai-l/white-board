@@ -228,7 +228,7 @@ def test_files_opened_before_the_page_loads_wait_for_it(tmp_path, caplog):
     from whiteboard.app import FileOpener
 
     server = _FakeServer(fail={"/tmp/b.pdf"})
-    opener = FileOpener(server)
+    opener = FileOpener(lambda: server)
     opener.window = _FakeWindow()
     opener.open(["/tmp/a.png", "/tmp/b.pdf", "/tmp/c.wbz"])
     assert server.opened == []  # 网页还没加载完，先排队
@@ -247,7 +247,7 @@ def test_a_pdf_of_several_pages_from_finder_opens_the_import_dialog():
     from whiteboard.app import FileOpener
 
     server = _FakeServer(pages={"/tmp/书.pdf": 12})
-    opener = FileOpener(server)
+    opener = FileOpener(lambda: server)
     opener.window = _FakeWindow()
     opener.on_loaded()
     opener.open(["/tmp/书.pdf", "/tmp/单页.pdf"])

@@ -648,7 +648,7 @@ boards-data/
 
 ### 备份
 
-版本变更后首次启动时，应用先将 `boards/`、`index.sqlite`、`space.json` 和 `spaces/`（存在的才复制）复制到 `backups/upgrade/<时间>_<旧版本>_to_<新版本>/`，然后才处理其他文件。只保留最近 5 份。
+版本变更后首次启动时，应用先将 `boards/`、`docs/`、`index.sqlite`、`space.json` 和 `spaces/`（存在的才复制）复制到 `backups/upgrade/<时间>_<旧版本>_to_<新版本>/`，然后才处理其他文件。没有变化的文件只存一份。保留最近 5 份，加上最近 7 个有备份的日期和 8 个有备份的星期中各自最早的一份。恢复方法见 [docs/format.zh-CN.md](docs/format.zh-CN.md#备份)。
 
 从 1.0.x 升级到 1.1 时，存储目录要先转换（见 [docs/format.zh-CN.md](docs/format.zh-CN.md#读取-10x-的文件)），这时备份失败就不启动，并显示原因。不支持用 1.0.x 打开 2.0 转换过的存储目录；需要回到 1.0.x 时，使用 `backups/upgrade/` 中的副本。
 

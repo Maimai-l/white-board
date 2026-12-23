@@ -17,7 +17,9 @@ CI runs only Chromium and WebKit on Linux. Apple Pencil input, iPadOS Safari, th
 
 ### Upgrade
 
-- [ ] Install the prerelease and open it for the first time. The storage directory contains `backups/upgrade/<time>_<old version>_to_<new version>/` with `boards/` inside, plus whichever of `index.json` (when upgrading from 1.0.x), `index.sqlite`, `space.json` and `spaces/` exist.
+- [ ] Install the prerelease and open it for the first time. The storage directory contains `backups/upgrade/<time>_<old version>_to_<new version>/` with `boards/` inside, plus whichever of `index.json` (when upgrading from 1.0.x), `index.sqlite`, `space.json`, `spaces/` and `docs/` (with document boards) exist.
+- [ ] The backup can be restored: copy its whole content into an empty folder and select that folder in “白板设置” (Board settings) → “存储位置” (Storage). A regular board and a document board open with their ink and PDF pages. Then switch back. If content is missing, send the log file and a screenshot of the backup folder.
+- [ ] The backup does not take up a full copy: compare the free space reported by `df -k ~` before and after the upgrade. It shrinks by much less than the size of `docs/` (APFS clones and hard links; Finder shows the full size of each backup and cannot be used here). If it shrinks by a full copy, send the log file and the format of the disk.
 - [ ] When upgrading from 1.0.x: the storage directory has `index.sqlite` and `space.json`, and `index.json` is renamed to `index.v1.json`; boards created by apps in 1.0.x are in `spaces/<app name>/` and open read-only from that app's row under “应用” (Apps) in the library sidebar.
 - [ ] “关于白板” (About; menu bar “白板” → “关于白板”) shows the new version number, including the `-rc` suffix.
 - [ ] All existing boards are present, with the same content, folders, and order as before the upgrade. Opening several of them shows no read-only notice.
@@ -64,7 +66,9 @@ CI runs only Chromium and WebKit on Linux. Apple Pencil input, iPadOS Safari, th
 - [ ] Duplicate: “复制” (Duplicate) on an infinite board and on a document board each adds “<name> 副本” right after the original; it opens with the same content, and the document board's copy shows the PDF pages. If the result differs, send a screenshot and the log file.
 - [ ] Renaming boards and folders, creating folders, and search work.
 - [ ] Back button: clicking 「‹ board name」 at the top of the library's sidebar in the Mac window returns to that board without moving the window; tapping it with a finger on the iPad also returns to the board. If nothing happens or the window is dragged, send a screen recording.
-- [ ] In “白板设置” (Board settings) → “存储位置” (Storage), use “更改…” (Change) to switch the storage directory, then switch it back. All boards are present.
+- [ ] In “白板设置” (Board settings) → “存储位置” (Storage), use “更改…” (Change) to switch the storage directory, then switch it back. All boards are present. After switching, the toolbar buttons do not overlap the window buttons, and an image opened with the app from Finder appears as a new board in the new directory. If the result differs, send a screenshot and the log file.
+- [ ] A failed start is explained: quit the app and run `/Applications/Whiteboard.app/Contents/MacOS/Whiteboard --data-dir /Volumes/no-such-disk/boards` in Terminal. A window titled “白板没有启动” (Whiteboard did not start) names the storage directory that cannot be opened and what to do; closing it quits the app. If there is no window or text is cut off, send a screenshot and the log file.
+- [ ] A storage directory opens only once: with the app running, run `open -n /Applications/Whiteboard.app` in Terminal. After a few seconds the second window says that the boards are open elsewhere; closing it does not affect the first one. If there is no explanation or both accept ink, send a screenshot and the log file.
 - [ ] Close and reopen the window. Recently written content is present.
 - [ ] Each line in the log file `~/Library/Logs/Whiteboard.log` appears only once.
 

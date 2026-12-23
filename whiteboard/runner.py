@@ -5,16 +5,17 @@ from __future__ import annotations
 import asyncio
 import errno
 import logging
+import sqlite3
 import threading
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 
 from aiohttp import web
 
-from . import __version__, backup
+from . import __version__, backup, startup
 from .config import Config
 from .netinfo import BonjourService, MDNSAdvertiser, bonjour_default
-from .server import HUB_KEY, create_app
+from .server import HUB_KEY, SPACES_KEY, create_app
 from .store import BoardStore
 
 log = logging.getLogger(__name__)
@@ -41,46 +42,86 @@ class ServerThread:
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._runner: Optional[web.AppRunner] = None
         self._thread: Optional[threading.Thread] = None
+        self._locked = threading.Event()  # 存储目录归这个进程了，开始备份
+        self._prepared = threading.Event()  # 备份做完（或者没做成）
         self._ready = threading.Event()
+        self._stopping = threading.Event()
         self._error: Optional[BaseException] = None
         self._mdns: Optional[MDNSAdvertiser] = None
         self._mdns_task: Optional[asyncio.Task] = None
         self._bonjour: Optional[BonjourService] = None
         self._bonjour_task: Optional[asyncio.Task] = None
         self.app: Optional[web.Application] = None
+        # 启动照常、但要让用户知道的事（备份没做成），窗口打开后显示
+        self.notices: List[str] = []
 
     # --------------------------------------------------------------- 生命周期
 
     def start(self, timeout: float = 20.0) -> int:
-        self._thread = threading.Thread(target=self._run, name="whiteboard-server", daemon=True)
-        self._thread.start()
+        """启动并等到就绪，返回端口。``timeout`` 从备份做完算起：备份要多久看白板库多大。"""
+        if self._thread is None:
+            self.begin()
+        self._prepared.wait()
         if not self._ready.wait(timeout):
             self.stop(timeout=2.0)
             raise RuntimeError("服务端启动超时")
+        self._raise_failure()
+        return self.port
+
+    def begin(self) -> None:
+        """在后台开始启动，不等它。"""
+        self._thread = threading.Thread(target=self._run, name="whiteboard-server", daemon=True)
+        self._thread.start()
+
+    def ready_within(self, seconds: float) -> bool:
+        """等一会儿，就绪了返回 True；启动失败时抛出原因。"""
+        if not self._ready.wait(seconds):
+            return False
+        self._raise_failure()
+        return True
+
+    @property
+    def backing_up(self) -> bool:
+        return self._locked.is_set() and not self._prepared.is_set()
+
+    def _raise_failure(self) -> None:
         if self._error is not None:
             raise self._error
-        return self.port
 
     def _run(self) -> None:
         loop = asyncio.new_event_loop()
         self._loop = loop
         asyncio.set_event_loop(loop)
+        error: Optional[BaseException] = None
         try:
             loop.run_until_complete(self._serve())
             loop.run_forever()
         except BaseException as exc:  # noqa: BLE001 - 交给主线程报告
-            self._error = exc
-            self._ready.set()
+            error = exc
         finally:
             try:
                 loop.run_until_complete(self._shutdown())
             finally:
                 loop.close()
+                # 失败时先收拾完再报告：换存储目录失败后，主线程马上会用原来的目录再起一个
+                self._error = error
+                self._prepared.set()
+                self._ready.set()
 
     async def _serve(self) -> None:
-        # 换了版本先备份一次白板，再让新代码碰任何文件
-        backup.backup_if_upgraded(self.config, __version__)
-        self.app = create_app(self.config, self.store)
+        data_dir = self.config.data_dir
+        lock = startup.open_data_dir(data_dir)
+        self._locked.set()
+        try:
+            try:
+                # 换了版本先备份一次白板，再让新代码碰任何文件
+                backup.backup_if_upgraded(self.config, __version__, self.notices.append, self._stopping.is_set)
+                self._prepared.set()
+                self.app = create_app(self.config, self.store)
+            except (OSError, sqlite3.Error) as exc:
+                raise startup.storage_error(data_dir, exc) from exc
+        finally:
+            lock.release()  # 存储打开以后自己锁着
         # 兜底：万一还有连接没断干净，也不要让关闭卡在默认的 60 秒上
         self._runner = web.AppRunner(self.app, shutdown_timeout=2.0)
         await self._runner.setup()
@@ -104,7 +145,10 @@ class ServerThread:
             self.config.set_bound_port(port)
             break
         else:
-            raise last_error or OSError("没有可用端口")
+            log.error("runner._serve：端口 %s 到 %s 都用不了：%s", wanted, port, last_error)
+            raise startup.StartupError(
+                f"端口 {wanted} 到 {port} 都被占用\n退出占用它们的应用后重新打开白板"
+            ) from last_error
 
         log.info("服务端已就绪：http://0.0.0.0:%s", self.port)
         self._ready.set()
@@ -148,12 +192,23 @@ class ServerThread:
         if self._runner is not None:
             await self._runner.cleanup()  # 触发 on_cleanup：保存所有白板
             self._runner = None
+        if self.app is not None:
+            # 存完才关存储：放开存储目录，换了目录之后别的应用就能打开原来的
+            for name, space in self.app[SPACES_KEY].hubs().items():
+                try:
+                    space.storage.close()
+                except Exception:  # noqa: BLE001 - 一个关不掉不影响别的
+                    log.exception("runner._shutdown：空间 %r 的存储关不掉", name)
 
     def stop(self, timeout: float = 8.0) -> None:
+        self._stopping.set()  # 还在备份的话，做完手上这个文件就停
         loop = self._loop
         if loop is None:
             return
-        loop.call_soon_threadsafe(loop.stop)
+        try:
+            loop.call_soon_threadsafe(loop.stop)
+        except RuntimeError as exc:
+            log.debug("runner.stop：已经停了：%s", exc)  # 启动失败的，自己收拾过了
         if self._thread is not None:
             self._thread.join(timeout)
         self._loop = None
