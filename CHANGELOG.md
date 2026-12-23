@@ -10,6 +10,7 @@ This version adds text, selection, a ruler and an export dialog, and has a new i
 
 - Updates: Version 1.2.0 installs this version through its update dialog. Later updates are installed through the new update window.
 - iPad: The iPad app asks once more to install the version from the Mac. After that it installs new versions through TrollStore without asking.
+- Sync: As in version 1.2.0, ink written on an offline iPad is lost if the Mac switches to another board before the iPad reconnects.
 
 ### Added
 
