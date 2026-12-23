@@ -38,6 +38,28 @@
   直接拿 `/AP` 画，填的字就没了。pdfium 建好表单环境、打开页面以后存一份，里面就是现画的外观（`annots.drawn_by_pdfium`）。
 - **pdfium 不建表单环境就不画表单域，也不报错**；建了以后每开一页要把整份文件的表单域过一遍（2000 个约 50 毫秒），所以只给有表单域的页建。
 - **pypdf 的 `dict.get` 不跟着引用走，也不把 null 当成没有**：读原件里的字典用 `annots._get`，或者先判断有没有再用方括号。
+- **`writer.add_page` 不带表单**：AcroForm 不在页面上，批注里的 `/Parent` 也被它去掉（它不拷贝任何一层的 `/Parent`），表单域的名字、值常在上级里。
+  逐页拼完要调 `formfields.attach`。原件里没写的联系不要补上（没列进 `/Fields`、没写 `/Parent`），pdfium 会换一种画法。
+- **不直接用 `writer.add_page` 拷贝原件的页，用 `pdfpages.copy_pages`**：它顺着引用把别的页也拷贝进来（链接、批注的 `/P`、文章串、结构树……），
+  页数里没有，内容却在文件里。先登记成「拷贝过了」它就不往下走。共用一份资源的，还会带上整份文档的图片，要看内容流里用到哪些名字（`pdfresources.trim`）。
+  判断用没用到，**拿不准的留下**：表单自己的资源里没有的名字，阅读器到外层、页面上找；`/DefaultRGB` 一类不写名字就生效；
+  图片、渐变、透明组的色彩空间可以写成资源里的名字；批注外观、Type 3 字体里的内嵌图，pdfium 到页面上找色彩空间，不看它们自己登记的；没有外观的表单域按 `/DA` 里的字体名画。
+  图层的开关（`/OCProperties`）又要自己带上，不然藏着的图层会显示出来。
+  改它之后跑 `tests/test_export_left_out.py`（别的页的不能在）和 `tests/test_export_needed.py`（这一页用的不能少），里面把导出的文件拆开找记号，光看画面看不出来。
+- **往 writer 里拷贝原件的对象用 `pdfcopy.copied`、`pdfcopy.whole`，不用 pypdf 的 `clone`、`clone_from`**：它顺着引用递归，
+  几百页、页页有链接的文档会超过 Python 的层数上限。不要靠 `sys.setrecursionlimit` 绕过去，线程的栈用完整个应用会退出。
+  `copied` 和 pypdf 一样只按编号记，要用 `pdfpages.open_reader` 打开的原件：那里一个编号只有一个对象（见下一条）。
+- **打开原件用 `pdfpages.open_reader`，不直接 `PdfReader`**：pypdf 把读过的交叉引用流留在缓存里，追加保存的文件会把它的编号给别的对象，
+  再要那个编号拿到的还是旧的流。导入时的页数、大小、旋转由 pdfium 读，没有这个问题。
+  交叉引用流里标成删掉的对象，pypdf 也会给出删掉以前的内容，`open_reader` 里一起处理了。
+  引用里写的世代也是：pdfium 一个编号就是一个对象，pypdf 按写的去找，写错了就当成空的。`open_reader` 打开的照 pdfium 的来，
+  所以别处可以只按编号认对象。
+- **几处可能共用一个对象**：mupdf、qpdf 一类去重复对象以后，内容一样的动作、空字典只有一份，目录、别的页、要的页指着同一个编号。
+  「别处用着」不等于「这一页不要」，不拷贝哪个编号之前先想这一页会不会也用着。
+- **PDF 里的名字是字节，不是文字**：pypdf 猜编码、写成 UTF-8，资源表和内容流就对不上了（033 的 B24）。`pdfnames.keep_names` 换掉了它读写名字的
+  函数，特别的写法记在名字的 `spelled` 里。拷贝字典时键直接用原来的（`new[key] = …`），写成 `NameObject(key)` 就把写法丢了。
+  测试里挑这种名字要当心：「图」的 GBK 编码正好也是合法的 UTF-8，看不出问题。
+- **改了页面画出来的样子（`docs.shown_page`、`render_page`、升级 pypdfium2），`models.DOC_RENDER` 加一**：浏览器把页图存一年，地址不变就一直是旧图。
 - **原件里几页可能是同一个页对象**：pypdf 整份克隆后写出去只有一份，改了后一页，前一页就没了。`docs._separate_pages` 先把它们分开。
 - **笔迹轮廓的标准只有 `tests/fixtures/outlines/samples.json`**：测试红了改代码，不重新生成样例；什么时候能动样例见旁边的 `make.py`。
 - **反复改坏同一个 .py 再跑测试，要关掉字节码缓存**（`PYTHONDONTWRITEBYTECODE=1` 并删掉 `__pycache__`）：
@@ -52,3 +74,5 @@
 - **文字里的位置（`b`、`br`）按 UTF-16 数**，一个表情占两个，不是 Python 的下标：在 Python 里切 `x` 之前先过 `textpdf._whole`，
   校验用 `models.utf16_length`。碰文字的测试都带上表情（行首、行尾、连着几个、带肤色、零宽连接符连成的）。
   页面上按位置切字的（`runsOf`、分行）都要一次走完：别的设备能发来两万个国旗字母、上万个区间，每个位置往前数一遍就卡死。
+- **导出几页时，读选中的页以外的东西一律用 `pdfcopy.read`、`pdfcopy.entry`**：别处坏一个对象，pypdf 就抛错，好的页也导不出来。
+  页上的东西照旧让它抛错，不能悄悄少内容。

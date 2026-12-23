@@ -35,7 +35,8 @@ TOOLS = ("pen", "marker", "highlighter")
 # 文字框也存成一笔「笔画」（tool 为 text），这样层叠顺序、增删改、撤销、同步、套索、存盘都走
 # 同一条路。p 只放框的左上角和右下角两个点（压感位是 0），字在 x 字段里。见 docs/format.md。
 TEXT_TOOL = "text"
-MAX_TEXT_CHARS = 20000
+# 读文件、收操作时的上限。在页面里打字到 20000 个为止（text-tool.js），两边合起来可以更长：不能为了上限丢字
+MAX_TEXT_CHARS = 200_000
 MIN_FONT_SIZE = 1.0
 MAX_FONT_SIZE = 4000.0
 MIN_TEXT_BOX = 1.0
@@ -97,6 +98,11 @@ def is_number(value: Any) -> bool:
     """有限的数。布尔值在 Python 里是 int 的子类，要单独排除；NaN 和无穷大
     存盘编码时会出错（codec 要把它们转成整数），发给浏览器时 JSON.parse 也读不了。"""
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def well_formed(text: str) -> str:
+    """半个表情（落单的代理项）写不成 UTF-8，留着它整块白板都存不下来：换成占同样长度的「�」，后面的位置不动。"""
+    return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
 
 
 def is_board_id(value: Any) -> bool:
@@ -167,7 +173,7 @@ def sanitize_layer(raw: Any, allow_src: Callable[[str], bool] = default_allow_sr
     else:
         if not isinstance(src, str) or not src or len(src) > MAX_SRC:
             return None
-        if any(ord(ch) < 32 for ch in src) or not allow_src(src):
+        if any(ord(ch) < 32 for ch in src) or well_formed(src) != src or not allow_src(src):
             return None
         out["src"] = src
     for key in ("x", "y"):
@@ -213,7 +219,7 @@ def sanitize_data(raw: Any) -> Optional[Dict[str, Any]]:
     if not isinstance(raw, dict):
         return None
     try:
-        text = json.dumps(raw, ensure_ascii=False, allow_nan=False)
+        text = well_formed(json.dumps(raw, ensure_ascii=False, allow_nan=False))
     except (TypeError, ValueError):  # 忽略：校验输入，返回 None 由调用方当作不合法拒掉
         return None
     if len(text.encode("utf-8")) > MAX_DATA_BYTES:
@@ -222,7 +228,7 @@ def sanitize_data(raw: Any) -> Optional[Dict[str, Any]]:
 
 
 def sanitize_name(raw: Any) -> str:
-    return raw.strip()[:MAX_NAME] if isinstance(raw, str) else ""
+    return well_formed(raw).strip()[:MAX_NAME] if isinstance(raw, str) else ""
 
 
 def merge_data(current: Dict[str, Any], patch: Dict[str, Any]) -> Dict[str, Any]:
@@ -431,7 +437,7 @@ def sanitize_stroke(raw: Any) -> Optional[Dict[str, Any]]:
         "color": color,
         "w": width,
         "p": points,
-        "dev": device[:16],
+        "dev": well_formed(device[:16]),
     }
     mask = sanitize_mask(raw.get("m"))
     if mask:
@@ -496,8 +502,7 @@ def sanitize_text(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     if not isinstance(text, str) or len(text) > MAX_TEXT_CHARS:
         return None
     text = text.replace("\r\n", "\n").replace("\r", "\n")
-    # 半个表情写不成 UTF-8，留着它整块白板都存不下来：换成占同样长度的「�」，后面的位置不动
-    text = text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
+    text = well_formed(text)
     color = raw.get("color", "#1b1b1f")
     if not isinstance(color, str) or not _COLOR_RE.match(color):
         color = "#1b1b1f"
@@ -513,7 +518,7 @@ def sanitize_text(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         "color": color,
         "w": 1.0,
         "p": [left, top, 0.0, right, bottom, 0.0],
-        "dev": device[:16],
+        "dev": well_formed(device[:16]),
         "x": text,
         "fs": clamp(float(size), MIN_FONT_SIZE, MAX_FONT_SIZE),
     }
@@ -565,11 +570,11 @@ def sanitize_mask(raw: Any) -> List[List[float]]:
     return out
 
 
-def sanitize_ids(raw: Any, limit: int = 5000) -> List[str]:
+def sanitize_ids(raw: Any) -> List[str]:
     if not isinstance(raw, list):
         return []
     out: List[str] = []
-    for value in raw[:limit]:
+    for value in raw:
         if isinstance(value, str) and _ID_RE.match(value):
             out.append(value)
     return out

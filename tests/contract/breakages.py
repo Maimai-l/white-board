@@ -131,10 +131,12 @@ def same_epoch():
     """重开之后没换 epoch：旧的序号看着还接得上。"""
     real = Runtime.__init__
 
-    def __init__(self, meta, strokes, problem=None, epoch=None, seq=0):
-        real(self, meta, strokes, problem, "always-the-same", seq)
+    def __init__(self, meta, strokes, problem=None, epoch=None, *rest):
+        real(self, meta, strokes, problem, "always-the-same", *rest)
 
     Runtime.__init__ = __init__
+    # 白板打开着很多天时 Hub 会给它换一个新的，也要是同一个
+    Hub.new_epoch = lambda *_args: "always-the-same"
 
 
 def reordered():
@@ -151,10 +153,27 @@ def reordered():
     Runtime.apply = apply
 
 
-BREAKAGES = {
-    one.__name__: one
-    for one in (twice, half, unsaved, failed_is_saved, saved_too_much, torn, unheard, short, same_epoch, reordered)
-}
+def forgetful():
+    """收过哪些操作没有和内容一起存盘：重开之后重发的又做一遍。"""
+    real = storage.FileStorage.encode
+    storage.FileStorage.encode = staticmethod(lambda meta, strokes, _cids=(): real(meta, strokes))
+
+
+def lying():
+    """设备重连时问哪些收过了，服务端都说收过了：没收过的设备也不再发。"""
+    real = Hub.send
+
+    async def send(self, conn, message):
+        if message.get("applied") is not None:
+            message = {**message, "applied": [cid for cid, owner in self._claimed.items() if owner is conn]}
+        await real(self, conn, message)
+
+    Hub.send = send
+
+
+SAVING = (unsaved, failed_is_saved, saved_too_much, torn, forgetful)
+SYNCING = (twice, half, unheard, short, same_epoch, reordered, lying)
+BREAKAGES = {one.__name__: one for one in (*SAVING, *SYNCING)}
 
 
 def install_from_env() -> None:

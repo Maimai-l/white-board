@@ -8,7 +8,7 @@ pyobjc-framework-Cocoa>=10.0 ; sys_platform == "darwin"
 pyobjc-framework-WebKit>=10.0 ; sys_platform == "darwin"
 certifi
 # 文档板（beta）：读 / 写 PDF、渲染页面、处理图片
-pypdf>=4.2
+pypdf>=7.0
 pypdfium2>=4.30
 pillow>=10.0
 # 导出 PDF 时把文字框用到的字从系统字体里截一个子集嵌进去（textpdf.py）

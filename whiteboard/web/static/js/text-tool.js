@@ -31,10 +31,12 @@ import {
   textBBox,
   textLayout,
   textFrame,
+  wellFormed,
 } from "/inksync/text.js";
 import { reportError, reportNote } from "/inksync/report.js";
 import { transformStroke } from "/inksync/selection.js";
 import { strokeBBox } from "/inksync/stroke.js";
+import { mergeBox, mergeText, sameBox } from "/inksync/textmerge.js";
 import { SIZE_STEPS, TEXT_COLORS, TextFormatBar } from "./text-format.js";
 
 const SVG = "http://www.w3.org/2000/svg";
@@ -48,6 +50,9 @@ const DOUBLE_TAP_PX = 24; // 两下落点相距不超过这么远
 const KEEP_CLEAR_PX = 16; // 编辑器底边和屏幕键盘之间至少留这么多
 const SYNC_MS = 250;
 const TEXT_KEY = "whiteboard.text";
+// 一个文字框打字打到这么多个为止。只拦这台设备上新打的：几台设备写的合起来超过了照样收（models.py 的 MAX_TEXT_CHARS）
+const MAX_TYPED = 20000;
+const FULL_NOTICE_MS = 4000; // 说「装不下了」的提示显示多久（毫秒），这期间不再说
 // 八个把手：四角、四边（n 上、s 下、w 左、e 右）
 const HANDLES = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
 // 把手的命中半径（屏幕像素）：手指粗，鼠标准
@@ -153,7 +158,7 @@ export function readEditor(root) {
     if (merged.length && merged[merged.length - 1] === bold[i]) merged[merged.length - 1] = bold[i + 1];
     else merged.push(bold[i], bold[i + 1]);
   }
-  return { text, bold: merged };
+  return { text: wellFormed(text), bold: merged };
 }
 
 export class TextTool {
@@ -195,8 +200,17 @@ export class TextTool {
       if (this.selected && !this.app.state.byId.has(this.selected)) this.select(null);
       else this.renderSelection();
     });
+    // 别的设备换了白板：没同步完的字先写进原来那块
+    app.on("leave", () => this.finish());
+    app.on("synced", () => this.onBoardChange());
+    app.on("rebased", ({ id, from, to }) => {
+      const session = this.session;
+      if (!session || session.id !== id || !session.before) return;
+      session.before = stripCache(mergeBox(from, to, session.before));
+      session.rebased = true;
+    });
+    app.on("merged", ({ ids }) => this.relayout(ids));
     app.on("meta", () => {
-      if (this.session && this.session.board !== app.state.id) this.finish();
       this.next = {};
       this.idle = null;
       this.select(null);
@@ -276,22 +290,25 @@ export class TextTool {
       // 回车：只换行，不让浏览器包一层 <div>
       if (event.inputType === "insertParagraph") {
         event.preventDefault();
-        document.execCommand("insertLineBreak");
+        if (this.fits("\n")) document.execCommand("insertLineBreak");
       }
       // 只收纯文字：拖进来的、富文本格式都不要
       if (event.inputType === "insertFromDrop") event.preventDefault();
+      if (event.inputType === "insertText" && !this.fits(event.data || "")) event.preventDefault();
     });
     editor.addEventListener("paste", (event) => {
       event.preventDefault();
-      const text = (event.clipboardData && event.clipboardData.getData("text/plain")) || "";
-      if (text) document.execCommand("insertText", false, text.replace(/\r\n?/g, "\n"));
+      const pasted = (event.clipboardData && event.clipboardData.getData("text/plain")) || "";
+      const text = pasted.replace(/\r\n?/g, "\n");
+      if (text && this.fits(text)) document.execCommand("insertText", false, text);
     });
     editor.addEventListener("input", () => this.onInput());
     editor.addEventListener("compositionstart", () => {
       this.composing = true;
     });
-    editor.addEventListener("compositionend", () => {
+    editor.addEventListener("compositionend", (event) => {
       this.composing = false;
+      this.trimComposed(event.data || "");
       this.onInput();
     });
     editor.addEventListener("keydown", (event) => {
@@ -968,17 +985,15 @@ export class TextTool {
     this.select(null);
     this.session = {
       id: stroke.id,
-      board: this.app.state.id,
       stroke,
       before: before ? stripCache(before) : null,
       sent: !!before,
+      base: before ? stripCache(before) : null, // 编辑器里的字是从白板上这个样子改出来的，见 rebase
     };
     this.app.renderer.setHidden([stroke.id]);
     const editor = this.editor;
     editor.hidden = false;
-    fillRuns(editor, stroke);
-    // 以换行结尾的字：最后一个空行要垫一个 <br> 才看得见（readEditor 读的时候不算它）
-    if ((stroke.x || "").endsWith("\n")) editor.append(document.createElement("br"));
+    this.fill(stroke);
     this.place();
     editor.focus({ preventScroll: true });
     this.placeCaret(clientPoint);
@@ -986,6 +1001,12 @@ export class TextTool {
     this.renderSelection();
     this.keepVisible();
     this.app.emit("textediting", { id: stroke.id });
+  }
+
+  fill(stroke) {
+    fillRuns(this.editor, stroke);
+    // 以换行结尾的字：最后一个空行要垫一个 <br> 才看得见（readEditor 读的时候不算它）
+    if ((stroke.x || "").endsWith("\n")) this.editor.append(document.createElement("br"));
   }
 
   placeCaret(clientPoint) {
@@ -1082,6 +1103,28 @@ export class TextTool {
     this.frame.hidden = false;
   }
 
+  /** 在光标处放进 ``added`` 还装不装得下；装不下就说一声，一个字都不放（只放一半的话看不出少了什么）。 */
+  fits(added) {
+    const { text } = readEditor(this.editor);
+    if (text.length + added.length <= MAX_TYPED) return true;
+    const [from, to] = selectionIn(this.editor) || [0, 0];
+    const count = (part) => Array.from(part).length;
+    if (count(text) - count(text.slice(from, to)) + count(added) <= MAX_TYPED) return true;
+    if (!this.fullNotice) {
+      this.fullNotice = setTimeout(() => (this.fullNotice = 0), FULL_NOTICE_MS);
+      this.ui.message(`一个文字框最多 ${MAX_TYPED} 个字`, "info", FULL_NOTICE_MS);
+    }
+    return false;
+  }
+
+  /** 输入法选好的字拦不住，装不下时把刚选的这些拿掉。 */
+  trimComposed(word) {
+    const at = selectionIn(this.editor);
+    if (!word || !at || this.fits("")) return;
+    select(this.editor, at[0] - word.length, at[0]);
+    document.execCommand("delete");
+  }
+
   /** 编辑器里现在的样子（不含换行位置）。 */
   current() {
     const session = this.session;
@@ -1110,6 +1153,7 @@ export class TextTool {
 
   /** 把编辑中的字发出去（不记撤销）。空的新框还没发过，就先不发。 */
   sync() {
+    this.rebase();
     const session = this.session;
     if (!session || this.composing) return;
     const stroke = withBreaks(session.stroke);
@@ -1117,8 +1161,17 @@ export class TextTool {
     const first = !session.sent;
     session.sent = true;
     session.stroke = stroke;
+    session.base = stroke;
     this.app.previewStrokes([stroke]);
     if (first) this.app.emit("textediting", { id: stroke.id }); // 新框发出去了：报给别的设备
+  }
+
+  /** 刚打的字不等 ``SYNC_MS``，马上发（页面可能要没了）。还在编辑。 */
+  flush() {
+    if (!this.syncTimer) return;
+    clearTimeout(this.syncTimer);
+    this.syncTimer = 0;
+    this.sync();
   }
 
   /** 结束编辑：空的删掉；改了的记一步撤销。``keepSelected``：结束后框留在选中的样子（按 Esc）。 */
@@ -1128,6 +1181,7 @@ export class TextTool {
     clearTimeout(this.syncTimer);
     this.syncTimer = 0;
     this.composing = false;
+    this.rebase();
     let final = session.stroke;
     try {
       final = withBreaks(this.current());
@@ -1166,20 +1220,68 @@ export class TextTool {
     this.finish();
   }
 
-  /** 别的设备删掉了正在编辑的框：不再编辑，也不把它加回来。 */
+  /**
+   * 正在编辑的框，白板上的那份变了（断线期间别人改过，连上之后合进来的）：把变了的地方并进编辑器。
+   * 光标留在原来那个字的后面；正在选字的拼音先不动，选完再并。
+   */
+  rebase() {
+    const session = this.session;
+    const now = session && session.base ? this.app.state.byId.get(session.id) : null;
+    if (!now || this.composing || sameBox(session.base, now)) return;
+    const mine = this.current();
+    const { base } = session;
+    const next = mergeBox(base, now, mine);
+    // 撤销只退回这台写的
+    if (session.before && !session.rebased) session.before = stripCache(mergeBox(base, now, session.before));
+    session.rebased = false;
+    session.base = stripCache(now);
+    session.stroke = next;
+    if (next.x !== mine.x || String(next.b || "") !== String(mine.b || "")) {
+      const { caret } = mergeText(base, now, mine);
+      const range = selectionIn(this.editor);
+      this.fill(next);
+      if (range) select(this.editor, caret(range[0]), caret(range[1]));
+    }
+    this.place();
+    this.renderSelection();
+    if (!sameBox(next, now)) this.onInput();
+  }
+
+  /**
+   * 合并出来的字，框的大小、换行的位置要量过字才知道，服务端量不了：由改它的这台量好再发一次。
+   */
+  relayout(ids) {
+    const fixed = [];
+    for (const id of ids) {
+      const stroke = this.app.state.byId.get(id);
+      if (!stroke || !isText(stroke) || (this.session && this.session.id === id)) continue;
+      const next = withBreaks(stroke);
+      if (!sameBox(next, stroke) || String(next.br || "") !== String(stroke.br || "")) fixed.push(next);
+    }
+    if (fixed.length) this.app.previewStrokes(fixed);
+  }
+
+  /** 收起编辑器，不写回任何东西。 */
+  closeEditor() {
+    clearTimeout(this.syncTimer);
+    this.syncTimer = 0;
+    this.session = null;
+    this.editor.hidden = true;
+    this.editor.textContent = "";
+    this.frame.hidden = true;
+    this.app.renderer.setHidden([]);
+    this.app.emit("textediting", { id: null });
+  }
+
+  /**
+   * 白板变了。别的设备删掉了正在编辑的框：不再编辑，也不把它加回来；还有没发出去的字时留着，当成新框再发。
+   */
   onBoardChange() {
     const session = this.session;
     if (!session || !session.sent) return;
-    if (!this.app.state.byId.has(session.id)) {
-      clearTimeout(this.syncTimer);
-      this.syncTimer = 0;
-      this.session = null;
-      this.editor.hidden = true;
-      this.editor.textContent = "";
-      this.frame.hidden = true;
-      this.app.renderer.setHidden([]);
-      this.app.emit("textediting", { id: null });
-    }
+    if (this.app.state.byId.has(session.id)) this.rebase();
+    else if (session.base && this.current().x === session.base.x) this.closeEditor();
+    else this.onInput();
   }
 
   /**
@@ -1463,6 +1565,45 @@ export class TextTool {
     this.app.updateStrokes([withBreaks(next)]);
     this.renderSelection();
   }
+}
+
+/** 选中的一段在字里的起止位置；光标不在编辑器里时返回 null。 */
+function selectionIn(root) {
+  const selection = getSelection();
+  if (!selection.rangeCount) return null;
+  const range = selection.getRangeAt(0);
+  if (!root.contains(range.startContainer) || !root.contains(range.endContainer)) return null;
+  return [[range.startContainer, range.startOffset], [range.endContainer, range.endOffset]].map(([node, offset]) => {
+    const head = document.createRange();
+    head.setStart(root, 0);
+    head.setEnd(node, offset);
+    const copy = document.createElement("div");
+    copy.append(head.cloneContents(), "\u0001"); // 垫在后面：末尾的换行不会被当成占位的
+    return readEditor(copy).text.indexOf("\u0001");
+  });
+}
+
+/** 选中编辑器里 [start, end) 这一段；里面是刚填好的字（见 fill）。 */
+function select(root, start, end) {
+  const range = document.createRange();
+  range.selectNodeContents(root);
+  range.collapse(false);
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let at = 0;
+  let from = null;
+  let to = null;
+  while (walker.nextNode()) {
+    const node = walker.currentNode;
+    const { length } = node.nodeValue;
+    if (!from && start <= at + length) from = [node, start - at];
+    if (!to && end <= at + length) to = [node, end - at];
+    at += length;
+  }
+  if (from) range.setStart(...from);
+  if (to) range.setEnd(...to);
+  const selection = getSelection();
+  selection.removeAllRanges();
+  selection.addRange(range);
 }
 
 /** 平移一个文字框。 */

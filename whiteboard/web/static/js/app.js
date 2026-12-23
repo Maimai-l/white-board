@@ -21,7 +21,7 @@ import {
   strokeHit,
   strokeRadius,
 } from "/inksync/stroke.js";
-import { debounce, isTextField } from "/inksync/util.js";
+import { debounce, isTextField, uid } from "/inksync/util.js";
 import {
   boardView,
   loadFingerDraw,
@@ -88,6 +88,13 @@ async function macAnswers() {
 
 // 断线多久还没连上才提示（毫秒）：切一下后台、Mac 上重开应用这类一两秒就好的不打扰
 const LOST_NOTICE_MS = 3000;
+// 部分内容无法同步的提示显示多久（毫秒），这期间不再说第二次
+const NOT_SYNCED_MS = 10000;
+const NOT_SYNCED = {
+  denied: "在 Mac 上打开原来的白板后将自动重试",
+  locked: "白板解除只读后将自动重试",
+  deleted: "那块白板已经彻底删除",
+};
 // 文档板上手指按住一页多久弹出页面菜单（毫秒），和白板库里长按卡片一样
 const PAGE_HOLD_MS = 500;
 class App extends InkPad {
@@ -96,7 +103,8 @@ class App extends InkPad {
     document.documentElement.dataset.role = role;
     super({
       role,
-      clientId: deviceClientId(),
+      // 每次打开页面都不一样：服务端一个 id 只留最新的那条连接，同一个浏览器的两个标签页不能共用
+      clientId: `${deviceClientId()}-${uid(6)}`,
       // 白板应用的页面跟随 Mac 上的当前白板
       target: { space: "", follow: true },
       fingerDraw: loadFingerDraw(),
@@ -178,6 +186,19 @@ class App extends InkPad {
       else this.ui.hideLocked();
     });
     this.on("change", () => this.uploadThumbSoon());
+    this.on("rejected", (rejected) => this.sayNotSynced(rejected));
+  }
+
+  /** Mac 不收的内容还留在这台设备上：说一声。一次断线写了很多笔只说一次，再试还是不收时不再说。 */
+  sayNotSynced({ board, op, reason, held, again }) {
+    if (again) return;
+    reportError("app.sayNotSynced Mac 没有收下", { board, op: op && op.op, reason, held });
+    // 清空不留着再试（会清掉别人后来写的），所以要说清楚那块白板上的内容还在
+    const cleared = op && op.op === "clear" && board !== this.state.id;
+    if (!(held || cleared) || this.notSyncedTimer) return;
+    this.notSyncedTimer = setTimeout(() => (this.notSyncedTimer = 0), NOT_SYNCED_MS);
+    const detail = cleared ? "原来的白板没有清空" : NOT_SYNCED[reason] || "重新连接后将自动重试";
+    this.ui.message(["部分内容无法同步", detail], "info", NOT_SYNCED_MS);
   }
 
   /**
@@ -326,6 +347,7 @@ class App extends InkPad {
     addEventListener("pagehide", () => {
       if (this.role === "mac") uploadThumb(this.state, this.state.id);
     });
+    this.on("suspend", () => this.text.flush());
     if (this.role === "mac") this.bindDrop();
     this.bindPageMenu();
     // 文档白板右边的页码滑条（多于一页时才有）

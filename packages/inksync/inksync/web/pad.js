@@ -7,29 +7,38 @@
 //   status    连接状态："online" / "syncing" / "offline" / "local"
 //   history   {undo, redo}：撤销、重做是否可用
 //   meta      白板元数据变了（换白板、改背景、改名）
+//   leave     {board}：马上要换到另一块白板，现在做的改动还算原来那块的
 //   info      服务端 info 钩子提供的信息
 //   caps      {write, clear, meta, unlock}：这条连接在这块白板上能做什么
 //   locked    {board, locked, unlock}：白板以只读方式打开，或者解除了只读
 //   strokestart / strokeend    开始、结束一笔
 //   interrupted {count}        笔迹连续被系统打断
 //   change    {board}：白板内容变了（本机或其他设备）
+//   synced    {board}：（重新）连上之后，内容已经和服务端对齐，没发出去的也贴回来了
 //   op        {board, op}：本机发出一个操作
+//   rebased   {id, from, to}：这台改过、还没回执的文字框，别的设备把它从 from 改成了 to
+//   merged    {ids}：这台改的文字框和别人的改动合并了，内容和这台发的不一样
 //   deleted   {board}：当前白板被删除
-//   rejected  {board, op, reason}：本机的操作被服务端拒绝
+//   rejected  {board, op, reason, held, again}：本机的操作被服务端拒绝。held：内容还留在待发队列里，
+//             之后会再试；again：这一项以前已经被拒绝过
 //   error     {reason, detail}：服务端拒绝了连接或切换
 //   outdated  {sdk, server}：服务端已经升级，页面还是旧的
+//   suspend   页面切到后台或者要关掉了：还没变成操作的（正在打的字）现在就发
 //   shell     {active, version, bridge}：iPad 外壳握手完成
 //   message   服务端发来的扩展消息
 
 import { BoardState } from "./boardstate.js";
-import { Cache, Views } from "./cache.js";
+import { Cache, Journal, Views } from "./cache.js";
 import { InputController } from "./input.js";
-import { LocalTransport, Net } from "./net.js";
+import { LocalTransport, Net, sameBoard } from "./net.js";
+import { splitOp } from "./ops.js";
 import { PerfMonitor } from "./perf.js";
 import { connectShell, disconnectShell } from "./shell.js";
 import { Renderer } from "./renderer.js";
 import { Viewport } from "./viewport.js";
 import { clearStrokeCache, splitLongStroke, strokeHit } from "./stroke.js";
+import { isText } from "./text.js";
+import { applyStep, mergeBox, sameBox } from "./textmerge.js";
 import { debounce, plainStroke, uid } from "./util.js";
 import { contentBounds } from "./exporter.js";
 import { installEraser } from "./eraser.js";
@@ -44,6 +53,14 @@ const SAVE_IDLE = 1500;
 const SNAP_RATIO = 0.08;
 const SNAP_MS = 180;
 const REMOTE_LIVE_TTL = 5000;
+// 笔还按着时别的设备换了白板：等这一笔写完再换。这么久没有新的采样就当抬笔的信号丢了，见 receive
+const LIFT_LOST = 3000;
+
+/** 画布和各层（文档的每一页）摆得一样。 */
+function sameLayout(a, b) {
+  const layout = (meta) => JSON.stringify([meta && meta.canvas, meta && meta.layers]);
+  return layout(a) === layout(b);
+}
 
 /** 本机的客户端 id，按存储前缀存在 localStorage 里。 */
 export function deviceClientId(storage = "inksync:") {
@@ -61,6 +78,8 @@ export function deviceClientId(storage = "inksync:") {
 }
 
 const DEFAULT_CAPS = { write: true, clear: true, meta: true, unlock: false };
+// 只读打开、服务端还没回答时：写了也送不出去
+const READONLY_CAPS = { write: false, clear: false, meta: false, unlock: false };
 
 /** 默认工具。白板应用用界面上选中的工具替换它。 */
 export function defaultTool() {
@@ -101,6 +120,9 @@ export class InkPad {
     this.renderer = new Renderer(options.base, options.live, this.state, this.viewport);
     this.cache = new Cache(this.storage);
     this.views = new Views(this.storage);
+    // 服务端最近一次给的权限，能写的时候和只读的时候各记各的：断线时来回换，或者没换成，都要用回原来的
+    this.granted = { writable: DEFAULT_CAPS, readonly: READONLY_CAPS };
+    this.admitted = !!this.target.readonly; // 最近一次打开成功的是不是只读
     this.caps = { ...DEFAULT_CAPS };
     this.info = {};
     this.shell = { active: false, version: "", bridge: 0 };
@@ -119,6 +141,9 @@ export class InkPad {
     this.eraseFlush = 0;
     this.viewAnim = 0;
     this.pendingRestored = false;
+    this.served = new Map(); // 有没回执的改动的文字框 → {cid: 其中第一步, box: 服务端上的样子}
+    this.waiting = null; // 等这一笔写完再处理的消息，见 receive
+    this.boardEpoch = null; // 正显示的这块白板的 epoch（net.epoch 可能已经是下一块的）
     this.tool = options.tool || defaultTool();
 
     this.perf = new PerfMonitor();
@@ -129,11 +154,17 @@ export class InkPad {
       clientId: this.clientId,
       device: this.role,
       target: this.target,
-      onMessage: (msg) => this.onMessage(msg),
+      onMessage: (msg) => this.receive(msg),
       onStatus: (status) => this.onStatus(status),
     });
-    // 待发队列同样走「空闲才写」，不然每写一笔就有两次写盘插进来。
-    this.net.onOutboxChange = () => this.saveCache();
+    // 刚写的一项马上记下，页面接着就没了也不丢；别的（收到回执等）和白板内容一起等空闲再写
+    this.journal = new Journal(this.cache, () => {
+      reportError("pad 没送到的操作记不进这台设备，页面关掉就没了", { board: this.state.id });
+    });
+    this.net.onOutboxChange = (added) => {
+      if (added && !added.transient) this.journal.add(added);
+      this.saveCache();
+    };
 
     this.input = new InputController({
       stage: options.stage,
@@ -151,6 +182,8 @@ export class InkPad {
       getSheets: () => this.state.layers.filter((layer) => layer.sheet),
       hooks: this.inputHooks(),
     });
+    this.caps = this.currentCaps();
+    this.updateReadOnly();
     this.perf.setInput(this.input.stats);
     this.perf.setDraws(this.renderer.stats, this.renderer.images);
     // iPad 外壳：在外壳里时 Pencil 的采样由外壳提供，见 shell.js
@@ -165,6 +198,7 @@ export class InkPad {
     if (this.destroyed) return;
     this.persist();
     this.destroyed = true;
+    if (this.waiting) clearInterval(this.waiting.timer);
     if (this.unbindWindow) this.unbindWindow();
     this.net.close();
     disconnectShell(this);
@@ -244,10 +278,26 @@ export class InkPad {
     };
   }
 
-  /** 发一个正式操作：先通知宿主（``op`` 事件），再交给传输。 */
-  sendOp(op) {
-    this.emit("op", { board: this.state.id, op });
-    return this.net.sendOp(op);
+  /**
+   * 发一个正式操作：先通知宿主（``op`` 事件），再交给传输。笔数很多时分成几条（见 ops.js）。
+   * ``before``：换掉、删掉之前的笔画。其中的文字框跟着一起发，服务端用它合并别人的改动（textmerge.js）。
+   */
+  sendOp(whole, before = []) {
+    const board = this.state.id;
+    const texts = new Map(before.filter((stroke) => stroke && isText(stroke)).map((stroke) => [stroke.id, stroke]));
+    for (const op of splitOp(whole, texts)) {
+      this.emit("op", { board, op });
+      const ids = !texts.size ? [] : op.ids || (op.strokes || []).map((stroke) => stroke.id);
+      const base = Object.fromEntries(ids.filter((id) => texts.has(id)).map((id) => [id, plainStroke(texts.get(id))]));
+      this.net.sendOp(op, {
+        board, epoch: this.boardEpoch, transient: !!this.transient, base: Object.keys(base).length ? base : null,
+      });
+    }
+  }
+
+  /** 实时笔迹。已经被带到下一块白板了就不发：服务端会把它转给看着那一块的设备。 */
+  sendLive(msg) {
+    if (!this.waiting) this.net.sendLive(msg);
   }
 
   /** 内容变了：写、擦、撤销、清空之后调用。 */
@@ -267,21 +317,39 @@ export class InkPad {
         this.net.boardId = cached.meta.id;
         // epoch 对得上才能按序号续传；服务端重启过就会对不上，届时补整块白板。
         this.net.epoch = cached.epoch || null;
+        this.boardEpoch = cached.opened || cached.epoch || null;
         this.net.lastSeq = cached.epoch ? cached.seq || 0 : 0;
       }
     }
-    const pending = await this.cache.loadPending();
-    if (pending && pending.length) {
-      this.net.restoreOutbox(pending);
-      for (const item of pending) {
-        if (!item.board || item.board === this.state.id) this.applyOp(item.op, { local: true });
+    const pending = this.target.readonly ? [] : await this.restoreUnsent();
+    if (pending.length) {
+      if (pending.some((item) => item.board === this.net.boardId)) {
+        // 贴上来的可能其实送到过、后来又被别的设备删了：取整块对齐，不按序号补
+        this.net.epoch = null;
+        this.net.lastSeq = 0;
       }
+      this.applyPending("raw");
     }
     this.pendingRestored = true;
     if (this.net.local) this.loadLocal();
     // 预热：IndexedDB 的第一次写事务最慢，趁还没开始书写先把它跑掉。
     this.cache.set("warmup", Date.now());
     this.net.connect();
+  }
+
+  /**
+   * 把上次没送到的放回待发队列，只做一次，返回那几项。只读打开时不做：那条连接上服务端一律不收，记着的要留给
+   * 能写的页面去送；之后换成能写的（open）再做。
+   */
+  restoreUnsent() {
+    if (!this.unsent) {
+      this.unsent = this.journal.load().then((pending) => {
+        this.net.restoreOutbox(pending);
+        if (pending.length) this.journal.sync(this.net.outbox);
+        return pending;
+      });
+    }
+    return this.unsent;
   }
 
   bindWindow() {
@@ -307,10 +375,18 @@ export class InkPad {
       : null;
     if (observer) observer.observe(this.renderer.base);
     const onHidden = () => {
-      if (document.hidden && !this.destroyed) this.persist();
+      if (!document.hidden || this.destroyed) return;
+      this.emit("suspend");
+      this.persist();
+      this.journal.part(this.lasting());
     };
     const onPageHide = () => {
-      if (!this.destroyed) this.persist();
+      if (this.destroyed) return;
+      this.input.settle(); // 页面要没了，写到哪算到哪
+      this.flushErase();
+      this.emit("suspend");
+      this.persist();
+      this.journal.part(this.lasting());
     };
     addEventListener("resize", onResize);
     addEventListener("orientationchange", onResize);
@@ -348,6 +424,7 @@ export class InkPad {
         this.input.flushLive();
         this.renderer.tick();
         this.noticeView();
+        if (this.waiting) this.release();
         if (this.perf.enabled) {
           this.perf.countSamples(this.input.takeSampleCount());
           this.perf.frame(started, started - previous, performance.now() - started);
@@ -382,7 +459,7 @@ export class InkPad {
       },
       onStrokeStart: (stroke) => {
         this.emit("strokestart", stroke);
-        this.net.sendLive({
+        this.sendLive({
           t: "live",
           id: stroke.id,
           phase: "b",
@@ -392,12 +469,12 @@ export class InkPad {
         });
       },
       onLivePoints: (stroke, points) => {
-        this.net.sendLive({ t: "live", id: stroke.id, phase: "m", p: points });
+        this.sendLive({ t: "live", id: stroke.id, phase: "m", p: points });
       },
       // 书写途中整条换掉（形状识别把这一笔变直了）：同一个 id 再发一次 b，带上全部的点。
       // 收到的一方（包括旧版本的页面）在 b 上总是新建这一笔，原来那条就被替换掉了。
       onLiveRestart: (stroke) => {
-        this.net.sendLive({
+        this.sendLive({
           t: "live",
           id: stroke.id,
           phase: "b",
@@ -409,12 +486,12 @@ export class InkPad {
       },
       onStrokeEnd: (stroke, hand) => {
         this.emit("strokeend", stroke);
-        this.net.sendLive({ t: "live", id: stroke.id, phase: "e" });
+        this.sendLive({ t: "live", id: stroke.id, phase: "e" });
         this.commitStroke(stroke, hand);
       },
       onStrokeCancel: (stroke) => {
         this.emit("strokeend", stroke);
-        this.net.sendLive({ t: "live", id: stroke.id, phase: "x" });
+        this.sendLive({ t: "live", id: stroke.id, phase: "x" });
       },
       onErase: (x, y, radius, from) => {
         if (this.tool.eraserMode === "pixel") return this.erasePixels(x, y, radius, from);
@@ -555,7 +632,7 @@ export class InkPad {
     if (!after.length) return;
     this.state.update(after.map((s) => ({ ...s })));
     this.pushUndo({ type: "updated", before, after });
-    this.sendOp({ op: "update", strokes: after });
+    this.sendOp({ op: "update", strokes: after }, before);
     this.afterLocalChange();
   }
 
@@ -567,8 +644,10 @@ export class InkPad {
     if (this.locked || !this.caps.write || !strokes.length) return;
     const added = [];
     const changed = [];
+    const before = [];
     for (const stroke of strokes) {
       const old = this.state.byId.get(stroke.id);
+      if (old) before.push(old);
       if (old) changed.push(plainStroke({ ...stroke, n: old.n }));
       else added.push(plainStroke({ ...stroke, n: undefined }));
     }
@@ -578,7 +657,7 @@ export class InkPad {
     }
     if (changed.length) {
       this.state.update(changed.map((s) => ({ ...s })));
-      this.sendOp({ op: "update", strokes: changed });
+      this.sendOp({ op: "update", strokes: changed }, before);
     }
     this.afterLocalChange();
   }
@@ -588,7 +667,7 @@ export class InkPad {
     if (this.locked || !this.caps.write) return;
     const removed = this.state.remove(ids);
     if (!removed.length) return;
-    this.sendOp({ op: "remove", ids: removed.map((s) => s.id) });
+    this.sendOp({ op: "remove", ids: removed.map((s) => s.id) }, removed);
     this.afterLocalChange();
   }
 
@@ -613,7 +692,7 @@ export class InkPad {
     const removed = this.state.remove(ids).map(plainStroke);
     if (!removed.length) return;
     this.pushUndo({ type: "removed", strokes: removed });
-    this.sendOp({ op: "remove", ids: removed.map((s) => s.id) });
+    this.sendOp({ op: "remove", ids: removed.map((s) => s.id) }, removed);
     this.afterLocalChange();
   }
 
@@ -626,9 +705,14 @@ export class InkPad {
 
   applyHistory(action, undoing) {
     if (action.type === "updated") {
-      const strokes = undoing ? action.before : action.after;
+      const from = undoing ? action.after : action.before;
+      const before = from.map((s) => this.state.byId.get(s.id));
+      // 文字框：只退回这一步改的，别人后来在里面写的留着
+      const strokes = (undoing ? action.before : action.after).map((s, i) => (
+        isText(s) && before[i] && !sameBox(before[i], from[i]) ? plainStroke(mergeBox(from[i], before[i], s)) : s
+      ));
       this.state.update(strokes.map((s) => ({ ...s })));
-      this.sendOp({ op: "update", strokes });
+      this.sendOp({ op: "update", strokes }, before);
       this.renderer.requestFull();
       this.saveCache();
       this.pushThumb();
@@ -667,8 +751,7 @@ export class InkPad {
     const removing = undoing ? action.type === "added" : action.type === "removed";
     const ids = action.ids || action.strokes.map((s) => s.id);
     if (removing) {
-      this.state.remove(ids);
-      this.sendOp({ op: "remove", ids });
+      this.sendOp({ op: "remove", ids }, this.state.remove(ids));
     } else {
       this.state.add(action.strokes.map((s) => ({ ...s })));
       this.sendOp({ op: "restore", strokes: action.strokes });
@@ -752,6 +835,47 @@ export class InkPad {
     this.emit("status", status);
   }
 
+  /**
+   * 传输收到的每条消息。别的设备换了白板，而这台的笔还按着（写、擦、拖选区）：先记下，这一笔写完
+   * 再按顺序处理，不然半笔会带到新白板上。
+   */
+  receive(msg) {
+    const snapshot = msg.t === "switch" || msg.t === "init" || msg.t === "sync";
+    const next = snapshot && msg.board ? msg.board.id : null;
+    if (!this.waiting && next && this.state.id && next !== this.state.id && this.input.busy()) {
+      this.waiting = { queue: [], timer: setInterval(() => this.release(), 500) };
+    }
+    if (this.waiting) this.waiting.queue.push(msg);
+    else this.onMessage(msg);
+  }
+
+  /** 笔抬起来了就处理记下的消息。每帧看一次；页面不画帧时由计时器看。 */
+  release() {
+    const { input, waiting } = this;
+    if (input.busy()) {
+      if (performance.now() - input.lastInputAt < LIFT_LOST) return;
+      reportError("pad.release 等不到抬笔，写到哪算到哪", { board: this.state.id });
+      input.settle();
+    }
+    clearInterval(waiting.timer);
+    this.waiting = null;
+    for (const msg of waiting.queue) {
+      try {
+        this.onMessage(msg);
+      } catch (err) {
+        reportError("pad.release 处理消息出错", { t: msg.t, message: String(err) });
+      }
+    }
+  }
+
+  /** 要离开正显示的白板了：没发的擦除、没收尾的编辑（宿主听 ``leave``）先算进这一块。 */
+  leaveBoard() {
+    if (!this.state.id) return;
+    this.input.forget();
+    this.flushErase();
+    this.emit("leave", { board: this.state.id });
+  }
+
   onMessage(msg) {
     switch (msg.t) {
       case "init":
@@ -763,8 +887,12 @@ export class InkPad {
         break;
       case "op":
         if (msg.board && msg.board !== this.state.id) break; // 切走之前那块白板的回执
-        this.applyOp(msg.op, { mine: msg.mine });
-        if (!msg.mine) this.emit("change", { board: this.state.id });
+        if (msg.mine) {
+          this.onAck(msg);
+          break;
+        }
+        this.applyOp(msg.op, { own: msg.src === this.net.clientId });
+        this.emit("change", { board: this.state.id });
         break;
       case "live":
         this.onRemoteLive(msg);
@@ -773,22 +901,28 @@ export class InkPad {
         this.setCaps(msg.caps);
         break;
       case "locked":
-        if (msg.board === this.state.id) this.setLocked(msg.board, msg.locked);
+        if (msg.board !== this.state.id) break;
+        this.setLocked(msg.board, msg.locked);
+        if (!msg.locked && this.net.retryHeld) this.net.retryHeld(); // 只读期间没收下的再发一次
         break;
       case "deleted":
         this.emit("deleted", { board: msg.board });
         break;
       case "rejected":
-        this.emit("rejected", { board: msg.board, op: msg.op, reason: msg.reason });
-        // 本机已经显示了这个操作，重新取一次服务端的内容，两边对齐
-        if (msg.board === this.state.id) this.resync();
+        this.emit("rejected", {
+          board: msg.board, op: msg.op, reason: msg.reason, held: !!msg.held, again: !!msg.again,
+        });
+        // 本机已经显示了这个操作，重新取一次服务端的内容，两边对齐。内容还留着的不用：它照样显示，之后再试
+        if (msg.board === this.state.id && !msg.held) this.resync();
         break;
       case "error":
         this.emit("error", { reason: msg.reason, detail: msg.detail || null, board: msg.board || null });
+        if (msg.superseded) break; // 前一次 open 的，后一次的回答还没到
         if (this.opening) {
           this.opening.reject(new Error(msg.reason || "error"));
           this.opening = null;
         }
+        this.setReadonly(this.admitted); // 没换成，还在原来那块
         break;
       default:
         this.emit("message", msg);
@@ -805,8 +939,30 @@ export class InkPad {
     else this.net.open(this.state.id, { readonly: this.target.readonly });
   }
 
-  setCaps(caps) {
-    this.caps = { ...DEFAULT_CAPS, ...(caps || {}) };
+  /**
+   * 服务端给的权限。``readonly``：给的时候那条连接是不是只读的，没说就是现在要的这样。和现在要的不一样（前一次
+   * open 的回答晚到）时只记下。
+   */
+  setCaps(caps, readonly = !!this.target.readonly) {
+    const given = { ...DEFAULT_CAPS, ...(caps || {}) };
+    if (readonly) this.granted.readonly = { ...READONLY_CAPS, unlock: given.unlock };
+    else this.granted.writable = given;
+    this.applyCaps();
+  }
+
+  /** 换成只读的或者能写的。服务端还没回答时，权限先用上一次这样打开时的。 */
+  setReadonly(readonly) {
+    if (!!this.target.readonly === !!readonly) return;
+    this.target = { ...this.target, readonly: !!readonly };
+    this.applyCaps();
+  }
+
+  currentCaps() {
+    return { ...this.granted[this.target.readonly && !this.net.local ? "readonly" : "writable"] };
+  }
+
+  applyCaps() {
+    this.caps = this.currentCaps();
     this.updateReadOnly();
     this.emit("caps", { ...this.caps });
   }
@@ -830,22 +986,27 @@ export class InkPad {
   }
 
   onSnapshot(msg) {
+    const switched = this.state.id !== msg.board.id;
+    if (switched) this.leaveBoard();
     if (msg.info) {
       this.info = msg.info;
       this.emit("info", msg.info);
     }
     this.checkVersion(msg.server);
-    if (msg.caps) this.setCaps(msg.caps);
+    if (msg.readonly !== undefined) this.admitted = !!msg.readonly;
+    else this.admitted = !!this.target.readonly;
+    if (msg.caps) this.setCaps(msg.caps, this.admitted);
     // 临时白板（服务端只在内存中保存）：本地也不缓存它的内容、视图和待发操作
     this.transient = msg.transient === true;
     this.setLocked(msg.board.id, msg.locked);
-    const switched = this.state.id !== msg.board.id;
-    // 同一块白板换了 epoch：服务端重启过，或者整块换过内容（文档板插入、删除空白页，
-    // 笔迹挪了位置）。本地的撤销记录对不上了，清掉
-    const replaced = !switched && !!msg.epoch && !!this.net.epoch && msg.epoch !== this.net.epoch;
+    // 同一块白板整块换过内容（文档板插入、删除空白页，笔迹挪了位置），或者删掉重建过：本地的撤销记录对不上了，
+    // 清掉。只看 epoch 变没变不行：服务端重启、白板开了一天以上也会换，内容却没有动
+    const replaced = !switched && msg.epoch !== this.boardEpoch
+      && (!sameLayout(msg.board, this.state.meta) || !sameBoard(msg.epoch, this.boardEpoch));
     this.net.boardId = msg.board.id;
     this.net.lastSeq = msg.seq || 0;
     if (msg.epoch) this.net.epoch = msg.epoch;
+    this.boardEpoch = msg.epoch || null;
     this.remoteLive.clear();
     this.renderer.clearLive();
     if (switched || replaced) {
@@ -854,7 +1015,8 @@ export class InkPad {
       this.syncHistory();
     }
     this.applyBoard(msg.board, msg.strokes || [], msg.seq || 0, { keepView: !switched });
-    this.reapplyPending();
+    this.reapplyPending("merge");
+    this.emit("synced", { board: this.state.id });
     if (this.opening && this.opening.board === msg.board.id) {
       this.opening.resolve({ ...msg.board });
       this.opening = null;
@@ -867,16 +1029,21 @@ export class InkPad {
       this.emit("info", msg.info);
     }
     this.checkVersion(msg.server);
-    if (msg.caps) this.setCaps(msg.caps);
+    if (msg.epoch) this.boardEpoch = msg.epoch;
+    if (msg.readonly !== undefined) this.admitted = !!msg.readonly;
+    else this.admitted = !!this.target.readonly;
+    if (msg.caps) this.setCaps(msg.caps, this.admitted);
     if (msg.board) this.setLocked(msg.board.id, msg.locked);
     if (msg.board) {
       this.state.meta = msg.board;
       this.emit("meta", msg.board);
     }
     for (const op of msg.ops || []) this.applyOp(op, { remote: true });
-    if ((msg.ops || []).length) this.emit("change", { board: this.state.id });
     this.renderer.requestFull();
-    this.reapplyPending();
+    // 先贴回没发出去的再通知。文字框在应用上面那些操作时已经合过了（settleBoxes）
+    this.reapplyPending("skip");
+    this.emit("synced", { board: this.state.id });
+    if ((msg.ops || []).length) this.emit("change", { board: this.state.id });
     this.saveCache();
     if (this.opening && msg.board && this.opening.board === msg.board.id) {
       this.opening.resolve({ ...msg.board });
@@ -904,11 +1071,128 @@ export class InkPad {
   }
 
   /** 快照会覆盖本地内容，这里把还没发出去的操作重新贴回来。 */
-  reapplyPending() {
-    if (!this.pendingRestored) return;
-    for (const item of this.net.outbox) {
-      if (!item.board || item.board === this.state.id) this.applyOp(item.op, { local: true });
+  reapplyPending(boxes) {
+    if (this.pendingRestored) this.applyPending(boxes);
+  }
+
+  /**
+   * 没收到回执的操作按顺序贴到现在的内容上。``boxes`` 说文字框怎么贴：merge，现在的内容是服务端刚给的，
+   * 照服务端的算法合并；raw，是本地缓存，里面多半已经有这些改动，直接盖上；skip，已经贴过了。
+   */
+  applyPending(boxes) {
+    if (boxes === "skip") {
+      // 合过的框照现在的样子留着，先一起贴回，再放回去：单看新建它的那一步，后面删掉的又会冒出来
+      const settled = [...this.pendingBoxes()].map((id) => [id, this.state.byId.get(id) || null]);
+      this.applyPending("raw");
+      for (const [id, box] of settled) this.putBox(id, box);
+      return;
     }
+    for (const item of this.net.outbox) {
+      if (item.held === "deleted" || (item.board && item.board !== this.state.id)) continue;
+      const ids = new Set(boxes === "raw" ? [] : Object.keys(item.base || {}));
+      if (boxes === "merge") {
+        for (const id of ids) if (this.firstStep(id) === item) this.rebaseHistory(id, this.state.byId.get(id));
+        for (const id of ids) this.putBox(id, applyStep(this.state.byId.get(id) || null, item, id, this.net.merges));
+      }
+      const { op } = item;
+      if (!ids.size) this.applyOp(op, { local: true });
+      else if (op.ids) this.applyOp({ ...op, ids: op.ids.filter((id) => !ids.has(id)) }, { local: true });
+      else this.applyOp({ ...op, strokes: op.strokes.filter(({ id }) => !ids.has(id)) }, { local: true });
+    }
+  }
+
+  /**
+   * 服务端上文字框 id 现在是 ``box``（没有就是 null）：把这台没收到回执的几步依次算上去，换成那个样子。
+   * 算法和服务端的一样，所以这几步的回执到了之后画面通常不用再变。
+   */
+  settleBox(id, box, acked = false) {
+    this.rebaseHistory(id, box, acked);
+    let next = box;
+    for (const item of this.net.outbox) {
+      if (item.held === "deleted" || (item.board && item.board !== this.state.id)) continue;
+      next = applyStep(next, item, id, this.net.merges);
+    }
+    this.putBox(id, next);
+  }
+
+  /** 这台改过、还没回执的文字框的编号。 */
+  pendingBoxes() {
+    const ids = new Set();
+    for (const { board, base } of this.net.outbox) {
+      if (base && (!board || board === this.state.id)) for (const id of Object.keys(base)) ids.add(id);
+    }
+    return ids;
+  }
+
+  /** 待发队列里改文字框 id 的第一步。 */
+  firstStep(id) {
+    return this.net.outbox.find(({ held, board, base }) => (
+      held !== "deleted" && base && base[id] && (!board || board === this.state.id)
+    )) || null;
+  }
+
+  /**
+   * 别的设备在这台没回执的几步之前改了文字框 id，服务端上现在是 ``box``：撤销记录里它的每一份都改成
+   * 「在别人改过的上面」的样子，撤销时只退回这台写的，两边都删掉的字也不会回来。
+   */
+  rebaseHistory(id, box, acked = false) {
+    const first = this.firstStep(id);
+    if (!first || !box) {
+      this.served.delete(id);
+      return;
+    }
+    const seen = this.served.get(id);
+    const from = seen && seen.cid === first.cid ? seen.box : first.base[id];
+    this.served.set(id, { cid: first.cid, box: plainStroke(box) });
+    if (acked || !this.net.merges || sameBox(from, box)) return;
+    const move = (stroke) => (stroke.id === id ? plainStroke(mergeBox(from, box, stroke)) : stroke);
+    for (const action of [...this.undoStack, ...this.redoStack]) {
+      if (action.type !== "updated") continue;
+      action.before = action.before.map(move);
+      action.after = action.after.map(move);
+    }
+    this.emit("rebased", { id, from, to: box });
+  }
+
+  /**
+   * 收到了别的设备的操作：它动到的文字框里，这台也有没回执的改动的，合起来。``own``：是这台发的，服务端
+   * 拆成了几个，最后一个在回执里。
+   */
+  settleBoxes(op, own = false) {
+    const mine = this.pendingBoxes();
+    if (!mine.size) return;
+    if (op.op === "clear") for (const id of mine) this.settleBox(id, null, own);
+    if (op.op === "remove") for (const id of op.ids || []) if (mine.has(id)) this.settleBox(id, null, own);
+    if (op.op === "add" || op.op === "update") {
+      for (const stroke of op.strokes || []) if (mine.has(stroke.id)) this.settleBox(stroke.id, stroke, own);
+    }
+  }
+
+  putBox(id, box) {
+    const now = this.state.byId.get(id);
+    if (!box) {
+      if (!now) return;
+      this.state.remove([id]);
+    } else if (!now) {
+      this.state.add([{ ...box }]);
+    } else {
+      if (sameBox(now, box)) return;
+      this.state.update([{ ...box }]);
+    }
+    this.renderer.requestFull();
+  }
+
+  /**
+   * 这台发的一步有回执了。``boxes`` 是和别人的改动合并之后，和发出去的不一样的文字框（null：没有这个框）。
+   * 后面还有没回执的几步时，在它上面接着算。
+   */
+  onAck({ op, boxes }) {
+    this.applyOp(op, { mine: true });
+    if (!boxes) return;
+    for (const [id, box] of Object.entries(boxes)) this.settleBox(id, box, true);
+    this.saveCache();
+    this.emit("merged", { ids: Object.keys(boxes) });
+    this.emit("change", { board: this.state.id });
   }
 
   applyBoard(meta, strokes, seq, options = {}) {
@@ -981,7 +1265,10 @@ export class InkPad {
       default:
         return;
     }
-    if (!context.local) this.saveCache();
+    if (context.local) return;
+    // 自己的回执也要：删掉、撤销回来、再改字，前两步的回执到时框会先没、再变回撤销出来的那份
+    this.settleBoxes(op, context.own || context.mine);
+    this.saveCache();
   }
 
   /**
@@ -991,10 +1278,11 @@ export class InkPad {
    */
   keepPending(ids) {
     const touched = new Set(ids);
-    for (const { board, op } of this.net.outbox) {
+    for (const { board, op, base } of this.net.outbox) {
       if (board && board !== this.state.id) continue;
       if (op.op === "update") {
-        const strokes = (op.strokes || []).filter((stroke) => touched.has(stroke.id));
+        // 文字框另外合，见 settleBoxes
+        const strokes = (op.strokes || []).filter(({ id }) => touched.has(id) && !(base && base[id]));
         if (strokes.length) this.applyOp({ op: "update", strokes }, { local: true });
       } else if (op.op === "mask") {
         const masks = (op.masks || []).filter((entry) => touched.has(entry.id));
@@ -1094,22 +1382,41 @@ export class InkPad {
       this.opening.reject(new Error("superseded"));
       this.opening = null;
     }
-    this.persist();
-    this.target = { ...this.target, board, create, readonly: !!readonly, follow: false };
+    // 手上这一笔、正在编辑的字算原来那块的
+    this.input.settle();
+    if (this.waiting) this.release();
+    if (this.state.id === board) this.persist();
+    const turn = (this.turn = (this.turn || 0) + 1);
     const cached = await this.cache.loadBoard(board);
+    const unsent = readonly ? [] : await this.restoreUnsent();
+    // 读缓存的时候屏幕上还是原来那块，照样能写：这期间落的笔、打的字也算它的，写完再换
+    await this.lifted();
+    if (turn !== this.turn) throw new Error("superseded"); // 等的时候又要换到别的白板
+    if (this.state.id !== board) {
+      this.leaveBoard();
+      this.persist();
+    }
+    this.target = { ...this.target, board, create, follow: false };
+    this.setReadonly(readonly);
     this.undoStack = [];
     this.redoStack = [];
     this.syncHistory();
     if (cached && cached.meta) {
       this.applyBoard(cached.meta, cached.strokes || [], 0, { fromCache: true });
       this.net.epoch = cached.epoch || null;
+      this.boardEpoch = cached.opened || cached.epoch || null;
       this.net.lastSeq = cached.epoch ? cached.seq || 0 : 0;
     } else {
-      this.net.epoch = null;
+      this.net.epoch = this.boardEpoch = null;
       this.net.lastSeq = 0;
       if (this.net.local) this.load({});
     }
-    this.reapplyPending();
+    const waiting = new Set(this.net.outbox.map((item) => item.cid));
+    if (unsent.some((item) => item.board === board && waiting.has(item.cid))) {
+      this.net.epoch = null; // 和 bootstrap 一样取整块
+      this.net.lastSeq = 0;
+    }
+    this.reapplyPending("raw");
     if (this.net.local) {
       this.net.open(board);
       if (!cached) this.load({});
@@ -1120,6 +1427,14 @@ export class InkPad {
     });
     this.net.open(board, { create, readonly });
     return done;
+  }
+
+  /** 等手上这一笔写完；抬笔的信号丢了就写到哪算到哪。 */
+  async lifted() {
+    while (!this.destroyed && this.input.busy() && performance.now() - this.input.lastInputAt < LIFT_LOST) {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    }
+    this.input.settle();
   }
 
   /** 写缓存要把整块白板序列化一遍，绝不能在落笔前后插进来。 */
@@ -1135,24 +1450,35 @@ export class InkPad {
     idle(() => this.persist(), { timeout: 2000 });
   }
 
+  /** 待发队列里要存的：临时白板上的不存。 */
+  lasting() {
+    return this.net.outbox.filter((item) => !item.transient);
+  }
+
   persist() {
     if (!this.state.meta) return;
     if (this.transient) {
-      this.cache.savePending(this.net.outbox.filter((item) => item.board && item.board !== this.state.id));
+      this.journal.sync(this.lasting());
       return;
     }
     const started = performance.now();
+    // 几种时候这份缓存不带序号，回来时取整块：等这一笔写完再换白板时，net 记的已经是下一块的；改掉、删掉的
+    // 文字框，还有清空，没有回执时，回执可能在换走之后才到，服务端上的不一定是这里的样子
+    const unsure = (item) => item.board === this.state.id && (item.base || item.op.op === "clear");
+    const behind = !!this.waiting || this.net.outbox.some(unsure);
     const payload = {
       meta: this.state.meta,
       strokes: this.state.strokes.map(plainStroke),
-      seq: this.net.lastSeq,
-      epoch: this.net.epoch,
+      seq: behind ? 0 : this.net.lastSeq,
+      epoch: behind ? null : this.net.epoch,
+      opened: this.boardEpoch, // 打开过这块白板的凭据：离线接着写的，连上之后靠它送到
     };
     const built = performance.now();
+    // 先于内容：收到过回执的留到后面才删的话，中间没了页面，已经被别的设备删掉的笔画会再贴出来
+    this.journal.sync(this.lasting());
     this.cache.saveBoard(this.state.id, payload).then(() => {
       this.perf.mark("写盘", performance.now() - built);
     });
-    this.cache.savePending(this.net.outbox);
     this.perf.mark("序列化", built - started);
   }
 

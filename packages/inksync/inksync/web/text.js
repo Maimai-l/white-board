@@ -284,6 +284,11 @@ export function measureAuto(stroke) {
   return { width: width + 2 * fs * PAD_X, height: lines * fs * LINE_HEIGHT + 2 * fs * PAD_Y };
 }
 
+/** 半个表情存不成 UTF-8，服务端收下时换成「�」（models.sanitize_text）。这里先换好，两边的字才一样。长度不变。 */
+export const wellFormed = (text) => (
+  text.replace(/[\ud800-\udbff][\udc00-\udfff]|[\ud800-\udfff]/g, (char) => (char.length === 2 ? char : "\ufffd"))
+);
+
 /** 把字填进 el：普通字和粗体分段放进 span，和编辑器里一样。 */
 export function fillRuns(el, stroke) {
   const text = stroke.x || "";

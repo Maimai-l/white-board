@@ -17,7 +17,7 @@ import math
 from collections import Counter, defaultdict
 from typing import Any, Callable, Dict, List, NamedTuple, Sequence, Tuple
 
-from . import inkpdf
+from . import inkpdf, pdfcopy, pdfnames
 
 log = logging.getLogger(__name__)
 
@@ -142,7 +142,7 @@ def bake(
         if form is None:
             continue
         if form.indirect_reference.pdf is not writer:
-            form = form.clone(writer)
+            form = pdfcopy.copied(writer, form.indirect_reference).get_object()
         form[NameObject("/Subtype")] = NameObject("/Form")  # 有的文件漏写，当批注外观时没关系，用 Do 画就不认了
         if _get(form, "/Resources") is None:
             form[NameObject("/Resources")] = page_resources
@@ -161,8 +161,8 @@ def bake(
 
 def form_fields(root) -> Fields:
     """原件的表单在屏幕上怎么画。``root`` 是原件的目录（catalog）。"""
-    form = _get(root, "/AcroForm")
-    flag = _get(form, "/NeedAppearances")
+    form = pdfcopy.entry(root, "/AcroForm")
+    flag = pdfcopy.entry(form, "/NeedAppearances")
     return Fields(isinstance(form, dict), bool(getattr(flag, "value", flag)))
 
 
@@ -183,7 +183,9 @@ def drawn_by_pdfium(pdf, indexes: Sequence[int]) -> Dict[int, List[Any]]:
         finally:
             for page in pages:
                 page.close()
+        pdfnames.keep_names()
         reader = pypdf.PdfReader(buffer)
+        pdfcopy.flatten(reader)
         return {index: _items(reader.pages[index]) for index in indexes}
     except Exception as exc:  # noqa: BLE001 - 两个库的异常类型都不稳定
         log.warning("annots.drawn_by_pdfium：表单域的外观画不出来，笔迹下面的留在原样：%r", exc)
@@ -398,7 +400,7 @@ def _silence(writer, item, keep_visible: bool) -> None:
     normal = _get(_get(item, "/AP"), "/N")
     if isinstance(normal, DictionaryObject) and not isinstance(normal, StreamObject):
         # 勾选框的状态名就写在这里，留着，填的数据才说得清
-        normal = DictionaryObject({NameObject(state): ref for state in normal})
+        normal = DictionaryObject(dict.fromkeys(normal, ref))
         ref = normal
     item[NameObject("/AP")] = DictionaryObject({NameObject("/N"): ref})
     if not keep_visible:

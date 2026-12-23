@@ -205,6 +205,84 @@ def test_policy_decides_open_create_and_protected_data(tmp_path):
     run(main())
 
 
+def test_an_operation_on_many_strokes_is_applied_whole(tmp_path):
+    """一条操作里有多少笔就算多少笔：清空后撤销、挪一大片、删除，都不许截断。旧页面不会自己分批。"""
+
+    async def main():
+        async with serve(tmp_path) as (client, hub):
+            ws, _ = await hello(client, "q", {})
+            many = [stroke(f"s{i}") for i in range(6000)]
+            for cid, kind in (("c1", "add"), ("c2", "restore")):
+                ack = await send_op(ws, cid, {"op": kind, "strokes": many})
+                assert "rejected" not in ack and len(ack["op"]["strokes"]) == 6000
+                if kind == "add":
+                    await send_op(ws, "clear", {"op": "clear"})
+            moved = [{**one, "p": [v + 1 for v in one["p"]]} for one in many]
+            assert len((await send_op(ws, "c3", {"op": "update", "strokes": moved}))["op"]["strokes"]) == 6000
+            masks = [{"id": one["id"], "m": [[2, 0, 0, 5, 5]]} for one in many]
+            assert len((await send_op(ws, "c4", {"op": "mask", "masks": masks}))["op"]["masks"]) == 6000
+            assert len(await hub.strokes("q")) == 6000
+            await send_op(ws, "c5", {"op": "remove", "ids": [one["id"] for one in many]})
+            assert await hub.strokes("q") == []
+            await ws.close()
+
+    run(main())
+
+
+class Follower(DefaultPolicy):
+    """只能打开 ``now`` 那一块；``late`` 是换走之后还收不收。"""
+
+    def __init__(self, late):
+        self.now, self.late = "q1", late
+
+    def can_open(self, who, board_id, meta):
+        return board_id == self.now
+
+    def can_deliver_late(self, who, board_id, meta):
+        return self.late
+
+
+def test_late_ink_is_refused_unless_the_policy_takes_it(tmp_path):
+    """换走之后才送到的笔迹：默认的规则不收，嵌入的站点升级之后不会多放行什么。"""
+    assert DefaultPolicy().can_deliver_late(None, "q1", {}) is False
+
+    async def main(late):
+        policy = Follower(late)
+        async with serve(tmp_path / str(late), policy=policy) as (client, hub):
+            ws, _ = await hello(client, "q1", {})
+            await hub.create_board("q2", {})
+            policy.now = "q2"
+            ack = await send_op(ws, "c1", {"op": "add", "strokes": [stroke("s")]}, board="q1")
+            # 正显示的那块按规则不许再打开了，但它就是这条连接当前的白板
+            assert "rejected" not in ack
+            await ws.send_json({"t": "open", "board": "q2"})
+            await receive(ws, "init")
+            ack = await send_op(ws, "c2", {"op": "add", "strokes": [stroke("t")]}, board="q1")
+            assert ack.get("rejected") == (None if late else "denied")
+            assert [s["id"] for s in await hub.strokes("q1")] == (["s", "t"] if late else ["s"])
+            await ws.close()
+
+    run(main(False))
+    run(main(True))
+
+
+def test_a_read_only_connection_cannot_deliver_late(tmp_path):
+    async def main():
+        policy = Follower(True)
+        async with serve(tmp_path, policy=policy) as (client, hub):
+            ws, init = await hello(client, "q1", {}, readonly=True)
+            await hub.create_board("q2", {})
+            policy.now = "q2"
+            await ws.send_json({"t": "open", "board": "q2", "readonly": True})
+            await receive(ws, "init")
+            msg = {"t": "op", "cid": "c1", "board": "q1", "epoch": init["epoch"]}
+            await ws.send_json({**msg, "op": {"op": "add", "strokes": [stroke("s")]}})
+            assert (await receive(ws, "ack"))["rejected"] == "denied"
+            await ws.close()
+
+    run(main())
+
+
 def test_default_policy_limits_remote_meta_and_creation_rate(tmp_path):
     class Tight(DefaultPolicy):
         def create_limit(self, who):

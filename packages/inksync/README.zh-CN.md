@@ -185,6 +185,7 @@ class Principal:
 | --- | --- |
 | `can_open(who, board_id, meta) -> bool` | True |
 | `can_create(who, board_id, spec) -> bool` | True |
+| `can_deliver_late(who, board_id, meta) -> bool` | False。`can_open` 不许打开这块白板了，但这台设备 30 天内确实打开过（服务端核对过）：断线时写的、还在路上的笔迹还收不收。只管 `add`、`restore`、`update`、`remove`、`mask`，收之前照样再问 `can_write`。 |
 | `can_write(who, meta) -> bool` | True |
 | `can_clear(who, meta) -> bool` | True |
 | `can_edit_meta(who, meta, patch) -> bool` | `who.local` |
@@ -211,7 +212,7 @@ class Principal:
 | `board` | 字符串 | 必填。`^[A-Za-z0-9_-]{1,64}$`。 |
 | `space` | 字符串 | 空间名称，默认空串。 |
 | `create` | 对象 | 白板不存在时用于新建：`{name, canvas, background, layers, data}`，格式见 5.1 节。省略时，白板不存在会触发 `error` 事件（`reason: "board"`）。白板已存在时忽略。 |
-| `readonly` | 布尔值 | 只读打开。 |
+| `readonly` | 布尔值 | 只读打开。这台设备上以前没送到的书写不动，下次有能写的手写板打开时送达。 |
 | `tool` | 对象 | 初始工具：`{tool, color, width, eraserMode}`。`tool` 为 `pen`、`marker`、`highlighter`、`eraser`；`color` 为 `#rrggbb`；`width` 为 0.5 到 96；`eraserMode` 为 `object` 或 `pixel`。 |
 | `fingerDraw` | 布尔值 | 手指是否书写，默认 false（只有 Apple Pencil 和鼠标书写，手指平移缩放）。 |
 | `transport` | 见 4.4 节 | 默认连接提供页面的服务端的 `/ws`。 |
@@ -224,7 +225,7 @@ class Principal:
 
 | 成员 | 说明 |
 | --- | --- |
-| `open(board, {create, readonly})` | 在同一连接上切换到另一块白板，撤销记录清空。上一块白板尚未送达的书写会继续送达上一块白板。返回 Promise，白板载入后完成；失败时拒绝并触发 `error`。 |
+| `open(board, {create, readonly})` | 在同一连接上切换到另一块白板，撤销记录清空。上一块白板尚未送达的书写会继续送达上一块白板。笔还按着时等这一笔写完再切换（3 秒没有新的采样就当写完了）。返回 Promise，白板载入后完成；失败时拒绝并触发 `error`。没等到载入又调用一次 `open` 时，前一次的 Promise 以 `superseded` 拒绝，不触发 `error`。 |
 | `setTool(tool)` | 切换工具，格式同 `tool` 选项；只给出的字段被替换（例如 `setTool({ tool: "eraser" })` 保留颜色和粗细）。 |
 | `undo()`、`redo()` | 撤销、重做本设备在当前白板上的修改。 |
 | `clear()` | 清空当前白板（可撤销）。 |
@@ -259,13 +260,16 @@ class Principal:
 | `meta` | 元数据 | 白板载入，或元数据变化（本机或其他设备）。 |
 | `change` | `{board}` | 当前白板的笔迹变化（本机或其他设备）。 |
 | `op` | `{board, op}` | 本机发出一个操作。 |
+| `merged` | `{ids}` | 这台和别的设备同时改过的文字框，已经换成合并后的样子。自己排版文字的宿主要重新量一遍。 |
+| `leave` | `{board}` | 马上要换到另一块白板。这时做的改动还算 `board` 的。别的设备换了白板而本机的笔还按着时，等这一笔写完才换。 |
+| `suspend` | 无 | 页面切到后台或者要关掉。宿主手上还没变成操作的内容（例如正在打的字）现在就发出去。 |
 | `strokestart`、`strokeend` | 笔画 | 本机一笔开始、结束。 |
 | `view` | `{x, y, scale}` | 本机的视野平移或缩放了（手势、惯性、动画，或代码直接改了 `viewport`）。每帧最多一次。 |
 | `locked` | `{board, locked, unlock}` | 白板进入或解除只读。`caps.unlock` 为 true 时，调用 `unlock()` 请求服务端允许编辑。 |
 | `caps` | `caps` | 权限变化。 |
 | `deleted` | `{board}` | 当前白板被删除。 |
 | `error` | `{reason, detail}` | 服务端拒绝：`board`（不存在且没有 `create`）、`create`（`create` 不合法）、`denied`（规则拒绝）、`rate`（新建过于频繁）、`space`、`version`。 |
-| `rejected` | `{board, op, reason}` | 已在本机显示的操作被服务端拒绝（`denied`、`locked`、`deleted`、`invalid`）。之后手写板重新载入服务端的内容。 |
+| `rejected` | `{board, op, reason, held, again}` | 本机的操作被服务端拒绝（`denied`、`locked`、`deleted`、`invalid`、`error`）。`held` 为真时内容还留在待发队列里，之后会再发（`deleted` 的不再发）；`again` 为真时这个操作以前已经被拒绝过。`held` 为假时手写板重新载入服务端的内容。 |
 | `interrupted` | `{count}` | 笔画连续被系统打断。 |
 | `outdated` | `{sdk, server}` | 服务端已升级，页面仍在使用旧的前端文件。宿主决定何时重新载入页面。 |
 | `shell` | `shell` 属性 | 外壳握手完成。 |
@@ -283,7 +287,7 @@ class Principal:
 
 - 一个页面可以有多块手写板，每块只接收起点位于自身区域内的笔画，外壳的采样也是如此。
 - 手写板只在自身区域内拦截触摸手势；页面其他位置的输入框、按钮和滚动照常工作。外壳关闭了系统的手写文字输入，页面输入框用键盘输入。
-- 离线时的书写保存在 IndexedDB，重连后送达。每个存储前缀一个库，最多缓存 200 块白板的内容，超出时删除最久未用的；有未送达书写的白板不删除。视图位置（缩放和平移）存在 `localStorage` 的 `<storage>views` 中，同样最多 200 块。
+- 离线时的书写保存在 IndexedDB，重连后送达。每个存储前缀一个库，最多缓存 200 块白板的内容，超出时删除最久未用的；有未送达书写的白板不删除。视图位置（缩放和平移）存在 `localStorage` 的 `<storage>views` 中，同样最多 200 块。页面切到后台或关掉时，还没确认存进 IndexedDB 的书写另外放进 `localStorage`，每个页面一个键，以 `<storage>left:` 开头，存好或送达之后删掉。IndexedDB 用不了时，那里放的是全部没送达的书写，占用宿主页面共用的配额（一般约 5 MB）。
 - SDK 在页面上只安装一个全局对象 `window.whiteboardShell`（外壳调用它）。
 
 ## 5. 数据格式
@@ -351,7 +355,7 @@ class Principal:
 | 空间名称 | `^[a-z0-9-]{0,32}$` |
 | 单条 WebSocket 消息 | 8 MB |
 | 每笔点数 | 20000（前端自动切分更长的笔画） |
-| 每个操作的笔画数 | 2000 |
+| 每个操作的笔画数 | 不另设上限，受单条消息的大小限制（前端每条最多发 1000 笔，更多时自动分成几条） |
 | `data` | 16 KB |
 | `layers` | 1000 项 |
 | 新建速率 | 由 `Policy.create_limit` 决定 |

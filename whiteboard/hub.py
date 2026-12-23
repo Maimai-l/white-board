@@ -111,6 +111,11 @@ class WhiteboardPolicy(Policy):
     def can_create(self, who, board_id, spec):
         return "manage" in perms_of(who)
 
+    def can_deliver_late(self, who, board_id, meta):
+        # 没有「管理白板」的设备只能跟着当前白板。Mac 换了白板之后，它在原来那块上断线时写的、
+        # 还在路上的照样收，不然就悄悄没了（docs/backlog/033 的 A2）
+        return True
+
     def can_write(self, who, meta):
         return True
 
@@ -118,6 +123,7 @@ class WhiteboardPolicy(Policy):
         return "clear" in perms_of(who)
 
     def can_edit_meta(self, who, meta, patch):
+        models.from_screen(patch)  # 核心在应用改动之前只让这里看一眼 patch
         return "settings" in perms_of(who)
 
     def can_unlock(self, who, meta):
@@ -233,7 +239,7 @@ class Hub:
                 msg["devices"] = self.devices()
                 conn.ext["devices_sent"] = msg["devices"]
         if not conn.legacy:
-            return msg
+            return models.for_screen(msg)
         # 1.0.x 页面：元数据换回 1.0.x 的字段，1.0.x 不认识的消息不发
         if kind in ("caps", "deleted", "devices"):
             return None

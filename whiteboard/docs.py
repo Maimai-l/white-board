@@ -24,7 +24,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
-from . import annots, inkpdf, inkraster, pagecontent
+from . import annots, inkpdf, inkraster, pagecontent, pdfcopy, pdfpages
 
 log = logging.getLogger(__name__)
 
@@ -68,6 +68,9 @@ def _pypdf():
         import pypdf  # noqa: WPS433
     except ImportError as exc:  # pragma: no cover
         raise DocError("缺少 pypdf，无法导出 PDF") from exc
+    if not hasattr(pypdf, "apply_configuration"):  # 7.0 才有。从源码运行、更新以后没有重装依赖
+        log.warning("docs._pypdf：pypdf %s 太旧，要 requirements.txt 里写的版本", pypdf.__version__)
+        raise DocError("pypdf 版本过旧，无法导出 PDF。重新运行 pip install -r requirements.txt 后再试")
     return pypdf
 
 
@@ -602,12 +605,12 @@ def export_pdf(
         else:
             contents.append(add_stream(ending.before if ending else b"q\n"))
             existing = page.get(NameObject("/Contents"))
-            if existing is not None:
-                resolved = existing.get_object()
-                if isinstance(resolved, ArrayObject):
-                    contents.extend(resolved)
-                else:
-                    contents.append(existing)
+            resolved = existing.get_object() if existing is not None else None
+            existing = resolved if isinstance(resolved, ArrayObject) else [existing]
+            # 指不到东西的不带：有的阅读器（poppler）遇到它，整页都不画，笔迹也就没了
+            contents.extend(
+                item for item in existing if item is not None and isinstance(item.get_object(), StreamObject)
+            )
             contents.append(add_stream(ending.after if ending else b"Q\n"))
         if forms:
             objects = resources.get("/XObject")
@@ -634,8 +637,7 @@ def _copied(src: Path, sources: Sequence[Optional[int]], blank_page: Callable[[i
 
     一起返回的是原件里的表单域怎么画（``annots.form_fields``）；只取几页时 writer 里没有表单。
     """
-    pypdf = _pypdf()
-    reader = pypdf.PdfReader(str(src))
+    reader = pdfpages.open_reader(str(src))
     if reader.is_encrypted:
         # pdfium 打得开空密码的加密文件，pypdf 得自己先解一次
         try:
@@ -645,20 +647,21 @@ def _copied(src: Path, sources: Sequence[Optional[int]], blank_page: Callable[[i
             raise
         except Exception as exc:  # noqa: BLE001 - pypdf 的异常类型不稳定
             raise DocError("这份 PDF 有密码，导不出来") from exc
+    pdfcopy.flatten(reader)
     fields = annots.form_fields(reader.trailer["/Root"])
     if sources == list(range(len(reader.pages))):
-        return pypdf.PdfWriter(clone_from=reader), fields  # 一页对一页：整份克隆，书签、元数据都留着
-    writer = pypdf.PdfWriter()
-    for index, source in enumerate(sources):
-        if source is None:
-            blank = blank_page(index)
-            if not blank:
-                raise DocError("缺少空白页的生成方法")
-            writer.add_page(pypdf.PdfReader(io.BytesIO(blank)).pages[0])
-        else:
-            if source >= len(reader.pages):
-                raise DocError(f"原件没有第 {source + 1} 页")
-            writer.add_page(reader.pages[source])
+        return pdfcopy.whole(reader), fields  # 一页对一页：整份克隆，书签、元数据都留着
+
+    def blank(index: int) -> bytes:
+        page = blank_page(index)
+        if not page:
+            raise DocError("缺少空白页的生成方法")
+        return page
+
+    for source in sources:
+        if source is not None and source >= len(reader.pages):
+            raise DocError(f"原件没有第 {source + 1} 页")
+    writer = pdfpages.copy_pages(reader, sources, blank)
     return writer, fields
 
 

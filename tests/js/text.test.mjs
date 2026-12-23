@@ -4,7 +4,7 @@ import { test } from "node:test";
 
 import { lassoPick, selectionBounds, transformStroke } from "../../packages/inksync/inksync/web/selection.js";
 import { strokeBBox, strokeHit, splitStroke } from "../../packages/inksync/inksync/web/stroke.js";
-import { LINE_HEIGHT, PAD_Y, runsOf, textBBox, textLayout, textLines } from "../../packages/inksync/inksync/web/text.js";
+import { LINE_HEIGHT, PAD_Y, runsOf, textBBox, textLayout, textLines, wellFormed } from "../../packages/inksync/inksync/web/text.js";
 
 const box = (extra = {}) => ({
   id: "t1",
@@ -104,4 +104,9 @@ test("copies made for undo, caching and the network keep the text fields", async
   assert.deepEqual(plain.b, [0, 2]);
   assert.deepEqual(plain.br, [3]);
   assert.equal(plain._layout, undefined);
+});
+
+test("半个表情换成「�」，长度不变；完整的不动", () => {
+  assert.equal(wellFormed("a\ud83db\ude00c😀\ud83d"), "a�b�c😀�");
+  assert.equal(wellFormed("\ud83d\ud83d\ude00"), "�😀");
 });

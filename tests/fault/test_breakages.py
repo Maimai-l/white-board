@@ -37,6 +37,8 @@ CAUGHT_BY = {
     "unheard": [RANDOM, RESENT],
     "short": [KERNEL + "test_every_kind_of_op_gets_the_next_seq_and_can_be_caught_up", RANDOM],
     "same_epoch": [KERNEL + "test_what_cannot_be_caught_up_says_so", RANDOM],
+    "forgetful": [KERNEL + "test_a_cid_is_still_known_after_the_program_restarts", RESENT],
+    "lying": [RANDOM, RESENT],
     "reordered": [KERNEL + "test_every_kind_of_op_gets_the_next_seq_and_can_be_caught_up"],
 }
 

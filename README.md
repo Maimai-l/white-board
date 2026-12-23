@@ -660,7 +660,9 @@ To check your boards before upgrading, run `python tools/check_boards.py`.
 
 ## Offline and reconnection
 
-- Strokes drawn while offline queue locally and in IndexedDB, so a page reload does not lose them. They are sent in order on reconnect, and the server deduplicates by stroke id.
+- Each stroke drawn while offline is stored in IndexedDB as soon as it is finished, so an immediate page reload or a crash does not lose it. They are sent in order on reconnect, and each step takes effect once.
+- Ink written offline goes to the board it was written on, even if the Mac has moved to another board. If the Mac refuses it (for example, because the board was deleted for good or the device was away for more than 30 days), it stays on the device, the page says why, and it is sent again later.
+- When a text box edited offline conflicts with another device, both edits are merged in the same box: position, size, font size, colour, bold and text are each merged on their own. The text from both sides is kept; where both changed the same place, the two texts stand next to each other. A box that someone else deleted comes back if it was edited offline.
 - A reconnecting client sends its epoch and sequence number. A restarted server has a new epoch and sends the whole board, so the iPad never keeps stale or blank content.
 - When the Mac is off, asleep or on another network, an open board shows 找不到 Mac (Mac not found) within about 10 s and stays writable. It reconnects by itself; 重试 (Retry) in the panel under the connection icon at the top left tries at once. A page that was only partly loaded shows the same message and loads again when the Mac is back.
 - Resizing or rotating repaints everything; panning and zooming repaint only the strokes in view.
@@ -740,6 +742,11 @@ whiteboard/
   doc_pages.py  inserting and deleting blank pages in document boards
   inkpdf.py     ink as PDF vector paths
   annots.py     annotations and form fields under the ink in exported PDFs
+  formfields.py  form fields when a PDF is exported page by page
+  pdfnames.py   keeps the names in a PDF byte for byte when it is written again
+  pdfcopy.py    copies PDF objects without recursion, for documents with many links
+  pdfpages.py   copies the selected pages of a PDF and nothing else
+  pdfresources.py  finds the shared images and fonts that the selected pages use
   pagecontent.py  what a PDF page leaves unfinished, so that ink can follow it
   emoji.py      draws color emoji for exports, on a Mac
   textpdf.py    text boxes as selectable text in PDFs

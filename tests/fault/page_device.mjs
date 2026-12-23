@@ -26,6 +26,7 @@ class Device {
       state: new BoardState(),
       listeners: new Map(),
       remoteLive: new Map(),
+      served: new Map(),
       undoStack: [],
       redoStack: [],
       undoLimit: 200,
@@ -36,6 +37,7 @@ class Device {
       role: "ipad",
       target: { space: "", follow: false, board },
       caps: { write: true, clear: true, meta: true },
+      granted: {},
       saveCache: nothing,
       restoreView: nothing,
     });

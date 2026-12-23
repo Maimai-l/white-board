@@ -35,3 +35,8 @@
 - **按 Cmd+Q 时，`closing` 的处理函数一返回，进程就没了**：`NSApplication` 的 `terminate:` 直接 `exit()`，`webview.start()` 不会返回，
   后面的 `finally`、别的线程没做完的事都不执行。关窗口的红色按钮不是这样，只点它试不出来。退出前要做完的都放在
   `closing` 里，包括等别的线程（例如正在停的服务端）存完。
+- **页面关掉的那一刻，WebKit 来不及写 IndexedDB**：`pagehide` 里发的请求、刚发几毫秒的事务都会丢，Chromium 显式 `commit()` 就存得下。
+  非留不可的当场写进 `localStorage`（`cache.js` 的 `Journal.part`）。
+- **服务端一个客户端编号只给最新的那条连接发广播**：编号要每个打开着的页面一个，不能一台设备一个。
+- **要页面不经过 `pagehide` 就没了，在 Chromium 里打开 `chrome://crash`**（`test_refresh.py` 的 `leave_and_return`）；
+  `Page.crash` 这条 CDP 命令一直等不到应答，会卡住测试。
