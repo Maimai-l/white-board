@@ -1,16 +1,16 @@
 #!/bin/bash
 # 等一个提交的 CI 跑完，打印每个 job 的结果：tools/github/wait-ci.sh <完整的提交号>
-# GitHub 没有空闲的 macOS 机器时 package 会被取消，只剩这一个没过就重跑，最多 3 次。放在后台跑。
+# GitHub 没有空闲的 macOS 机器时 package（发布时是 updates）会被取消，只剩它没过就重跑，最多 7 次。放在后台跑。
 set -u
 R=repos/Maimai-l/white-board; sha=$1; tries=0
 jobs_of() { gh api "$R/commits/$sha/check-runs?per_page=100&filter=latest" --jq '.check_runs[]|"\(.name)=\(.conclusion // .status)"' | sort -u; }
 sleep 40
-for _ in $(seq 1 330); do
+for _ in $(seq 1 350); do
   jobs=$(jobs_of)
   if grep -qx "checks completed=success" <<<"$jobs"; then break; fi
   if grep -qE "^checks completed=(failure|cancelled)$" <<<"$jobs"; then
-    bad=$(grep -vE "=(success|skipped)$|^package=cancelled$|^checks completed=" <<<"$jobs")
-    if [ -n "$bad" ] || [ $tries -ge 3 ] || ! grep -qx "package=cancelled" <<<"$jobs"; then break; fi
+    bad=$(grep -vE "=(success|skipped)$|^(package|updates)=cancelled$|^checks completed=" <<<"$jobs")
+    if [ -n "$bad" ] || [ $tries -ge 7 ] || ! grep -qxE "(package|updates)=cancelled" <<<"$jobs"; then break; fi
     tries=$((tries + 1))
     run=$(gh api "$R/actions/runs?head_sha=$sha&event=push&per_page=1" --jq '.workflow_runs[0].id')
     gh api -X POST "$R/actions/runs/$run/rerun-failed-jobs" >/dev/null || echo "重跑不了 $run"
