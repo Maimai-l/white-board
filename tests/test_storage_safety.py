@@ -1,0 +1,275 @@
+"""内容不能悄悄丢（docs/backlog/033-silent-data-loss.md 的 A4 到 A7、A14）：从应用外面看。
+
+存储自己的细节在 packages/inksync/tests/test_storage.py 和 test_dirlock.py。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import urllib.request
+import zlib
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import pytest
+from aiohttp.test_utils import TestClient, TestServer
+
+from whiteboard.config import Config
+from whiteboard.server import create_app
+from whiteboard.store import BoardStore
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURE = ROOT / "tests" / "fixtures" / "compat"
+
+
+def stroke(stroke_id):
+    return {"id": stroke_id, "tool": "pen", "color": "#1f2937", "w": 4, "p": [0, 0, 0.5, 5, 5, 0.6]}
+
+
+def read(path):
+    return json.loads(zlib.decompress(path.read_bytes()))
+
+
+def ids(path):
+    return [s["id"] for s in read(path)["strokes"]]
+
+
+@asynccontextmanager
+async def running(tmp_path):
+    config = Config(path=tmp_path / "config.json")
+    config.data_dir = tmp_path / "data"
+    client = TestClient(TestServer(create_app(config)))
+    await client.start_server()
+    try:
+        yield client
+    finally:
+        await client.close()
+
+
+async def connect(client):
+    ws = await client.ws_connect("/ws")
+    await ws.send_json({"t": "hello", "role": "mac", "client": "mac-1"})
+    return ws, await ws.receive_json(timeout=5)
+
+
+async def write(ws, cid, stroke_id):
+    await ws.send_json({"t": "op", "cid": cid, "op": {"op": "add", "strokes": [stroke(stroke_id)]}})
+    while True:
+        message = await ws.receive_json(timeout=5)
+        if message.get("t") == "ack" and message["cid"] == cid:
+            return message
+
+
+async def save_now(client, board):
+    """下载白板文件之前服务端会先存盘。"""
+    async with client.get(f"/api/export/{board}?format=wbz") as reply:
+        await reply.read()
+
+
+async def names(client):
+    return {b["name"]: b["id"] for b in (await (await client.get("/api/boards")).json())["boards"]}
+
+
+def test_a_second_app_on_the_same_directory_does_not_start(tmp_path):
+    """第二个进程说明原因后退出，第一个照常；第一个退出以后就能打开。"""
+    data = tmp_path / "data"
+    env = {**os.environ, "HOME": str(tmp_path), "XDG_DATA_HOME": str(tmp_path / "xdg"), "PYTHONUNBUFFERED": "1"}
+
+    def start():
+        with socket.socket() as free:
+            free.bind(("127.0.0.1", 0))
+            port = free.getsockname()[1]
+        options = ["--headless", "--no-mdns", "--no-bonjour", "--port", str(port), "--data-dir", str(data)]
+        process = subprocess.Popen(
+            [sys.executable, "run.py", *options],
+            cwd=ROOT,
+            env=env,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+        )
+        return process, port
+
+    def wait_ready(process):
+        for line in process.stdout:
+            if line.startswith("按 Ctrl+C"):
+                return
+        raise AssertionError("没有启动")
+
+    first, port = start()
+    try:
+        wait_ready(first)
+        second, _ = start()
+        output, _ = second.communicate(timeout=60)
+        assert second.returncode != 0 and "这些白板正在别处打开" in output
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/boards", timeout=5) as reply:
+            assert reply.status == 200
+    finally:
+        first.kill()
+        first.communicate()
+    third, _ = start()
+    try:
+        wait_ready(third)
+    finally:
+        third.kill()
+        third.communicate()
+
+
+def test_a_board_changed_by_another_program_while_open_keeps_both(tmp_path):
+    async def main():
+        async with running(tmp_path) as client:
+            ws, init = await connect(client)
+            board = init["board"]["id"]
+            await write(ws, "c1", "first")
+            await ws.send_json({"t": "rename", "board": board, "name": "线性代数"})
+            await write(ws, "c2", "second")
+            path = tmp_path / "data" / "boards" / f"{board}.wbz"
+            await save_now(client, board)
+            assert ids(path) == ["first", "second"]
+            data = read(path)
+            data["strokes"][1]["id"] = "from-sync"  # 同步盘换成了另一台电脑上的那份
+            path.write_bytes(zlib.compress(json.dumps(data).encode()))
+            await write(ws, "c3", "third")
+            await save_now(client, board)
+            assert ids(path) == ["first", "second", "third"]
+            found = await names(client)
+            assert found.pop("线性代数") == board
+            ((name, other),) = found.items()
+            assert name.startswith("线性代数 在别处改过的版本")
+            assert ids(path.with_name(f"{other}.wbz")) == ["first", "from-sync"]
+            await ws.close()
+
+    asyncio.run(main())
+
+
+def test_a_board_whose_file_is_away_opens_read_only(tmp_path):
+    """服务开着、白板不在内存里时，文件被移走：说明原因，不拿空板盖过去。"""
+    store = BoardStore(tmp_path / "data")
+    board = store.current_id
+    path = store.core.board_path(board)
+    store.core.close()
+
+    async def main():
+        async with running(tmp_path) as client:
+            path.rename(tmp_path / "aside")
+            ws, init = await connect(client)
+            assert init["locked"]["reason"] == "missing"
+            await write(ws, "c1", "lost")
+            await save_now(client, board)
+            assert not path.exists()
+            await ws.close()
+
+    asyncio.run(main())
+    assert not path.exists()  # 退出时的保存也不写
+
+
+def test_renaming_after_an_unreadable_start_keeps_folder_and_pages(tmp_path, monkeypatch):
+    store = BoardStore(tmp_path)
+    canvas = {"mode": "fixed", "width": 600, "height": 800}
+    board = store.create_board("讲义", canvas=canvas, data={"folder": "数学"})["id"]
+    store.core.close()
+    (tmp_path / "index.sqlite").unlink()
+
+    real = Path.read_bytes
+
+    def broken(self):
+        if self.suffix == ".wbz":
+            raise PermissionError(13, "暂时读不出")
+        return real(self)
+
+    monkeypatch.setattr(Path, "read_bytes", broken)
+    BoardStore(tmp_path).core.close()
+    monkeypatch.undo()
+
+    store = BoardStore(tmp_path)
+    assert store.rename_board(board, "改名")
+    meta = read(store.core.board_path(board))["meta"]
+    assert meta["name"] == "改名" and meta["data"] == {"folder": "数学"}
+    assert (meta["canvas"]["mode"], meta["canvas"]["height"]) == ("fixed", 800)
+
+
+# 从 1.0.x 迁移：第 N 次替换或移动文件时把进程杀掉，再打开，结果要和一次做完的一样
+MIGRATE = """
+import os, signal, sys
+sys.path[:0] = sys.argv[1].split(os.pathsep)
+from pathlib import Path
+left = int(sys.argv[3])
+
+def dying(real):
+    def call(*args, **kwargs):
+        global left
+        left -= 1
+        if left == 0:
+            os.kill(os.getpid(), signal.SIGKILL)
+        return real(*args, **kwargs)
+    return call
+
+for name in ("replace", "rename"):
+    setattr(os, name, dying(getattr(os, name)))
+from whiteboard.store import BoardStore
+BoardStore(sys.argv[2])
+"""
+
+
+def old_directory(target):
+    """1.0.x 的存储目录：有空文件夹、排过序、当前白板不是第一块，还有一块属于应用的白板。"""
+    shutil.copytree(FIXTURE / "data", target)
+    index = json.loads((target / "index.json").read_text("utf-8"))
+    index["boards"].reverse()
+    index["folders"].append("空的")
+    index["current"] = index["boards"][-1]["id"]
+    (target / "index.json").write_text(json.dumps(index), "utf-8")
+    meta = {"id": "appboard0001", "name": "题", "kind": "board", "app": "qb", "created": 1, "updated": 2}
+    payload = {"v": 1, "meta": meta, "strokes": []}
+    (target / "boards" / "appboard0001.wbz").write_bytes(zlib.compress(json.dumps(payload).encode()))
+
+
+def state(data):
+    store = BoardStore(data)
+    try:
+        apps = sorted(p.name for p in (data / "spaces" / "qb" / "boards").glob("*.wbz"))
+        return [m["id"] for m in store.list_metas()], store.order(), store.folders(), store.current_id, apps
+    finally:
+        store.core.close()
+
+
+def test_a_migration_that_was_killed_is_finished_on_the_next_start(tmp_path):
+    old_directory(tmp_path / "whole")
+    expected = state(tmp_path / "whole")
+    assert "空的" in expected[2] and expected[4] == ["appboard0001.wbz"]
+
+    paths = os.pathsep.join([str(ROOT), str(ROOT / "packages" / "inksync")])
+    kills = 0
+    while True:
+        data = tmp_path / f"killed-{kills + 1}"
+        old_directory(data)
+        done = subprocess.run([sys.executable, "-c", MIGRATE, paths, str(data), str(kills + 1)], timeout=60)
+        if done.returncode == 0:
+            break
+        assert done.returncode == -signal.SIGKILL
+        kills += 1
+        assert state(data) == expected, f"第 {kills} 步被杀"
+        assert not (data / "index.json").exists()
+    assert kills >= 4  # 排序、文件夹、当前白板、index.json 改名，至少这几步都试过
+
+
+def test_a_migration_stopped_by_a_full_disk_is_finished_on_the_next_start(tmp_path, monkeypatch):
+    old_directory(tmp_path / "whole")
+    expected = state(tmp_path / "whole")
+    old_directory(tmp_path / "full")
+
+    def full(_fd):
+        raise OSError(28, "磁盘满")
+
+    monkeypatch.setattr(os, "fsync", full)
+    with pytest.raises(OSError):
+        BoardStore(tmp_path / "full")
+    monkeypatch.undo()
+    assert state(tmp_path / "full") == expected

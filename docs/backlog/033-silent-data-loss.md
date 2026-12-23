@@ -1,6 +1,6 @@
 # 会悄悄丢内容的地方
 
-状态：进行中（A1 到 A3 在 `claude/lost-ink`，其余分在 034 的各条线）　　优先：1　　来源：健壮性审查 2026-12-23
+状态：进行中（A1 到 A3 在 `claude/lost-ink`，A4 到 A7 和 A14 在 `claude/storage-safety`，其余分在 034 的各条线）　　优先：1　　来源：健壮性审查 2026-12-23
 
 ## 为什么
 
@@ -69,3 +69,32 @@ A1 到 A3、C1、C2 是平时就会碰到的，先修。
 ## 进展
 
 - 2026-12-23：审查、复核、写脚本，等开发。谁来做、改哪些文件见 034。
+- 2026-12-23：A4、A5、A6、A7、A14 在存储里修好（分支 `claude/storage-safety`），规则写在 docs/format.zh-CN.md。
+  `033-repro/server.py` 的 A4 改成真的起第二个进程，加了 A14。还要别的线配合的见下一节。
+
+## 存储这条线留给别人的
+
+存储已经不丢内容了，下面几处接上之后用户才看得到、用得顺。
+
+| 条目 | 文件和位置 | 怎么写 |
+| --- | --- | --- |
+| A4 Mac 上没有窗口说明 | `whiteboard/app.py` 的 `run()`，`except backup.BackupError` | 改成 `except (backup.BackupError, StorageBusyError)`，从 `inksync.dirlock` 导入；`str(exc)` 已经是给用户看的两行。现在 Mac 应用遇到它是直接退出，只在日志里有原因 |
+| A4 命令行 | `run.py` 的 `server.start()`（`--headless`） | 接住 `StorageBusyError`，打印 `str(exc)`，返回 1；现在是一段 traceback |
+| A4 备份在加锁之前 | `whiteboard/runner.py` 的 `_serve()` | 在 `backup_if_upgraded` 之前 `lock = dirlock.acquire(config.data_dir)`（目录要先建好），`create_app` 之后 `lock.release()`。同一个进程可以重复加锁。等锁最多 5 秒，算在 `start()` 的 20 秒里 |
+| A4 换目录后旧目录还锁着 | `whiteboard/server.py` 的 `_on_cleanup`，要排在 `mount` 的清理（最后一次保存）之后 | `hub.store.core.close()`，应用空间的存储也关掉。不关也会在对象回收时放开，只是时间不定 |
+| A5 文档板的另一份没有原件 | `whiteboard/store.py` 的 `BoardStore.__init__` | 传 `convert_copy=self._complete_copy`，写法见下。试过可行。没接之前，另一份的页面借用原来那块的图片：看得到，导出不了 PDF，原来那块彻底删除后页面也没了 |
+| A5 另存之后没有马上通知 | 核心 `hub.py` 的 `_save_done`、`save_all`，在 `storage.put_meta(…, mtime)` 之后 | `for meta in self.storage.take_copies(): self._emit("created", meta["id"], meta)`；白板应用收到后 `broadcast_boards()`，要不要弹一条消息先定文字。没接之前，下一次刷新白板列表就会出现 |
+| A5 开着但没在写的白板 | 核心 `hub.py` | 文件在别处改过时重新读入并发整块快照；现在要写下一笔时才发现，屏幕上一直是旧的 |
+| A6、A7 只读白板改名 | 核心 `hub.py` 的 `edit_meta` | 文件不在时 `rewrite_meta` 返回 None，这时不要 `put_meta`，返回 None 让界面知道没改成 |
+| A8 | 核心 `hub.py` 的 `_save_done`、`save_all` | 存不下别处那份时 `write_file` 也抛 `OSError`，和磁盘满同一种处理 |
+
+```python
+def _complete_copy(self, source_id, meta):
+    doc, original = models.doc_of(meta), self.doc_path(source_id)
+    if doc is None or original is None:
+        return meta
+    shutil.copy2(original, self.docs_dir / f"{meta['id']}{original.suffix.lower()}")
+    return {**meta, "layers": models.doc_layers(meta["id"], doc)}
+```
+
+已知的限制：两台电脑同时开着、用同步盘共享同一个目录时锁不住对方，两边都在写就会不断多出另一份。内容不丢，但会很乱。
