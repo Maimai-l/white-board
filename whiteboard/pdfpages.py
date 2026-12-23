@@ -14,6 +14,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set,
 
 from . import formfields, pdfcopy, pdfnames, pdfresources
 from .annots import _get, _items
+from .pdfcopy import entry, read
 from .pdfresources import _number, _plain
 
 log = logging.getLogger(__name__)
@@ -209,15 +210,16 @@ class _Left:
             leave(number, number in self.chosen)
         for page in others:
             for ref in _refs(page, "/Annots"):
-                if ref.idnum not in ours and _is_note(ref.get_object()):
+                if ref.idnum not in ours and _is_note(read(ref)):
                     leave(ref.idnum)
         for number, field in _fields(root):
             if number not in ours and _is_note(field):
-                leave(number, _get(field, "/Kids") is not None)  # 这几页上的域的上级，接好以后要指对
+                leave(number, entry(field, "/Kids") is not None)  # 这几页上的域的上级，接好以后要指对
         for key in _ONLY_IN_ROOT:
-            value = _get(root, key)
-            # 空的没有东西可漏，倒可能和页上空的资源、空的批注名单是同一个。没有别的键的流也算「空」字典，不是空的
-            if value or hasattr(value, "get_data"):
+            value = read(root.raw_get(key)) if key in root else ()
+            # 读不出来的（None）不带。空的没有东西可漏，倒可能和页上空的资源、空的批注名单是同一个。
+            # 没有别的键的流也算「空」字典，不是空的
+            if value is None or value or hasattr(value, "get_data"):
                 leave(getattr(root.raw_get(key), "idnum", None))
         leave(_number(root))
 
@@ -270,18 +272,20 @@ class _Left:
         """
         from pypdf.generic import DictionaryObject, NameObject  # noqa: WPS433
 
-        layers = _get(self.reader.trailer["/Root"], "/OCProperties")
+        layers = entry(self.reader.trailer["/Root"], "/OCProperties")
         used = [ref for ref in _refs(layers, "/OCGs") if ref.idnum in self.table]
         if not used:
             return
         for ref in _refs(layers, "/OCGs"):
             self._leave(ref.idnum)
-        shown = _get(layers, "/D")
+        shown = entry(layers, "/D")
         copies = []
         for source, keys in ((layers, ("/OCGs",)), (shown, ("/BaseState", "/ON", "/OFF", "/AS"))):
-            keys = [key for key in keys if _get(source, key) is not None]
+            keys = [key for key in keys if entry(source, key) is not None]
             copies.append(
-                DictionaryObject((NameObject(key), pdfcopy.copied(self.writer, _get(source, key))) for key in keys)
+                DictionaryObject(
+                    (NameObject(key), pdfcopy.copied(self.writer, entry(source, key), lenient=True)) for key in keys
+                )
             )
         copies[0][NameObject("/D")] = copies[1]
         self.writer.root_object[NameObject("/OCProperties")] = self.writer._add_object(copies[0])
@@ -417,24 +421,24 @@ class _Links:
         """目录里登记的命名目标。"""
         if self.names is None:
             self.names = {}
-            old = _get(self.root, "/Dests")
+            old = entry(self.root, "/Dests")
             for key, value in old.items() if isinstance(old, dict) else ():
                 self.names[_plain(key).lstrip(b"/")] = value
-            waiting, seen = [_get(_get(self.root, "/Names"), "/Dests")], set()
+            waiting, seen = [entry(entry(self.root, "/Names"), "/Dests")], set()
             while waiting:
                 node = waiting.pop()
                 if not isinstance(node, dict) or id(node) in seen:
                     continue
                 seen.add(id(node))
-                kids, names = _get(node, "/Kids"), _get(node, "/Names")
-                waiting.extend(kid.get_object() for kid in kids or () if isinstance(kids, list))
+                kids, names = entry(node, "/Kids"), entry(node, "/Names")
+                waiting.extend(read(kid) for kid in kids or () if isinstance(kids, list))
                 if isinstance(names, list):
                     for key, value in zip(names[::2], names[1::2]):
-                        key = key.get_object()
+                        key = read(key)
                         if isinstance(key, (str, bytes)):
                             self.names[_plain(key).lstrip(b"/")] = value
         found = self.names.get(_plain(name).lstrip(b"/"))
-        return found.get_object() if found is not None else None
+        return read(found) if found is not None else None
 
 
 # ------------------------------------------------------------ 小工具
@@ -466,12 +470,12 @@ def _reachable(items: Iterable[Any]) -> Set[int]:
 
 
 def _is_note(item) -> bool:
-    """是批注或者表单域。名单里旧的编号后来可能给了别的东西，页上正画着它。"""
-    return isinstance(item, dict) and any(key in item for key in ("/Rect", "/Kids", "/Parent", "/T"))
+    """是批注或者表单域，读不出来的（None）也算。名单里旧的编号后来可能给了别的东西，页上正画着它。"""
+    return item is None or isinstance(item, dict) and any(key in item for key in ("/Rect", "/Kids", "/Parent", "/T"))
 
 
 def _refs(page, key: str) -> List[Any]:
-    items = _get(page, key)
+    items = entry(page, key)
     return [item for item in items if hasattr(item, "idnum")] if isinstance(items, list) else []
 
 
@@ -479,11 +483,11 @@ def _fields(root) -> List[Tuple[int, Any]]:
     """表单里从上到下所有的表单域：``(编号, 它)``。"""
     found: List[Tuple[int, Any]] = []
     seen: Set[int] = set()
-    waiting = _refs(_get(root, "/AcroForm"), "/Fields")
+    waiting = _refs(entry(root, "/AcroForm"), "/Fields")
     while waiting:
         ref = waiting.pop()
         if ref.idnum not in seen:
             seen.add(ref.idnum)
-            found.append((ref.idnum, ref.get_object()))
+            found.append((ref.idnum, read(ref)))
             waiting.extend(_refs(found[-1][1], "/Kids"))
     return found

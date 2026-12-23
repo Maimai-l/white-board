@@ -10,6 +10,8 @@
   这样的名字在哪一层登记着都算用到。
 - 默认的色彩空间（``/DefaultRGB`` 一类）不用写名字就生效，总是留下。
 - 只要有一段内容解不开，就不知道它用了什么，什么都不去掉，记日志。
+
+资源里的一样东西读不出来时，这里当成没有（:func:`pdfcopy.read`）。要的页用着它的话，拷贝时会报错。
 """
 
 from __future__ import annotations
@@ -19,7 +21,8 @@ import re
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from . import formfields, pdfnames
-from .annots import _get, _items, _kind
+from .annots import _kind
+from .pdfcopy import entry, read
 
 log = logging.getLogger(__name__)
 
@@ -74,7 +77,7 @@ class _Drawn:
     """
 
     def __init__(self, root):
-        self.form = _get(root, "/AcroForm")
+        self.form = entry(root, "/AcroForm")
         self.above: Optional[Dict[int, Any]] = None
         self.shelves: Dict[int, _Shelf] = {}
         self.of_kind: Dict[str, Dict[int, _Shelf]] = {kind: {} for kind in _KINDS}
@@ -88,10 +91,10 @@ class _Drawn:
     def add_page(self, page) -> None:
         from . import docs  # noqa: WPS433 - docs 间接用到这个模块
 
-        scope = self._scope(_get(page, "/Resources"))
-        self._spaces(_get(page, "/Group"))
+        scope = self._scope(entry(page, "/Resources"))
+        self._spaces(entry(page, "/Group"))
         self.waiting.extend((stream, scope) for stream in docs._content_streams(page))
-        for item in _items(page):
+        for item in _notes(page):
             above = []
             if _kind(item) == "/Widget":
                 self._add_form()
@@ -105,15 +108,15 @@ class _Drawn:
         """有表单域时会带上表单的默认资源。里面的字体在用户填字时才用到，都留下。"""
         if self.above is not None:
             return
-        listed = _get(self.form, "/Fields")
-        self.above = formfields._above([item.get_object() for item in listed] if isinstance(listed, list) else [])
+        listed = entry(self.form, "/Fields")
+        self.above = formfields._above([read(item) for item in listed] if isinstance(listed, list) else [])
         self._default_text(self.form)
-        shelf = self._scope(_get(self.form, "/DR")).get("/Font")
+        shelf = self._scope(entry(self.form, "/DR")).get("/Font")
         for name in list(shelf.names) if shelf else ():
             self._use("/Font", shelf, name)
 
     def _default_text(self, item) -> None:
-        text = _get(item, "/DA")
+        text = entry(item, "/DA")
         for name in _names(_plain(text)) if isinstance(text, (str, bytes)) else ():
             self._loosen("/Font", name)
 
@@ -146,7 +149,7 @@ class _Drawn:
         if id(resources) not in self.scopes:
             scope = self.scopes[id(resources)] = {}
             for kind in _KINDS:
-                entries = _get(resources, kind)
+                entries = entry(resources, kind)
                 if isinstance(entries, dict):
                     scope[kind] = self._shelf(kind, entries)
         return self.scopes[id(resources)]
@@ -178,7 +181,7 @@ class _Drawn:
             self._open(kind, shelf.entries.raw_get(shelf.names[name]))
 
     def _open(self, kind: str, value) -> None:
-        value = value.get_object()
+        value = read(value)
         if kind not in ("/Font", "/Properties"):
             self._spaces(value)
         for item in _DRAWING.get(kind, _nothing)(value):
@@ -190,9 +193,9 @@ class _Drawn:
             return
         self.seen.add(id(item))
         self._spaces(item)
-        scope = self._scope(_get(item, "/Resources"))
-        glyphs = _get(item, "/CharProcs")
-        streams = [glyph.get_object() for glyph in glyphs.values()] if isinstance(glyphs, dict) else [item]
+        scope = self._scope(entry(item, "/Resources"))
+        glyphs = entry(item, "/CharProcs")
+        streams = [read(glyph) for glyph in glyphs.values()] if isinstance(glyphs, dict) else [item]
         self.waiting.extend((stream, scope) for stream in streams if hasattr(stream, "get_data"))
 
     def _spaces(self, item) -> None:
@@ -201,13 +204,13 @@ class _Drawn:
         while waiting:
             item = waiting.pop()
             if isinstance(item, str):
-                self._loosen("/ColorSpace", _plain(item).lstrip(b"/"))
+                self._loosen("/ColorSpace", _plain(item)[1:])
             elif id(item) not in seen:
                 seen.add(id(item))
                 if isinstance(item, list):
-                    waiting.extend(value.get_object() for value in item)
+                    waiting.extend(read(value) for value in item)
                 elif isinstance(item, dict):
-                    waiting.extend(value for value in (_get(item, key) for key in _TO_SPACES) if value is not None)
+                    waiting.extend(value for value in (entry(item, key) for key in _TO_SPACES) if value is not None)
 
 
 def _registered(pages: Iterable[Any], wanted: Set[Any]) -> Set[Any]:
@@ -217,15 +220,15 @@ def _registered(pages: Iterable[Any], wanted: Set[Any]) -> Set[Any]:
     """
     found: Set[Any] = set()
     seen: Set[int] = set()
-    level = [_get(page, "/Resources") for page in pages]
-    more = [look for page in pages for item in _items(page) for look in _looks(item)]
+    level = [entry(page, "/Resources") for page in pages]
+    more = [look for page in pages for item in _notes(page) for look in _looks(item)]
     while level and len(found) < len(wanted):
         inside = more
         found.update({_mark(item) for item in inside if _number(item) is not None} & wanted)
         more = []
         for resources in level:
             for kind in _KINDS:
-                entries = _get(resources, kind)
+                entries = entry(resources, kind)
                 if not isinstance(entries, dict) or id(entries) in seen:
                     continue
                 seen.add(id(entries))
@@ -236,12 +239,18 @@ def _registered(pages: Iterable[Any], wanted: Set[Any]) -> Set[Any]:
             break
         level = []
         for item in inside:
-            for owner in _DRAWING[item[0]](item[1].get_object()) if isinstance(item, tuple) else [item]:
+            for owner in _DRAWING[item[0]](read(item[1])) if isinstance(item, tuple) else [item]:
                 if id(owner) not in seen:
                     seen.add(id(owner))
-                    level.append(_get(owner, "/Resources"))
+                    level.append(entry(owner, "/Resources"))
         level = [resources for resources in level if isinstance(resources, dict)]
     return found
+
+
+def _notes(page) -> List[Any]:
+    """页上的批注，读不出来的是 None。"""
+    notes = entry(page, "/Annots")
+    return [read(item) for item in notes] if isinstance(notes, list) else []
 
 
 def _mark(value) -> Any:
@@ -272,18 +281,18 @@ def _nothing(_value) -> List[Any]:
 
 
 def _form_of(value) -> List[Any]:
-    return [value] if hasattr(value, "get_data") and _get(value, "/Subtype") != "/Image" else []
+    return [value] if hasattr(value, "get_data") and entry(value, "/Subtype") != "/Image" else []
 
 
 def _glyphs_of(value) -> List[Any]:
-    return [value] if isinstance(_get(value, "/CharProcs"), dict) else []
+    return [value] if isinstance(entry(value, "/CharProcs"), dict) else []
 
 
 def _of_state(value) -> List[Any]:
     """图形状态里的软蒙版（一个表单）和字体。"""
-    mask, font = _get(value, "/SMask"), _get(value, "/Font")
-    mask = _get(mask, "/G") if isinstance(mask, dict) else None
-    font = font[0].get_object() if isinstance(font, list) and font else None
+    mask, font = entry(value, "/SMask"), entry(value, "/Font")
+    mask = entry(mask, "/G") if isinstance(mask, dict) else None
+    font = read(font[0]) if isinstance(font, list) and font else None
     return [*_form_of(mask), *_glyphs_of(font)]
 
 
@@ -294,11 +303,11 @@ _DRAWING = {"/XObject": _form_of, "/Pattern": _form_of, "/ExtGState": _of_state,
 def _looks(item) -> List[Any]:
     """批注的各种外观，和按钮上的图标（都是表单）。"""
     found = []
-    for holder in (_get(item, "/AP"), _get(item, "/MK")):
+    for holder in (entry(item, "/AP"), entry(item, "/MK")):
         for value in holder.values() if isinstance(holder, dict) else ():
-            value = value.get_object()
+            value = read(value)
             if hasattr(value, "get_data"):
                 found.append(value)
             elif isinstance(value, dict):
-                found.extend(look for look in (v.get_object() for v in value.values()) if hasattr(look, "get_data"))
+                found.extend(look for look in (read(v) for v in value.values()) if hasattr(look, "get_data"))
     return found

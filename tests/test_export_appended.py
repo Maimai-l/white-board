@@ -88,6 +88,14 @@ CASES = {
         ({k: v for k, v in OBJECTS.items() if k != 8}, 50, {"packed": (20, {8: FIELD.replace(b"/N 9", b"/N 10")})}),
         ({8: FIELD, 9: NEW, 10: OLD}, 51),
     ),
+    # 装在对象流里的都是第 0 代，引用却写成第 1 代
+    "packed-with-a-wrong-generation": appended(
+        (
+            {**{k: v.replace(b"8 0 R", b"8 1 R") for k, v in OBJECTS.items() if k != 8}, 9: NEW},
+            50,
+            {"packed": (20, {8: FIELD})},
+        ),
+    ),
 }
 
 
@@ -199,6 +207,11 @@ def test_a_deleted_object_does_not_come_back(tmp_path, name, way):
 REPAIRED = {
     # 目录标成删掉的
     "root": appended(({**OBJECTS, 9: NEW}, 50), ({}, 51, {"freed": (1, 9)})),
+    # 装着目录的对象流标成删掉的
+    "stream-with-the-root": appended(
+        ({**{k: v for k, v in OBJECTS.items() if k != 1}, 9: NEW}, 50, {"packed": (20, {1: OBJECTS[1]})}),
+        ({}, 51, {"freed": (20,)}),
+    ),
     # 前一段的位置写错了
     "table": appended(({**OBJECTS, 9: NEW}, 50), ({}, 51, {"freed": (9,)})).replace(b"/Prev ", b"/Prev 9"),
     "table-and-stream": appended(

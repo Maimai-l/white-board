@@ -79,6 +79,9 @@ USED_AGAIN = {
     "old-one-after-it": (saved(two(NOTE + b"/Old 11 0 R", PLAIN, g1=b"(REPLY TEXT)")), b"REPLY TEXT"),
     # 旧的那个还在文件里，有内容
     "both-there": (saved(two(NOTE, PLAIN, OLD, g0=b"(GONE)"), FREED, {(11, 1): b"(REPLY TEXT)"}), b"REPLY TEXT"),
+    # 几代都没有标成删掉，用最大的
+    "second-and-third": (saved(two(NOTE, PLAIN, OLD, g1=b"(GONE)", g2=b"(REPLY TEXT)")), b"REPLY TEXT"),
+    "third-added-later": (saved(two(NOTE, PLAIN, OLD, g1=b"(GONE)"), {(11, 2): b"(REPLY TEXT)"}), b"REPLY TEXT"),
     # 世代写错的
     "wrong-on-the-first-page": (saved(two(WRITTEN % 3, WRITTEN % 0, g0=FONT)), None),
     "wrong-on-the-second-page": (saved(two(WRITTEN % 0, WRITTEN % 3, g0=FONT)), None),

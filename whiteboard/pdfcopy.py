@@ -7,9 +7,11 @@ pypdf 自己的 ``clone`` 每遇到一个引用就往里再走一层。几百页
 
 from __future__ import annotations
 
+import logging
 from collections import deque
 from typing import Any, Collection, Deque, Tuple
 
+log = logging.getLogger(__name__)
 
 _TREE_DEPTH = 1024  # 和 pdfium 一样
 
@@ -25,11 +27,39 @@ def flatten(document) -> None:
         document._flatten()
 
 
-def copied(writer, value, ignore: Collection[str] = ()) -> Any:
+def read(item) -> Any:
+    """``item`` 是引用时，它指的对象；不是引用的原样返回。写坏了、读不出来时是 None，每个对象记一行日志。
+
+    只用在选中的页以外：别处坏了一个对象，不该让好的页也导不出来。页上的东西读不出来要报错，不能悄悄少内容。
+    """
+    if not hasattr(item, "idnum"):
+        return item
+    unreadable = item.pdf.__dict__.setdefault("unreadable", set())  # 几处都指着它时，只试一次、只说一次
+    if item.idnum in unreadable:
+        return None
+    try:
+        return item.get_object()
+    except Exception as exc:  # noqa: BLE001 - 写坏的样子多，pypdf 抛出的也各种各样
+        unreadable.add(item.idnum)
+        log.warning("pdfcopy.read：%d 号对象读不出来，导出的文件不带它：%s", item.idnum, exc)
+        return None
+
+
+def entry(obj, key: str) -> Any:
+    """字典里的一项，用 :func:`read` 读；没有、写成 null、``obj`` 不是字典的都是 None。"""
+    from pypdf.generic import NullObject  # noqa: WPS433
+
+    value = read(obj.raw_get(key)) if isinstance(obj, dict) and key in obj else None
+    return None if isinstance(value, NullObject) else value
+
+
+def copied(writer, value, ignore: Collection[str] = (), lenient: bool = False) -> Any:
     """``value`` 在 ``writer`` 里的那一份，连同它指得到的一切。引用还是引用，字典、数组是新的，数字、名字直接用原来的。
 
     ``ignore`` 里的键不拷贝，哪一层都是。已经拷贝过的不再拷贝，用 pypdf 自己的记录（``_id_translated``），
     之后 pypdf 遇到同一个引用也不会再往里走。
+
+    ``lenient``：里面读不出来的写成 null（:func:`read`），不然抛出。
     """
     from pypdf.generic import (  # noqa: WPS433
         ArrayObject,
@@ -62,7 +92,7 @@ def copied(writer, value, ignore: Collection[str] = ()) -> Any:
         table = writer._id_translated.setdefault(id(ref.pdf), {"PreventGC": ref.pdf})
         if ref.idnum not in table:
             # 只认编号，不认世代：pdfpages.open_reader 打开的文件，一个编号就是一个对象
-            item = ref.get_object()
+            item = read(ref) if lenient else ref.get_object()
             new = started(NullObject() if item is None else item)
             if new is item:  # 单独占一个编号的数字、字符串：编号记在对象身上，两边不能是同一个
                 new = item.clone(writer)

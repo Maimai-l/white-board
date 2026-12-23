@@ -10,7 +10,7 @@ import pytest
 
 from tests.test_export import pypdf
 from tests.test_export_left_out import document, insides, secrets
-from tests.test_export_needed import DRAW, FONT, IMAGE, IMAGES, LETTER, PAGE, TEXT, WITH_FORM, glyphs
+from tests.test_export_needed import ALL, DRAW, FONT, IMAGE, IMAGES, LETTER, PAGE, TEXT, WITH_FORM, glyphs, image
 from tests.test_export_odd_pages import stream
 from tests.test_export_over_annotations import both_views, form
 from tests.test_export_partial_form import assert_same_picture, exported
@@ -24,9 +24,12 @@ NAMES = {
     "utf-8": "/画".encode(),
     "utf-8-with-byte-80": "/图一".encode()[:4] + "一".encode(),  # pdfium 把 0x80 当成空格
     "neither": b"/a\x85\xa0b",
+    "byte-ff": b"/a\xffb",
+    "byte-ff-first": b"/\xffa",
     "space": b"/A#20B",
     "hash": b"/A#23B",
     "bracket": b"/A#28#2FB",
+    "slash-first": b"/#2Fq1",
     "hash-at-the-end": b"/A#1",
     "hash-without-digits": b"/A#zz",
     "vertical-tab": b"/A\x0bB",
@@ -75,6 +78,11 @@ PLACES = {
         "resources": IMAGES + b"/ColorSpace<</Need[/Indexed/DeviceRGB 1 <0000FF00FF00>]>>",
         "content": b"/Need cs 1 sc 100 200 200 200 re f\n",
         "more": [IMAGE],
+    },
+    "colour-of-an-image": {
+        "resources": ALL[:-2] + b"/Pic 120 0 R>>/ColorSpace<</Need[/Indexed/DeviceRGB 1 <0000FF00FF00>]>>",
+        "content": b"q 200 0 0 200 100 200 cm /Pic Do Q\n",
+        "more": [image(b"/Need", b"\x01" * 4)],
     },
     # 藏起来的图层：名字对不上就会显示出来
     "layer": {
@@ -135,6 +143,15 @@ def test_two_names_that_read_alike_stay_two(tmp_path):
             place = tmp_path / f"{number}-{way}"
             place.mkdir()
             assert_like_the_screen(*exported(place, data, way, ways=WAYS))
+
+
+@pytest.mark.parametrize("byte", [b"\x80", b"\xff"], ids=["80", "ff"])
+def test_a_byte_that_the_screen_takes_for_a_space_keeps_the_picture(tmp_path, byte):
+    """0x80、0xFF 在 pdfium 眼里是空格：资源表里登记的名字末尾多这么一个字节，屏幕上 /Need 画的就是它。"""
+    resources = ALL[:-2] + b"/Need%s 120 0 R>>" % byte
+    body, screens = exported(tmp_path, document(resources=resources, content=DRAW, more=[IMAGE]), "first", ways=WAYS)
+    assert_like_the_screen(body, screens)
+    assert b"NEEDED" in insides(body)
 
 
 @pytest.mark.parametrize("name", ["gbk", "latin-1", "space", "hash-without-digits"])

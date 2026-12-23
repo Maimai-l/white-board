@@ -161,8 +161,8 @@ def bake(
 
 def form_fields(root) -> Fields:
     """原件的表单在屏幕上怎么画。``root`` 是原件的目录（catalog）。"""
-    form = _get(root, "/AcroForm")
-    flag = _get(form, "/NeedAppearances")
+    form = pdfcopy.entry(root, "/AcroForm")
+    flag = pdfcopy.entry(form, "/NeedAppearances")
     return Fields(isinstance(form, dict), bool(getattr(flag, "value", flag)))
 
 
