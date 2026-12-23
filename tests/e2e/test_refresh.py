@@ -125,6 +125,30 @@ def test_words_just_typed_offline_are_there_after_a_refresh(browser, server):
         wait_words(page, [START + "和鸡蛋"])
 
 
+# 打完字马上切走：系统收走页面之前，它的定时器一个都没再跑
+TYPE_AND_LEAVE = """(text) => {
+  document.execCommand('insertText', false, text);
+  const next = setTimeout(() => {}, 0);
+  Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+  document.dispatchEvent(new Event('visibilitychange'));
+  for (let id = 0; id <= next; id += 1) clearTimeout(id);
+}"""
+
+
+@pytest.mark.skipif(ENGINE != "chromium", reason="只有 Chromium 能让页面崩掉：别的关法会经过 pagehide")
+def test_words_typed_right_before_leaving_the_app_are_kept_when_the_system_ends_the_page(browser, server):
+    """断线时打字，马上切到别的应用，iPad 把页面收走了（没有 pagehide）：再打开，最后几个字也在。"""
+    mac, tablet = both_with_a_box(browser, server)
+    tablet.evaluate("() => __t.cutOff()")
+    start_editing(tablet)
+    tablet.keyboard.press("ArrowRight")
+    tablet.evaluate(TYPE_AND_LEAVE, "和鸡蛋")
+    assert poll_page(tablet, "async () => (await __t.savedUnsent()) === 1"), "切走时没有存下来"
+    tablet = leave_and_return(tablet, "crashed")
+    for page in (mac, tablet):
+        wait_words(page, [START + "和鸡蛋"])
+
+
 def test_ink_written_and_undone_offline_stays_undone_after_a_refresh(browser, server):
     """断线时写了三笔、撤销一笔，马上刷新：记下的先后不乱，撤销的那笔不回来。"""
     mac, ipad = open_mac(browser, server.port), open_touch(browser, server.port)

@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import logging
@@ -23,8 +24,10 @@ import urllib.request
 from contextlib import contextmanager
 from pathlib import Path
 
+import aiohttp
 import pytest
 
+from test_app_spaces import hello, install_app, receive, stroke
 from whiteboard import backup
 from whiteboard.config import Config
 from whiteboard.runner import ServerThread
@@ -126,6 +129,33 @@ def test_a_backup_copied_into_an_empty_folder_opens_boards_and_documents(tmp_pat
     shutil.copytree(made, restored.data_dir)
     shutil.rmtree(config.data_dir)  # 原来的整个没了也不影响
     opens_everything(restored, plain, doc)
+
+
+async def answer_in_an_app(server: ServerThread, strokes=()) -> list[str]:
+    """像刷题页那样打开应用里的第 3 题，写上 ``strokes``，返回这道题上原来有哪几笔。"""
+    async with aiohttp.ClientSession(f"http://127.0.0.1:{server.port}") as client:
+        ws, init = await hello(client, "q3")
+        if strokes:
+            await ws.send_json({"t": "op", "cid": "c1", "op": {"op": "add", "strokes": [stroke(s) for s in strokes]}})
+            assert "rejected" not in await receive(ws, "ack", timeout=10)
+        await ws.close()
+    return [one["id"] for one in init["strokes"]]
+
+
+def test_a_backup_also_restores_the_boards_of_apps(tmp_path):
+    """应用（刷题一类）里写的单独存在 spaces/：备份里也要有，恢复之后打开那道题，写的都在。"""
+    config = make_config(tmp_path)
+    install_app(config)
+    with running(config) as server:
+        asyncio.run(answer_in_an_app(server, ["answer"]))
+    made = upgrade(config)
+
+    restored = make_config(tmp_path, "restored")
+    shutil.copytree(made, restored.data_dir)
+    install_app(restored)
+    shutil.rmtree(config.data_dir)
+    with running(restored) as server:
+        assert asyncio.run(answer_in_an_app(server)) == ["answer"]
 
 
 def test_an_old_backup_without_originals_still_restores_and_still_counts(tmp_path):

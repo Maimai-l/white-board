@@ -20,7 +20,8 @@ from e2e.support import (
     wait_delivered,
     wait_strokes,
 )
-from e2e.test_lost_ink import current
+from e2e.test_chrome import remote_ipad
+from e2e.test_lost_ink import current, wait_board, write_lines
 from e2e.test_text import EDITOR, TEXT_MAC, box_on_screen, drag, texts, wait_text
 
 START = "买牛奶"
@@ -564,6 +565,31 @@ def test_a_box_kept_against_a_delete_is_there_when_the_page_opens_the_board_agai
     reconnect(other)
     other.evaluate("(id) => __t.openBoard(id)", old)
     wait_words(other, ["别人写的"])
+
+
+def test_a_board_whose_clear_was_refused_is_there_when_the_page_opens_it_again(browser, server):
+    """离线时清空、换到另一块，期间 Mac 收回了清空的权限：清空没有做成，再打开原来那块，写的都在，不是空白。"""
+    server.config.set_remote_permission("manage", True)
+    server.config.set_remote_permission("clear", True)
+    mac, tablet = open_mac(browser, server.port), remote_ipad(browser, server.port)
+    write_lines(mac)
+    old = current(mac)
+    new = new_board(mac)
+    mac.evaluate("(id) => __t.chooseBoard(id)", old)
+    for page in (mac, tablet):
+        wait_board(page, old)
+        wait_strokes(page, 3)
+    go_offline(tablet)
+    tablet.evaluate("() => __t.clearBoard()")
+    wait_strokes(tablet, 0)
+    server.config.set_remote_permission("clear", False)
+    tablet.evaluate("(id) => __t.openBoard(id)", new)
+    tablet.wait_for_function("(id) => __t.toldBoard() === id", arg=new)
+    reconnect(tablet)
+    tablet.evaluate("(id) => __t.openBoard(id)", old)
+    wait_board(tablet, old)
+    wait_strokes(tablet, 3)
+    wait_strokes(mac, 3)
 
 
 @pytest.mark.parametrize("restart", [False, True])

@@ -362,6 +362,15 @@ def test_mac_export_with_hard_content(browser, make_server, size_name):
     tour("adjust-empty")
     page.click('.export-bar button:has-text("自动分页")')
     page.click('.export-bar button:has-text("完成")')
+    waiting = []
+    page.route("**/api/export/*", lambda route: waiting.append(route))
+    page.click(".export-footer .primary")
+    page.wait_for_selector('.notice:has-text("正在导出…")')
+    tour("exporting")
+    waiting[0].fulfill(status=500, body="导出失败")
+    page.wait_for_selector('.notice:has-text("导出失败")')
+    page.wait_for_selector('.notice:has-text("正在导出…")', state="detached")
+    tour("failed")
     tour.done()
 
 
