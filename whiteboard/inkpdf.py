@@ -545,23 +545,74 @@ def inherited(page, key: str, depth: int = 32):
     return None
 
 
+# 页面没写 /MediaBox、或者写得不能用时的大小：Letter，和 pdfium 一样
+DEFAULT_BOX = (0.0, 0.0, 612.0, 792.0)
+
+
+def _number(value: Any) -> float:
+    """页面框里的一个数；不是数的（名字、字符串、空）和 pdfium 一样当 0。"""
+    from pypdf.generic import FloatObject, NumberObject  # noqa: WPS433
+
+    value = value.get_object() if hasattr(value, "get_object") else value
+    return float(value) if isinstance(value, (NumberObject, FloatObject, int, float)) else 0.0
+
+
+def _box(page, key: str) -> Tuple[float, float, float, float] | None:
+    """页面自己的或继承来的一个页面框，理成 ``(左, 下, 右, 上)``；没有、不是四个数、或者是空的都返回 None。
+
+    规范允许四个数写任意一对对角，所以左右、上下反着写也是同一个框。
+    """
+    from pypdf.generic import ArrayObject  # noqa: WPS433
+
+    value = inherited(page, key)
+    if not isinstance(value, ArrayObject) or len(value) != 4:
+        return None
+    x0, y0, x1, y1 = (_number(value[i]) for i in range(4))
+    left, right = min(x0, x1), max(x0, x1)
+    bottom, top = min(y0, y1), max(y0, y1)
+    return (left, bottom, right, top) if left < right and bottom < top else None
+
+
+def visible_box(page) -> Tuple[float, float, float, float]:
+    """屏幕上看到的是页面的哪一块：``(左, 下, 右, 上)``，PDF 用户坐标。
+
+    屏幕上的页面由 pdfium 画，这里照它的规则（``CPDF_Page::UpdateDimensions``）：CropBox 和 MediaBox
+    重叠的那一块；CropBox 用不了就是整个 MediaBox，MediaBox 用不了就当 Letter。
+    /UserUnit 不看，pdfium 也不看。``tests/test_export_odd_pages.py`` 拿随机写坏的页面和 pdfium 逐个对。
+    """
+    media = _box(page, "/MediaBox") or DEFAULT_BOX
+    crop = _box(page, "/CropBox")
+    if crop is None:
+        return media
+    box = (max(media[0], crop[0]), max(media[1], crop[1]), min(media[2], crop[2]), min(media[3], crop[3]))
+    if box[0] >= box[2] or box[1] >= box[3]:
+        from whiteboard.docs import DocError  # noqa: WPS433 - docs 引用本模块，用到时再取
+
+        # 屏幕上这一页是 0 × 0，笔迹没有地方可放；放到哪里都是错的，不能悄悄写进看不见的地方
+        raise DocError("原件有一页没有可见的区域（CropBox 在 MediaBox 外面），导不出来")
+    return box
+
+
+def _rotation(page) -> int:
+    """页面顺时针转多少度（0、90、180、270）。不是 90 的倍数时往 0 取整，和 pdfium 一样。"""
+    from pypdf.generic import FloatObject, NumberObject  # noqa: WPS433
+
+    value = inherited(page, "/Rotate")
+    if not isinstance(value, (NumberObject, FloatObject, int, float)):
+        return 0  # 没写，或者写的不是数
+    quarters = abs(int(value)) // 90 % 4
+    return (quarters if value > 0 else -quarters) % 4 * 90
+
+
 def page_geometry(page) -> Tuple[List[float], float, float]:
-    """页面的 ``(cm 矩阵, 显示宽, 显示高)``，考虑继承来的 /Rotate 与页面框。"""
+    """页面的 ``(cm 矩阵, 显示宽, 显示高)``：页面框怎么写都和屏幕上一致，见 :func:`visible_box`。
+
+    以前直接用 pypdf 读出的 CropBox：反着写时宽高是负数，空的或者伸到 MediaBox 外面时
+    和屏幕上的页面不是一个大小，笔迹落到页面外面或者错位，而且不报错。
+    """
     from pypdf.generic import RectangleObject  # 局部导入：没装 pypdf 时其余功能照常
 
-    box = inherited(page, "/CropBox")
-    if box is None:
-        box = inherited(page, "/MediaBox")
-    if box is None:
-        box = RectangleObject([0, 0, 612, 792])
-    elif not isinstance(box, RectangleObject):
-        box = RectangleObject(list(box)[:4])
-    rotation = inherited(page, "/Rotate") or 0
-    try:
-        rotation = int(rotation)
-    except (TypeError, ValueError):  # 忽略：PDF 里 /Rotate 写坏了按不旋转处理，和阅读器的做法一样
-        rotation = 0
-    return page_matrix(rotation, box)
+    return page_matrix(_rotation(page), RectangleObject(visible_box(page)))
 
 
 def page_matrix(rotation: int, box) -> Tuple[List[float], float, float]:

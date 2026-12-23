@@ -12,6 +12,10 @@
 - **iPad 上先有的文字不显示（未解决）**：用户 iPad 是 iPadOS 15.6；Chromium、WebKit 都画得出来。日志已补
   （`hub.open` 记收到几笔几个文字框，`[诊断]` 带设备，页面自查报「载入白板后有文字框没画出来」），等真机重现看日志。
 - **contenteditable 末尾垫的换行不是字**：Chromium 是多一个 `\n`，WebKit 是最后一个 span 里的 `<br>`；readEditor 去掉，open 时垫回。
+- **页面多大、看到哪一块由 pdfium 说了算**：屏幕上的页面是它画的。`pypdf` 的 `page.cropbox`、`rotation` 不理顺反着写的框、
+  不和 MediaBox 取交集，不能直接拿来放笔迹，用 `inkpdf.page_geometry`。改它之后跑 `tests/test_export_odd_pages.py`，里面拿随机写坏的页面和 pdfium 逐个对。
+- **pypdf 读一遍再写出去，页面可能就变了**：写坏的数字（`400.5.5`）、指向不存在的对象，两边读出来不一样。
+  `export._check_page_sizes` 对每页大小，对不上就报错。
 - **笔迹轮廓的标准只有 `tests/fixtures/outlines/samples.json`**：测试红了改代码，不重新生成样例；什么时候能动样例见旁边的 `make.py`。
 - **反复改坏同一个 .py 再跑测试，要关掉字节码缓存**（`PYTHONDONTWRITEBYTECODE=1` 并删掉 `__pycache__`）：
   一秒内改两次、长度又一样时，Python 会接着用上一次的 .pyc，结果是假的。
