@@ -181,6 +181,32 @@ def test_two_devices_moving_the_same_box_at_once_agree_with_everyone(four):
     assert corners == [before] * 4, f"几台设备上文字框的位置不一样：{corners}"
 
 
+def test_two_devices_moving_the_same_ink_at_once_agree_with_everyone(four):
+    """笔迹也一样：两台同时拖同一笔，后到 Mac 的算数，每台都停在同一个地方。"""
+    pages, (_gate, slow) = four
+    mac, browser_page = pages[0], pages[3]
+    draw(mac, [(400, 300), (500, 330)], pointer_type="mouse")
+    for page in pages:
+        wait_strokes(page, 1)
+    slow.freeze()
+    for page, dx, dy in ((browser_page, 0, 180), (mac, 260, 0)):
+        x, y = page.evaluate("() => __t.strokeStart()")
+        page.keyboard.press("v")
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x + dx, y + dy, steps=6)
+        page.mouse.up()
+        if page is browser_page:
+            page.wait_for_function("() => !__t.allSent()")
+            before = page.evaluate("() => __t.strokePlaces()")
+    mac.wait_for_function("() => __t.allSent()")
+    assert mac.evaluate("() => __t.strokePlaces()") != before
+    slow.thaw()
+
+    assert_same_picture(pages, 1)
+    assert [page.evaluate("() => __t.strokePlaces()") for page in pages] == [before] * 4
+
+
 def test_a_box_changed_on_two_devices_while_one_was_offline_ends_up_the_same(four):
     """一台断线时改了同一个框，别的设备也改了：重新连上之后两边的字都在这个框里，每台看到的都一样。"""
     pages, (_gate, away) = four
