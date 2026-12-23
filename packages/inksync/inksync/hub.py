@@ -27,7 +27,7 @@ import zlib
 from collections import OrderedDict, deque
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Deque, Dict, List, Optional, Set, Tuple
+from typing import Any, Awaitable, Callable, Deque, Dict, Iterable, List, Optional, Set, Tuple
 
 from . import models, textmerge
 from .policy import DefaultPolicy, Policy, Principal, RateLimiter
@@ -51,6 +51,11 @@ EPOCH_RENEW = 86400
 # 记住最近这么多个收下的操作编号，见 Hub._remember
 APPLIED_HISTORY = 20000
 MAX_CID = 128
+# 合并一条消息里的文字框最多比多少步（textmerge.Work）：前一个数以内直接合，约 10 毫秒；超过的拿到别的线程里
+# 合，别的设备照常收发，最多约 2 秒。合的时候框又变了就重来，这么多次还不行就地用便宜的办法合
+MERGE_STEPS = 20_000
+MERGE_STEPS_ASIDE = 3_000_000
+MERGE_ATTEMPTS = 3
 
 
 def _list(value: Any) -> List[Any]:
@@ -84,6 +89,7 @@ class BoardRuntime:
         problem: Optional[Dict[str, Any]] = None,
         epoch: Optional[str] = None,
         seq: int = 0,
+        cids: Iterable[str] = (),
     ):
         self.meta = meta
         self.problem = problem
@@ -92,6 +98,8 @@ class BoardRuntime:
         self.epoch = epoch or models.new_id()
         self.strokes: "OrderedDict[str, Dict[str, Any]]" = OrderedDict((s["id"], s) for s in strokes)
         self.seq = seq
+        # 这份内容里已经算上的操作编号，旧的在前。和内容在同一次写盘里存下，见 Hub._remember
+        self.cids: Dict[str, None] = dict.fromkeys(cids)
         self.ops: Deque[Dict[str, Any]] = deque(maxlen=OPS_HISTORY)
         self.next_n = max((s.get("n", 0) for s in strokes), default=-1) + 1
         self.version = 0  # 每次改动加一
@@ -359,7 +367,7 @@ class Hub:
         # 收下的操作的 cid，旧的在前，见 _remember
         self._applied: Dict[str, None] = {}
         # 客户端重连时说「这几步还没有回执」：之后只认这条连接送来的，见 open
-        self._claimed: Dict[str, Conn] = {}
+        self._claimed: Dict[str, Optional[Conn]] = {}
 
     # ------------------------------------------------------------ epoch
 
@@ -379,29 +387,43 @@ class Hub:
     def _sign(self, board_id: str, nonce: str) -> str:
         return hmac.new(self._key(), f"{board_id}:{nonce}".encode("utf-8"), hashlib.sha256).hexdigest()[:32]
 
-    def new_epoch(self, board_id: str) -> str:
-        """新的 epoch：``<随机>.<签发时刻>-<签名>``。
+    @staticmethod
+    def _tag(meta: Dict[str, Any]) -> str:
+        """这块白板的标记，由 id 和新建的时刻算出来：删掉之后用同一个 id 新建的是另一块，标记不同；重启、文件移走
+        又放回来的还是它。"""
+        return hashlib.sha256(f"{meta['id']}:{meta.get('created')!r}".encode("utf-8")).hexdigest()[:8]
+
+    def _namesake(self, runtime: BoardRuntime, epoch: Any) -> bool:
+        """``epoch`` 是不是另一块 id 相同、已经删掉的白板的。没有标记的（旧版本发的）、不是这里签发的不算。"""
+        if not self._signed(runtime.meta["id"], epoch):
+            return False
+        parts = epoch.partition("-")[0].split(".")
+        return len(parts) == 3 and parts[2] != self._tag(runtime.meta)
+
+    def new_epoch(self, meta: Dict[str, Any]) -> str:
+        """新的 epoch：``<随机>.<签发时刻>.<白板的标记>-<签名>``。
 
         epoch 只随快照发给打开这块白板的连接，带着签名，所以它同时是「打开过这块白板」的凭据：
         服务端不用记住谁打开过什么，重启之后照样认得（:meth:`issued`）。"""
-        nonce = f"{models.new_id()}.{int(time.time())}"
-        return f"{nonce}-{self._sign(board_id, nonce)}"
+        nonce = f"{models.new_id()}.{int(time.time())}.{self._tag(meta)}"
+        return f"{nonce}-{self._sign(meta['id'], nonce)}"
 
     def issued(self, board_id: str, epoch: Any) -> bool:
         """``epoch`` 是不是这个空间最近 30 天内为 ``board_id`` 发出去的（可以是重启之前、释放之前的）。"""
+        return self._signed(board_id, epoch) and self._epoch_age(epoch) < EPOCH_TTL
+
+    def _signed(self, board_id: str, epoch: Any) -> bool:
         if not isinstance(epoch, str) or len(epoch) > 128:
             return False
         nonce, _, signature = epoch.partition("-")
         expected = self._sign(board_id, nonce)
-        if not hmac.compare_digest(signature.encode("utf-8", "replace"), expected.encode("utf-8")):
-            return False
-        return self._epoch_age(epoch) < EPOCH_TTL
+        return hmac.compare_digest(signature.encode("utf-8", "replace"), expected.encode("utf-8"))
 
     @staticmethod
     def _epoch_age(epoch: str) -> float:
         """签发了多久（秒）；看不出来的当成很久以前。"""
-        stamp = epoch.partition("-")[0].partition(".")[2]
-        return time.time() - int(stamp) if stamp.isdigit() else float("inf")
+        stamp = epoch.partition("-")[0].split(".")[1:2]
+        return time.time() - int(stamp[0]) if stamp and stamp[0].isdecimal() else float("inf")
 
     def recall(self, conn: Conn, board_id: Any, epoch: Any) -> None:
         """重连的 ``hello`` 带着上次那块白板和它的 epoch：对得上就记下这条连接打开过它。
@@ -485,11 +507,12 @@ class Hub:
 
     def _install(self, board_id: str, result) -> BoardRuntime:
         meta, strokes, problem = result
+        cids = getattr(result, "cids", ())
         indexed = self.storage.get_meta(board_id)
         if indexed is not None and not self.storage.board_path(board_id).exists():
             meta = indexed  # 新建之后还没写过盘
         epoch, seq = self._retained.pop(board_id, (None, 0))
-        runtime = BoardRuntime(meta, strokes, problem, epoch=epoch or self.new_epoch(board_id), seq=seq)
+        runtime = BoardRuntime(meta, strokes, problem, epoch or self.new_epoch({**meta, "id": board_id}), seq, cids)
         self._runtimes[board_id] = runtime
         return runtime
 
@@ -569,7 +592,7 @@ class Hub:
         loop = asyncio.get_running_loop()
         mtime = await loop.run_in_executor(self._io, self.storage.write_file, meta, [])
         self.storage.put_meta(meta, mtime)
-        self._runtimes[board_id] = BoardRuntime(dict(meta), [], epoch=self.new_epoch(board_id))
+        self._runtimes[board_id] = BoardRuntime(dict(meta), [], epoch=self.new_epoch(meta))
         log.info("新建白板 %s（空间 %r）", board_id, self.name)
         self._emit("created", board_id, _copy_meta(meta))
         return _copy_meta(meta)
@@ -586,7 +609,7 @@ class Hub:
         self._deleted.discard(board_id)
         self._retained.pop(board_id, None)
         self._transient.add(board_id)
-        self._runtimes[board_id] = BoardRuntime(dict(meta), [], epoch=self.new_epoch(board_id))
+        self._runtimes[board_id] = BoardRuntime(dict(meta), [], epoch=self.new_epoch(meta))
         log.info("新建临时白板 %s（空间 %r）", board_id, self.name)
         return _copy_meta(meta)
 
@@ -673,7 +696,7 @@ class Hub:
         runtime.strokes = OrderedDict((stroke["id"], stroke) for stroke in kept)
         runtime.next_n = max((stroke.get("n", 0) for stroke in kept), default=-1) + 1
         runtime.ops.clear()
-        runtime.epoch = self.new_epoch(board_id)
+        runtime.epoch = self.new_epoch(clean)
         runtime.version += 1
         runtime.touch()
         if board_id not in self._transient:
@@ -808,7 +831,7 @@ class Hub:
         if runtime is None:
             return False
         if board_id not in self._transient and self._epoch_age(runtime.epoch) > EPOCH_RENEW:
-            runtime.epoch = self.new_epoch(board_id)  # 白板开着很多天时，凭据的期限从最近一次打开算起
+            runtime.epoch = self.new_epoch(runtime.meta)  # 白板开着很多天时，凭据的期限从最近一次打开算起
         conn.board = board_id
         conn.opened[board_id] = runtime.epoch
         message = self.snapshot(conn, runtime, reply, since, epoch, requested)
@@ -817,7 +840,7 @@ class Hub:
         conn.asks = conn.asks or isinstance(pending, list)
         if isinstance(pending, list):
             cids = [cid for cid in pending if isinstance(cid, str)]
-            message["applied"] = [cid for cid in cids if cid in self._applied]
+            message["applied"] = [cid for cid in cids if cid in runtime.cids or cid in self._applied]
             for cid in cids:
                 if cid not in self._applied:
                     self._note(self._claimed, cid, conn)
@@ -870,6 +893,10 @@ class Hub:
         # 只有登记的还是自己时才注销，否则会把新连接从广播名单里摘掉。
         if self.conns.get(conn.id) is conn:
             self.conns.pop(conn.id, None)
+        # 它说过由它来发的，记着不再归任何连接：更早的连接上晚到的那一份照样不收，等客户端重连再认领
+        for cid, owner in self._claimed.items():
+            if owner is conn:
+                self._claimed[cid] = None
         self._emit("detached", conn)
 
     # ------------------------------------------------------------ 操作
@@ -882,9 +909,10 @@ class Hub:
         ``hello`` 带着那时的 epoch。临时白板的 id 会重复用，要是现在这一块的 epoch。"""
         if kind not in INK_OPS or not self.policy.can_deliver_late(conn.principal, board_id, runtime.meta):
             return False
+        opened = conn.opened.get(board_id)
         if board_id in self._transient:
-            return runtime.epoch in (conn.opened.get(board_id), epoch)
-        return board_id in conn.opened or self.issued(board_id, epoch)
+            return runtime.epoch in (opened, epoch)
+        return (opened is not None and not self._namesake(runtime, opened)) or self.issued(board_id, epoch)
 
     async def _reject(self, conn: Conn, ack: Dict[str, Any], kind: Any, reason: str) -> None:
         log.info("hub.handle_op：不收 %s 在白板 %s 上的 %s：%s", conn.id, ack["board"], kind, reason)
@@ -899,19 +927,28 @@ class Hub:
         if len(book) > APPLIED_HISTORY:
             del book[next(iter(book))]
 
-    def _remember(self, cid: Any, covers: Any = None) -> None:
+    def _remember(self, conn: Conn, runtime: BoardRuntime, cid: Any, covers: Any = None) -> None:
         """记下收下的操作（没有改动的也算），同一个再到就不再做：重发新建会让期间被删的东西回来，重发清空会
-        清掉别人后写的。``covers`` 是客户端并进这一条的那几步。只记在内存里，重启后不认得，照重发的做。"""
-        self._note(self._applied, cid)
-        for one in _list(covers)[:APPLIED_HISTORY]:
-            self._note(self._applied, one)
+        清掉别人后写的，打了又删的字会多出一份。``covers`` 是客户端并进这一条的那几步。
 
-    def _seen(self, conn: Conn, cid: Any) -> bool:
-        """这一条收过了。
+        记在白板上，和内容在同一次写盘里存下：两样要么都在，要么都不在，重启、断电之后说的都是实话。
+        另外在内存里总的记一份：客户端重连时问的可能是没载入的、已经删除的白板上的操作。"""
+        mine = f"{conn.id}-"  # 只认自己的：这个客户端编的，或者连上时说过由它来发的
+        for one in _list(covers)[:APPLIED_HISTORY]:
+            if isinstance(one, str) and (one.startswith(mine) or self._claimed.get(one) is conn):
+                self._note(self._applied, one)
+                self._note(runtime.cids, one)
+        self._note(self._applied, cid)
+        self._note(runtime.cids, cid)
+        runtime.version += 1  # 没有改动的也要存：重启之后再做一遍，说不定就有改动了
+
+    def _seen(self, conn: Conn, runtime: Optional[BoardRuntime], cid: Any) -> bool:
+        """这一条收过了。白板在内存里时以它自己记的为准：文件可能换成了别的一份，那份里没有这一条。
 
         1.3 和更早的页面在白板内容传到之前就开始发，传到之后又把整个待发队列按顺序发一遍：同一条连接上的
         第二遍才是对的，照做。它们不带 ``pending``。"""
-        return isinstance(cid, str) and cid in self._applied and cid not in conn.sent
+        book = self._applied if runtime is None else runtime.cids
+        return isinstance(cid, str) and cid in book and cid not in conn.sent
 
     def _stale(self, conn: Conn, cid: Any) -> bool:
         """客户端已经换了连接，会在那边重发这一条；这一份在旧连接上来晚了，做了会盖掉那之后的。"""
@@ -932,22 +969,55 @@ class Hub:
         ``epoch``：操作所属的白板不是现在这块时，客户端在那块上收到的 epoch，见 :meth:`_late_ink`。
         ``base``：操作里的文字框改之前的样子 ``{编号: 文字框}``，见 :mod:`inksync.textmerge`。
         ``covers``：并进这一条的操作编号，见 :meth:`_remember`。"""
+        merged = None
+        for attempt in range(MERGE_ATTEMPTS + 1):
+            heavy = await self._try_op(conn, board_id, raw, cid, epoch, base, covers, merged, attempt == MERGE_ATTEMPTS)
+            if heavy is None:
+                return
+            log.info("hub.handle_op：%s 要合并的字很多，换个线程合（第 %d 次）", conn.id, attempt + 1)
+            merged = heavy, await asyncio.to_thread(self._merge, heavy, raw, base, textmerge.Work(MERGE_STEPS_ASIDE))
+
+    @staticmethod
+    def _merge(strokes: Dict[str, Any], raw: Any, base: Any, work: textmerge.Work) -> Any:
+        """:func:`textmerge.settle` 的结果；合起来太长时返回那个异常。"""
+        try:
+            return textmerge.settle(strokes, raw, base, work)
+        except textmerge.TooLong as exc:
+            return exc
+
+    async def _try_op(
+        self,
+        conn: Conn,
+        board_id: Optional[str],
+        raw: Any,
+        cid: Any,
+        epoch: Any,
+        base: Any,
+        covers: Any,
+        merged: Optional[Tuple[Dict[str, Any], Any]],
+        last: bool,
+    ) -> Optional[Dict[str, Any]]:
+        """做一次 :meth:`handle_op`。文字框太多、就地合要很久时什么都不做，返回那些框现在的样子；在别处合好之后
+        用 ``merged``（``(当时的样子, 结果)``）再来，期间框没变就用这个结果。"""
         board_id = board_id if isinstance(board_id, str) else conn.board
         ack: Dict[str, Any] = {"t": "ack", "cid": cid, "board": board_id, "seq": 0}
 
         kind = raw.get("op") if isinstance(raw, dict) else None
         runtime = await self.load(board_id) if board_id is not None and self.exists(board_id) else None
         # 从这里到应用完没有 await：同一条不会在中间又到一次
-        if self._seen(conn, cid):
+        if self._seen(conn, runtime, cid):
             log.info("hub.handle_op：%s 重发的 %s 已经收过，不再做", conn.id, kind)
             await conn.send(ack)  # seq 留 0：别人的改动可能还在路上，报现在的 seq 设备会以为都收到了
-            return
+            return None
         if self._stale(conn, cid):
             await self._reject(conn, ack, kind, "stale")
-            return
+            return None
         if runtime is None:
             await self._reject(conn, ack, kind, "deleted")
-            return
+            return None
+        if board_id not in self._transient and self._namesake(runtime, epoch):
+            await self._reject(conn, ack, kind, "deleted")
+            return None
         ack["seq"] = runtime.seq
         who = conn.principal
         meta = runtime.meta
@@ -971,17 +1041,24 @@ class Hub:
                 denied = not self.policy.can_write(who, meta)
         if denied:
             await self._reject(conn, ack, kind, "denied")
-            return
+            return None
 
         raws: List[Any] = [raw]
         sent: Dict[str, Any] = {}
         if isinstance(raw, dict) and not runtime.locked:
-            try:
-                raws, sent = textmerge.settle(runtime.strokes, raw, base)
-            except textmerge.TooLong as exc:
-                log.warning("hub.handle_op：文字框 %s 两边的字合起来太长，不收", exc)
+            now = {key: runtime.strokes.get(key) for key in textmerge.boxes_of(base)}
+            if merged is not None and all(now[key] is merged[0].get(key) for key in now):
+                result = merged[1]
+            else:
+                try:
+                    result = self._merge(now, raw, base, textmerge.Work(MERGE_STEPS, strict=not last))
+                except textmerge.TooHeavy:  # 忽略：不是出错，handle_op 换个线程合，那里记日志
+                    return now
+            if isinstance(result, textmerge.TooLong):
+                log.warning("hub.handle_op：文字框 %s 两边的字合起来太长，不收", result)
                 await self._reject(conn, ack, kind, "error")
-                return
+                return None
+            raws, sent = result
         ops = []
         reason = None
         for one in raws:
@@ -990,8 +1067,8 @@ class Hub:
                 ops.append(op)
         if not ops and reason is not None:
             await self._reject(conn, ack, kind, reason)
-            return
-        self._remember(cid, covers)
+            return None
+        self._remember(conn, runtime, cid, covers)
         if not conn.asks and isinstance(cid, str):
             conn.sent.add(cid)
         ack["seq"] = runtime.seq
@@ -1005,8 +1082,9 @@ class Hub:
                 ack["boxes"] = boxes
         if not ops:
             await conn.send(ack)
-            return
+            return None
         await self._after_ops(board_id, runtime, ops, source=conn, ack=ack)
+        return None
 
     @staticmethod
     def _differs(runtime: BoardRuntime, stroke_id: str, sent: Optional[Dict[str, Any]]) -> bool:
@@ -1123,15 +1201,15 @@ class Hub:
 
     # ------------------------------------------------------------ 保存与释放
 
-    def _copy_for_save(self, runtime: BoardRuntime) -> Tuple[int, Dict[str, Any], List[Dict[str, Any]]]:
-        # 浅复制每个笔画字典：点列在创建后不再修改，遮罩整体赋值或删除，
+    def _copy_for_save(self, runtime: BoardRuntime) -> Tuple[int, Dict[str, Any], List[Dict[str, Any]], List[str]]:
+        # 内容和收过的操作编号是同一刻的。浅复制每个笔画字典：点列在创建后不再修改，遮罩整体赋值或删除，
         # 所以复制之后事件循环线程上的改动不会影响工作线程里的这一份。
-        return runtime.version, _copy_meta(runtime.meta), [dict(s) for s in runtime.stroke_list()]
+        return runtime.version, _copy_meta(runtime.meta), [dict(s) for s in runtime.stroke_list()], list(runtime.cids)
 
     def _start_save(self, board_id: str, runtime: BoardRuntime) -> None:
-        version, meta, strokes = self._copy_for_save(runtime)
+        version, meta, strokes, cids = self._copy_for_save(runtime)
         deleted = self._deleted
-        future = self._io.submit(self.storage.write_file, meta, strokes, lambda: board_id in deleted)
+        future = self._io.submit(self.storage.write_file, meta, strokes, lambda: board_id in deleted, cids)
         runtime.saving = future
         loop = asyncio.get_running_loop()
 
@@ -1186,9 +1264,9 @@ class Hub:
                     pass
             if not runtime.dirty or runtime.locked or board_id in self._deleted or board_id in self._transient:
                 continue
-            version, meta, strokes = self._copy_for_save(runtime)
+            version, meta, strokes, cids = self._copy_for_save(runtime)
             try:
-                mtime = self.storage.write_file(meta, strokes)
+                mtime = self.storage.write_file(meta, strokes, None, cids)
             except Exception:  # noqa: BLE001 - 任何一块出错都不能挡住其余几块
                 log.exception("白板 %s 保存失败", board_id)
                 continue

@@ -180,6 +180,9 @@ class Session:
         op 出错时照样回执：客户端的待发队列存在 IndexedDB 里，收不到回执就会在
         重连后原样重发。要是这条消息每次都让连接断开，客户端就会一直断、一直重发，
         刷新页面也出不来。
+
+        要的白板给不出来时（读文件出错）断开：客户端隔几秒再来要一次，期间显示没有连上，写的都留着。
+        不断开的话它一直等不到，显示的却是连着。
         """
         try:
             await self.dispatch(msg)
@@ -190,6 +193,8 @@ class Session:
             if msg.get("t") == "op" and self.conn is not None:
                 board = msg.get("board") if isinstance(msg.get("board"), str) else self.conn.board
                 await self.conn.send({"t": "ack", "cid": msg.get("cid"), "board": board, "seq": 0, "rejected": "error"})
+            elif msg.get("t") in ("hello", "open"):
+                await self.ws.close(code=1011, message=b"open failed")
 
     async def dispatch(self, msg: Dict[str, Any]) -> None:
         kind = msg.get("t")

@@ -31,6 +31,7 @@ import {
   textBBox,
   textLayout,
   textFrame,
+  wellFormed,
 } from "/inksync/text.js";
 import { reportError, reportNote } from "/inksync/report.js";
 import { transformStroke } from "/inksync/selection.js";
@@ -49,6 +50,9 @@ const DOUBLE_TAP_PX = 24; // 两下落点相距不超过这么远
 const KEEP_CLEAR_PX = 16; // 编辑器底边和屏幕键盘之间至少留这么多
 const SYNC_MS = 250;
 const TEXT_KEY = "whiteboard.text";
+// 一个文字框打字打到这么多个为止。只拦这台设备上新打的：几台设备写的合起来超过了照样收（models.py 的 MAX_TEXT_CHARS）
+const MAX_TYPED = 20000;
+const FULL_NOTICE_MS = 4000; // 说「装不下了」的提示显示多久（毫秒），这期间不再说
 // 八个把手：四角、四边（n 上、s 下、w 左、e 右）
 const HANDLES = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
 // 把手的命中半径（屏幕像素）：手指粗，鼠标准
@@ -154,7 +158,7 @@ export function readEditor(root) {
     if (merged.length && merged[merged.length - 1] === bold[i]) merged[merged.length - 1] = bold[i + 1];
     else merged.push(bold[i], bold[i + 1]);
   }
-  return { text, bold: merged };
+  return { text: wellFormed(text), bold: merged };
 }
 
 export class TextTool {
@@ -286,22 +290,25 @@ export class TextTool {
       // 回车：只换行，不让浏览器包一层 <div>
       if (event.inputType === "insertParagraph") {
         event.preventDefault();
-        document.execCommand("insertLineBreak");
+        if (this.fits("\n")) document.execCommand("insertLineBreak");
       }
       // 只收纯文字：拖进来的、富文本格式都不要
       if (event.inputType === "insertFromDrop") event.preventDefault();
+      if (event.inputType === "insertText" && !this.fits(event.data || "")) event.preventDefault();
     });
     editor.addEventListener("paste", (event) => {
       event.preventDefault();
-      const text = (event.clipboardData && event.clipboardData.getData("text/plain")) || "";
-      if (text) document.execCommand("insertText", false, text.replace(/\r\n?/g, "\n"));
+      const pasted = (event.clipboardData && event.clipboardData.getData("text/plain")) || "";
+      const text = pasted.replace(/\r\n?/g, "\n");
+      if (text && this.fits(text)) document.execCommand("insertText", false, text);
     });
     editor.addEventListener("input", () => this.onInput());
     editor.addEventListener("compositionstart", () => {
       this.composing = true;
     });
-    editor.addEventListener("compositionend", () => {
+    editor.addEventListener("compositionend", (event) => {
       this.composing = false;
+      this.trimComposed(event.data || "");
       this.onInput();
     });
     editor.addEventListener("keydown", (event) => {
@@ -1094,6 +1101,28 @@ export class TextTool {
       height: `${rect.height}px`,
     });
     this.frame.hidden = false;
+  }
+
+  /** 在光标处放进 ``added`` 还装不装得下；装不下就说一声，一个字都不放（只放一半的话看不出少了什么）。 */
+  fits(added) {
+    const { text } = readEditor(this.editor);
+    if (text.length + added.length <= MAX_TYPED) return true;
+    const [from, to] = selectionIn(this.editor) || [0, 0];
+    const count = (part) => Array.from(part).length;
+    if (count(text) - count(text.slice(from, to)) + count(added) <= MAX_TYPED) return true;
+    if (!this.fullNotice) {
+      this.fullNotice = setTimeout(() => (this.fullNotice = 0), FULL_NOTICE_MS);
+      this.ui.message(`一个文字框最多 ${MAX_TYPED} 个字`, "info", FULL_NOTICE_MS);
+    }
+    return false;
+  }
+
+  /** 输入法选好的字拦不住，装不下时把刚选的这些拿掉。 */
+  trimComposed(word) {
+    const at = selectionIn(this.editor);
+    if (!word || !at || this.fits("")) return;
+    select(this.editor, at[0] - word.length, at[0]);
+    document.execCommand("delete");
   }
 
   /** 编辑器里现在的样子（不含换行位置）。 */

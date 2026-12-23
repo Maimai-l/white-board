@@ -32,9 +32,9 @@ class SlowStorage(FileStorage):
         self.entered = threading.Event()
         self.slow = False
 
-    def write_file(self, meta, strokes, skip=None):
+    def write_file(self, meta, strokes, skip=None, cids=()):
         if self.slow:
-            blob = self.encode(meta, strokes)
+            blob = self.encode(meta, strokes, cids)
             self.entered.set()
             self.gate.wait(5)
             if skip is not None and skip():
@@ -44,7 +44,7 @@ class SlowStorage(FileStorage):
 
             atomic_write(path, blob)
             return path.stat().st_mtime
-        return super().write_file(meta, strokes, skip)
+        return super().write_file(meta, strokes, skip, cids)
 
 
 def test_ops_arriving_during_a_save_are_not_lost(tmp_path):

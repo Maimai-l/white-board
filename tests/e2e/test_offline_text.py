@@ -432,6 +432,34 @@ def test_lost_receipts_and_a_restart_do_not_repeat_the_words(browser, server, ma
     assert_same_boxes(mac, tablet, ["第一第二第三"])
 
 
+@pytest.mark.parametrize("theirs", ["", "明天"])
+def test_backspaced_words_are_not_repeated_after_lost_receipts_and_a_restart(browser, server, make_server, theirs):
+    """打字、退格、再打，都送到了、回执没到，Mac 应用又重开过：重发之后退掉的字不能回来，别的字也不能多出一份。
+    ``theirs``：重开之后、平板连上之前，Mac 也在这个框里写了几个字。"""
+    mac, tablet = both_with_a_box(browser, server)
+    tablet.evaluate("() => __t.loseReceipts()")
+    start_editing(tablet)
+    tablet.keyboard.press("ArrowRight")
+    tablet.keyboard.type("今天开会")
+    wait_text(mac, START + "今天开会")
+    tablet.keyboard.press("Backspace")
+    tablet.keyboard.press("Backspace")
+    wait_text(mac, START + "今天")
+    tablet.keyboard.type("放假")
+    wait_text(mac, START + "今天放假")
+    tablet.keyboard.press("Escape")
+    wait_text(tablet, START + "今天放假")
+    go_offline(tablet)
+    server.stop()
+    make_server(port=server.port)
+    go_online(mac)
+    if theirs:
+        rewrite(mac, theirs + START + "今天放假")
+        wait_delivered(mac)
+    reconnect(tablet)
+    assert_same_boxes(mac, tablet, [theirs + START + "今天放假"])
+
+
 def test_boards_changed_while_the_words_were_on_their_way(browser, server):
     """平板刚连上，补发的几步还在路上，Mac 就换了白板：1.3.1 之前的页面收到换板之后会再发一遍，每一步到两次。
     原来那块上还是一个框，字不重复。"""
@@ -538,8 +566,9 @@ def test_a_box_kept_against_a_delete_is_there_when_the_page_opens_the_board_agai
     wait_words(other, ["别人写的"])
 
 
-def test_a_board_cleared_once_is_not_cleared_again_by_a_resend(browser, server):
-    """清空送到了、回执没到就断线：重发不能把 Mac 期间新写的也清掉。"""
+@pytest.mark.parametrize("restart", [False, True])
+def test_a_board_cleared_once_is_not_cleared_again_by_a_resend(browser, server, make_server, restart):
+    """清空送到了、回执没到就断线：重发不能把 Mac 期间新写的也清掉，Mac 上的应用重开过也一样。"""
     mac, tablet = both_with_a_box(browser, server)
     tablet.evaluate("() => __t.loseReceipts()")
     tablet.evaluate("() => __t.clearBoard()")
@@ -547,6 +576,110 @@ def test_a_board_cleared_once_is_not_cleared_again_by_a_resend(browser, server):
     write(mac, "清空之后写的")
     wait_delivered(mac)
     go_offline(tablet)
+    if restart:
+        server.stop()
+        make_server(port=server.port)
+        go_online(mac)
     reconnect(tablet)
     assert_same_boxes(mac, tablet, ["清空之后写的"])
     assert [one["x"] for one in texts(mac)] == ["清空之后写的"]
+
+
+# ------------------------------------------------- 很长的字、半个表情
+
+FULL = '.notice:not(.leaving):has-text("一个文字框最多 20000 个字")'
+
+
+def lines_of(word, count):
+    """``count`` 个字，四十个一行。"""
+    return "\n".join([word * 39] * (count // 40))
+
+
+def long_box(page, words):
+    page.evaluate("(x) => __t.changeTexts([{ id: __t.strokes()[0].id, x }])", words)
+
+
+def test_a_merged_box_may_be_longer_than_typing_allows(browser, server, make_server):
+    """两边断线时各写了一万多字，合起来超过打字的上限：每个字都在，两台一样，存得下、读得出来；只是不能接着打。"""
+    mac, tablet = both_with_a_box(browser, server)
+    go_offline(tablet)
+    theirs, mine = "甲" * 11000, "乙" * 11000
+    long_box(tablet, START + mine)
+    long_box(mac, START + theirs)
+    wait_delivered(mac)
+    reconnect(tablet)
+    want = START + theirs + mine
+    for page in (mac, tablet):
+        page.wait_for_function("(x) => __t.texts()[0].x === x", arg=want, timeout=30_000)
+    assert_same_boxes(mac, tablet, [want])
+    assert mac.evaluate("() => document.querySelector('.notice') === null")
+
+    server.stop()
+    make_server(port=server.port)
+    look = open_mac(browser, server.port)
+    wait_words(look, [want])
+    go_online(mac)
+    start_editing(mac)
+    mac.keyboard.press("ArrowRight")
+    mac.keyboard.type("再")
+    mac.wait_for_selector(FULL)
+    mac.keyboard.press("Backspace")
+    mac.keyboard.press("Escape")
+    wait_words(look, [want[:-1]])  # 删还是可以删
+
+
+def test_typing_stops_at_twenty_thousand_characters(browser, server):
+    """打字、粘贴、输入法都到两万字为止，说一声；装不下的一段整个不放。"""
+    page = open_mac(browser, server.port)
+    write(page, START)
+    words = lines_of("甲", 19000) + "\n" + "乙" * 999
+    assert len(words) == 19999
+    long_box(page, words)
+    start_editing(page)
+    page.keyboard.press("ArrowRight")
+    page.keyboard.type("ab")
+    page.wait_for_selector(FULL)
+    paste = f"""(text) => {{
+      const data = new DataTransfer();
+      data.setData("text/plain", text);
+      const event = new ClipboardEvent("paste", {{ clipboardData: data, bubbles: true, cancelable: true }});
+      document.querySelector("{EDITOR}").dispatchEvent(event);
+    }}"""
+    page.evaluate(paste, "粘贴的")
+    keyboard = page.context.new_cdp_session(page)
+    keyboard.send("Input.imeSetComposition", {"text": "hao", "selectionStart": 3, "selectionEnd": 3})
+    keyboard.send("Input.insertText", {"text": "好"})
+    wait_words(page, [words + "a"])
+    page.keyboard.press("ControlOrMeta+a")  # 全选了再打，是换掉，装得下
+    page.evaluate(paste, "粘贴的")
+    keyboard.send("Input.imeSetComposition", {"text": "hao", "selectionStart": 3, "selectionEnd": 3})
+    keyboard.send("Input.insertText", {"text": "好"})
+    page.keyboard.press("Escape")
+    wait_words(page, ["粘贴的好"])
+
+
+def test_half_an_emoji_is_the_same_on_every_device(browser, server):
+    """别的程序塞进来半个表情：存不下来，两台都显示成「�」，后面的字、粗体不错位。"""
+    mac, tablet = both_with_a_box(browser, server)
+    start_editing(mac)
+    mac.keyboard.press("ArrowRight")
+    mac.evaluate("() => document.execCommand('insertText', false, '\\ud83d')")
+    mac.keyboard.type("尾")
+    mac.keyboard.press("Escape")
+    for page in (mac, tablet):
+        wait_words(page, [START + "�尾"])
+
+
+def test_merged_words_wrap_inside_the_box(browser, server):
+    """两边写的合在一起，一行放不下了：由改它的那台重新量，换行、变高，两台一样。"""
+    mac, tablet = both_with_a_box(browser, server)
+    go_offline(tablet)
+    rewrite(tablet, START + "乙" * 12)
+    rewrite(mac, START + "甲" * 12)
+    wait_delivered(mac)
+    reconnect(tablet)
+    assert_same_boxes(mac, tablet, [START + "甲" * 12 + "乙" * 12])
+    wrapped = "() => __t.texts()[0].br !== null"
+    for page in (mac, tablet):
+        page.wait_for_function(wrapped)
+    assert mac.evaluate("() => __t.texts()") == tablet.evaluate("() => __t.texts()")

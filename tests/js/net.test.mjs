@@ -198,10 +198,10 @@ function writtenBeforeSwitch(...ops) {
   latest().receive({ t: "init", board: { id: "next" }, epoch: "e2", seq: 5 });
 }
 
-test("换了白板之后补发原来那块的：带上那块的 epoch；现在这块的不带", () => {
+test("每一步都带着写它的那块白板的 epoch：换了白板之后补发的也是原来那块的", () => {
   writtenBeforeSwitch({ op: "add", n: 1 });
   net.sendOp({ op: "add", n: 2 });
-  assert.deepEqual(opsSent().map(({ board, epoch }) => [board, epoch]), [["b", "e"], ["next", undefined]]);
+  assert.deepEqual(opsSent().map(({ board, epoch }) => [board, epoch]), [["b", "e"], ["next", "e2"]]);
 });
 
 test("不收换白板之前写的：留在队列里，不算同步中，下次连上再发", () => {
@@ -378,4 +378,94 @@ test("连上了、白板内容还没到：新写的先不发，到了之后按�
   net.sendOp({ op: "add", n: 4 }, { board: "c" });
   latest().receive({ t: "error", reason: "denied" });
   assert.equal(opsSent().length, 4);
+});
+
+// 审查 1.3.1 时补的（docs/backlog/033）
+
+test("归了别的连接发的，不丢：重连一次说好由这里发，再发", () => {
+  join();
+  net.sendOp({ op: "add", n: 1 });
+  const { cid } = net.outbox[0];
+  const rejected = recordRejected();
+  reject(net.outbox[0], "stale");
+  assert.equal(net.outbox.length, 1);
+  assert.deepEqual(rejected, [], "不是丢了，不用告诉用户");
+  pass(3000);
+  latest().open();
+  assert.deepEqual(latest().sent[0].pending, [cid]);
+  latest().receive({ t: "init", board: { id: "b" }, epoch: "e", seq: 1, applied: [] });
+  assert.equal(opsSent().at(-1).cid, cid);
+});
+
+test("留着的也要认领：重连时一起说", () => {
+  writtenBeforeSwitch({ op: "add", n: 1 }, { op: "add", n: 2 });
+  reject(net.outbox[0], "denied");
+  reject(net.outbox[1], "deleted");
+  latest().die();
+  pass(3000);
+  latest().open();
+  assert.equal(latest().sent[0].pending.length, 2);
+});
+
+test("删除、清空收下之后，之前没收下、留着的那几步不再发", () => {
+  join();
+  net.sendOp({ op: "update", strokes: [box("太长"), { ...box("别的"), id: "other" }] });
+  net.sendOp({ op: "update", strokes: [box("还是太长")] });
+  for (const item of [...net.outbox]) reject(item, "error");
+  assert.equal(net.outbox.length, 2);
+  const ack = (cid) => latest().receive({ t: "ack", cid, board: "b", seq: 2 });
+  ack(net.sendOp({ op: "remove", ids: ["t"] }));
+  assert.deepEqual(net.outbox.map((item) => item.op.strokes.map(({ id }) => id)), [["other"]]);
+  ack(net.sendOp({ op: "clear" }));
+  assert.equal(net.outbox.length, 0);
+});
+
+const tagged = (tag) => `r.100.${tag}-sign`;
+const openAgain = (epoch) => {
+  latest().die();
+  pass(3000);
+  latest().open();
+  latest().receive({ t: "init", board: { id: "b" }, epoch, seq: 0, applied: [] });
+};
+
+test("白板删掉之后同一个 id 又新建了一块：旧的笔迹留着不发，说一声；原来那块回来了再发", () => {
+  latest().open();
+  latest().receive({ t: "init", board: { id: "b" }, epoch: tagged("one"), seq: 1 });
+  latest().die();
+  net.sendOp({ op: "add", n: 1 });
+  net.sendOp({ op: "remove", ids: ["x"] });
+  const rejected = recordRejected();
+  openAgain(tagged("two"));
+  assert.equal(opsSent().length, 0);
+  assert.deepEqual(rejected.map(({ op, reason, held }) => [op.op, reason, held]), [["add", "deleted", true]]);
+  openAgain(tagged("two"));
+  assert.equal(rejected.length, 1, "只说一次");
+  latest().receive({ t: "ack", cid: net.sendOp({ op: "clear" }), board: "b", seq: 1 });
+  assert.equal(net.outbox.length, 1, "清空的是新的那块，旧的那块上写的还在");
+  openAgain(tagged("one"));
+  assert.deepEqual(opsSent().map(({ op }) => op.op), ["add"]);
+});
+
+test("要了白板，服务端一直不给、别的照常应答：重连，不能显示连着却不发", () => {
+  join();
+  net.open("other");
+  net.sendOp({ op: "add", n: 1 });
+  assert.equal(opsSent().length, 0);
+  pass(1500);
+  const socket = latest();
+  const ping = socket.sent.filter(({ t }) => t === "ping").at(-1);
+  if (!ping) pass(4000);
+  socket.receive({ t: "pong", ts: socket.sent.filter(({ t }) => t === "ping").at(-1).ts });
+  assert.equal(net.status, "offline");
+  pass(3000);
+  latest().open();
+  latest().receive({ t: "init", board: { id: "other" }, epoch: "e2", seq: 0 });
+  assert.equal(opsSent().length, 1);
+});
+
+test("上次没收到回执、存在缓存里的，刷新之后照样发：那条连接已经没了", () => {
+  latest().open();
+  latest().receive({ t: "init", board: { id: "b" }, epoch: "e", seq: 1 });
+  net.restoreOutbox([{ cid: "old-1", board: "b", op: { op: "add", n: 1 }, epoch: "e", link: net._link, run: "r0" }]);
+  assert.deepEqual(opsSent().map(({ cid }) => cid), ["old-1"]);
 });

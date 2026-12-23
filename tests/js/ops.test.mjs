@@ -44,3 +44,17 @@ test("遮罩、很长的文字也算进大小", () => {
   const texts = ids(100).map((id) => ({ id, tool: "text", p: [0, 0, 0, 1, 1, 0], x: "字".repeat(20000) }));
   assert.ok(splitOp({ op: "add", strokes: texts }).every((part) => Buffer.byteLength(JSON.stringify(part)) < 8 * 1024 * 1024));
 });
+
+test("删掉、改掉很多大文字框：跟着发的原来的样子也算进大小", () => {
+  const texts = ids(200).map((id) => ({ id, tool: "text", p: [0, 0, 0, 1, 1, 0], x: "字".repeat(19000) }));
+  const base = new Map(texts.map((one) => [one.id, one]));
+  for (const op of [{ op: "remove", ids: ids(200) }, { op: "update", strokes: texts }]) {
+    const parts = splitOp(op, base);
+    for (const part of parts) {
+      const moved = part.ids || part.strokes.map(({ id }) => id);
+      const message = { op: part, base: Object.fromEntries(moved.map((id) => [id, base.get(id)])) };
+      assert.ok(Buffer.byteLength(JSON.stringify(message)) < 8 * 1024 * 1024);
+    }
+    assert.deepEqual(parts.flatMap((part) => part.ids || part.strokes.map(({ id }) => id)), ids(200));
+  }
+});

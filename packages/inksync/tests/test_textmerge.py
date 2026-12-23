@@ -121,6 +121,16 @@ def cases():
 
         base = edited(text(words(8), box=(0, 0, 400, 400)))
         yield base, edited(base), edited(base)
+    # 真的走过的样子：先校验（粗体按 UTF-16 数，半个表情换成「�」），再合并
+    half = "\ud83d"
+    for boxes in (
+        (("a😀字", [1, 3]), ("a😀😀字", [1, 5]), ("a😀字和", [3, 5])),
+        (("😀😀", [2, 4]), ("😀甲😀", [2, 5]), ("乙😀😀", [3, 5])),
+        ((f"字{half}尾", [1, 2]), (f"字{half}尾一", [1, 2]), (f"字{half}二尾", [1, 3])),
+        (("字😀尾", None), ("字尾", [0, 2]), ("字😀😀尾", [1, 5])),
+        (("一二", [0, 2]), (f"一{half}二", [0, 3]), ("一😀二", [0, 4])),
+    ):
+        yield tuple(models.sanitize_stroke(text(x, **({"b": bold} if bold else {}))) for x, bold in boxes)
 
 
 def test_the_page_merges_the_same_way():
@@ -129,6 +139,8 @@ def test_the_page_merges_the_same_way():
     saved = json.loads(VECTORS.read_text("utf-8"))
     made = [[*case, textmerge.merge_box(*case)] for case in cases()]
     assert made == saved
+    for *_, merged in made:
+        assert models.sanitize_stroke(merged).get("b", []) == merged.get("b", []), "合出来的粗体位置不对"
 
 
 @pytest.mark.parametrize("seed", range(20))
@@ -338,10 +350,12 @@ def test_a_reconnecting_client_learns_what_was_applied(tmp_path, monkeypatch):
             await ws.close()
             ws, init = await hello(client, "q", None, pending=["c1", "c2", "new", 7, None])
             assert init["applied"] == ["c1"] and init["server"]["run"]
-            # 同一条连接上换白板也一样；并进来的几步跟着算收过
-            await ws.send_json({"t": "op", "cid": "c5", "op": {"op": "clear"}, "covers": ["c3", "c4", 7]})
-            await ws.send_json({"t": "open", "board": "q", "pending": ["c3", "c4", "c5", "c6"]})
-            assert (await receive(ws, "init"))["applied"] == ["c3", "c4", "c5"]
+            # 同一条连接上换白板也一样；并进来的几步跟着算收过，只认自己的：这个客户端编的，或者说过由它来发的
+            covers = ["pad-one-3", "new", "someone-else", 7]
+            await ws.send_json({"t": "op", "cid": "c5", "op": {"op": "clear"}, "covers": covers})
+            pending = ["pad-one-3", "new", "someone-else", "c5", "c6"]
+            await ws.send_json({"t": "open", "board": "q", "pending": pending})
+            assert (await receive(ws, "init"))["applied"] == ["pad-one-3", "new", "c5"]
             # 只记最近的
             for index in range(4):
                 await send_op(ws, f"d{index}", {"op": "add", "strokes": [stroke(f"t{index}")]})

@@ -192,9 +192,12 @@ class App extends InkPad {
   sayNotSynced({ board, op, reason, held, again }) {
     if (again) return;
     reportError("app.sayNotSynced Mac 没有收下", { board, op: op && op.op, reason, held });
-    if (!held || this.notSyncedTimer) return;
+    // 清空不留着再试（会清掉别人后来写的），所以要说清楚那块白板上的内容还在
+    const cleared = op && op.op === "clear" && board !== this.state.id;
+    if (!(held || cleared) || this.notSyncedTimer) return;
     this.notSyncedTimer = setTimeout(() => (this.notSyncedTimer = 0), NOT_SYNCED_MS);
-    this.ui.message(["部分内容无法同步", NOT_SYNCED[reason] || "重新连接后将自动重试"], "info", NOT_SYNCED_MS);
+    const detail = cleared ? "原来的白板没有清空" : NOT_SYNCED[reason] || "重新连接后将自动重试";
+    this.ui.message(["部分内容无法同步", detail], "info", NOT_SYNCED_MS);
   }
 
   /**

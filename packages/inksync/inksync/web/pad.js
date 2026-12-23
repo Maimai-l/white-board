@@ -265,7 +265,7 @@ export class InkPad {
   sendOp(whole, before = []) {
     const board = this.state.id;
     const texts = new Map(before.filter((stroke) => stroke && isText(stroke)).map((stroke) => [stroke.id, stroke]));
-    for (const op of splitOp(whole)) {
+    for (const op of splitOp(whole, texts)) {
       this.emit("op", { board, op });
       const ids = !texts.size ? [] : op.ids || (op.strokes || []).map((stroke) => stroke.id);
       const base = Object.fromEntries(ids.filter((id) => texts.has(id)).map((id) => [id, plainStroke(texts.get(id))]));
@@ -296,7 +296,8 @@ export class InkPad {
         this.applyBoard(cached.meta, cached.strokes || [], 0, { fromCache: true });
         this.net.boardId = cached.meta.id;
         // epoch 对得上才能按序号续传；服务端重启过就会对不上，届时补整块白板。
-        this.net.epoch = this.boardEpoch = cached.epoch || null;
+        this.net.epoch = cached.epoch || null;
+        this.boardEpoch = cached.opened || cached.epoch || null;
         this.net.lastSeq = cached.epoch ? cached.seq || 0 : 0;
       }
     }
@@ -1317,7 +1318,8 @@ export class InkPad {
     this.syncHistory();
     if (cached && cached.meta) {
       this.applyBoard(cached.meta, cached.strokes || [], 0, { fromCache: true });
-      this.net.epoch = this.boardEpoch = cached.epoch || null;
+      this.net.epoch = cached.epoch || null;
+      this.boardEpoch = cached.opened || cached.epoch || null;
       this.net.lastSeq = cached.epoch ? cached.seq || 0 : 0;
     } else {
       this.net.epoch = this.boardEpoch = null;
@@ -1357,14 +1359,16 @@ export class InkPad {
       return;
     }
     const started = performance.now();
-    // 两种时候这份缓存不带序号，回来时取整块：等这一笔写完再换白板时，net 记的已经是下一块的；改掉、删掉的
-    // 文字框还没有回执时，回执可能在换走之后才到，服务端合出来的不一定是这里的样子
-    const behind = !!this.waiting || this.net.outbox.some((item) => item.base && item.board === this.state.id);
+    // 几种时候这份缓存不带序号，回来时取整块：等这一笔写完再换白板时，net 记的已经是下一块的；改掉、删掉的
+    // 文字框，还有清空，没有回执时，回执可能在换走之后才到，服务端上的不一定是这里的样子
+    const unsure = (item) => item.board === this.state.id && (item.base || item.op.op === "clear");
+    const behind = !!this.waiting || this.net.outbox.some(unsure);
     const payload = {
       meta: this.state.meta,
       strokes: this.state.strokes.map(plainStroke),
       seq: behind ? 0 : this.net.lastSeq,
       epoch: behind ? null : this.net.epoch,
+      opened: this.boardEpoch, // 打开过这块白板的凭据：离线接着写的，连上之后靠它送到
     };
     const built = performance.now();
     this.cache.saveBoard(this.state.id, payload).then(() => {

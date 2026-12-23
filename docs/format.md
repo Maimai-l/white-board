@@ -139,6 +139,7 @@ A `.wbz` file contains the result of `zlib.compress(json_utf8, 6)` applied to th
 | `v` | integer | File format version: 3 when the board has text boxes, otherwise 2. See [File version and incomplete reads](#file-version-and-incomplete-reads). |
 | `meta` | object | Board metadata. See [meta fields](#meta-fields). |
 | `strokes` | array | Strokes. See [Stroke fields](#stroke-fields). |
+| `cids` | array of strings | Optional. IDs of the operations most recently accepted on this board, at most 5000, newest last. They identify an operation that is sent again; see [protocol.md](protocol.md#operation-rules). Saved in the same write as `strokes`. Not written for a board that has accepted no operation, and removed when a board is duplicated, imported or exported as `.wbz`. Version 1.3 and earlier ignore it and leave it out when they save changed content. |
 
 ### meta fields
 
@@ -188,7 +189,7 @@ A text box is stored as a stroke with `tool` set to `text`, so stacking order, a
 | --- | --- | --- |
 | `id`, `color`, `n`, `dev` | | Same as for strokes. `color` is the text color. |
 | `p` | points | Exactly two points: the box's top-left and bottom-right corners `[x0, y0, 0, x1, y1, 0]`. Corners are put in order, and the box is at least 1 unit wide and high. The text never gets clipped: when it needs more room the box is drawn taller than `y1`. |
-| `x` | string | The text, at most 20000 characters (counted as Unicode code points). `\n` is a line break; `\r\n` and `\r` become `\n`. An unpaired surrogate (half an emoji) becomes `U+FFFD`. |
+| `x` | string | The text, at most 200000 characters (counted as Unicode code points). Typing in one box stops at 20000; text merged from several devices can be longer. `\n` is a line break; `\r\n` and `\r` become `\n`. An unpaired surrogate (half an emoji) becomes `U+FFFD`. |
 | `fs` | number | Font size in world units, clamped to 1–4000. Default 18. |
 | `b` | integer array | Optional. Bold ranges `[start, end, ...]` as [offsets](#text-offsets) into `x`, increasing and not overlapping. An invalid list is dropped as a whole. |
 | `br` | integer array | Optional. Where lines wrap automatically, as increasing [offsets](#text-offsets) into `x`, computed by the last device that laid the text out. Export follows these breaks so the page matches the screen. An invalid list is dropped. |
@@ -437,6 +438,7 @@ A board that is not fully readable opens as a read-only board.
 - Autosave does not write the file, so the partial content never overwrites the original.
 - Renaming and moving to a folder rewrite only `meta` in the file; the rest of the file, including fields this version does not recognize, is kept. If the file cannot be read, the change fails.
 - 1.0.x reads a file with `v` = 2 as `newer` and opens it read-only, but 1.0.x renaming and filing rewrite `meta` in such files and lose `canvas`, `layers` and `data`. Downgrading from 1.1 to 1.0.x is therefore not supported; restore from `backups/upgrade/` if needed.
+- Version 1.3 treats a text box of more than 20000 characters as an invalid stroke: the board is `partial` and opens read-only, its other content is shown and the file is not changed. If the user chooses to edit it in 1.3 anyway and it is saved, that text box is missing from the new file; the earlier file is in `backups/locked/`. Versions 1.1 and 1.2 treat every board with a text box as `newer`.
 - Selecting the board again reads the file again.
 - A board in the index whose file cannot be read stays in the board list and opens read-only.
 

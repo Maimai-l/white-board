@@ -25,7 +25,28 @@ class TooLong(ValueError):
     """两边的字合起来超过一个文字框能装的长度。"""
 
 
-def _match(a: List[str], b: List[str]) -> List[int]:
+class TooHeavy(Exception):
+    """``Work(strict=True)`` 用完了：换个不挡着别人的地方再合。"""
+
+
+class Work:
+    """合并一条消息总共可以比多少步。一条消息最多 8 MB，能装几千个改得面目全非的框，全都细比要几分钟。
+
+    用完之后剩下的不再细比，改过的那一截当成整个换过：两边写的都在，只是可能重复一截。页面不限
+    （它只合自己的），所以这时两边算的可能不同，服务端的结果随回执告诉页面。"""
+
+    def __init__(self, left: int, strict: bool = False):
+        self.left = left
+        self.strict = strict
+
+    def spend(self, steps: int) -> bool:
+        self.left -= steps
+        if self.left < 0 and self.strict:
+            raise TooHeavy
+        return self.left >= 0
+
+
+def _match(a: List[str], b: List[str], work: Optional[Work] = None) -> List[int]:
     """``a`` 里每个字对应 ``b`` 里的第几个，删掉了的是 -1。改动最少的对法（Myers），结果是确定的。"""
     out = [-1] * len(a)
     start = 0
@@ -46,6 +67,8 @@ def _match(a: List[str], b: List[str]) -> List[int]:
     trace: List[List[int]] = []
     found = False
     for d in range(most + 1):
+        if work is not None and not work.spend(d + 1):
+            break
         trace.append(v[off - d - 1 : off + d + 2])
         for k in range(-d, d + 1, 2):
             down = k == -d or (k != d and v[off + k - 1] < v[off + k + 1])
@@ -94,12 +117,14 @@ def _chars(box: Dict[str, Any]) -> Tuple[List[str], List[bool]]:
     return chars, bold
 
 
-def merge_text(base: Dict[str, Any], cur: Dict[str, Any], mine: Dict[str, Any]) -> Tuple[str, List[int]]:
+def merge_text(
+    base: Dict[str, Any], cur: Dict[str, Any], mine: Dict[str, Any], work: Optional[Work] = None
+) -> Tuple[str, List[int]]:
     """返回合并后的字和粗体区间。"""
     b, b_bold = _chars(base)
     c, c_bold = _chars(cur)
     m, m_bold = _chars(mine)
-    to_c, to_m = _match(b, c), _match(b, m)
+    to_c, to_m = _match(b, c, work), _match(b, m, work)
     from_c, from_m = set(to_c), set(to_m)  # 原来就有的字在各自那份里的位置
     out: List[Tuple[str, bool]] = []
     at_c = at_m = 0
@@ -158,7 +183,9 @@ def same_box(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
     )
 
 
-def merge_box(base: Dict[str, Any], cur: Dict[str, Any], mine: Dict[str, Any]) -> Dict[str, Any]:
+def merge_box(
+    base: Dict[str, Any], cur: Dict[str, Any], mine: Dict[str, Any], work: Optional[Work] = None
+) -> Dict[str, Any]:
     """三方合并一个框，见模块说明。"""
     out = dict(cur)
     for key in ("color", "aw", "dev"):
@@ -174,7 +201,7 @@ def merge_box(base: Dict[str, Any], cur: Dict[str, Any], mine: Dict[str, Any]) -
     frame = new[:2] if moved else now[:2]
     frame += [now[i] if _near(old[i], new[i]) else new[i] for i in (2, 3)]
     out["p"] = [frame[0], frame[1], 0.0, frame[0] + frame[2], frame[1] + frame[3], 0.0]
-    text, bold = merge_text(base, cur, mine)
+    text, bold = merge_text(base, cur, mine, work)
     out["x"] = text
     out.pop("b", None)
     out.pop("br", None)
@@ -196,11 +223,19 @@ def _base(base: Any, stroke_id: str) -> Optional[Dict[str, Any]]:
     return one if one is not None and one["tool"] == models.TEXT_TOOL and one["id"] == stroke_id else None
 
 
-def settle(strokes: Dict[str, Dict[str, Any]], raw: Dict[str, Any], base: Any) -> Tuple[List[Dict[str, Any]], Dict]:
+def boxes_of(base: Any) -> List[str]:
+    """``settle`` 会去看白板上的哪些框。"""
+    return [key for key in base if isinstance(key, str)] if isinstance(base, dict) else []
+
+
+def settle(
+    strokes: Dict[str, Optional[Dict[str, Any]]], raw: Dict[str, Any], base: Any, work: Optional[Work] = None
+) -> Tuple[List[Dict[str, Any]], Dict]:
     """把带着 ``base`` 的 ``update``、``remove`` 换成现在该做的操作。
 
     返回 ``(要应用的操作, {编号: 发来的样子})``；后者是带了 ``base`` 的那些框（删除是 None），应用之后和
-    白板上的比，不一样的要告诉发来的设备。``base`` 里没有的、不是文字框的照旧。"""
+    白板上的比，不一样的要告诉发来的设备。``base`` 里没有的、不是文字框的照旧。只看 ``strokes``
+    里 ``base`` 有的那几个，不改它。``work``：最多比多少步。"""
     kind = raw.get("op")
     sent: Dict[str, Optional[Dict[str, Any]]] = {}
     if not isinstance(base, dict) or not base:
@@ -232,7 +267,7 @@ def settle(strokes: Dict[str, Dict[str, Any]], raw: Dict[str, Any], base: Any) -
             if not same_box(before, mine):
                 back.append(mine)  # 改的时候不知道别人删了：框留下
             continue
-        merged = merge_box(before, cur, mine)
+        merged = merge_box(before, cur, mine, work)
         if len(merged["x"]) > models.MAX_TEXT_CHARS:
             raise TooLong(mine["id"])
         if merged != cur:

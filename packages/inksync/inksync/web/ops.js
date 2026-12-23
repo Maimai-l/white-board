@@ -12,18 +12,19 @@ const NUMBER_BYTES = 20;
 
 const LISTS = { add: "strokes", restore: "strokes", update: "strokes", mask: "masks", remove: "ids" };
 
-function bytesOf(item) {
-  if (typeof item === "string") return 0;
+function bytesOf(item, base) {
+  if (typeof item === "string") return base && base.has(item) ? bytesOf(base.get(item)) : 0;
+  const before = base && base.has(item.id) ? bytesOf(base.get(item.id)) : 0;
   let numbers = item.p ? item.p.length : 0;
   for (const chain of item.m || []) numbers += chain.length;
-  return 200 + numbers * NUMBER_BYTES + (item.x ? item.x.length * 6 : 0);
+  return before + 200 + numbers * NUMBER_BYTES + (item.x ? item.x.length * 6 : 0);
 }
 
 /**
  * 一步动了很多笔（清空后撤销、挪一大片、粘贴、删除）时切成几条，按顺序发，合起来和原来的一条一样。
- * 只管怎么发：撤销记录里仍是一步。
+ * 只管怎么发：撤销记录里仍是一步。``base``：编号 → 跟着一起发的文字框原来的样子，也算在大小里。
  */
-export function splitOp(op) {
+export function splitOp(op, base = null) {
   const key = LISTS[op.op];
   const items = key ? op[key] : null;
   if (!Array.isArray(items)) return [op];
@@ -32,7 +33,7 @@ export function splitOp(op) {
   let part = [];
   let bytes = 0;
   for (const item of items) {
-    const size = bytesOf(item);
+    const size = bytesOf(item, base);
     if (part.length && (part.length >= most || bytes + size > MAX_BYTES)) {
       parts.push(part);
       part = [];
@@ -44,6 +45,15 @@ export function splitOp(op) {
   if (!parts.length) return [op];
   parts.push(part);
   return parts.map((list) => ({ ...op, [key]: list }));
+}
+
+/** 去掉 ``op`` 里动到 ``ids``（null 是全部）的那部分；什么都不剩时返回 null。 */
+export function withoutStrokes(op, ids) {
+  const key = LISTS[op.op];
+  if (!key) return op;
+  const left = ids ? op[key].filter((item) => !ids.has(typeof item === "string" ? item : item.id)) : [];
+  if (left.length === op[key].length) return op;
+  return left.length ? { ...op, [key]: left } : null;
 }
 
 /** 一条操作里动了哪些 id；null 表示全部（清空）。 */

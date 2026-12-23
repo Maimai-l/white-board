@@ -17,7 +17,7 @@
 // Net 是 WebSocket 实现：断线重连、按序号补齐、离线操作排队。LocalTransport 不连任何
 // 服务器，内容由宿主通过手写板的事件自行保存。
 
-import { mergeOutbox } from "./ops.js";
+import { mergeOutbox, withoutStrokes } from "./ops.js";
 
 export const PROTOCOL = 2;
 // 服务端可能不声不响地没了：Mac 睡着、网络断开、应用卡住时，连接不会报错也不会关闭。浏览器自己要
@@ -35,6 +35,17 @@ const BACKOFF = [400, 800, 1500, 3000];
 const INK_OPS = new Set(["add", "restore", "update", "remove", "mask"]);
 const CONTENT_OPS = new Set(["add", "restore", "update"]);
 const HOLD_REASONS = new Set(["denied", "locked", "deleted", "error"]);
+
+/**
+ * 两个 epoch 是不是同一块白板的。epoch 里带着白板的标记（``<随机>.<时刻>.<标记>-<签名>``）：删掉之后又用同一个
+ * id 新建的是另一块，标记不同。没带标记的（旧版本给的）看不出来，当成同一块。
+ */
+function sameBoard(a, b) {
+  const [one, two] = [a, b].map((epoch) => String(epoch || "").split("-")[0].split(".")[2]);
+  return !one || !two || one === two;
+}
+
+const sameItemBoard = (a, b) => a.board === b.board && sameBoard(a.epoch, b.epoch);
 
 export class Net {
   /**
@@ -69,6 +80,8 @@ export class Net {
     this.attempt = 0;
     this.refused = null; // 服务端拒绝了握手的原因；之后不再重连
     this._joined = false;
+    this._loading = false; // 要了白板，还没给
+    this._askedAt = 0; // 什么时候要的
     this._timer = 0;
     this._connectTimer = 0;
     this._watchTimer = 0;
@@ -157,6 +170,7 @@ export class Net {
   _hello() {
     this._link += 1;
     this._loading = true;
+    this._askedAt = Date.now();
     const target = this.target;
     const msg = {
       t: "hello",
@@ -225,7 +239,12 @@ export class Net {
 
   _receive(msg) {
     const kind = msg.t;
-    if (kind === "pong") return;
+    if (kind === "pong") {
+      // 应答是按顺序来的：要白板之后才发的 ping 都有回音了，白板还没来，就是不会来了（服务端读那块白板时出错）。
+      // 不重连的话会一直显示连着，写的都不发
+      if (this._loading && msg.ts >= this._askedAt) this._lost();
+      return;
+    }
     if (kind === "ack") {
       this._ack(msg);
       return;
@@ -244,8 +263,8 @@ export class Net {
         this.merges = !!this.run;
       }
       if (msg.board && msg.board.id) this.boardId = msg.board.id;
-      this._settlePending(msg.applied);
       if (msg.epoch) this.epoch = msg.epoch;
+      this._settlePending(msg.applied);
       if (typeof msg.seq === "number") this.lastSeq = msg.seq;
       this._setStatus("online");
     } else if (kind === "op" && msg.op && typeof msg.op.seq === "number") {
@@ -314,6 +333,7 @@ export class Net {
     if (readonly) msg.readonly = true;
     msg.pending = this._pending();
     this._loading = true;
+    this._askedAt = Date.now();
     if (this.refused) {
       this.retry();
       return;
@@ -348,9 +368,27 @@ export class Net {
     return this.joined && !this._loading;
   }
 
-  /** 没收到回执的操作编号：问服务端哪些其实已经收过了。 */
+  /**
+   * 没收到回执的操作编号，留着的也算：问服务端哪些其实已经收过了，其余的说好由这条连接来发，
+   * 之前的连接上晚到的那一份服务端就不收了。
+   */
   _pending() {
-    return this.outbox.filter((item) => item.held !== "deleted").map((item) => item.cid);
+    return this.outbox.map((item) => item.cid);
+  }
+
+  /** 写在另一块白板上的：那块已经删掉，同一个 id 又新建了一块。不写进新的这块，留着。 */
+  _keepFromNamesake() {
+    const strays = this.outbox.filter((item) => (
+      item.held !== "deleted" && !item.transient && item.board === this.boardId && !sameBoard(item.epoch, this.epoch)
+    ));
+    if (!strays.length) return;
+    const kept = strays.filter((item) => CONTENT_OPS.has(item.op.op));
+    this.outbox = this.outbox.filter((item) => !strays.includes(item) || kept.includes(item));
+    for (const item of kept) {
+      const again = !!item.held;
+      item.held = "deleted";
+      this.onMessage({ t: "rejected", board: item.board, op: item.op, reason: "deleted", held: true, again });
+    }
   }
 
   /**
@@ -359,9 +397,10 @@ export class Net {
    * 服务端、它重启后说不清收没收过的不并，照原样一步步重发；已经从这条连接上发出去的也不并。
    */
   _settlePending(applied) {
+    this._keepFromNamesake();
     // 白板删除时没收下的：同一块白板又打开了，再试一次
     for (const item of this.outbox) {
-      if (item.held === "deleted" && item.board === this.boardId) item.held = "again";
+      if (item.held === "deleted" && item.board === this.boardId && sameBoard(item.epoch, this.epoch)) item.held = "again";
     }
     if (!Array.isArray(applied) || !this.outbox.length) return;
     const done = new Set(applied);
@@ -371,11 +410,11 @@ export class Net {
     this.onOutboxChange(this.outbox);
   }
 
-  /** 发一项。不是现在这块白板的，带上在那块上收到的 epoch：证明这台设备打开过它。 */
+  /** 发一项，带上写它的时候收到的 epoch：证明这台设备打开过那块白板，也说明是哪一块（删掉重建的不是同一块）。 */
   _sendItem(item) {
     const board = item.board || this.boardId;
     const msg = { t: "op", cid: item.cid, board, op: item.op };
-    if (item.epoch && board !== this.boardId) msg.epoch = item.epoch;
+    if (item.epoch) msg.epoch = item.epoch;
     if (item.base) msg.base = item.base;
     if (item.covers) msg.covers = item.covers;
     if (this.send(msg)) Object.assign(item, { run: this.run || "?", link: this._link });
@@ -387,11 +426,19 @@ export class Net {
     for (const item of items) {
       if (item && item.cid && item.op && !known.has(item.cid)) this.outbox.push({ ...item, link: 0 });
     }
+    if (this.epoch) this._keepFromNamesake();
     this._flush();
   }
 
   _ack(msg) {
     const item = this.outbox.find((one) => one.cid === msg.cid) || null;
+    if (item && msg.rejected === "stale") {
+      // 服务端以为它归别的连接发（同一个浏览器的另一个标签页也存着这一项）。重连一次，说好由这里发
+      console.warn(`net._ack 操作 ${item.cid} 归了别的连接，重连后再发`);
+      this._lost();
+      return;
+    }
+    if (item && !msg.rejected) this._forgetHeld(item);
     const again = !!(item && item.held);
     const held = !!item && !!msg.rejected && this._hold(item, msg.rejected);
     if (item) {
@@ -409,6 +456,22 @@ export class Net {
   }
 
   /**
+   * 删除、清空收下了：之前改过这些笔画、服务端没收、还留着的那几步不用再发，不然删掉的又会回来。
+   */
+  _forgetHeld(done) {
+    const { op } = done;
+    if (op.op !== "remove" && op.op !== "clear") return;
+    const gone = op.op === "clear" ? null : new Set(op.ids);
+    const at = this.outbox.indexOf(done);
+    this.outbox = this.outbox.filter((item, i) => {
+      if (i >= at || !item.held || !sameItemBoard(item, done)) return true;
+      const left = withoutStrokes(item.op, gone);
+      if (left) item.op = left;
+      return !!left;
+    });
+  }
+
+  /**
    * 服务端不收这一项：要不要留在队列里。留下的（``held`` 记着原因）下次收到快照时再发一次：
    * 回到那块白板、解除只读、Mac 换了新版本之后就收了。白板已经删除的，等这块白板又打得开时再发。
    *
@@ -419,7 +482,7 @@ export class Net {
     if (item.op.op === "clear") {
       // 清空不留（隔了很久再清，会清掉别人后来写的），它之前写的、留着没送到的也不用送了
       const at = this.outbox.indexOf(item);
-      this.outbox = this.outbox.filter((one, i) => i >= at || !one.held || one.board !== item.board);
+      this.outbox = this.outbox.filter((one, i) => i >= at || !one.held || !sameItemBoard(one, item));
     }
     if (!INK_OPS.has(item.op.op) || !HOLD_REASONS.has(reason) || item.transient) return false;
     if (reason === "denied" && item.board === this.boardId) return false;

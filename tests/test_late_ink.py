@@ -34,7 +34,8 @@ async def app_server(tmp_path, monkeypatch, permissions=()):
     """一个白板服务端，来的连接都算局域网里的其他设备。"""
     config = Config(path=tmp_path / "config.json")
     config.data_dir = tmp_path / "data"
-    config.remote_permissions.update({name: True for name in permissions})
+    for name in permissions:
+        config.set_remote_permission(name, True)
     monkeypatch.setattr(netinfo, "is_local_request", lambda request: False)
     app = create_app(config, BoardStore(config.data_dir))
     client = TestClient(TestServer(app))

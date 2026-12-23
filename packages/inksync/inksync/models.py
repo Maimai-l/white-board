@@ -35,7 +35,8 @@ TOOLS = ("pen", "marker", "highlighter")
 # 文字框也存成一笔「笔画」（tool 为 text），这样层叠顺序、增删改、撤销、同步、套索、存盘都走
 # 同一条路。p 只放框的左上角和右下角两个点（压感位是 0），字在 x 字段里。见 docs/format.md。
 TEXT_TOOL = "text"
-MAX_TEXT_CHARS = 20000
+# 读文件、收操作时的上限。在页面里打字到 20000 个为止（text-tool.js），两边合起来可以更长：不能为了上限丢字
+MAX_TEXT_CHARS = 200_000
 MIN_FONT_SIZE = 1.0
 MAX_FONT_SIZE = 4000.0
 MIN_TEXT_BOX = 1.0

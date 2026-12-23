@@ -168,10 +168,10 @@ def test_one_board_failing_to_save_does_not_block_the_others(tmp_path, monkeypat
 
     original = store.core.write_file
 
-    def flaky(meta, strokes, skip=None):
+    def flaky(meta, strokes, *rest):
         if meta["id"] == first:
             raise OverflowError("坏数据")
-        return original(meta, strokes, skip)
+        return original(meta, strokes, *rest)
 
     monkeypatch.setattr(store.core, "write_file", flaky)
     hub.save_all()  # 不抛
