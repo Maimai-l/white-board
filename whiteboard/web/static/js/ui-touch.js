@@ -134,12 +134,15 @@ const methods = {
     }
     const bar = this.root.querySelector("#topleft").getBoundingClientRect();
     const left = Math.min(Math.max(bar.left, bar.right - width), innerWidth - width - 12);
+    // 设备很多时在面板里滚：下面留到窗口底边，底下有笔具盘或普通工具栏时留到它上面，不盖住它。
+    // 笔具盘停在左边、上面时面板盖住它（docs/backlog/036-ipad-corners.md）
     const top = bar.bottom + 8;
+    const tools = (this.pk ? this.pk.picker : this.toolbar).getBoundingClientRect();
+    const below = tools.height && tools.height <= tools.width && tools.top > innerHeight / 2;
+    const bottom = below && tools.left < left + width && tools.right > left ? tools.top - 8 : innerHeight - 12;
     node.style.left = `${left}px`;
     node.style.top = `${top}px`;
-    // 设备很多时在面板里滚：下面留到窗口底边；用普通工具栏的设备上留到工具栏，不盖住它
-    const tools = this.toolbar.getBoundingClientRect();
-    node.style.maxHeight = `${(tools.height ? tools.top + 4 : innerHeight) - top - 12}px`;
+    node.style.maxHeight = `${bottom - top}px`;
     node.style.transformOrigin = `${middle - left}px top`;
   },
 

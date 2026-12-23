@@ -21,6 +21,7 @@ from e2e.support import (
     open_touch,
     serve_with_perms,
     settled_center,
+    triple_tap_status,
     view,
     wait_online,
     wait_still,
@@ -224,6 +225,52 @@ def test_the_connection_panel_opens_over_the_picker_docked_on_the_left(browser, 
         assert ipad.evaluate(HIT, [spot["x"] + spot["width"] / 2, spot["y"] + spot["height"] / 2]) != "picker"
     go.tap()
     ipad.wait_for_selector(".panel-status", state="detached")
+
+
+@pytest.mark.parametrize("size", [LANDSCAPE, PORTRAIT, MINI, (507, 820), (320, 820)], ids=str)
+def test_many_devices_scroll_above_the_picker(browser, server, size):
+    """设备很多：面板在笔具盘上面就停住，在里面滚到最后一台，笔具盘每一样都点得到。"""
+    ipad = open_ipad(browser, server.port, size)
+    ipad.tap("#status")
+    ipad.wait_for_selector(".panel-status")
+    ipad.evaluate(
+        "(list) => { __t.devicesSeen(list); __t.hush(); }", [{"label": f"第 {n} 台 iPad"} for n in range(1, 31)]
+    )
+    ipad.wait_for_selector('.panel-status :text("第 30 台 iPad")')
+    wait_still(ipad, ".panel-status")
+    panel, picker = box(ipad, ".panel-status"), box(ipad, PICKER)
+    beside = panel["x"] + panel["width"] < picker["x"]  # 横着拿时笔具盘在面板右边，互相碰不到
+    assert beside or picker["y"] - 12 <= panel["y"] + panel["height"] <= picker["y"] - 4
+    last = ipad.locator('.panel-status :text("第 30 台 iPad")')
+    last.scroll_into_view_if_needed()
+    shape = last.bounding_box()
+    spot = [shape["x"] + 4, shape["y"] + shape["height"] / 2]
+    assert ipad.evaluate(HIT, spot) == "panel"
+    for tool in ("pen", "marker", "eraser", "lasso"):
+        ipad.click(f'#pk-host [data-tool="{tool}"]', trial=True)
+
+
+@pytest.mark.parametrize("where", ["bottom", "left", "top", "tl"])
+@pytest.mark.parametrize("size", [LANDSCAPE, PORTRAIT, (507, 820)], ids=str)
+def test_the_recorder_is_never_under_the_picker(browser, server, size, where):
+    """诊断面板开着时，不管笔具盘停在哪一边，录制条都露在外面、点得到。"""
+    ipad = open_ipad(browser, server.port, size)
+    triple_tap_status(ipad)
+    ipad.wait_for_selector("#rec:not([hidden])")
+    ipad.wait_for_selector(".panel-status")  # 点三下也打开了连接面板：同样不能盖住它
+    wait_still(ipad, ".panel-status")
+    if where != "bottom":  # 笔具盘一动，面板自己收起
+        ipad.evaluate("(w) => (w === 'tl' ? __t.minimizePicker(w) : __t.dockPicker(w))", where)
+        ipad.wait_for_function(CIRCLE if where == "tl" else DOCKED)
+        wait_still(ipad)
+    for button in ipad.locator("#rec button:visible").all():
+        shape = button.bounding_box()
+        for x in (shape["x"] + 3, shape["x"] + shape["width"] / 2, shape["x"] + shape["width"] - 3):
+            assert ipad.evaluate(HIT, [x, shape["y"] + shape["height"] / 2]) not in ("picker", "panel"), (
+                button.inner_text()
+            )
+    ipad.click("#rec button:visible >> nth=0")
+    ipad.wait_for_selector('#rec button:has-text("停止录制")')
 
 
 NAMES = [

@@ -477,7 +477,9 @@
   const nativeReady = () => !!(whiteboard.ui.info && whiteboard.ui.info.native === true);
 
   /** 界面上冒出一条消息，和应用自己说话走同一条路；数组是几句各占一行。 */
-  const say = (text, icon = "info") => void whiteboard.ui.message(text, icon, 600000);
+  const say = (text, icon = "info") => void saying(text, icon);
+  /** 同上，返回应用给的那个对象：可以接着 update 成结果。 */
+  const saying = (text, icon = "info") => whiteboard.ui.message(text, icon, 600000);
 
   /** 一下子新建几个文件夹：「第 1 章」「第 2 章」……。 */
   function newFolders(count) {
@@ -485,7 +487,10 @@
   }
 
   /** 收起所有消息。 */
-  const hush = () => document.querySelectorAll(".notice").forEach((node) => node.click());
+  const hush = () => {
+    // 点掉一条，等着的下一条才出来
+    for (let node; (node = document.querySelector(".notice:not(.leaving)")); ) node.click();
+  };
 
   /** Mac 发来一份打开着白板的设备名单（不含自己）：``[{ label, role, page }]``，``page`` 是在看第几页，不给就是没打开白板。 */
   function devicesSeen(list) {
@@ -495,7 +500,10 @@
       const view = page || board ? { board: board || whiteboard.state.id, x0: at[0], y0: at[1], x1: at[2], y1: at[3] } : null;
       return { id: `seen-${index}`, label, role, view };
     });
-    whiteboard.onMessage({ t: "devices", devices });
+    // 服务端随时会再发一份真的名单（这台设备报了一次视口就发），发来的不再理会，不然刚放上的就没了
+    const app = Object.getPrototypeOf(whiteboard);
+    whiteboard.onMessage = (message) => message.t !== "devices" && app.onMessage.call(whiteboard, message);
+    app.onMessage.call(whiteboard, { t: "devices", devices });
   }
 
   // ---------------------------------------------------------------- 视口和画面
@@ -596,7 +604,7 @@
     ...{ band, mask, maskChains, maskSizes, raster, render },
     ...{ textBoxes, changeTexts, holdTyping, watchSync, textsOnSync },
     ...{ texts, textRows, textOnScreen, watchTexts, textsSeen, bodySizesKnown, hideTexts, missingTexts },
-    ...{ tool, eraserMode, eraserCircle, picker, minimizePicker, dockPicker, nativeReady, say, hush, newFolders, devicesSeen },
+    ...{ tool, eraserMode, eraserCircle, picker, minimizePicker, dockPicker, nativeReady, say, saying, hush, newFolders, devicesSeen },
     ...{ view, scale, viewStill, toBoard, toWindow, lookAt, fitAll, zoomTo, lookAtPage, paperEdges, drawn, fullRedraws, center },
     ...{ penSource, shellReport, record, stopRecording, replay },
   };

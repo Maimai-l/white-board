@@ -24,6 +24,7 @@ import { installSettings } from "./ui-settings.js";
 import { installTouch } from "./ui-touch.js";
 import { closeMenu, dropChromeFocus, showMenu } from "./ui-menu.js";
 import { leave } from "./motion.js";
+import { Notices } from "./notices.js";
 import { el, clamp } from "/inksync/util.js";
 import { reportError } from "/inksync/report.js";
 
@@ -117,12 +118,7 @@ function isIPad() {
   return /iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
 }
 
-/** 消息条里的文字：一句是一个 span，两句时每句一行。 */
-function noticeText(text) {
-  if (!Array.isArray(text)) return el("span", { text });
-  return el("span", { class: "notice-lines" }, text.map((line) => el("span", { text: line })));
-}
-
+const devicesText = ({ what, names }) => (names.length === 1 ? `${names[0]} ${what}` : `${names.length} 台设备${what}`);
 
 /** 连点三下：相邻两下之间最多隔这么久（毫秒）。 */
 const TRIPLE_TAP_MS = 300;
@@ -140,9 +136,10 @@ export class UI {
     this.boardQuery = "";
     this.info = null;
     this.popover = null;
-    this.sheet = null;
     this.panel = null;
     this.devices = [];
+    this.notices = new Notices(this.root);
+    this.deviceNotices = {};
     // 默认只认 Apple Pencil，手指负责平移缩放；没有 Pencil 的人在设置里打开手指书写。
     this.touchDevice = this.role === "ipad" || navigator.maxTouchPoints > 1;
     this.picker = isIPad();
@@ -213,16 +210,16 @@ export class UI {
   }
 
   /**
-   * 白板库或者设置面板开着的时候，把笔具盘藏起来。
+   * 白板库开着的时候，把笔具盘藏起来。
    *
    * 笔具盘自带 z-index 并且每帧都在画自己那层，盖在别的界面上就是一直闪。层级
-   * 已经排过（见 app.css），这里再断一刀：这两个界面开着的时候本来也不写字。
+   * 已经排过（见 app.css），这里再断一刀：白板库开着的时候本来也不写字。
    * 对话框不算——它是半透明的一小块，底下该看见什么就看见什么。
    */
   watchOverlays() {
     const sync = () => {
       // 正在淡出的白板库不算：笔具盘在它底下先露出来，跟着它一起淡入
-      const open = !!this.root.querySelector(".gallery:not(.leaving), .sheet:not(.leaving)");
+      const open = !!this.root.querySelector(".gallery:not(.leaving)");
       this.root.dataset.overlay = open ? "1" : "";
     };
     new MutationObserver(sync).observe(this.root, { childList: true, subtree: true, attributeFilter: ["class"] });
@@ -911,43 +908,9 @@ export class UI {
     setTimeout(() => leave(node), 1600);
   }
 
-  /**
-   * 普通消息条：和 showNotice 不同，每次都会显示。``text`` 可以是一句，也可以是
-   * 两句的数组（各占一行，docs/ui-text.md）。
-   */
+  /** 消息条（notices.js）。``text`` 可以是一句，也可以是两句的数组（各占一行，docs/ui-text.md）。 */
   message(text, iconName = "info", ms = 4000) {
-    const node = el("div", { class: "notice", html: icon(iconName) });
-    node.append(noticeText(text));
-    node.addEventListener("click", () => leave(node));
-    this.noticeStack().append(node);
-    let timer = setTimeout(() => leave(node), ms);
-    const close = () => {
-      clearTimeout(timer);
-      leave(node);
-    };
-    /** 原地换成另一句（进行中的消息变成结果），重新计时；不另起一条。 */
-    close.update = (next, nextIcon = iconName, nextMs = ms) => {
-      if (!node.isConnected || node.classList.contains("leaving")) return this.message(next, nextIcon, nextMs);
-      clearTimeout(timer);
-      node.replaceChildren();
-      node.insertAdjacentHTML("afterbegin", icon(nextIcon));
-      node.append(noticeText(next));
-      timer = setTimeout(() => leave(node), nextMs);
-      return close;
-    };
-    return close;
-  }
-
-  /**
-   * 消息条都放进同一个竖排的容器：同时有几条就往下排开，不互相盖住（Mac 上在顶栏下面靠右，
-   * iPad 上居中）。
-   */
-  noticeStack() {
-    if (!this._notices || !this._notices.isConnected) {
-      this._notices = el("div", { id: "notices", role: "status", "aria-live": "polite" });
-      this.root.append(this._notices);
-    }
-    return this._notices;
+    return this.notices.show(text, iconName, ms);
   }
 
   /** 一条可点掉的提示，用于页面无能为力、只能让用户去改系统设置的情况。一天只提示一次。 */
@@ -959,36 +922,8 @@ export class UI {
     } catch (err) {
       /* 忽略：记不住就每次都提示 */
     }
-    const node = el("div", { class: "notice", html: icon(iconName) });
-    node.append(noticeText(text));
-    node.addEventListener("click", () => leave(node));
-    this.noticeStack().append(node);
-    setTimeout(() => leave(node), 15000);
+    this.message(text, iconName, 15000);
   }
-
-  // ------------------------------------------------------------- 侧板
-
-  closeSheet() {
-    if (this.sheet) {
-      leave(this.sheet);
-      this.sheet = null;
-    }
-  }
-
-  openSheet(groups) {
-    this.closeSheet();
-    const scrim = el("div", { class: "scrim", onclick: () => this.closeSheet() });
-    const sheet = el("div", { class: "sheet" }, [
-      el("div", { class: "sheet-head" }, [iconButton("close", "关闭", () => this.closeSheet())]),
-      ...groups,
-    ]);
-    sheet.addEventListener("click", (event) => event.stopPropagation());
-    scrim.append(sheet);
-    this.root.append(scrim);
-    this.sheet = scrim;
-    return sheet;
-  }
-
 
   // ------------------------------------------------------------- 状态
 
@@ -1019,12 +954,35 @@ export class UI {
     this.syncDevices();
     // 第一次拿到名单不算有人连上来
     if (this.devicesSeen) {
-      for (const device of joined) this.message(`${device.label} 已连接`, "connect", 3000);
-      for (const device of left) this.message(`${device.label} 已断开`, "connect", 3000);
+      this.sayDevices("已连接", joined);
+      this.sayDevices("已断开", left);
     }
     this.devicesSeen = true;
     if (this.panel && (this.panel.kind === "connect" || this.panel.kind === "status")) this.refreshPanel();
     if (this.gallery && this.libNav === "settings") this.renderMain();
+  }
+
+  /**
+   * 谁连上了、谁断开了。上一条还没收起又来几台，就并进那一条：「12 台设备已断开」（一间教室的 iPad
+   * 一起合上盖子、Wi-Fi 断一下）。断开又连回来的，从「已断开」那一条里去掉，全回来了就收起它；反过来也一样。
+   */
+  sayDevices(what, devices) {
+    if (!devices.length) return;
+    const other = this.deviceNotices[what === "已断开" ? "已连接" : "已断开"];
+    if (other && other.close.open()) {
+      // 每次连接的 id 都不一样，按名字认
+      for (const { label } of devices) {
+        const at = other.names.indexOf(label);
+        if (at >= 0) other.names.splice(at, 1);
+      }
+      if (other.names.length) other.close.update(devicesText(other));
+      else other.close();
+    }
+    let said = this.deviceNotices[what];
+    if (!said || !said.close.open()) said = this.deviceNotices[what] = { what, names: [], close: null };
+    said.names.push(...devices.map((device) => device.label));
+    if (said.close) said.close.update(devicesText(said));
+    else said.close = this.message(devicesText(said), "connect", 3000);
   }
 
   syncDevices() {
