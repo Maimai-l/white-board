@@ -1,9 +1,19 @@
-// 浏览器用例在页面里用的小工具，挂在 window.__t 上。
+// 浏览器用例在页面里用的小工具，挂在 window.__t 上：端到端测试里唯一碰应用内部对象的地方。
 //
-// support.prepare() 在页面加载之前注入（page.add_init_script），刷新之后还在。
-// 以前每个用例各写一份「合成指针事件」「摆一条宽笔画」「量像素」，这里各留一份。
+// support.prepare() 在页面加载之前注入（page.add_init_script），刷新之后还在；没注入过的页面由
+// support.wait_online() 补上。
+//
+// 约定（docs/backlog/034-decoupling.md 第 8 条）：
+// - 用例先看页面显示的东西和发出去的请求；看不到的才读内部状态，而且只走这里，不直接写 whiteboard.*。
+//   直接写的地方按文件计数，只减不增（tools/page_internals.py，清单是 page_internals.json）。
+// - 函数按用例想知道什么起名（现在拿着哪件工具、板上有几笔），不给内部字段套一层同名的壳，
+//   也不把应用的对象交出去：返回的都是值（数字、字符串、抄出来的数组）。应用内部换了写法，只改这里。
+// - 坐标分两种：「窗口坐标」和鼠标、触摸事件一样，从页面左上角算；「白板坐标」是笔画里存的。
 (() => {
   const stage = () => document.getElementById("stage");
+  const copy = (value) => (value === undefined ? undefined : JSON.parse(JSON.stringify(value)));
+
+  // ---------------------------------------------------------------- 输入
 
   /**
    * 合成一个指针事件并派发出去。默认是笔、编号 1、按下状态；抬笔时 buttons 是 0。
@@ -36,8 +46,8 @@
   }
 
   /**
-   * 不经过浏览器、直接交给 whiteboard.input 的采样（回放走的也是这条路）。
-   * 坐标相对画布左上角；getCoalescedEvents 默认只有它自己。
+   * 不经过浏览器、直接交给输入层的采样（回放走的也是这条路）：浏览器造不出来的合并采样、自己定的
+   * 时间戳用它。坐标相对画布左上角；getCoalescedEvents 默认只有它自己。
    */
   function sample(x, y, init = {}) {
     const rect = stage().getBoundingClientRect();
@@ -58,39 +68,146 @@
     };
   }
 
+  /** 把一个采样交给输入层。``type`` 是 down / move / up。 */
+  function feed(type, event) {
+    const input = whiteboard.input;
+    if (type === "down") input.onDown(event);
+    else if (type === "move") input.onMove(event);
+    else input.onUp({ ...event, buttons: 0 });
+  }
+
   /** 用一串采样走完一次输入：第一个落笔、中间移动、最后一个抬笔。 */
   function drive(samples) {
-    const input = whiteboard.input;
-    input.onDown(samples[0]);
-    for (const s of samples.slice(1, -1)) input.onMove(s);
-    input.onUp({ ...samples[samples.length - 1], buttons: 0 });
+    feed("down", samples[0]);
+    for (const s of samples.slice(1, -1)) feed("move", s);
+    feed("up", samples[samples.length - 1]);
+  }
+
+  /**
+   * 拿笔沿着白板坐标里的这些点走一遍（按下、移动、抬起），笔身和屏幕的夹角一直是 ``tilt`` 度。
+   * 橡皮多粗由这个角度决定：对着 input-erase.js 的 ERASER_CURVE 选。
+   */
+  function penAlong(points, tilt) {
+    const pen = { pointerId: 8, altitudeAngle: (tilt * Math.PI) / 180, azimuthAngle: 0.8 };
+    drive(points.map(([x, y]) => sample(...whiteboard.viewport.toScreen(x, y), pen)));
+  }
+
+  /** 有一笔正在写（落了笔、还没抬）。 */
+  const writing = () => whiteboard.input.draw !== null;
+
+  /** Pencil 正在写，或者刚抬起不久：这时手指算手掌，不平移。 */
+  const palmGuarded = () => whiteboard.input.penActive();
+
+  /** 正在写的这一笔：实时层画出来的点数、其中真的写下的点数（差的是预测）。 */
+  const liveStroke = () => ({
+    shown: whiteboard.renderer.liveStrokes.get("local").p.length / 3,
+    written: whiteboard.input.draw.stroke.p.length / 3,
+  });
+
+  /** 白板现在认得几根按着的手指。 */
+  const fingersDown = () => whiteboard.input.pointers.size;
+
+  /** 造出「浏览器把手指的指针捕获从白板拿走」：之后它在别处抬起，白板收不到。 */
+  function dropCapture() {
+    for (const id of whiteboard.input.pointers.keys()) stage().releasePointerCapture(id);
+  }
+
+  // ---------------------------------------------------------------- 连接
+
+  /** 连着 Mac，而且写的都送到了。 */
+  const online = () => !!window.whiteboard && whiteboard.net.status === "online";
+
+  /** 写的、擦的都收到了回执。 */
+  const allSent = () => whiteboard.net.outbox.length === 0;
+
+  /** 收到服务端的第几步操作了：两台设备的这个数一样，板上的东西就该一样。 */
+  const received = () => whiteboard.net.lastSeq;
+
+  /** 之后的改动只留在这台设备上，不发出去。 */
+  function stayLocal() {
+    whiteboard.net.send = () => {};
+  }
+
+  /** 回执晚 ``ms`` 毫秒才到，把局域网的往返放大出来；别的消息照旧。 */
+  function delayAcks(ms) {
+    const net = whiteboard.net;
+    const arrive = net._ack.bind(net);
+    net._ack = (msg) => setTimeout(() => arrive(msg), ms);
+  }
+
+  // ---------------------------------------------------------------- 白板
+
+  /**
+   * 正开着的这块白板：``id``、``kind``（note 笔记 / board 大白板 / doc 文档）、``background`` 背景样式，
+   * ``width`` 是纸宽（四向无限的没有，是 null）。
+   */
+  function board() {
+    const { id, kind, limits, meta } = whiteboard.state;
+    const doc = meta && meta.data && meta.data.doc;
+    return {
+      id,
+      kind: doc ? "doc" : kind,
+      background: meta && meta.background ? meta.background.pattern : null,
+      width: limits ? limits.x1 - limits.x0 : null,
+    };
+  }
+
+  /** 这台设备收到的白板名单，按服务端给的顺序；``file`` 是文档板的原件名。 */
+  const boards = () =>
+    whiteboard.ui.boards.map(({ id, name, kind, folder, trashed, doc }) => ({
+      id,
+      name: name || "",
+      kind,
+      folder: folder || "",
+      trashed: !!trashed,
+      file: doc ? doc.name : null,
+    }));
+
+  /** 这台设备收到的文件夹名单。 */
+  const folders = () => [...whiteboard.ui.folders];
+
+  // ---------------------------------------------------------------- 笔画
+
+  /** 板上的每一笔（字段见 docs/format.md），从下到上。 */
+  const strokes = () =>
+    whiteboard.state.strokes.map(({ id, tool, color, w, p, m, cut, x, fs, b, br }) =>
+      copy({ id, tool, color, w, p, m: m || [], cut: cut || 0, x, fs, b, br }),
+    );
+
+  const strokeCount = () => whiteboard.state.strokes.length;
+
+  /** 第 ``index`` 笔的起点在窗口上的位置。 */
+  function strokeStart(index = 0) {
+    const [x, y] = whiteboard.state.strokes[index].p;
+    return toWindow(x, y);
+  }
+
+  /** 板上换成只有这几笔，之后的改动不发出去。 */
+  function putStrokes(list) {
+    stayLocal();
+    whiteboard.state.reset(whiteboard.state.meta, list);
+    whiteboard.renderer.requestFull();
   }
 
   /**
    * 橡皮用例的起点：板上只剩一条很宽的横向笔画 ``band``，工具切到像素橡皮，
-   * 网络发送换成空操作（这些用例只看本地状态）。
+   * 改动不发出去（这些用例只看本地状态）。
    */
   function band({ width = 96, count = 200, from = -400, step = 4, y = -10 } = {}) {
-    whiteboard.net.send = () => {};
-    whiteboard.state.remove(whiteboard.state.strokes.map((s) => s.id));
     const p = [];
     for (let i = 0; i < count; i++) p.push(from + i * step, y, 1);
-    whiteboard.state.add([{ id: "band", tool: "pen", color: "#000", w: width, p, n: 1 }]);
+    putStrokes([{ id: "band", tool: "pen", color: "#000", w: width, p, n: 1 }]);
     whiteboard.tool = { ...whiteboard.tool, tool: "eraser", eraserMode: "pixel" };
-    return whiteboard.state.byId.get("band");
   }
 
-  /** 这条笔画现在的遮罩（没有就是空数组）。 */
-  const mask = (id = "band") => (whiteboard.state.byId.get(id) || {}).m || [];
+  /** 这条笔画被像素橡皮擦出来的痕迹：每次拖动一条链 ``[半径, x, y, x, y, …]``，没擦过是空数组。 */
+  const mask = (id = "band") => copy((whiteboard.state.byId.get(id) || {}).m || []);
 
-  /** 视口的平移量。 */
-  const view = () => [whiteboard.viewport.x, whiteboard.viewport.y];
+  /** 这条笔画上有几条擦痕；板上没有这一笔时是 null。 */
+  const maskChains = (id) => (whiteboard.state.byId.has(id) ? mask(id).length : null);
 
-  /** 元素外框的中心点（屏幕坐标）。 */
-  function center(selector) {
-    const r = document.querySelector(selector).getBoundingClientRect();
-    return [r.left + r.width / 2, r.top + r.height / 2];
-  }
+  /** 每一笔上的擦痕一共几段（擦得越碎段数越多，画起来越慢）。 */
+  const maskSizes = () => whiteboard.state.strokes.map((s) => whiteboard.maskSize(s));
 
   /**
    * 把一个 Path2D 按 nonzero 填进一块画布，返回每个像素是否有墨。
@@ -111,7 +228,10 @@
     return { ink, width: canvas.width, height: canvas.height };
   }
 
-  /** 把整块白板渲染到一块画布上（不带背景），给出画布和它对应的世界范围。 */
+  /**
+   * 把整块白板渲染到一块画布上（不带背景），给出画布和它对应的世界范围。``inkAt`` 收白板坐标，
+   * 说那一点有没有墨，画布外面是 null。
+   */
   function render() {
     const bounds = whiteboard.state.contentBounds();
     const canvas = whiteboard.Renderer.renderToCanvas(whiteboard.state, {
@@ -129,5 +249,163 @@
     return { canvas, bounds, data, inkAt };
   }
 
-  window.__t = { fire, stroke, sample, drive, band, mask, view, center, raster, render };
+  // ---------------------------------------------------------------- 文字框
+
+  const firstText = () => whiteboard.state.strokes.find((s) => s.tool === "text");
+
+  /** 板上的每个文字框：``x`` 字、``p`` 框的两角、``fs`` 字号、``color``、``b`` 粗体、``br`` 自动换行（没有是 null）。 */
+  const texts = () =>
+    strokes()
+      .filter((s) => s.tool === "text")
+      .map(({ x, p, fs, color, b, br }) => ({ x, p, fs, color, b: b || null, br: br || null }));
+
+  /** 第一个文字框（连同字多了往下长出来的部分）在窗口上的 [x0, y0, x1, y1]；没有文字框时是 null。 */
+  function textOnScreen() {
+    const text = firstText();
+    if (!text) return null;
+    const box = whiteboard.strokeBBox(text);
+    return [...toWindow(box.x0, box.y0), ...toWindow(box.x1, box.y1)];
+  }
+
+  let seen = [];
+
+  /** 从现在起记下板上出现过的每一版字，用 ``textsSeen()`` 取：中途一闪而过的也算。 */
+  function watchTexts() {
+    seen = [];
+    whiteboard.on("change", () => seen.push(...texts().map((t) => t.x)));
+  }
+
+  const textsSeen = () => [...seen];
+
+  /** 文档板每一页正文的字号读回来了：之后新建的文字框才会照着它。 */
+  const bodySizesKnown = () => {
+    const known = whiteboard.text.docSizes;
+    return !!(known && known.sizes);
+  };
+
+  /** 造出「文字框在数据里、屏幕上没画出来」。 */
+  function hideTexts() {
+    whiteboard.renderer.setHidden(whiteboard.state.strokes.filter((s) => s.tool === "text").map((s) => s.id));
+    whiteboard.renderer.requestFull();
+  }
+
+  /** 让应用自己查一遍有几个文字框没画出来（白板载入之后它会自己查一次）。 */
+  const missingTexts = () => whiteboard.text.auditDrawn().length;
+
+  // ---------------------------------------------------------------- 工具
+
+  /** 白板现在认的是哪件工具：pen / marker / highlighter / eraser / lasso / text。 */
+  const tool = () => whiteboard.tool.tool;
+
+  /** 哪一种橡皮：object 整笔删 / pixel 擦掉碰到的。 */
+  const eraserMode = () => whiteboard.tool.eraserMode;
+
+  /** 屏幕上橡皮那个圈的半径（白板坐标）；没有圈时是 null。 */
+  const eraserCircle = () => (whiteboard.renderer.cursor ? whiteboard.renderer.cursor.r : null);
+
+  /** 笔具盘的样子：``state`` 是 docked 长条 / moving 拖着 / minimized 圆，``dock`` 是停在哪一边。 */
+  const picker = () => ({ state: whiteboard.ui.pk.state, dock: whiteboard.ui.pk.dock });
+
+  /** 把笔具盘收成圆，停在 ``corner``（tl / tr / bl / br）。 */
+  const minimizePicker = (corner) => whiteboard.ui.pk.minimize(corner);
+
+  /** 界面知道自己是 Mac 上的那个窗口了（版本号这些从本地接口取回来了）。 */
+  const nativeReady = () => !!(whiteboard.ui.info && whiteboard.ui.info.native === true);
+
+  // ---------------------------------------------------------------- 视口和画面
+
+  /** 视口的平移量。 */
+  const view = () => [whiteboard.viewport.x, whiteboard.viewport.y];
+
+  const scale = () => whiteboard.viewport.scale;
+
+  /** 没有正在走的缓动（吸附到页宽、跳到别处）。 */
+  const viewStill = () => whiteboard.viewAnim === 0;
+
+  /** 窗口坐标 → 白板坐标。 */
+  const toBoard = (x, y) => whiteboard.toWorld(x, y);
+
+  /** 白板坐标 → 窗口坐标。 */
+  function toWindow(x, y) {
+    const rect = stage().getBoundingClientRect();
+    const [sx, sy] = whiteboard.viewport.toScreen(x, y);
+    return [sx + rect.left, sy + rect.top];
+  }
+
+  /** 把白板坐标 (x, y) 移到画面正中，给了 ``zoom`` 就换成这个缩放；笔记照样不能移出纸外。 */
+  function lookAt(x, y, zoom = scale()) {
+    const { width, height } = stage().getBoundingClientRect();
+    whiteboard.viewport.scale = zoom;
+    whiteboard.viewport.centerOn(x, y, width, height);
+    whiteboard.clampView();
+    whiteboard.renderer.requestFull();
+    whiteboard.emit("view");
+  }
+
+  /** 缩放换成 ``zoom``，画面正中不动。 */
+  const zoomTo = (zoom) => whiteboard.zoom(zoom / scale());
+
+  /** 把文档板第 ``number`` 页（从 1 起）的中间移到画面正中，返回那一点的窗口坐标。 */
+  function lookAtPage(number) {
+    const page = whiteboard.state.layers.filter((layer) => layer.sheet)[number - 1];
+    const middle = [page.x + page.width / 2, page.y + (page.height || page.width) / 2];
+    lookAt(...middle);
+    return toWindow(...middle);
+  }
+
+  /** 笔记的纸左右两边在窗口上的位置。 */
+  function paperEdges() {
+    const { x0, x1 } = whiteboard.state.limits;
+    return [toWindow(x0, 0)[0], toWindow(x1, 0)[0]];
+  }
+
+  /** 该画的都画上去了，没有等着重画的。 */
+  const drawn = () => !whiteboard.renderer.fullDirty && !whiteboard.renderer.dirty;
+
+  /** 整屏重画过几次。 */
+  const fullRedraws = () => whiteboard.renderer.stats.full;
+
+  /** 元素外框的中心点（屏幕坐标）。 */
+  function center(selector) {
+    const r = document.querySelector(selector).getBoundingClientRect();
+    return [r.left + r.width / 2, r.top + r.height / 2];
+  }
+
+  // ---------------------------------------------------------------- iPad 外壳和录像
+
+  /** Pencil 的笔迹从哪来：shell 外壳送的采样 / browser 浏览器的指针事件。 */
+  const penSource = () => whiteboard.input.stats.source;
+
+  /** 外壳送采样的情况，和诊断面板上显示的是同一份。 */
+  function shellReport() {
+    const s = whiteboard.input.stats;
+    return {
+      version: s.shellVersion,
+      perSecond: s.shellHz, // 每秒多少个采样
+      movesPerSecond: s.shellMoveHz, // 其中多少个是新位置
+      offset: s.shellDev, // 和 Safari 报的位置平均差几个像素
+      offsetFrom: s.shellDevN, // 比了几个点
+      forceFixed: s.shellUpd, // 补上了几次力度
+      forceTooLate: s.shellUpdLate, // 几次力度来晚了，丢掉的
+      closedByPage: s.shellOrphan, // 几笔没等到抬笔，网页替它收的尾
+      fromSafari: s.shellFallback, // 断流时用 Safari 事件补了几个点
+    };
+  }
+
+  const record = (name) => whiteboard.recorder.start(name);
+  const stopRecording = () => copy(whiteboard.recorder.stop());
+
+  /** 把录像从头放一遍（不按原来的时间等），返回放完之后板上的笔画。 */
+  const replay = (data) => whiteboard.recorder.replay(data, { wait: false });
+
+  window.__t = {
+    ...{ fire, stroke, sample, feed, drive, penAlong, writing, palmGuarded, liveStroke, fingersDown, dropCapture },
+    ...{ online, allSent, received, stayLocal, delayAcks },
+    ...{ board, boards, folders },
+    ...{ strokes, strokeCount, strokeStart, putStrokes, band, mask, maskChains, maskSizes, raster, render },
+    ...{ texts, textOnScreen, watchTexts, textsSeen, bodySizesKnown, hideTexts, missingTexts },
+    ...{ tool, eraserMode, eraserCircle, picker, minimizePicker, nativeReady },
+    ...{ view, scale, viewStill, toBoard, toWindow, lookAt, zoomTo, lookAtPage, paperEdges, drawn, fullRedraws, center },
+    ...{ penSource, shellReport, record, stopRecording, replay },
+  };
 })();
