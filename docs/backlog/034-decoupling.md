@@ -110,7 +110,7 @@ A1 到 A3 平时就会碰到，和离线丢字改的是同一批文件，所以�
   路由表和每个接口要的权限写死在 `tests/test_routes.py`，加接口时跟着改；谁能引用谁也在那里查。
   给第 13 条留的边界：
   - 接口里读 PDF、渲染、导出的只有 `routes/docs.py` 和 `routes/export.py`；封面也走 `routes/docs.py` 的 `doc_thumb`。
-    暂存、建板时读 PDF 在 `hub.stage_doc`、`store.prepare_doc` 里，要从 `docs.py` 那一层换掉。
+    上传和暂存时读 PDF 的是 `whiteboard/store.py` 的 `prepare_doc`、`stage_doc`（调 `docs.probe`），这两处不在路由里，要另外换。
   - 渲染的名额 `RENDER_KEY`、字号缓存 `TEXT_SIZE_KEY` 只在 `routes/docs.py` 里建、里面用；导出不占名额，和拆之前一样。
   - 从访达打开文件（`open_local_file`、`stage_local_file`）和上传共用 `_create_doc`，所以也在 `routes/docs.py`；
     `runner.py`、`app.py` 照旧从 `whiteboard.server` 导入。
