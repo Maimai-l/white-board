@@ -18,13 +18,13 @@ import logging
 import re
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
-from . import formfields
+from . import formfields, pdfnames
 from .annots import _get, _items, _kind
 
 log = logging.getLogger(__name__)
 
 _NAME = re.compile(rb"/([^/\x00\t\n\x0c\r ()<>\[\]{}%]*)")
-_ESCAPED = re.compile(rb"#([0-9A-Fa-f]{2})")
+_CUT = re.compile(rb"[\x80\xff]")
 # 资源的各类；另外的（/ProcSet、软件自己加的）不动
 _KINDS = ("/XObject", "/Font", "/Pattern", "/ExtGState", "/ColorSpace", "/Shading", "/Properties")
 # 从图片、渐变、表单的这几项里能走到色彩空间
@@ -60,9 +60,10 @@ class _Shelf:
 
     def __init__(self, entries):
         self.entries = entries
-        # 不是 ASCII 的名字，pypdf 读出来的不一定是原来的字节，和内容流里的比不了，算用到
-        self.names = {_plain(name)[1:]: name for name in entries if name.isascii()}
-        self.odd = [value for name, value in entries.items() if not name.isascii()]
+        names = {_plain(name)[1:]: name for name in entries}
+        # 直接写着 0x80、0xFF 的名字，pdfium 读到那里就停，和内容流里的不好比，算用到
+        self.names = {name: key for name, key in names.items() if not _CUT.search(name)}
+        self.odd = [entries.raw_get(key) for name, key in names.items() if _CUT.search(name)]
         self.used: Set[bytes] = set()
 
 
@@ -253,7 +254,7 @@ def _number(item) -> Optional[int]:
 
 def _names(data: bytes) -> Set[bytes]:
     names = {match.group(1) for match in _NAME.finditer(data)}
-    return {_ESCAPED.sub(lambda m: bytes([int(m.group(1), 16)]), name) for name in names}
+    return {pdfnames.plain(name) for name in names}
 
 
 def _plain(name) -> bytes:

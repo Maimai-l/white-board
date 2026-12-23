@@ -83,7 +83,7 @@ def copied(writer, value, ignore: Collection[str] = ()) -> Any:
         if isinstance(item, DictionaryObject):
             for key, inner in item.items():
                 if key not in ignore:
-                    new[NameObject(key)] = one(inner)
+                    new[key] = one(inner)
         else:
             new.extend([one(inner) for inner in item])
     return result

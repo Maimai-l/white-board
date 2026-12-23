@@ -17,7 +17,7 @@ import math
 from collections import Counter, defaultdict
 from typing import Any, Callable, Dict, List, NamedTuple, Sequence, Tuple
 
-from . import inkpdf, pdfcopy
+from . import inkpdf, pdfcopy, pdfnames
 
 log = logging.getLogger(__name__)
 
@@ -183,6 +183,7 @@ def drawn_by_pdfium(pdf, indexes: Sequence[int]) -> Dict[int, List[Any]]:
         finally:
             for page in pages:
                 page.close()
+        pdfnames.keep_names()
         reader = pypdf.PdfReader(buffer)
         pdfcopy.flatten(reader)
         return {index: _items(reader.pages[index]) for index in indexes}
@@ -399,7 +400,7 @@ def _silence(writer, item, keep_visible: bool) -> None:
     normal = _get(_get(item, "/AP"), "/N")
     if isinstance(normal, DictionaryObject) and not isinstance(normal, StreamObject):
         # 勾选框的状态名就写在这里，留着，填的数据才说得清
-        normal = DictionaryObject({NameObject(state): ref for state in normal})
+        normal = DictionaryObject(dict.fromkeys(normal, ref))
         ref = normal
     item[NameObject("/AP")] = DictionaryObject({NameObject("/N"): ref})
     if not keep_visible:

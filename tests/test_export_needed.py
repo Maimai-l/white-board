@@ -355,8 +355,9 @@ def test_what_only_this_page_lists_stays(tmp_path):
 
 
 def test_a_name_that_cannot_be_compared_stays(tmp_path):
-    """名字不是 UTF-8 编码的（这里是 GBK 的「画」），读出来的和内容流里的字节不同，算用到。画面还不对，见 033 的 B24。"""
-    name = b"/#bb#ad"
-    data = document(resources=IMAGES.replace(b"/Need", name), content=DRAW.replace(b"/Need", name), more=[IMAGE])
-    body, _ = exported(tmp_path, data, "first", ways=WAYS)
+    """名字里直接写着 0x80 时，pdfium 读到那里就停，两边写得不一样也对得上：拿不准，算用到。"""
+    listed, drawn = b"/A\x80", b"/A"
+    data = document(resources=IMAGES.replace(b"/Need", listed), content=DRAW.replace(b"/Need", drawn), more=[IMAGE])
+    body, screens = exported(tmp_path, data, "first", ways=WAYS)
     assert b"NEEDED" in insides(body) and set(secrets(body)) == {0}
+    assert_same_picture(both_views(body)[1], screens[0], "名字里有 0x80")

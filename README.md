@@ -741,6 +741,7 @@ whiteboard/
   inkpdf.py     ink as PDF vector paths
   annots.py     annotations and form fields under the ink in exported PDFs
   formfields.py  form fields when a PDF is exported page by page
+  pdfnames.py   keeps the names in a PDF byte for byte when it is written again
   pdfcopy.py    copies PDF objects without recursion, for documents with many links
   pdfpages.py   copies the selected pages of a PDF and nothing else
   pdfresources.py  finds the shared images and fonts that the selected pages use

@@ -12,7 +12,7 @@ import io
 import logging
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
-from . import formfields, pdfcopy, pdfresources
+from . import formfields, pdfcopy, pdfnames, pdfresources
 from .annots import _get, _items
 from .pdfresources import _number, _plain
 
@@ -35,6 +35,7 @@ def open_reader(source):
     pypdf 读交叉引用流时把那个流记在缓存里。追加保存时，它的编号可以给别的对象用（macOS 的「预览」就这样给填好的
     表单域），再按这个编号去要，拿到的还是旧的那个流，填的内容就没了。所以打开以后先把它们从缓存里去掉。
     """
+    pdfnames.keep_names()
     reader = _reader_class()(source)
     for key, value in list(reader.resolved_objects.items()):
         if isinstance(value, dict) and value.get("/Type") == "/XRef":
@@ -81,6 +82,7 @@ def copy_pages(reader, sources: Iterable[Optional[int]], blank: Callable[[int], 
     ``reader`` 里的对象会被改动，用完就不要了。
     """
     import pypdf  # noqa: WPS433
+    from pypdf.generic import NameObject  # noqa: WPS433
 
     writer = pypdf.PdfWriter()
     sources = list(sources)
@@ -98,7 +100,11 @@ def copy_pages(reader, sources: Iterable[Optional[int]], blank: Callable[[int], 
                 pdfcopy.copied(writer, value, _NOT_FOLLOWED)
         writer.add_page(pages[source], _PRIVATE)
         # add_page 返回的在同一页拷贝两次时不一定是这一份
-        pairs.append((writer.pages[index], pages[source]))
+        page = writer.pages[index]
+        if "/Resources" in pages[source]:
+            # add_page 重新建了一份，名字特别的写法没有带上（pdfnames）
+            page[NameObject("/Resources")] = pdfcopy.copied(writer, pages[source].raw_get("/Resources"), _NOT_FOLLOWED)
+        pairs.append((page, pages[source]))
     fields = formfields.attach(writer, reader.trailer["/Root"], pairs)
     left_out.carry_layers()
     left_out.settle(pairs, fields)
