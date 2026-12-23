@@ -305,9 +305,10 @@ export class Cache {
  * 服务端会说哪些已经收过。
  *
  * 页面正要没了的时候写的（没抬笔的半笔、刚打的字），WebKit 来不及写进 IndexedDB：还没确认存下的几项另外放进
- * localStorage（``part``），那是当场写完的。下次打开时一起读出来，写进 IndexedDB 之后再删。
+ * localStorage（``part``），那是当场写完的。每个页面用自己的一个键，切到后台多少次都是同一份；已经在别的键里
+ * 的（上一个页面留下的）不再放一遍。下次打开时一起读出来。写进 IndexedDB 了、或者送到了，就从那里去掉。
  *
- * 只动自己记过、读出来过的那几条：同一个浏览器的别的标签页也往同一个库里记。
+ * 只动自己记过、读出来过的那几条：同一个浏览器的别的标签页也往同一个库、同一个 localStorage 里记。
  */
 export class Journal {
   /** ``onFail()``：写不进去（空间满了、隐私浏览）。一直写不进去只说一次；内容照样在页面上、照样发。 */
@@ -315,11 +316,12 @@ export class Journal {
     this.cache = cache;
     this.onFail = onFail;
     this.saved = new Map(); // cid → {copy, done}：交去写的那一份，和队列里的比，看变了没有；done 是确认存下了
+    this.missed = new Map(); // cid → 没存下的那一项：下次存得下时一起补上
     this.legacy = false; // 库里还有 1.3.0 和更早存的那一条
-    this.failing = false;
     this.told = false;
     this.prefix = `${cache.name}left:`;
-    this.parts = []; // localStorage 里要在存好之后删掉的键
+    this.key = this.prefix + uid(8);
+    this.aside = []; // [{key, copy}]：这个页面放进、读出过的，现在在 localStorage 的哪个键里
   }
 
   /** 上次没送到的，按写的先后。白板早就彻底删除、一直送不到的清掉。 */
@@ -328,7 +330,7 @@ export class Journal {
     for (const item of items) this.saved.set(item.cid, { copy: copyOf(item), done: true });
     this.legacy = old.length > 0;
     const known = new Set([...items, ...old].map((item) => item.cid));
-    const all = [...old, ...items, ...this._readParts().filter((item) => !known.has(item.cid))];
+    const all = [...old, ...items, ...this._readAside().filter((item) => !known.has(item.cid))];
     all.sort((a, b) => a.n - b.n);
     const left = all.filter((item) => !(item.held === "deleted" && now - (item.since || now) > KEEP_UNDELIVERABLE));
     if (left.length < all.length) {
@@ -337,78 +339,122 @@ export class Journal {
     return left;
   }
 
-  _readParts() {
-    const found = new Map();
+  /** 页面没了的时候放进 localStorage 的。一份坏了不挡住别的；坏的留着不动，记一行。 */
+  _readAside() {
+    let keys = [];
     try {
-      for (const key of Object.keys(localStorage)) {
-        if (!key.startsWith(this.prefix)) continue;
-        this.parts.push(key);
-        for (const item of JSON.parse(localStorage.getItem(key))) found.set(item.cid, item);
-      }
+      keys = Object.keys(localStorage).filter((key) => key.startsWith(this.prefix));
     } catch (err) {
-      console.warn("cache.Journal 读不出页面关掉时留下的几项", err);
+      console.warn("cache.Journal._readAside 用不了 localStorage", err);
+    }
+    const found = new Map();
+    for (const key of keys) {
+      try {
+        for (const item of JSON.parse(localStorage.getItem(key))) {
+          if (!item || !item.cid || !item.op) throw new Error("里面有一项不完整");
+          found.set(item.cid, item);
+          this.aside.push({ key, copy: copyOf(item) });
+        }
+      } catch (err) {
+        console.warn(`cache.Journal._readAside 读不全页面关掉时留下的 ${key}`, err);
+      }
     }
     return [...found.values()];
   }
 
-  /** 刚写的一项。正写不进去时不试：每一笔都失败一次没有用，等 ``sync`` 再试。 */
+  /**
+   * 刚写的一项。上次没存下也照样试，只试这一项：一直存不下时，每一笔都把攒着的全写一遍太慢；这一项存下了，
+   * 攒着的接着补（见 _write）。
+   */
   add(item) {
-    if (!this.failing) this._write([item], []);
+    this._write([item], []);
   }
 
   /** 和整个队列对齐：变了的重写，不在队列里的删掉。 */
   sync(outbox) {
     const kept = new Set(outbox.map((item) => item.cid));
+    // 送到了的先从 localStorage 里去掉，不管 IndexedDB 用不用得了：一直留着的话，服务端早晚不记得收过，会再做一遍
+    this._dropAside(({ copy }) => !kept.has(copy.cid));
+    for (const cid of [...this.missed.keys()]) if (!kept.has(cid)) this.missed.delete(cid);
     const removed = [...this.saved.keys()].filter((cid) => !kept.has(cid));
     const changed = outbox.filter((item) => !sameCopy(this.saved.get(item.cid), item));
-    if (this.legacy || this.parts.length || removed.length || changed.length) this._write(changed, removed, true);
+    if (this.legacy || removed.length || changed.length) this._write(changed, removed, true);
   }
 
   /** 页面要没了：还没确认存下的几项当场放进 localStorage。 */
   part(outbox) {
+    const kept = new Set(outbox.map((item) => item.cid));
+    this._dropAside(({ copy }) => !kept.has(copy.cid));
+    const elsewhere = new Map();
+    for (const one of this.aside) if (one.key !== this.key) elsewhere.set(one.copy.cid, one);
     const items = outbox.filter((item) => {
       const saved = this.saved.get(item.cid);
-      return !(saved && saved.done && sameCopy(saved, item));
+      return !(saved && saved.done && sameCopy(saved, item)) && !sameCopy(elsewhere.get(item.cid), item);
     });
-    if (!items.length) return;
+    if (!items.length) return; // 自己那份里还有的，都已经存下了，等 _write 去掉
+    const copies = items.map(copyOf);
     try {
-      const key = this.prefix + uid(8); // 每次一个新的：上一次的可能正等着删
-      localStorage.setItem(key, JSON.stringify(items.map(copyOf)));
-      this.parts.push(key);
+      localStorage.setItem(this.key, JSON.stringify(copies));
     } catch (err) {
       console.warn(`cache.Journal.part 页面关掉前留不下 ${items.length} 项`, err);
+      return;
     }
+    const mine = new Set(copies.map((copy) => copy.cid));
+    this.aside = this.aside.filter((one) => one.key !== this.key);
+    this._dropAside(({ copy }) => mine.has(copy.cid)); // 变过的：旧的样子不留
+    this.aside.push(...copies.map((copy) => ({ key: this.key, copy })));
   }
 
-  /** ``whole``：写的是整个队列里变了的，写好之后别处留着的就用不着了。 */
+  /** ``whole``：写的是整个队列里变了的，写好之后 1.3.0 存的那一条就用不着了。 */
   async _write(items, removed, whole = false) {
     const wrote = items.map((item) => ({ copy: copyOf(item), done: false }));
-    for (const one of wrote) this.saved.set(one.copy.cid, one);
+    for (const one of wrote) {
+      this.saved.set(one.copy.cid, one);
+      this.missed.delete(one.copy.cid);
+    }
     for (const cid of removed) this.saved.delete(cid);
     const keys = removed.map((cid) => OP + cid);
     const legacy = whole && this.legacy;
     if (legacy) keys.push("pending");
-    const parts = whole ? this.parts.splice(0) : [];
-    this.failing = !(await this.cache.saveOps(wrote.map((one) => one.copy), keys));
-    if (!this.failing) {
+    if (await this.cache.saveOps(wrote.map((one) => one.copy), keys)) {
       for (const one of wrote) one.done = true;
       if (legacy) this.legacy = false;
-      this.told = false;
-      this._dropParts(parts);
+      this._dropAside(({ copy }) => {
+        const saved = this.saved.get(copy.cid);
+        return !!saved && saved.done && sameCopy(saved, copy);
+      });
+      if (this.missed.size) this._write([...this.missed.values()], []);
+      else this.told = false;
       return;
     }
-    // 没存下：下次 sync 再写、再删
-    for (const cid of [...items.map((item) => item.cid), ...removed]) this.saved.set(cid, null);
-    this.parts.push(...parts);
+    // 没存下：下一项存得下时补上，或者下次 sync 再写、再删。等的时候又交去写过的不算
+    wrote.forEach((one, i) => {
+      if (this.saved.get(one.copy.cid) !== one) return;
+      this.saved.set(one.copy.cid, null);
+      this.missed.set(one.copy.cid, items[i]);
+    });
+    for (const cid of removed) if (!this.saved.has(cid)) this.saved.set(cid, null);
     if (!this.told) this.onFail();
     this.told = true;
   }
 
-  _dropParts(keys) {
-    try {
-      for (const key of keys) localStorage.removeItem(key);
-    } catch (err) {
-      console.warn("cache.Journal 删不掉页面关掉时留下的几项", err); // 下次会再读到，服务端认得出收过的
+  /** 从 localStorage 里去掉 ``aside`` 里符合的几项。每份重新读一遍再改：别的标签页可能又往里加过。 */
+  _dropAside(match) {
+    const gone = new Map(); // 键 → 去掉哪些 cid
+    this.aside = this.aside.filter((one) => {
+      if (!match(one)) return true;
+      if (!gone.has(one.key)) gone.set(one.key, new Set());
+      gone.get(one.key).add(one.copy.cid);
+      return false;
+    });
+    for (const [key, cids] of gone) {
+      try {
+        const left = JSON.parse(localStorage.getItem(key) || "[]").filter((item) => !item || !cids.has(item.cid));
+        if (left.length) localStorage.setItem(key, JSON.stringify(left));
+        else localStorage.removeItem(key);
+      } catch (err) {
+        console.warn(`cache.Journal._dropAside 清不掉 ${key} 里的几项`, err); // 下次打开会再读到
+      }
     }
   }
 }

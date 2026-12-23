@@ -210,7 +210,7 @@ class Principal:
 | `board` | 字符串 | 必填。`^[A-Za-z0-9_-]{1,64}$`。 |
 | `space` | 字符串 | 空间名称，默认空串。 |
 | `create` | 对象 | 白板不存在时用于新建：`{name, canvas, background, layers, data}`，格式见 5.1 节。省略时，白板不存在会触发 `error` 事件（`reason: "board"`）。白板已存在时忽略。 |
-| `readonly` | 布尔值 | 只读打开。 |
+| `readonly` | 布尔值 | 只读打开。这台设备上以前没送到的书写不动，下次有能写的手写板打开时送达。 |
 | `tool` | 对象 | 初始工具：`{tool, color, width, eraserMode}`。`tool` 为 `pen`、`marker`、`highlighter`、`eraser`；`color` 为 `#rrggbb`；`width` 为 0.5 到 96；`eraserMode` 为 `object` 或 `pixel`。 |
 | `fingerDraw` | 布尔值 | 手指是否书写，默认 false（只有 Apple Pencil 和鼠标书写，手指平移缩放）。 |
 | `transport` | 见 4.4 节 | 默认连接提供页面的服务端的 `/ws`。 |
@@ -377,3 +377,4 @@ class Principal:
 | 2026-12-23 | 0.4.0 之后：规则 `can_deliver_late`，`op` 消息可带 `epoch`，`epoch` 带服务端的签名（密钥在 `space.json` 的 `epoch_key`）；`leave` 事件；笔还按着时换白板，等这一笔写完；一步动了很多笔时分成几条操作发，服务端不再截断；`rejected` 事件带 `held`、`again`，被拒绝的书写内容留在待发队列里。`hello`、`open` 带 `pending`，快照带 `applied`，回执没到的操作不重复生效；动到文字框的 `update`、`remove` 带改之前的样子 `base`，服务端逐项、逐字合并在原来那个框里，和发来的不一样时回执带 `boxes`；`hello` 的应答带 `server.run`（docs/protocol.zh-CN.md「合并文字框」）。同一个 `cid` 只做一次；换了连接之后旧连接上迟到的不做（`rejected: "stale"`）；广播按连接排除发送者；白板内容到了才发待发队列，每条连接只发一遍。`epoch` 作为「打开过」的凭据 30 天有效。旧前端不带 `base`、`pending`：文字框照旧后到的盖掉先到的，同一条连接上重发的照做。旧前端不带 `epoch`，靠同一条连接打开过、或 `hello` 里的 `board` 和 `epoch` 认。 |
 | 2026-12-23 | 独立审查之后：收下的操作编号和内容一起存进白板文件（`cids`，每块最近 5000 个），服务端重启后同一个 `cid` 也只做一次；`FileStorage.write_file`、`encode` 多一个 `cids` 参数，`read_file` 的结果多一个 `cids` 属性。`epoch` 带白板的标记，删掉后用同一个 id 新建的是另一块，旧笔迹不写进去；`op` 总带 `epoch`。`pending` 列出全部待发的，在用着的连接上收到 `stale` 时重连再发。`covers` 只认自己的编号。文字框的字最多 200000 个（打字到 20000 为止由宿主拦）。一条消息的合并工作量有上限，在事件循环之外合并。`hello`、`open` 出错时断开连接。旧前端、旧服务端照旧能用：旧服务端不认得多出来的字段，旧前端不带 `epoch` 时按原来的规则。 |
 | 2026-12-23 | 没送到的操作写一笔存一笔（`cache.js` 的 `Journal`，IndexedDB 里一项一条，键是 `op:<cid>`），1.3.0 存成一条的自动换过来；降回旧版本时旧页面看不到这些，再升级后照样送到。`suspend` 事件：页面切到后台或者要关掉，宿主把还没变成操作的内容现在就发。`open` 等手上这一笔写完再切换，被下一次 `open` 取代时以 `superseded` 失败（以前一直不返回）。`pending` 也列出 `covers` 里的编号。整块换过内容（`replace_board` 换了 `canvas` 或 `layers`）才清空撤销记录，服务端重启、换新 `epoch` 不清。 |
+| 2026-12-23 | 独立审查 `Journal` 之后：只读打开的手写板不读出、不发送、不清理没送到的操作，换成能写的（`open`）再送；服务端还没回答时 `caps` 就都是 false。IndexedDB 用不了时，送到的操作也从 `localStorage` 里清掉；每个页面在那里只用一个键（`<storage>left:<随机>`）。自定义传输要调用 `onOutboxChange`（`net.js` 开头）。 |

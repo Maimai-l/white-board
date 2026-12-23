@@ -135,6 +135,9 @@
   /** 浏览器缓存里还记着几步没有回执的操作。 */
   const savedUnsent = async () => ((await whiteboard.cache.loadPending()) || []).length;
 
+  /** 白板库里只读查看应用白板的那块手写板连上了没有。 */
+  const viewerStatus = () => whiteboard.appViewer && whiteboard.appViewer.pad.status;
+
   /** 系统把浏览器的库关了，页面不知道。 */
   const closeStore = () => whiteboard.cache.db.close();
 
@@ -597,7 +600,7 @@
 
   window.__t = {
     ...{ fire, stroke, sample, feed, drive, penAlong, writing, palmGuarded, liveStroke, fingersDown, dropCapture },
-    ...{ online, offline, joined, allSent, unsentTexts, savedHeld, savedUnsent, closeStore, received, stayLocal, delayAcks },
+    ...{ online, offline, joined, allSent, unsentTexts, savedHeld, savedUnsent, closeStore, viewerStatus, received, stayLocal, delayAcks },
     ...{ loseConnection, cutOff, reconnect, askAgain, loseReceipts, holdReceipts, deliverHeld, watchLive, liveBoards },
     ...{ board, pageCount, toldBoard, openBoard, chooseBoard, purgeBoard, boards, folders },
     ...{ strokes, strokeCount, strokePlaces, strokeStart, putStrokes, addStrokes, removeStrokes, undo, redo, clearBoard },

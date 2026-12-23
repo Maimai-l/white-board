@@ -20,7 +20,15 @@ from e2e.support import (
     wait_strokes,
 )
 from e2e.test_doc_pages import drop_pdf
-from e2e.test_embed import CACHED_STROKES, EMBED_FIRE, EMBED_STAGE, draw_embedded, install_demo_app, open_demo
+from e2e.test_embed import (
+    CACHED_STROKES,
+    EMBED_FIRE,
+    EMBED_STAGE,
+    draw_embedded,
+    install_demo_app,
+    open_demo,
+    space_strokes,
+)
 from e2e.test_ink_kept import wait_saved
 from e2e.test_lost_ink import HALF, UNSENT, begin, current, new_board, write_lines
 from e2e.test_offline_text import START, both_with_a_box, start_editing, wait_words
@@ -157,17 +165,23 @@ BROKEN = {
 }
 
 
-@pytest.mark.webkit
-@pytest.mark.parametrize("how", BROKEN)
-def test_writing_goes_on_when_the_browser_cannot_store_anything(browser, server, caplog, how):
-    """浏览器存不下东西：照样写、照样送到，日志里有一行，只有一行；刷新时没送到的也还在。"""
-    caplog.set_level(logging.WARNING)
-    mac, first = open_mac(browser, server.port), open_touch(browser, server.port)
+def open_broken(browser, server, how):
+    """iPad 上的一个页面，浏览器从一开始就存不下东西。"""
+    first = open_touch(browser, server.port)
     ipad = first.context.new_page()
     ipad.add_init_script(BROKEN[how])
     prepare(ipad).goto(first.url)
     first.close()
     wait_online(ipad)
+    return ipad
+
+
+@pytest.mark.webkit
+@pytest.mark.parametrize("how", BROKEN)
+def test_writing_goes_on_when_the_browser_cannot_store_anything(browser, server, caplog, how):
+    """浏览器存不下东西：照样写、照样送到，日志里有一行，只有一行；刷新时没送到的也还在。"""
+    caplog.set_level(logging.WARNING)
+    mac, ipad = open_mac(browser, server.port), open_broken(browser, server, how)
     ipad.evaluate("() => __t.cutOff()")
     write_lines(ipad)
     assert stroke_count(ipad) == 3
@@ -179,6 +193,95 @@ def test_writing_goes_on_when_the_browser_cannot_store_anything(browser, server,
     draw(ipad, [(540, 600), (640, 620)])
     wait_strokes(mac, 4)
     assert sum(UNSTORED in r.getMessage() for r in caplog.records) <= 2  # 刷新前后的两个页面各说一次
+
+
+# 页面没了之前当场放进 localStorage 的有几份
+SET_ASIDE = "() => Object.keys(localStorage).filter((key) => key.startsWith('inksync:left:')).length"
+
+
+@pytest.mark.webkit
+@pytest.mark.parametrize("how", BROKEN)
+def test_what_arrived_is_forgotten_even_if_the_browser_cannot_store_anything(browser, server, how):
+    """浏览器存不下东西，断线写的靠 localStorage 过了刷新：送到之后那一份也要清掉，不然以后会再做一遍。"""
+    mac, ipad = open_mac(browser, server.port), open_broken(browser, server, how)
+    ipad.evaluate("() => __t.cutOff()")
+    write_lines(ipad)
+    ipad.reload()
+    wait_online(ipad)
+    wait_strokes(mac, 3)
+    wait_delivered(ipad)
+    assert poll_page(ipad, f"async () => ({SET_ASIDE})() === 0", timeout=15_000)
+
+
+def test_a_clear_that_arrived_is_not_done_again_much_later(browser, server, monkeypatch):
+    """浏览器存不下东西，断线时清空、刷新、送到。别人后来写的，下次打开时不能又被清掉。"""
+    from inksync import hub
+
+    monkeypatch.setattr(hub, "APPLIED_HISTORY", 5)  # 服务端只记得最近这么多步；调小，不用真写两万步
+    mac, ipad = open_mac(browser, server.port), open_broken(browser, server, "missing")
+    write_lines(ipad)
+    wait_strokes(mac, 3)
+    ipad.evaluate("() => __t.cutOff()")
+    ipad.evaluate("() => __t.clearBoard()")
+    ipad.reload()
+    wait_online(ipad)
+    wait_strokes(mac, 0)
+    wait_delivered(ipad)
+    for n in range(6):
+        draw(mac, [(540, 200 + 40 * n), (640, 210 + 40 * n)])
+    wait_strokes(ipad, 6)
+    # 收拾是停笔几秒之后做的：等它存过一次白板的内容，或者没有可清的了
+    poll_page(ipad, f"async () => ({SET_ASIDE})() === 0", timeout=15_000)
+    ipad.reload()
+    wait_online(ipad)
+    wait_delivered(ipad)
+    wait_strokes(ipad, 6)
+    assert stroke_count(mac) == 6
+
+
+# 切到后台再回来
+HIDE_AND_SHOW = """() => {
+  for (const value of [true, false]) {
+    Object.defineProperty(document, 'hidden', { value, configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }
+}"""
+
+
+def test_going_to_the_background_again_and_again_keeps_one_copy(browser, server):
+    """浏览器存不下东西、断着线，切到后台很多次：只留一份，不会把 localStorage 占满。"""
+    mac, ipad = open_mac(browser, server.port), open_broken(browser, server, "full")
+    ipad.evaluate("() => __t.cutOff()")
+    write_lines(ipad)
+    for _ in range(6):
+        ipad.evaluate(HIDE_AND_SHOW)
+    assert ipad.evaluate(SET_ASIDE) == 1
+    ipad.reload()
+    wait_online(ipad)
+    wait_strokes(mac, 3)
+
+
+FAIL_ONCE = """() => {
+  const put = IDBObjectStore.prototype.put;
+  let failed = false;
+  IDBObjectStore.prototype.put = function (...args) {
+    if (!failed && String(args[1]).startsWith('op:')) {
+      failed = true;
+      this.transaction.abort();
+      throw new DOMException('只有这一次', 'UnknownError');
+    }
+    return put.apply(this, args);
+  };
+}"""
+
+
+def test_a_stroke_that_could_not_be_stored_once_is_stored_with_the_next(browser, server):
+    """浏览器只有一次没存下，接着写：之前那一笔跟着下一笔一起存下，不等停笔。"""
+    ipad = open_touch(browser, server.port)
+    ipad.evaluate("() => __t.cutOff()")
+    ipad.evaluate(FAIL_ONCE)
+    write_lines(ipad)
+    assert poll_page(ipad, "async () => (await __t.savedUnsent()) === 3", timeout=3000)
 
 
 @pytest.mark.webkit
@@ -331,3 +434,94 @@ def test_undo_survives_a_reconnect(browser, server, monkeypatch):
     wait_delivered(tablet)
     tablet.click('button[aria-label="撤销"]')
     wait_strokes(tablet, 0)
+
+
+# ------------------------------------------------- 只读打开
+
+
+READ_ONLY_PAGE = """<!doctype html><meta charset="utf-8"><main><div id="pad" style="height: 500px"></div></main>
+<script type="module">
+  import { createInkPad } from "/inksync/inkpad.js";
+  window.rejected = [];
+  window.pad = createInkPad(document.getElementById("pad"), { space: "demo", board: "q1", readonly: true });
+  pad.on("rejected", ({ reason }) => rejected.push(reason));
+</script>"""
+# 从页面一开始就连不上
+NO_SOCKET = """if (sessionStorage.cut) window.WebSocket = class {
+  static OPEN = 1;
+  readyState = 3;
+  constructor() { setTimeout(() => this.onclose && this.onclose(), 5); }
+  close() {}
+};"""
+SAVED_OPS = """async () => {
+  const wait = (r) => new Promise((ok, bad) => { r.onsuccess = () => ok(r.result); r.onerror = () => bad(r.error); });
+  const db = await wait(indexedDB.open('inksync:demo'));
+  const keys = await wait(db.transaction('kv').objectStore('kv').getAllKeys());
+  db.close();
+  return keys.filter((key) => String(key).startsWith('op:')).length;
+}"""
+PAD_READY = "() => window.pad && pad.status === 'online' && pad.board"
+
+
+@pytest.fixture
+def unsent(browser, server):
+    """应用页面断线时写了三笔，都记在这台设备上；之后连得上了。"""
+    install_demo_app(server)
+    page = open_demo(browser, server.port)
+    page.add_init_script(NO_SOCKET)
+    page.evaluate("() => { sessionStorage.cut = 1; }")
+    assert poll_page(page, f"async () => (await ({CACHED_STROKES})('q1')) >= 0")
+    draw_embedded(page, [(100, 100), (200, 110)])
+    assert poll_page(page, f"async () => (await ({CACHED_STROKES})('q1')) === 1", timeout=15_000)
+    page.click("#undo")
+    assert poll_page(page, f"async () => (await ({SAVED_OPS})()) === 0", timeout=15_000)
+    page.reload()
+    page.wait_for_function("() => window.pad && pad.board && pad.status === 'offline'")
+    for y in (300, 400, 500):
+        draw_embedded(page, [(100, y), (160, y + 20), (230, y)])
+    assert poll_page(page, f"async () => (await ({SAVED_OPS})()) === 3")
+    page.evaluate("() => sessionStorage.removeItem('cut')")
+    return page
+
+
+def back_to_writing(page, server):
+    page.goto(f"http://127.0.0.1:{server.port}/apps/demo/")
+    page.wait_for_function(PAD_READY)
+    assert poll_page(page, f"async () => (await ({SAVED_OPS})()) === 0", timeout=15_000)
+    return len(space_strokes(server, "demo", "q1"))
+
+
+def test_a_read_only_page_leaves_unsent_ink_for_the_page_that_can_send_it(server, unsent):
+    """断线写了三笔，之后先打开的是同一题的只读页面（例如「看答案」）：回到书写页，三笔都送到。"""
+    (server.config.data_dir / "apps" / "demo" / "answers.html").write_text(READ_ONLY_PAGE, "utf-8")
+    unsent.goto(f"http://127.0.0.1:{server.port}/apps/demo/answers.html")
+    unsent.wait_for_function(PAD_READY)
+    unsent.evaluate("() => pad.destroy()")  # 离开时会把队列和存下的对一遍
+    assert unsent.evaluate("() => rejected") == []
+    assert unsent.evaluate(SAVED_OPS) == 3
+    assert back_to_writing(unsent, server) == 3
+
+
+def test_viewing_an_app_board_in_the_library_does_not_lose_its_unsent_ink(server, unsent):
+    """同一个浏览器里，应用的白板有三笔没送到：在白板库里点开只读查看、关掉，回到应用三笔都送到。"""
+    unsent.goto(f"http://127.0.0.1:{server.port}/?role=mac")
+    wait_online(unsent)
+    unsent.click('button[aria-label="白板库"]')
+    unsent.click('.lib-side .lib-nav:has(.lib-nav-label:text-is("demo"))')
+    unsent.click(".board-card.app-board")
+    unsent.wait_for_selector(".app-viewer canvas")
+    unsent.wait_for_function("() => __t.viewerStatus() === 'online'")
+    unsent.keyboard.press("Escape")
+    unsent.wait_for_function("() => document.querySelector('.app-viewer') === null")
+    assert back_to_writing(unsent, server) == 3
+
+
+def test_a_pad_switched_from_read_only_to_writing_sends_what_was_left(server, unsent):
+    """同一块手写板先只读打开、再换成能写：上次没送到的这时送到。"""
+    (server.config.data_dir / "apps" / "demo" / "answers.html").write_text(READ_ONLY_PAGE, "utf-8")
+    unsent.goto(f"http://127.0.0.1:{server.port}/apps/demo/answers.html")
+    unsent.wait_for_function(PAD_READY)
+    unsent.evaluate("() => pad.open('q1')")
+    unsent.wait_for_function("() => pad.status === 'online' && pad.snapshot().strokes.length === 3")
+    assert poll_page(unsent, f"async () => (await ({SAVED_OPS})()) === 0", timeout=15_000)
+    assert len(space_strokes(server, "demo", "q1")) == 3

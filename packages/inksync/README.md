@@ -212,7 +212,7 @@ Creates a pad in `container` and returns it. The pad fills the container and fol
 | `board` | string | Required. `^[A-Za-z0-9_-]{1,64}$`. |
 | `space` | string | The space name, default the empty string. |
 | `create` | object | Used to create the board when it does not exist: `{name, canvas, background, layers, data}`, in the format of section 5.1. Without it, a missing board raises the `error` event (`reason: "board"`). Ignored when the board exists. |
-| `readonly` | boolean | Open read-only. |
+| `readonly` | boolean | Open read-only. Writing kept on this device from an earlier visit is left alone; it is delivered the next time a pad opens that can write. |
 | `tool` | object | Initial tool: `{tool, color, width, eraserMode}`. `tool` is `pen`, `marker`, `highlighter` or `eraser`; `color` is `#rrggbb`; `width` is 0.5 to 96; `eraserMode` is `object` or `pixel`. |
 | `fingerDraw` | boolean | Whether fingers write. Default false: only Apple Pencil and the mouse write, fingers pan and zoom. |
 | `transport` | see 4.4 | Default: `/ws` on the server that served the page. |
@@ -225,7 +225,7 @@ Creates a pad in `container` and returns it. The pad fills the container and fol
 
 | Member | Description |
 | --- | --- |
-| `open(board, {create, readonly})` | Switches to another board on the same connection and clears undo history. Writing not yet delivered to the previous board is still delivered to that board. Returns a Promise that resolves when the board is loaded; on failure it rejects and raises `error`. |
+| `open(board, {create, readonly})` | Switches to another board on the same connection and clears undo history. Writing not yet delivered to the previous board is still delivered to that board. If the pen is down, it waits for the stroke to end (3 seconds without a new sample count as the end). Returns a Promise that resolves when the board is loaded; on failure it rejects and raises `error`. If `open` is called again before that, the earlier Promise rejects with the message `superseded`, without `error`. |
 | `setTool(tool)` | Switches the tool, in the format of the `tool` option. Only the given fields are replaced (for example, `setTool({ tool: "eraser" })` keeps the color and width). |
 | `undo()`, `redo()` | Undo and redo this device's changes on the current board. |
 | `clear()` | Clears the current board (undoable). |
@@ -262,6 +262,7 @@ Read-only properties:
 | `op` | `{board, op}` | This device sends an operation. |
 | `merged` | `{ids}` | Text boxes that were changed on this device and on another one at the same time now hold the merged text. A host that lays out text measures them again. |
 | `leave` | `{board}` | The pad is about to show another board. Changes made now still belong to `board`. When another device changes the board while the pen is down here, the pad waits for the stroke to end. |
+| `suspend` | none | The page goes to the background or is about to close. A host that holds content not yet turned into an operation, such as text being typed, sends it now. |
 | `strokestart`, `strokeend` | stroke | A stroke on this device starts or ends. |
 | `view` | `{x, y, scale}` | The view on this device moved or zoomed (gestures, momentum, animations, or code that changes `viewport`). Sent at most once per frame. |
 | `locked` | `{board, locked, unlock}` | A board becomes read-only or stops being read-only. When `caps.unlock` is true, `unlock()` asks the server to allow editing. |
@@ -286,7 +287,7 @@ Read-only properties:
 
 - A page may hold several pads. Each receives only strokes that start inside its own area, and the same holds for samples from the shell.
 - A pad intercepts touch gestures only inside its own area; inputs, buttons and scrolling elsewhere on the page work as usual. The shell turns off the system's handwriting text input, so page inputs take keyboard input.
-- Writing done offline is kept in IndexedDB and delivered after reconnecting. There is one database per storage prefix, caching the content of at most 200 boards; beyond that the least recently used are removed, except boards with undelivered writing. View positions (zoom and pan) are kept in `localStorage` under `<storage>views`, also for at most 200 boards.
+- Writing done offline is kept in IndexedDB and delivered after reconnecting. There is one database per storage prefix, caching the content of at most 200 boards; beyond that the least recently used are removed, except boards with undelivered writing. View positions (zoom and pan) are kept in `localStorage` under `<storage>views`, also for at most 200 boards. When a page goes to the background or closes, writing not yet confirmed in IndexedDB is also put in `localStorage`, under one key per page that starts with `<storage>left:`, and removed once it is stored or delivered. If IndexedDB is unavailable, that is all the undelivered writing, and it counts against the quota (usually about 5 MB) that the host page shares.
 - The SDK installs a single global object on the page, `window.whiteboardShell`, which the shell calls.
 
 ## 5. Data format

@@ -78,6 +78,8 @@ export function deviceClientId(storage = "inksync:") {
 }
 
 const DEFAULT_CAPS = { write: true, clear: true, meta: true, unlock: false };
+// 只读打开、服务端还没回答时：写了也送不出去
+const READONLY_CAPS = { write: false, clear: false, meta: false, unlock: false };
 
 /** 默认工具。白板应用用界面上选中的工具替换它。 */
 export function defaultTool() {
@@ -177,6 +179,8 @@ export class InkPad {
       getSheets: () => this.state.layers.filter((layer) => layer.sheet),
       hooks: this.inputHooks(),
     });
+    if (this.target.readonly && !this.net.local) this.caps = { ...READONLY_CAPS };
+    this.updateReadOnly();
     this.perf.setInput(this.input.stats);
     this.perf.setDraws(this.renderer.stats, this.renderer.images);
     // iPad 外壳：在外壳里时 Pencil 的采样由外壳提供，见 shell.js
@@ -314,15 +318,13 @@ export class InkPad {
         this.net.lastSeq = cached.epoch ? cached.seq || 0 : 0;
       }
     }
-    const pending = await this.journal.load();
+    const pending = this.target.readonly ? [] : await this.restoreUnsent();
     if (pending.length) {
-      this.net.restoreOutbox(pending);
       if (pending.some((item) => item.board === this.net.boardId)) {
         // 贴上来的可能其实送到过、后来又被别的设备删了：取整块对齐，不按序号补
         this.net.epoch = null;
         this.net.lastSeq = 0;
       }
-      this.journal.sync(this.net.outbox);
       this.applyPending("raw");
     }
     this.pendingRestored = true;
@@ -330,6 +332,21 @@ export class InkPad {
     // 预热：IndexedDB 的第一次写事务最慢，趁还没开始书写先把它跑掉。
     this.cache.set("warmup", Date.now());
     this.net.connect();
+  }
+
+  /**
+   * 把上次没送到的放回待发队列，只做一次，返回那几项。只读打开时不做：那条连接上服务端一律不收，记着的要留给
+   * 能写的页面去送；之后换成能写的（open）再做。
+   */
+  restoreUnsent() {
+    if (!this.unsent) {
+      this.unsent = this.journal.load().then((pending) => {
+        this.net.restoreOutbox(pending);
+        if (pending.length) this.journal.sync(this.net.outbox);
+        return pending;
+      });
+    }
+    return this.unsent;
   }
 
   bindWindow() {
@@ -1340,6 +1357,7 @@ export class InkPad {
     if (this.state.id === board) this.persist();
     const turn = (this.turn = (this.turn || 0) + 1);
     const cached = await this.cache.loadBoard(board);
+    const unsent = readonly ? [] : await this.restoreUnsent();
     // 读缓存的时候屏幕上还是原来那块，照样能写：这期间落的笔、打的字也算它的，写完再换
     await this.lifted();
     if (turn !== this.turn) throw new Error("superseded"); // 等的时候又要换到别的白板
@@ -1348,6 +1366,7 @@ export class InkPad {
       this.persist();
     }
     this.target = { ...this.target, board, create, readonly: !!readonly, follow: false };
+    if (readonly && !this.net.local) this.setCaps(READONLY_CAPS);
     this.undoStack = [];
     this.redoStack = [];
     this.syncHistory();
@@ -1360,6 +1379,11 @@ export class InkPad {
       this.net.epoch = this.boardEpoch = null;
       this.net.lastSeq = 0;
       if (this.net.local) this.load({});
+    }
+    const waiting = new Set(this.net.outbox.map((item) => item.cid));
+    if (unsent.some((item) => item.board === board && waiting.has(item.cid))) {
+      this.net.epoch = null; // 和 bootstrap 一样取整块
+      this.net.lastSeq = 0;
     }
     this.reapplyPending("raw");
     if (this.net.local) {

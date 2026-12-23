@@ -482,3 +482,47 @@ test("读出缓存之前已经写了几笔：上次的排在前面；并进来�
   latest().receive({ t: "init", board: { id: "b" }, epoch: "e", seq: 1, applied: [] });
   assert.deepEqual(opsSent().map(({ op }) => op.n), [0, 1, 2]);
 });
+
+test("只读打开的不发、也不问没送到的，内容原样留着；换成能写的才送", () => {
+  latest().open();
+  latest().receive({ t: "init", board: { id: "b" }, epoch: "e", seq: 1 });
+  latest().die();
+  const cids = [net.sendOp({ op: "add", n: 1 }), net.sendOp({ op: "clear" })];
+  net.open("b", { readonly: true });
+  latest().open();
+  const hello = latest().sent[0];
+  assert.deepEqual([hello.readonly, hello.pending], [true, []]);
+  latest().receive({ t: "init", board: { id: "b" }, epoch: "e", seq: 1, readonly: true, applied: [] });
+  net.retryHeld();
+  assert.deepEqual(opsSent(), []);
+  assert.equal(net.status, "online");
+  assert.deepEqual(net.outbox.map(({ cid }) => cid), cids);
+
+  net.open("b", {});
+  assert.deepEqual(latest().sent.at(-1).pending, cids);
+  latest().receive({ t: "init", board: { id: "b" }, epoch: "e", seq: 1, readonly: false, applied: [] });
+  assert.deepEqual(opsSent().map(({ cid }) => cid), cids);
+});
+
+test("能写的那次还没回答、又只读打开：回答到了也不发，到服务端时已经是只读了", () => {
+  latest().open();
+  latest().receive({ t: "init", board: { id: "a" }, epoch: "e", seq: 1 });
+  net.open("b", {});
+  net.sendOp({ op: "add", n: 1 }, { board: "a" });
+  net.open("b", { readonly: true });
+  latest().receive({ t: "init", board: { id: "b" }, epoch: "e", seq: 1, applied: [] });
+  assert.deepEqual(opsSent(), []);
+  assert.equal(net.outbox.length, 1);
+});
+
+test("别的白板上的几步文字改动不并：服务端重启之后说没收过，其实可能收过第一步", () => {
+  net.restoreOutbox([
+    { cid: "x-1", n: 1, board: "other", op: { op: "update", strokes: [box("甲")] }, base: { t: box("") } },
+    { cid: "x-2", n: 2, board: "other", op: { op: "update", strokes: [box("甲乙")] }, base: { t: box("甲") } },
+    { cid: "x-3", n: 3, board: "b", op: { op: "update", strokes: [box("丙")] }, base: { t: box("") } },
+    { cid: "x-4", n: 4, board: "b", op: { op: "update", strokes: [box("丙丁")] }, base: { t: box("丙") } },
+  ]);
+  latest().open();
+  latest().receive({ t: "init", server: { run: "r2" }, board: { id: "b" }, epoch: "e", seq: 1, applied: [] });
+  assert.deepEqual(opsSent().map(({ cid }) => cid), ["x-1", "x-2", "x-4"]);
+});

@@ -10,6 +10,9 @@
 //                          {board, epoch, transient, base}，board、epoch 省略时是现在这块。base 是
 //                          改掉、删掉的文字框原来的样子 {编号: 文字框}，服务端用它合并别人的改动
 //   restoreOutbox(items)   把上次没发出去的操作放回 outbox
+//   onOutboxChange(item)   手写板设的回调，待发队列变了就要调用：sendOp 刚放进去的那一项作参数，手写板当场把它
+//                          记进本地缓存，刷新也不丢；收到回执等别的变化不带参数。每项至少有 {cid, n, board, op}，
+//                          n 随先后增大；临时白板的带 transient，不存
 //   close()                停止同步
 //   outbox / boardId / lastSeq / epoch / status   手写板读写的状态
 //   merges                 服务端会不会合并文字框（1.3 和更早的不会）
@@ -193,7 +196,7 @@ export class Net {
         msg.epoch = null;
       }
     }
-    if (target.readonly) msg.readonly = true;
+    if (target.readonly) msg.readonly = true; // 不发待发队列，见 _ready
     msg.pending = this._pending();
     // 发过、回执丢了的文字框：服务端可能收了却没照做（删的时候别人正好改过，框留下），那样没有操作可以补，
     // 只补操作的话这台上框就一直没有。取整块
@@ -366,9 +369,11 @@ export class Net {
   /**
    * 白板的内容到了才发：攒着的要先发，这时新写的抢在前面，先后就乱了；而且内容到了之后整个队列会发一遍，
    * 服务端同一个操作只做第一次，留下的就是乱的那次。
+   *
+   * 只读打开的不发：服务端一律不收。留在队列里，换成能写的再发。
    */
   _ready() {
-    return this.joined && !this._loading;
+    return this.joined && !this._loading && !this.target.readonly;
   }
 
   /**
@@ -376,6 +381,7 @@ export class Net {
    * 之前的连接上晚到的那一份服务端就不收了。并进来的几步也要说：可能是上次打开页面时写的，编号不是这次的。
    */
   _pending() {
+    if (this.target.readonly) return []; // 不由这条连接发：说了的话，别的页面反而发不成
     return this.outbox.flatMap((item) => [item.cid, ...(item.covers || [])]);
   }
 
@@ -398,9 +404,11 @@ export class Net {
   /**
    * 快照到了，重发之前先理一遍。``applied``：服务端答复我们问的那些里，哪些已经收过、只是回执没到，不再发。
    * 剩下的确实没收过，对同一个文字框连着改的几步并成一步，这样和别人的改动只合一次。发给上一次运行的
-   * 服务端、它重启后说不清收没收过的不并，照原样一步步重发；已经从这条连接上发出去的也不并。
+   * 服务端、它重启后说不清收没收过的不并，照原样一步步重发；已经从这条连接上发出去的也不并。写在别的白板上的
+   * 同样说不清：服务端重启后，那块还没读进来，它不知道上面收过什么；收过的第一步并进去，字就写了两遍。
    */
   _settlePending(applied) {
+    if (this.target.readonly) return;
     this._keepFromNamesake();
     // 白板删除时没收下的：同一块白板又打开了，再试一次
     for (const item of this.outbox) {
@@ -409,7 +417,9 @@ export class Net {
     if (!Array.isArray(applied) || !this.outbox.length) return;
     const done = new Set(applied);
     const left = this.outbox.filter((item) => !done.has(item.cid));
-    const ready = ({ held, run, link }) => held !== "deleted" && link !== this._link && (!run || run === this.run);
+    const ready = ({ board, held, run, link }) => (
+      board === this.boardId && held !== "deleted" && link !== this._link && (!run || run === this.run)
+    );
     this.outbox = mergeOutbox(left, ready);
     this.onOutboxChange();
   }
