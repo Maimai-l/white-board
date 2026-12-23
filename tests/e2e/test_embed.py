@@ -163,6 +163,19 @@ def test_switching_questions_in_the_middle_of_a_stroke_keeps_it_on_its_own(brows
     assert space_strokes(demo, "demo", "q2") == []
 
 
+def test_only_the_last_of_two_quick_switches_counts(browser, demo):
+    """题目点得快，前一次还没开始换就又换了：前一次以 superseded 失败，不说成功；停在后一题上，写的也是后一题的。"""
+    pad = open_demo(browser, demo.port)
+    answers = pad.evaluate("""() => Promise.all(['q2', 'q3'].map((id) => (
+      pad.open(id, { create: {} }).then(() => 'open', (err) => err.message)
+    )))""")
+    assert answers == ["superseded", "open"]
+    assert pad.evaluate("() => pad.board.id") == "q3"
+    draw_embedded(pad, [(100, 300), (160, 340), (230, 300)])
+    pad.wait_for_function("() => pad.status === 'online' && pad.snapshot().strokes.length === 1")
+    assert len(space_strokes(demo, "demo", "q3")) == 1
+
+
 def test_an_embedded_pad_leaves_the_rest_of_the_page_alone(browser, demo):
     """手写板只拦自己区域里的触摸：页面上的输入框照常点得中、打得了字。"""
     pad = open_demo(browser, demo.port)

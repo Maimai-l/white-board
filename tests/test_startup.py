@@ -24,6 +24,7 @@ import pytest
 
 import run as run_py
 from fake_page import FakePage
+from test_backup import full_disk, running, upgrades
 from test_runner import busy, draw, drawn_in
 from whiteboard import app, backup, page, runner, startup
 from whiteboard import server as server_module
@@ -589,6 +590,48 @@ def test_changing_to_a_folder_that_needs_a_backup_says_what_is_going_on(tmp_path
     desktop.use = use
     start_app(config)
     assert Config(path=config.path).data_dir == tmp_path / "旧库"
+
+
+def an_older_library(tmp_path, port):
+    """1.3.0 用过的存储目录：那时不在里面记是哪一版打开的。"""
+    config = make_config(tmp_path / "别处", port, "旧库")
+    with running(config):
+        pass
+    (config.data_dir / backup.OPENED_BY).unlink()
+    return config.data_dir
+
+
+def test_changing_to_a_folder_whose_backup_does_not_fit_says_so(tmp_path, desktop, monkeypatch):
+    """换到以前的白板库，磁盘放不下升级备份：照样打开，说明没有备份、要多少空间。"""
+    library = an_older_library(tmp_path, 8533)
+    full_disk(monkeypatch)
+
+    def use(window):
+        changing(window, library).join(20)
+        window.until(lambda: window.messages, "没有备份的消息")
+        assert window.messages == [["因磁盘空间不足没有备份白板", "需要 27 MB 可用空间"]]
+        assert boards(window.shown[-1])
+
+    desktop.use = use
+    config = make_config(tmp_path, 8533)
+    start_app(config)
+    assert Config(path=config.path).data_dir == library
+
+
+def test_a_folder_that_was_not_backed_up_when_chosen_is_backed_up_at_the_next_start(tmp_path, desktop, monkeypatch):
+    """换过去的时候没备份成；腾出空间，下次打开应用时补上。"""
+    library = an_older_library(tmp_path, 8534)
+    config = make_config(tmp_path, 8534)
+    desktop.use = lambda window: changing(window, library).join(20)
+    with monkeypatch.context() as full:
+        full_disk(full)
+        start_app(config)
+    config = Config(path=config.path)
+    assert config.data_dir == library and upgrades(config) == []
+
+    desktop.use = lambda window: None
+    start_app(config)
+    assert len(upgrades(config)) == 1
 
 
 def test_closing_the_window_while_changing_the_folder_stops_the_backup(tmp_path, desktop, monkeypatch):
