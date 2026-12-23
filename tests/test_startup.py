@@ -491,6 +491,7 @@ def test_changing_to_a_folder_that_needs_a_backup_says_what_is_going_on(tmp_path
 def test_closing_the_window_while_changing_the_folder_stops_the_backup(tmp_path, desktop, monkeypatch):
     slow_backup_of("旧库", monkeypatch)
     config, threads = make_config(tmp_path, 8526), []
+    before = threading.enumerate()
 
     def use(window):
         threads.append(changing(window, tmp_path / "旧库"))
@@ -500,7 +501,7 @@ def test_closing_the_window_while_changing_the_folder_stops_the_backup(tmp_path,
     start_app(config)
     threads[0].join(20)
     assert not threads[0].is_alive()
-    assert not [t for t in threading.enumerate() if t.name == "whiteboard-server"]
+    assert not [t for t in threading.enumerate() if t.name == "whiteboard-server" and t not in before]
     assert Config(path=config.path).data_dir == tmp_path / "data"
     assert len(desktop.windows[0].shown) == 2  # 也没有再打开原来的
 
