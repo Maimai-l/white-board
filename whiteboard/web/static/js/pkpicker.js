@@ -283,7 +283,7 @@ export async function loadPicker() {
     loading = import("../vendor/pencilkit-picker.js").then(() => window.PencilBoard);
   }
   const Base = await loading;
-  if (!Base) throw new Error("笔具盘没能载入");
+  if (!Base) throw new Error("无法载入笔具盘");
   return makeClass(Base);
 }
 

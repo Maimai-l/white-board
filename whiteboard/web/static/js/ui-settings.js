@@ -349,7 +349,7 @@ const methods = {
           setTimeout(() => (copy.textContent = "拷贝"), COPIED_MS);
         } catch (err) {
           reportError("ui-settings.connectParts 拷贝地址失败", { message: String(err) });
-          this.message("没能拷贝", "close", 3000);
+          this.message("无法拷贝", "close", 3000);
         }
       },
     });
