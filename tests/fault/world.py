@@ -143,6 +143,7 @@ class World:
         self.saved = copy.deepcopy(self.reference)
         self.owed: Set[str] = set()  # 收到过回执、之后没有人删的笔画：一笔都不能少
         self.owed_saved: Set[str] = set()
+        self.since: List[Tuple[Set[str], Reference, Set[str]]] = []  # 说存好了之后，每做一条是什么样
         self.unwatched: Set[str] = set()  # 测试自己直接发出去的 cid，这里不知道服务端做没做
 
     # ------------------------------------------------------------ 连接
@@ -229,6 +230,8 @@ class World:
                 self.owed -= set(op["ids"])
             elif op["op"] == "clear":
                 self.owed = set()
+            done = {msg["cid"], *(msg.get("covers") or [])}
+            self.since.append((done, copy.deepcopy(self.reference), set(self.owed)))
 
     async def send(self, who: int, count: int) -> None:
         link = self.links[who]
@@ -258,9 +261,14 @@ class World:
         for device in self.devices:
             if device.joined:
                 device.wire.clear()
-        changed = [(link.acks[msg["cid"]]["seq"], i, link, msg) for link, batch in jobs for i, msg in enumerate(batch)]
-        # 没有改动的那几条 seq 和前一条相同，排在它后面，对内容没有影响
-        for _seq, _i, link, msg in sorted(changed, key=lambda one: (one[0], "op" not in one[2].acks[one[3]["cid"]])):
+        changed = []
+        for link, batch in jobs:
+            seq = 0
+            for i, msg in enumerate(batch):
+                ack = link.acks[msg["cid"]]
+                seq = ack["seq"] or seq  # 没有改动的 seq 是 0：排在自己前一条的后面，对内容没有影响
+                changed.append(((seq, "op" not in ack), i, link, msg))
+        for _seq, _i, link, msg in sorted(changed, key=lambda one: one[:2]):
             self._count_in(link, [msg])
         await self.settle()
 
@@ -274,12 +282,27 @@ class World:
         self.ghosts = []
         if crash:
             await self.server.crash()
-            # 说存好了的都要在；之后的随内存一起没了（033 的 A13）
-            self.reference, self.owed = copy.deepcopy(self.saved), set(self.owed_saved)
         else:
             await self.server.stop()
             self._all_saved()
         await self.server.start()
+        if crash:
+            await self._what_is_left()
+
+    async def _what_is_left(self) -> None:
+        """断电重开之后：说存好了的都要在，之后的可能随内存一起没了（033 的 A13）。改名会马上存一次，连着在它之前的，
+        所以剩下的是存好之后做到某一条为止。做到哪条问服务端：它记得哪些编号做过，内容对不对由最后的检查看。"""
+        cids = sorted(set().union(*(done for done, _, _ in self.since)))
+        link = await self._link({**VISITOR, "pending": cids})
+        known = set(link.inbox[0]["applied"])
+        await link.cut()
+        self.reference, self.owed = self.saved, self.owed_saved
+        for done, reference, owed in self.since:
+            if not done <= known:
+                break
+            self.reference, self.owed = reference, owed
+        self.reference.done |= known
+        self._all_saved()
 
     async def save(self, full: bool = False) -> None:
         if full:
@@ -294,6 +317,7 @@ class World:
 
     def _all_saved(self) -> None:
         self.saved, self.owed_saved = copy.deepcopy(self.reference), set(self.owed)
+        self.since = []
 
     # ------------------------------------------------------------ 设备上的动作
 

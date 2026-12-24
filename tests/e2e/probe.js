@@ -165,6 +165,7 @@
   }
 
   let late = null;
+  let heldAcks = () => 0;
 
   /** 收到的先攒着，``deliverHeld()`` 时再按顺序交给页面：回执来得慢。 */
   function holdReceipts() {
@@ -172,6 +173,7 @@
     const now = ws.onmessage;
     const messages = [];
     ws.onmessage = (event) => messages.push(event);
+    heldAcks = () => messages.filter(({ data }) => JSON.parse(data).t === "ack").length;
     late = () => {
       ws.onmessage = now;
       messages.forEach((event) => now(event));
@@ -179,6 +181,9 @@
   }
 
   const deliverHeld = () => late();
+
+  /** 攒着几条回执。 */
+  const receiptsHeld = () => heldAcks();
 
   let live = [];
 
@@ -194,6 +199,35 @@
   }
 
   const liveBoards = () => [...live];
+
+  /** 页面处理下一条 ``kind`` 消息时出错：代替界面里谁也没料到的错。 */
+  /** 写着字时攒下、抬笔才处理的消息里，让下一条这种的处理不成。 */
+  function breakHeld(kind) {
+    const { onMessage } = whiteboard;
+    whiteboard.onMessage = (msg) => {
+      if (msg.t !== kind || msg.mine) {
+        onMessage.call(whiteboard, msg);
+        return;
+      }
+      whiteboard.onMessage = onMessage;
+      throw new Error("测试里故意让这条消息处理不成");
+    };
+  }
+
+  const messagesHeld = () => (whiteboard.waiting ? whiteboard.waiting.queue.length : 0);
+
+  function breakNext(kind) {
+    const { net } = whiteboard;
+    const { onMessage } = net;
+    net.onMessage = (msg) => {
+      if (msg.t !== kind) {
+        onMessage(msg);
+        return;
+      }
+      net.onMessage = onMessage;
+      throw new Error("测试里故意让这条消息处理不成");
+    };
+  }
 
   /** 收到服务端的第几步操作了：两台设备的这个数一样，板上的东西就该一样。 */
   const received = () => whiteboard.net.lastSeq;
@@ -229,6 +263,14 @@
 
   /** 正开着的白板有几页。 */
   const pageCount = () => whiteboard.state.layers.filter((layer) => layer.sheet).length;
+
+  /** 每一笔（按写的先后）在第几页上，从 1 数；不在任何一页上是 0。 */
+  const inkPages = () => {
+    const sheets = whiteboard.state.layers.filter((layer) => layer.sheet);
+    return whiteboard.state.strokes.map(({ p }) => (
+      sheets.findIndex((sheet) => p[1] >= sheet.y && p[1] <= sheet.y + sheet.height) + 1
+    ));
+  };
 
   /** 服务端让这台设备打开的是哪一块：笔还按着时，屏幕上可能还没换过去。 */
   const toldBoard = () => whiteboard.net.boardId;
@@ -611,8 +653,8 @@
   window.__t = {
     ...{ fire, stroke, sample, feed, drive, penAlong, writing, palmGuarded, liveStroke, fingersDown, dropCapture },
     ...{ online, offline, joined, allSent, unsentTexts, savedHeld, savedUnsent, closeStore, viewerStatus, received, stayLocal, delayAcks },
-    ...{ loseConnection, cutOff, reconnect, askAgain, loseReceipts, holdReceipts, deliverHeld, watchLive, liveBoards },
-    ...{ board, pageCount, toldBoard, openBoard, chooseBoard, purgeBoard, boards, folders },
+    ...{ loseConnection, cutOff, reconnect, askAgain, loseReceipts, holdReceipts, deliverHeld, receiptsHeld, watchLive, liveBoards, breakNext, breakHeld, messagesHeld },
+    ...{ board, pageCount, inkPages, toldBoard, openBoard, chooseBoard, purgeBoard, boards, folders },
     ...{ strokes, strokeCount, strokePlaces, strokeStart, putStrokes, addStrokes, removeStrokes, undo, redo, clearBoard },
     ...{ band, mask, maskChains, maskSizes, raster, render },
     ...{ textBoxes, changeTexts, holdTyping, watchSync, textsOnSync },

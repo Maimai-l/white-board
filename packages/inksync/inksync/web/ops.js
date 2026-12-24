@@ -47,6 +47,12 @@ export function splitOp(op, base = null) {
   return parts.map((list) => ({ ...op, [key]: list }));
 }
 
+/** 一条操作拆成一笔一条。没有笔画的原样返回。 */
+export function eachStroke(op) {
+  const key = LISTS[op.op];
+  return key && key !== "ids" && Array.isArray(op[key]) ? op[key].map((item) => ({ ...op, [key]: [item] })) : [op];
+}
+
 /** 去掉 ``op`` 里动到 ``ids``（null 是全部）的那部分；什么都不剩时返回 null。 */
 export function withoutStrokes(op, ids) {
   const key = LISTS[op.op];
@@ -54,6 +60,44 @@ export function withoutStrokes(op, ids) {
   const left = ids ? op[key].filter((item) => !ids.has(typeof item === "string" ? item : item.id)) : [];
   if (left.length === op[key].length) return op;
   return left.length ? { ...op, [key]: left } : null;
+}
+
+/** 把 ``meta`` 操作的补丁算到一份白板信息上：给了的几项换掉，``data`` 按键合并（null 是删掉这个键）。 */
+export function patchMeta(meta, patch) {
+  const out = { ...meta };
+  if (!patch) return out;
+  for (const key of ["name", "background", "layers"]) if (key in patch) out[key] = patch[key];
+  if (patch.data && typeof patch.data === "object") {
+    out.data = { ...(out.data || {}) };
+    for (const [key, value] of Object.entries(patch.data)) {
+      if (value === null) delete out.data[key];
+      else out.data[key] = value;
+    }
+  }
+  return out;
+}
+
+/**
+ * 待发的几步依次算到几笔上。``now``：编号 → 服务端上现在的样子（没有是 null），原地改成算完的样子；不在里面的
+ * 编号不管。和服务端（inksync/hub.py 的 BoardRuntime.apply）一个规则，只是文字框不在这里合（textmerge.js）。
+ */
+export function replaySteps(now, ops) {
+  for (const op of ops) {
+    if (op.op === "clear") for (const id of now.keys()) now.set(id, null);
+    if (op.op === "remove") for (const id of op.ids || []) if (now.has(id)) now.set(id, null);
+    if (op.op === "add" || op.op === "restore") {
+      for (const stroke of op.strokes || []) if (now.get(stroke.id) === null) now.set(stroke.id, stroke);
+    }
+    if (op.op === "update") {
+      for (const stroke of op.strokes || []) {
+        const old = now.get(stroke.id);
+        if (old) now.set(stroke.id, { ...stroke, n: old.n });
+      }
+    }
+    if (op.op === "mask") {
+      for (const { id, m } of op.masks || []) if (now.get(id)) now.set(id, { ...now.get(id), m });
+    }
+  }
 }
 
 /** 一条操作里动了哪些 id；null 表示全部（清空）。 */

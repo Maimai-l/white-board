@@ -795,6 +795,8 @@ class FileStorage:
         except OSError as exc:
             log.debug("FileStorage.refresh：白板 %s 的文件看不了，沿用登记的：%s", board_id, exc)
             return False
+        if self._own_save(board_id):
+            return False
         found = self._read_meta(board_id)
         if found is None:
             return False
@@ -804,6 +806,18 @@ class FileStorage:
         if changed:
             log.info("FileStorage.refresh：白板 %s 的文件在别处改过，已重读元数据", board_id)
         return changed
+
+    def _own_save(self, board_id: str) -> bool:
+        """登记着还没写进文件的改动，而文件是自己刚写好的（保存完了，还没登记）：登记的比文件里的新。"""
+        if board_id not in self._filed:
+            return False
+        with self._files:  # 换文件和记下是哪一份在同一把锁里
+            seen = self._seen.get(board_id)
+            try:
+                return seen is not None and seen.same_file(_Stamp.of(self._path(board_id).stat()))
+            except OSError as exc:
+                log.debug("FileStorage._own_save：白板 %s 的文件看不了：%s", board_id, exc)
+                return False
 
     def _clean_meta(self, raw: Dict[str, Any], version: Any) -> Dict[str, Any]:
         v1 = version == 1 or "canvas" not in raw

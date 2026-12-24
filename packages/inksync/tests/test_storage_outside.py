@@ -226,6 +226,16 @@ def test_refresh_follows_the_file(store):
     assert not store.refresh("a")
 
 
+def test_refresh_does_not_take_the_boards_own_save_for_a_change_elsewhere(store):
+    """上一次保存刚换好文件、还没登记，这时又改了一项：文件里的是旧的，不能拿它盖掉刚改的。"""
+    first = dict(store.get_meta("a"), name="先改的")
+    store.write_file(first, [ink("s1")])
+    store.put_meta(dict(first, name="后改的"))
+    assert not store.refresh("a") and store.get_meta("a")["name"] == "后改的"
+    outside(store.board_path("a"), ink("s1"), name="别处改的名字")
+    assert store.refresh("a") and store.get_meta("a")["name"] == "别处改的名字"
+
+
 # ------------------------------------------------------------ 读的时候变了
 
 

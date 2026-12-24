@@ -7,6 +7,10 @@ import { strokeBBox } from "./stroke.js";
 const CELL = 256;
 // 跨了太多格的笔画（满屏乱画的那种）单独放一处，每次都扫；否则光登记就够呛。
 const MAX_CELLS = 64;
+// 找的范围跨了太多格：一格格看比把所有笔画过一遍还慢
+const MAX_NEAR = 65536;
+// 格子的编号大到加一还等于自己时，一格格数永远数不完（坐标 1e19 的一笔，收到的页面卡死）
+const countable = (...cells) => cells.every(Number.isSafeInteger);
 
 export class BoardState {
   constructor() {
@@ -25,7 +29,7 @@ export class BoardState {
     const y0 = Math.floor(box.y0 / CELL);
     const x1 = Math.floor(box.x1 / CELL);
     const y1 = Math.floor(box.y1 / CELL);
-    if ((x1 - x0 + 1) * (y1 - y0 + 1) > MAX_CELLS) return null;
+    if (!countable(x0, y0, x1, y1) || (x1 - x0 + 1) * (y1 - y0 + 1) > MAX_CELLS) return null;
     const keys = [];
     for (let cy = y0; cy <= y1; cy++) {
       for (let cx = x0; cx <= x1; cx++) keys.push(cx + "," + cy);
@@ -74,6 +78,7 @@ export class BoardState {
     const cy0 = Math.floor((Math.min(y0, y1) - pad) / CELL);
     const cx1 = Math.floor((Math.max(x0, x1) + pad) / CELL);
     const cy1 = Math.floor((Math.max(y0, y1) + pad) / CELL);
+    if (!countable(cx0, cy0, cx1, cy1) || (cx1 - cx0 + 1) * (cy1 - cy0 + 1) > MAX_NEAR) return this.strokes.slice();
     for (let cy = cy0; cy <= cy1; cy++) {
       for (let cx = cx0; cx <= cx1; cx++) {
         const bucket = this.grid.get(cx + "," + cy);

@@ -62,6 +62,7 @@ def unsaved():
                 self._emit("saved", board, dict(runtime.meta))
 
     Hub.save_all = Hub.tick = save_all
+    Hub._save_soon = lambda self, board, runtime: None
 
 
 def failed_is_saved():
