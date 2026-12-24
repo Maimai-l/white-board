@@ -74,8 +74,10 @@ def tall(page, x0, x1, baseline, size):
 
 
 def type_beside(page, mark, at=260):
-    """在 ``mark`` 这一行字的右边点一下，打 Height，返回打出来的字和旁边的字各多高。"""
-    _x, y, size, _words = mark
+    """在 ``mark`` 这一行字的右边点一下，打 Height，返回打出来的和旁边的大写 H 各多高。
+
+    只量 H：同一个字号，换一套字体，g 往下伸多长差得很多（CI 的 WebKit 上差 2 个像素）。"""
+    x, y, size, _words = mark
     page.mouse.click(*window(page, at, y - 0.35 * size))
     page.wait_for_selector(EDITOR, state="visible")
     page.keyboard.type("Height")
@@ -83,7 +85,7 @@ def type_beside(page, mark, at=260):
     page.wait_for_selector(SELECTION, state="visible")
     page.keyboard.press("Escape")
     page.wait_for_selector(SELECTION, state="hidden")
-    return tall(page, at - 2, at + 5 * size, y, size), tall(page, 60, 60 + 5 * size, y, size)
+    return tall(page, at - 2, at + 0.7 * size, y, size), tall(page, x - 2, x + 0.7 * size, y, size)
 
 
 @pytest.mark.webkit
