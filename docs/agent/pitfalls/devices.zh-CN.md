@@ -48,3 +48,7 @@
   Sparkle 的设置（上次检查时间、自动下载）由系统按用户保存，不随 `HOME` 走：同一台机器上一小时内（正式版一天内）不会检查第二次，
   正式版也不会自己下载。脚本用启动参数临时指定（`-SUAutomaticallyUpdate YES`、`-SULastCheckTime` 加 XML plist 写法的日期），
   应用会忽略不认识的参数。
+- **在测试 Mac 上编译 iPad 外壳**（需求会话 2026-12-24 试过）：在 `~/projects/whiteboard/.wt/xcode` 里，xcodegen 在 `.wt/tmp/tools/xcodegen`。
+  没有模拟器组件时要跳过图标：给 `xcodebuild` 加 `EXCLUDED_SOURCE_FILE_NAMES=Assets.xcassets ASSETCATALOG_COMPILER_APPICON_NAME=`，
+  所以打不出能发给用户的安装包，正式的包仍由 CI 打；`ldid` 也还没有装。
+- **测试 Mac 的 `/etc/hosts` 有一段有意屏蔽苹果更新服务器**，模拟器组件也从那里下。不要自己改它，也不要绕过；要放开先问用户。
