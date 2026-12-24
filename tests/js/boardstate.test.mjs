@@ -69,3 +69,15 @@ test("书写范围来自画布", () => {
   state.reset({ id: "d" }, []);
   assert.equal(state.limits, null);
 });
+
+test("坐标大得离谱的一笔：登记、查找都停得下来（格子编号到 2^53 以上，加一还等于自己）", () => {
+  const state = fresh([dot("near", 10, 10), dot("far", 1e19, 1e19), dot("edge", 1e15, -1e15)]);
+  const ids = (x, y) => state.near(x, y, x, y, 5).map((s) => s.id);
+  assert.ok(ids(10, 10).includes("near"));
+  assert.ok(!ids(10, 10).includes("edge"));
+  assert.ok(ids(1e15, -1e15).includes("edge"));
+  assert.ok(ids(1e19, 1e19).includes("far"));
+  assert.ok(state.near(-1e19, -1e19, 1e19, 1e19, 5).length === 3);
+  state.remove(["far", "edge"]);
+  assert.deepEqual(state.strokes.map((s) => s.id), ["near"]);
+});

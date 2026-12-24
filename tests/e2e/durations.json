@@ -42,6 +42,7 @@
  "test_merge_random.py": 19.4,
  "test_messages.py": 20.0,
  "test_motion.py": 21.4,
+ "test_offline_state.py": 17.0,
  "test_offline_text.py": 56.7,
  "test_page_scrubber.py": 18.8,
  "test_pages_on_screen.py": 17.3,

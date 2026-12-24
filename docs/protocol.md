@@ -325,15 +325,17 @@ The client id is chosen by the client and is not used as evidence. An `epoch` is
 
 | `op` | Fields | Policy | Server behavior | Broadcast as |
 | --- | --- | --- | --- | --- |
-| `add` | `strokes` | `can_write` | Validates each stroke, ignores IDs that already exist, assigns a new `n` to each stroke. | `add` |
+| `add` | `strokes` | `can_write` | Validates all strokes, ignores IDs that already exist, assigns a new `n` to each stroke. | `add` |
 | `restore` | `strokes` | `can_write` | Same as `add`, but keeps the `n` given in each stroke. | `add` |
-| `update` | `strokes` | `can_write` | Text boxes are merged first; see [Merging text boxes](#merging-text-boxes). Replaces existing strokes with the given full strokes (same `id`), keeping each stroke's `n`. Unknown IDs and unchanged strokes are ignored; invalid strokes are skipped, and an operation with no valid stroke is rejected. The operation carries the result, not a change, so applying it twice changes nothing; senders keep their local copy when their own `update` comes back. Used by the lasso to move and resize ink. | `update`, changed strokes only |
+| `update` | `strokes` | `can_write` | Text boxes are merged first; see [Merging text boxes](#merging-text-boxes). Replaces existing strokes with the given full strokes (same `id`), keeping each stroke's `n`. Unknown IDs and unchanged strokes are ignored. The operation carries the result, not a change, so applying it twice changes nothing; senders keep their local copy when their own `update` comes back. Used by the lasso to move and resize ink. | `update`, changed strokes only |
 | `remove` | `ids` | `can_write` | Removes the listed strokes; unknown IDs are ignored. | `remove` |
 | `mask` | `masks`: `[{id, m}]` | `can_write` | Replaces each stroke's mask with `m`; an empty `m` removes the mask. Unknown IDs and unchanged masks are ignored. | `mask`, changed entries only |
 | `clear` | — | `can_write` and `can_clear` | Removes all strokes. Ignored on an empty board. | `clear` |
 | `meta` | `meta` | `can_edit_meta` | May change `name`, `background`, `layers` and `data`. `data` is merged by key (a key set to null is deleted); the others are replaced. `canvas` cannot change. If `data` contains a key in `protected_data_keys`, the whole operation is rejected. | `meta` with the full resulting `meta` |
 
 An operation that is invalid, rejected by the policy, or changes nothing is not recorded and gets an `ack` without `op`.
+
+An operation is accepted or rejected as a whole. If one stroke of an `add`, `restore` or `update`, or one entry of a `mask`, is invalid, the answer is `invalid` and nothing is applied (servers of version 1.3 and earlier silently skip the invalid strokes and accept the others). A coordinate or mask value above 10^15 in magnitude (`models.MAX_COORD`) is also invalid: beyond it, the page cannot tell neighboring cells apart and the file cannot store the position exactly. The limit is not checked when a file is read. When an operation with several strokes is rejected with `invalid`, the client sends it again as one operation per stroke (`_sendApart` in `net.js`): the valid strokes arrive, and only the invalid one is rejected and removed from this device.
 
 The server applies every stroke and id in an operation; only the 8 MB message limit applies. The front end sends at most 1000 strokes or 2000 ids and about 4 MB per operation (`splitOp` in `ops.js`). A larger step (undoing a clear, moving, pasting or deleting many strokes) is sent as several operations in order and is still undone as one step. Servers up to 1.3 take only the first 2000 strokes and 5000 ids of an operation, so splitting also protects content there.
 
@@ -355,10 +357,10 @@ Stroke fields and limits: [format.md](format.md#stroke-fields). Mask format: [fo
 - **Stacking order.** The server assigns `n` in increasing order; clients draw in ascending `n`. `restore` keeps the original `n`, so undoing an erase restores the previous stacking.
 - **Undo.** Undo and redo run on the client. The client applies the change locally at once and sends the equivalent `remove`, `restore` or `mask`. Undo therefore works offline. Undoing `clear` sends `restore`.
 - **Shape recognition.** A straightened stroke is committed as an ordinary `add` with the same `id` as its live ink; its points lie on the line from the first to the last sample and keep their pressure. The handwritten stroke is never sent unless the user undoes: the client records two undo steps, "added the handwritten stroke" and "replaced it with the line". The first undo sends `remove` for the line and `restore` for the handwritten stroke (new `id`, the line's `n`); the second sends `remove`. No new operation is needed, so older clients follow along.
-- **Order.** Each connection receives `ack` and `op` messages in increasing `seq` order. When an `update` or `mask` from another device arrives, local changes to the same stroke that have no `ack` yet are therefore later in the order: the client applies the received operation and then its own changes again, so that all devices end up equal.
+- **Order.** Each connection receives `ack` and `op` messages in increasing `seq` order. When an operation from another device arrives, local changes that have no `ack` yet are therefore later in the order: the client applies the received operation and then its own changes again, in order (`settle` in `pad.js`), so that all devices end up equal. The client does not apply its own operations again when they return in an `ack`: the display already contains them, and only the stacking number `n` is taken from an `add`.
 - **Duplicates.** Each `cid` is applied once, also across a restart of the server; when it arrives again it is only acknowledged. Resending an `add` therefore does not bring back content deleted in the meantime, resending a `clear` does not clear what others wrote afterwards, and text that was typed and deleted does not appear twice. The last 5000 accepted on each board (`storage.MAX_CIDS`) are saved in the board file in the same write as the content (see `cids` in [format.md](format.md)), so after a power cut the file has both or neither. An operation that changed nothing counts as accepted; one rejected as `invalid`, `denied` and so on does not. The server also keeps the last 20000 (`APPLIED_HISTORY`) in memory, to answer `pending` for boards that are not loaded or are deleted. The `cid`s in `covers` count as accepted too, but only those made by this client (they start with its client ID) or listed in `pending` on this connection. Exception: on a connection that never sent `pending` (pages up to 1.3), a `cid` that arrives again on the same connection is applied again, because only their second pass is in order.
 - **Old connections.** Operations written to a connection just before the network failed can arrive after the client has moved to a new connection. From the moment a `hello` or `open` lists a `cid` in `pending` and the server has not applied it, only that new connection may deliver it; from any other it gets `"rejected":"stale"` and is not applied. After that connection closes, the `cid` must be delivered by a connection that lists it again. A client that receives `stale` on the connection it is using (for example because another tab listed the same item) keeps the item, reconnects once, lists it again and sends it. Broadcasts leave out the sending connection, not the device, so a device's new connection hears about changes applied from its old one.
-- **Invalid data.** Invalid values are dropped or clamped (see [format.md](format.md#stroke-fields)). One invalid message never closes the connection.
+- **Invalid data.** Invalid values such as a color or a width become the default or are clamped; if points, text or an ID are invalid, the whole operation is rejected (see [format.md](format.md#stroke-fields)). One invalid message never closes the connection.
 - **Long strokes.** A stroke over 20000 points is dropped as a whole, not truncated. The client splits a longer stroke at commit (`stroke.js` `splitLongStroke`, `MAX_STROKE_POINTS` = 20000): adjacent pieces share one sample point, all ends are round, no `cut` is set, the pieces are sent in one `add` and undone as one step.
 - **Full masks.** `mask` carries the complete current mask of each stroke, not a delta. A full mask is correct after reconnection and under any delivery order.
 - **Erase batching.** During an erase drag the client collects operations and sends them once per animation frame, in the order `remove`, `restore`, `mask`.
@@ -403,12 +405,12 @@ The server answers every `op` message with exactly one `ack` to the sender; `boa
 | Case | `ack` |
 | --- | --- |
 | Accepted | `{"t":"ack","cid":…,"board":…,"seq":<new seq>,"op":<normalized op with seq>}` |
-| No change | `{"t":"ack","cid":…,"board":…,"seq":<current seq>}` |
-| This `cid` was already applied | The same with `seq` 0, because changes by others may still be on their way |
+| No change | `{"t":"ack","cid":…,"board":…,"seq":0}`; changes by others may still be on their way, so the client must not count them as received |
+| This `cid` was already applied | The same |
 | Invalid | The same plus `"rejected":"invalid"` |
 | Not allowed by the policy, or read-only connection | The same plus `"rejected":"denied"` |
 | Read-only board | The same plus `"rejected":"locked"` |
-| Being resent by the client on another connection | The same with `seq` 0, plus `"rejected":"stale"` |
+| Being resent by the client on another connection | The same plus `"rejected":"stale"` |
 | Deleted board, or an `epoch` of an earlier, deleted board with the same ID | The same plus `"rejected":"deleted"`; the deleted board is not loaded or written back because of it |
 | Server error while handling | The same plus `"rejected":"error"` |
 
@@ -430,11 +432,22 @@ The client records the last `seq` and `epoch` it received and sends them in `hel
 | The opened board is the requested `board`, `epoch` matches, `since` is an integer ≥ 0, and the history covers every operation after `since` | `sync` with the missing operations (empty if none) |
 | Any other case: different board, different `epoch`, missing `since`, or history no longer covers `since` | `init` with the full board |
 
-A new `epoch` is generated each time the server process loads a board into memory. Its form is `<random>.<time issued>.<board mark>-<signature>`: the mark is computed from the board ID and its creation time, and the signature from the key of the space (`epoch_key` in `space.json`) and the board id, so only the server can issue and check it. Apart from comparing the marks (`sameBoard` in `net.js`), clients treat it as an opaque string; one without a mark (issued by an older version) counts as the same board. `seq` restarts at 0 after a server restart; without `epoch`, a client with an older, larger `seq` would think the board had not changed. When `epoch` changes, the client receives a full snapshot. If a board stays loaded, opening it replaces an `epoch` older than one day, so the 30 days for late ink count from the last time the board was opened.
+A new `epoch` is generated each time the server process loads a board into memory. Its form is `<random>.<time issued>.<board mark>-<signature>`: the mark is computed from the board ID and its creation time, and the signature from the key of the space (`epoch_key` in `space.json`) and the board id, so only the server can issue and check it. Apart from comparing the marks (`sameBoard` in `net.js`), clients treat it as an opaque string; one without a mark (issued by an older version) counts as the same board. For a board whose content was moved as a whole, a fourth part `.<layout>` comes before the signature; see [Moving the whole content](#moving-the-whole-content). `seq` restarts at 0 after a server restart; without `epoch`, a client with an older, larger `seq` would think the board had not changed. When `epoch` changes, the client receives a full snapshot. If a board stays loaded, opening it replaces an `epoch` older than one day, so the 30 days for late ink count from the last time the board was opened.
 
 A board with no connections and no unsaved changes for a while is unloaded from memory (120 s by default), keeping only `(epoch, seq)`. When it is loaded again it keeps that pair, so a client at the latest `seq` gets an empty `sync`, and a client behind gets `init` because the operation history is gone.
 
 The client updates its last `seq` from `seq` in `init`, `sync` and `switch`, from `op.seq` in `op`, and from `seq` in `ack`.
+
+### Moving the whole content
+
+When a page is inserted into or deleted from a document board, the pages after it move together with their ink (`Hub.replace_board`), the board gets a new `epoch`, and the connections showing it receive `switch`. A device that is offline does not know this, and the coordinates it writes are those before the move. Each move is therefore recorded in `moves` in the metadata (see [format.md](format.md#meta-fields)), and an `epoch` contains the layout at the time it was issued:
+
+- **Server:** if the `epoch` of an `op` belongs to an earlier layout, the moves made since then are applied to the operation in order, before it is merged and applied. Each stroke of an `add`, `restore` or `update` moves according to the center of its bounding box; a `mask` follows its stroke; a text box whose text changed but whose position did not moves according to its position in `base`. `remove`, `clear` and `meta` are unchanged.
+- **Client:** when a snapshot arrives, operations without an `ack` are converted to the new layout and get the new `epoch`, so they appear on their original page immediately (`_carryPending` in `net.js`).
+- Ink written on a page that was deleted is kept at the same place on the page that replaced it, or moves to the previous page if the last page was deleted.
+- Without an `epoch`, or with an unknown layout (older than the last 40 moves), coordinates are unchanged. An `epoch` without a fourth part counts as issued before any move. The server converts operations from older pages too, if they carry an `epoch`.
+
+The two implementations (`moves.py`, `web/moves.js`) are both checked against `packages/inksync/tests/fixtures/moves.json`.
 
 ## Read-only boards
 

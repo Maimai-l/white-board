@@ -97,10 +97,12 @@ def test_ops_since_returns_delta_or_none():
     assert runtime.ops_since(1) is None
 
 
-def test_invalid_stroke_does_not_break_the_batch():
+def test_an_invalid_stroke_rejects_the_whole_operation():
+    """整条收或整条拒：悄悄少收一笔，发送的那台还显示着它（docs/backlog/033 的 A17）。"""
     runtime = make_runtime()
-    op = apply(runtime, {"op": "add", "strokes": [{"id": "bad id"}, stroke("ok")]})
-    assert [s["id"] for s in op["strokes"]] == ["ok"]
+    assert apply(runtime, {"op": "add", "strokes": [{"id": "bad id"}, stroke("ok")]}) is None
+    assert runtime.strokes == {}
+    assert apply(runtime, {"op": "add", "strokes": [stroke("ok")]}) is not None
 
 
 def test_hub_board_switching(tmp_path):

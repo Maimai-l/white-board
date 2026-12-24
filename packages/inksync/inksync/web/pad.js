@@ -31,7 +31,8 @@ import { BoardState } from "./boardstate.js";
 import { Cache, Journal, Views } from "./cache.js";
 import { InputController } from "./input.js";
 import { LocalTransport, Net, sameBoard } from "./net.js";
-import { splitOp } from "./ops.js";
+import { layoutIn } from "./moves.js";
+import { patchMeta, replaySteps, splitOp } from "./ops.js";
 import { PerfMonitor } from "./perf.js";
 import { connectShell, disconnectShell } from "./shell.js";
 import { Renderer } from "./renderer.js";
@@ -55,6 +56,25 @@ const SNAP_MS = 180;
 const REMOTE_LIVE_TTL = 5000;
 // 笔还按着时别的设备换了白板：等这一笔写完再换。这么久没有新的采样就当抬笔的信号丢了，见 receive
 const LIFT_LOST = 3000;
+
+/** 一笔画到板上用的一份：和待发队列、和别的消息不共用遮罩（橡皮会原地改它）。 */
+function shownStroke(stroke) {
+  const out = { ...stroke };
+  if (out.m && out.m.length) out.m = out.m.map((chain) => chain.slice());
+  else delete out.m;
+  return out;
+}
+
+const sameList = (a, b) => a === b || (!!a && !!b && a.length === b.length && a.every((value, i) => value === b[i]));
+
+/** 两份画出来是不是一样（不看层叠序号）。 */
+function sameStroke(a, b) {
+  if (["tool", "color", "w", "x", "fs"].some((key) => a[key] !== b[key])) return false;
+  if ((a.cut || 0) !== (b.cut || 0) || !a.aw !== !b.aw) return false;
+  if (!sameList(a.p, b.p) || !sameList(a.b || [], b.b || []) || !sameList(a.br || [], b.br || [])) return false;
+  const [one, two] = [a.m || [], b.m || []];
+  return one.length === two.length && one.every((chain, i) => sameList(chain, two[i]));
+}
 
 /** 画布和各层（文档的每一页）摆得一样。 */
 function sameLayout(a, b) {
@@ -164,6 +184,10 @@ export class InkPad {
     this.net.onOutboxChange = (added) => {
       if (added && !added.transient) this.journal.add(added);
       this.saveCache();
+    };
+    // 攒着没发的擦除是照现在的内容擦的：换上新内容之前先进待发队列
+    this.net.beforeSnapshot = () => {
+      if (this.eraseFlush) this.flushErase();
     };
 
     this.input = new InputController({
@@ -800,22 +824,14 @@ export class InkPad {
    */
   setMeta(patch) {
     if (this.locked || !this.caps.meta || !patch) return;
-    const meta = { ...this.state.meta };
-    for (const key of ["name", "background", "layers"]) {
-      if (key in patch) meta[key] = patch[key];
-    }
-    if (patch.data && typeof patch.data === "object") {
-      const data = { ...(meta.data || {}) };
-      for (const [key, value] of Object.entries(patch.data)) {
-        if (value === null) delete data[key];
-        else data[key] = value;
-      }
-      meta.data = data;
-    }
+    this.showMeta(patchMeta(this.state.meta, patch));
+    this.sendOp({ op: "meta", meta: patch });
+  }
+
+  showMeta(meta) {
     this.state.meta = meta;
     this.emit("meta", meta);
     this.renderer.requestFull();
-    this.sendOp({ op: "meta", meta: patch });
   }
 
   setTool(tool) {
@@ -864,6 +880,7 @@ export class InkPad {
         this.onMessage(msg);
       } catch (err) {
         reportError("pad.release 处理消息出错", { t: msg.t, message: String(err) });
+        this.net.astray = true; // 序号已经过了这一条，下次连上取整块，和 net._deliver 一样
       }
     }
   }
@@ -1002,7 +1019,8 @@ export class InkPad {
     // 同一块白板整块换过内容（文档板插入、删除空白页，笔迹挪了位置），或者删掉重建过：本地的撤销记录对不上了，
     // 清掉。只看 epoch 变没变不行：服务端重启、白板开了一天以上也会换，内容却没有动
     const replaced = !switched && msg.epoch !== this.boardEpoch
-      && (!sameLayout(msg.board, this.state.meta) || !sameBoard(msg.epoch, this.boardEpoch));
+      && (!sameLayout(msg.board, this.state.meta) || !sameBoard(msg.epoch, this.boardEpoch)
+        || layoutIn(msg.epoch) !== layoutIn(this.boardEpoch));
     this.net.boardId = msg.board.id;
     this.net.lastSeq = msg.seq || 0;
     if (msg.epoch) this.net.epoch = msg.epoch;
@@ -1034,11 +1052,11 @@ export class InkPad {
     else this.admitted = !!this.target.readonly;
     if (msg.caps) this.setCaps(msg.caps, this.admitted);
     if (msg.board) this.setLocked(msg.board.id, msg.locked);
-    if (msg.board) {
-      this.state.meta = msg.board;
-      this.emit("meta", msg.board);
-    }
-    for (const op of msg.ops || []) this.applyOp(op, { remote: true });
+    const meta = msg.board && this.withPendingMeta(msg.board);
+    if (meta) this.showMeta(meta);
+    for (const op of msg.ops || []) this.applyOp(op);
+    // 补发的操作里是当时的白板信息，不走操作改的（在白板库里改名）只在 msg.board 里
+    if (meta && (msg.ops || []).some((op) => op.op === "meta")) this.showMeta(meta);
     this.renderer.requestFull();
     // 先贴回没发出去的再通知。文字框在应用上面那些操作时已经合过了（settleBoxes）
     this.reapplyPending("skip");
@@ -1087,8 +1105,7 @@ export class InkPad {
       for (const [id, box] of settled) this.putBox(id, box);
       return;
     }
-    for (const item of this.net.outbox) {
-      if (item.held === "deleted" || (item.board && item.board !== this.state.id)) continue;
+    for (const item of this.pendingHere()) {
       const ids = new Set(boxes === "raw" ? [] : Object.keys(item.base || {}));
       if (boxes === "merge") {
         for (const id of ids) if (this.firstStep(id) === item) this.rebaseHistory(id, this.state.byId.get(id));
@@ -1108,10 +1125,7 @@ export class InkPad {
   settleBox(id, box, acked = false) {
     this.rebaseHistory(id, box, acked);
     let next = box;
-    for (const item of this.net.outbox) {
-      if (item.held === "deleted" || (item.board && item.board !== this.state.id)) continue;
-      next = applyStep(next, item, id, this.net.merges);
-    }
+    for (const item of this.pendingHere()) next = applyStep(next, item, id, this.net.merges);
     this.putBox(id, next);
   }
 
@@ -1204,91 +1218,148 @@ export class InkPad {
     if (this.target.follow && !this.transient) this.cache.setLast(meta.id);
   }
 
+  /**
+   * 把一个操作算到显示的内容上。``context.local``：这台自己还没收到回执的，照样子贴上（applyPending）；
+   * 否则是服务端做完的。``context.mine``：是这条连接发出去的那一步的回执；``context.own``：这台发的，但不是回执。
+   *
+   * 屏幕上的一直是「服务端上的，再算上这台没收到回执的几步」（见 settle）。
+   */
   applyOp(op, context = {}) {
     if (!op) return;
+    if (context.local) this.applyLocal(op);
+    else this.applyServed(op, context);
+  }
+
+  applyLocal(op) {
     switch (op.op) {
-      case "add": {
-        const strokes = op.strokes.map((s) => ({ ...s }));
-        const { added, reordered } = this.state.add(strokes);
-        for (const stroke of strokes) this.dropRemoteLive(stroke.id);
-        if (reordered) this.renderer.requestFull();
-        else for (const stroke of added) this.renderer.drawCommitted(stroke);
+      case "add":
+      case "restore":
+        this.state.add((op.strokes || []).map(shownStroke));
         break;
-      }
       case "remove":
         this.state.remove(op.ids || []);
-        this.renderer.requestFull();
         break;
       case "update":
-        // 和遮罩一样：自己发出去的不再盖回来，本地是这些改动的权威（拖动中连着发好几次时，
-        // 晚到的回执会把选区拽回半路）
-        if (context.mine) break;
-        this.state.update((op.strokes || []).map((s) => ({ ...s })));
-        if (!context.local) this.keepPending((op.strokes || []).map((s) => s && s.id));
-        this.renderer.requestFull();
+        this.state.update((op.strokes || []).map(shownStroke));
         break;
       case "clear":
         this.state.clear();
-        this.renderer.requestFull();
         break;
-      case "restore": {
-        this.state.add((op.strokes || []).map((s) => ({ ...s })));
-        this.renderer.requestFull();
+      case "mask":
+        for (const entry of op.masks || []) this.setMask(entry);
         break;
-      }
-      case "mask": {
-        // 自己发出去的遮罩不要再盖回来。发的是全量，而回执回到手里时本地往往
-        // 已经又擦了几下——照盖就是拿旧快照覆盖新状态，擦掉的点白丢，而且
-        // 下一段胶囊接不回去，链断开、断口处细成一道脖子。实测一次连续拖动、
-        // 120 个采样，本该是一条链，盖回来之后变成 60 条、回执再慢一点变成
-        // 24 条且只剩 52 个点。看上去就是擦痕一节一节，像一串香肠。
-        //
-        // 本地是自己这些改动的权威：发之前就已经原样应用过了。服务端只会在
-        // 超出上限时改写遮罩，而上限已经放在前端上限之上（models.py 的
-        // MAX_MASK_SEGMENTS，tests/test_models.py 里钉着），正常擦不到。
-        if (context.mine) break;
-        for (const entry of op.masks || []) {
-          const stroke = this.state.byId.get(entry.id);
-          if (!stroke) continue;
-          if (entry.m && entry.m.length) stroke.m = entry.m.map((c) => c.slice());
-          else delete stroke.m;
-        }
-        if (!context.local) this.keepPending((op.masks || []).map((entry) => entry && entry.id));
-        this.renderer.requestFull();
-        break;
-      }
       case "meta":
-        this.state.meta = op.meta;
-        this.emit("meta", op.meta);
-        this.renderer.requestFull();
+        // 待发的只有改了的那几项，不是整份信息：当成整份用，页面就认不出自己是哪块白板了
+        this.showMeta(patchMeta(this.state.meta, op.meta));
         break;
       default:
         return;
     }
-    if (context.local) return;
-    // 自己的回执也要：删掉、撤销回来、再改字，前两步的回执到时框会先没、再变回撤销出来的那份
-    this.settleBoxes(op, context.own || context.mine);
+    this.renderer.requestFull();
+  }
+
+  setMask({ id, m }) {
+    const stroke = this.state.byId.get(id);
+    if (!stroke) return;
+    if (m && m.length) stroke.m = m.map((chain) => chain.slice());
+    else delete stroke.m;
+  }
+
+  applyServed(op, { mine = false, own = false } = {}) {
+    // 攒着没发的擦除已经显示出来了，先放进待发队列，下面才算得上
+    if (!mine && this.eraseFlush) this.flushErase();
+    switch (op.op) {
+      case "meta":
+        this.showMeta(this.withPendingMeta(op.meta));
+        break;
+      case "add":
+        for (const stroke of op.strokes) this.dropRemoteLive(stroke.id);
+        if (mine) this.renumber(op.strokes);
+        else this.settle(op.strokes.map((stroke) => [stroke.id, stroke]));
+        break;
+      // 这台自己的回执不动画面：改动早就显示了，这一步从「没回执的」变成「服务端上的」，加起来不变。写完一笔、
+      // 回执还没到时又改了它，有的改动还没进待发队列（这一帧擦掉的、套索正拖着的），从服务端的那份重算就没了。
+      // 照着做反而会错：擦掉、撤销、再挪动，擦掉的回执一到，撤销回来又挪过的那一笔就没了。遮罩和挪动发的是
+      // 全量，回执到时本地往往又擦、又拖了几下，盖回来就是拿旧的盖掉新的（擦痕一节一节，选区拽回半路）。
+      // 服务端做出来和发去的不一样时：层叠序号见 renumber，文字框在 settleBoxes 和 onAck 里
+      case "remove":
+        if (!mine) this.settle((op.ids || []).map((id) => [id, null]));
+        break;
+      case "clear":
+        if (!mine) this.settle([...this.state.byId.keys()].map((id) => [id, null]));
+        break;
+      case "update":
+        if (!mine) this.settle((op.strokes || []).map((stroke) => [stroke.id, stroke]));
+        break;
+      case "mask":
+        if (mine) break;
+        this.settle((op.masks || []).map(({ id, m }) => {
+          const shown = this.state.byId.get(id); // 遮罩里没有笔画本身，显示着的点是对的
+          return [id, shown ? { ...shown, m } : null];
+        }));
+        break;
+      default:
+        return;
+    }
+    // 自己的回执也要：删掉、撤销回来、再改字，前两步的回执到时要在撤销出来的那份上接着算
+    this.settleBoxes(op, own || mine);
     this.saveCache();
   }
 
+  /** 这台写的几笔有了正式的层叠序号。已经不在板上的（写完又擦了）不管。 */
+  renumber(strokes) {
+    const { reordered } = this.state.add(strokes.filter(({ id }) => this.state.byId.has(id)));
+    if (reordered) this.renderer.requestFull();
+  }
+
   /**
-   * 别的设备改了这些笔画，而这台也改了、还没收到回执：服务端先收到的是对方的，后收到的是这台的，
-   * 最后算数的是这台的。把还没确认的这几步按原来的顺序再盖一遍，不然所有设备都停在这台改成的样子，
-   * 只有这台自己停在对方的样子上（自己的回执不盖回来，见 update 和 mask）。
+   * 服务端上这几笔现在是 ``served``（``[编号, 整笔或 null]``）：再算上这台没收到回执的几步，换成算出来的样子。
+   * 没回执的几步在服务端那边排在它后面，最后算数的就是这个结果。
+   *
+   * 有没回执的改动的文字框不在这里算（见 settleBoxes），只对一下层叠序号。
    */
-  keepPending(ids) {
-    const touched = new Set(ids);
-    for (const { board, op, base } of this.net.outbox) {
-      if (board && board !== this.state.id) continue;
-      if (op.op === "update") {
-        // 文字框另外合，见 settleBoxes
-        const strokes = (op.strokes || []).filter(({ id }) => touched.has(id) && !(base && base[id]));
-        if (strokes.length) this.applyOp({ op: "update", strokes }, { local: true });
-      } else if (op.op === "mask") {
-        const masks = (op.masks || []).filter((entry) => touched.has(entry.id));
-        if (masks.length) this.applyOp({ op: "mask", masks }, { local: true });
+  settle(served) {
+    const boxes = this.pendingBoxes();
+    const now = new Map();
+    const numbered = [];
+    for (const [id, stroke] of served) {
+      if (!boxes.has(id)) now.set(id, stroke);
+      else if (stroke && this.state.byId.has(id)) numbered.push({ ...this.state.byId.get(id), n: stroke.n });
+    }
+    replaySteps(now, this.pendingHere().map((item) => item.op));
+    const added = [];
+    const changed = [];
+    const gone = [];
+    for (const [id, stroke] of now) {
+      const shown = this.state.byId.get(id);
+      if (!stroke) {
+        if (shown) gone.push(id);
+      } else if (!shown) {
+        added.push(shownStroke(stroke));
+      } else {
+        if (typeof stroke.n === "number" && stroke.n !== shown.n) numbered.push({ ...shown, n: stroke.n });
+        if (!sameStroke(shown, stroke)) changed.push(shownStroke(stroke));
       }
     }
+    if (gone.length) this.state.remove(gone);
+    if (changed.length) this.state.update(changed);
+    const { added: drawn, reordered } = this.state.add([...numbered, ...added]);
+    if (gone.length || changed.length || reordered) this.renderer.requestFull();
+    else for (const stroke of drawn) this.renderer.drawCommitted(stroke);
+  }
+
+  /** 这块白板上没收到回执的几项。白板已经删掉的不算。 */
+  pendingHere() {
+    return this.net.outbox.filter(({ held, board }) => held !== "deleted" && (!board || board === this.state.id));
+  }
+
+  /** ``meta``：服务端上的白板信息。算上这台没收到回执的改动。 */
+  withPendingMeta(meta) {
+    let out = meta;
+    for (const { op } of this.net.outbox.filter(({ board }) => !board || board === meta.id)) {
+      if (op.op === "meta") out = patchMeta(out, op.meta);
+    }
+    return out;
   }
 
   onRemoteLive(msg) {
@@ -1463,9 +1534,10 @@ export class InkPad {
     }
     const started = performance.now();
     // 几种时候这份缓存不带序号，回来时取整块：等这一笔写完再换白板时，net 记的已经是下一块的；改掉、删掉的
-    // 文字框，还有清空，没有回执时，回执可能在换走之后才到，服务端上的不一定是这里的样子
+    // 文字框，还有清空，没有回执时，回执可能在换走之后才到，服务端上的不一定是这里的样子；有消息没处理成时，
+    // 序号已经过了那一条，照着补差量会永远少它
     const unsure = (item) => item.board === this.state.id && (item.base || item.op.op === "clear");
-    const behind = !!this.waiting || this.net.outbox.some(unsure);
+    const behind = !!this.waiting || this.net.astray || this.net.outbox.some(unsure);
     const payload = {
       meta: this.state.meta,
       strokes: this.state.strokes.map(plainStroke),
