@@ -336,7 +336,7 @@ def test_deleting_a_folder_keeps_the_boards(browser, server):
     mac.click(folder_row(folder), button="right")
     menu_pick(mac, "删除文件夹")
     assert mac.locator(".dialog.ask .ask-text").inner_text() == "删除这个文件夹"
-    assert mac.locator(".dialog.ask .ask-note").inner_text() == "里面的白板会留在全部白板中"
+    assert mac.locator(".dialog.ask .ask-note").inner_text() == "其中的白板将保留在全部白板中"
     mac.click('.dialog button[title="删除"]')
     mac.wait_for_selector(folder_row(folder), state="detached")
     assert [b["folder"] for b in mac.evaluate("() => __t.boards()")] == [""]  # 那一块还在，不归在哪个文件夹里
@@ -480,7 +480,7 @@ def test_trash_restore_and_delete_forever(browser, server):
     for page in (mac, ipad):
         page.wait_for_function("(id) => !__t.boards().some(b => b.id === id)", arg=second)
     assert [meta["id"] for meta in server.hub.store.list_metas()] == [first]
-    mac.wait_for_selector('.gallery-empty:has-text("回收站是空的")')
+    mac.wait_for_selector('.gallery-empty:has-text("回收站为空")')
 
 
 def test_empty_trash(browser, server):

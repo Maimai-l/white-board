@@ -348,7 +348,7 @@ def test_ink_for_a_board_deleted_meanwhile_is_reported_after_a_refresh(browser, 
     mac.evaluate("(id) => __t.purgeBoard(id)", old)
     mac.wait_for_function("(id) => !__t.boards().some((board) => board.id === id)", arg=old)
     ipad.reload()
-    ipad.wait_for_selector(f'{UNSENT}:has-text("那块白板已经彻底删除")')
+    ipad.wait_for_selector(f'{UNSENT}:has-text("原来的白板已永久删除")')
     assert stroke_count(mac) == 0
 
 

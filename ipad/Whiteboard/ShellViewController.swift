@@ -462,7 +462,7 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
             guard let self = self, self.presentedViewController == nil else { return }
             let failed = self.alert(
                 title: "无法打开 TrollStore",
-                message: "在 TrollStore 的设置中打开 URL Scheme，外壳下次回到前台时会再更新。"
+                message: "在 TrollStore 的设置中打开 URL Scheme\n外壳回到前台时将再次更新"
             )
             self.present(failed, animated: true)
             // 打不开就算没试过：用户打开 URL Scheme 之后回到外壳，直接再装
@@ -474,9 +474,9 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
         guard presentedViewController == nil else { return }
         // alpha 之间版本号相同，只是外壳的源码变了：不说「更新到 1.3.0」这种和自己一样的版本号
         let title = ShellVersion.isNewer(version, than: ShellVersion.current) ? "可以更新到 \(version)" : "外壳有新版本"
-        let message = retry ? "上次自动更新没有装上。点「更新」再装一次，TrollStore 里有报错的话发回截图。" : nil
+        let message = retry ? "上次自动更新未完成安装\nTrollStore 显示错误时请发回截图" : nil
         let dialog = UIAlertController(title: title, message: message, preferredStyle: .alert)
-        dialog.addAction(UIAlertAction(title: "以后再说", style: .cancel) { [weak self] _ in
+        dialog.addAction(UIAlertAction(title: "稍后", style: .cancel) { [weak self] _ in
             self?.updates.decline()
         })
         dialog.addAction(UIAlertAction(title: "更新", style: .default) { [weak self] _ in

@@ -53,9 +53,9 @@ def test_a_file_that_cannot_be_opened_gives_one_message(browser, server):
     mac = open_mac(browser, server.port)
     bad = base64.b64encode(b"this is not a pdf").decode()
     mac.evaluate(DROP_FILE, ["坏掉的.pdf", "application/pdf", bad])
-    mac.wait_for_selector('.notice:not(.leaving):has-text("打不开 坏掉的.pdf")')
+    mac.wait_for_selector('.notice:not(.leaving):has-text("无法打开 坏掉的.pdf")')
     mac.wait_for_function("() => document.querySelectorAll('.notice:not(.leaving)').length === 1")
-    assert mac.locator(".notice:not(.leaving)").inner_text() == "打不开 坏掉的.pdf"
+    assert mac.locator(".notice:not(.leaving)").inner_text() == "无法打开 坏掉的.pdf"
 
 
 def pdf_base64(pages):
@@ -80,7 +80,7 @@ def test_a_textbook_pdf_dropped_on_the_window_opens(browser, server):
     )
     assert mac.evaluate("() => whiteboard.state.meta.data.doc.pages.length") == 300
     mac.locator('.notice:has-text("正在导入")').wait_for(state="detached")
-    assert mac.locator('.notice:has-text("打不开")').count() == 0
+    assert mac.locator('.notice:has-text("无法打开")').count() == 0
     mac.wait_for_function(
         "() => performance.getEntriesByType('resource').some((e) => /\\/api\\/doc\\/[^/]+\\/0\\?/.test(e.name))",
         timeout=20000,
@@ -130,17 +130,17 @@ def test_at_most_three_messages_and_ordinary_ones_give_way(browser, server):
     shows(page, "二", "三", "四")  # 最早的普通消息让位
 
     say(page, "正在导入 讲义.pdf…", "doc")
-    say(page, "打不开 坏掉的.pdf", "close")
-    shows(page, "四", "正在导入 讲义.pdf…", "打不开 坏掉的.pdf")
+    say(page, "无法打开 坏掉的.pdf", "close")
+    shows(page, "四", "正在导入 讲义.pdf…", "无法打开 坏掉的.pdf")
     say(page, "五")
     say(page, "六")  # 只顶掉普通的，进行中的和出错的留着
-    shows(page, "正在导入 讲义.pdf…", "打不开 坏掉的.pdf", "六")
+    shows(page, "正在导入 讲义.pdf…", "无法打开 坏掉的.pdf", "六")
 
     say(page, "导出失败", "close")
     say(page, "无法拷贝", "close")  # 三条都要看到：等着，不丢
     say(page, "七")
-    shows(page, "正在导入 讲义.pdf…", "打不开 坏掉的.pdf", "导出失败")
-    page.click('.notice:has-text("打不开")')
+    shows(page, "正在导入 讲义.pdf…", "无法打开 坏掉的.pdf", "导出失败")
+    page.click('.notice:has-text("无法打开")')
     shows(page, "正在导入 讲义.pdf…", "导出失败", "无法拷贝")  # 出错的先于普通的
     page.click('.notice:has-text("导出失败")')
     shows(page, "正在导入 讲义.pdf…", "无法拷贝", "七")
@@ -153,9 +153,9 @@ def test_the_result_of_an_import_is_not_lost_behind_other_messages(browser, serv
     for text in ("第一个错误", "第二个错误", "第三个错误"):
         say(page, text, "close")
     page.evaluate("() => { window.importing = __t.saying('正在导入 讲义.pdf…', 'doc'); }")
-    page.evaluate("() => void importing.update('打不开 讲义.pdf', 'close', 600000)")
+    page.evaluate("() => void importing.update('无法打开 讲义.pdf', 'close', 600000)")
     page.click('.notice:has-text("第一个错误")')
-    shows(page, "第二个错误", "第三个错误", "打不开 讲义.pdf")
+    shows(page, "第二个错误", "第三个错误", "无法打开 讲义.pdf")
 
 
 def phones(count):
@@ -178,7 +178,7 @@ def test_many_devices_leaving_at_once_are_one_message(browser, server):
     shows(page, "教室里的第 2 台 iPad 已连接")  # 断开又连回来：不再说它断开了
 
 
-LONG = "打不开 " + "二〇二六年秋季学期高等数学期中复习提纲和历年真题" * 2 + ".pdf"
+LONG = "无法打开 " + "二〇二六年秋季学期高等数学期中复习提纲和历年真题" * 2 + ".pdf"
 
 
 @pytest.mark.parametrize("dialog", ["confirm", "export"])

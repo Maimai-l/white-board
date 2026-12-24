@@ -574,7 +574,7 @@ def test_the_trash_has_its_note_and_button_above_the_boards(browser, make_server
     cancel, yes = box(mac, '.dialog button:has-text("取消")'), box(mac, '.dialog button:text-is("清空")')
     assert cancel["width"] == yes["width"] == 110 and cancel["height"] == yes["height"] == 28
     mac.click('.dialog button:text-is("清空")')
-    mac.wait_for_selector(f'{LIBRARY} main :text-is("回收站是空的")')
+    mac.wait_for_selector(f'{LIBRARY} main :text-is("回收站为空")')
     # 空了以后这一条和按钮都没有了
     assert mac.locator(empty).count() == 0
     assert mac.locator(f'{LIBRARY} main :text-is("白板会在 30 天后永久删除")').count() == 0
@@ -582,7 +582,7 @@ def test_the_trash_has_its_note_and_button_above_the_boards(browser, make_server
 
 def test_an_empty_folder_says_so_in_the_middle(browser, make_server):
     mac = library(browser, make_server(prepare=seeded(folders=("物理", "数学", "化学"))), nav="化学")
-    text = box(mac, f'{LIBRARY} main :text-is("这个文件夹是空的")')
+    text = box(mac, f'{LIBRARY} main :text-is("文件夹为空")')
     button = f'{LIBRARY} main .gallery-empty button:has-text("新建白板")'
     shape = box(mac, button)
     assert abs(text["x"] + text["width"] / 2 - 750) <= 2 and 270 <= text["y"] <= 330

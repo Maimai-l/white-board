@@ -1,7 +1,7 @@
 """界面文字按 docs/ui-text.md 写：不用全角括号和引号，短语里不加标点，不用口语。
 
-扫描页面脚本里的字符串字面量和 HTML 页面里的文字，找出 docs/ui-text.md 不允许的全角符号和明确的口语。
-注释、以及 reportError(…) / reportNote(…) / console.*(…) 的参数是给开发者看的日志，不算界面文字。
+扫描页面脚本里的字符串字面量、HTML 页面里的文字和 iPad 外壳（Swift）里的字符串，找出 docs/ui-text.md 不允许的全角符号和明确的口语。
+注释、以及 reportError(…) / reportNote(…) / console.*(…) / NSLog(…) 的参数是给开发者看的日志，不算界面文字。
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ SCRIPTS = sorted((WEB / "static" / "js").glob("*.js")) + sorted(
     (ROOT / "packages" / "inksync" / "inksync" / "web").glob("*.js")
 )
 PAGES = sorted(WEB.glob("*.html"))
+SHELL = sorted((ROOT / "ipad" / "Whiteboard").glob("*.swift"))
 
 # 括号和引号在界面上一律不用；冒号、逗号、句号说明文字写成了一句话，也不用
 FORBIDDEN = re.compile("[「」『』《》（）：，。]")
@@ -37,18 +38,17 @@ COLLOQUIAL = {
     "已经有": "已存在",
     "不对": "不正确",
     "一起换": "同步切换",
+    "彻底删除": "永久删除",
+    "是空的": "为空",
+    "里面的": "其中的",
+    "页里选": "选择前几页",
+    "拆成几份": "拆分",
+    "装上": "安装",
+    "以后再说": "稍后",
 }
 
-# 还没改的口语：(文件, 那一处完整的文字) → 为什么先放过。改掉之后测试会提醒把那一行从这里删掉
-LOST_INK = "claude/lost-ink 正在改 app.js，等它合进 dev 再改"
-WAIVED = {
-    ("whiteboard/web/static/js/app.js", "写的内容会在连上后同步"): LOST_INK,
-    ("whiteboard/web/static/js/app.js", "没能删除空白页"): LOST_INK + "；test_doc_pages.py 等着这句话，要一起改",
-    ("whiteboard/web/static/js/app.js", "没能插入空白页"): LOST_INK,
-    ("whiteboard/web/static/js/app.js", "打不开"): LOST_INK
-    + "；test_messages.py、test_documents.py 等着这句话，要一起改",
-    ("whiteboard/web/static/js/app.js", "打不开这块白板"): LOST_INK,
-}
+# 暂时放过的口语：(文件, 那一处完整的文字) → 为什么。改掉之后测试会提醒把那一行从这里删掉
+WAIVED: dict[tuple[str, str], str] = {}
 
 # 正则字面量不扫（page-range.js 的分隔符要认用户敲的全角逗号和顿号），所以不需要例外名单。
 
@@ -199,6 +199,19 @@ def interface_texts() -> list[tuple[str, int, str]]:
         for line, script in parser.scripts:
             texts += [(line + ln - 1, t) for ln, t in script_texts(script)]
         found += [(str(path.relative_to(ROOT)), line, text.strip()) for line, text in texts]
+    for path in SHELL:
+        name = str(path.relative_to(ROOT))
+        found += [(name, line, text.strip()) for line, text in swift_texts(path.read_text(encoding="utf-8"))]
+    return found
+
+
+def swift_texts(source: str) -> list[tuple[int, str]]:
+    """外壳里不是日志的字符串：(行号, 文字)。注释和 NSLog 那几行不算；外壳的代码里一条 NSLog 都写在一行。"""
+    found = []
+    for number, line in enumerate(source.splitlines(), 1):
+        if line.lstrip().startswith("//") or "NSLog(" in line:
+            continue
+        found += [(number, text) for text in re.findall(r'"((?:[^"\\]|\\.)*)"', line)]
     return found
 
 
@@ -245,6 +258,16 @@ def test_logs_and_comments_may_be_colloquial():
     texts = [("a.js", line, text) for line, text in script_texts(source)]
     assert "无法打开" in [text for _, _, text in texts]
     assert colloquial(texts, {}) == ([], [])
+
+
+def test_the_ipad_shell_is_checked_too_but_not_its_log():
+    source = """// 打不开就算了
+        NSLog("打不开 %@，再试", name)
+        alert(title: "打不开 \\(name)", message: "点「更新」")"""
+    texts = [("Shell.swift", line, text) for line, text in swift_texts(source)]
+    assert [(line, text) for _, line, text in texts] == [(3, "打不开 \\(name)"), (3, "点「更新」")]
+    assert len(colloquial(texts, {})[0]) == 1 and FORBIDDEN.search(texts[1][2])
+    assert any(name.endswith("ShellViewController.swift") for name, _, _ in interface_texts())
 
 
 def test_a_waiver_covers_one_text_in_one_file_and_is_reported_once_it_is_unused():
