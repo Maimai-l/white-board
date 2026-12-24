@@ -69,3 +69,4 @@
   要测存不下，在页面里数写进去的字节、超过就 `transaction.abort()`（`tests/e2e/test_feedback_ui.py` 的 `ALMOST_FULL`）。
 - **Playwright 的 WebKit 不拦手势之外的拷贝**：点按之后等 6 秒再 `execCommand("copy")` 照样成功，Chromium 会拒绝。
   真的 WKWebView（macOS 14.5）连一次本机请求之后都拒绝：和拷贝有关的要在测试 Mac 的真窗口里试。
+- **数截图上的墨迹时，浅灰也要算。** 细笔画落在两行像素之间会画成浅灰，换一套字体就数错（CI 上把一个「字」数成两行，本地没有）。
