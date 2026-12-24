@@ -1,7 +1,7 @@
 ### Changed
 
-- Documents: Pages of a PDF are drawn in a separate process that uses about 40 MB of memory. It starts with the first PDF and exits after 10 minutes without use.
-- Documents: Drawing a PDF page stops after 30 seconds, or after 120 seconds during an export. The page then stays empty.
+- Documents: Pages of a PDF are drawn in a separate process that uses about 40 MB of memory. It starts when first needed and exits after 10 minutes without use.
+- Documents: Drawing a PDF page stops after 30 seconds, or after 120 seconds during an export. The page then stays empty, or the export fails.
 
 ### Fixed
 
