@@ -726,12 +726,16 @@ def test_names_sort_with_numbers_by_their_size(browser, make_server, device):
     assert page.locator('.lib-side [data-nav^="folder:"] .lib-nav-label').all_inner_texts() == IN_ORDER
 
     page.click('.lib-side [data-nav="all"]')
-    page.click(".lib-sort")
+    page.click(".lib-sort" if device == "mac" else ".lib-view")
     page.click('.menu .menu-item:has-text("名称")')
     names = page.locator(".lib-scroll [data-board] .board-name")
     seeded = f"JSON.stringify(({SHOWN_NAMES})().filter((n) => {json.dumps(IN_ORDER)}.includes(n)))"  # 不算自带的那一块
     page.wait_for_function(f"() => {seeded} === JSON.stringify({json.dumps(IN_ORDER)})")
-    page.click('.lib-seg [data-view="list"]')
+    if device == "mac":
+        page.click('.lib-seg [data-view="list"]')
+    else:
+        page.click(".lib-view")
+        page.click('.menu .menu-item:has-text("列表")')
     page.wait_for_selector(".lib-table")
     assert [name for name in names.all_inner_texts() if name in IN_ORDER] == IN_ORDER
 

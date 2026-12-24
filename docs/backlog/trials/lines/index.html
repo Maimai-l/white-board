@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>横线上写字试用</title>
+<meta name="claude:search" content="一页带答题横线的试卷，用来比较两种在横线上输入文字的方式：整排横线是一个文本框，或者每行一个文本框。可以用键盘输入，也可以在 iPad 上用 Apple Pencil 书写并转换为文字。">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:light;--p:46px;--blue:#0068d9}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#e9e9ee;color:#1c1c1e;font:17px/1.5 -apple-system,"PingFang SC","Noto Sans SC",system-ui,sans-serif}
+header{position:sticky;top:0;z-index:2;display:flex;justify-content:center;padding:12px;background:#e9e9eef2}
+.seg{display:flex;padding:3px;border-radius:12px;background:#d9d9df}
+.seg button{font:inherit;font-size:16px;min-height:44px;padding:0 18px;border:0;border-radius:9px;background:none;color:#1c1c1e;cursor:pointer}
+.seg button[aria-pressed=true]{background:#fff;color:var(--blue);font-weight:600;box-shadow:0 1px 3px #0002}
+main{max-width:820px;margin:0 auto 40px;padding:44px clamp(20px,6vw,64px) 60px;background:#fff;box-shadow:0 2px 16px #0001}
+h1{margin:0 0 4px;font-size:19px;font-weight:600}
+.q{display:flex;gap:12px;margin:34px 0 10px;font-family:Georgia,"Songti SC",serif;font-size:19px}.q b:last-child{margin-left:auto}
+.note{margin:0;color:#636368;font-size:15px}
+.block{position:relative;background:repeating-linear-gradient(to bottom,transparent 0 calc(var(--p) - 2px),#0000 calc(var(--p) - 2px) calc(var(--p) - 1px),transparent calc(var(--p) - 1px) var(--p))}
+.block::before{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(#8e8e93,#8e8e93) 0 0/100% 1px;background:repeating-linear-gradient(to bottom,transparent 0 calc(var(--p) - 1px),#8e8e93 calc(var(--p) - 1px) var(--p));-webkit-mask:repeating-linear-gradient(to right,#000 0 2px,transparent 2px 6px);mask:repeating-linear-gradient(to right,#000 0 2px,transparent 2px 6px)}
+textarea,input{position:relative;display:block;width:100%;margin:0;padding:0 4px;border:0;border-radius:0;background:none;color:#0a4fb0;font:21px/var(--p) -apple-system,"PingFang SC","Noto Sans SC",system-ui,sans-serif;outline:0;resize:none;overflow:hidden;-webkit-appearance:none;appearance:none}
+/* 字往下坐到线上：行高里字是居中的 */
+textarea,input{top:7px}
+textarea{height:calc(var(--p)*var(--n))}input{height:var(--p)}
+.block:focus-within{box-shadow:0 0 0 2px #0068d933;border-radius:4px}
+[hidden]{display:none!important}
+</style></head><body>
+<header><div class="seg" role="group" aria-label="方式"><button data-m="one" aria-pressed="true">整排一个文本框</button><button data-m="each" aria-pressed="false">每行一个文本框</button></div></header>
+<main><h1>在横线上写字或打字</h1><p class="note">输入内容会保存，用于比较两种方式</p>
+<div id="qs"></div></main>
+<script type="module">
+const Q = [['1', 'State what det A ≠ 0 tells you about the solutions.', '[2]', 5], ['2', 'Explain why the vectors are linearly dependent.', '[3]', 7]];
+const P = 46; let mode = 'one'; const session = Date.now().toString(36), log = [];
+let timer = 0, busy = Promise.resolve();
+function note(t, d) { log.push([Date.now() % 1e8, mode, t, ...d]); clearTimeout(timer); timer = setTimeout(() => { busy = busy.then(() => fetch('/save/lines', { method: 'POST', body: JSON.stringify({ id: session, at: Date.now(), ua: navigator.userAgent, log: log.slice(-400), text: [...document.querySelectorAll('textarea,input')].map(e => e.value) }) })).catch(e => console.warn('save', e)); }, 800); }
+// 整排一个：空行提前放好，笔或指针落在哪一行，字就进哪一行。多出来一行（回车、自动换行）就吃掉下面一个空行
+function fit(t, n) {
+  let guard = 0;
+  while (t.scrollHeight > n * P + 4 && guard++ < 40) {
+    const v = t.value, at = t.selectionStart, line = v.indexOf('\n', at); if (line < 0) break;
+    const rest = v.slice(line + 1).split('\n'), k = rest.indexOf(''); if (k < 0) break; rest.splice(k, 1);
+    t.value = v.slice(0, line) + (rest.length ? '\n' + rest.join('\n') : ''); t.setSelectionRange(at, at);
+  }
+  const lines = t.value.split('\n').length; if (t.scrollHeight <= n * P + 4 && lines < n) { const at = t.selectionStart; let add = n - lines; while (add-- > 0) { const old = t.value; t.value = old + '\n'; if (t.scrollHeight > n * P + 4) { t.value = old; break; } } t.setSelectionRange(at, at); }
+}
+function watch(e, i) {
+  e.spellcheck = false; e.autocapitalize = 'off'; e.setAttribute('autocorrect', 'off');
+  for (const t of ['pointerdown', 'pointerup', 'focus', 'beforeinput', 'compositionstart', 'compositionend']) e.addEventListener(t, (x) => note(t, [i, x.pointerType || x.inputType || '', Math.round(x.offsetY || 0), x.data || '', e.selectionStart]));
+}
+function build() {
+  const box = document.getElementById('qs'); box.textContent = ''; let id = 0;
+  for (const [no, text, mark, n] of Q) {
+    const q = document.createElement('div'); q.className = 'q'; for (const [tag, s] of [['b', no], ['span', text], ['b', mark]]) { const x = document.createElement(tag); x.textContent = s; q.append(x); }
+    const b = document.createElement('div'); b.className = 'block'; b.style.setProperty('--n', n);
+    if (mode === 'one') { const t = document.createElement('textarea'); t.id = 'a' + no; t.setAttribute('aria-label', '第 ' + no + ' 题答案'); t.value = '\n'.repeat(n - 1); watch(t, id++); let comp = 0; t.addEventListener('compositionstart', () => { comp = 1; }); t.addEventListener('compositionend', () => { comp = 0; fit(t, n); }); t.addEventListener('input', () => { if (!comp) fit(t, n); note('value', [t.id, t.value, t.selectionStart]); }); b.append(t); }
+    else for (let k = 0; k < n; k++) { const t = document.createElement('input'); t.id = 'a' + no + '-' + k; t.setAttribute('aria-label', '第 ' + no + ' 题第 ' + (k + 1) + ' 行'); watch(t, id++); t.addEventListener('input', () => note('value', [t.id, t.value, t.selectionStart])); t.addEventListener('keydown', (e) => { const go = e.key === 'Enter' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0; if (go && !e.isComposing) { e.preventDefault(); b.children[k + go]?.focus(); } }); b.append(t); }
+    box.append(q, b);
+  }
+}
+document.querySelector('.seg').onclick = (e) => { const b = e.target.closest('button'); if (!b || b.dataset.m === mode) return; mode = b.dataset.m; for (const x of document.querySelectorAll('.seg button')) x.setAttribute('aria-pressed', x === b); build(); note('mode', [mode]); };
+build();
+</script></body></html>

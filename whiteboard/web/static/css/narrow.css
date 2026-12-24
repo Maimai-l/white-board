@@ -13,16 +13,7 @@
   .gallery.library[data-touch="1"] .lib-main { flex: 0 0 100%; }
   .gallery.library[data-touch="1"]:not([data-side="hidden"]) .lib-main { visibility: hidden; }
   .gallery.library[data-touch="1"][data-side="hidden"] .lib-side { margin-left: -100%; visibility: hidden; transition: margin-left var(--motion), visibility var(--motion); }
-  /* 三行：返回；显示方式、排序、新建；搜索。标题在最下面 */
-  .gallery.library[data-touch="1"] .lib-back { flex: 1 0 calc(100% - 60px); max-width: none; }
-  .gallery.library[data-touch="1"] .lib-head { row-gap: 8px; padding-right: 12px; }
-  .gallery.library[data-touch="1"] :is(.lib-sort, .lib-new) { padding: 0 10px; }
-  .gallery.library[data-touch="1"] .lib-head > .lib-seg { margin-left: 0; }
-  .gallery.library[data-touch="1"] .lib-head > .lib-action { margin-left: auto; }
-  .gallery.library[data-touch="1"] .lib-head .search-box { order: 1; flex: 1 0 100%; max-width: none; }
-  .gallery.library[data-touch="1"] .lib-head > .lib-heading { order: 2; }
   .gallery.library[data-touch="1"] .lib-settings { width: 100%; padding: 12px 0 24px; }
-  .gallery.library[data-touch="1"] .lib-scroll { padding-left: 20px; padding-right: 20px; }
   /* 列表放不下三列：文件夹那一列不要 */
   .gallery.library[data-touch="1"] .lib-row { grid-template-columns: minmax(0, 1fr) auto; }
   .gallery.library[data-touch="1"] .lib-row > :nth-child(2) { display: none; }

@@ -46,6 +46,7 @@ ROUTES = [
     # 正在用的那块白板谁都能看，别的白板要「管理白板」
     ("GET", "/api/doc/{board_id}/text-sizes", "handle_doc_text_sizes", "manage"),
     ("GET", "/api/doc/{board_id}/{index}", "handle_doc_page", "manage"),
+    ("GET", "/api/doc/{board_id}/{index}/text", "handle_doc_text_lines", "manage"),
     ("GET", "/api/export/{board_id}", "handle_doc_export", "export"),
     ("POST", "/api/export/{board_id}", "handle_page_export", "export"),
     ("GET", "/api/export/{board_id}/pages", "handle_export_pages", "export"),
