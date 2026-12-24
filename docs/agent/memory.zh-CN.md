@@ -39,7 +39,7 @@ CLAUDE.md 写的是长期规则；这里记用户给的规则、踩过的坑、�
 - 「等你试」的都由 agent 自己在测试 Mac 上测，不推给用户。只有用户手里的 iPad 才有的（Pencil、TrollStore、iPadOS 15.6）
   才列给用户，合并成一张短清单，每次最多三条。
 - claude 分支的 PR 和合并用户都允许，不用再问。
-- 缺工具自己装，别停下来说没有。
+- 缺工具自己想办法装，别停下来说没有。真要用户的密码时，把其余步骤都备好，只留输密码这一步给他。
 - 测试 Mac 上没有 Xcode：App Store 里现在的版本要 macOS 26.6，旧版要登录 Apple 开发者网站才能下载，sudo 要密码，
   agent 没有这两样。要 iPad 模拟器先用 GitHub 的 macOS 机器（CI 编译外壳用的就是它）。
 - 测试审校（bug 重放和独立审校，docs/design/test-audit.zh-CN.md）只在发正式版前和用户要求时跑。

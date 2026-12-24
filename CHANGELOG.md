@@ -4,7 +4,7 @@ This file lists the notable changes to the board app and to inksync. The section
 
 ## 1.3.2 (unreleased)
 
-## 1.3.1 (2026-12-23)
+## 1.3.1 (2026-12-24)
 
 This version fixes the loss of ink and text on devices that are offline or refreshed, and errors in backups and exported PDF files.
 
