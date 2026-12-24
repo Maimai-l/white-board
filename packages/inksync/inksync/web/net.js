@@ -92,7 +92,7 @@ export class Net {
     this._asks = 0; // 要了几次白板，还没回答
     this._loading = false; // 要了白板，还没给
     this._askedAt = 0; // 什么时候要的
-    this._given = null; // 上次收到的整块或差量：哪块白板、它的 epoch
+    this._given = null; // 上次收到的整块或差量：哪块白板、它的 epoch、白板信息和笔画
     this._handling = false; // 手写板正在换上收到的白板
     this._astray = false; // 有一条消息没处理成，见 _deliver
     this._timer = 0;
@@ -285,7 +285,7 @@ export class Net {
       if (msg.board && msg.board.id) this.boardId = msg.board.id;
       if (msg.epoch) this.epoch = msg.epoch;
       if (kind !== "switch") this._answered(msg);
-      this._given = { board: this.boardId, epoch: this.epoch };
+      this._given = { board: this.boardId, epoch: this.epoch, meta: msg.board, strokes: msg.strokes };
       this._settlePending(msg);
       if (typeof msg.seq === "number") this.lastSeq = msg.seq;
       this._setStatus("online");
@@ -531,6 +531,10 @@ export class Net {
     }
     this.outbox.sort((a, b) => (a.n || 0) - (b.n || 0)); // 读出来之前可能已经写了几笔，那几笔排在后面
     if (this.epoch) this._keepFromNamesake();
+    // 白板的内容先到了、这几项才读出来
+    if (this._given && this._given.board === this.boardId && this.epoch) {
+      this._carryPending({ board: this._given.meta, strokes: this._given.strokes });
+    }
     this._flush();
   }
 

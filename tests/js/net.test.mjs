@@ -615,3 +615,16 @@ test("断线时内容整块挪过：没送到的几步换到现在的版面上�
   assert.deepEqual([add.epoch, mask.epoch], [after, after]); // 服务端不会再挪一次
   assert.deepEqual(net.outbox.map((item) => item.op), [add.op, mask.op]);
 });
+
+test("上次打开页面时写的、内容到了才从本地读出来：也换到现在的版面上", () => {
+  latest().open();
+  const moves = [{ from: "0", to: "beef", at: 100, dy: 824 }];
+  const low = { id: "low", tool: "pen", p: [0, 1324, 1, 10, 1324, 1] };
+  latest().receive({ t: "init", board: { id: "b", moves }, epoch: "q.2.0f0f0f0f.beef-s", seq: 1, strokes: [low], applied: [] });
+  net.restoreOutbox([
+    { cid: "old-1", n: 1, board: "b", epoch: "r.1.0f0f0f0f-s", op: { op: "mask", masks: [{ id: "low", m: [[4, 0, 500, 5, 500]] }] } },
+  ]);
+  const [sent] = latest().sent.filter((msg) => msg.t === "op");
+  assert.deepEqual(sent.op.masks[0].m, [[4, 0, 1324, 5, 1324]]);
+  assert.equal(sent.epoch, "q.2.0f0f0f0f.beef-s");
+});
