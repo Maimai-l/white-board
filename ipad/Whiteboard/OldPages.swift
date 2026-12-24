@@ -117,7 +117,7 @@ final class OldPages: NSObject, WKNavigationDelegate {
     private func move(_ page: URL) async throws {
         try await load(old) { $0.loadHTMLString("<!DOCTYPE html>", baseURL: page) }
         let found = try await run(old, "look", [:])
-        guard found["whiteboard"] as? Bool == true else {
+        guard found["ours"] as? Bool == true else {
             return NSLog("白板外壳：%@ 不是白板留下的，不搬也不删", page.absoluteString)
         }
         if found["legacy"] as? Bool == true { NSLog("白板外壳：%@ 有 1.0 版的库，没有搬，留着", page.absoluteString) }

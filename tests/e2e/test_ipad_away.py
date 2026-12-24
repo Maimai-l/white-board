@@ -323,7 +323,7 @@ def test_the_move_leaves_another_service_alone(browser, make_server, make_app, m
     old, new = blank(context, gate.port), context.new_page()
     new.goto(f"http://127.0.0.1:{app.port}/_app/unsent")
     found = move(old, new, app)
-    assert not found["whiteboard"] and app.unsent() == []
+    assert not found["ours"] and app.unsent() == []
     old.close()
     new.close()
     page = open_app(browser, app, context=context)
@@ -371,14 +371,14 @@ def test_every_released_version_is_recognized_when_moving(browser, make_server):
     for version, left in LEFT_BY.items():
         page.evaluate(FILL, left)
         found = step(page, "look")
-        assert found["whiteboard"], version
+        assert found["ours"], version
         # 1.0 的库另有名字，这一版还不搬（docs/backlog/041 的「以后」）：说一声，不删
         assert (len(found["unsent"]), found["legacy"]) == ((0, True) if version == "1.0" else (1, False)), version
         step(page, "clear")
         assert page.evaluate(DATABASES) == (["whiteboard"] if version == "1.0" else []), version
     page.evaluate(FILL, SERVICE)
     found = step(page, "look")
-    assert (found["whiteboard"], found["unsent"], found["keys"], found["settings"]) == (False, [], [], {})
+    assert (found["ours"], found["unsent"], found["keys"], found["settings"]) == (False, [], [], {})
     step(page, "clear")
     assert page.evaluate(DATABASES) == ["inksync:"]
     page.context.close()

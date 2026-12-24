@@ -130,15 +130,24 @@ const steps = {
     return `${kind()}，${count()} 笔，页面起来到看见 ${Math.round(performance.now())} 毫秒`;
   },
 
-  /** Mac 睡着了，连得上、没有回音：封面用存着的，不等它。a、b 是两块看过的白板。 */
+  /**
+   * 打开白板库，两块看过的白板（a、b）的封面都要出来。先连着 Mac 看一次（covers），再在 Mac 睡着的时候看（asleep）：
+   * 连得上、没有回音，不能一直等它。
+   */
+  async covers() {
+    await sent();
+    return steps.asleep();
+  },
   async asleep() {
     await until("看过的白板", () => count() > 0, 5000);
     await pad.ui.openBoards();
-    const shown = (id) => {
-      const image = document.querySelector(`.board-item[data-board="${id}"] img`);
-      return image && image.complete && image.naturalWidth > 0;
-    };
-    await until("两块的封面", () => shown(a) && shown(b), 12000);
+    for (const id of [a, b]) {
+      const cover = await until(`${id} 的封面`, () =>
+        [...document.querySelectorAll(`.board-item[data-board="${id}"] *`)].find((node) => node.style.backgroundImage.includes("/api/thumb/")));
+      const image = new Image();
+      image.src = cover.style.backgroundImage.slice(5, -2);
+      await Promise.race([image.decode(), new Promise((_, no) => setTimeout(() => no(new Error(`${id} 的封面出不来`)), 12000))]);
+    }
     return `页面起来到封面都在 ${Math.round(performance.now())} 毫秒`;
   },
 

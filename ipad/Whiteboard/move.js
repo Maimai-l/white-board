@@ -54,14 +54,14 @@ async function whose() {
   const legacy = await has(LEGACY_DB);
   const settings = Object.keys(localStorage).some((key) => key.startsWith("whiteboard."));
   const last = await withStore("readonly", false, async (store) => (await wait(store.getKey("last"))) !== undefined);
-  return { whiteboard: legacy || settings || !!last, legacy };
+  return { ours: legacy || settings || !!last, legacy };
 }
 
 const steps = {
   /** 旧地址下有什么：没送到的操作（库里一项一条的、1.3.0 存成一条的、localStorage 里的），别的键，设置。不是白板的什么都不给。 */
   async look() {
-    const { whiteboard, legacy } = await whose();
-    if (!whiteboard) return { whiteboard, legacy, unsent: [], settings: {}, keys: [] };
+    const { ours, legacy } = await whose();
+    if (!ours) return { ours, legacy, unsent: [], settings: {}, keys: [] };
     const found = new Map();
     const take = (items) => {
       for (const item of items) if (item && item.cid && item.op && !found.has(item.cid)) found.set(item.cid, item);
@@ -87,7 +87,7 @@ const steps = {
       } else if (key.startsWith("inksync:") || key.startsWith("whiteboard.")) settings[key] = value;
     }
     return {
-      whiteboard,
+      ours,
       legacy,
       unsent: [...found.values()],
       settings,
@@ -125,7 +125,7 @@ const steps = {
 
   /** 都搬好了：删掉旧的。1.0.x 的库没有搬，不删。 */
   async clear() {
-    if (!(await whose()).whiteboard) return false;
+    if (!(await whose()).ours) return false;
     for (const key of Object.keys(localStorage)) if (key.startsWith(LEFT)) localStorage.removeItem(key);
     if (await withStore("readonly", false, async () => true)) await wait(indexedDB.deleteDatabase(DB));
     return true;

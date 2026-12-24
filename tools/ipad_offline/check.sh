@@ -158,6 +158,7 @@ check() { # <名字>
   say "  别的网页找不到 Mac"; quit
 
   # Mac 睡着：连得上，什么都不答
+  step 自带 "covers $first $second" "白板库"; quit
   kill -STOP "$server"
   step 自带 "asleep $first $second" "Mac 睡着，没有回音"
   grep -qa '没有回音' "$log" || { say "没过：外壳不知道 Mac 没有回音"; exit 1; }
