@@ -12,7 +12,9 @@ here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd)
 mac=${2:-$root}; mac=$(cd "$mac" && pwd); python=${PYTHON:-python3}
 port=18960; id=local.whiteboard.shell; server=; app=; device=; booted=()
 say() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*"; }
-stop_mac() { [ -z "$server" ] || { kill "$server" && wait "$server"; } 2>/dev/null || true; server=; }
+# 像用户退出 Mac 应用那样停：先把内存里的存完。直接 kill 会丢掉最后一秒左右已经回执、还没落盘的，那是 Mac 端
+# 一直就有的窗口，这里不查它
+stop_mac() { [ -z "$server" ] || { kill -INT "$server" && wait "$server"; } 2>/dev/null || true; server=; }
 quit() { # 划掉外壳：先到后台，再结束
   [ -n "$device" ] || return 0
   xcrun simctl launch "$device" com.apple.Preferences >/dev/null 2>&1 || true; sleep 1.5
@@ -29,9 +31,14 @@ finish() {
 }
 trap finish EXIT
 
+# 后台命令默认不理 SIGINT，Python 就不会装上自己的处理：装回去
+run='import runpy, signal, sys
+signal.signal(signal.SIGINT, signal.default_int_handler)
+sys.path.insert(0, "."); sys.argv[0] = "run.py"
+runpy.run_path("run.py", run_name="__main__")'
 start_mac() {
   mkdir -p "$out/home"
-  (cd "$mac" && exec env HOME="$out/home" CFFIXED_USER_HOME="$out/home" WHITEBOARD_GH= "$python" run.py --headless --no-mdns \
+  (cd "$mac" && exec env HOME="$out/home" CFFIXED_USER_HOME="$out/home" WHITEBOARD_GH= "$python" -c "$run" --headless --no-mdns \
     --no-bonjour --port $port --data-dir "$data") >>"$out/server.txt" 2>&1 &
   server=$!
   for _ in $(seq 1 100); do curl -sf "http://127.0.0.1:$port/ipad/version" >/dev/null && return; sleep .1; done
