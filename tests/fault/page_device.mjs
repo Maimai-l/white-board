@@ -46,7 +46,14 @@ class Device {
       clientId: name,
       device: "ipad",
       target: pad.target,
-      onMessage: (msg) => pad.onMessage(msg),
+      onMessage: (msg) => {
+        try {
+          pad.onMessage(msg);
+        } catch (err) {
+          this.wrong = this.wrong || err; // net 会接住，照常往下走；测试要知道
+          throw err;
+        }
+      },
     });
     this.pad = pad;
     this.net = pad.net;
@@ -97,6 +104,7 @@ class Device {
   }
 
   look() {
+    if (this.wrong) throw this.wrong;
     const { meta, strokes } = this.pad.snapshot();
     const sent = this.sent.filter((msg) => msg.t === "op");
     this.sent = [];

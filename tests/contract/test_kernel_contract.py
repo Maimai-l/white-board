@@ -18,7 +18,6 @@ from seams import Events
 
 B = "b1"
 VALUES = "034 同步内核「只传值，不给活对象」：交出去的就是内存里那一份（第 11 条）"
-WHOLE = "033 的 A17、034 同步内核「整条接受或整条拒绝」：不合法的几笔悄悄丢掉，其余照收（第 11 条）"
 
 
 def todo(reason):
@@ -232,6 +231,11 @@ BAD = stroke("bad")
 BAD["p"] = [0.0, float("nan"), 1.0]
 
 
+def at(where):
+    """写在很远的地方的一笔。"""
+    return {**stroke("far"), "p": [where, 0.0, 1.0, where, 9.0, 1.0]}
+
+
 async def all_or_nothing(kernel, op, landed):
     """``landed(strokes)``：操作里的每一笔是不是都生效了。"""
     before = await content(kernel)
@@ -254,6 +258,14 @@ async def all_or_nothing(kernel, op, landed):
         "不是操作",
         {"op": "meta", "meta": {"name": "新名字", "layers": [{"src": "http://elsewhere/x.png", "width": 5}]}},
         {"op": "meta", "meta": {"name": "新名字", "data": "不是对象"}},
+        add(at(1e19)),
+        add(at(-2e15)),
+        update({**at(1e19), "id": "a"}),
+        add({**text("far", "远"), "p": [1e19, 0, 0, 1e19, 9, 0]}),
+        add({**stroke("rubbed"), "m": [[5, 0, 0, 1e19, 0]]}),
+        mask("a", [5, 0, 0, 1e19, 0]),
+        {"op": "mask", "masks": [{"id": "a", "m": [[5, 0, 0, 9, 9]]}, {"id": "a", "m": [[5, 0]]}]},
+        {"op": "mask", "masks": [{"id": "a", "m": [[5, 0, 0, 9, 9], [-1, 0, 0, 9, 9]]}]},
     ],
 )
 def test_an_invalid_op_is_refused_and_changes_nothing(adapter, tmp_path, op):
@@ -268,7 +280,20 @@ def test_an_invalid_op_is_refused_and_changes_nothing(adapter, tmp_path, op):
     run(scenario())
 
 
-@todo(WHOLE)
+def test_ink_very_far_away_is_kept_exactly(adapter, tmp_path):
+    """上限只挡到不了的地方：再远一点，页面分不清相邻的格子会卡死，文件也读不回来（033 的 B5）。"""
+
+    async def scenario():
+        kernel = await opened(adapter, tmp_path, at(1e15), {**at(-123456789.125), "id": "near"})
+        await kernel.close()
+        again = adapter.open_kernel(tmp_path)
+        strokes = by_id((await again.open(B)).strokes)
+        await again.close()
+        assert strokes["far"]["p"][0] == 1e15 and strokes["near"]["p"][0] == -123456789.125
+
+    run(scenario())
+
+
 @pytest.mark.parametrize(
     "op, landed",
     [
@@ -541,6 +566,7 @@ def test_the_list_and_the_board_agree_after_a_power_cut(adapter, tmp_path, quiet
         inside = (await again.open(B)).meta
         await again.close()
         assert (listed["name"], listed["data"]) == (inside["name"], inside["data"])
+        assert (inside["name"], inside["data"]) == ("新名字", {"folder": "数学"})
 
     run(scenario())
 
@@ -568,7 +594,7 @@ def test_replacing_a_board_starts_a_new_epoch(adapter, tmp_path):
 
 @pytest.mark.parametrize(
     "bad",
-    [{"canvas": {"mode": "fixed", "width": -1, "height": 5}}, pytest.param({"stroke": BAD}, marks=todo(WHOLE))],
+    [{"canvas": {"mode": "fixed", "width": -1, "height": 5}}, {"stroke": BAD}],
     ids=["canvas", "stroke"],
 )
 def test_replacing_with_something_invalid_changes_nothing(adapter, tmp_path, bad):

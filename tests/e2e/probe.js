@@ -195,6 +195,20 @@
 
   const liveBoards = () => [...live];
 
+  /** 页面处理下一条 ``kind`` 消息时出错：代替界面里谁也没料到的错。 */
+  function breakNext(kind) {
+    const { net } = whiteboard;
+    const { onMessage } = net;
+    net.onMessage = (msg) => {
+      if (msg.t !== kind) {
+        onMessage(msg);
+        return;
+      }
+      net.onMessage = onMessage;
+      throw new Error("测试里故意让这条消息处理不成");
+    };
+  }
+
   /** 收到服务端的第几步操作了：两台设备的这个数一样，板上的东西就该一样。 */
   const received = () => whiteboard.net.lastSeq;
 
@@ -229,6 +243,14 @@
 
   /** 正开着的白板有几页。 */
   const pageCount = () => whiteboard.state.layers.filter((layer) => layer.sheet).length;
+
+  /** 每一笔（按写的先后）在第几页上，从 1 数；不在任何一页上是 0。 */
+  const inkPages = () => {
+    const sheets = whiteboard.state.layers.filter((layer) => layer.sheet);
+    return whiteboard.state.strokes.map(({ p }) => (
+      sheets.findIndex((sheet) => p[1] >= sheet.y && p[1] <= sheet.y + sheet.height) + 1
+    ));
+  };
 
   /** 服务端让这台设备打开的是哪一块：笔还按着时，屏幕上可能还没换过去。 */
   const toldBoard = () => whiteboard.net.boardId;
@@ -601,8 +623,8 @@
   window.__t = {
     ...{ fire, stroke, sample, feed, drive, penAlong, writing, palmGuarded, liveStroke, fingersDown, dropCapture },
     ...{ online, offline, joined, allSent, unsentTexts, savedHeld, savedUnsent, closeStore, viewerStatus, received, stayLocal, delayAcks },
-    ...{ loseConnection, cutOff, reconnect, askAgain, loseReceipts, holdReceipts, deliverHeld, watchLive, liveBoards },
-    ...{ board, pageCount, toldBoard, openBoard, chooseBoard, purgeBoard, boards, folders },
+    ...{ loseConnection, cutOff, reconnect, askAgain, loseReceipts, holdReceipts, deliverHeld, watchLive, liveBoards, breakNext },
+    ...{ board, pageCount, inkPages, toldBoard, openBoard, chooseBoard, purgeBoard, boards, folders },
     ...{ strokes, strokeCount, strokePlaces, strokeStart, putStrokes, addStrokes, removeStrokes, undo, redo, clearBoard },
     ...{ band, mask, maskChains, maskSizes, raster, render },
     ...{ textBoxes, changeTexts, holdTyping, watchSync, textsOnSync },

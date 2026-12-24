@@ -13,6 +13,8 @@ from __future__ import annotations
 import copy
 from typing import Any, Dict, List, Tuple
 
+from inksync.models import MAX_COORD
+
 from . import docs, models
 
 
@@ -65,6 +67,30 @@ def _page_of_each(strokes: List[Dict[str, Any]], pages: List[List[float]]) -> Li
         for stroke in group:
             owner[id(stroke)] = page
     return [owner.get(id(stroke), 0) for stroke in strokes]
+
+
+def moved_by(meta: Dict[str, Any], action: str, index: int) -> Tuple[float, float]:
+    """这次改动把哪些笔迹挪了多少：``(at, dy)``，中心在 ``at`` 下面的都挪了 ``dy``。给 ``replace_board``，
+    断线的设备照旧的版面写的，连上以后跟着挪。
+
+    分界在前后两页的正中间，和 ``docs.group_by_page`` 一样。写在被删掉的那一页上的不丢，留在接替它的那一页的
+    同一个位置；删的是最后一页时挪到前一页。"""
+    pages = [list(page) for page in _doc(meta)["pages"]]
+    boxes = docs.layout(pages)
+
+    def above(page: int) -> float:
+        if page <= 0:
+            return -MAX_COORD
+        if page >= len(boxes):
+            return MAX_COORD
+        return (boxes[page - 1]["y"] + boxes[page - 1]["h"] + boxes[page]["y"]) / 2
+
+    step = pages[index][1] + models.DOC_PAGE_GAP
+    if action != "delete":
+        return above(index + 1 if action == "insert-after" else index), step
+    if index == len(pages) - 1:
+        return above(index), boxes[index - 1]["y"] - boxes[index]["y"]
+    return above(index + 1), -step
 
 
 def insert_blank(

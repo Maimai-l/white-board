@@ -32,13 +32,13 @@ A1 到 A3、C1、C2 是平时就会碰到的，先修。
 | A14 | 换版本时迁移中断（磁盘满、被杀）：下次启动当作已迁移，空文件夹、排序、当前白板丢失 | 接着迁移 | `storage.py:235` | 已复核（用审查的脚本） |
 | A15 | 升级备份不含 PDF 原件，文档板恢复不了；板坏了以后再升级 5 次，好的备份全被挤掉 | 原件一起备份；按时间留，不按次数 | `backup.py` | 已修（`claude/startup-backup`），两半都重现过 |
 | A16 | 两台设备几乎同时换白板：有的设备停在前一块 | 都到同一块 | `whiteboard/hub.py:272` | 已复核（用审查的脚本） |
-| A17 | 一条操作里有几笔不合法：那几笔悄悄丢掉，其余照收，回执看不出来。用户碰得到的：文字框里贴进 20001 个字，这台一直看得见，别的设备没有，刷新后整框消失 | 整条收下或整条拒绝；页面在输入时就拦住并说明 | 核心 `hub.py` 的 `apply`、`models.py:490` | 已重现（`tests/contract/`） |
-| A18 | 改名、换文件夹、进出回收站后几秒内断电：白板列表里是新的，打开的白板里是旧的，之后一直不一致。`claude/storage-safety` 合并后两边一样，都是旧的 | 两边一样 | 核心 `hub.py` 的 `edit_meta`，索引先写、文件等自动保存 | 已重现（`tests/contract/`） |
+| A17 | 一条操作里有几笔不合法：那几笔悄悄丢掉，其余照收，回执看不出来。用户碰得到的：文字框里贴进 20001 个字，这台一直看得见，别的设备没有，刷新后整框消失 | 整条收下或整条拒绝；页面在输入时就拦住并说明 | 核心 `hub.py` 的 `apply`、`models.py:490` | 已修，`claude/offline-state`：整条拒绝，页面拆成一笔一条再发，好的照样送到。界面上不说、输入时不拦，见「待办」 |
+| A18 | 改名、换文件夹、进出回收站后几秒内断电：白板列表里是新的，打开的白板里是旧的，之后一直不一致。`claude/storage-safety` 合并后两边一样，都是旧的 | 两边一样 | 核心 `hub.py` 的 `edit_meta`，索引先写、文件等自动保存 | 已修，`claude/offline-state`：改了就马上存，不等自动保存（`tests/contract/`） |
 | A19 | 设备换了新连接，旧连接上迟到的操作照做，不比较先后：迟到的清空清掉后来写的、也收到过回执的；撤销过的一笔又出现。这台设备自己收不到通知，一直少一步 | 同一个操作只生效一次；旧连接上的不再收，或者照样通知这台设备 | 核心 `hub.py` 的 `handle_op`、`_after_op`（按设备 id 排除发送者） | 已重现（`tests/fault/test_random_sessions.py`） |
-| A20 | 断线时（或回执回来之前）擦掉、撤销、再挪动；或者清空之后写一笔再擦掉一块：连上以后这台设备显示的还是挪动、擦除之前的，服务端和别的设备是新的，刷新才好 | 都是新的 | `pad.js` 的 `applyOp`：自己的 `update`、`mask` 回执不处理，重放 `add`、`remove`、`clear` 之后没有再叠上待发的 | 已重现（`tests/fault/test_page_sessions.py`，页面代码在 node 里跑） |
-| A21 | 断线时改了名字、纸张或背景，再连上：页面的白板信息只剩改的那一项，认不出自己是哪块白板，显示在线，却不再收别人的改动，画布和图层也没了，刷新才好 | 只改那一项 | `pad.js:976` 的 `case "meta"`，把补丁当成整份信息用 | 同上 |
+| A20 | 断线时（或回执回来之前）擦掉、撤销、再挪动；或者清空之后写一笔再擦掉一块：连上以后这台设备显示的还是挪动、擦除之前的，服务端和别的设备是新的，刷新才好 | 都是新的 | `pad.js` 的 `applyOp`：自己的 `update`、`mask` 回执不处理，重放 `add`、`remove`、`clear` 之后没有再叠上待发的 | 已修，`claude/offline-state`（`tests/e2e/test_offline_state.py`、`tests/fault/test_page_sessions.py`） |
+| A21 | 断线时改了名字、纸张或背景，再连上：页面的白板信息只剩改的那一项，认不出自己是哪块白板，显示在线，却不再收别人的改动，画布和图层也没了，刷新才好 | 只改那一项 | `pad.js:976` 的 `case "meta"`，把补丁当成整份信息用 | 已修，`claude/offline-state`（同上） |
 | A22 | 已经连上、白板内容还没传到的那一阵写、擦的，先发了一遍，传到后整个待发队列又发一遍，先后也乱：这台设备的显示和别的设备不一样 | 等内容传到再发，只发一遍 | `net.js` 的 `sendOp`、`_flush` | 同上 |
-| A23 | 文档板，一台断线时在第 2 页写了一笔，另一台在前面插入一页空白：连上后这一笔落在新的第 2 页（原来的第 1 页或空白页）上 | 跟着原来那一页走 | `whiteboard/hub.py:691`、`doc_pages.py`，整块换掉时不管还在路上的操作 | 已重现（`tests/fault/test_pages_moved_offline.py`） |
+| A23 | 文档板，一台断线时在第 2 页写了一笔，另一台在前面插入一页空白：连上后这一笔落在新的第 2 页（原来的第 1 页或空白页）上 | 跟着原来那一页走 | `whiteboard/hub.py:691`、`doc_pages.py`，整块换掉时不管还在路上的操作 | 已修，`claude/offline-state`：操作带着写它时的版面，跟着挪（`tests/e2e/test_offline_state.py`、`tests/fault/test_pages_moved_offline.py`） |
 | A24 | 断线时写完，几秒内刷新、关掉页面，或者 iPad 收回页面：字全没了 | 都在 | `pad.js` 的 `persist`，写完 4 秒又空闲了才存 | 已修（`tests/e2e/test_refresh.py`） |
 | A25 | 嵌入的手写板换题，读本机缓存的那一下落的笔，跑到下一题上 | 算原来那一题的 | `pad.js` 的 `open` | 已修（同上） |
 | A26 | 文档板插入、删除一页后还能撤销，撤销回来的笔画落在挪动之前的位置 | 清空撤销记录（协议里就是这样写的） | `pad.js` 的 `onSnapshot`，比的是已经换掉的 `epoch` | 已修（同上） |
@@ -52,8 +52,8 @@ A1 到 A3、C1、C2 是平时就会碰到的，先修。
 | B1 | 一份 1942 字节、层层嵌套的 PDF 让整个进程崩掉。平时的 PDF 碰不到；随机改坏约 2.7 万份没崩。另一个样例：pdf.js 测试集里的 `jpx_numcomps.pdf`（JPEG 2000 图片的通道数写坏），画那一页时崩掉 | 只报打不开 | pdfium 和应用同一个进程 | 已复核（内存限 2.6 GB） |
 | B2 | 页面边界写得不规范的 PDF，导出后笔迹丢失或错位，不报错 | 和屏幕上一致 | `inkpdf.py` 的 `page_box` | 已修，`claude/export-odd-pdfs` |
 | B3 | 一个附属模块构造时抛错，整个界面起不来，没有提示 | 其余照常，并提示 | `app.js` 的构造 | 已修，`claude/ui-skeleton-1`（`tests/e2e/test_broken_parts.py`） |
-| B4 | 界面处理消息时抛错，之后离线写的一直留在待发队列，却显示在线 | 照常送出 | `net.js:224` | 审查说 |
-| B5 | 坐标大到 1e19 的一笔能通过校验，收到的页面卡死 | 拒收 | `models.py:409`、`boardstate.js:31` | 审查说 |
+| B4 | 界面处理消息时抛错，之后离线写的一直留在待发队列，却显示在线 | 照常送出 | `net.js:224` | 已修，`claude/offline-state`（`tests/e2e/test_offline_state.py`、`tests/js/net.test.mjs`） |
+| B5 | 坐标大到 1e19 的一笔能通过校验，收到的页面卡死 | 拒收 | `models.py:409`、`boardstate.js:31` | 已修，`claude/offline-state`，重现过：收操作时坐标最大 10^15；页面收到再大的也不卡（`tests/js/boardstate.test.mjs`） |
 | B6 | 换了存储目录后，从访达打开文件报服务端未启动 | 照常打开 | `app.py:248`、`:282` | 已修（`claude/startup-backup`），重现过 |
 | B7 | 原件的内容流改了坐标系又没还原（`.5 0 0 .5 0 0 cm q …` 少了 `Q`，或者多出一个 `Q`），导出后笔迹缩小、错位，不报错 | 和屏幕上一致 | `pagecontent.py` 的 `ending`、`docs.py` 的 `_isolated` | 已修，`claude/pdf-content-state` |
 | B8 | PDF 里有一页的 CropBox 在 MediaBox 外面（屏幕上是 0 × 0），整份导入失败，只说读不出来 | 其余的页照常导入 | `docs.py` 的 `open_page`、`probe` | 已修，`claude/pdf-content-state` |
@@ -95,7 +95,7 @@ A1 到 A3、C1、C2 是平时就会碰到的，先修。
 | C4 | 设备写到一半断开，别的设备上一直留着半截笔迹 | `pad.js:1008` | 审查说 |
 | C5 | EXIF 里带旋转的照片横着显示；透明 PNG 变黑底 | `docs.py:194` | 审查说 |
 | C6 | 白板打不开时，给每台设备的原因里带着这台电脑上的完整路径（含用户名） | 核心 `storage.py:406` 的 `detail` | 已重现（`tests/contract/`） |
-| C7 | 没有改动的操作，回执抢在别人的改动前面发出去：回执说「第 5 步以前都有了」，第 5 步还在路上。这时断线，那一步要等下次整块重传才补得回来 | 核心 `hub.py` 的 `handle_op`，没有改动时直接发回执 | 已重现（`tests/fault/test_random_sessions.py`）；断线后真的少一步没有单独试 |
+| C7 | 没有改动的操作，回执抢在别人的改动前面发出去：回执说「第 5 步以前都有了」，第 5 步还在路上。这时断线，那一步要等下次整块重传才补得回来 | 核心 `hub.py` 的 `handle_op`，没有改动时直接发回执 | 已修，`claude/offline-state`：没有改动的回执 `seq` 是 0（`tests/fault/test_random_sessions.py`） |
 | C8 | 写盘写到一半进程被杀，`boards/` 里留下 `.tmp-` 开头的临时文件，没有人清，每次一份 | 核心 `storage.py` 的 `atomic_write` | 已重现（`tests/fault/test_power_cut.py`） |
 | C9 | 握手消息的 `info.data_dir` 是存储目录的完整路径（含用户名），发给每台设备；只有白板设置里用得到 | `whiteboard/server.py` 的 `server_info`，没有「管理白板」权限的设备不给 | 读代码确认，没有重现脚本 |
 | C10 | Mac 上导入 PDF 后，第一页最上面一条被顶栏挡住：按宽放大，视图从 0 开始，没有让出 52 高的顶栏，要自己往下拖才看得到。1.3.0 就有 | `app.js` 的 `restoreView`、`fit`、`jumpToDevice`，`page-scrubber.js` 的 `showTop` | 已修，`claude/pdf-under-bar` |
@@ -110,14 +110,12 @@ D1 归「配对和信任」那条线；要是先有人动 `routes/apps.py`，就
 
 ## 由契约测试和故障测试守着的
 
-A17 到 A23、C6 到 C8 是 2026-12-23 写 034 第 6 条线的测试时发现的。A19、A22、C6、C8 已修好，其余**待修**：A17、A18、C7 归
-第 11 条（同步内核），A20、A21 归第 10 条（页面状态），A23 要第 10、11 条一起定办法。
+A17 到 A23、C6 到 C8 是 2026-12-23 写 034 第 6 条线的测试时发现的，都已修好。A8、A13 还没修。
 
-- 没修的每条都有一个标了 `xfail(strict=True)` 的测试，A8、A13 也有。修好之后它会变红，提示「XPASS(strict)」，
-  把那个标记去掉就行。A18 的标记已经去掉：现在两边一样，但改的名仍然丢，没有测试守着。
+- 没修的每条都有一个标了 `xfail(strict=True)` 的测试。修好之后它会变红，提示「XPASS(strict)」，把那个标记去掉就行。
 - 离线改文字框的规则（032「文字框怎么合」）写在 `tests/contract/test_text_contract.py`。
-- `tests/fault/` 里随机跑的部分避开了没修的几条（`test_page_sessions.py` 的 `LEFT_OUT`、`world.py` 的 `EVERYDAY`）；
-  修好一条就把对应的动作加回去，让它也被随机地试到。
+- `tests/fault/` 里随机跑的部分不再避开哪个动作。改名、换背景会马上存一次盘，所以断电之后剩下的可能比「说存好了的」多：
+  `world.py` 的 `_what_is_left` 问服务端做到了哪一条。
 
 ## 验收
 
@@ -289,12 +287,23 @@ A17 到 A23、C6 到 C8 是 2026-12-23 写 034 第 6 条线的测试时发现的
   - 刚写好的文件马上被别处换掉时，不再当成自己写的（替换之前对临时文件取 `stat`）。
   测试在 `packages/inksync/tests/test_two_computers.py`（含随机：两台轮着写、同时写）、`test_outside_while_open.py`、
   `tests/test_storage_safety.py`。
+- 2026-12-24：断线重连后内容或显示不对的一组（`claude/offline-state`）：A17、A18、A20、A21、A23、B4、B5、C7。
+  - **A20、A21**：页面上显示的一律是「服务端上的，再依次算上这台没有回执的几步」（`pad.js` 的 `settle`）。自己的 `remove`、
+    `clear`、`update`、`mask` 回执到了不动画面。待发的 `meta` 是补丁，合进现有的白板信息。
+  - **A23**：每次插入、删除页记一条挪动（`meta.moves`），`epoch` 带着当时的版面；断线时写的由页面换到新的版面上，
+    已经发出去的、旧页面发来的由服务端换（`moves.py`、`web/moves.js`）。写在被删掉的页上的留在接替它的那一页。
+  - **A17、B5**：服务端整条校验，有一笔不合法就整条不收；页面拆开再发。整块替换（`replace_board`）也一样，不再丢掉几笔。
+  - **A18**：改名、归类、进出回收站、插页、换背景以后马上开始写文件；正在写的写完接着写。
+  - **B4**：页面处理消息时抛错，网络这一层接住、记日志、照样发待发的，下次连上取整块。
+  测试在 `tests/e2e/test_offline_state.py`、`tests/fault/`、`tests/contract/`、`tests/js/`，每条有重放。
 
 ## 待办
 
 - 字很多的文字框排版很慢：没有换行位置的一整段字，量换行的时间按字数的平方涨（`text.js` 的 `measureBreaks`，
   Chromium 上 5000 字 0.15 秒、15000 字 1.2 秒、40000 字 9 秒）。`dev` 上一直这样；现在合起来可以超过 20000 字，更容易碰到。
-- C7 会让随机跑的故障测试偶尔红：`WB_FAULT_SEED=8332 WB_FAULT_ROUNDS=1` 是一例，和它的 `xfail` 是同一个原因。
+- A17 剩下的界面一半（`claude/offline-state` 没有动别的线的文件）：
+  - Mac 不收、又不留着的（`rejected` 的原因是 `invalid`）只进日志，屏幕上那一笔直接消失，没有说明（`app.js` 的 `sayNotSynced`）。
+  - 文字框粘贴、打字接近 20000 个字时在输入的地方提示，到了就拦住并说明（`text-tool.js`）。文字先定。
 - 写在回收站里的白板上：iPad 断线时 Mac 把那块白板放进了回收站，连上后笔迹照收，但看不出它们进了回收站，
   30 天后跟着一起清掉。要告诉用户，或者收到新笔迹时把清理的日子往后推；怎么做先问用户。
 

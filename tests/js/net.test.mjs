@@ -553,3 +553,65 @@ test("前一次打开的失败晚到，不算在后一次头上", () => {
   latest().receive({ t: "init", board: { id: "b" }, epoch: "e", seq: 1, readonly: true });
   assert.deepEqual(opsSent(), []);
 });
+
+test("手写板处理一条消息时出错：攒着的照样发，下次连上取整块", () => {
+  net.sendOp({ op: "add", strokes: [{ id: "a", p: [0, 0, 1] }] }, { board: "b" });
+  net.onMessage = (msg) => {
+    if (msg.t !== "ack") throw new Error("界面坏了");
+  };
+  const quiet = mock.method(console, "error", () => {});
+  join();
+  const sent = () => latest().sent.filter((msg) => msg.t === "op");
+  assert.equal(sent().length, 1, "攒着的没有发");
+  latest().receive({ t: "ack", cid: sent()[0].cid, board: "b", seq: 2, op: { op: "add", strokes: [], seq: 2 } });
+  assert.equal(net.outbox.length, 0);
+  assert.equal(net.status, "online");
+  assert.ok(quiet.mock.callCount() >= 1, "出错没有留下记录");
+  net.onMessage = () => {};
+  latest().die();
+  pass(5000);
+  latest().open();
+  assert.equal(latest().sent[0].epoch, null);
+  assert.equal(latest().sent[0].since, 0);
+});
+
+const pen = (id, y = 0) => ({ id, tool: "pen", p: [0, y, 1, 10, y, 1] });
+
+test("几笔里有一笔不合法，整条被拒：拆开再发，好的那些送到，坏的那笔才告诉手写板", () => {
+  const heard = [];
+  net.onMessage = (msg) => heard.push(msg);
+  join();
+  const ops = () => latest().sent.filter((msg) => msg.t === "op");
+  net.sendOp({ op: "add", strokes: [pen("a"), pen("bad"), pen("c")] });
+  net.sendOp({ op: "remove", ids: ["z"] });
+  latest().receive({ t: "ack", cid: ops()[0].cid, board: "b", seq: 0, rejected: "invalid" });
+  assert.deepEqual(ops().slice(2).map((msg) => msg.op.strokes.map((one) => one.id)), [["a"], ["bad"], ["c"]]);
+  assert.equal(new Set(ops().map((msg) => msg.cid)).size, 5);
+  assert.deepEqual(net.outbox.map((item) => item.op.op), ["add", "add", "add", "remove"]);
+  assert.ok(!heard.some((msg) => msg.t === "rejected"));
+  for (const msg of ops().slice(1)) {
+    const bad = msg.op.strokes && msg.op.strokes[0].id === "bad";
+    latest().receive({ t: "ack", cid: msg.cid, board: "b", seq: 0, ...(bad ? { rejected: "invalid" } : {}) });
+  }
+  assert.deepEqual(heard.filter((msg) => msg.t === "rejected").map((msg) => msg.op.strokes[0].id), ["bad"]);
+  assert.equal(net.outbox.length, 0);
+});
+
+test("断线时内容整块挪过：没送到的几步换到现在的版面上，再发", () => {
+  const before = "r.1.0f0f0f0f-s";
+  const after = "q.2.0f0f0f0f.beef-s";
+  latest().open();
+  latest().receive({ t: "init", board: { id: "b" }, epoch: before, seq: 1, strokes: [], server: { run: "1" } });
+  latest().die();
+  net.sendOp({ op: "add", strokes: [pen("low", 500), pen("high", 50)] });
+  net.sendOp({ op: "mask", masks: [{ id: "low", m: [[4, 0, 500, 5, 500]] }] });
+  pass(5000);
+  latest().open();
+  const moves = [{ from: "0", to: "beef", at: 100, dy: 824 }];
+  latest().receive({ t: "init", board: { id: "b", moves }, epoch: after, seq: 1, strokes: [], applied: [] });
+  const [add, mask] = latest().sent.filter((msg) => msg.t === "op");
+  assert.deepEqual(add.op.strokes.map((one) => one.p[1]), [1324, 50]);
+  assert.deepEqual(mask.op.masks[0].m, [[4, 0, 1324, 5, 1324]]);
+  assert.deepEqual([add.epoch, mask.epoch], [after, after]); // 服务端不会再挪一次
+  assert.deepEqual(net.outbox.map((item) => item.op), [add.op, mask.op]);
+});

@@ -31,7 +31,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Deque, Dict, Iterable, List, Optional, Set, Tuple
 
-from . import models, textmerge
+from . import models, moves, textmerge
 from .policy import DefaultPolicy, Policy, Principal, RateLimiter
 from .storage import APART, AWAY, MARK_RE, NEWER, OLDER, BoardFileError, FileStorage, Look
 
@@ -118,6 +118,7 @@ class BoardRuntime:
         self.version = 0  # 每次改动加一
         self.saved_version = 0  # 已写盘的版本
         self.saving: Optional[Future] = None
+        self.save_again = False  # 正在存的那份存完马上再存一次，见 Hub._save_soon
         self.last_used = time.monotonic()
         # 文件在别处被换掉，见 Hub._check_files：看过、不用再管的那份；一再换成旧的、先不写回去的那份
         self.accepted: Optional[Look] = None
@@ -170,8 +171,8 @@ class BoardRuntime:
         validate_data: Optional[Callable[[Dict[str, Any]], Optional[Dict[str, Any]]]] = None,
         touch: bool = True,
     ) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
-        """校验并应用一个操作。一条里有多少笔不另外设上限（消息本身最多 8 MB）：以前只取前 2000 笔，
-        多出来的不声不响就没了。
+        """校验并应用一个操作：整条做，或者整条不做。一条里有多少笔不另外设上限（消息本身最多 8 MB）：
+        以前只取前 2000 笔，多出来的不声不响就没了；有几笔不合法时也是，发来的设备一直显示着别人看不到的内容。
 
         返回 ``(规范化并带 seq 的操作, None)``；
         没有产生改动时返回 ``(None, None)``；不合法时返回 ``(None, "invalid")``。"""
@@ -182,36 +183,28 @@ class BoardRuntime:
         kind = raw.get("op")
 
         if kind in ("add", "restore"):
-            if not isinstance(raw.get("strokes"), list):
+            strokes = models.incoming_strokes(raw.get("strokes"))
+            if not strokes:
                 return None, "invalid"
             keep_order = kind == "restore"
             accepted: List[Dict[str, Any]] = []
-            valid = 0
-            for item in raw["strokes"]:
-                stroke = models.sanitize_stroke(item)
-                if stroke is None:
-                    continue
-                valid += 1
+            for stroke in strokes:
                 if stroke["id"] in self.strokes:
                     continue  # 重复 id 直接忽略，重连重发时不会画两遍
                 accepted.append(self._insert(stroke, keep_order))
             if not accepted:
-                return None, (None if valid else "invalid")
+                return None, None
             return self._record({"op": "add", "strokes": accepted}), None
 
         if kind == "update":
             # 用新的整笔数据换掉已有的笔画（套索移动、缩放）。给的是结果不是增量：同一个
             # update 再来一遍（重连重发、回执晚到）什么都不变，不会挪两次。顺序 n 不变。
             # 换的是整个字典，不原地改：工作线程里正在编码的副本不受影响。
-            if not isinstance(raw.get("strokes"), list):
+            strokes = models.incoming_strokes(raw.get("strokes"))
+            if not strokes:
                 return None, "invalid"
             changed = []
-            valid = 0
-            for item in raw["strokes"]:
-                stroke = models.sanitize_stroke(item)
-                if stroke is None:
-                    continue
-                valid += 1
+            for stroke in strokes:
                 old = self.strokes.get(stroke["id"])
                 if old is None:
                     continue
@@ -221,7 +214,7 @@ class BoardRuntime:
                 self.strokes[stroke["id"]] = stroke
                 changed.append(stroke)
             if not changed:
-                return None, (None if valid else "invalid")
+                return None, None
             return self._record({"op": "update", "strokes": changed}), None
 
         if kind == "remove":
@@ -236,14 +229,14 @@ class BoardRuntime:
             # 遮罩发的是全量而不是增量：遮罩本来就小，全量在断线重连、乱序到达
             # 的情况下都不会错，不用管顺序。遮罩整体赋值或删除，不原地修改列表，
             # 工作线程里正在编码的副本不受影响。
+            masks = models.incoming_masks(raw.get("masks"))
+            if masks is None:
+                return None, "invalid"
             changed: List[Dict[str, Any]] = []
-            for item in _list(raw.get("masks")):
-                if not isinstance(item, dict) or not isinstance(item.get("id"), str):
-                    continue
-                stroke = self.strokes.get(item["id"])
+            for stroke_id, mask in masks:
+                stroke = self.strokes.get(stroke_id)
                 if stroke is None:
                     continue
-                mask = models.sanitize_mask(item.get("m"))
                 if mask == stroke.get("m", []):
                     continue
                 if mask:
@@ -424,14 +417,18 @@ class Hub:
         if not self._signed(runtime.meta["id"], epoch):
             return False
         parts = epoch.partition("-")[0].split(".")
-        return len(parts) == 3 and parts[2] != self._tag(runtime.meta)
+        return len(parts) >= 3 and parts[2] != self._tag(runtime.meta)
 
     def new_epoch(self, meta: Dict[str, Any]) -> str:
-        """新的 epoch：``<随机>.<签发时刻>.<白板的标记>-<签名>``。
+        """新的 epoch：``<随机>.<签发时刻>.<白板的标记>-<签名>``，内容整块挪过的白板再加一段 ``.<版面>``
+        （moves.py）。
 
         epoch 只随快照发给打开这块白板的连接，带着签名，所以它同时是「打开过这块白板」的凭据：
         服务端不用记住谁打开过什么，重启之后照样认得（:meth:`issued`）。"""
         nonce = f"{models.new_id()}.{int(time.time())}.{self._tag(meta)}"
+        layout = moves.layout_of(meta)
+        if layout != moves.START:
+            nonce = f"{nonce}.{layout}"
         return f"{nonce}-{self._sign(meta['id'], nonce)}"
 
     def issued(self, board_id: str, epoch: Any) -> bool:
@@ -678,6 +675,7 @@ class Hub:
             runtime.version += 1
             if board_id not in self._transient:
                 self.storage.put_meta(runtime.meta)
+                self._save_soon(board_id, runtime)
             return _copy_meta(runtime.meta)
         op, _reason = runtime.apply({"op": "meta", "meta": patch}, self.policy.allow_src, touch=touch)
         if op is None:
@@ -703,7 +701,11 @@ class Hub:
         return _copy_meta(merged)
 
     async def replace_board(
-        self, board_id: str, meta: Dict[str, Any], strokes: List[Dict[str, Any]]
+        self,
+        board_id: str,
+        meta: Dict[str, Any],
+        strokes: List[Dict[str, Any]],
+        moved: Optional[Tuple[float, float]] = None,
     ) -> Optional[Dict[str, Any]]:
         """服务端把一块白板的元数据（含 ``canvas``）和全部笔画整块换掉。
 
@@ -711,6 +713,9 @@ class Hub:
         整体挪动，画布也跟着变高或变矮。笔画保留原来的 id 和顺序。换一个 epoch，断线
         重连的设备拿到的是整块白板而不是旧的差量；正在显示这块白板的连接马上收到整块
         快照（``reply="switch"``，同一块白板，视图不动）。锁住的白板不换。
+
+        ``moved``：``(at, dy)``，中心在 ``at`` 下面的笔画这次都挪了 ``dy``。给了的话，断线的设备按原来的位置
+        写的，送到时也跟着挪（moves.py）。
         返回新的元数据；白板不存在、锁住或者内容不合法时返回 None。"""
         runtime = await self.load(board_id)
         if runtime is None or runtime.locked:
@@ -724,11 +729,13 @@ class Hub:
         for stroke in strokes:
             fixed = models.sanitize_stroke(stroke)
             if fixed is None:
-                log.warning("白板 %s 整块替换时丢掉一笔不合法的笔画 %r", board_id, stroke.get("id"))
-                continue
+                log.warning("白板 %s 整块替换时笔画 %r 不合法，不换", board_id, stroke.get("id"))
+                return None
             if "n" in stroke:
                 fixed["n"] = stroke["n"]
             kept.append(fixed)
+        if moved is not None:
+            clean["moves"] = moves.record(runtime.meta, *moved)
         clean["updated"] = models.now()
         runtime.meta = clean
         runtime.strokes = OrderedDict((stroke["id"], stroke) for stroke in kept)
@@ -739,6 +746,7 @@ class Hub:
         runtime.touch()
         if board_id not in self._transient:
             self.storage.put_meta(clean)
+            self._save_soon(board_id, runtime)
         for conn in self.connections():
             if conn.board == board_id:
                 await self.open(conn, board_id, reply="switch")
@@ -1066,7 +1074,7 @@ class Hub:
             if heavy is None:
                 return
             log.info("hub.handle_op：%s 要合并的字很多，换个线程合（第 %d 次）", conn.id, attempt + 1)
-            merged = heavy, await asyncio.to_thread(self._merge, heavy, raw, base, textmerge.Work(MERGE_STEPS_ASIDE))
+            merged = heavy[0], await asyncio.to_thread(self._merge, *heavy, textmerge.Work(MERGE_STEPS_ASIDE))
 
     @staticmethod
     def _merge(strokes: Dict[str, Any], raw: Any, base: Any, work: textmerge.Work) -> Any:
@@ -1087,8 +1095,9 @@ class Hub:
         covers: Any,
         merged: Optional[Tuple[Dict[str, Any], Any]],
         last: bool,
-    ) -> Optional[Dict[str, Any]]:
-        """做一次 :meth:`handle_op`。文字框太多、就地合要很久时什么都不做，返回那些框现在的样子；在别处合好之后
+    ) -> Optional[Tuple[Dict[str, Any], Any, Any]]:
+        """做一次 :meth:`handle_op`。文字框太多、就地合要很久时什么都不做，返回那些框现在的样子、操作和 ``base``
+        （换到了现在的版面上）；在别处合好之后
         用 ``merged``（``(当时的样子, 结果)``）再来，期间框没变就用这个结果。"""
         board_id = board_id if isinstance(board_id, str) else conn.board
         ack: Dict[str, Any] = {"t": "ack", "cid": cid, "board": board_id, "seq": 0}
@@ -1109,7 +1118,11 @@ class Hub:
         if board_id not in self._transient and self._namesake(runtime, epoch):
             await self._reject(conn, ack, kind, "deleted")
             return None
-        ack["seq"] = runtime.seq
+        if epoch != runtime.epoch and self._signed(board_id, epoch):
+            moved = moves.since(runtime.meta, moves.layout_in(epoch))
+            if moved:
+                log.info("hub.handle_op：%s 的 %s 写在挪动 %d 次之前的版面上，跟着挪", conn.id, kind, len(moved))
+                raw, base = moves.carry(raw, base, moved, runtime.strokes)
         who = conn.principal
         meta = runtime.meta
 
@@ -1144,12 +1157,14 @@ class Hub:
                 try:
                     result = self._merge(now, raw, base, textmerge.Work(MERGE_STEPS, strict=not last))
                 except textmerge.TooHeavy:  # 忽略：不是出错，handle_op 换个线程合，那里记日志
-                    return now
+                    return now, raw, base
             if isinstance(result, textmerge.TooLong):
                 log.warning("hub.handle_op：文字框 %s 两边的字合起来太长，不收", result)
                 await self._reject(conn, ack, kind, "error")
                 return None
             raws, sent = result
+            if len(raws) > 1 and any(models.incoming_strokes(one.get("strokes")) is None for one in raws):
+                raws = [{}]  # 合并时拆成了两步：有一步不合法，另一步也不做
         ops = []
         reason = None
         for one in raws:
@@ -1162,7 +1177,8 @@ class Hub:
         self._remember(conn, runtime, cid, covers)
         if not conn.asks and isinstance(cid, str):
             conn.sent.add(cid)
-        ack["seq"] = runtime.seq
+        if ops:
+            ack["seq"] = runtime.seq  # 没有改动的留 0：别人的改动可能还在路上，见上面
         # 这条连接现在看的不是那块白板：和别人的字合并出来的结果不告诉它，它自己发的照旧
         here = board_id == conn.board
         if ops and (here or not sent):
@@ -1215,6 +1231,7 @@ class Hub:
         sending = asyncio.gather(*sends, *(self.send(c, message) for message in messages for c in others))
         if any(op["op"] == "meta" for op in ops) and board_id not in self._transient:
             self.storage.put_meta(runtime.meta)
+            self._save_soon(board_id, runtime)
         await sending
         for op in ops:
             self._emit("changed", board_id, _copy_meta(runtime.meta), op)
@@ -1298,6 +1315,7 @@ class Hub:
         return runtime.version, _copy_meta(runtime.meta), [dict(s) for s in runtime.stroke_list()], list(runtime.cids)
 
     def _start_save(self, board_id: str, runtime: BoardRuntime) -> None:
+        runtime.save_again = False
         version, meta, strokes, cids = self._copy_for_save(runtime)
         deleted = self._deleted
         future = self._io.submit(self.storage.write_file, meta, strokes, lambda: board_id in deleted, cids)
@@ -1308,6 +1326,16 @@ class Hub:
             loop.call_soon_threadsafe(self._save_done, board_id, runtime, version, fut)
 
         future.add_done_callback(done)
+
+    def _save_soon(self, board_id: str, runtime: BoardRuntime) -> None:
+        """改了名字、文件夹、版面：不等自动保存，现在就开始存。重启以文件里的为准，那几秒里断电的话改的就没了。"""
+        if runtime.saving is not None:
+            runtime.save_again = True
+            return
+        try:
+            self._start_save(board_id, runtime)
+        except Exception:  # noqa: BLE001 - 改动还在内存里，自动保存会再存
+            log.exception("hub._save_soon：白板 %s 开始保存失败", board_id)
 
     def _save_done(self, board_id: str, runtime: BoardRuntime, version: int, fut: Future) -> None:
         if runtime.saving is fut:
@@ -1323,6 +1351,8 @@ class Hub:
         runtime.saved_version = max(runtime.saved_version, version)
         if self._runtimes.get(board_id) is runtime:
             self.storage.put_meta(runtime.meta, mtime)
+            if runtime.save_again and runtime.saving is None and runtime.dirty:
+                self._save_soon(board_id, runtime)
         self._emit("saved", board_id, _copy_meta(runtime.meta))
         self._announce_copies()
 
