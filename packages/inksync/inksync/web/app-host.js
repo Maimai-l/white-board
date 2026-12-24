@@ -123,8 +123,10 @@ export class Keeper {
     this.items = new Map(); // 编号 → 文件里那一份
     this.loaded = false;
     this.stale = 0;
+    this.missed = false; // 有一次没写进文件：文件里缺的不知道是哪几项，下次整份重写
     appHost().keepFailed = (message) => {
       console.error("app-host.Keeper App 写不进文件", message);
+      this.missed = true;
       onFail(message);
     };
   }
@@ -172,13 +174,14 @@ export class Keeper {
     }
     for (const cid of gone) this.items.delete(cid);
     this.stale += gone.length;
-    if (this.loaded && (!this.items.size || this.stale > REWRITE_AFTER)) this._rewrite();
+    if (this.loaded && (!this.items.size || this.missed || this.stale > REWRITE_AFTER)) this._rewrite();
     else this._post(JSON.stringify({ put, drop: gone }), {});
   }
 
   /** ``aside``：旧文件里有读不出来的，App 换掉之前另存一份。 */
   _rewrite(aside = false) {
     this.stale = 0;
+    this.missed = false;
     const put = [...this.items.values()];
     this._post(put.length ? JSON.stringify({ put }) : "", { whole: true, aside });
   }

@@ -660,6 +660,7 @@ Invariants:
 4. **The file only grows at the end.** One line per change, `{"put": [operation…]}` or `{"drop": [cid…]}`, with a newline before and after, followed by `fsync`. If the power fails halfway, only that line is damaged. It is skipped when reading, and later lines are not joined to it.
 5. **A rewrite replaces the file.** After 300 removed operations the file is rewritten: `.new` is written and synced, then renamed over the old one, so a complete file exists at every moment. If some lines could not be read, the old file is kept as `.bad-<time>`.
 6. **No rewrite before a read.** While the file has not been read, it is only appended to.
+7. **A failed write is made up for.** If the file cannot be written, for example because the disk is full, this is logged and the next write rewrites the whole file. The page's copy is not affected.
 
 The shell writes on a background queue, one line per stroke, and does not block writing. What happens if the app is ended at any step:
 

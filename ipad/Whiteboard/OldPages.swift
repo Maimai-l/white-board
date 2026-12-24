@@ -69,7 +69,9 @@ final class OldPages: NSObject, WKNavigationDelegate {
         let records = await WKWebsiteDataStore.default().dataRecords(
             ofTypes: [WKWebsiteDataTypeIndexedDBDatabases, WKWebsiteDataTypeLocalStorage]
         )
-        return PageAddress.oldPages(hosts: records.map { $0.displayName }, saved: ShellSettings.savedMac())
+        let hosts = records.map { $0.displayName }
+        NSLog("白板外壳：网页存过东西的主机 %@", hosts.joined(separator: "、"))
+        return PageAddress.oldPages(hosts: hosts, saved: ShellSettings.savedMac())
     }
 
     /// ``keptKey``：旧地址 → 已经接进文件的操作编号

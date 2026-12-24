@@ -163,3 +163,16 @@ test("代连的 WebSocket：关掉之后晚到的不理", () => {
   assert.deepEqual(heard, ["open", "嗨"]);
   assert.equal(posted.at(-1).act, "close");
 });
+
+test("有一次没写进文件：下一次写的时候整份重写，补上那一次的", async () => {
+  const keeper = fresh();
+  await keeper.load();
+  keeper.write([item("1")], []);
+  const before = file;
+  keeper.write([item("2")], []);
+  file = before; // 空间满了，这一行没写进去
+  window.whiteboardApp.keepFailed("No space left on device");
+  assert.equal(failures.length, 1);
+  keeper.write([item("3")], []);
+  assert.deepEqual(await reopen(), ["1", "2", "3"]);
+});
