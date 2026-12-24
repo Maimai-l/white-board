@@ -108,7 +108,6 @@ CLAUDE.md 写的是长期规则；这里记用户给的规则、踩过的坑、�
 - 笔迹的样子（backlog 039）：以苹果 PencilKit 为准，**这类问题自己定，不要问用户**（用户 12-24 说的）。改之前和之后
   用 `tools/pencilkit` 和苹果的并排看，再用 `tools/ink_check.py` 拿真手写的 `.wbz` 或日志查；用户的笔迹不进仓库。
 - 在做的分支：`claude/ruled-lines`（024 答题横线，两轮审查完，修 3 处后合）、`claude/shape-recognition`（037 第二步，等审查）、
-  `claude/audit-gaps`（1.3.3 审校的补测试，可以合）、`claude/ipad-probe`（041 第 0 步，可以合）、
   `claude/ipad-offline-open`（041 第 1 步，**用户在真机上做完小测试 App 的 8 步之前不合**）。
 - 等用户定：次要的灰字要不要调深（对照图已发，建议调深）。
 - 1.3.1 要用户在真 iPad 上看（036）：Pencil 悬停、中文输入法改名、mini 横屏停在左边；新建文件夹时的屏幕键盘（038）；
