@@ -9,19 +9,16 @@
 //   （ui-touch.js）；工具栏是 pkpicker.js 接进来的那条 PencilKit 笔具盘（只给 iPad，
 //   见 isIPad），别的触摸设备用普通工具栏。
 //
-// 白板库、对话框、设置面板各放一个文件，方法装回 UI 上（见文件末尾）。
+// 白板库、对话框、设置面板各放一个文件，方法装回 UI 上（见文件末尾）。除了对话框都是附属模块
+// （parts.js）：没载入时装上替身，入口点了给提示。
 
 import { icon } from "./icons.js";
 import { loadFingerDraw, loadScrubber, loadShapeLines, loadTextTool } from "./boards.js";
-import { loadPicker } from "./pkpicker.js";
 import { inShell } from "/inksync/shell.js";
 import { boardLabel, iconButton } from "./ui-common.js";
 import { barButton, macIcon, penIcon, watchTips } from "./mac-chrome.js";
-import { SelectionStrip, TextStrip } from "./mac-strip.js";
-import { installBoards } from "./ui-boards.js";
 import { installDialogs } from "./ui-dialogs.js";
-import { installSettings } from "./ui-settings.js";
-import { installTouch } from "./ui-touch.js";
+import { UI_WITHOUT, build, part } from "./parts.js";
 import { closeMenu, dropChromeFocus, showMenu } from "./ui-menu.js";
 import { leave } from "./motion.js";
 import { Notices } from "./notices.js";
@@ -130,6 +127,7 @@ export class UI {
     this.actions = actions;
     this.root = document.getElementById("ui");
     this.tool = loadTool();
+    this.brokenTools = new Map(); // 用不了的工具和它的名字（见 toolBroken）
     this.meta = null;
     this.boards = [];
     this.folders = [];
@@ -234,7 +232,7 @@ export class UI {
    */
   buildChrome() {
     for (const node of this.root.querySelectorAll("#topbar, #topleft, #topright, #zoombar, #bottomleft, #status")) node.remove();
-    if (this.touchDevice) this.buildCorner();
+    if (this.touchDevice) build("touch", () => this.buildCorner());
     else this.buildBar();
     this.setUndoEnabled(this.undoEnabled);
     this.setRedoEnabled(this.redoEnabled);
@@ -477,7 +475,9 @@ export class UI {
     if (this.pk || this.pkLoading) return;
     this.pkLoading = true;
     try {
-      const Picker = await loadPicker();
+      const picker = part("picker");
+      if (!picker) throw new Error("pkpicker.js 没有载入");
+      const Picker = await picker.loadPicker();
       if (!this.picker) return; // 还没装好就被关掉了
       this.pkHost = el("div", { id: "pk-host" });
       this.root.append(this.pkHost);
@@ -501,6 +501,7 @@ export class UI {
     } catch (err) {
       reportError("ui.mountPicker 笔具盘没能载入", { message: String(err) });
       this.picker = false;
+      if (this.pkHost) this.pkHost.remove(); // 装到一半的不留在屏幕上
       this.message("无法载入笔具盘", "close", 5000);
     } finally {
       this.pkLoading = false;
@@ -555,7 +556,25 @@ export class UI {
     return macIcon(key === "lasso" ? "select" : key);
   }
 
+  /** 这件工具用不了（没载入，或者建的时候出错）：选它时说一句，手里的工具不变。 */
+  toolBroken(tool, name) {
+    this.brokenTools.set(tool, name);
+    if (this.tool.tool === tool) this.keepTool(tool);
+  }
+
+  /** 选了用不了的工具：留在原来那件上，原来就是它的话换成钢笔。笔具盘也跟着回来。 */
+  keepTool(tool) {
+    const back = this.tool.tool === tool ? "pen" : this.tool.tool;
+    if (this.pk) this.pk.applyState({ tool: back });
+    this.selectTool(back);
+  }
+
   selectTool(tool) {
+    if (this.brokenTools.has(tool)) {
+      this.message(`无法使用${this.brokenTools.get(tool)}`, "close");
+      this.keepTool(tool);
+      return;
+    }
     if (tool === "text" && !this.textToolOn) tool = this.tool.tool === "text" ? "pen" : this.tool.tool;
     this.tool.tool = PICKABLE_TOOLS.includes(tool) ? tool : "pen";
     this.rememberTool();
@@ -574,8 +593,9 @@ export class UI {
     for (const node of this.root.querySelectorAll("#props, #tool-hint")) node.remove();
     this.props = el("div", { id: "props", class: "strip", role: "toolbar", "aria-label": "选项", hidden: "" });
     this.root.append(this.props);
-    this.selectionStrip = new SelectionStrip({ duplicate: () => this.actions.onDuplicate(), remove: () => this.actions.onRemove() });
-    if (this.selectionCount) this.selectionStrip.update(this.selectionCount);
+    const selected = { duplicate: () => this.actions.onDuplicate(), remove: () => this.actions.onRemove() };
+    this.selectionStrip = build("strip", ({ SelectionStrip }) => new SelectionStrip(selected));
+    if (this.selectionCount && this.selectionStrip) this.selectionStrip.update(this.selectionCount);
     if (!this.stripResize) {
       this.stripResize = () => this.placeStrip();
       addEventListener("resize", this.stripResize);
@@ -595,7 +615,7 @@ export class UI {
     if (this.textState) {
       kids = [this.textStrip.node];
       key = "text";
-    } else if (this.selectionCount) {
+    } else if (this.selectionCount && this.selectionStrip) {
       kids = [this.selectionStrip.node];
       key = "selection";
     } else if (INK_TOOLS.includes(tool)) {
@@ -623,7 +643,8 @@ export class UI {
    * 框上方的格式条（TextFormatBar）一样：show(rect, state)、hide()、closeMenu()。
    */
   textOptions(actions) {
-    this.textStrip = new TextStrip(actions, () => ({ root: this.root }));
+    this.textStrip = build("strip", ({ TextStrip }) => new TextStrip(actions, () => ({ root: this.root })));
+    if (!this.textStrip) return { show() {}, hide() {}, closeMenu() {} }; // 选项条没有了，快捷键照样改字号、粗体
     return {
       show: (rect, state) => this.setTextState(state),
       hide: () => this.setTextState(null),
@@ -1021,10 +1042,14 @@ export class UI {
   }
 }
 
-// 白板选择界面、对话框、设置抽屉各放一个文件，方法装回 UI 上。
-installBoards(UI.prototype);
 installDialogs(UI.prototype);
-installSettings(UI.prototype);
-installTouch(UI.prototype);
+
+/** 白板选择界面、设置、触摸设备的外框各放一个文件，方法装回 UI 上。没载入的装替身。附属模块都到了再调用。 */
+export function installParts() {
+  Object.assign(UI.prototype, ...Object.values(UI_WITHOUT));
+  build("library", ({ installBoards }) => installBoards(UI.prototype));
+  build("settings", ({ installSettings }) => installSettings(UI.prototype));
+  build("touch", ({ installTouch }) => installTouch(UI.prototype));
+}
 
 export { boardLabel };

@@ -258,7 +258,8 @@ const methods = {
     const board = actions.length ? [el("div", { class: "more-group" }, actions)] : [];
     if (this.may("settings")) {
       // 文档板的底是原件本身，背景只铺在用户加的空白页上；加页之前就能选好
-      board.push(el("h2", { class: "more-title", text: doc ? "空白页的背景" : "背景" }), this.backgroundOptions());
+      const backgrounds = this.backgroundOptions(); // 设置没载入时没有这一段
+      if (backgrounds) board.push(el("h2", { class: "more-title", text: doc ? "空白页的背景" : "背景" }), backgrounds);
     }
     if (board.length) groups.push(board);
 

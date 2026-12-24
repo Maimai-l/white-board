@@ -767,6 +767,8 @@ whiteboard/
     static/js/                      interface; the pad is loaded from /inksync/
       app.js                        whiteboard app on top of the pad: library,
                                     settings, import / export, updates
+      parts.js                      loads the optional modules; one that fails
+                                    does not stop the rest
       boards.js                     board kind, folder and document in the interface
       ui.js, ui-*.js                chrome, toolbar and tool picker; library,
                                     dialogs, settings, menus

@@ -42,7 +42,9 @@ def start_loading(browser, gate):
 # ----------------------------------------------------------- 页面到了一半
 
 
-@pytest.mark.parametrize("stuck_on", ["/static/js/app.js", "/static/css/base.css", "/inksync/pad.js"])
+@pytest.mark.parametrize(
+    "stuck_on", ["/static/js/app.js", "/static/css/base.css", "/inksync/pad.js", "/static/js/lasso.js"]
+)
 def test_a_page_that_stops_loading_halfway_says_so_and_comes_back_by_itself(browser, server, make_gate, stuck_on):
     """页面到了、脚本或样式没到，Mac 就睡着了：以前是一片空白，Mac 回来也不会好。"""
     gate = make_gate(server.port)

@@ -53,3 +53,5 @@
   让出来，测试在 `tests/e2e/test_under_the_bar.py`。
 - **样式分在 `css/` 下几个文件里，引用的顺序就是层叠的顺序**（index.html，`tests/test_styles.py` 写死了）：同样权重的规则，
   后面的文件压过前面的。把规则从一个文件挪到另一个，或者改顺序，都可能让界面悄悄变样，挪完逐张截图比。
+- **附属模块（白板库、设置、套索、导出……）只从 `parts.js` 载入**：核心的文件写了 `import … from "./lasso.js"`，lasso.js 一取不到，
+  整个页面都是空的（`tests/test_parts.py` 会红）。给套索、文字加了别处要用的方法，`parts.js` 里的替身也要加。

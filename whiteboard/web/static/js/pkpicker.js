@@ -1091,7 +1091,11 @@ function makeClass(Base) {
         button.classList.add("pk-bump");
         button.addEventListener("animationend", () => button.classList.remove("pk-bump"), { once: true });
       }
-      if (this.onRuler) this.onRuler(this.rulerOn);
+      // 返回 false 是没能显示：开关退回去，下次点还是打开
+      if (this.onRuler && this.onRuler(this.rulerOn) === false) {
+        this.rulerOn = false;
+        this._renderUI();
+      }
     }
 
     /** 那份实现的直尺不存在：滚轮转直尺那段就永远不接手，滚轮照常缩放白板。 */
