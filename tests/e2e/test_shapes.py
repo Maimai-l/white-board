@@ -6,6 +6,9 @@
 
 from __future__ import annotations
 
+import math
+
+import pytest
 from e2e.more import more_checked, more_pick
 from e2e.support import (
     PICKER,
@@ -86,6 +89,18 @@ def curved_line(hold_ms):
     return samples
 
 
+def wave(height, humps, hold_ms=600):
+    """沿同一条线上下起伏的波浪：``height`` 是偏离连线的像素，``humps`` 是一共几个峰和谷。"""
+    samples = []
+    count = 97
+    for i in range(count):
+        t = i / (count - 1)
+        lift = height * math.sin(math.pi * humps * t)
+        samples.append([START[0] + (END[0] - START[0]) * t, START[1] + (END[1] - START[1]) * t + lift, i * 8])
+    samples.append([END[0], END[1], samples[-1][2] + hold_ms])
+    return samples
+
+
 def pen(page, samples):
     page.evaluate(PEN, samples)
 
@@ -124,6 +139,25 @@ def assert_handwritten(page):
     # 手写的那一笔中间鼓出 14 个屏幕像素，世界单位里也是好几个单位
     assert shape["dev"] > 5, f"手写的线不该变直：离连线最远 {shape['dev']:.2f}"
     return shape
+
+
+@pytest.mark.parametrize(("height", "humps"), [(14, 6), (7, 8)], ids=["wave", "low-wave"])
+def test_a_wavy_line_stays_as_drawn_when_the_pen_pauses(browser, server, height, humps):
+    """着重线、近似号这类波浪是故意画弯的：停住也不拉直。"""
+    mac, ipad = open_pages(browser, server.port, picker=True)
+    enable_pk_picker(ipad)
+    set_shapes(ipad, True)
+
+    pen(ipad, wave(height, humps))
+    wait_strokes(ipad, 1)
+    wait_strokes(mac, 1)
+    for page in (ipad, mac):
+        shape = page.evaluate(SHAPE)
+        assert shape["dev"] > height * 0.6, f"波浪线被拉直了：离连线最远只剩 {shape['dev']:.2f}"
+    # 识别开着、停顿也够：同样停一下，不起伏的那种照样变直
+    pen(ipad, curved_line(600))
+    wait_strokes(ipad, 2)
+    assert_straight(ipad, ipad)
 
 
 def test_a_paused_stroke_becomes_a_straight_line_on_both_devices(browser, server):

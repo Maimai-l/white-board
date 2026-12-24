@@ -339,7 +339,7 @@ Read-only properties:
 | `m` | Optional, parts removed by the pixel eraser: `[[radius, x0, y0, x1, y1, …], …]`. |
 | `cut` | Optional. 1 means the start is a cut, 2 the end, 3 both. |
 
-The stroke outline algorithm is in the whiteboard project's `stroke.js` (front end) and `whiteboard/freehand.py` (Python); server-side rendering can follow them.
+The stroke outline algorithm is in the whiteboard project's `stroke.js` (front end) and `whiteboard/inkpdf.py` (Python); server-side rendering can follow them.
 
 ## 6. iPad shell
 

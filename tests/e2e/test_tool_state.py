@@ -10,7 +10,7 @@ import random
 
 import pytest
 
-from e2e.more import more_switch
+from e2e.more import BUTTON as MORE_BUTTON
 from e2e.support import (
     draw,
     enable_pk_picker,
@@ -88,27 +88,19 @@ def test_editing_a_text_from_its_menu_lights_the_text_tool(browser, server):
     assert write(page, 500)["tool"] == "pen"
 
 
-@pytest.mark.parametrize("panel", ["粗细", "颜色"])
-def test_a_key_closes_the_panel_of_the_pen_put_down(browser, server, panel):
-    """开着钢笔的粗细、颜色面板按 E：面板说的是钢笔，手里已经是橡皮。和点别的笔一样，面板关上。"""
+@pytest.mark.parametrize("panel", ["粗细", "颜色", "更多"])
+def test_a_key_does_not_change_the_pen_behind_its_panel(browser, server, panel):
+    """开着钢笔的粗细、颜色面板按 E：手里换成了橡皮，面板说的还是钢笔。现在面板开着时按键归它，关上以后才换工具。"""
     page = ipad(browser, server)
-    errors = []
-    page.on("pageerror", lambda err: errors.append(str(err)))
-    page.click(PICKER_TOOL.format("钢笔") if panel == "粗细" else '#pk-host [aria-label="更多颜色"]')
+    opener = {"粗细": PICKER_TOOL.format("钢笔"), "颜色": '#pk-host [aria-label="更多颜色"]', "更多": MORE_BUTTON}
+    page.click(opener[panel])
     page.wait_for_selector(POP)
     page.keyboard.press("e")
-    wait_lit(page, "橡皮擦")
+    assert lit(page) == ["钢笔"] and page.locator(POP).count() == 1
+    page.keyboard.press("Escape")
     page.wait_for_selector(POP, state="detached")
-    assert not errors
-
-
-def test_a_key_leaves_more_open(browser, server):
-    """「更多」和手里是哪支笔无关，换工具不关它。"""
-    page = ipad(browser, server)
-    more_switch(page, "形状识别")
     page.keyboard.press("e")
     wait_lit(page, "橡皮擦")
-    assert page.locator(f"{POP} .more").count() == 1
 
 
 def test_a_ruler_stays_while_keys_change_the_tool(browser, server):

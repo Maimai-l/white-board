@@ -5,17 +5,12 @@
 
 import { icon } from "./icons.js";
 import { leave } from "./motion.js";
-import { openOverlay, overlayOpen } from "./overlays.js";
+import { openOverlay } from "./overlays.js";
 import { el } from "/inksync/util.js";
 
 /** 对话框里的文字按钮。title 和文字一样，按钮靠文字认，不靠图标。 */
 function textButton(text, onclick, kind = "") {
   return el("button", { class: `lib-btn${kind ? ` ${kind}` : ""}`, type: "button", title: text, text, onclick });
-}
-
-/** 有没有确认框或只读提示开着。开着时按键都归它：白板库先于对话框听到按键，要自己让开。 */
-export function dialogOpen() {
-  return overlayOpen("dialog");
 }
 
 /**

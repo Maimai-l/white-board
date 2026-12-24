@@ -1,6 +1,7 @@
 # 踩过的坑：文字、墨迹和导出
 
-- **送进 perfect-freehand 的点不能抽稀**，它输出的轮廓也不能抽稀（是贝塞尔控制点）。
+- **钢笔和马克笔的点不能抽稀**，轮廓也不能抽稀（是贝塞尔控制点）。粗笔的采样点也不能按笔宽丢：往回折的尖端会缺一块。
+- **两种语言各算一份的几何，遇到「差不多一样大」要留余量再比**：并列时留哪个全看浮点误差，两边会选得不一样。
 - **Pillow 的 `ImageDraw.polygon` 按 even-odd 填充**：要 nonzero 交给 pdfium 画（inkraster.py）。
 - **导出的字和屏幕用同一个字体**：Linux 上 Chrome 把 `sans-serif` 当 Arial（Liberation Sans），textpdf 照 Chrome 找；Mac 上都是苹方。
 - **苹方是按 CID 编号的 CFF**：截子集后 CID 和字形序号对不上，pdfium（导出 PNG、Chrome 打开 PDF）拿 CID 当字形序号，
@@ -85,3 +86,9 @@
   （`tests/test_pdf_process.py`）让某件事变慢、占内存、死掉，不用真的大图纸。
 - **正在画的一页会拖住退出**：Python 退出前要等线程池里的线程做完。`docproc.close()` 要在关服务端时调（`routes/docs.py` 的 `stop_reading`），
   写在 `atexit` 里太晚。排在线程池里还没开始的也要拦住，不然关掉以后又开出新的子进程。
+- **PDF 的 `gs` 只改它列出来的那几项**（039 审查查出来的）：荧光笔的图形状态写了 `/BM /Darken`，后面别的笔的状态不写 `/BM`，
+  就接着按 Darken 混色，浅色的字直接看不见。每种状态都要写全；改了写法要换名字，旧版本导出的文件里可能有同名的旧状态。
+  测试要有「荧光笔之后再用别的笔画在它上面」。
+- **iPad 的画布上 `globalCompositeOperation = "darken"` 填复杂路径很慢**（每次约 1 毫秒，普通叠加几乎不花时间）：每帧都要重画的
+  那张画布不要用它。快慢在模拟器里量，看 `requestAnimationFrame` 的间隔；`performance.now()` 夹着绘图代码量不出来，
+  真正的填充在后面才做。

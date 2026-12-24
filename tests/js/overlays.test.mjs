@@ -30,14 +30,14 @@ Object.assign(globalThis, {
   getComputedStyle: (node) => ({ zIndex: node.z }),
   addEventListener: (type, run) => (heard[type] = run),
 });
-const { coverOverlays, openOverlay, overlayOpen } = await import("../../whiteboard/web/static/js/overlays.js");
+const { openOverlay, overlayOpen } = await import("../../whiteboard/web/static/js/overlays.js");
 
 const root = new Element("10", body);
 const board = new Element("auto", root);
 const boardField = Object.assign(new Element("auto", root), { tagName: "TEXTAREA" });
 
-// 样式里的层级：触摸设备的面板 6、Mac 的 1，对话框 3，菜单 70，弹出框没写
-const Z = { menu: "70", popover: "auto", panel: "6", "mac-panel": "1", dialog: "3" };
+// 样式里的层级：触摸设备的面板 6、Mac 的 1，对话框 3，菜单 70，白板库和调整页框 2，弹出框没写
+const Z = { menu: "70", popover: "auto", panel: "6", "mac-panel": "1", dialog: "3", library: "2", adjust: "2" };
 
 let closed, open;
 beforeEach(() => {
@@ -143,27 +143,67 @@ test("点一下：落在外面的都收起来，落在里面的和对话框不�
   assert.ok(overlayOpen("dialog") && !overlayOpen("panel"));
 });
 
-test("没接进来的一层在最上面时不管按键，它关了再轮到下面的", () => {
-  const panel = show("mac-panel");
-  const old = new Element("3", root);
-  coverOverlays(old);
-  assert.ok(!press("Escape").stopped);
-  assert.deepEqual(closed, []);
-  const dialog = show("dialog"); // 又盖上来一个接进来的
-  press("Escape");
-  assert.deepEqual(closed, ["dialog escape"]);
-  assert.ok(!dialog.node.gone && !press("e").stopped);
-  old.gone = true; // 正在淡出
-  press("Escape");
-  assert.deepEqual(closed, ["dialog escape", "mac-panel escape"]);
-  assert.ok(!panel.node.gone);
+test("一层自己的快捷键先归它：焦点在它的输入框里也问，输入法选词时不问，Esc 不走这里", () => {
+  const asked = [];
+  const layer = show("library", {
+    ownFields: true,
+    keys: (event) => asked.push(event.key) && event.metaKey === true,
+  });
+  const field = Object.assign(new Element("auto", layer.node), { tagName: "TEXTAREA" });
+  const used = press("f", field, { metaKey: true });
+  assert.ok(used.stopped && used.prevented);
+  assert.ok(!press("x", field).stopped); // 没用上：还是归输入框
+  const passed = press("Enter", layer.node);
+  assert.ok(passed.stopped && !passed.prevented); // 焦点在里面的按钮上：按那个按钮
+  press("n", field, { metaKey: true, isComposing: true });
+  press("Escape", layer.node);
+  assert.deepEqual(asked, ["f", "x", "Enter"]);
+  assert.deepEqual(closed, ["library escape"]);
 });
 
-test("只有没接进来的那一层时，不算开着", () => {
-  const old = new Element("60", body);
-  coverOverlays(old);
-  assert.ok(!overlayOpen());
-  old.isConnected = false;
+test("放过去的键照样传到后面，但是按不到后面的按钮", () => {
+  show("adjust", { through: (event) => event.key === " " });
+  const space = press(" ");
+  assert.ok(!space.stopped && space.prevented);
+  assert.ok(press("e").stopped);
+});
+
+test("焦点不在任何东西上：方向键、空格还能滚动，回车和字母不留给浏览器", () => {
+  show("dialog");
+  for (const target of [body, globalThis]) {
+    for (const key of [" ", "PageDown", "ArrowUp"]) {
+      const event = press(key, target);
+      assert.ok(event.stopped && !event.prevented, key);
+    }
+    for (const key of ["Enter", "e", "Backspace"]) assert.ok(press(key, target).prevented, key);
+  }
+});
+
+test("整个重画的一层换了节点还是同一层：上面开着的还在上面", () => {
+  let node = new Element("2", root);
+  const dismiss = openOverlay({
+    kind: "library",
+    get node() {
+      return node;
+    },
+    onEscape: () => closed.push("library"),
+  });
+  show("menu");
+  node.isConnected = false;
+  node = new Element("2", root);
+  press("Escape");
+  press("Escape");
+  assert.deepEqual(closed, ["menu escape", "library"]);
+  dismiss();
+});
+
+test("点一下：告诉收起来的那层它在不在最上面", () => {
+  const told = [];
+  show("popover", { onOutside: (event, top) => told.push([event.target === board, top]) });
+  tap(board);
+  show("dialog");
+  tap(board);
+  assert.deepEqual(told, [[true, true], [true, false]]);
 });
 
 test("没撤就从页面上拿掉的一层不会一直占着按键；发到 window 上的按键也算在外面", () => {

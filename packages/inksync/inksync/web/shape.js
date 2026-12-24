@@ -22,6 +22,12 @@ export const LINE_SLACK_PX = 4;
 // 笔迹总长最多是起止距离的多少倍。挡掉沿一条线来回涂的那种：每一点都离连线很近，
 // 但不是一条线。手画直线的抖动只多出几个百分点。
 export const LINE_DETOUR = 1.25;
+// 故意画的波浪（着重线、近似号）离连线也很近，看的是在两侧来回几次：起伏明显的来回 3 次就算，
+// 起伏小的要 5 次。手抖也会来回，但又小又少。起伏按连线长度的比例，另有屏幕像素的下限。
+export const WAVES = [
+  { swing: 0.06, minPx: 8, turns: 3 },
+  { swing: 0.024, minPx: 6, turns: 5 },
+];
 
 /**
  * 跟踪笔尖是不是停住了。
@@ -68,6 +74,28 @@ export class PauseTracker {
   }
 }
 
+/** 一串离连线的距离（带正负）来回变向几次；变化不超过 ``swing`` 的当成手抖，不算。 */
+function countTurns(offsets, swing) {
+  let turns = 0;
+  let direction = 0;
+  let extreme = 0; // 起点就在连线上
+  for (const offset of offsets) {
+    const moved = offset - extreme;
+    if (!direction) {
+      if (Math.abs(moved) <= swing / 2) continue;
+      direction = Math.sign(moved);
+      extreme = offset;
+    } else if (moved * direction > 0) {
+      extreme = offset;
+    } else if (Math.abs(moved) > swing) {
+      turns++;
+      direction = -direction;
+      extreme = offset;
+    }
+  }
+  return turns;
+}
+
 /**
  * 这串点（``[x, y, p, ...]``，世界坐标）像不像一条直线。
  *
@@ -86,14 +114,18 @@ export function isLine(points, scale = 1) {
   if (chord * scale < LINE_MIN_PX) return false;
   const limit = Math.max(chord * LINE_TOLERANCE, LINE_SLACK_PX / scale);
   let path = 0;
+  const offsets = [];
   for (let i = 0; i < count; i++) {
     const x = points[i * 3];
     const y = points[i * 3 + 1];
     // 到连线（线段所在直线）的垂直距离；投影落在线段外的部分由总长那一条挡住
-    if (Math.abs((x - x0) * dy - (y - y0) * dx) / chord > limit) return false;
+    const offset = ((x - x0) * dy - (y - y0) * dx) / chord;
+    if (Math.abs(offset) > limit) return false;
+    offsets.push(offset);
     if (i) path += Math.hypot(x - points[i * 3 - 3], y - points[i * 3 - 2]);
   }
-  return path <= chord * LINE_DETOUR;
+  if (path > chord * LINE_DETOUR) return false;
+  return !WAVES.some(({ swing, minPx, turns }) => countTurns(offsets, Math.max(chord * swing, minPx / scale)) >= turns);
 }
 
 /**

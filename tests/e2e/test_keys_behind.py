@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import pytest
 
-from e2e.support import LIBRARY, open_gallery, open_mac, open_pages, wait_strokes
-from e2e.test_mac_library import card, go, library, open_at, row, seeded
+from e2e.support import LIBRARY, open_gallery, open_mac, open_pages, open_touch, wait_strokes
+from e2e.test_mac_library import PANEL, card, go, library, open_at, row, seeded
 from e2e.test_mac_select import EDITOR, FIRST, ON_FIRST, OUTLINE, STRIP, TOOL, mouse_path, note, text_box, two_strokes
 
 ASK = ".scrim:not(.leaving) .dialog.ask"
@@ -140,6 +140,42 @@ def test_undo_does_nothing_while_the_question_to_clear_the_board_is_open(browser
     mac.wait_for_selector(ASK, state="detached")
     mac.keyboard.press("ControlOrMeta+z")
     wait_strokes(mac, 0)
+
+
+# ------------------------------------------------------------------- 新建白板的面板盖着白板库
+
+
+@pytest.mark.parametrize("device", ["mac", "ipad"])
+def test_the_new_board_panel_keeps_the_keys_from_the_library_behind_it(browser, make_server, device):
+    """选中一块白板，新建白板的面板开着：回车不打开后面那块，⌘⌫ 不删它；Esc 只关面板。"""
+    server = make_server(prepare=seeded())
+    if device == "mac":
+        page = library(browser, server, nav="全部白板")
+        page.click(card("期中复习提纲"))
+    else:
+        page = open_touch(browser, server.port, picker=True)
+        open_gallery(page)  # 打开时选中的就是当前这块
+        page.click(f'{LIBRARY} .lib-nav:has-text("全部白板")')
+    before, board = names(page), page.evaluate("() => __t.board().id")
+    page.click(f"{LIBRARY} .lib-new")
+    page.wait_for_selector(PANEL)
+    page.evaluate("() => document.activeElement.blur()")
+    page.keyboard.press("ControlOrMeta+Backspace")
+    page.keyboard.press("Enter")
+    page.wait_for_function(SETTLED)
+    assert page.is_visible(PANEL) and page.is_visible(LIBRARY)
+    page.keyboard.press("Escape")
+    page.wait_for_selector(PANEL, state="detached")
+    assert page.is_visible(LIBRARY) and names(page) == before
+    assert page.evaluate("() => __t.board().id") == board
+
+
+def test_return_opens_the_selected_board_not_the_button_behind_the_library(browser, make_server):
+    """刚点「白板库」打开，焦点还在被盖住的那个按钮上：回车打开选中的白板，不是再按一次那个按钮。"""
+    mac = open_at(browser, make_server(prepare=seeded()))
+    open_gallery(mac)
+    mac.keyboard.press("Enter")
+    mac.wait_for_selector(LIBRARY, state="detached")
 
 
 # ------------------------------------------------------------------- 改名改到一半，别的设备动了名单

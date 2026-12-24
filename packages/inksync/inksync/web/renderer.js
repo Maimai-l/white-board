@@ -4,7 +4,7 @@
 // live：正在书写的笔画（本机的和对端的）。每帧清空重画，保证落笔即见。
 
 import { ImageLayers, layerBox } from "./layers.js";
-import { addMaskPath, drawStroke, maskBounds, strokeBBox } from "./stroke.js";
+import { addMaskPath, drawStroke, inkBlend, maskBounds, strokeBBox } from "./stroke.js";
 import { isText } from "./text.js";
 import { TAU } from "./util.js";
 
@@ -96,6 +96,33 @@ function strokeRect(stroke) {
   return [box.x0, box.y0, box.x1, box.y1];
 }
 
+/**
+ * 一笔底下的纸是不是深色的：荧光笔在深色纸上换一种混色，见 stroke.js 的 inkBlend。
+ *
+ * 纸色只用在普通白板和文档板的空白页上，文档自己的页总是浅的。文档板上一笔算哪一页看它的中间，
+ * 和导出一样（docs.group_by_page）。
+ */
+function paperUnder(state) {
+  const { paper } = backgroundOf(state.meta);
+  const channel = (at) => parseInt(paper.slice(at, at + 2), 16) || 0;
+  const dark = /^#[0-9a-f]{6}$/i.test(paper) && 0.299 * channel(1) + 0.587 * channel(3) + 0.114 * channel(5) < 128;
+  const sheets = dark ? state.layers.filter((layer) => layer.sheet) : [];
+  if (!sheets.length) return () => dark;
+  return (stroke) => {
+    if (stroke.tool !== "highlighter") return false;
+    const box = strokeBBox(stroke);
+    const y = (box.y0 + box.y1) / 2;
+    let best = sheets[0];
+    let nearest = Infinity;
+    for (const sheet of sheets) {
+      const { y: top, h } = layerBox(sheet);
+      const away = Math.max(top - y, y - top - h, 0);
+      if (away < nearest) [best, nearest] = [sheet, away];
+    }
+    return !best.src;
+  };
+}
+
 /** 两个包围盒有没有交叠。 */
 function overlaps(a, b) {
   return !(a.x1 < b.x0 || a.x0 > b.x1 || a.y1 < b.y0 || a.y0 > b.y1);
@@ -120,7 +147,7 @@ function overlaps(a, b) {
  * 同一下橡皮擦到的那些笔画在层叠顺序上通常是连着的，所以这里攒成一批补一次，
  * 而不是每条笔画补一次。
  */
-function paintStrokes(ctx, strokes, repaintBackground) {
+function paintStrokes(ctx, strokes, repaintBackground, isDark) {
   let path = null;
   let box = null;
   const texts = []; // 已经画过的文字框
@@ -139,7 +166,7 @@ function paintStrokes(ctx, strokes, repaintBackground) {
   for (const stroke of strokes) {
     const masked = stroke.m && stroke.m.length;
     if (box && !masked && overlaps(strokeBBox(stroke), box)) flush();
-    drawStroke(ctx, stroke);
+    drawStroke(ctx, stroke, inkBlend(stroke, isDark(stroke)));
     if (isText(stroke)) texts.push(stroke);
     if (!masked) continue;
     if (!path) path = new Path2D();
@@ -575,7 +602,7 @@ export class Renderer {
       const bbox = strokeBBox(stroke);
       return overlaps(bbox, view);
     });
-    paintStrokes(ctx, visible, (target) => this.drawBackground(target));
+    paintStrokes(ctx, visible, (target) => this.drawBackground(target), paperUnder(this.state));
     if (clipped) ctx.restore();
     this.drawForeground(ctx);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -630,7 +657,7 @@ export class Renderer {
       const bbox = strokeBBox(stroke);
       return overlaps(bbox, box);
     });
-    paintStrokes(ctx, inside, (target) => this.drawBackground(target));
+    paintStrokes(ctx, inside, (target) => this.drawBackground(target), paperUnder(this.state));
     if (clipped) ctx.restore();
     this.drawForeground(ctx);
   }
@@ -655,7 +682,7 @@ export class Renderer {
     const ctx = this.baseCtx;
     const clipped = this.clipToPage(ctx);
     this._applyTransform(ctx);
-    drawStroke(ctx, stroke);
+    drawStroke(ctx, stroke, inkBlend(stroke, paperUnder(this.state)(stroke)));
     if (clipped) ctx.restore();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
   }
@@ -711,6 +738,18 @@ export class Renderer {
     return [left, top, right - left, bottom - top];
   }
 
+  /**
+   * 正在画的荧光笔要和底层画布上的字混色（inkBlend）：它在另一张画布上，画布之间的混色由 CSS 管。
+   * 不这样做的话，写的时候字被盖淡，抬笔那一下又变黑。
+   */
+  blendLive(isDark) {
+    let blend = "";
+    for (const stroke of this.liveStrokes.values()) {
+      if (stroke.tool === "highlighter" && stroke.p.length >= 3) blend = inkBlend(stroke, isDark(stroke));
+    }
+    if (this.live.style.mixBlendMode !== blend) this.live.style.mixBlendMode = blend;
+  }
+
   drawLive() {
     const ctx = this.liveCtx;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -718,11 +757,15 @@ export class Renderer {
     if (this._liveClip) ctx.clearRect(...this._liveClip);
     else ctx.clearRect(0, 0, this.live.width, this.live.height);
     this._liveClip = this.liveBounds();
+    const isDark = paperUnder(this.state);
+    this.blendLive(isDark);
     if (!this._liveClip) return;
     const clipped = this.clipToPage(ctx);
     this._applyTransform(ctx);
     for (const stroke of this.liveStrokes.values()) {
-      if (stroke.p.length >= 3) drawStroke(ctx, stroke);
+      // 这张画布上没有别的墨，和底下的字混色归 blendLive 管。这里用 darken 结果一样，但 iPad 上每层
+      // 要多花一毫秒，来回涂上几秒就跟不上笔
+      if (stroke.p.length >= 3) drawStroke(ctx, stroke, "source-over");
     }
     if (this.cursor) {
       ctx.lineWidth = 1 / this.viewport.scale;
@@ -938,7 +981,7 @@ export class Renderer {
     };
     paint(ctx);
     ctx.setTransform(scale, 0, 0, scale, -area.x0 * scale, -area.y0 * scale);
-    paintStrokes(ctx, state.strokes, paint);
+    paintStrokes(ctx, state.strokes, paint, paperUnder(state));
     drawLayers(ctx, true);
     return canvas;
   }

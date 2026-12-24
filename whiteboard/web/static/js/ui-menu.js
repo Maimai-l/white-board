@@ -31,10 +31,6 @@ export function closeMenu() {
   current.teardown();
 }
 
-export function menuOpen() {
-  return !!open;
-}
-
 function chevron() {
   return `<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6"
     stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 4.5 10 8l-3.5 3.5"/></svg>`;
