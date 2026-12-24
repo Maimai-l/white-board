@@ -420,7 +420,8 @@ def test_more_has_the_name_export_background_and_the_switches(browser, server):
     _mac, ipad = open_document(browser, server)
     assert more_items(ipad) == [
         "讲义", "导出…", "在这一页后面插入空白页", "空白页的背景",
-        "用手指绘图", "形状识别", "文字工具", "页码滑条", "自动最小化", "清空白板…",
+        "用手指绘图", "形状识别", "文字工具", "页码滑条", "自动最小化",
+        "提交反馈…", "拷贝最近的日志", "清空白板…",
     ]  # fmt: skip
     open_more(ipad).get_by_text("在这一页后面插入空白页").tap()
     ipad.wait_for_function(f"() => ({SOURCES})().includes(null)")
@@ -540,8 +541,8 @@ def test_a_device_without_permissions_only_sees_its_own_switches(browser, server
     assert now["back"] is None and now["text"] == "白板"
     assert abs(now["name"]["left"] - now["bar"]["left"] - 16) < 0.6
     assert abs(now["link"]["left"] - now["name"]["right"] - 21) < 1
-    assert more_items(ipad) == ["用手指绘图", "形状识别", "文字工具", "自动最小化"]
-    assert open_more(ipad).locator(".more-rule").count() == 0  # 只剩一组，没有分隔线
+    assert more_items(ipad) == ["用手指绘图", "形状识别", "文字工具", "自动最小化", "提交反馈…", "拷贝最近的日志"]
+    assert open_more(ipad).locator(".more-rule").count() == 1  # 只剩两组，中间一条分隔线
     # 名字很长时也不超过 319
     close_more(ipad)
     rename(ipad, "数" * 60)
@@ -565,6 +566,8 @@ def test_a_device_without_the_picker_has_the_same_more(browser, server):
         "用手指绘图",
         "形状识别",
         "文字工具",
+        "提交反馈…",
+        "拷贝最近的日志",
         "清空白板…",
     ]
     more = open_more(tablet)

@@ -71,7 +71,7 @@ During development, each branch adds one file, `changelog.d/<short branch name>.
 
 Start every entry with the area it affects, followed by a colon. Use one of:
 
-`iPad`, `Mac`, `Interface`, `Library`, `Boards`, `Ink`, `Text`, `Eraser`, `Tool picker`, `Documents`, `Export`, `Sketch`, `Sync`, `Storage`, `Settings`, `Updates`, `Extension`, `Embedding`, `inksync`.
+`iPad`, `Mac`, `Interface`, `Library`, `Boards`, `Ink`, `Text`, `Eraser`, `Tool picker`, `Documents`, `Export`, `Sketch`, `Sync`, `Storage`, `Settings`, `Updates`, `Extension`, `Embedding`, `Feedback`, `inksync`.
 
 `Interface` is for changes that affect the labels or layout of the whole app rather than one feature.
 
@@ -162,6 +162,10 @@ The app interface is in Chinese. Entries refer to controls by these English name
 | 打开方式 (Finder) | Open With |
 | 检查更新 | Check for updates |
 | 检查更新… (app menu) | Check for Updates… |
+| 帮助 (menu) | Help |
+| 设置 (library) | Settings |
+| 提交反馈… | Submit Feedback… |
+| 拷贝最近的日志 | Copy Recent Log |
 
 ## 8. Example
 

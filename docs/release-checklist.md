@@ -75,6 +75,15 @@ CI runs only Chromium and WebKit on Linux. Apple Pencil input, iPadOS Safari, th
 - [ ] Close and reopen the window. Recently written content is present. The same holds after writing and pressing ⌘Q at once, and after writing, changing the storage directory at once and pressing ⌘Q before the window has changed: the strokes are in the previous directory.
 - [ ] Each line in the log file `~/Library/Logs/Whiteboard.log` appears only once.
 
+### Feedback
+
+Do these in the app opened with a double-click in Finder: it finds `gh` and the system proxy differently from a run in Terminal. The reports really go to the maintainer's private repository.
+
+- [ ] 帮助 (Help) menu: 提交反馈… opens the dialog, and brings the window back first if it is in the Dock. After 拷贝最近的日志 the window shows 已拷贝最近的日志; pasted into TextEdit, the text starts with the version, the system and a summary of the board, followed by the log of the last 30 minutes. If an item does nothing, send the log lines that start with `app._ask_page`.
+- [ ] Submit a report: write a sentence in Chinese; pressing Return to choose a word neither submits nor closes the dialog. Click the screenshot: it shows the window as it was, without the dialog. Click 提交: the dialog closes at once and 正在提交反馈 changes to 已提交反馈. The branch of the private repository has the text, the log and the screenshot, and the pull request has one new comment.
+- [ ] Log in for real: run `gh auth logout` in Terminal and submit a report; the message reads 登录 GitHub 后自动提交. Click 登录…, then 拷贝并打开 GitHub, paste the code on the web page and approve. The dialog closes by itself, the report is sent, and it leaves 设置 (Settings) → 反馈 (Feedback). If it is not sent, take a screenshot and send the log lines that start with `feedback` and `ghsend`.
+- [ ] Turn off Wi-Fi on the Mac and submit a report: the message reads 联网后自动提交. Quit the app, open it again and turn Wi-Fi on: the report is sent within a few minutes, once.
+
 ### Open With
 
 CI cannot check these items: they depend on the packaged app's Info.plist and on Finder.
@@ -190,6 +199,12 @@ If a lasso item fails, send a screen recording and say which device and whether 
 - [ ] The Mac falls asleep while a board is open on the iPad. Within about 15 s the iPad shows 找不到 Mac; writing, turning pages and zooming still work. About 10 s after the Mac wakes, the iPad is connected again and the ink appears on the Mac. If the board does not respond, send a screen recording.
 - [ ] Cancel switching Macs: quit the app on the Mac, tap the connection icon at the top left in the shell, then 换一台 Mac… (Switch Mac). 取消 (Cancel) is there during the search and on the 找不到 Mac page; it returns to the board, and the ink is still there.
 - [ ] In the iPad shell, tap the connection icon at the top left: the first row is this Mac. Turn to another page and zoom on the Mac, then tap 前往 (Go): the iPad shows the same area as the Mac window. Clicking the iPad's 前往 in the Mac's 连接其他设备 panel does the same the other way, and so does clicking it in the library's 设置 (Settings) page, which closes the library. Open the board in a browser on another computer and leave it alone: its row on the Mac has 前往. If it shows 没有打开白板, send the lines containing `hub._on_view` from the Mac log. If they differ, send screenshots of both screens and the Mac's log file.
+
+### Feedback
+
+- [ ] … in the tool picker → 提交反馈…: with the on-screen keyboard open, the text field and 提交 stay on screen, and the two rows can be scrolled to. After submitting, the iPad shows 已提交反馈.
+- [ ] … in the tool picker → 拷贝最近的日志, once in the shell and once in Safari: 已拷贝最近的日志 appears, and the Mac's log can be pasted into Notes. If 无法拷贝日志 appears, say whether it was the shell or Safari, and the system version.
+- [ ] Turn off Wi-Fi on the iPad: 拷贝最近的日志 is dimmed. Write a few strokes and submit a report; the message reads 连上 Mac 后自动提交. Close the app from the app switcher, open it again and turn Wi-Fi on: the strokes and the report arrive, each once.
 
 ## 3. Read-only board (optional)
 

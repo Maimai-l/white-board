@@ -49,7 +49,7 @@ def test_the_core_does_not_import_any_part():
             seen.add(path)
             todo.extend(static_imports(path))
     core = {path.name for path in seen if path.parent == JS}
-    assert len(PART_FILES) == 13
+    assert len(PART_FILES) == 14
     assert core == CORE
     assert not core & PART_FILES
     assert not list(static_imports(JS / "parts.js")), "parts.js 自己不 import 别的文件（见它的开头）"
@@ -82,3 +82,6 @@ def test_the_stand_ins_have_everything_other_files_use():
     assert lasso <= stand_in("NO_LASSO")
     assert text <= stand_in("NO_TEXT")
     assert scrubber <= stand_in("NO_SCRUBBER")
+    # 这几个在 app.js 里先看过 missing
+    feedback = used("feedback", ["app.js"], set()) - {"open", "copyLog", "settingsRows"}
+    assert "onMessage" in feedback and feedback <= stand_in("NO_FEEDBACK")
