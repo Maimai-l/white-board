@@ -610,3 +610,45 @@ def test_replacing_with_something_invalid_changes_nothing(adapter, tmp_path, bad
         assert done is None and after == before
 
     run(scenario())
+
+
+@pytest.mark.parametrize("way", ["edit_meta", "op"])
+def test_renaming_while_a_save_is_going_on_is_saved_right_after(adapter, tmp_path, way):
+    """上一次保存还没写完时又改了名字：写完接着就存，不等自动保存。那之前断电的话，改的名字就没了。"""
+
+    async def scenario():
+        kernel = await opened(adapter, tmp_path, stroke("a", points=60_000))  # 存一次要一会儿
+        events = Events.of(kernel)
+        for name in ("一", "二", "三"):
+            if way == "op":
+                assert (await kernel.apply(B, name, rename(name))).status == "applied"
+            else:
+                assert await kernel.edit_meta(B, {"name": name})
+            assert not events.named("saved"), "这一次存得太快，没有测到存到一半时改名"
+        last = (await kernel.snapshot(B)).seq
+        while events.saved_seq(B) < last:
+            await asyncio.sleep(0.002)
+        await kernel.crash()
+        again = adapter.open_kernel(tmp_path)
+        assert (await again.open(B)).meta["name"] == "三"
+        await again.close()
+
+    run(scenario())
+
+
+def test_a_board_replaced_whole_is_on_the_disk_without_waiting(adapter, tmp_path):
+    """文档板插了一页、马上断电：重开后页和挪过的笔迹都在，不等自动保存。"""
+
+    async def scenario():
+        kernel = await opened(adapter, tmp_path, stroke("a"))
+        assert await kernel.flush() == {}
+        canvas = {"mode": "fixed", "width": 800.0, "height": 1224.0}
+        now = await kernel.snapshot(B)
+        assert await kernel.replace(B, {**now.meta, "canvas": canvas}, [stroke("a", 500, n=0)])
+        await kernel.crash()
+        again = adapter.open_kernel(tmp_path)
+        after = await again.open(B)
+        await again.close()
+        assert after.meta["canvas"] == canvas and [one["p"][0] for one in after.strokes] == [500.0]
+
+    run(scenario())

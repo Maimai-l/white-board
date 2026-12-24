@@ -241,6 +241,12 @@ class PageDevice:
     def undo(self) -> None:
         self._ask("undo")
 
+    def send_plain(self, op: Message) -> None:
+        self._ask("sendPlain", op)
+
+    def forget_epoch(self) -> None:
+        self._ask("forgetEpoch")
+
     def hello(self) -> Message:
         return self._ask("hello")
 

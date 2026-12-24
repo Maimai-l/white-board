@@ -448,6 +448,32 @@ def test_a_device_without_manage_cannot_make_or_delete_folders(tmp_path, remote)
     run(main())
 
 
+@pytest.mark.parametrize(
+    "ask",
+    [{"t": "renamefolder", "name": "数学", "to": "物理"}, {"t": "delfolder", "name": "早就删了"}],
+    ids=["改成已经有的名字", "删一个没有的"],
+)
+def test_a_folder_that_could_not_be_changed_shows_as_it_is(tmp_path, ask):
+    """文件夹改名、删除没有成功：把现在真正有的文件夹告诉页面，不然页面上一直是没改成的样子。"""
+
+    async def main():
+        async with make_client(tmp_path) as (client, app):
+            hub = app[HUB_KEY]
+            hub.create_folder("数学")
+            hub.create_folder("物理")
+            ws = await client.ws_connect("/ws")
+            await hello(ws)
+            await ws.send_json(ask)
+            await ws.send_json({"t": "ping", "ts": 7})
+            told = []
+            while not told or told[-1]["t"] != "pong":
+                told.append(await ws.receive_json())
+            assert [msg["folders"] for msg in told if msg["t"] == "boards"] == [["数学", "物理"]]
+            await ws.close()
+
+    run(main())
+
+
 def test_a_device_without_manage_cannot_move_a_board_into_a_folder(tmp_path, remote):
     async def main():
         async with make_client(tmp_path) as (client, app):

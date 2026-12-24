@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import ink
 import pytest
 from device import Pages
 from tests.node_here import node_path
@@ -85,3 +86,20 @@ def test_a_text_box_deleted_while_the_board_was_loading_stays_deleted(backend, p
         ("move", 1, 861, 395),
     ]
     replay(backend, steps, page_device, exact=False)
+
+
+def test_ink_sent_while_the_board_is_fetched_again_goes_with_its_page(page_device):
+    """正要重新取整块时写的，宿主没说照着哪一版写的：照着上次给的那一版，那之后页往下挪了，它也跟着挪。
+
+    只能这样测：白板自己的页面（pad.js）每次都说清楚照着哪一版，走不到这里；直接用 net.js 的才会。
+    """
+    page = page_device("one", "b")
+    page.hello()
+    board = {"id": "b", "name": "", "canvas": {}}
+    page.receive({"t": "init", "board": board, "epoch": "r.1.0f0f0f0f-s", "seq": 1, "strokes": []})
+    page.forget_epoch()
+    page.send_plain(ink.add({**ink.stroke("low"), "p": [0, 500, 1, 10, 500, 1]}))
+    moved = {**board, "moves": [{"from": "0", "to": "beef", "at": 100, "dy": 824}]}
+    page.receive({"t": "init", "board": moved, "epoch": "q.2.0f0f0f0f.beef-s", "seq": 1, "strokes": [], "applied": []})
+    (item,) = page.outbox
+    assert item["op"]["strokes"][0]["p"][1] == 1324

@@ -75,3 +75,9 @@
   真的 WKWebView（macOS 14.5）连一次本机请求之后都拒绝：和拷贝有关的要在测试 Mac 的真窗口里试。
 - **在截图上量字用 `screen.py` 的 `is_letter`，比高矮只比大写字母。** CI 的字体和本地不一样：细笔画是浅灰、小字的竖笔画带彩色边，
   只认黑的会把一个「字」数成两行、把 8 像素高的 H 量成 1；g 往下伸多长也随字体变。改这类测试前，先拿 CI 的失败截图验证量法。
+- **重连、回执的先后用 `tests/e2e/wire.py` 摆**：它拦住页面的 WebSocket，某一种消息先攒着，测试说放才放。它只在测试等页面时转发，
+  等条件要用 `wait_for_function` 这类。「这一帧还没画」用 `test_reconnect.py` 的 `FREEZE` 换掉 `requestAnimationFrame`，
+  这时 `wait_for_function` 要给 `polling`，默认按帧等会一直等下去。
+- **`poll_page` 等不到时返回 None，不报错**：前面要写 `assert`，不然条件没成立也往下走。
+- **PDF 里的字和打出来的字比高矮，要给字体留余地**：界面字体随机器变，大写 H 是字号的 0.65 到 0.73 倍。
+  本机用 `FONTCONFIG_FILE` 指到一份换成 FreeSerif 的配置再跑一遍，就知道会不会误报。

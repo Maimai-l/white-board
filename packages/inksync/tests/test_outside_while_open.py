@@ -133,6 +133,24 @@ def test_what_is_only_in_memory_is_written_back(tmp_path, when):
     asyncio.run(main())
 
 
+def test_a_board_whose_file_was_swapped_is_not_forgotten(tmp_path):
+    """都存好了的白板，文件被换成旧的一份，这时要它从内存里放掉（重新打开之前会这样）：后写的只剩内存里有，不能放。"""
+
+    async def main():
+        hub = make_hub(tmp_path)
+        async with serve(tmp_path, hub=hub) as (client, _):
+            ws, old = await opened(client, hub, path_of(tmp_path))
+            replace(path_of(tmp_path), old)
+            hub.forget("q")
+            assert [one["id"] for one in await hub.strokes("q")] == ["s1", "s2"]
+            await ticking(hub, lambda: on_disk(tmp_path)["q"] == ["s1", "s2"], "内存里的没有写回去")
+            hub.forget("q")
+            assert hub.runtime("q") is None, "存好了、文件也没换过的照常放掉"
+            await ws.close()
+
+    asyncio.run(main())
+
+
 @pytest.mark.parametrize("when", ["open", "stop"])
 def test_a_file_that_continues_from_ours_is_left_alone(tmp_path, when):
     """另一台电脑接着这份写：我们有的它都知道，不抢回来，也不多出一块。擦掉的也算。"""
@@ -190,6 +208,40 @@ def test_pages_inserted_here_are_not_lost_to_a_newer_file(tmp_path):
             await ticking(hub, lambda: copies(tmp_path), "这边插入的页没有留下")
             await quiet(hub)
             assert on_disk(tmp_path)["q"] == ["s1", "s2"] and copies(tmp_path) == [["moved-s1", "moved-s2"]]
+            await ws.close()
+
+    asyncio.run(main())
+
+
+@pytest.mark.parametrize("part", ["canvas", "layers"])
+def test_a_change_of_pages_alone_is_not_lost_to_a_file_with_every_stroke(tmp_path, part):
+    """只差一张空白页，笔画一笔没动：这边画布高了一截，或者去掉了一张纸。别处那份每一笔都有，也不能当成接着这份改的，
+    这边改的页要留下。"""
+    before = {
+        "canvas": {"mode": "fixed", "width": 600.0, "height": 800.0},
+        "layers": [{"sheet": True, "x": 0.0, "y": 0.0, "width": 600.0, "height": 800.0}],
+    }
+    changed = {"canvas": {**before["canvas"], "height": 1624.0}, "layers": []}
+
+    async def main():
+        hub = make_hub(tmp_path)
+        async with serve(tmp_path, hub=hub) as (client, _):
+            ws, _old = await opened(client, hub, path_of(tmp_path))
+            assert await hub.replace_board("q", {**hub.board_meta("q"), **before}, await hub.strokes("q"))
+            await hub.flush()
+            theirs = read(path_of(tmp_path))
+            theirs["strokes"].append({**theirs["strokes"][0], "id": "x1", "n": 9})
+            theirs.pop("cids")
+            assert await hub.replace_board("q", {**hub.board_meta("q"), part: changed[part]}, await hub.strokes("q"))
+            await hub.flush()
+            mine = hub.board_meta("q")[part]
+            assert mine != theirs["meta"][part]
+            replace(path_of(tmp_path), theirs)
+            await ticking(hub, lambda: copies(tmp_path), "这边改的页没有留下")
+            await quiet(hub)
+            assert on_disk(tmp_path)["q"] == ["s1", "s2", "x1"] and copies(tmp_path) == [["s1", "s2"]]
+            (kept,) = [p for p in path_of(tmp_path).parent.glob("*.wbz") if p != path_of(tmp_path)]
+            assert read(kept)["meta"][part] == mine
             await ws.close()
 
     asyncio.run(main())
