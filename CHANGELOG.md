@@ -2,7 +2,13 @@
 
 This file lists the notable changes to the board app and to inksync. The section of a version is used as its GitHub release notes and is shown in the in-app update dialog. Entries follow [docs/changelog-style.md](docs/changelog-style.md).
 
-## 1.3.2 (unreleased)
+## 1.3.3 (unreleased)
+
+## 1.3.2 (2026-12-24)
+
+### Fixed
+
+- iPad: On iPadOS 15, the icons in the More menu of the tool picker filled the menu and covered the board name, Export and Insert Page.
 
 ## 1.3.1 (2026-12-24)
 

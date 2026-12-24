@@ -163,6 +163,21 @@
     if (!empty(seen)) shapes.push({ el, block, raw, seen, control: /BUTTON|INPUT|SELECT|^A$/.test(el.tagName) });
   }
 
+  // 10. 图标多大要写明：图标是外框的百分之几、外框又由图标撑开时，各个浏览器算得不一样
+  //     （新的用图标自己的 20 点，iPadOS 15 撑满整个菜单）。在新浏览器里看着是对的，只能从写法上查
+  const written = (el, side) => (el.computedStyleMap ? String(el.computedStyleMap().get(side)) : "");
+  const shrinks = (el) => {
+    const s = style(el), outer = el.parentElement && style(el.parentElement);
+    if (written(el, "width") !== "auto") return false;
+    if (/^inline-|table/.test(s.display) || s.float !== "none") return true;
+    if (/absolute|fixed/.test(s.position)) return s.left === "auto" || s.right === "auto" || written(el, "left") === "auto" || written(el, "right") === "auto";
+    return !!outer && /flex/.test(outer.display) && /row/.test(outer.flexDirection) && s.flexGrow === "0" && s.flexBasis === "auto";
+  };
+  for (const svg of document.querySelectorAll("svg")) {
+    if (!visible(svg) || !svg.closest(blocks) || !written(svg, "width").endsWith("%")) continue;
+    if (shrinks(svg.parentElement)) say(`图标的大小没有写明，旧的 iPad 上会撑得很大：${name(svg.closest("button") || svg)}`);
+  }
+
   // 4. 截断：没有省略号的截断由上面「裁掉一截」说；有省略号的，至少还看得出是什么
   for (const el of new Set(texts.map((t) => t.el))) {
     const s = style(el);

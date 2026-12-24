@@ -129,6 +129,10 @@ input, textarea, [contenteditable] {
   -webkit-touch-callout: default;
 }
 
+/* iPadOS 15 的 Safari 给按钮和输入框默认加 2 点外边距，新的不加：排出来每个按钮都差一点。
+   写成 :where 是为了不压过别处自己定的外边距；勾选框两边都有默认的，不动 */
+:where(button, select, textarea, input:not([type="checkbox"], [type="radio"])) { margin: 0; }
+
 html, body {
   margin: 0;
   height: 100%;
