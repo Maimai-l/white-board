@@ -92,8 +92,12 @@ def bands(image):
 
 def written(page, top=195, bottom=480):
     """屏幕上题目下面的每一行字：``(底边的 y, 左边的 x, 右边的 x)``，白板坐标。"""
-    # 翻过页以后右边的滑块过一会儿才淡出，是深灰的，会被数成一行字
-    page.wait_for_function("() => getComputedStyle(document.querySelector('.scrubber-thumb')).opacity === '0'")
+    # 翻过页以后右边的页码滑块亮一会儿才淡出，深灰的，会被数成一行字。
+    # 刚开始淡入时不透明度也是 0，所以还要看它是不是已经收起来了
+    page.wait_for_function(
+        """() => document.querySelector('.scrubber').dataset.state === 'hidden'
+          && getComputedStyle(document.querySelector('.scrubber-thumb')).opacity === '0'"""
+    )
     x0, y0 = window(page, 0, top)
     x1, y1 = window(page, WIDE, bottom)
     area = (max(0, round(x0)), round(y0), round(x1), round(y1))
