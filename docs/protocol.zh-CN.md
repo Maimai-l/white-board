@@ -589,7 +589,9 @@ inksync 的每条连接有一个身份（`Principal`：`id`、`local`、`address
 
 - 页面图片层的 `src` 带 `{w}`，前端只按 640、1024、1600、2400 这几个宽度请求（见 [format.zh-CN.md](format.zh-CN.md#meta-字段)），浏览器缓存因此可以长期有效。
 - 发给页面的消息（`board`、`meta` 操作）里，PDF 文档板的页图地址由服务端加上 `&v=<版本>`：应用更新后画法变了，每台设备都会取新图。白板文件、`boards` 列表和 HTTP 接口的回复里没有这个版本；客户端发来的 `layers` 里带着的，服务端去掉。1.0.x 页面自己拼地址，没有 `v`。
-- 同一时间最多渲染 2 页（`server.RENDER_LIMIT`）。所有 pdfium 调用由同一把锁串行执行（`docs._PDFIUM_LOCK`），因为 pdfium 不是线程安全的，并发调用会导致进程崩溃。
+- 每份原件同一时间最多渲染 2 页（`RENDER_LIMIT`），全部原件合计最多 4 页（`RENDER_TOTAL`，均在 `whiteboard/routes/docs.py`）。
+- pdfium 只在子进程中运行（`whiteboard/docworker.py`），由 `whiteboard/docproc.py` 启动和监管，因此损坏的 PDF 不会使应用退出。pdfium 不是线程安全的：每个子进程只有一个线程调用它，一次处理一项。同一份原件的调用依次执行；平时只有一个子进程，它连续忙超过 1 秒且另一份原件在等待时开第二个，这是上限。空闲 10 分钟的子进程自行退出。
+- 单步时限为 30 秒（导出为 120 秒，测量字号为 10 秒），每一页重新计时；子进程的内存上限为物理内存的四分之一，不低于 1 GB、不高于 2 GB。超过任一限制时结束子进程。同一页崩溃后立即换一个子进程重试一次；失败两次后，在应用重新启动或文件改变之前不再尝试。此时 `GET /api/doc/{board}/{页码}` 返回 `404`，导入和导出返回 `400`，正文为 `PDF 第 N 页读不出来，可能已损坏`，日志记录文件、页码和原因。
 - 页面使用带 `download` 属性的 `<a>` 链接触发下载，不给 `location.href` 赋值。在 iPad 外壳（WKWebView）中，给 `location.href` 赋值会离开当前页面并关闭 WebSocket，见 [ipad-shell.md](ipad-shell.md)。
 
 ### 分页导出

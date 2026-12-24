@@ -9,6 +9,9 @@
   体积同样不会明显变大。
 
 页面在世界坐标里自上而下排列，页宽居中对齐，页与页之间留 ``PAGE_GAP``。
+
+读原件、画页面用的是 pdfium。它在子进程里跑（``docworker``），这里只通过 ``docproc.call`` 用它：
+有的 PDF 会让它崩溃、卡死，应用不能跟着退出。
 """
 
 from __future__ import annotations
@@ -19,19 +22,15 @@ import math
 import threading
 import zlib
 from collections import Counter, OrderedDict
-from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
-from . import annots, inkpdf, inkraster, pagecontent, pdfcopy, pdfpages
+from . import annots, docproc, inkpdf, inkraster, pagecontent, pdfcopy, pdfpages
+from .docworker import SCAN_WIDTH, DocError, scan_text_size
 
 log = logging.getLogger(__name__)
 
-# pdfium 不是线程安全的：两个线程同时开 / 渲染文档会直接把进程带走
-# （表现是 "bad_variant_access was thrown in -fno-exceptions mode"）。
-# 所有 pdfium 调用都串在这把锁后面。
-_PDFIUM_LOCK = threading.RLock()
 MAX_CONTENT = 256 << 20  # 一段内容流解开以后最多这么大（字节）；再大的不看里面，整个包起来
 
 PAGE_GAP = 24.0
@@ -41,18 +40,6 @@ MAX_RENDER_WIDTH = 2600
 PDF_SUFFIXES = {".pdf"}
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".tif", ".tiff"}
 SUFFIXES = PDF_SUFFIXES | IMAGE_SUFFIXES
-
-
-class DocError(RuntimeError):
-    """打不开文档时抛出，调用方负责转成给用户看的提示。"""
-
-
-def _pdfium():
-    try:
-        import pypdfium2  # noqa: WPS433
-    except ImportError as exc:  # pragma: no cover - 取决于运行环境
-        raise DocError("缺少 pypdfium2，无法打开 PDF") from exc
-    return pypdfium2
 
 
 def _pil():
@@ -74,89 +61,6 @@ def _pypdf():
     return pypdf
 
 
-def open_page(pdf, index: int):
-    """同 :func:`_open_page`，不管改没改过。"""
-    return _open_page(pdf, index)[0]
-
-
-def _open_page(pdf, index: int) -> Tuple[Any, bool]:
-    """打开 PDF 的一页（pypdfium2 的页面，调用方拿着 ``_PDFIUM_LOCK``，用完要关）。显示页面的地方都走这里。
-
-    pdfium 认为什么都看不到的页（CropBox 整个在 MediaBox 外面，大小是 0），或者大得放不进白板的页，
-    改成显示整个 MediaBox，再不行就是 Letter：一页写坏了不能让整份 PDF 导不进来。
-    规则和导出用的 ``inkpdf.page_box`` 一样。返回 ``(页面, 有没有改成显示整页)``。
-
-    一次打开里一页只打开一次：对象编号撞了的文件，pdfium 第二次打开同一页会失败。
-    """
-    page = pdf[index]
-    repaired = not inkpdf.usable_size(*page.get_size())
-    if repaired:
-        page.set_cropbox(-1e9, -1e9, 1e9, 1e9)  # pdfium 会和 MediaBox（包括继承来的）取交集，剩下的就是 MediaBox
-        if not inkpdf.usable_size(*page.get_size()):
-            page.set_mediabox(*inkpdf.DEFAULT_BOX)
-    return page, repaired
-
-
-@contextmanager
-def shown_page(path: str | Path, index: int):
-    """打开 PDF 的一页来画（pypdfium2 的页面），用完自己关。屏幕、缩略图和导出的图片都从这里拿页面。
-
-    表单里已经填好的内容也会画出来。pdfium 要先建好表单环境才画表单域，建的时候会把整份文件的表单域都过一遍，
-    所以只在这一页真有表单域时才建：别的页、没有表单的 PDF 都不多花时间。表单写坏了建不起来，就照没有表单的画。
-    """
-    pdfium = _pdfium()
-    with _PDFIUM_LOCK:
-        pdf = pdfium.PdfDocument(str(path))
-        try:
-            if index < 0 or index >= len(pdf):
-                raise DocError("页码超出范围")
-            page = open_page(pdf, index)
-            try:
-                if _has_fields(pdf, page):
-                    # 表单环境要在打开页面之前建，重新打开一次
-                    page.close()
-                    pdf.close()
-                    pdf = _open_with_forms(path)
-                    page = open_page(pdf, index)
-                yield page
-            finally:
-                page.close()  # 页面当场关，不留给垃圾回收（见 probe）
-        finally:
-            pdf.close()
-
-
-def _has_fields(pdf, page) -> bool:
-    """这一页有没有表单域。"""
-    import pypdfium2.raw as raw  # noqa: WPS433
-
-    if pdf.get_formtype() == raw.FORMTYPE_NONE:
-        return False
-    for number in range(raw.FPDFPage_GetAnnotCount(page)):
-        annot = raw.FPDFPage_GetAnnot(page, number)
-        if not annot:
-            continue
-        try:
-            if raw.FPDFAnnot_GetSubtype(annot) == raw.FPDF_ANNOT_WIDGET:
-                return True
-        finally:
-            raw.FPDFPage_CloseAnnot(annot)
-    return False
-
-
-def _open_with_forms(path: str | Path):
-    pdfium = _pdfium()
-    # 每开一份 XFA 表单 pypdfium2 都记一行「没有编译 XFA」，每翻一页一行；这种表单里普通的那一份照样画
-    logging.getLogger("pypdfium2._helpers.document").setLevel(logging.ERROR)
-    pdf = pdfium.PdfDocument(str(path))
-    try:
-        pdf.init_forms()
-    except Exception as exc:  # noqa: BLE001 - pdfium 的异常类型不稳定
-        log.warning("docs.shown_page：%s 的表单读不了，填好的内容画不出来：%r", Path(path).name, exc)
-        pdf.close()
-        pdf = pdfium.PdfDocument(str(path))
-    return pdf
-
-
 def kind_of(path: str | Path) -> str:
     suffix = Path(path).suffix.lower()
     if suffix in PDF_SUFFIXES:
@@ -172,42 +76,14 @@ def kind_of(path: str | Path) -> str:
 def probe(path: str | Path, limit: int = MAX_PAGES) -> Dict[str, Any]:
     """读出页数与每页尺寸（PDF 用 pt，图片用像素）。最多读 ``limit`` 页，``total`` 是一共几页。
 
-    有按页面框什么都看不到、改成显示整页的（:func:`open_page`），``repaired`` 列出是哪几页（从 0 起）。"""
+    有按页面框什么都看不到、改成显示整页的（``docworker.open_page``），``repaired`` 列出是哪几页（从 0 起）。"""
     path = Path(path)
     if not path.exists():
         raise DocError("文件不存在")
     doc_type = kind_of(path)
     if doc_type == "pdf":
-        pdfium = _pdfium()
-        with _PDFIUM_LOCK:
-            try:
-                pdf = pdfium.PdfDocument(str(path))
-            except Exception as exc:  # pdfium 的异常类型不稳定
-                raise DocError("PDF 打不开，可能已加密或损坏") from exc
-            try:
-                count = len(pdf)
-                if count < 1:
-                    raise DocError("PDF 里没有页面")
-                pages = []
-                repaired = []
-                for index in range(min(count, limit)):
-                    # 每一页用完当场关掉，不留给垃圾回收：pypdfium2 关文档时要遍历它
-                    # 名下的页面，回收要是恰好在遍历中途把某一页收走，就会抛
-                    # 「Set changed size during iteration」，导入随机失败
-                    try:
-                        page, changed = _open_page(pdf, index)
-                    except Exception as exc:  # noqa: BLE001 - pdfium 的异常类型不稳定
-                        log.warning("docs.probe：%s 第 %d 页打不开：%r", path.name, index + 1, exc)
-                        raise DocError(f"PDF 第 {index + 1} 页读不出来，可能已损坏") from exc
-                    if changed:
-                        repaired.append(index)
-                    try:
-                        width, height = page.get_size()
-                    finally:
-                        page.close()
-                    pages.append([round(float(width), 2), round(float(height), 2)])
-            finally:
-                pdf.close()
+        read = docproc.call("probe", path, remember=False, most=limit).value
+        count, pages, repaired = read["count"], read["pages"], read["repaired"]
     else:
         Image = _pil()
         try:
@@ -274,14 +150,7 @@ def render_page(path: str | Path, index: int, width: int) -> Tuple[bytes, str]:
     width = max(MIN_RENDER_WIDTH, min(MAX_RENDER_WIDTH, int(width)))
     Image = _pil()
     if kind_of(path) == "pdf":
-        with shown_page(path, index) as page:
-            scale = width / max(1.0, float(page.get_size()[0]))
-            bitmap = page.render(scale=scale)
-            try:
-                # to_pil() 和 pdfium 的位图共享内存，必须复制一份再放掉位图
-                image = bitmap.to_pil().convert("RGB").copy()
-            finally:
-                bitmap.close()
+        image = docproc.call("view", path, index, width=width).pixels.image()
         return _encode(image, "jpeg")
 
     if index != 0:
@@ -325,49 +194,8 @@ def cached_page(path: str | Path, index: int, width: int) -> Tuple[bytes, str]:
     return made
 
 
-# 量正文字号时只认这个范围里的字号（pt），页码、上标和大标题不会占多数，夹一下防止怪数
-MIN_TEXT_PT = 5.0
-MAX_TEXT_PT = 40.0
-# 扫描页估行高时把页面渲染成多宽（像素）：够分出行，又快
-SCAN_WIDTH = 600
-
-
-def _mode_size(sizes: Sequence[float]) -> Optional[float]:
-    """出现最多的字号（按 0.5 pt 取整），没有就是 None。一样多时取小的（正文比标题多）。"""
-    counts: Dict[float, int] = {}
-    for size in sizes:
-        if MIN_TEXT_PT <= size <= MAX_TEXT_PT:
-            key = round(size * 2) / 2
-            counts[key] = counts.get(key, 0) + 1
-    if not counts:
-        return None
-    return max(counts.items(), key=lambda item: (item[1], -item[0]))[0]
-
-
-def scan_text_size(image) -> Optional[float]:
-    """从页面图像估正文字号（单位：图像的像素）：一行一行数黑点，连续有字的行是一行字，
-    行的高度取中位数，字号大约是字高除以 0.85（汉字大约占字号的八九成）。估不出来返回 None。"""
-    gray = image.convert("L")
-    width, height = gray.size
-    data = gray.tobytes()
-    threshold = max(2, width // 200)  # 一行里至少这么多个黑点才算有字
-    inked = []
-    for y in range(height):
-        row = data[y * width : (y + 1) * width]
-        inked.append(sum(1 for value in row if value < 128) >= threshold)
-    runs = []
-    start = None
-    for y, on in enumerate(inked + [False]):
-        if on and start is None:
-            start = y
-        elif not on and start is not None:
-            runs.append(y - start)
-            start = None
-    runs = [run for run in runs if 4 <= run <= height // 12]
-    if len(runs) < 3:
-        return None
-    runs.sort()
-    return runs[len(runs) // 2] / 0.85
+TEXT_LIMIT = 10.0  # 量字号一页最多这么多秒：量不出来新文字框按缩放定字号，不值得多等
+MAX_BAD_TEXT_PAGES = 3  # 这么多页让子进程没了，后面的就不量了
 
 
 def page_text_sizes(path: str | Path, indices: Sequence[Optional[int]]) -> List[Optional[float]]:
@@ -377,44 +205,23 @@ def page_text_sizes(path: str | Path, indices: Sequence[Optional[int]]) -> List[
     没有文字层的页（扫描件）和图片按行高估。量不出来的页是 None。"""
     path = Path(path)
     out: List[Optional[float]] = [None] * len(indices)
-    Image = _pil()
     if kind_of(path) == "pdf":
-        pdfium = _pdfium()
-        import pypdfium2.raw as raw  # noqa: WPS433
-
-        with _PDFIUM_LOCK:
-            pdf = pdfium.PdfDocument(str(path))
+        slots = [slot for slot, index in enumerate(indices) if index is not None]
+        for _ in range(MAX_BAD_TEXT_PAGES + 1):
+            pages = [indices[slot] for slot in slots]
             try:
-                for slot, index in enumerate(indices):
-                    if index is None or index < 0 or index >= len(pdf):
-                        continue
-                    page = open_page(pdf, index)
-                    try:
-                        text = page.get_textpage()
-                        try:
-                            sizes = []
-                            for i in range(text.count_chars()):
-                                if raw.FPDFText_GetUnicode(text.raw, i) <= 32:
-                                    continue
-                                sizes.append(float(raw.FPDFText_GetFontSize(text.raw, i)))
-                        finally:
-                            text.close()
-                        size = _mode_size(sizes)
-                        if size is None:
-                            pt_width = max(1.0, float(page.get_size()[0]))
-                            bitmap = page.render(scale=SCAN_WIDTH / pt_width)
-                            try:
-                                image = bitmap.to_pil().copy()
-                            finally:
-                                bitmap.close()
-                            pixels = scan_text_size(image)
-                            size = round(pixels * pt_width / image.width * 2) / 2 if pixels else None
-                        out[slot] = size
-                    finally:
-                        page.close()
-            finally:
-                pdf.close()
+                sizes = docproc.call("text_sizes", path, remember=False, limit=TEXT_LIMIT, pages=pages).got
+            except docproc.WorkerGone as exc:
+                if exc.why == "start":
+                    break
+                sizes = exc.got
+            for slot, size in zip(slots, sizes):
+                out[slot] = size
+            slots = slots[len(sizes) + 1 :]  # 没量完的话，正在量的那一页跳过，后面的接着量
+            if not slots:
+                break
         return out
+    Image = _pil()
     with Image.open(path) as source:
         source.load()
         scale = SCAN_WIDTH / max(1, source.width)
@@ -530,12 +337,7 @@ def export_pdf(
         nonlocal redrawn
         if redrawn is None:
             wanted = {s for s, group in zip(sources, groups) if s is not None and group}
-            with _PDFIUM_LOCK:
-                pdf = _open_with_forms(src)
-                try:
-                    redrawn = annots.drawn_by_pdfium(pdf, sorted(wanted))
-                finally:
-                    pdf.close()
+            redrawn = annots.drawn_by_pdfium(src, sorted(wanted))
         if source not in redrawn:
             raise ValueError("外观画不出来")
         return redrawn[source]
@@ -813,15 +615,6 @@ def _isolated(streams: Sequence[Any], parts: Optional[Sequence[bytes]], box, res
     return form
 
 
-def _page_view(pdf, index: int) -> Tuple[float, ...]:
-    """pdfium 怎么显示这一页：看到哪一块（左、下、右、上）和转多少度。"""
-    page = open_page(pdf, index)
-    try:
-        return (*page.get_bbox(), page.get_rotation())
-    finally:
-        page.close()
-
-
 def _check_pages(
     original: Path, written: Path, sources: Sequence[Optional[int]], wanted: Sequence[int], inked: Set[int]
 ) -> None:
@@ -831,39 +624,25 @@ def _check_pages(
     对象的页面框，两边读出来不一样，写出去的那一页就变了样，笔迹和内容会错位。这里拦住，不交出错的文件。
     没有写字的页照样导出，只记日志；没写字的页只比大小，比别的要把整页读进来。
     """
-    pdfium = _pdfium()
-    with _PDFIUM_LOCK:
-        before = pdfium.PdfDocument(str(original))
-        try:
-            after = pdfium.PdfDocument(str(written))
-            try:
-                for index in wanted:
-                    source = sources[index]
-                    if source is None:
-                        continue  # 用户加的空白页，不来自原件
-                    if index >= len(after):
-                        raise DocError(f"白板有 {len(sources)} 页，导出的 PDF 只写出 {len(after)} 页")
-                    if index in inked or not inkpdf.usable_size(*before.get_page_size(source)):
-                        shown, got = _page_view(before, source), _page_view(after, index)
-                    else:
-                        shown, got = before.get_page_size(source), after.get_page_size(index)
-                    if all(abs(a - b) <= 0.01 for a, b in zip(shown, got)):
-                        continue
-                    log.warning(
-                        "docs._check_pages：原件第 %d 页的页面框或者旋转写坏了，屏幕上是 %s，写进 PDF 后是 %s；%s",
-                        source + 1,
-                        shown,
-                        got,
-                        "上面写了字，不导出" if index in inked else "上面没有写字，照样导出",
-                    )
-                    if index in inked:
-                        raise DocError(
-                            f"原件第 {source + 1} 页的页面大小或方向写坏了，导出 PDF 后笔迹会错位。可以导出成图片"
-                        )
-            finally:
-                after.close()
-        finally:
-            before.close()
+    # 用户加的空白页不来自原件，不用对
+    pairs = [(sources[index], index, index in inked) for index in wanted if sources[index] is not None]
+    if not pairs:
+        return
+    seen = docproc.call("compare", original, limit=docproc.EXPORT_LIMIT, written=str(written), pairs=pairs).value
+    if len(seen["views"]) < len(pairs):
+        raise DocError(f"白板有 {len(sources)} 页，导出的 PDF 只写出 {seen['count']} 页")
+    for (source, _index, written_on), (shown, got) in zip(pairs, seen["views"]):
+        if all(abs(a - b) <= 0.01 for a, b in zip(shown, got)):
+            continue
+        log.warning(
+            "docs._check_pages：原件第 %d 页的页面框或者旋转写坏了，屏幕上是 %s，写进 PDF 后是 %s；%s",
+            source + 1,
+            shown,
+            got,
+            "上面写了字，不导出" if written_on else "上面没有写字，照样导出",
+        )
+        if written_on:
+            raise DocError(f"原件第 {source + 1} 页的页面大小或方向写坏了，导出 PDF 后笔迹会错位。可以导出成图片")
 
 
 def export_image(src: str | Path, strokes: Sequence[Dict[str, Any]], out: str | Path) -> Path:

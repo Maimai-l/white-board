@@ -1,14 +1,15 @@
 """文档板：导入（上传、暂存选页、Mac 上打开的本地文件）、加删空白页、渲染页面和封面。
 
-服务端读 PDF、渲染页面都从这里走，导出在 ``routes/export.py``：把它们挪进单独的进程时
-（docs/backlog/034-decoupling.md 第 13 条）只动这两个文件。
+服务端读 PDF、渲染页面都从这里走，导出在 ``routes/export.py``。用到 pdfium 的部分在子进程里（``docproc``）。
 """
 
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Dict, Tuple
+from typing import Any, AsyncIterator, Dict, Tuple
+from weakref import WeakValueDictionary
 
 from aiohttp import web
 
@@ -18,11 +19,28 @@ from .access import require
 from .common import HUB_KEY, log, read_body
 
 MAX_DOC_BYTES = 256 * 1024 * 1024
-# 同时最多渲染两页：渲染走线程池，再多也只是互相抢 CPU。
+# 一份原件同时最多渲染两页：渲染走线程池，再多也只是互相抢 CPU。
 RENDER_LIMIT = 2
+# 所有原件加起来最多这么多页：一份 PDF 画不动、占满自己的两个，别的白板的页面照常画
+RENDER_TOTAL = 4
 
-# 渲染时占着的名额。只有这个文件用：页面、暂存的缩略图、封面、量字号共用这几个名额
-RENDER_KEY: "web.AppKey[asyncio.Semaphore]" = web.AppKey("render_lock")
+
+class RenderSlots:
+    """渲染时占着的名额：``async with slots.of(原件的路径)``。"""
+
+    def __init__(self) -> None:
+        self._total = asyncio.Semaphore(RENDER_TOTAL)
+        self._each: "WeakValueDictionary[str, asyncio.Semaphore]" = WeakValueDictionary()
+
+    @asynccontextmanager
+    async def of(self, path: Path) -> AsyncIterator[None]:
+        mine = self._each.setdefault(str(path), asyncio.Semaphore(RENDER_LIMIT))
+        async with mine, self._total:
+            yield
+
+
+# 只有这个文件用：页面、暂存的缩略图、封面、量字号共用这几个名额
+RENDER_KEY: "web.AppKey[RenderSlots]" = web.AppKey("render_slots", RenderSlots)
 # 文档板每页正文字号的缓存（键里带着原件的修改时间和页的对应关系）。也只有这个文件用
 TEXT_SIZE_KEY: "web.AppKey[dict]" = web.AppKey("text_sizes")
 
@@ -133,7 +151,7 @@ async def handle_doc_stage_page(request: web.Request) -> web.Response:
     except ValueError as exc:
         raise web.HTTPBadRequest(text="页码不对") from exc
     try:
-        async with request.app[RENDER_KEY]:
+        async with request.app[RENDER_KEY].of(path):
             body, content_type = await asyncio.to_thread(docs.render_page, path, index, width)
     except docs.DocError as exc:
         raise web.HTTPNotFound(text=str(exc)) from exc
@@ -268,7 +286,7 @@ async def handle_doc_text_sizes(request: web.Request) -> web.Response:
     key = (board_id, str(path), path.stat().st_mtime, tuple(src))
     if key not in cache:
         try:
-            async with request.app[RENDER_KEY]:
+            async with request.app[RENDER_KEY].of(path):
                 cache[key] = await asyncio.to_thread(docs.page_text_sizes, path, src)
         except Exception:  # noqa: BLE001 - 量不出来不影响写字：每页都按 null 回
             log.exception("server.handle_doc_text_sizes：白板 %s 量正文字号失败", board_id)
@@ -303,7 +321,7 @@ async def handle_doc_page(request: web.Request) -> web.StreamResponse:
         return web.Response(status=304, headers={"ETag": etag})
 
     try:
-        async with request.app[RENDER_KEY]:
+        async with request.app[RENDER_KEY].of(path):
             body, content_type = await asyncio.to_thread(docs.cached_page, path, index, width)
     except docs.DocError as exc:
         raise web.HTTPNotFound(text=str(exc)) from exc
@@ -329,15 +347,22 @@ async def doc_thumb(app: web.Application, board_id: str):
     if path is None:
         return None
     try:
-        async with app[RENDER_KEY]:
+        async with app[RENDER_KEY].of(path):
             return await asyncio.to_thread(docs.render_page, path, 0, 420)
     except Exception as exc:  # noqa: BLE001 - 封面画不出来不影响选板
         log.warning("文档板封面渲染失败 %s：%s", board_id, exc)
         return None
 
 
+async def stop_reading(_app: web.Application) -> None:
+    from .. import docproc
+
+    docproc.close()
+
+
 def setup(app: web.Application) -> None:
-    app[RENDER_KEY] = asyncio.Semaphore(RENDER_LIMIT)
+    app.on_shutdown.append(stop_reading)
+    app[RENDER_KEY] = RenderSlots()
     app[TEXT_SIZE_KEY] = {}
     app.router.add_post("/api/doc", handle_doc_upload)
     app.router.add_post("/api/board/{board_id}/pages", handle_doc_pages_change)
