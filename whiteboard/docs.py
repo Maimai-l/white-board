@@ -24,7 +24,7 @@ import zlib
 from collections import Counter, OrderedDict
 from functools import partial
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence, Set, Tuple
 
 from . import annots, docproc, inkpdf, inkraster, pagecontent, pdfcopy, pdfpages
 from .docworker import SCAN_WIDTH, DocError, scan_text_size
@@ -198,13 +198,20 @@ TEXT_LIMIT = 10.0  # 量字号一页最多这么多秒：量不出来新文字�
 MAX_BAD_TEXT_PAGES = 3  # 这么多页让子进程没了，后面的就不量了
 
 
-def page_text_sizes(path: str | Path, indices: Sequence[Optional[int]]) -> List[Optional[float]]:
-    """文档板每一页正文的字号（世界单位：PDF 是 pt，图片是像素），新文字框照它定默认字号。
+class PageText(NamedTuple):
+    """一页的正文，世界单位（PDF 是 pt，图片是像素）。"""
+
+    size: Optional[float] = None  # 字号
+    right: Optional[float] = None  # 写到离页面左边多远；没有文字层、字只占窄窄一条的是 None
+
+
+def page_texts(path: str | Path, indices: Sequence[Optional[int]]) -> List[PageText]:
+    """文档板每一页正文的字号和右边缘：新文字框照它们定默认字号、写到哪里换行。
 
     ``indices`` 是白板上每页对应原件的页码（空白页是 None）。PDF 先看文字层里出现最多的字号；
     没有文字层的页（扫描件）和图片按行高估。量不出来的页是 None。"""
     path = Path(path)
-    out: List[Optional[float]] = [None] * len(indices)
+    out = [PageText()] * len(indices)
     if kind_of(path) == "pdf":
         slots = [slot for slot, index in enumerate(indices) if index is not None]
         for _ in range(MAX_BAD_TEXT_PAGES + 1):
@@ -215,8 +222,8 @@ def page_text_sizes(path: str | Path, indices: Sequence[Optional[int]]) -> List[
                 if exc.why in ("start", "cancelled"):
                     break
                 sizes = exc.got
-            for slot, size in zip(slots, sizes):
-                out[slot] = size
+            for slot, (size, right) in zip(slots, sizes):
+                out[slot] = PageText(size, right)
             slots = slots[len(sizes) + 1 :]  # 没量完的话，正在量的那一页跳过，后面的接着量
             if not slots:
                 break
@@ -229,7 +236,7 @@ def page_text_sizes(path: str | Path, indices: Sequence[Optional[int]]) -> List[
     pixels = scan_text_size(small)
     for slot, index in enumerate(indices):
         if index == 0 and pixels:
-            out[slot] = round(pixels / scale)
+            out[slot] = PageText(round(pixels / scale))
     return out
 
 

@@ -329,7 +329,7 @@ To work without text, turn off 文字工具 (Text tool) in the board settings on
 
 | Action | Result |
 | --- | --- |
-| Click or tap | A caret appears there; type straight away. There is no box: the text grows to the right and wraps only at return, which suits labels of unknown length. |
+| Click or tap | A caret appears there; type straight away. There is no box: the text grows to the right, which suits labels of unknown length. On an endless board it wraps only at return. On paper with edges (PDF and picture pages, blank pages, notes) it also wraps at the right edge of the text printed on that page, or at the edge of the paper if there is none or the click is to the right of it. |
 | Drag diagonally | The dragged width is the box width and text wraps at its edge; the box grows down with more text and never covers it. A drag narrower than two characters counts as a click. |
 | Click existing text | Selects it: a frame with handles; it can be dragged right away. An unselected box can also be dragged straight away. |
 | Double-click existing text | Edits it, with the caret where you clicked. |

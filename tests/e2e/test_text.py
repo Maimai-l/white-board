@@ -428,11 +428,11 @@ DROP_FILE = """([name, type, base64]) => {
 }"""
 
 
-def text_pdf(font_size=11, size=(595, 842)):
-    """一页有文字层的 PDF：一行标题，十行正文（字号 ``font_size``）。"""
+def text_pdf(font_size=11, size=(595, 842), body="Body line {}"):
+    """一页有文字层的 PDF：一行标题，十行正文（字号 ``font_size``），每行写 ``body``。"""
     ops = ["BT", f"/F1 20 Tf 1 0 0 1 72 {size[1] - 72} Tm (Title) Tj"]
     for i in range(10):
-        ops.append(f"/F1 {font_size} Tf 1 0 0 1 72 {size[1] - 120 - i * font_size * 1.6} Tm (Body line {i}) Tj")
+        ops.append(f"/F1 {font_size} Tf 1 0 0 1 72 {size[1] - 120 - i * font_size * 1.6} Tm ({body.format(i)}) Tj")
     ops.append("ET")
     stream = "\n".join(ops).encode()
     objects = [
