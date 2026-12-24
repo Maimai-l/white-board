@@ -15,12 +15,16 @@ from e2e.support import (
     go_offline,
     go_online,
     gone,
+    new_board,
     open_mac,
     pick_pixel_eraser,
+    poll_page,
     wait_delivered,
+    wait_online,
     wait_strokes,
 )
 from e2e.test_doc_pages import drop_pdf, page_point
+from e2e.test_embed import CACHED_STROKES
 from e2e.test_lasso import LASSO_MAC, OUTLINE, mouse_drag, ring
 
 LINE = [(400, 300), (440, 330), (480, 300), (520, 330), (560, 300)]
@@ -150,6 +154,48 @@ def test_a_fault_while_showing_the_board_does_not_hold_back_what_was_written(two
     wait_delivered(here)
     draw(here, OTHER)
     wait_strokes(there, 2)
+
+
+def test_what_a_fault_kept_off_the_screen_is_there_after_a_refresh(two):
+    """别人写的一笔到了，界面这时出错，没有显示。这台接着写，存下来以后刷新：那一笔要看得到。"""
+    here, there = two
+    here.evaluate("() => __t.breakNext('op')")
+    draw(there, LINE)
+    here.wait_for_function("() => __t.received() === 1")
+    draw(here, OTHER)
+    wait_strokes(there, 2)
+    wait_delivered(here)
+    assert poll_page(
+        here, f"async (board) => (await ({CACHED_STROKES})(board)) === 1", here.evaluate("() => __t.board().id")
+    )
+    here.reload()
+    wait_online(here)
+    wait_strokes(here, 2)
+    wait_same(here, there)
+    here.evaluate("() => __t.lookAt(0, 0, 1)")  # 刷新后视野贴着内容，摆回原处再看
+    assert drawn(here, LINE_BOX) and drawn(here, OTHER_BOX)
+
+
+def test_what_a_fault_kept_off_the_screen_is_there_after_another_board(two):
+    """同上，但不刷新：换到别的白板，断线时换回来，再连上，那一笔要看得到。"""
+    here, there = two
+    another = here.evaluate("() => __t.board().id")
+    board = new_board(there)
+    here.wait_for_function("(id) => __t.board().id === id", arg=board)
+    wait_delivered(here)
+    here.evaluate("() => __t.breakNext('op')")
+    draw(there, LINE)
+    here.wait_for_function("() => __t.received() === 1")
+    here.evaluate("(id) => __t.openBoard(id)", another)
+    here.wait_for_function("(id) => __t.board().id === id", arg=another)
+    wait_online(here)
+    go_offline(here)
+    here.evaluate("(id) => __t.openBoard(id)", board)
+    here.wait_for_function("(id) => __t.board().id === id", arg=board)
+    go_online(here)
+    wait_strokes(here, 1)
+    assert here.evaluate(PLACES) == there.evaluate(PLACES)
+    assert drawn(here, LINE_BOX)
 
 
 # ------------------------------------------------------------ 回执来得慢

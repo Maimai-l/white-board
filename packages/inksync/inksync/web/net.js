@@ -94,7 +94,7 @@ export class Net {
     this._askedAt = 0; // 什么时候要的
     this._given = null; // 上次收到的整块或差量：哪块白板、它的 epoch、白板信息和笔画
     this._handling = false; // 手写板正在换上收到的白板
-    this._astray = false; // 有一条消息没处理成，见 _deliver
+    this.astray = false; // 有一条消息没处理成，见 _deliver
     this._timer = 0;
     this._connectTimer = 0;
     this._watchTimer = 0;
@@ -195,7 +195,7 @@ export class Net {
       epoch: this.epoch,
       device: this.device,
     };
-    if (this._astray) {
+    if (this.astray) {
       msg.since = 0;
       msg.epoch = null;
     }
@@ -286,7 +286,7 @@ export class Net {
       if (kind !== "switch") this._answered(msg);
       this._given = { board: this.boardId, epoch: this.epoch, meta: msg.board, strokes: msg.strokes };
       this._settlePending(msg);
-      if (msg.strokes) this._astray = false; // 整块到了，不只是要过
+      if (msg.strokes) this.astray = false; // 整块到了，不只是要过
       if (typeof msg.seq === "number") this.lastSeq = msg.seq;
       this._setStatus("online");
     } else if (kind === "op" && msg.op && typeof msg.op.seq === "number") {
@@ -314,7 +314,7 @@ export class Net {
       reportError("net._deliver 处理消息出错", {
         t: msg.t, message: String((err && err.message) || err), stack: String((err && err.stack) || "").slice(0, 400),
       });
-      this._astray = true;
+      this.astray = true;
     }
   }
 

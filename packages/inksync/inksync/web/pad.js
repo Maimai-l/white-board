@@ -1533,9 +1533,10 @@ export class InkPad {
     }
     const started = performance.now();
     // 几种时候这份缓存不带序号，回来时取整块：等这一笔写完再换白板时，net 记的已经是下一块的；改掉、删掉的
-    // 文字框，还有清空，没有回执时，回执可能在换走之后才到，服务端上的不一定是这里的样子
+    // 文字框，还有清空，没有回执时，回执可能在换走之后才到，服务端上的不一定是这里的样子；有消息没处理成时，
+    // 序号已经过了那一条，照着补差量会永远少它
     const unsure = (item) => item.board === this.state.id && (item.base || item.op.op === "clear");
-    const behind = !!this.waiting || this.net.outbox.some(unsure);
+    const behind = !!this.waiting || this.net.astray || this.net.outbox.some(unsure);
     const payload = {
       meta: this.state.meta,
       strokes: this.state.strokes.map(plainStroke),
