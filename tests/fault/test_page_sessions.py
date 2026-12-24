@@ -48,6 +48,29 @@ def test_drawing_while_the_board_is_still_loading(backend, page_device):
     replay(backend, steps, page_device, exact=False)
 
 
+def test_an_undo_while_the_board_is_loading_comes_after_what_was_waiting(backend, page_device):
+    """断线时挪了一笔，连上了、白板还没传到时撤销：撤销不能赶在挪动前面发出去（A22）。"""
+    steps = [("enter", 0), ("draw", 0), ("send", 0, 1), ("recv", 0, 1), ("cut", 0), ("move", 0, 0, 1)]
+    replay(backend, [*steps, ("join", 0), ("undo", 0)], page_device, exact=False)
+
+
+def test_a_box_kept_against_a_delete_stays_after_an_undo_offline(backend, page_device):
+    """删框时别人刚改过，框留下了，这台没收到回执就断了，断线时又撤销：连上以后两边一样。"""
+    steps = [
+        ("join", 0),
+        ("join", 1),
+        ("recv", 1, 2, 247),
+        ("recv", 0, 3, 305),
+        ("type", 0, 853, 769),
+        ("type", 1, 85, 971),
+        ("burst", 0, 323, 63),
+        ("erase", 1, 361, 498),
+        ("cut", 1, 48, 231),
+        ("undo", 1, 851, 425),
+    ]
+    replay(backend, steps, page_device, exact=False)
+
+
 def test_a_text_box_deleted_while_the_board_was_loading_stays_deleted(backend, page_device):
     """白板还没传到时删掉刚写的文字框：传到之后框不能又冒出来，再被挪走就和服务端不一样了。"""
     steps = [
