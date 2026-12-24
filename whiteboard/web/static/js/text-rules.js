@@ -105,6 +105,7 @@ export function withoutBlankEnds(stroke, caret = 0) {
 
 /** 存下来的样子 → 编辑器里的样子：上面补 ``above`` 个空行，下面补 ``below`` 个，字不动。 */
 export function withBlankEnds(stroke, above, below) {
+  if (!above && !below) return stroke;
   const next = { ...stroke, x: "\n".repeat(above) + stroke.x + "\n".repeat(below), p: down(stroke, -above) };
   for (const key of ["b", "br"]) if (stroke[key]) next[key] = stroke[key].map((at) => at + above);
   return next;

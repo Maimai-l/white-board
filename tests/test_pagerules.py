@@ -158,11 +158,14 @@ def test_a_path_with_too_many_points_is_not_even_read(tmp_path, monkeypatch):
     """一条路径几百万个点：先数，太多就不读，字的位置照样给。"""
     from whiteboard import docworker, pagerules
 
-    path = page_with_words(tmp_path, solid(ROWS))
+    path = page_with_words(tmp_path, dotted(ROWS))  # 点线是一条路径
     assert docworker.page_marks(Task(), str(path), 0)["rules"]
-    monkeypatch.setattr(pagerules, "MAX_SEGMENTS", 1)
-    monkeypatch.setattr(docworker, "_read_path", lambda *_: pytest.fail("读了"))
+    # 页上只有两个对象，点数在那条路径里：对象的个数没超，靠数路径的点数拦下
+    monkeypatch.setattr(pagerules, "MAX_SEGMENTS", 10)
+    read = []
+    monkeypatch.setattr(docworker, "_read_path", lambda *_: read.append(1))
     marks = docworker.page_marks(Task(), str(path), 0)
+    assert not read
     assert marks["rules"] == [] and len(marks["lines"]) == 1
 
 

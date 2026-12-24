@@ -512,6 +512,7 @@ def test_a_page_inserted_while_the_caret_waits(browser, server, row, typed):
     assert_on_lines(written(mac, 195 + down, 480 + down), [ROWS[3] + down])
 
 
+@pytest.mark.webkit
 @pytest.mark.parametrize("how", ["方向键", "点一下"])
 def test_undo_after_going_up_leaves_the_answer_alone(browser, server, how):
     """挪到上面的空线、什么都没写，再撤销：已有的答案一直在原来的线上，结束以后也是。"""
@@ -540,6 +541,7 @@ def test_undo_after_going_up_leaves_the_answer_alone(browser, server, how):
             assert any(0 <= y - bottom <= 4 for y in (ROWS[2], ROWS[4])), bottom
 
 
+@pytest.mark.webkit
 def test_undo_after_going_up_in_a_finished_answer(browser, server):
     mac = open_mac(browser, server.port)
     open_paper(mac)
@@ -558,6 +560,7 @@ def test_undo_after_going_up_in_a_finished_answer(browser, server):
     assert_on_lines(written(mac), [ROWS[4]])
 
 
+@pytest.mark.webkit
 def test_one_undo_takes_back_one_return(browser, server):
     """回车让掉了下面的空行：撤销一次就回到按之前，重做一次又回来，下面的答案一直不动。"""
     mac = open_mac(browser, server.port)
@@ -583,19 +586,89 @@ def test_one_undo_takes_back_one_return(browser, server):
     assert [t["x"] for t in texts(mac)] == ["ONE TWO\nB\n\n\nLAST"]
 
 
+@pytest.mark.webkit
 def test_undo_after_a_line_filled_up(browser, server):
-    """写满换行让掉的空行：撤销到哪一步，下面的答案都在自己的线上。"""
-    mac = open_mac(browser, server.port)
+    """写满换行让掉的空行：撤销、重做到哪一步，下面的答案都在自己的线上，存下来、别的设备上也是。"""
+    mac, other = open_pages(browser, server.port)
     open_paper(mac)
     click_line(mac, ROWS[3])
     mac.keyboard.type("LAST")
     mac.mouse.click(*window(mac, 300, ROWS[0] - 6))
     mac.keyboard.type(LONG[:86].strip())
-    assert_on_lines(written(mac), [ROWS[0], ROWS[1], ROWS[3]])
-    for _ in range(4):
+    full = [ROWS[0], ROWS[1], ROWS[3]]
+    assert_on_lines(written(mac), full)
+    steps = 0
+    while len(written(mac)) > 1:
+        assert steps < 8, "撤销退不掉写的字"
         mac.keyboard.press(UNDO)
-        rows = written(mac)
-        assert 0 <= ROWS[3] - rows[-1][0] <= 4 or len(rows) < 2, rows
+        steps += 1
+        assert 0 <= ROWS[3] - written(mac)[-1][0] <= 4, steps
+    for _ in range(steps):
+        mac.keyboard.press(REDO)
+        assert 0 <= ROWS[3] - written(mac)[-1][0] <= 4
+    assert_on_lines(written(mac), full)
+    for _ in range(steps):
+        mac.keyboard.press(UNDO)
+    close(mac)
+    wait_delivered(mac)
+    wait_text(other, "LAST")
+    look(other)
+    for page in (mac, other):
+        assert_on_lines(written(page), [ROWS[3]])
+
+
+@pytest.mark.webkit
+def test_each_kind_of_edit_is_one_undo(browser, server):
+    """一步一步撤销：打的字、删的字、粗体各是一步；撤销以后又打了字，就没有可重做的了。"""
+    mac = open_mac(browser, server.port)
+    open_paper(mac)
+    click_line(mac, ROWS[1])
+    mac.keyboard.type("ONE")
+    mac.keyboard.press("Enter")
+    mac.keyboard.type("TWO")
+    mac.keyboard.press("Backspace")
+    mac.keyboard.press("Shift+Home")
+    mac.keyboard.press("ControlOrMeta+b")
+    one, two, nothing = ["ONE", None], "ONE\nTW", ["", None]
+    steps = [(None, [two, [4, 6]]), (UNDO, [two, None]), (UNDO, [two + "O", None]), (UNDO, one), (UNDO, one)]
+    steps += [(UNDO, nothing), (UNDO, nothing), (REDO, one), (REDO, one)]  # 回车是单独一步；退到头就停
+    for key, want in steps:
+        if key:
+            mac.keyboard.press(key)
+        mac.wait_for_function(
+            "(want) => __t.texts().some(({ x, b }) => JSON.stringify([x, b]) === want)",
+            arg=json.dumps(want, separators=(",", ":")),
+        )
+    mac.keyboard.type("X")  # 重做到回车以后，光标在下一条线上
+    mac.keyboard.press(UNDO)
+    mac.keyboard.press(UNDO)  # 回车
+    mac.keyboard.type("S")
+    mac.keyboard.press(UNDO)  # 撤销以后打的字是新的一步
+    mac.keyboard.press("Enter")
+    mac.keyboard.type("X")
+    mac.keyboard.press(REDO)
+    close(mac)
+    assert [t["x"] for t in texts(mac)] == ["ONE\nX"]
+
+
+@pytest.mark.webkit
+def test_undo_from_the_menu(browser, server):
+    """不按 ⌘Z，从菜单、iPad 的手势来的撤销：浏览器只发 beforeinput，照样是一步。"""
+    mac = open_mac(browser, server.port)
+    open_paper(mac)
+    click_line(mac, ROWS[4])
+    mac.keyboard.type("LAST")
+    mac.mouse.click(*window(mac, 300, ROWS[0] - 6))
+    mac.keyboard.type("ONE")
+    mac.keyboard.press("Enter")
+    mac.keyboard.type("TWO")
+    for kind, want in (("historyUndo", [0, 4]), ("historyUndo", [0, 4]), ("historyUndo", [4]), ("historyRedo", [0, 4])):
+        mac.evaluate(
+            """(inputType) => document.activeElement.dispatchEvent(
+              new InputEvent('beforeinput', { inputType, bubbles: true, cancelable: true }))""",
+            kind,
+        )
+        assert_on_lines(written(mac), [ROWS[i] for i in want])
 
 
 def paste(page, text):
@@ -609,6 +682,7 @@ def paste(page, text):
     )
 
 
+@pytest.mark.webkit
 def test_pasted_rows_take_the_empty_rules(browser, server):
     """粘贴几行：和回车、写满一样，先占下面的空线，下面的答案不动；撤销一次全退回去。"""
     mac = open_mac(browser, server.port)
@@ -780,3 +854,201 @@ def test_the_view_stays_put_when_the_rules_go_on_below(browser, server):
     assert window(mac, 0, 0)[1] < at[1]
     assert window(mac, 0, long_page[13])[1] < 800
     assert_on_lines(written(mac, long_page[12] + 2, long_page[13] + 3), [long_page[13]])
+
+
+def finished_answer(page, row, text="OLD"):
+    """第 ``row`` 条线上写好一个答案，再点两下进去改。"""
+    click_line(page, ROWS[row])
+    page.keyboard.type(text)
+    close(page)
+    wait_page_ms(page, 500)
+    page.mouse.dblclick(*window(page, LEFT + 6, ROWS[row] - 5))
+    page.wait_for_selector(EDITOR, state="visible")
+
+
+SELECTIONS = {
+    "全选": lambda page: page.keyboard.press("ControlOrMeta+a"),
+    "键盘往上选": lambda page: [page.keyboard.press(key) for key in ("End", *["Shift+ArrowUp"] * 3)],
+    "键盘往下选": lambda page: [page.keyboard.press(key) for key in ("Home", *["Shift+ArrowDown"] * 3)],
+    "鼠标从上往下拖": lambda page: drag_over(page, ROWS[1] - 8, ROWS[6] - 8),
+}
+
+
+def drag_over(page, top, bottom):
+    page.mouse.move(*window(page, LEFT + 1, top))
+    page.mouse.down()
+    page.mouse.move(*window(page, LEFT + 60, (top + bottom) / 2), steps=4)
+    page.mouse.move(*window(page, LEFT + 200, bottom), steps=4)
+    page.mouse.up()
+
+
+@pytest.mark.webkit
+@pytest.mark.parametrize("how", ["打字", "删掉再打", "剪切再打", "粘贴"])
+@pytest.mark.parametrize("choose", SELECTIONS.values(), ids=SELECTIONS)
+def test_replacing_a_whole_answer(browser, server, choose, how):
+    """选中整个答案（选到了上下的空线也一样）再换成别的：新的字还在原来那条线上，撤销以后原来的字也在。"""
+    mac = open_mac(browser, server.port)
+    open_paper(mac)
+    finished_answer(mac, 4)
+    choose(mac)
+    if how == "粘贴":
+        paste(mac, "NEW")
+    else:
+        if how != "打字":
+            mac.keyboard.press("Backspace" if how == "删掉再打" else "ControlOrMeta+x")
+        mac.keyboard.type("NEW")
+    assert_on_lines(written(mac), [ROWS[4]])
+    for _ in range(3):
+        mac.keyboard.press(UNDO)
+    assert_on_lines(written(mac), [ROWS[4]])
+    for _ in range(3):
+        mac.keyboard.press(REDO)
+    close(mac)
+    assert_on_lines(written(mac), [ROWS[4]])
+    assert [t["x"] for t in texts(mac)] == ["NEW"]
+
+
+@pytest.mark.webkit
+def test_replacing_part_of_an_answer_and_the_empty_rules_above(browser, server):
+    """选中从上面的空线到答案中间的一段，换成别的；再只选空线打字：别的字都不换线。"""
+    mac = open_mac(browser, server.port)
+    open_paper(mac)
+    finished_answer(mac, 4, "OLDER")
+    mac.keyboard.press("Home")
+    for key in ["ArrowRight"] * 3 + ["Shift+ArrowUp"] * 2:
+        mac.keyboard.press(key)
+    mac.keyboard.type("N")
+    assert_on_lines(written(mac), [ROWS[4]])
+    mac.keyboard.press("ArrowUp")
+    mac.keyboard.press("Shift+ArrowUp")
+    mac.keyboard.press("Shift+ArrowUp")
+    mac.keyboard.type("UP")
+    close(mac)
+    assert [t["x"].strip("\n") for t in texts(mac)] == ["UP\n\n\nNER"]
+    assert 0 <= ROWS[4] - written(mac)[-1][0] <= 4
+
+
+def test_replacing_a_whole_answer_with_pinyin(browser, server):
+    """全选以后用输入法打字：组字的时候、选好以后都在原来那条线上。"""
+    mac = open_mac(browser, server.port)
+    open_paper(mac)
+    finished_answer(mac, 4)
+    mac.keyboard.press("ControlOrMeta+a")
+    ime = mac.context.new_cdp_session(mac)
+    for typed in ("H", "HE", "HEN"):
+        ime.send("Input.imeSetComposition", {"text": typed, "selectionStart": len(typed), "selectionEnd": len(typed)})
+        assert abs(ROWS[4] - written(mac)[0][0]) <= 4
+    ime.send("Input.insertText", {"text": "HEN"})
+    assert_on_lines(written(mac), [ROWS[4]])
+    mac.keyboard.press(UNDO)
+    close(mac)
+    assert_on_lines(written(mac), [ROWS[4]])
+    assert [t["x"] for t in texts(mac)] == ["OLD"]
+
+
+def test_pinyin_over_the_empty_rules_too(browser, server):
+    """用鼠标连上下的空线一起选中，再用输入法打字。"""
+    mac = open_mac(browser, server.port)
+    open_paper(mac)
+    finished_answer(mac, 4)
+    drag_over(mac, ROWS[1] - 8, ROWS[6] - 8)
+    ime = mac.context.new_cdp_session(mac)
+    ime.send("Input.imeSetComposition", {"text": "HEN", "selectionStart": 3, "selectionEnd": 3})
+    assert abs(ROWS[4] - written(mac)[0][0]) <= 4
+    ime.send("Input.insertText", {"text": "HEN"})
+    close(mac)
+    assert_on_lines(written(mac), [ROWS[4]])
+
+
+@pytest.mark.parametrize("how", ["ControlOrMeta+c", "ControlOrMeta+x"])
+@pytest.mark.parametrize("choose", [SELECTIONS["全选"], SELECTIONS["鼠标从上往下拖"]], ids=["全选", "鼠标从上往下拖"])
+def test_copied_text_has_no_empty_rows_around_it(browser, server, choose, how):
+    mac = open_mac(browser, server.port)
+    mac.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    open_paper(mac)
+    finished_answer(mac, 4, "ONE\n\nTWO")
+    choose(mac)
+    mac.keyboard.press(how)
+    assert mac.evaluate("() => navigator.clipboard.readText()") == "ONE\n\nTWO"
+
+
+@pytest.mark.parametrize("before", ["粗体", "字号"])
+def test_a_format_picked_before_the_rules_are_known(browser, server, before):
+    """横线还没取回来就先按了 ⌘B、⌘+ 再打字：框照样坐到线上，选的粗体、字号也留着。"""
+    held = []
+    mac = open_mac(browser, server.port)
+    mac.route("**/api/doc/*/*/text", lambda route: held.append(route))
+    open_paper(mac, wait=False)
+    click_line(mac, ROWS[1])
+    mac.keyboard.press("ControlOrMeta+b" if before == "粗体" else "ControlOrMeta+=")
+    for route in held:
+        route.continue_()
+    mac.wait_for_function("() => __t.nearbyTextKnown()")
+    mac.keyboard.type("ONE")
+    mac.keyboard.press("Enter")
+    mac.keyboard.type("TWO")
+    assert_on_lines(written(mac), ROWS[1:3])
+    close(mac)
+    [box] = texts(mac)
+    assert box["lh"] == GAP
+    assert box["b"] == [0, 7] if before == "粗体" else box["fs"] > FS
+
+
+@pytest.mark.parametrize("at", [0, 2, 4])
+def test_the_caret_stays_between_the_same_letters_after_a_merge(browser, server, at):
+    """编辑中合进来别的设备在前面、后面加的字：光标还在原来的两个字中间，接着打的字不插错地方。"""
+    mac, tablet = open_pages(browser, server.port)
+    open_paper(mac)
+    click_line(mac, ROWS[3])
+    mac.keyboard.type("ABCDE")
+    close(mac)
+    wait_text(tablet, "ABCDE")
+    wait_delivered(mac)
+    tablet.bring_to_front()
+    tablet.click(TEXT_MAC)
+    look(tablet)
+    tablet.wait_for_function("() => __t.nearbyTextKnown()")
+    draw(tablet, [window(tablet, 300, ROWS[4] - 6)])
+    tablet.wait_for_selector(EDITOR, state="visible")
+    tablet.keyboard.press("ArrowUp")
+    tablet.keyboard.press("Home")
+    for _ in range(at):
+        tablet.keyboard.press("ArrowRight")
+    go_offline(tablet)
+    tablet.keyboard.type("x")
+    click_line(mac, ROWS[1])  # 在上面的线、答案的后面各加一点
+    mac.keyboard.type("UP")
+    for key in ("ArrowDown", "ArrowDown", "End"):
+        mac.keyboard.press(key)
+    mac.keyboard.type("Z")
+    close(mac)
+    wait_delivered(mac)
+    tablet.bring_to_front()
+    go_online(tablet)
+    want = "ABCDE"[:at] + "x" + "ABCDE"[at:]
+    wait_text(tablet, f"UP\n\n{want}Z")
+    tablet.keyboard.type("y")
+    wait_text(mac, f"UP\n\n{want.replace('x', 'xy')}Z")
+
+
+@pytest.mark.webkit
+def test_undo_still_works_after_the_box_was_moved_by_a_new_page(browser, server):
+    """编辑中别人在前面插入一页：框跟着挪，字没变，编辑器里的字不重填，撤销照样能退。"""
+    mac, other = open_pages(browser, server.port)
+    open_paper(mac)
+    mac.mouse.click(*window(mac, 300, 450))  # 横线下面的空白处：普通的文字框
+    mac.wait_for_selector(EDITOR, state="visible")
+    mac.keyboard.type("ONE")
+    wait_text(other, "ONE")
+    mac.keyboard.press("Enter")
+    mac.keyboard.type("TWO")
+    wait_text(other, "ONE\nTWO")
+    was = texts(mac)[0]["p"][1]
+    insert_page_before(other)
+    mac.wait_for_function("(was) => __t.texts()[0].p[1] > was + 100", arg=was)
+    mac.bring_to_front()
+    for _ in range(12):  # Chromium 一个字一步
+        mac.keyboard.press(UNDO)
+    mac.keyboard.type("Q")
+    close(mac)
+    assert [t["x"] for t in texts(mac)] == ["Q"]
