@@ -64,6 +64,12 @@ final class Write: UIViewController, WKScriptMessageHandler {
         do {
             if origin == loopbackOrigin { try await loopback.start() }
             try await web.open(origin + "/write.html")
+            // didFinish 可能比模块跑完早（iOS 15.5 上每次都是）
+            _ = try await web.run("""
+            for (let i = 0; !window.probeClock && i < 100; i++) await new Promise((next) => setTimeout(next, 50));
+            if (!window.probeClock) throw new Error(`写字页没起来：${probeErrors.join() || "没有报错"}`);
+            return "";
+            """)
             // 页面的时钟和触摸的时钟（开机以来的秒数）差多少：问 30 次，取来回最快的那次
             var best = (trip: Double.infinity, offset: 0.0)
             for _ in 0..<30 {
@@ -74,7 +80,7 @@ final class Write: UIViewController, WKScriptMessageHandler {
             }
             guard best.offset.isFinite else { throw Failure("对不上时钟") }
             _ = try await web.run("probeOffset(value); return ''", ["value": best.offset])
-            hint.text = String(format: "用 Pencil 写三行字，再点写完返回（时钟误差不到 %.1f 毫秒）", best.trip / 2)
+            hint.text = String(format: "用 Pencil 写三行字，再点写完返回（时钟误差不到 %.0f 毫秒）", (best.trip / 2 + 1).rounded(.up))
             ready = true
         } catch {
             hint.text = "载入失败，\(error.localizedDescription)"

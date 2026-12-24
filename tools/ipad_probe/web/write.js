@@ -5,10 +5,6 @@
 import { createInkPad } from "/inksync/inkpad.js";
 import { TEXT_FONT, fontFor } from "/inksync/text.js";
 
-const errors = [];
-addEventListener("error", (event) => errors.push(event.message));
-addEventListener("unhandledrejection", (event) => errors.push(String(event.reason)));
-
 const pad = createInkPad(document.querySelector("#pad"), {
   board: "probe", storage: "probe-write:", transport: "local", initial: {}, fingerDraw: true, role: "ipad",
 });
@@ -91,6 +87,6 @@ window.probeSummary = () => {
     `网页自己的笔事件 ${web.events} 个，延迟（毫秒）${ms(web.lag)}，压力 ${range(web.pressure)}，夹角 ${range(web.tilt)}`,
     `getCoalescedEvents ${"getCoalescedEvents" in PointerEvent.prototype ? `有，最多 ${web.coalesced}` : "没有"}，getPredictedEvents ${"getPredictedEvents" in PointerEvent.prototype ? `有，最多 ${web.predicted}` : "没有"}`,
     `字宽：白板的字体 ${width(sample, fontFor(100))}，粗体 ${width(sample, fontFor(100, true))}，系统字体 ${width(sample, "100px system-ui")}，衬线 ${width(sample, "100px serif")}`,
-    errors.length ? `页面报错：${errors.join("；")}` : "页面没有报错",
+    probeErrors.length ? `页面报错：${probeErrors.join("；")}` : "页面没有报错",
   ].join("\n");
 };

@@ -109,7 +109,19 @@ struct Checks {
             try await web.open(ownOrigin + "/blank.html")
             var sockets = ["ws://127.0.0.1:\(loopbackPort + 1)/"]
             if let old = environment["WB_OLD"] { sockets.append(old.replacingOccurrences(of: "http:", with: "ws:") + "/ws") }
-            let text = try await run(web, "extras(sockets)", ["sockets": sockets])
+            var text = try await run(web, "extras(sockets)", ["sockets": sockets])
+            // 由 App 自己连（不带来源），看真的服务收不收
+            for address in sockets {
+                text += "\n" + (await attempt("App 自己连 \(address)") {
+                    let task = URLSession.shared.webSocketTask(with: URL(string: address)!)
+                    task.resume()
+                    defer { task.cancel(with: .goingAway, reason: nil) }
+                    try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
+                        task.sendPing { error in if let error = error { done.resume(throwing: error) } else { done.resume() } }
+                    }
+                    return "连上了"
+                })
+            }
             await loopback.stop()
             return "\n" + text
         }
@@ -142,12 +154,20 @@ struct Checks {
         }
         await step("旧地址连得上时写队列") { web in
             if environment["WB_OLD"] == nil { try await loopback.start() }
-            try await web.open(old + "/inksync/util.js")
+            // 只要这个来源的一个空文档：404 也是。它写明是 UTF-8，iOS 15.5 上不写明的话 import 进来的中文会读坏
+            try await web.open(old + "/nothing")
             return try await run(web, "seed(base, count)", ["base": old, "count": strokes])
         }
-        if environment["WB_OLD"] == nil { await loopback.stop() } else { await waitUntilGone(old) }
+        if environment["WB_OLD"] == nil { await loopback.stop() } else {
+            // 真的白板服务会查来源：旧地址的页面连得上，自定义协议的连不上（见「附」那一段）
+            await step("旧地址的页面用 App 里带的代码，连真的服务") { web in
+                try await web.load { _ = $0.loadHTMLString(blank, baseURL: URL(string: old)) }
+                return try await run(web, "socket(url)", ["url": old.replacingOccurrences(of: "http:", with: "ws:") + "/ws"])
+            }
+            await waitUntilGone(old)
+        }
         await step("旧地址停掉以后，照常打开它") { web in
-            try await web.open(old + "/inksync/util.js")
+            try await web.open(old + "/nothing")
             return "居然打开了"
         }
         await step("自定义协议的页面直接读（应当没有）") { web in
@@ -191,7 +211,7 @@ struct Checks {
     /// 模拟器里用：告诉外面的脚本停掉旧服务，等它真的停了再往下走。
     private func waitUntilGone(_ old: String) async {
         say("STOP")
-        while (try? await URLSession.shared.data(from: URL(string: old + "/inksync/util.js")!)) != nil {
+        while (try? await URLSession.shared.data(from: URL(string: old + "/nothing")!)) != nil {
             try? await Task.sleep(nanoseconds: 300_000_000)
         }
     }

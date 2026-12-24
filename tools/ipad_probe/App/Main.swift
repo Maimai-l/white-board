@@ -20,11 +20,10 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 
     /// 5：别的 App 用「拷贝到白板测试」交来的文件，系统已经放进 Documents/Inbox。
     func application(_ app: UIApplication, open url: URL, options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
-        let from = options[.sourceApplication] as? String ?? "没说"
         do {
             let data = try Data(contentsOf: url)
             let isPDF = data.starts(with: Data("%PDF".utf8)) ? "是 PDF" : "不是 PDF"
-            home.received("\(now()) \(url.lastPathComponent)，\(data.count) 字节，\(isPDF)，来自 \(from)")
+            home.received("\(now()) \(url.lastPathComponent)，\(data.count) 字节，\(isPDF)")
         } catch { home.received("\(now()) \(url.lastPathComponent)：读不出，\(error.localizedDescription)") }
         return true
     }
@@ -87,7 +86,7 @@ final class Home: UIViewController {
 
     func received(_ line: String) {
         loadViewIfNeeded()
-        show("五 收到的文件", [results["五 收到的文件"], line].compactMap { $0 }.joined(separator: "\n"))
+        show("五 收到的文件", [results["五 收到的文件"], line].compactMap { $0 }.joined(separator: "\n"), stamped: false)
     }
 
     /// 模拟器里用：不用人点，跑完把结果打出来。
@@ -121,8 +120,9 @@ final class Home: UIViewController {
         stack.addArrangedSubview(button)
     }
 
-    private func show(_ section: String, _ text: String) {
-        results[section] = text
+    /// 结果留到下次打开，所以每段写明是哪个构建、什么时候跑的。
+    private func show(_ section: String, _ text: String, stamped: Bool = true) {
+        results[section] = stamped ? "\(text)\n（构建 \(buildNumber)，\(now())）" : text
         UserDefaults.standard.set(results, forKey: "results")
         refresh()
     }
