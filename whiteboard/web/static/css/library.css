@@ -134,7 +134,6 @@
   place-items: center;
   cursor: default;
 }
-.lib-seg button[aria-pressed="true"] { background: var(--surface-1); color: var(--primary); box-shadow: var(--shadow-1); }
 .lib-sort {
   display: flex;
   align-items: center;
@@ -383,20 +382,54 @@ input.board-name {
 /* 文件夹列表最后的「新建文件夹」（docs/backlog/038-ipad-new-folder.md）。上面没有标题时自己隔开一点 */
 .lib-new-folder .lib-nav-label { color: var(--link); }
 .gallery.library[data-touch="1"] .lib-folder-first { margin-top: 11px; }
-.gallery.library[data-touch="1"] .lib-head { min-height: 60px; padding-left: 20px; padding-right: 20px; border-bottom: 0; }
-.gallery.library[data-touch="1"] .lib-title { font-size: 28px; font-weight: 700; letter-spacing: -.02em; }
-/* 触摸设备像系统的导航栏：返回在左上，按钮靠右，大标题自己占下面一行 */
-.gallery.library[data-touch="1"] .lib-head { flex-wrap: wrap; row-gap: 2px; padding-left: 12px; }
-.gallery.library[data-touch="1"] .lib-head > .lib-heading { order: 1; flex-basis: 100%; padding-left: 8px; }
-.gallery.library[data-touch="1"] .lib-head > .lib-seg { margin-left: auto; }
-.gallery.library[data-touch="1"] .lib-back { height: 44px; max-width: 260px; margin-left: 0; padding: 0 10px 0 0; font-size: 17px; }
-.gallery.library[data-touch="1"] .lib-back-icon svg { width: 26px; height: 26px; }
-.gallery.library[data-touch="1"] .lib-head .search-box { flex: 1 1 150px; max-width: 240px; height: 36px; border-radius: 10px; }
-.gallery.library[data-touch="1"] .board-search { font-size: 17px; }
-.gallery.library[data-touch="1"] .lib-seg button { width: 40px; height: 32px; }
-.gallery.library[data-touch="1"] .lib-sort,
 .gallery.library[data-touch="1"] .lib-btn { height: 36px; font-size: 15px; padding: 0 14px; border-radius: 10px; }
-.gallery.library[data-touch="1"] .lib-scroll { padding: 10px 32px 48px; }
+
+/* 触摸设备像系统的导航栏（docs/backlog/018-library-back.md）：控件一行，大标题自己占下面一行，和卡片左边对齐。
+   右边这一块窄的时候（data-tight，ui-boards.js 的 watchWidth）搜索收成图标，新建只剩加号；点开搜索（data-find）
+   就只留输入框和取消。画出来高 36，手指点得到的是 44 见方（::before 往外伸 4） */
+.gallery.library[data-touch="1"] { --edge: 28px; }
+.gallery.library[data-touch="1"][data-tight] { --edge: 16px; }
+.gallery.library[data-touch="1"] .lib-head { display: block; min-height: 0; padding: calc(8px + env(safe-area-inset-top)) var(--edge) 8px; border-bottom: 0; }
+.gallery.library[data-touch="1"] .lib-title { margin-top: 2px; font-size: 30px; font-weight: 700; line-height: 40px; letter-spacing: -.02em; }
+.gallery.library[data-touch="1"] .lib-scroll { padding: 6px var(--edge) 48px; }
+.lib-bar { display: flex; align-items: center; gap: 8px; height: 44px; }
+.lib-bar > * { flex: none; }
+.lib-bar > .spacer { flex: 1 1 0; margin-left: -8px; }
+.lib-bar .lib-show-side { margin: 0 2px 0 -10px; }
+.gallery.library[data-touch="1"] .lib-back { flex: 0 1 auto; min-width: 44px; max-width: 300px; height: 44px; margin-left: -7px; padding: 0; font-size: 17px; }
+.gallery.library[data-touch="1"] .lib-back-icon svg { width: 26px; height: 26px; }
+.gallery.library[data-touch="1"] .search-box { flex: 0 1 220px; min-width: 130px; height: 36px; padding: 0 12px; border-radius: 18px; }
+.gallery.library[data-touch="1"] .board-search { font-size: 16px; }
+.lib-round {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 18px;
+  background: var(--fill-soft);
+  color: var(--on-surface);
+}
+.lib-round:active { background: var(--press-fill); }
+.lib-find { display: none; width: 36px; padding: 0; color: var(--on-surface-variant); }
+.lib-cancel { display: none; min-width: 44px; height: 44px; padding: 0 0 0 4px; text-align: right; border: 0; background: none; font: inherit; font-size: 17px; color: var(--link); }
+.gallery.library[data-touch="1"] .lib-bar .lib-btn { justify-content: center; height: 36px; padding: 0 16px; border-radius: 18px; font-size: 16px; }
+.gallery.library[data-touch="1"] .lib-bar .lib-new { padding-left: 12px; box-shadow: none; }
+.lib-empty-icon { display: none; }
+.lib-bar :is(.lib-round, .lib-btn, .search-box) { position: relative; z-index: 0; }
+.lib-bar :is(.lib-round, .lib-btn, .search-box)::before { content: ""; position: absolute; inset: -4px; z-index: -1; }
+
+[data-tight] .lib-find { display: flex; }
+[data-tight] .search-box { display: none; }
+.gallery.library[data-tight] .lib-bar .lib-btn { width: 36px; padding: 0; }
+.gallery.library[data-tight] .lib-bar .lib-btn > span:last-child { display: none; }
+[data-tight] .lib-empty-icon { display: flex; }
+.gallery.library[data-find] .lib-bar > :not(.search-box, .lib-cancel) { display: none; }
+.gallery.library[data-touch="1"][data-find] .search-box { display: flex; flex: 1 1 0; }
+[data-find] .lib-cancel { display: block; }
+
 .gallery.library[data-touch="1"] .gallery-grid { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 30px 24px; }
 .gallery.library[data-touch="1"] .board-card { border-radius: 12px; }
 .gallery.library[data-touch="1"] .board-name { font-size: 15px; }

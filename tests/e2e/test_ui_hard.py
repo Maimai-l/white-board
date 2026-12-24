@@ -476,6 +476,11 @@ def test_ipad_editor_with_hard_content(browser, make_server, size_name):
     tour.done()
 
 
+def middle(node):
+    shape = node.bounding_box()
+    return shape["y"] + shape["height"] / 2
+
+
 @pytest.mark.parametrize("size_name", list(TOUCH_SIZES))
 def test_ipad_library_with_hard_content(browser, make_server, size_name):
     server = make_server(prepare=crowded)
@@ -500,22 +505,30 @@ def test_ipad_library_with_hard_content(browser, make_server, size_name):
     go("recent")
     side(False)
     tour("recent")
-    page.tap('.lib-seg button[title="列表"]')
+    page.tap(".lib-view")
+    page.tap('.menu .menu-item:has-text("列表")')
     go("all")
-    page.tap(".lib-sort")
+    side(False)
+    page.tap(".lib-view")
     tour("sort")
     page.tap('.menu .menu-item:has-text("名称")')
     tour("list")
-    # 分屏时分成几行：显示方式、排序和新建一行，搜索自己一行
-    same = (".lib-seg", ".search-box", ".lib-new") if size[0] > 600 else (".lib-seg", ".lib-sort", ".lib-new")
-    tops = [page.locator(f".lib-head {one}").bounding_box()["y"] for one in same]
-    assert max(tops) - min(tops) < 8, f"顶上的按钮和搜索不在一行：{tops}"
-    page.tap('.lib-seg button[title="图标"]')
+    # 分屏时也只有一行，搜索收成图标
+    same = (".lib-back", ".search-box" if size[0] > 600 else ".lib-find", ".lib-view", ".lib-new")
+    middles = [middle(page.locator(f".lib-head {one}")) for one in same]
+    assert max(middles) - min(middles) < 2, f"顶上的按钮和搜索不在一行：{middles}"
+    page.tap(".lib-view")
+    page.tap('.menu .menu-item:has-text("图标")')
+    if size[0] < 600:
+        page.tap(".lib-find")
     page.fill(".board-search", EN)
     tour("search")
     page.fill(".board-search", "查无此板")
     tour("search-empty")
-    page.fill(".board-search", "")
+    if size[0] < 600:
+        page.tap('.lib-head button:has-text("取消")')
+    else:
+        page.fill(".board-search", "")
     go("recent")
 
     board = page.locator(".board-card").first.bounding_box()
@@ -571,11 +584,9 @@ def test_the_ipad_library_keeps_one_row_of_buttons_next_to_the_sidebar(browser, 
     page.tap('#topleft button[aria-label="白板库"]')
     page.wait_for_selector('.gallery.library:not([data-side="hidden"])')
     page.tap('.lib-side [data-nav="all"]')  # 有排序按钮的一页
-    middles = []
-    for one in (".lib-back", ".lib-seg", ".lib-sort", ".search-box", ".lib-new"):
-        shape = page.locator(f".lib-head {one}").bounding_box()
-        middles.append(shape["y"] + shape["height"] / 2)
-    assert max(middles) - min(middles) < 8, f"顶上的按钮不在一行：{middles}"
+    same = (".lib-back", ".search-box", ".lib-view", ".lib-new")
+    middles = [middle(page.locator(f".lib-head {one}")) for one in same]
+    assert max(middles) - min(middles) < 2, f"顶上的按钮不在一行：{middles}"
 
 
 @pytest.mark.parametrize("size_name", list(TOUCH_SIZES))

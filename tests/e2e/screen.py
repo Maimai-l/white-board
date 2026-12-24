@@ -48,6 +48,11 @@ def is_dark(r, g, b):
     return r + g + b < DARK
 
 
+def is_letter(r, g, b):
+    """量字的高矮、数行数用：小字和细笔画画出来是浅灰，或者带彩色的边（次像素抗锯齿），``is_dark`` 认不全。"""
+    return max(r, g, b) < 170
+
+
 def is_red(r, g, b):
     """界面上的红色 #ff3b30。黑字开了次像素抗锯齿时，笔画左边有一溜橙色的点（例如 198,127,72），不能算红。"""
     return r > 220 and g < 100 and b < 100
