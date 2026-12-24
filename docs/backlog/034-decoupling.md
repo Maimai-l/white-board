@@ -176,3 +176,9 @@ A1 到 A3 平时就会碰到，和离线丢字改的是同一批文件，所以�
   `tests/e2e/test_broken_parts.py` 的清单。没包住的：附属模块建好之后、点开时才抛的错，只记日志，那一下没有反应。
   首次打开的请求从 57 个变成 71 个。模拟局域网（每个请求 8 ms、50 Mbit/s）时，界面建好的中位数慢了 10 到 40 ms（原来 360 到 500 ms），
   多出来的是样式的请求；本机直连量不出变慢。真机上觉得慢的话，把样式并成更少的文件。
+- 2026-12-24：第 9.2 步做完（`claude/tool-state`）。`tools-state.js` 存唯一一份：手里的工具、每支笔的颜色和粗细、哪种橡皮、文字工具
+  开没开、哪些工具用不了，存取本机的那份也归它。`ui.tool`、笔具盘的 `current` / `tools` / `textTool` / `_lastSync`、`ui.textToolOn`、
+  `ui.brokenTools` 都没有了（笔具盘的字段换成直接读写它的）。`pad.tool` 是推给手写板的，只有 `app.js` 的 `followTools` 写；
+  inksync 的接口没有动。`mac-strip.js` 里没有工具状态，不用改。
+  没有收进来的：文字下一个新框的字号和颜色（`text-tool.js`），套索、文字工具自己的 `active`（由 `followTools` 摆），
+  尺子开没开（笔具盘的 `rulerOn` 和 `ruler.js` 各一份，不属于工具）。

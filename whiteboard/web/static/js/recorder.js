@@ -259,6 +259,7 @@ export class Recorder {
       if (input.shell.watchdog) await new Promise((done) => setTimeout(done, 200));
     } finally {
       input.replaying = false;
+      app.tool = app.ui.tools.forPad(); // 录像里的工具只在回放时用，手里的没变
       input.setShell(shellBefore);
       // 计数器不往回拨：回放新写的笔画已经占用了这些 id
       input.strokePrefix = idsBefore.prefix;

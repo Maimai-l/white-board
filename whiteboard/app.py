@@ -16,7 +16,19 @@ import webbrowser
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from . import RELEASES_URL, __version__, appmenu, backup, netinfo, profile, resources, sparkle, startup, titlebar
+from . import (
+    RELEASES_URL,
+    __version__,
+    appmenu,
+    backup,
+    capture,
+    netinfo,
+    profile,
+    resources,
+    sparkle,
+    startup,
+    titlebar,
+)
 from .config import Config
 from .page import HAS_BOARDS, Page, PageError, page_url
 from .runner import ServerThread
@@ -578,6 +590,7 @@ def run(
     window = webview.create_window("白板", js_api=api, **options)
     titlebar.install(window)
     api.window = window
+    capture.window = window
     page.window = window
     api.sparkle.remember_channel()
 
@@ -633,6 +646,7 @@ def run(
             menu=appmenu.build_menu(api._menu_check_update),
         )
     finally:
+        capture.window = None
         page.close()
         api._close()
         api.server.try_save("app.run：窗口关闭之后")

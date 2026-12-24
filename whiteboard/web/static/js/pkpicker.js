@@ -293,6 +293,50 @@ function makeClass(Base) {
   if (Picker) return Picker;
 
   Picker = class PencilKitPicker extends Base {
+    /**
+     * ``state``：手里的工具、颜色、粗细（tools-state.js）。那份实现把它们记在自己的 current 和 tools 里，
+     * 读写的地方很多；这里把这些字段换成直接读写 state 的，它自己就没有另一份了。
+     */
+    constructor(host, options, state) {
+      super(host, options);
+      this._state = state;
+      for (const [art, tool] of Object.entries(ART_TOOL)) {
+        const cfg = this.tools[art];
+        if (!cfg || !cfg.sizes) continue;
+        Object.defineProperty(cfg, "color", {
+          get: () => state.inks[tool].color,
+          set: (color) => state.setInk({ color }, [tool]),
+        });
+        Object.defineProperty(cfg, "size", {
+          get: () => state.inks[tool].widthIndex,
+          set: (widthIndex) => state.setInk({ widthIndex }, [tool]),
+        });
+      }
+      Object.defineProperty(this.tools.eraser, "mode", {
+        get: () => state.eraserMode,
+        set: (mode) => state.setEraserMode(mode),
+      });
+      this._renderUI(true);
+      this._forgetState = state.onChange((changed) => {
+        // 开着的是刚才那支的粗细、颜色：和点别的笔一样，关上。「更多」和手里是哪支无关
+        if (changed.tool && this._popKind && this._popKind !== "more") this._closePop();
+        this._renderUI();
+      });
+    }
+
+    /** 手里的工具，用那份实现的叫法。它的构造函数里也会写一次，那时还没有 state，不算数。 */
+    get current() {
+      return this._state ? TOOL_ART[this._state.current] : "pen";
+    }
+
+    set current(art) {
+      if (this._state) this._state.select(ART_TOOL[art]);
+    }
+
+    get textTool() {
+      return !this._state || this._state.textOn;
+    }
+
     /* ---------------- 把画布那一半摘掉 ---------------- */
 
     _build() {
@@ -393,8 +437,6 @@ function makeClass(Base) {
       );
       // 收起来之后，笔 / 光标指到那个圆就展开，不用点
       this._on(window, "pointermove", (event) => this._hoverExpand(event));
-      // 橡皮面板里的「对象 / 像素」不发事件，点完之后自己对一次
-      this._on(this.pop, "click", () => this._sync());
     }
 
     /* ---------------- 拖动 ---------------- */
@@ -909,7 +951,7 @@ function makeClass(Base) {
 
     /** 现在用的布局：关掉文字工具时没有文字那一格。 */
     _layout() {
-      if (this.textTool !== false) return LAYOUT[this.mode];
+      if (this.textTool) return LAYOUT[this.mode];
       this._noText = this._noText || {};
       if (!this._noText[this.mode]) {
         this._noText[this.mode] = withoutText(LAYOUT[this.mode], this.mode === "h" ? "x" : "y");
@@ -919,7 +961,7 @@ function makeClass(Base) {
 
     _layoutBar() {
       const L = this._layout();
-      this._laidText = this.textTool !== false;
+      this._laidText = this.textTool;
       if (this.el && this.el.text) this.el.text.style.display = this._laidText ? "" : "none";
       this.picker.dataset.dock = this.dock;
       const bar = this.bar;
@@ -998,7 +1040,6 @@ function makeClass(Base) {
 
     /* ---------------- 和白板对接 ---------------- */
 
-    /** 工具、颜色、粗细任何一项变了都会走到 _renderUI，就在这里同步出去。 */
     _renderUI(force) {
       // 撤销 / 重做按钮的亮灭由白板的历史栈决定：它自己那套判定看的是
       // history 和 hIndex，这里按白板的状态摆一摆，图标就跟着对了。
@@ -1010,7 +1051,7 @@ function makeClass(Base) {
       // 尺子不像笔那样一直升着（见 setRuler）
       if (this.el && this.el.ruler) this.el.ruler.classList.remove("is-on");
       // 文字工具开关变了：重新摆一次（_layoutBar 最后会再回到这里）
-      if (this._laidText !== undefined && this._laidText !== (this.textTool !== false)) {
+      if (this._laidText !== undefined && this._laidText !== this.textTool) {
         this._layoutBar();
         // 外面那个胶囊的长短也跟着变（停靠时；收成圆或拖动中的形状不受影响）
         if (this.state === "docked") this._apply(this._geom(), true);
@@ -1028,7 +1069,6 @@ function makeClass(Base) {
           art._key = this.theme;
         }
       }
-      this._sync();
     }
 
     /** 工具的造型：文字是自己画的，其余照那份实现。收成圆、拖动中的圆里也用这个。 */
@@ -1056,23 +1096,6 @@ function makeClass(Base) {
       this._canUndo = !!canUndo;
       this._canRedo = !!canRedo;
       this._renderUI();
-    }
-
-    _sync() {
-      if (!this.onChange) return;
-      const tool = ART_TOOL[this.current] || "pen";
-      const cfg = this.tools[this.current] || {};
-      const next = {
-        tool,
-        color: cfg.color || "#000000",
-        sizeIndex: typeof cfg.size === "number" ? cfg.size : 1,
-        // 橡皮那个面板里的「对象 / 像素」二选一，白板两种都做了，见 app-eraser.js 的 erasePixels
-        eraserMode: (this.tools.eraser && this.tools.eraser.mode) === "pixel" ? "pixel" : "object",
-      };
-      const key = JSON.stringify(next);
-      if (key === this._lastSync) return;
-      this._lastSync = key;
-      this.onChange(next);
     }
 
     /**
@@ -1117,43 +1140,13 @@ function makeClass(Base) {
       if (this.autoMin && this.state === "docked") this._minimize();
     }
 
-    /** 白板那边改了橡皮模式（比如在普通工具栏里改的），推回工具盘。 */
-    setEraserMode(mode) {
-      if (!this.tools.eraser) return;
-      const next = mode === "pixel" ? "pixel" : "object";
-      if (this.tools.eraser.mode === next) return;
-      this.tools.eraser.mode = next;
-      this._refreshPop();
-      this._sync();
-    }
-
-    /** 白板那边改了工具 / 颜色（比如从缓存恢复），推回工具盘。 */
-    applyState({ tool, color, sizeIndex, textTool, eraserMode }) {
-      // 只改给了的几项：开关单独变的时候不能顺手把工具换回钢笔
-      if (tool !== undefined) {
-        const art = TOOL_ART[tool] || "pen";
-        this.current = art;
-        const cfg = this.tools[art];
-        if (cfg) {
-          if (color && cfg.color !== undefined) cfg.color = color;
-          if (typeof sizeIndex === "number" && cfg.sizes) {
-            cfg.size = Math.max(0, Math.min(cfg.sizes.length - 1, sizeIndex));
-          }
-        }
-      }
-      if (textTool !== undefined) this.textTool = !!textTool;
-      if (eraserMode !== undefined && this.tools.eraser) {
-        this.tools.eraser.mode = eraserMode === "pixel" ? "pixel" : "object";
-      }
-      this._renderUI(true);
-    }
-
     /** 卸载：先停掉本文件的计时器，再走 vendor 原有的清理。 */
     destroy() {
       cancelAnimationFrame(this._dragRaf);
       clearTimeout(this._formT);
       clearTimeout(this._settleT);
       clearTimeout(this._turnT);
+      this._forgetState();
       super.destroy();
     }
   };

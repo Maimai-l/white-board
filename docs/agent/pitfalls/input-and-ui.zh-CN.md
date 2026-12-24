@@ -7,8 +7,7 @@
 - **resize 事件不可靠**（台前调度、分屏、转屏）：画布大小用 ResizeObserver 量，落笔时再核对。
 - **关掉文字工具不走换工具**：输入层的接管还在，`onDown` 先看 `this.active`。
 - **`hidden` 会被 CSS 的 display 盖掉**（`.icon-btn`、`.tf-btn`、`.pk-el`）：用 `style.display = "none"`。
-- **笔具盘那份实现靠自己的画布关面板**，画布被摘掉了，点白板关面板由 pkpicker.js 的 window pointerdown 接；
-  它的 `applyState` 只改给了的字段。
+- **笔具盘那份实现靠自己的画布关面板**，画布被摘掉了，点白板关面板由 pkpicker.js 的 window pointerdown 接。
 - **真手指落在 `#stage` 里面的画布上**：用 `stage.contains(target)`。
 - **性能先量再改，量主线程**：`tools/pan_bench.py`。拖动卡的大头是整张 2 倍屏画布每帧都变，手势中用 CSS 挪画布、停下再补。
   模拟只能比前后，真机感觉看诊断面板「画布 整屏 / 挪图层 / 补边」。
@@ -55,3 +54,5 @@
   后面的文件压过前面的。把规则从一个文件挪到另一个，或者改顺序，都可能让界面悄悄变样，挪完逐张截图比。
 - **附属模块（白板库、设置、套索、导出……）只从 `parts.js` 载入**：核心的文件写了 `import … from "./lasso.js"`，lasso.js 一取不到，
   整个页面都是空的（`tests/test_parts.py` 会红）。给套索、文字加了别处要用的方法，`parts.js` 里的替身也要加。
+- **手里的工具、颜色、粗细只有 `tools-state.js` 一份**：换工具调 `ui.tools.select()`，要跟着变的用 `onChange` 听，不另记一份、
+  不直接写 `app.tool`（`tests/test_tools_state.py` 会红）。笔具盘那份实现自己的 `current`、`tools` 已经换成直接读写它的。

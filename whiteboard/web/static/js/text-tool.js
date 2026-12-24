@@ -1372,7 +1372,7 @@ export class TextTool {
     const locked = !!this.lockedBy(stroke.id);
     const pick = () => {
       // Mac 的选择工具自己就能选中、改字，不用换成文字工具
-      if (this.app.ui.tool.tool !== "text" && !(this.desk && this.app.lasso.active)) this.app.ui.selectTool("text");
+      if (!(this.desk && this.app.lasso.active)) this.app.ui.tools.select("text");
       this.select(stroke.id);
     };
     return [

@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Callable, FrozenSet
+from typing import Callable, FrozenSet, Optional
 
 from aiohttp import web
 from inksync import Principal
+from inksync.hub import Conn
 
 from .. import netinfo
 from ..config import REMOTE_PERMISSIONS, Config
@@ -48,9 +49,32 @@ def authenticate(request: web.Request) -> Principal:
     )
 
 
+def _refused() -> web.HTTPForbidden:
+    return web.HTTPForbidden(text="这台设备没有这个权限")
+
+
 def require(request: web.Request, permission: str) -> None:
     if permission not in granted(request):
-        raise web.HTTPForbidden(text="这台设备没有这个权限")
+        raise _refused()
+
+
+def require_local(request: web.Request) -> None:
+    """只给这台 Mac：没有哪项权限能放开给别的设备。"""
+    if not netinfo.is_local_request(request):
+        raise _refused()
+
+
+def require_connected(request: web.Request) -> Optional[Conn]:
+    """只给现在打开着白板的设备，返回它的连接。
+
+    ``client`` 参数是页面握手时用的编号，那条连接还在、又是从同一个地址来的才算。本机总是可以，没有连接时返回 None。
+    """
+    conn = request.app[HUB_KEY].clients.get(request.query.get("client", ""))
+    if conn is not None and conn.principal is not None and conn.principal.address == (request.remote or ""):
+        return conn
+    if not netinfo.is_local_request(request):
+        raise _refused()
+    return None
 
 
 async def refresh_permissions(app: web.Application) -> None:

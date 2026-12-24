@@ -769,6 +769,8 @@ whiteboard/
                                     settings, import / export, updates
       parts.js                      loads the optional modules; one that fails
                                     does not stop the rest
+      tools-state.js                the tool in hand and the color and width of each
+                                    pen; the only copy on the page
       boards.js                     board kind, folder and document in the interface
       ui.js, ui-*.js                chrome, toolbar and tool picker; library,
                                     dialogs, settings, menus
