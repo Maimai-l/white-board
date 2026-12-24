@@ -486,6 +486,9 @@
     return !!(known && known.sizes);
   };
 
+  /** 画面正中那一页上，字在哪里、各多大也读回来了：之后点一下打的字照着旁边的字。 */
+  const nearbyTextKnown = () => !!whiteboard.text.linesOn(whiteboard.currentDocPage());
+
   /** 造出「文字框在数据里、屏幕上没画出来」。 */
   function hideTexts() {
     whiteboard.renderer.setHidden(whiteboard.state.strokes.filter((s) => s.tool === "text").map((s) => s.id));
@@ -661,7 +664,7 @@
     ...{ strokes, strokeCount, strokePlaces, strokeStart, putStrokes, addStrokes, removeStrokes, undo, redo, clearBoard },
     ...{ band, mask, maskChains, maskSizes, raster, render },
     ...{ textBoxes, changeTexts, holdTyping, watchSync, textsOnSync },
-    ...{ texts, textRows, textOnScreen, watchTexts, textsSeen, bodySizesKnown, hideTexts, missingTexts },
+    ...{ texts, textRows, textOnScreen, watchTexts, textsSeen, bodySizesKnown, nearbyTextKnown, hideTexts, missingTexts },
     ...{ tool, ink, eraserMode, eraserCircle, picker, minimizePicker, dockPicker, nativeReady, say, saying, feedbackSays, feedbackLogin, hush, newFolders, devicesSeen },
     ...{ view, scale, viewStill, toBoard, toWindow, lookAt, fitAll, zoomTo, lookAtPage, paperEdges, drawn, fullRedraws, center },
     ...{ penSource, shellReport, record, stopRecording, replay },

@@ -15,6 +15,7 @@ from __future__ import annotations
 import ctypes
 import json
 import logging
+import math
 import mmap
 import os
 import select
@@ -26,7 +27,7 @@ import threading
 import traceback
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
 from . import inkpdf
 
@@ -39,6 +40,11 @@ CRASHES = ("SIGSEGV", "SIGBUS", "SIGILL", "SIGTRAP", "SIGABRT", "SIGFPE")
 # 量正文字号时只认这个范围里的字号（pt），页码、上标和大标题不会占多数，夹一下防止怪数
 MIN_TEXT_PT = 5.0
 MAX_TEXT_PT = 40.0
+# 照旁边的字定字号时认的范围（pt）：大标题也算
+MIN_NEAR_PT = 4.0
+MAX_NEAR_PT = 200.0
+SLANTED = 0.3  # 字歪得比这个多（正切），就不当成一行正着的字
+MAX_LINES = 5000  # 一页最多交这么多段。最密的税表 700 段，图纸、地图上的字可能有几万段
 # 扫描页估行高时把页面渲染成多宽（像素）：够分出行，又快
 SCAN_WIDTH = 600
 
@@ -276,29 +282,14 @@ def text_sizes(task: Task, path: str, pages: Sequence[int]) -> None:
 
 
 def _page_text(pdf, index: int) -> List[Optional[float]]:
-    import pypdfium2.raw as raw  # noqa: WPS433
-
     page = open_page(pdf, index)
     try:
-        text = page.get_textpage()
-        try:
-            sizes = []
-            box = [ctypes.c_double() for _ in range(4)]
-            left = bottom = float("inf")  # 所有字的外框，PDF 坐标（旋转之前）
-            right = top = float("-inf")
-            for i in range(text.count_chars()):
-                if raw.FPDFText_GetUnicode(text.raw, i) <= 32:
-                    continue
-                sizes.append(float(raw.FPDFText_GetFontSize(text.raw, i)))
-                if raw.FPDFText_GetCharBox(text.raw, i, *box):
-                    left, right = min(left, box[0].value), max(right, box[1].value)
-                    bottom, top = min(bottom, box[2].value), max(top, box[3].value)
-        finally:
-            text.close()
-        size = _mode_size(sizes)
+        chars = _chars(page)
+        size = _mode_size([char.size for char in chars])
+        width = float(page.get_size()[0])
         if size is not None:
-            return [size, _body_right(page, left, bottom, right, top) if left < right else None]
-        pt_width = max(1.0, float(page.get_size()[0]))
+            return [size, _body_right(chars, width)]
+        pt_width = max(1.0, width)
         bitmap = page.render(scale=SCAN_WIDTH / pt_width)
         try:
             image = bitmap.to_pil().copy()
@@ -310,21 +301,118 @@ def _page_text(pdf, index: int) -> List[Optional[float]]:
         page.close()
 
 
-def _body_right(page, left: float, bottom: float, right: float, top: float) -> Optional[float]:
-    """这一页的字（外框是 PDF 坐标）在屏幕上看到的页面里写到多靠右，离页面左边多少 pt。
+class Char(NamedTuple):
+    """文字层里看得见的一个字，位置按屏幕上看到的页面算（pt，从左上角量，旋转、裁剪都算进去了）。"""
 
-    字占不到半页宽的（只有标题、几个题号）不算正文，返回 None：照它换行的话几个字就断一次。"""
+    left: float
+    right: float
+    base: float  # 基线的 y
+    size: float  # 字号乘上变换：Word 和很多表单写成 1 号字再放大
+    upright: bool  # 在屏幕上是正着的，不是竖着、斜着写的
+
+
+def _chars(page) -> List[Char]:
     import pypdfium2.raw as raw  # noqa: WPS433
 
-    width, height = page.get_size()
+    # 页面坐标到屏幕上的页面：pdfium 只给换算好的整数点，用三个点求出换算的系数，之后每个字自己算
+    width, height = (round(side * 100) for side in page.get_size())
     seen = []
-    for x, y in ((left, bottom), (right, top)):
+    for x, y in ((0, 0), (1000, 0), (0, 1000)):
         at = (ctypes.c_int(), ctypes.c_int())
-        # 页面的旋转、裁剪由 pdfium 算；它只给整数，放大 100 倍留住小数
-        raw.FPDF_PageToDevice(page, 0, 0, round(width * 100), round(height * 100), 0, x, y, *at)
-        seen.append(at[0].value / 100)
-    start, end = max(0.0, min(seen)), min(width, max(seen))
+        raw.FPDF_PageToDevice(page, 0, 0, width, height, 0, x, y, *at)
+        seen.append((at[0].value / 100, at[1].value / 100))
+    (x0, y0), across, up = seen
+    ax, ay = (across[0] - x0) / 1000, (across[1] - y0) / 1000
+    ux, uy = (up[0] - x0) / 1000, (up[1] - y0) / 1000
+
+    out: List[Char] = []
+    box = [ctypes.c_double() for _ in range(4)]
+    origin = [ctypes.c_double() for _ in range(2)]
+    matrix = raw.FS_MATRIX()
+    piece, size, upright = None, 0.0, True
+    text = page.get_textpage()
+    try:
+        for i in range(text.count_chars()):
+            if raw.FPDFText_GetUnicode(text.raw, i) <= 32:
+                continue
+            owner = raw.FPDFText_GetTextObject(text.raw, i)
+            here = ctypes.addressof(owner.contents) if owner else None
+            if here is None or here != piece:  # 同一段文字的字号、方向都一样，只问一次
+                piece = here
+                size = float(raw.FPDFText_GetFontSize(text.raw, i))
+                if raw.FPDFText_GetMatrix(text.raw, i, matrix):
+                    tall = (matrix.c * ax + matrix.d * ux, matrix.c * ay + matrix.d * uy)  # 字往上的方向
+                    size *= math.hypot(*tall)
+                    upright = tall[1] < 0 and abs(tall[0]) <= SLANTED * -tall[1]
+            if not raw.FPDFText_GetCharBox(text.raw, i, *box):
+                continue
+            left, right, bottom, top = (side.value for side in box)
+            raw.FPDFText_GetCharOrigin(text.raw, i, *origin)
+            ends = (x0 + left * ax + bottom * ux, x0 + right * ax + top * ux)
+            out.append(Char(min(ends), max(ends), y0 + origin[0].value * ay + origin[1].value * uy, size, upright))
+    finally:
+        text.close()
+    return out
+
+
+def _body_right(chars: Sequence[Char], width: float) -> Optional[float]:
+    """这一页的字写到多靠右，离页面左边多少 pt。
+
+    字占不到半页宽的（只有标题、几个题号）不算正文，返回 None：照它换行的话几个字就断一次。"""
+    start = max(0.0, min(char.left for char in chars))
+    end = min(width, max(char.right for char in chars))
     return round(end, 2) if end - start >= width / 2 else None
+
+
+def text_lines(task: Task, path: str, page: int) -> List[List[float]]:
+    """这一页上哪里有多大的字：``[左, 右, 基线, 字号]``（pt，按看到的页面），一行里字号不同、隔得远的分开。"""
+    task.at(page)
+    pdf = _pdfium().PdfDocument(path)
+    try:
+        if not 0 <= page < len(pdf):
+            return []
+        opened = open_page(pdf, page)
+        try:
+            chars = _chars(opened)
+        finally:
+            opened.close()
+    finally:
+        pdf.close()
+    return [[round(value, 1) for value in line[:4]] for line in _lines(chars)[:MAX_LINES]]
+
+
+def _lines(chars: Sequence[Char]) -> List[List[float]]:
+    """把字接成一段一段的 ``[左, 右, 基线, 字号, 几个字]``。"""
+    runs: List[List[float]] = []
+    last = None
+    for char in chars:
+        size = char.size
+        if not (char.upright and MIN_NEAR_PT <= size <= MAX_NEAR_PT):
+            last = None
+            continue
+        if (
+            last
+            and abs(size - last[3]) <= 0.05 * size
+            and abs(char.base - last[2]) <= 0.1 * size
+            and -size <= char.left - last[1] <= size
+        ):
+            last[0], last[1], last[4] = min(last[0], char.left), max(last[1], char.right), last[4] + 1
+        else:
+            last = [char.left, char.right, char.base, size, 1]
+            runs.append(last)
+    # 上标、脚注号、首字放大只有一两个字，算进挨着的那一段：不然点在句尾的上标旁边，打出来的字像上标那么小
+    out: List[List[float]] = []
+    for run in runs:
+        prev = out[-1] if out else None
+        if prev and (prev[4] < 3 or run[4] < 3):
+            reach = max(prev[3], run[3])
+            level = prev[2] - prev[3] < run[2] and run[2] - run[3] < prev[2]
+            if level and -reach <= run[0] - prev[1] <= reach:
+                main = prev if prev[4] >= run[4] else run
+                out[-1] = [min(prev[0], run[0]), max(prev[1], run[1]), main[2], main[3], prev[4] + run[4]]
+                continue
+        out.append(run)
+    return out
 
 
 def _mode_size(sizes: Sequence[float]) -> Optional[float]:
@@ -422,7 +510,7 @@ def _page_view(pdf, index: int) -> Tuple[float, ...]:
 
 
 OPS: Dict[str, Callable[..., Any]] = {
-    operation.__name__: operation for operation in (probe, view, picture, ink, text_sizes, redraw, compare)
+    operation.__name__: operation for operation in (probe, view, picture, ink, text_sizes, text_lines, redraw, compare)
 }
 
 

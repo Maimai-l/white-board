@@ -303,6 +303,36 @@ async def handle_doc_text_sizes(request: web.Request) -> web.Response:
     return web.json_response({"sizes": [page.size for page in pages], "rights": [page.right for page in pages]})
 
 
+async def handle_doc_text_lines(request: web.Request) -> web.Response:
+    """``GET /api/doc/<id>/<原件的页>/text``：这一页上哪里有多大的字，新文字框照点的地方旁边的字定字号。
+
+    回复 ``{"lines": [[左, 右, 基线, 字号], ...]}``，单位和 ``text-sizes`` 一样，从页面左上角量。一页一页地要：
+    几百页的文档一次全给有几 MB，量完要十几秒。一页几十毫秒，页面自己记着，这里不缓存。"""
+    from .. import docs
+
+    hub: Hub = request.app[HUB_KEY]
+    board_id = request.match_info["board_id"]
+    if board_id != hub.current_id:
+        require(request, "manage")
+    meta = hub.store.get_meta(board_id)
+    if not meta or models.doc_of(meta) is None:
+        raise web.HTTPNotFound()
+    path = hub.store.doc_path(board_id)
+    if path is None:
+        raise web.HTTPNotFound(text="原件已丢失")
+    try:
+        index = int(request.match_info["index"])
+    except ValueError as exc:
+        raise web.HTTPBadRequest(text="页码不对") from exc
+    try:
+        async with request.app[RENDER_KEY].of(path, index):
+            lines = await asyncio.to_thread(docs.text_lines, path, index)
+    except Exception:  # noqa: BLE001 - 读不出来不影响写字：照整页的字号
+        log.exception("server.handle_doc_text_lines：白板 %s 第 %s 页读字的位置失败", board_id, index + 1)
+        lines = []
+    return web.json_response({"lines": lines})
+
+
 async def handle_doc_page(request: web.Request) -> web.StreamResponse:
     """渲染文档板的某一页。原件不会变，画法变了地址里的版本也变（models.DOC_RENDER），所以可以长期缓存。"""
     from .. import docs
@@ -381,3 +411,4 @@ def setup(app: web.Application) -> None:
     # 顺序不能换：后一条的 {index} 也匹配得上 text-sizes
     app.router.add_get("/api/doc/{board_id}/text-sizes", handle_doc_text_sizes)
     app.router.add_get("/api/doc/{board_id}/{index}", handle_doc_page)
+    app.router.add_get("/api/doc/{board_id}/{index}/text", handle_doc_text_lines)
