@@ -267,7 +267,7 @@ class BoardStore:
         self.kv.set("order", order)
 
     def edit_meta(self, board_id: str, **changes: Any) -> bool:
-        """改一块没有载入内存的白板的元数据：同时改索引和白板文件。
+        """改一块没有载入内存的白板的元数据：同时改索引和白板文件。文件不在、写不进去时返回 False。
 
         ``changes`` 可以是 name、background、layers、data（data 按键合并）。"""
         current = self.core.get_meta(board_id)
@@ -281,6 +281,8 @@ class BoardStore:
         except (OSError, ValueError, zlib.error) as exc:
             log.error("白板 %s 改元数据时写文件失败：%s", board_id, exc)
             return False
+        if mtime is None:
+            return False  # 文件不在，没有改成；rewrite_meta 里记过日志
         self.core.put_meta(merged, mtime)
         return True
 

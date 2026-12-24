@@ -36,6 +36,7 @@ from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
+from stat import S_ISREG
 from typing import Any, Callable, Deque, Dict, Iterable, List, NamedTuple, Optional, Sequence, Set, Tuple
 
 from . import codec, dirlock, models, reconcile, tempfiles
@@ -59,6 +60,9 @@ READ_ATTEMPTS = 3
 # 写白板时文件一直在变，另存几次之后这次先不写
 KEEP_ATTEMPTS = 5
 
+# FileStorage.look 的结果：文件的（修改时间，大小，inode）。AWAY：不在了，或者看不了
+Look = Tuple[int, int, int]
+AWAY: Look = (0, 0, 0)
 ConvertMeta = Callable[[Dict[str, Any]], Dict[str, Any]]
 ConvertCopy = Callable[[str, Dict[str, Any], Callable[[Dict[str, Any]], None]], None]
 # 元数据、笔画、哪里不对（None 是完整读了出来）
@@ -169,6 +173,14 @@ def _copy_whole(source: Path, target: Path) -> None:
     with tempfiles.beside(target) as tmp:
         shutil.copy2(source, tmp)
         os.replace(tmp, target)
+
+
+def _read_whole(path: Path) -> Tuple[os.stat_result, bytes]:
+    """读整个文件，返回 ``(读之前的样子, 内容)``。不是普通文件的（例如管道）抛 OSError：去读会一直等下去。"""
+    stat = path.stat()
+    if not S_ISREG(stat.st_mode):
+        raise OSError(errno.EINVAL, "不是普通文件", str(path))
+    return stat, path.read_bytes()
 
 
 def _why(exc: OSError) -> str:
@@ -601,7 +613,11 @@ class FileStorage:
                 )
                 continue
             try:
-                on_disk[path.stem] = path.stat()
+                stat = path.stat()
+                if not S_ISREG(stat.st_mode):
+                    log.warning("FileStorage._open_index：%s 不是普通文件，跳过", path.name)
+                    continue
+                on_disk[path.stem] = stat
             except OSError as exc:
                 log.debug("FileStorage._open_index：%s 读不到修改时间（可能刚被删掉），跳过：%s", path.name, exc)
                 continue
@@ -652,8 +668,7 @@ class FileStorage:
         """只读元数据，返回 ``(元数据, 文件的样子, 修改时间)``；读不出来时返回 None。"""
         path = self._path(board_id)
         try:
-            stat = path.stat()
-            data = path.read_bytes()
+            stat, data = _read_whole(path)
             payload = self._parse(data)
             meta = payload.get("meta") if isinstance(payload.get("meta"), dict) else {}
             return (
@@ -899,8 +914,7 @@ class FileStorage:
         path = self._path(board_id)
         stamp: Optional[_Stamp] = None
         try:
-            stat = path.stat()
-            data = path.read_bytes()
+            stat, data = _read_whole(path)
             stamp = _Stamp.of(stat, data)
             payload = self._parse(data)
         except FileNotFoundError as exc:
@@ -999,9 +1013,69 @@ class FileStorage:
                 return None
         return models.sanitize_stroke(raw)
 
+    def look(self, board_id: str, locked: bool = False) -> Optional[Look]:
+        """白板文件现在是不是上次读写的那份，只看大小和时间，不读内容。
+
+        是那份返回 None；不是就返回现在的样子（只用来比是不是同一份）；文件不在了、看不了返回 :data:`AWAY`。
+        ``locked``：内存里是没读全的那份。上次没读到内容的，现在打得开就算变了。"""
+        path = self._path(board_id)
+        doubt = self._doubt.get(board_id) if locked else None
+        known = doubt.stamp if doubt is not None else None if locked else self._seen.get(board_id)
+        try:
+            stat = path.stat()
+            if known is not None and known.same_file(_Stamp.of(stat)):
+                return None
+            if locked:
+                if not S_ISREG(stat.st_mode):
+                    return AWAY
+                with open(path, "rb") as handle:
+                    handle.read(1)
+        except OSError as exc:
+            log.debug("FileStorage.look：白板 %s 的文件看不了：%s", board_id, exc)
+            return AWAY
+        return _Stamp.of(stat)[:3]
+
+    def holds(
+        self, meta: Dict[str, Any], strokes: List[Dict[str, Any]], cids: Sequence[str] = (), listed: bool = False
+    ) -> Optional[bool]:
+        """白板文件被别处换掉之后，里面还有没有 ``meta``、``strokes`` 这份内容（工作线程）。读不全、说不准返回 None。
+
+        每一笔都在、画布和图片层也一样，就是有。少了几笔也可能是别处接着这份改的（擦掉了）：``listed`` 表示最后一次
+        改动是 ``cids`` 的最后一个，那份里也记着它、又不比这份旧，就是接着改的。"""
+        board_id = meta["id"]
+        try:
+            _stat, data = _read_whole(self._path(board_id))
+            seen = self._seen.get(board_id)
+            if seen is not None and seen.digest == _digest(data):
+                return True
+            payload = self._parse(data)
+        except (OSError, ValueError, zlib.error) as exc:
+            log.warning("FileStorage.holds：白板 %s 现在的文件读不全：%s", board_id, exc)
+            return None
+        raw_meta, theirs, listing = payload.get("meta"), payload.get("strokes"), payload.get("cids")
+        if not isinstance(raw_meta, dict) or not isinstance(theirs, list):
+            return None
+        now = self._clean_meta({**raw_meta, "id": board_id}, payload.get("v", 1))
+        if listed and cids and isinstance(listing, list) and cids[-1] in listing and now["updated"] >= meta["updated"]:
+            return True
+        if any(now.get(key) != meta.get(key) for key in ("canvas", "layers")):
+            return False
+        found = {stroke.get("id"): stroke for stroke in theirs if isinstance(stroke, dict)}
+        ours = json.loads(_json_bytes(self._payload(meta, strokes)))["strokes"]
+        return all(found.get(stroke["id"]) == stroke for stroke in ours)
+
+    def version_of(self, board_id: str) -> Optional[bytes]:
+        """上次完整读出或写入的内容的摘要。不知道（没读全、只看过大小和时间）时返回 None。"""
+        seen = self._seen.get(board_id)
+        return seen.digest if seen is not None else None
+
+    @classmethod
+    def encode(cls, meta: Dict[str, Any], strokes: List[Dict[str, Any]], cids: Sequence[str] = ()) -> bytes:
+        return zlib.compress(_json_bytes(cls._payload(meta, strokes, cids)), 6)
+
     @staticmethod
-    def encode(meta: Dict[str, Any], strokes: List[Dict[str, Any]], cids: Sequence[str] = ()) -> bytes:
-        payload = {
+    def _payload(meta: Dict[str, Any], strokes: List[Dict[str, Any]], cids: Sequence[str] = ()) -> Dict[str, Any]:
+        return {
             "v": FILE_VERSION if models.has_text(strokes) else BASE_FILE_VERSION,
             "meta": meta,
             "strokes": [
@@ -1021,7 +1095,6 @@ class FileStorage:
             ],
             **({"cids": list(cids[-MAX_CIDS:])} if cids else {}),
         }
-        return zlib.compress(_json_bytes(payload), 6)
 
     def write_file(
         self,
@@ -1073,7 +1146,7 @@ class FileStorage:
         if seen is not None and seen.same_file(_Stamp.of(stat)):
             return True
         try:
-            data: Optional[bytes] = path.read_bytes()
+            data: Optional[bytes] = _read_whole(path)[1]
         except OSError as exc:
             log.error("FileStorage._keep_outside_change：白板 %s 现在的文件读不出来，原样留下：%s", board_id, exc)
             data = None
@@ -1232,8 +1305,7 @@ class FileStorage:
         board_id = meta["id"]
         path = self._path(board_id)
         try:
-            stat = path.stat()
-            data = path.read_bytes()
+            stat, data = _read_whole(path)
         except FileNotFoundError:
             log.warning("FileStorage.rewrite_meta：白板 %s 的文件不在，元数据没有写进去", board_id)
             return None
@@ -1294,7 +1366,7 @@ class FileStorage:
             stat = path.stat()
             if expected is not None and expected.same_file(_Stamp.of(stat)):
                 return True
-            data = path.read_bytes()
+            data = _read_whole(path)[1]
             if expected is not None and expected.digest == _digest(data):
                 return True
             payload = self._parse(data)
@@ -1367,7 +1439,7 @@ class FileStorage:
         白板打开。返回 ``(meta, mtime, 原文件的元数据, 原 id)``；登记由调用方完成。
         """
         try:
-            payload = self._parse(path.read_bytes())
+            payload = self._parse(_read_whole(path)[1])
         except OSError as exc:
             log.warning("FileStorage.copy_in：%s 打不开：%s", path, exc)
             raise BoardFileError(f"文件打不开：{_why(exc)}") from exc

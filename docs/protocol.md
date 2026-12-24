@@ -258,7 +258,7 @@ Client to server (all need `manage`; a message without permission or without eff
 | `restore` | `board` | Takes the board out of the trash (removes `data.trashed`) and sends `boards`. The board keeps its folder; if that folder is no longer in the folder list, it is added again. The current board does not change. Ignored for a board not in the trash. |
 | `purge` | `board` | Deletes a board in the trash permanently: the board file, its thumbnail and its document original. Sends `boards`. Ignored for a board not in the trash. |
 | `emptytrash` | — | Deletes every board in the trash permanently, as `purge`. Sends `boards`. Ignored when the trash is empty. |
-| `rename` | `board`, `name` | Renames any board and sends `boards`. Does not change `updated`. |
+| `rename` | `board`, `name` | Renames any board and sends `boards`. Does not change `updated`. If nothing was renamed (for example, the file is missing), `boards` goes only to the sender. |
 | `folder` | `board`, `folder` | Moves the board into a folder (`data.folder`); an empty string moves it out. A new name is added to the folder list. Sends `boards`; does not change `updated`. |
 | `order` | `ids` | `ids` is the order the sender sees at the current level (top level or inside a folder). The listed boards swap only among the positions they already occupy; other boards stay. Needs at least 2 known IDs. Sends `boards`. |
 | `newfolder` | `name` | Creates an empty folder. Ignored if the name is empty or exists. Sends `boards`. |
@@ -454,7 +454,8 @@ Meaning of each reason: [format.md](format.md#file-version-and-incomplete-reads)
 
 - Every `op` on the board, including `meta`, receives an `ack` with `"rejected":"locked"` and does not change the board.
 - The client stops accepting input and shows a notice once per board.
-- `rename` and `folder` still work; they rewrite only `meta` in the file.
+- `rename` and `folder` still work; they rewrite only `meta` in the file. While the file is missing (`missing`) they have no effect, and neither has moving the board to the trash.
+- When the file returns or becomes readable, the server reads it again within seconds and sends `switch` to the connections showing the board, followed by `locked` with `locked: null` if the content is complete.
 - `unlock` applies to the connection's current board and must be allowed by the policy's `can_unlock` (in the whiteboard app: `manage`). The server first copies the file to `backups/locked/`; if the copy fails, or no content has been read yet (`missing`, `unreadable`), the board stays read-only and nothing is sent. Otherwise the server sends `{"t":"locked","board":…,"locked":null}` to every connection showing the board. The board ID and `epoch` are unchanged, so clients keep their view and undo history.
 
 ## Error handling
