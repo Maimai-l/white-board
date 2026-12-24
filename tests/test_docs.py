@@ -833,6 +833,62 @@ def test_the_right_edge_of_the_body_is_measured_as_the_page_is_seen(tmp_path):
     assert body_right(turned) == pytest.approx(595 - ink[0] / 2, abs=1)
 
 
+def placed_pdf(path, marks, extra=""):
+    """一页 595 × 842 的 PDF，每段字自己给变换：``marks`` 是 ``[(Tf 的字号, "a b c d e f", 字), ...]``。"""
+    make_text_pdf(path, [(12, "PLACEHOLDER")])
+    body = " ".join(f"/F1 {size} Tf {matrix} Tm ({text}) Tj" for size, matrix, text in marks)
+    data = path.read_bytes()
+    start, end = data.index(b"stream\n") + 7, data.index(b"\nendstream")
+    data = data[:start] + f"BT {body} ET".encode() + data[end:]
+    length = len(f"BT {body} ET")
+    data = re.sub(rb"/Length \d+", b"/Length %d" % length, data)
+    path.write_bytes(data.replace(b"/Contents 4", extra.encode() + b" /Contents 4"))
+    return path
+
+
+def test_lines_of_text_say_where_they_are_and_how_big(tmp_path):
+    """每段字的位置和字号；写成 1 号字再放大的，按看到的大小算。同一行里大小不同的分开。"""
+    marks = [
+        (24, "1 0 0 1 72 770 Tm", "Chapter 3"),
+        (1, "11 0 0 11 72 700 Tm", "Body text"),
+        (1, "7 0 0 7 200 700 Tm", "a small note"),
+    ]
+    path = placed_pdf(tmp_path / "a.pdf", [(size, matrix.removesuffix(" Tm"), text) for size, matrix, text in marks])
+    lines = docs.text_lines(path, 0)
+    assert [line[3] for line in lines] == [24, 11, 7]
+    assert [line[2] for line in lines] == pytest.approx([72, 142, 142], abs=0.1)  # 从页面上边量的基线
+    assert [line[0] for line in lines] == pytest.approx([72, 72, 200], abs=2)
+    assert lines[1][1] < 130
+    assert docs.page_texts(path, [0])[0].size == 7  # 整页出现最多的字号也按看到的大小
+
+
+def test_a_superscript_belongs_to_the_line_it_sits_on(tmp_path):
+    marks = [
+        (12, "1 0 0 1 72 700", "The first claim"),
+        (6, "1 0 0 1 152 705", "12"),
+        (12, "1 0 0 1 162 700", "goes on"),
+    ]
+    lines = docs.text_lines(placed_pdf(tmp_path / "a.pdf", marks), 0)
+    assert {line[3] for line in lines} == {12}
+
+
+@pytest.mark.parametrize("turn", [90, 180, 270])
+def test_lines_on_a_turned_page_are_where_they_are_seen(tmp_path, turn):
+    """页面转了以后看着正的字，按看到的位置报；这时竖着的字不算。"""
+    upright = {90: "0 1 -1 0 142 72", 180: "-1 0 0 -1 523 142", 270: "0 -1 1 0 453 770"}[turn]
+    marks = [(14, upright, "Reads normally"), (14, "0.7 0.7 -0.7 0.7 300 400", "Slanted")]
+    [line] = docs.text_lines(placed_pdf(tmp_path / "a.pdf", marks, f"/Rotate {turn}"), 0)
+    assert line[3] == 14
+    assert (line[0], line[2]) == pytest.approx((73, 142), abs=1.5)
+
+
+def test_scans_and_pictures_have_no_lines(tmp_path):
+    scan = make_pdf(tmp_path / "blank.pdf", sizes=((595, 842),))
+    picture = tmp_path / "a.png"
+    Image.new("RGB", (60, 40), "white").save(picture)
+    assert docs.text_lines(scan, 0) == docs.text_lines(scan, 9) == docs.text_lines(picture, 0) == []
+
+
 def test_a_few_short_lines_are_not_a_body_to_align_with(tmp_path):
     path = make_text_pdf(tmp_path / "a.pdf", [(18, "Homework 3")] + [(12, f"{i}. Why?") for i in range(6)])
     assert docs.page_texts(path, [0]) == [(12.0, None)]

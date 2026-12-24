@@ -65,6 +65,12 @@ const MIN_DIAGONAL_PX = 24;
 const IDLE_MS = 150;
 // 框的右边和换行的地方差不到这么多就是同一处（坐标存两位小数）
 const EDGE_EPS = 0.02;
+// 页面上原有的一行字，点在哪里算在这一行上：从基线往上、往下多少个字号
+const LINE_UP = 0.95;
+const LINE_DOWN = 0.3;
+// 照旁边的字定字号：同一行左边隔这么多个字以内算近，别的方向要离这么多个字以内（按那些字自己的字号算）
+const NEAR_LEFT = 20;
+const NEAR_AROUND = 2;
 
 function svg(tag, attrs = {}) {
   const node = document.createElementNS(SVG, tag);
@@ -76,6 +82,31 @@ function svg(tag, attrs = {}) {
 function tidy(size) {
   if (size >= 10) return Math.round(size);
   return Math.round(size * 2) / 2;
+}
+
+/** 四档字号里的一档。「中」就是 base 本身：旁边的字是 10.5 就用 10.5，不凑成 11。 */
+const stepped = (base, factor) => (factor === 1 ? base : tidy(base * factor));
+
+/**
+ * 点 (x, y) 旁边的字多大。``lines`` 是页面上原有的字，每段 ``[左, 右, 基线, 字号]``（服务端的 text_lines）。
+ * 先看同一行左边最近的一段；左边没有、或者隔得远，看离得最近的一段（多半是上面或下面一行）；
+ * 旁边也没有，才用同一行左边隔得远的。这一行没有字、附近也没有，返回 null。
+ */
+function sizeBeside(lines, x, y) {
+  let left = null; // 同一行左边最近的
+  let around = null; // 哪个方向都算，离得最近的
+  for (const [x0, x1, base, size] of lines) {
+    const dx = Math.max(x0 - x, 0, x - x1);
+    const dy = Math.max(base - LINE_UP * size - y, 0, y - base - LINE_DOWN * size);
+    if (!dy && x >= x0) {
+      const off = Math.abs(y - (base - 0.35 * size)); // 两段一样近时，取中线离得近的
+      if (!left || dx < left.gap || (dx === left.gap && off < left.off)) left = { size, gap: dx, off };
+    }
+    const gap = Math.hypot(dx, dy);
+    if (gap <= NEAR_AROUND * size && (!around || gap < around.gap)) around = { size, gap };
+  }
+  const best = left && left.gap <= NEAR_LEFT * left.size ? left : around || left;
+  return best && best.size;
 }
 
 /**
@@ -176,6 +207,7 @@ export class TextTool {
     this.next = {};
     this.idle = null;
     this.idleTimer = 0;
+    this.lines = null; // 页面上原有的字在哪里、多大：{ board, pages: 原件的页 → 段的数组，正在取、没取到的是 null }
     // 选中（没在编辑）的文字框 id：显示蓝框、八个把手和格式条
     this.selected = null;
     this.syncTimer = 0;
@@ -204,7 +236,12 @@ export class TextTool {
     });
     // 别的设备换了白板：没同步完的字先写进原来那块
     app.on("leave", () => this.finish());
-    app.on("synced", () => this.onBoardChange());
+    app.on("synced", () => {
+      this.onBoardChange();
+      // 断线时没取到的页，连上了再取
+      if (this.lines) for (const [source, lines] of this.lines.pages) if (!lines) this.lines.pages.delete(source);
+      if (this.active) this.loadLinesInView();
+    });
     app.on("rebased", ({ id, from, to }) => {
       const session = this.session;
       if (!session || session.id !== id || !session.before) return;
@@ -216,6 +253,8 @@ export class TextTool {
       this.next = {};
       this.idle = null;
       this.select(null);
+      // 看得到的几页先取：量整份的要是先开始，它们得等一秒多
+      if (this.active) this.loadLinesInView();
       if (this.active) this.loadDocSizes();
       this.auditSoon();
     });
@@ -363,6 +402,8 @@ export class TextTool {
     this.active = !!on && this.enabled !== false;
     this.next = {};
     this.idle = null;
+    // 看得到的几页先取：量整份的要是先开始，它们得等一秒多
+    if (this.active) this.loadLinesInView();
     if (this.active) this.loadDocSizes();
     if (!this.active) {
       this.cancelDrag();
@@ -416,7 +457,8 @@ export class TextTool {
   /**
    * 新框的字号和颜色从周围已有的东西来，按这个顺序（docs/backlog/023-text-editing.md「默认字号」）：
    *   1. 接着写：从一段已有文字的下面或右边开始（隔不到一行半），字号和颜色都跟它一样；
-   *   2. 文档板的页面上：这一页正文的字号（服务端从文字层量，扫描页按行高估）；
+   *   2. 文档板的页面上：旁边的字的字号（sizeBeside）；附近没有字、扫描页，用这一页正文的字号
+   *      （服务端从文字层量，扫描页按行高估）；
    *   3. 手写笔记旁边：附近手写字的高度；
    *   4. 空白的地方：按当前缩放，新字在屏幕上大约 17 点。
    * 2 到 4 是「中」那一档，再乘上次选的档（小、中、大、特大）。
@@ -425,8 +467,8 @@ export class TextTool {
   contextStyle(point, excludeId = null) {
     const follow = this.continuing(point, excludeId);
     if (follow) return { fs: follow.fs, color: follow.color, base: follow.fs };
-    const base = this.contextBase(point);
-    return { fs: tidy(base * SIZE_STEPS[this.prefs.step]), color: null, base };
+    const base = this.sizeNear(point) || this.contextBase(point);
+    return { fs: stepped(base, SIZE_STEPS[this.prefs.step]), color: null, base };
   }
 
   /** Mac 选项条上没有框时显示的样子：下一个新框会用的字号、颜色、粗体。 */
@@ -434,8 +476,8 @@ export class TextTool {
     if (!this.idle) {
       const base = this.contextBase(this.app.viewCenter());
       this.idle = {
-        fs: this.next.fs || tidy(base * SIZE_STEPS[this.prefs.step]),
-        presets: SIZE_STEPS.map((factor) => tidy(base * factor)),
+        fs: this.next.fs || stepped(base, SIZE_STEPS[this.prefs.step]),
+        presets: SIZE_STEPS.map((factor) => stepped(base, factor)),
         color: this.next.color || (this.prefs.picked ? this.prefs.color : TEXT_COLORS[0].value),
         bold: !!this.prefs.bold,
         removable: false,
@@ -447,15 +489,17 @@ export class TextTool {
 
   /** 缩放、平移、内容变了：停下来之后按新的样子重算一次（每一帧都算的话，笔迹多的白板会卡）。 */
   idleSoon() {
-    if (!this.desk || !this.active) return;
+    if (!this.active) return;
     clearTimeout(this.idleTimer);
     this.idleTimer = setTimeout(() => {
+      if (this.active) this.loadLinesInView();
+      if (!this.desk) return;
       this.idle = null;
       if (this.active && !this.session && !this.selected) this.renderSelection();
     }, IDLE_MS);
   }
 
-  /** 「中」那一档的字号：文档板正文、附近手写、按缩放，依次往下找。 */
+  /** 不看点在哪一行时「中」那一档的字号：文档板正文、附近手写、按缩放，依次往下找。 */
   contextBase(point) {
     return this.pageSize(point) || this.handwritingSize(point) || tidy(SCREEN_TEXT_PX / this.scale);
   }
@@ -479,6 +523,75 @@ export class TextTool {
       }
     }
     return best;
+  }
+
+  /** 2. 文档板的页面上，point 旁边原有的字多大；附近没有字、还没取回来是 null。 */
+  sizeNear(point) {
+    const page = this.app.docPageNear(point);
+    const lines = page && this.linesOn(page);
+    if (!lines) return null;
+    const sheet = this.sheetOf(page);
+    const size = sizeBeside(lines, point[0] - sheet.x, point[1] - sheet.y);
+    return size === null ? null : Math.round(size * 2) / 2;
+  }
+
+  sheetOf(page) {
+    return this.app.state.layers.filter((layer) => layer.sheet)[page.index];
+  }
+
+  /** 文档板第 page.index 页是原件的第几页；空白页、图片是 null。 */
+  sourceOf(page) {
+    const { doc } = this.app.state.meta.data;
+    if (doc.type !== "pdf" || page.blank) return null;
+    return doc.src ? doc.src[page.index] : page.index;
+  }
+
+  /** 这一页上原有的字（sizeBeside 的 lines）；空白页、图片没有字，还没取回来是 null。 */
+  linesOn(page) {
+    const source = this.sourceOf(page);
+    if (source === null) return [];
+    return (this.lines && this.lines.board === this.app.state.id && this.lines.pages.get(source)) || null;
+  }
+
+  /**
+   * 屏幕上看得到的页（上、中、下三处）的字先取回来，点下去时就不用等。一页一页地取：几百页的文档
+   * 一次全取有几 MB，还要等十几秒。
+   */
+  loadLinesInView() {
+    const { viewW, viewH } = this.app.renderer;
+    for (const at of [0.5, 0, 1]) this.loadLines(this.app.docPageNear(this.app.viewport.toWorld(viewW / 2, viewH * at)));
+  }
+
+  async loadLines(page) {
+    const source = page ? this.sourceOf(page) : null;
+    if (source === null) return;
+    const board = this.app.state.id;
+    if (!this.lines || this.lines.board !== board) this.lines = { board, pages: new Map() };
+    const { pages } = this.lines;
+    if (pages.has(source)) return;
+    pages.set(source, null);
+    try {
+      const response = await fetch(`/api/doc/${encodeURIComponent(board)}/${source}/text`);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      pages.set(source, (await response.json()).lines);
+      this.onMeasured();
+    } catch (err) {
+      // 取不到就用整页的字号，写字不受影响；重新连上以后再取
+      reportError("text-tool.loadLines", err);
+    }
+  }
+
+  /** 页面上的字刚量好：正在打的字换行的地方、刚点出来还没打字的框的字号，可能要跟着变。 */
+  onMeasured() {
+    const { session } = this;
+    if (!session || !session.auto) return;
+    if (session.touched) this.onInput();
+    else if (session.clicked) {
+      const { fs } = this.contextStyle(session.clicked);
+      session.stroke = { ...session.stroke, fs, p: this.clickedFrame(session.clicked, fs) };
+      this.place();
+      this.renderSelection();
+    }
   }
 
   /** 2. 文档板这一页正文的字号（没有、空白页、还没量好都是 null）。 */
@@ -507,7 +620,7 @@ export class TextTool {
       if (this.docSizes && this.docSizes.board === board) {
         this.docSizes.sizes = Array.isArray(sizes) ? sizes : null;
         this.docSizes.rights = Array.isArray(rights) ? rights : null;
-        if (this.session && this.session.auto && this.session.touched) this.onInput(); // 换行的地方可能变了
+        this.onMeasured();
       }
       this.idleSoon();
     } catch (err) {
@@ -524,9 +637,9 @@ export class TextTool {
    * 写到纸边，留半个字。四向延伸的白板没有边，返回 null。
    */
   rightEdge([x, y], fs) {
-    const { limits, layers } = this.app.state;
+    const { limits } = this.app.state;
     const page = this.app.docPageNear([x, y]);
-    const sheet = page ? layers.filter((layer) => layer.sheet)[page.index] : null;
+    const sheet = page ? this.sheetOf(page) : null;
     const paper = sheet ? sheet.x + sheet.width : limits ? limits.x1 : Infinity;
     if (!Number.isFinite(paper)) return null;
     const edge = paper - fs / 2;
@@ -998,6 +1111,7 @@ export class TextTool {
    */
   create(start, end) {
     const style = this.contextStyle(start);
+    const picked = !!this.next.fs;
     // Mac：刚在选项条上选好的，比跟着旁边的字走更要紧；只管这一个框
     if (this.next.fs) style.fs = this.next.fs;
     if (this.next.color) style.color = this.next.color;
@@ -1011,15 +1125,9 @@ export class TextTool {
     let auto = false;
     if (!end || Math.abs(end[0] - start[0]) < narrowest(fs)) {
       // 点一下（或拖得太小）：自动宽度的字，像 Excalidraw 一样只有光标没有框，字往右长，
-      // 按回车或者写到页面右边（fit）才换行。光标落在点的地方：第一行字的左边和中间对着这一点
+      // 按回车或者写到页面右边（fit）才换行
       auto = true;
-      const height = fs * (LINE_HEIGHT + 2 * PAD_Y);
-      x0 -= fs * PAD_X;
-      y0 -= height / 2;
-      const edge = this.frameEdge({ p: [x0, y0], fs });
-      if (edge !== null) x0 = Math.min(x0, edge - narrowest(fs)); // 太靠右：往左挪到放得下两个字
-      x1 = x0 + 2 * fs * PAD_X + 1;
-      y1 = y0 + height;
+      [x0, y0, , x1, y1] = this.clickedFrame(start, fs);
     } else {
       x0 = Math.min(start[0], end[0]);
       x1 = Math.max(start[0], end[0]);
@@ -1040,6 +1148,20 @@ export class TextTool {
     };
     if (auto) stroke.aw = 1;
     this.open(stroke, null, null);
+    if (!auto || picked) return;
+    // 这一页的字还没取回来：先照整页的字号开始，取回来再换（onMeasured）
+    this.session.clicked = start;
+    this.loadLines(this.app.docPageNear(start));
+  }
+
+  /** 点一下出来的空框（``p``）：光标落在点的地方，第一行字的左边和中间对着这一点。 */
+  clickedFrame([x, y], fs) {
+    const height = fs * (LINE_HEIGHT + 2 * PAD_Y);
+    const y0 = y - height / 2;
+    let x0 = x - fs * PAD_X;
+    const edge = this.frameEdge({ p: [x0, y0], fs });
+    if (edge !== null) x0 = Math.min(x0, edge - narrowest(fs)); // 太靠右：往左挪到放得下两个字
+    return [x0, y0, 0, x0 + 2 * fs * PAD_X + 1, y0 + height, 0];
   }
 
   /** 编辑已有的文字框，光标放在点的地方。 */
@@ -1572,9 +1694,10 @@ export class TextTool {
   /** 字号菜单里的四档（世界单位）：中那一档是这个框所在的地方新建框会用的字号。 */
   presets() {
     const target = this.session ? this.session.stroke : this.selectedStroke();
-    const point = target ? [target.p[0], target.p[1]] : this.app.viewCenter();
-    const base = this.contextBase(point);
-    return SIZE_STEPS.map((factor) => tidy(base * factor));
+    // 没有框时和 idleState 一样看整页；有框时看第一行字开头的地方，和点下去时一样
+    const point = target ? [target.p[0] + target.fs * PAD_X, target.p[1] + target.fs] : this.app.viewCenter();
+    const base = (target && this.sizeNear(point)) || this.contextBase(point);
+    return SIZE_STEPS.map((factor) => stepped(base, factor));
   }
 
   /** 改整个框：编辑中改编辑器里的那份（结束编辑时一起记撤销），选中时直接改（记一步撤销）。 */

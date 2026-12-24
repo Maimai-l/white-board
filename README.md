@@ -357,7 +357,7 @@ On the Mac, with the text tool chosen and no box yet, the strip sets the size, b
 The size of a new box follows what is already around it, checked in this order:
 
 1. Starting below or to the right of existing text (within one and a half lines): the same size and color, as if continuing it.
-2. On a PDF page: the size of that page's body text. Scanned pages are estimated from the line spacing, or 12 pt when that fails.
+2. On a PDF page: the size of the text next to the click, first to the left on the same line, then right above or below it. With no text nearby, the size of that page's body text. Scanned pages are estimated from the line spacing, or 12 pt when that fails.
 3. Next to handwriting: about the height of the handwriting nearby.
 4. Otherwise: about 17 pt on screen, whatever the zoom.
 

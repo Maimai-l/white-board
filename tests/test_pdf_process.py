@@ -169,6 +169,11 @@ def test_a_page_that_crashes_pdfium_is_the_only_one_lost(app):
             status, body = await get(client, f"/api/doc/{board}/text-sizes")
             assert status == 200 and json.loads(body)["sizes"] == [24.0, None, 24.0]
 
+            # 点下去打字时要的那一页：坏的页当成没有字，好的页照常
+            for index, there in ((0, True), (1, False)):
+                status, body = await get(client, f"/api/doc/{board}/{index}/text")
+                assert status == 200 and bool(json.loads(body)["lines"]) == there
+
             # 白板上的字都在，好的页照常导出；PDF 不用画页面，整份都导得出来
             assert await lines_of(client, board) == ["one", "two"]
             status, body = await get(client, f"/api/export/{board}?format=pdf")

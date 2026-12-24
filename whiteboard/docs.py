@@ -240,6 +240,16 @@ def page_texts(path: str | Path, indices: Sequence[Optional[int]]) -> List[PageT
     return out
 
 
+def text_lines(path: str | Path, index: int) -> List[List[float]]:
+    """原件第 ``index`` 页上哪里有多大的字：``[[左, 右, 基线, 字号], ...]``，世界单位，从页面左上角量。
+
+    新文字框照点的地方旁边的字定字号。没有文字层的页（扫描件）、图片是空的：从画面上估不准，
+    试的结果见 docs/backlog/024-form-field-detection.md。"""
+    if kind_of(Path(path)) != "pdf":
+        return []
+    return docproc.call("text_lines", path, index, remember=False, limit=TEXT_LIMIT).value
+
+
 def _encode(image, fmt: str) -> Tuple[bytes, str]:
     buffer = io.BytesIO()
     if fmt == "png":
