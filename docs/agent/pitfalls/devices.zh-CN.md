@@ -74,3 +74,11 @@
 - **iOS 15.5 模拟器怎么装的**：Xcode 16 的下载页不再列它，从苹果的 `com.apple.pkg.iPhoneSimulatorSDK15_5-15.5.1.1653527639.dmg`
   （devimages-cdn.apple.com，5.4 GB）里用 `pkgutil --expand-full` 解出 `Payload`，放到
   `~/Library/Developer/CoreSimulator/Profiles/Runtimes/iOS 15.5.simruntime`，不用管理员权限，Xcode 16.2 直接认得。
+- **`WKWebsiteDataStore` 列的名单里没有 `.local` 的主机**（iOS 15.5、18.2 都是，只列得出 127.0.0.1 这类）：要知道网页在哪些地址下存过东西，
+  看 App 的 `Library/WebKit`，目录名（iOS 15）或 `origin` 文件（新系统）里有主机名和端口（`PageAddress.oldPages`）。
+  用 127.0.0.1 测什么都对，换成真的 `.local` 才露出来：和主机名有关的都要用 `.local` 测一遍。
+- **外壳自己带着页面（041）用 `tools/ipad_offline/check.sh` 查**：自己起服务，地址用启动参数写死，`-shell_no_browse YES`（只有调试构建认）
+  不找局域网里的 Mac，第一步先验证它真的不找。
+- **测试里停白板服务要发 SIGINT，不要直接 `kill`**：回执先回、每 3 秒才存盘，SIGTERM 会丢掉刚回执的几笔，看着像同步丢了笔迹。
+  后台命令默认不理 SIGINT，要先装回去（写法见那个脚本的 `run=`）。
+- **测试 Mac 上 `.wt/v132` 不是 1.3.2**，别的会话会把它换到别的提交：要旧版本就按标签另开一个 worktree，并看一眼 `__version__`。
