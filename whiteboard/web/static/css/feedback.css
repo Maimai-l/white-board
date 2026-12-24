@@ -103,10 +103,18 @@ button.feedback-thumb { cursor: zoom-in; }
 :root[data-chrome="bar"] .feedback-row + .feedback-row { box-shadow: inset 0 1px 0 var(--mac-line); }
 :root[data-chrome="bar"] .feedback-tick input { width: 14px; height: 14px; margin: 0; accent-color: var(--primary); }
 :root[data-chrome="bar"] .feedback-thumb { width: 48px; height: 32px; border-radius: 3px; box-shadow: 0 0 0 .5px rgba(0, 0, 0, .25); }
-:root[data-chrome="bar"] .feedback-footer { flex: none; display: flex; justify-content: flex-end; gap: 8px; }
+/* 登录的窗口也用 */
+:root[data-chrome="bar"] .feedback-footer { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 :root[data-chrome="bar"] .feedback-footer .lib-btn { justify-content: center; min-width: 68px; height: 28px; padding: 0 14px; border-radius: 6px; }
 :root[data-chrome="bar"] .feedback-footer .lib-btn.primary { box-shadow: none; }
 :root[data-chrome="bar"] .feedback-footer .lib-btn:not(.primary) { background: var(--mac-fill-2); }
+
+/* 没有存下的原因：Mac 上在按钮左边，触摸设备上在两行勾选下面 */
+.feedback-why { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; margin: 0; color: var(--feedback-red); }
+.feedback-why svg { flex: none; }
+:is(.feedback-why, .feedback-wait) svg.tabler { stroke-width: 1.8; }
+:root[data-chrome="touch"] .feedback-why { flex: none; font-size: 15px; }
+:root[data-chrome="touch"] .feedback-why:empty { display: none; }
 
 /* 触摸设备。--room：屏幕键盘出来以后还剩多高（ui-feedback.js） */
 :root[data-chrome="touch"] .feedback-dialog {
@@ -121,9 +129,9 @@ button.feedback-thumb { cursor: zoom-in; }
   color: var(--on-surface);
   font-size: 17px;
 }
-:root { --feedback-back: #f2f2f7; --feedback-bar: #f9f9fb; --feedback-card: #fff; --feedback-line: #e5e5ea; }
+:root { --feedback-back: #f2f2f7; --feedback-bar: #f9f9fb; --feedback-card: #fff; --feedback-line: #e5e5ea; --feedback-red: #c5000f; }
 @media (prefers-color-scheme: dark) {
-  :root { --feedback-back: #1c1c1e; --feedback-bar: #242426; --feedback-card: #2c2c2e; --feedback-line: #3a3a3c; }
+  :root { --feedback-back: #1c1c1e; --feedback-bar: #242426; --feedback-card: #2c2c2e; --feedback-line: #3a3a3c; --feedback-red: #ff6961; }
 }
 .feedback-bar {
   flex: none;
@@ -220,18 +228,44 @@ button.feedback-thumb { cursor: zoom-in; }
 .feedback-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .feedback-state { color: var(--on-surface-variant); }
 
-/* --- 登录的验证码（临时：等设计稿） */
+/* --- 登录 GitHub 的小窗口，只在 Mac 自己的页面上 */
 
+:root[data-chrome="bar"] .feedback-login {
+  box-sizing: border-box;
+  top: 28.75vh;
+  bottom: auto;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 16px;
+  width: min(360px, calc(100vw - 48px));
+  padding: 20px;
+  border: 0;
+  border-radius: 12px;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: var(--mac-raised);
+  box-shadow: var(--mac-pop-shadow);
+  color: var(--mac-text);
+  font-size: 13px;
+  font-weight: 400;
+  animation-name: pop-in;
+}
+.feedback-note { margin: -8px 0 0; line-height: 1.5; color: var(--mac-text-2); }
 .feedback-digits {
-  margin: 4px 0;
-  font: 600 24px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace;
-  letter-spacing: .04em;
-  color: var(--on-surface);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 72px;
+  border-radius: 8px;
+  background: var(--mac-group);
+  font-size: 30px;
+  font-weight: 600;
+  letter-spacing: .08em;
+  font-variant-numeric: tabular-nums;
   -webkit-user-select: text;
   user-select: text;
 }
-#ui .dialog.ask.feedback-code { width: 300px; }
-.feedback-code .ask-actions { grid-template-columns: auto 1fr; }
+.feedback-wait { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--mac-text-2); }
 
 /* 拷贝时借用的输入框：要在页面上、能选中，但看不见 */
 .feedback-copying { position: fixed; top: 0; left: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; font-size: 16px; }

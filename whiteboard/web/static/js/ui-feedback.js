@@ -3,7 +3,7 @@
 // - 入口：Mac 系统菜单栏的「帮助」（whiteboard/appmenu.py）、白板库设置的「反馈」一组（settingsRows），
 //   触摸设备的「更多」（ui-touch.js）。都经过 app.js 的 openFeedback、copyLog：这个模块没载入时那里给提示。
 // - 交给 Mac、交不到时存着，在 feedback-outbox.js；存在这台设备的哪里，在 feedback-store.js。
-// - 设计稿补画的几处（登录、没有存下）还没有定稿，现在用现成的对话框和提示：都在「等设计稿」那一段里，换的时候只动那里。
+// - 登录 GitHub 的小窗口（LoginDialog）：验证码、等着、没有成，都在同一个窗口里换内容。
 
 import { reportError } from "/inksync/report.js";
 import { inShell } from "/inksync/shell.js";
@@ -33,20 +33,21 @@ const SAYS = {
 };
 const LOST_SCREEN = "因存储空间不足未保留截图";
 
-// 没有存下、登录不了的时候说什么：Mac 报来的原因 → 两句
+// 没有存下时提交窗口里说的原因：Mac 报来的，和 device（这台设备上也存不下）
 const NOT_SAVED = {
-  full: ["Mac 的存储空间不足", "清理后重新提交反馈"],
-  unwritable: ["Mac 无法存储反馈", "稍后重新提交"],
-  "too-many": ["等待提交的反馈过多", "联网或登录 GitHub 后重新提交"],
-  device: ["无法在这台设备上存储反馈", "连接 Mac 后重新提交"],
-  other: ["Mac 无法存储反馈", "稍后重新提交"],
+  full: "Mac 存储空间不足",
+  unwritable: "无法存储反馈",
+  "too-many": "待提交的反馈已达 50 份", // 和服务端的 feedback.MAX_WAITING 一样
+  device: "无法存储反馈",
+  other: "无法存储反馈",
 };
+// 登录没有成：标题、说明、按钮、按钮做什么（LoginDialog 的方法）
 const NO_LOGIN = {
-  "no-gh": ["无法登录 GitHub", "在 Mac 上安装 GitHub CLI 后重试"],
-  network: ["无法登录 GitHub", "联网后重试"],
-  ended: ["无法登录 GitHub", "重新登录后自动提交反馈"],
-  other: ["无法登录 GitHub", "稍后重试"],
+  "no-gh": ["需要安装 GitHub CLI", "安装后重新登录", "下载", "download"],
+  network: ["无法连接 GitHub", "检查网络连接后重试", "重试", "start"],
+  ended: ["登录未完成", "验证码已失效", "重新登录", "start"],
 };
+const GH_SITE = "https://cli.github.com";
 
 /** 这台设备的型号和系统，随反馈一起记。Mac 窗口不用报，由服务端填。 */
 function thisDevice(app) {
@@ -133,6 +134,8 @@ export class Feedback {
     this.log = null; // 取来的日志
     this.copyButton = null;
     this.dialog = null;
+    this.login = null; // 登录的窗口
+    this.loginAsked = false; // 从这个页面开始了登录，还不知道结果
     this.restore();
   }
 
@@ -197,7 +200,10 @@ export class Feedback {
   /** WebSocket 来的 feedback、feedback-login（docs/protocol.md「Feedback」）。 */
   onMessage(msg) {
     if (msg.t === "feedback-login") {
-      this.loginEnded(msg.ok);
+      if (this.login) this.login.ended(msg.ok);
+      // 窗口关掉以后才在网页上点了同意的，也说一声；没有成就不打扰了
+      if (msg.ok && this.loginAsked) this.ui.message("已登录 GitHub", "tabler-check", 4000);
+      this.loginAsked = false;
       return;
     }
     this.local = msg.title !== undefined; // 写了什么只告诉这台 Mac 自己的页面
@@ -213,7 +219,6 @@ export class Feedback {
     // 从别的设备交的：要登录时 Mac 上也说，按钮在这里
     if (!mine && state === "login" && !this.waited.has(id)) this.say(id, "login");
     else if (!mine && state === "sent") this.say(id, "sent", { others: true });
-    if (this.login && !this.items.some((item) => item.state === "login")) this.login.close();
   }
 
   // ------------------------------------------------------------ 提示
@@ -225,7 +230,8 @@ export class Feedback {
       this.notes.delete(id);
       if (note) note.close();
       this.waited.add(id);
-      this.notSaved(detail);
+      // 窗口已经关了，那一份还在这台设备上，会自己再交（feedback-outbox.js）
+      this.ui.message(NOT_SAVED[detail], "tabler-alert-circle", 8000);
       return;
     }
     if (state === "sent" && (this.waited.has(id) || detail.others)) {
@@ -308,7 +314,7 @@ export class Feedback {
     this.store.saveDraft(null);
   }
 
-  /** 交出去。返回能不能关窗口。 */
+  /** 交出去。返回空的就可以关窗口了，不然是没有存下的原因。 */
   async submit(screen) {
     const { id, text, off } = this.draft;
     const item = {
@@ -320,71 +326,13 @@ export class Feedback {
       device: thisDevice(this.app),
     };
     const { refused } = await this.outbox.submit(item);
-    if (refused) {
-      this.notSaved(refused);
-      return false;
-    }
+    if (refused) return NOT_SAVED[refused];
     this.newDraft();
-    return true;
+    return "";
   }
 
-  // ------------------------------------------------------------ 等设计稿
-  //
-  // 补画的设计稿：没有存下时原因写在提交窗口里；登录是一个小窗口，验证码、等着、没有成在里面换内容。
-
-  /** 没有存下。提交窗口开着时不关，字还在。 */
-  notSaved(reason) {
-    this.ui.message(NOT_SAVED[reason], "close", 8000);
-  }
-
-  async startLogin() {
-    if (this.login || this.loggingIn) return;
-    this.loggingIn = true;
-    try {
-      const response = await fetch(this.url("/login"), { method: "POST" });
-      const answer = await response.json();
-      if (response.ok) this.showCode(answer);
-      else this.notLoggedIn(answer.error);
-    } catch (err) {
-      reportError("ui-feedback.startLogin 登录没有开始", { message: String(err) });
-      this.notLoggedIn("other");
-    } finally {
-      this.loggingIn = false;
-    }
-  }
-
-  notLoggedIn(reason) {
-    this.ui.message(NO_LOGIN[reason] || NO_LOGIN.other, "close", 8000);
-  }
-
-  showCode({ code, url }) {
-    let dismiss = null;
-    const close = () => {
-      dismiss();
-      this.login = null;
-    };
-    const go = async () => {
-      const copied = writeClipboard(code); // 先拷贝：打开网页之后这一页就不在前面了
-      this.app.actionsOpenUrl(url);
-      await copied.catch((err) => reportError("ui-feedback.showCode 验证码没有拷贝", { message: String(err) }));
-    };
-    const button = (text, run, kind) => el("button", { class: `lib-btn ${kind}`, type: "button", text, onclick: run });
-    const scrim = el("div", { class: "scrim" }, [
-      el("div", { class: "dialog ask feedback-code", role: "alertdialog", "aria-label": "登录 GitHub" }, [
-        el("p", { class: "ask-text", text: "在 GitHub 上输入验证码" }),
-        el("p", { class: "feedback-digits", text: code }),
-        el("p", { class: "ask-note", text: "登录后自动提交反馈" }),
-        el("div", { class: "ask-actions" }, [button("取消", close, ""), button("拷贝并打开 GitHub", go, "primary")]),
-      ]),
-    ]);
-    dismiss = present(this.ui.root, scrim, close);
-    this.login = { close };
-  }
-
-  loginEnded(ok) {
-    if (!this.login) return; // 不是从这个页面登录的，或者已经关了
-    this.login.close();
-    if (!ok) this.notLoggedIn("ended");
+  startLogin() {
+    if (!this.login) this.login = new LoginDialog(this);
   }
 
   // ------------------------------------------------------------ 白板库设置里的一组
@@ -521,6 +469,7 @@ class SubmitDialog {
     this.logBox = log.box;
     rows.push(log.row);
     this.list = el("div", { class: "feedback-ticks" }, rows);
+    this.why = el("p", { class: "feedback-why", role: "alert" }); // 没有存下的原因
 
     this.cancel = el("button", { class: this.touch ? "feedback-bar-btn" : "lib-btn", type: "button", text: "取消", onclick: () => this.close() });
     this.send = el("button", {
@@ -530,13 +479,13 @@ class SubmitDialog {
       onclick: () => this.submit(),
     });
     const title = el("h2", { class: "feedback-heading", text: "提交反馈" });
-    const body = [this.words, this.list];
+    const body = this.touch ? [this.words, this.list, this.why] : [this.words, this.list];
     const dialog = el(
       "div",
       { class: "dialog feedback-dialog", role: "dialog", "aria-modal": "true", "aria-label": "提交反馈" },
       this.touch
         ? [el("header", { class: "feedback-bar" }, [this.cancel, title, this.send]), el("div", { class: "feedback-body" }, body)]
-        : [title, ...body, el("footer", { class: "feedback-footer" }, [this.cancel, this.send])]
+        : [title, ...body, el("footer", { class: "feedback-footer" }, [this.why, this.cancel, this.send])]
     );
     this.scrim = el("div", { class: "scrim" }, [dialog]);
     this.fill();
@@ -597,9 +546,16 @@ class SubmitDialog {
     if (this.busy || !this.words.value.trim()) return;
     this.lock(true);
     const blob = this.shot ? this.blob || (await this.shot) : null;
-    const ok = await this.feedback.submit(blob && blob.size <= MOST_SCREEN ? blob : null);
+    this.why.replaceChildren();
+    const why = await this.feedback.submit(blob && blob.size <= MOST_SCREEN ? blob : null);
     this.lock(false);
-    if (ok) this.close();
+    if (!why) {
+      this.close();
+      return;
+    }
+    this.why.innerHTML = icon("tabler-alert-circle", this.touch ? 18 : 16);
+    this.why.append(why);
+    this.why.scrollIntoView({ block: "nearest" }); // 键盘开着时它可能在下面
   }
 
   lock(busy) {
@@ -616,5 +572,96 @@ class SubmitDialog {
     removeEventListener("resize", this.place);
     if (this.link) setTimeout(() => URL.revokeObjectURL(this.link), 1000); // 淡出的那一下还看得见
     this.feedback.dialog = null;
+  }
+}
+
+/**
+ * 登录 GitHub（只在这台 Mac 自己的页面上）。一个小窗口，里面换内容：验证码 → 点了去网页，等着 → 登录好了自己关；
+ * 没有成时换成原因和下一步。「取消」只关窗口：反馈还在列表里等，网页上做完了照样算登录。
+ */
+class LoginDialog {
+  constructor(feedback) {
+    this.feedback = feedback;
+    this.dialog = el("div", { class: "dialog feedback-login", role: "dialog", "aria-modal": "true" });
+    this.scrim = el("div", { class: "scrim" }, [this.dialog]);
+    this.start();
+    this.dismiss = present(feedback.ui.root, this.scrim, () => this.close());
+  }
+
+  /** 向 Mac 要验证码。登录还没结束时得到的是同一个，失效了是新的。 */
+  async start() {
+    this.showCode(null);
+    this.feedback.loginAsked = true;
+    try {
+      const response = await fetch(this.feedback.url("/login"), { method: "POST" });
+      const answer = await response.json();
+      if (response.ok) this.showCode(answer);
+      else this.failed(answer.error);
+    } catch (err) {
+      reportError("ui-feedback.LoginDialog 登录没有开始", { message: String(err) });
+      this.failed("network");
+    }
+  }
+
+  /** ``prompt`` 还没拿到时是 null：窗口先出来，验证码那一格空着。``waiting``：已经去网页了。 */
+  showCode(prompt, waiting = false) {
+    const { code = "", url = "" } = prompt || {};
+    const button = waiting
+      ? this.button("重新打开 GitHub", () => this.openUrl(url))
+      : this.button("拷贝并打开 GitHub", () => this.go(prompt), "primary");
+    button.disabled = !prompt;
+    this.fill("登录 GitHub", "在 GitHub 网页中输入验证码", button, [
+      el("div", { class: "feedback-digits", text: code }),
+      waiting ? el("p", { class: "feedback-wait", role: "status", html: icon("tabler-loader-2", 16) }, [el("span", { text: "正在等待登录…" })]) : null,
+    ]);
+  }
+
+  go(prompt) {
+    // 先拷贝：打开网页之后这一页就不在前面了
+    writeClipboard(prompt.code).catch((err) => reportError("ui-feedback.LoginDialog 验证码没有拷贝", { message: String(err) }));
+    this.openUrl(prompt.url);
+    this.showCode(prompt, true);
+  }
+
+  openUrl(url) {
+    this.feedback.app.actionsOpenUrl(url);
+  }
+
+  download() {
+    this.openUrl(GH_SITE); // 窗口留着：上面写着装好以后做什么
+  }
+
+  failed(reason) {
+    this.feedback.loginAsked = false;
+    const [title, note, label, does] = NO_LOGIN[reason] || NO_LOGIN.network;
+    this.fill(title, note, this.button(label, () => this[does](), "primary"));
+  }
+
+  ended(ok) {
+    if (ok) this.close();
+    else this.failed("ended");
+  }
+
+  fill(title, note, button, middle = []) {
+    const focused = this.dialog.contains(document.activeElement);
+    this.dialog.setAttribute("aria-label", title);
+    this.dialog.replaceChildren(
+      ...[
+        el("h2", { class: "feedback-heading", text: title }),
+        el("p", { class: "feedback-note", text: note }),
+        ...middle,
+        el("footer", { class: "feedback-footer" }, [this.button("取消", () => this.close()), button]),
+      ].filter(Boolean)
+    );
+    if (focused) this.dialog.focus({ preventScroll: true }); // 点的那个按钮换掉了
+  }
+
+  button(text, run, kind = "") {
+    return el("button", { class: `lib-btn ${kind}`, type: "button", text, onclick: run });
+  }
+
+  close() {
+    this.dismiss();
+    this.feedback.login = null;
   }
 }

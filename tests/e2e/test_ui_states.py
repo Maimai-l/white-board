@@ -346,6 +346,23 @@ LONG_FEEDBACK = "写了大约二十分钟以后笔迹开始断断续续，重新
 FEEDBACK_STATES = ("sending", "sent", "mac", "network", "login")
 
 
+def refuse_feedback(waiting):
+    """列表是 ``waiting``；提交的都不收，原因是最长的那句。"""
+
+    def answer(route):
+        if route.request.method == "GET":
+            route.fulfill(json={"items": waiting})
+        else:
+            route.fulfill(status=429, json={"error": "too-many"})
+
+    return answer
+
+
+def feedback_refused(page):
+    page.click('.feedback-dialog button:text-is("提交")')
+    page.wait_for_selector(".feedback-why svg")
+
+
 def feedback_words(page):
     page.fill(".feedback-words", f"{LONG_FEEDBACK}\n" * 9)
     page.wait_for_function("() => document.querySelector('.feedback-thumb img')?.naturalWidth > 0")
@@ -363,10 +380,16 @@ def test_mac_feedback_states(browser, make_server, monkeypatch, size_name):
         {"id": f"waiting-{n}", "state": state, "title": title, "source": "mac", "submitted_at": n}
         for n, (state, title) in enumerate([("network", "短的"), ("login", LONG_FEEDBACK * 2), ("sending", "刚交的")])
     ]
-    page.route("**/api/feedback?*", lambda route: route.fulfill(json={"items": waiting}))
-    page.route(
-        "**/api/feedback/login?*", lambda route: route.fulfill(json={"code": CODE, "url": "https://example.com/"})
+    page.route("**/api/feedback?*", refuse_feedback(waiting))
+    logins = iter(
+        [
+            {"status": 503, "json": {"error": "network"}},
+            {"status": 503, "json": {"error": "no-gh"}},
+            {"json": {"code": CODE, "url": "https://example.com/"}},
+        ]
     )
+    page.route("**/api/feedback/login?*", lambda route: route.fulfill(**next(logins)))
+    page.evaluate("() => { window.open = () => null; }")
     problems = []
     open_gallery(page)
     page.click('.lib-side .lib-nav:has(.lib-nav-label:text-is("设置"))')
@@ -374,8 +397,22 @@ def test_mac_feedback_states(browser, make_server, monkeypatch, size_name):
     page.locator(".feedback-waiting").last.scroll_into_view_if_needed()
     problems += check(page, f"{size_name}-feedback-list")
     page.click('.feedback-waiting button:has-text("登录…")')
-    page.wait_for_selector(".feedback-code")
-    problems += check(page, f"{size_name}-feedback-code")
+    page.wait_for_selector('.feedback-login:has-text("无法连接 GitHub")')
+    problems += check(page, f"{size_name}-feedback-login-network")
+    page.keyboard.press("Escape")
+    page.click('.feedback-waiting button:has-text("登录…")')
+    page.wait_for_selector('.feedback-login:has-text("需要安装 GitHub CLI")')
+    problems += check(page, f"{size_name}-feedback-login-no-gh")
+    page.keyboard.press("Escape")
+    page.click('.feedback-waiting button:has-text("登录…")')
+    page.wait_for_selector(f'.feedback-login:has-text("{CODE}")')
+    problems += check(page, f"{size_name}-feedback-login")
+    page.click('.feedback-login button:has-text("拷贝并打开 GitHub")')
+    page.wait_for_selector('.feedback-login:has-text("正在等待登录…")')
+    problems += check(page, f"{size_name}-feedback-login-wait")
+    page.evaluate("() => __t.feedbackLogin(false)")
+    page.wait_for_selector('.feedback-login:has-text("登录未完成")')
+    problems += check(page, f"{size_name}-feedback-login-ended")
     page.keyboard.press("Escape")
     page.click('.feedback-card button:has-text("提交反馈…")')
     page.wait_for_selector(".feedback-dialog")
@@ -386,6 +423,8 @@ def test_mac_feedback_states(browser, make_server, monkeypatch, size_name):
     page.click('button[aria-label="放大屏幕截图"]')
     problems += check(page, f"{size_name}-feedback-screen")
     page.keyboard.press("Escape")
+    feedback_refused(page)
+    problems += check(page, f"{size_name}-feedback-refused")
     page.click('.feedback-dialog button:has-text("取消")')
     page.keyboard.press("Escape")
     page.wait_for_selector(".gallery", state="detached")
@@ -413,6 +452,9 @@ def test_ipad_feedback_states(browser, server, size_name):
     page.click('button[aria-label="放大屏幕截图"]')
     problems += check(page, f"{size_name}-feedback-screen")
     page.keyboard.press("Escape")
+    page.route("**/api/feedback?*", refuse_feedback([]))
+    feedback_refused(page)
+    problems += check(page, f"{size_name}-feedback-refused")
     page.click('.feedback-dialog button:has-text("取消")')
     page.wait_for_selector(".feedback-dialog", state="detached")
     for state in FEEDBACK_STATES:

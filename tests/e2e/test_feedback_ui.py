@@ -365,6 +365,24 @@ def test_one_that_cannot_be_sent_does_not_hold_up_the_others(browser, start, git
 # ------------------------------------------------------------------- 登录
 
 
+LOGIN = ".feedback-login"
+
+
+def login_from_the_list(page):
+    page.locator(".feedback-waiting").get_by_role("button", name="登录…").click()
+    return page.locator(LOGIN)
+
+
+def catch_links(page):
+    """记下页面打开的网址，不真的打开。"""
+    page.evaluate("() => { window.opened = []; window.open = (url) => window.opened.push(url); }")
+    return lambda: page.evaluate("() => window.opened")
+
+
+def buttons(dialog):
+    return dialog.get_by_role("button").all_inner_texts()
+
+
 def test_logging_in_sends_what_was_waiting(browser, start, github, logfile):
     github.logged_in = False
     port = start().port
@@ -378,68 +396,141 @@ def test_logging_in_sends_what_was_waiting(browser, start, github, logfile):
     asked.wait_for()
     row = page.locator(".feedback-waiting", has_text="从平板交的")
     assert row.get_by_role("button").inner_text() == "登录…"
-    page.evaluate("() => { window.opened = []; window.open = (url) => window.opened.push(url); }")
+    opened = catch_links(page)
     asked.get_by_role("button", name="登录…").click()
-    code = page.get_by_role("alertdialog")
-    code.get_by_text(CODE).wait_for()
-    code.get_by_role("button", name="拷贝并打开 GitHub").click()
-    (url,) = page.evaluate("() => window.opened")
+    dialog = page.get_by_role("dialog", name="登录 GitHub")
+    dialog.get_by_text(CODE).wait_for()
+    assert dialog.get_by_text("在 GitHub 网页中输入验证码").is_visible()
+    assert buttons(dialog) == ["取消", "拷贝并打开 GitHub"]
+    # 一个按钮做两件事，然后同一个窗口等着
+    page.evaluate(
+        "() => { window.copied = []; addEventListener('copy', () => window.copied.push(`${getSelection()}`)); }"
+    )
+    dialog.get_by_role("button", name="拷贝并打开 GitHub").click()
+    dialog.get_by_text("正在等待登录…").wait_for()
+    assert page.evaluate("() => window.copied") == [CODE]
+    (url,) = opened()
     assert "/login/device" in url
+    assert dialog.get_by_text(CODE).is_visible()
+    assert buttons(dialog) == ["取消", "重新打开 GitHub"]
+    dialog.get_by_role("button", name="重新打开 GitHub").click()
+    assert opened() == [url, url]
     github.approve_login()
-    code.wait_for(state="detached")
+    dialog.wait_for(state="detached")
+    notice(page, "已登录 GitHub").wait_for()
     row.wait_for(state="detached")
     only(github)
     assert not notice(page, SENT).count() and not notice(tablet, SENT).count()
+    assert not notice(tablet, "已登录 GitHub").count()
     asked.wait_for(state="detached")
     for one in (page, tablet):
         assert TOKEN not in one.content()
     assert TOKEN not in logfile.read_text("utf-8")
 
 
-def test_the_login_button_in_the_list(browser, start, github):
+def test_cancelling_the_login_only_closes_the_window(browser, start, github):
     github.logged_in = False
     page = mac(browser, start().port)
     submit(page, "登录失效")
-    page.locator(".feedback-waiting").get_by_role("button", name="登录…").click()
-    dialog = page.get_by_role("alertdialog")
+    dialog = login_from_the_list(page)
     dialog.get_by_text(CODE).wait_for()
-    github.approve_login(ok=False)
+    dialog.get_by_role("button", name="取消").click()
     dialog.wait_for(state="detached")
-    notice(page, "无法登录 GitHub").wait_for()
-    assert page.locator(".feedback-waiting").get_by_role("button", name="登录…").is_visible()
+    waiting = page.locator(".feedback-waiting", has_text="登录失效")
+    assert waiting.is_visible()
+    # 验证码还有效：关了窗口以后在网页上做完，照样发出去
+    github.approve_login()
+    notice(page, "已登录 GitHub").wait_for()
+    waiting.wait_for(state="detached")
+    only(github)
 
 
-@pytest.mark.parametrize(("reason", "says"), [("no-gh", "在 Mac 上安装 GitHub CLI 后重试"), ("network", "联网后重试")])
-def test_when_login_cannot_start(browser, start, github, reason, says):
+def test_a_login_that_was_not_finished(browser, start, github):
     github.logged_in = False
     page = mac(browser, start().port)
-    page.route("**/api/feedback/login?*", lambda route: route.fulfill(status=503, json={"error": reason}))
-    submit(page, "登录不了")
-    page.locator(".feedback-waiting").get_by_role("button", name="登录…").click()
-    notice(page, says).wait_for()
+    submit(page, "登录失效")
+    catch_links(page)
+    dialog = login_from_the_list(page)
+    dialog.get_by_role("button", name="拷贝并打开 GitHub").click()
+    dialog.get_by_text("正在等待登录…").wait_for()
+    github.approve_login(ok=False)
+    dialog.get_by_role("heading", name="登录未完成").wait_for()
+    assert dialog.get_by_text("验证码已失效").is_visible()
+    assert not dialog.get_by_text(CODE).count()
+    assert buttons(dialog) == ["取消", "重新登录"]
+    assert page.locator(".feedback-waiting").count() == 1
+    dialog.get_by_role("button", name="重新登录").click()
+    dialog.get_by_text(CODE).wait_for()
+    github.approve_login()
+    dialog.wait_for(state="detached")
+    only(github)
+
+
+def test_login_without_the_github_cli(browser, start, github, monkeypatch, tmp_path):
+    github.logged_in = False
+    page = mac(browser, start().port)
+    submit(page, "没有装")
+    page.locator(".feedback-waiting").get_by_role("button", name="登录…").wait_for()
+    monkeypatch.setenv(ghsend.GH_ENV, str(tmp_path / "没有这个文件"))
+    opened = catch_links(page)
+    dialog = login_from_the_list(page)
+    dialog.get_by_role("heading", name="需要安装 GitHub CLI").wait_for()
+    assert dialog.get_by_text("安装后重新登录").is_visible()
+    assert buttons(dialog) == ["取消", "下载"]
+    dialog.get_by_role("button", name="下载").click()
+    assert opened() == ["https://cli.github.com"]
+    page.keyboard.press("Escape")
+    dialog.wait_for(state="detached")
+    assert page.locator(".feedback-waiting").count() == 1
+
+
+def test_login_without_a_network(browser, start, github):
+    github.logged_in = False
+    page = mac(browser, start().port)
+    submit(page, "没有网络")
+    page.route("**/api/feedback/login?*", lambda route: route.fulfill(status=503, json={"error": "network"}))
+    dialog = login_from_the_list(page)
+    dialog.get_by_role("heading", name="无法连接 GitHub").wait_for()
+    assert dialog.get_by_text("检查网络连接后重试").is_visible()
+    assert buttons(dialog) == ["取消", "重试"]
+    page.unroute("**/api/feedback/login?*")
+    dialog.get_by_role("button", name="重试").click()
+    dialog.get_by_text(CODE).wait_for()
 
 
 # ------------------------------------------------------------------- 没有存下
 
 
+@pytest.mark.webkit
+@pytest.mark.parametrize("device", [mac, ipad])
 @pytest.mark.parametrize(
     ("status", "reason", "says"),
     [
-        (507, "full", "Mac 的存储空间不足"),
+        (507, "full", "Mac 存储空间不足"),
         (500, "unwritable", "无法存储反馈"),
-        (429, "too-many", "等待提交的反馈过多"),
+        (429, "too-many", "待提交的反馈已达 50 份"),
     ],
 )
-def test_when_the_mac_cannot_save_it_the_window_stays(browser, start, github, status, reason, says):
-    page = mac(browser, start().port)
+def test_when_the_mac_cannot_save_it_the_window_stays(browser, start, github, device, status, reason, says):
+    page = device(browser, start().port)
     page.route("**/api/feedback?*", lambda route: route.fulfill(status=status, json={"error": reason}))
     dialog = open_dialog(page)
     dialog.get_by_label("反馈内容").fill("别丢了")
-    dialog.get_by_role("button", name="提交", exact=True).click()
-    notice(page, says).wait_for()
+    dialog.get_by_role("checkbox", name=LOG_NAME).uncheck()
+    send = dialog.get_by_role("button", name="提交", exact=True)
+    send.click()
+    why = dialog.get_by_role("alert")
+    why.get_by_text(says, exact=True).wait_for()
+    assert notices(page) == []
     assert dialog.get_by_label("反馈内容").input_value() == "别丢了"
+    assert not dialog.get_by_role("checkbox", name=LOG_NAME).is_checked()
+    at, button, rows = why.bounding_box(), send.bounding_box(), dialog.locator(".feedback-ticks").bounding_box()
+    if device is mac:
+        assert at["x"] < button["x"] and at["y"] < button["y"] + button["height"] / 2 < at["y"] + at["height"]
+    else:
+        assert at["y"] >= rows["y"] + rows["height"]
     page.unroute("**/api/feedback?*")
-    dialog.get_by_role("button", name="提交", exact=True).click()
+    send.click()
     page.wait_for_selector(DIALOG, state="detached")
     assert only(github)["report.md"].decode().startswith("别丢了")
 

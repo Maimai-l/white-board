@@ -41,6 +41,8 @@
   "ui-feedback.js：writeClipboard 一层": {"why": "拷贝时借用的输入框，看不见，拷贝完马上拿掉"},
   "ui-feedback.js：open 对话框 Submit": {"look": "mac-min-feedback", "shows": ".feedback-dialog .feedback-words"},
   "ui-feedback.js：build 浮层 dialog": {"look": "ipad-third-feedback", "shows": ".feedback-dialog .feedback-bar"},
+  "ui-feedback.js：startLogin 对话框 Login": {"look": "mac-min-feedback-login-wait", "shows": ".feedback-login .feedback-wait"},
+  "ui-feedback.js：constructor 浮层 dialog": {"look": "mac-min-feedback-login", "shows": ".feedback-login .feedback-digits"},
   "ui-feedback.js：enlarge 浮层 dialog": {"look": "ipad-feedback-screen", "shows": ".feedback-large img"},
   "ui-import.js：build 浮层 dialog": {"look": "mac-min-hard-doc-import-range-error", "shows": ".import-dialog .export-range-field"},
   "ui-import.js：open 一层": {"look": "ipad-hard-doc-import-loading", "shows": ".import-dialog"},
