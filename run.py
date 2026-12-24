@@ -8,8 +8,15 @@ python run.py --port 9000 --data-dir ~/Documents/白板
 
 from __future__ import annotations
 
-import argparse
 import sys
+
+if __name__ == "__main__" and "--pdf-worker" in sys.argv[1:2]:
+    # 应用自己开的子进程，专门读 PDF（whiteboard/docworker.py）：不加载应用的其余部分，不会返回
+    from whiteboard import docworker
+
+    docworker.main()
+
+import argparse
 
 from whiteboard import __version__, resources
 from whiteboard.config import Config

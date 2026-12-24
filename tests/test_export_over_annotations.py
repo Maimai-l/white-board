@@ -7,6 +7,7 @@ import io
 
 import pytest
 
+from tests.pdf_here import pdf_here
 from tests.test_export import Image, connect, draw, export, line, make_client, pdf_images, pdfium, pypdf, run
 from tests.test_export_odd_pages import GREEN, MEDIA, RED, area_of, import_pdf, page_boxes, raw_pdf, screen_page, stream
 from whiteboard import annots, docs
@@ -210,6 +211,7 @@ def test_a_value_that_cannot_be_drawn_stays_a_field(tmp_path, monkeypatch, caplo
         raise pdfium.PdfiumError("no")
 
     monkeypatch.setattr(pdfium.PdfDocument, "save", fail)
+    pdf_here(monkeypatch)
     item, acroform = UNDRAWN["stale-text"]
     data = annotated(item, form(b"/Tx BMC EMC"), form_fields=b"100 0 R", acroform=acroform)
     _, _, pdf = roundtrip(tmp_path, data, OVER)
@@ -334,6 +336,7 @@ def test_a_form_that_cannot_be_read_is_drawn_without_its_fields(tmp_path, monkey
         raise pdfium.PdfiumError("Initializing form env failed")
 
     monkeypatch.setattr(pdfium.PdfDocument, "init_forms", fail)
+    pdf_here(monkeypatch)
     path = tmp_path / "form.pdf"
     path.write_bytes(FIELDS["text"])
     body, _ = docs.render_page(path, 0, 400)

@@ -164,7 +164,7 @@ def doc_layers(board_id: str, doc: Dict[str, Any], gap: float = DOC_PAGE_GAP) ->
     return layers
 
 
-# 页图画法的版本。画出来的样子变了（docs.shown_page、render_page，或者换了 pdfium）就加一：
+# 页图画法的版本。画出来的样子变了（docworker.shown_page、docs.render_page，或者换了 pdfium）就加一：
 # 浏览器把页图存一年，地址变了才会来取新的。1 是没有写版本的（1.3.0 和以前），2 起画出表单里填的内容
 DOC_RENDER = 2
 _DOC_SRC = "/api/doc/"

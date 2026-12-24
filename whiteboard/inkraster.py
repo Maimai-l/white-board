@@ -15,7 +15,7 @@ import io
 import math
 from typing import Any, Dict, List, Sequence, Tuple
 
-from . import inkpdf, textpdf
+from . import docproc, inkpdf, textpdf
 
 # 一次交给 pdfium 画的区域最大多少像素：再大就分块，免得一张位图吃掉几百 MB 内存
 MAX_TILE_PIXELS = 16_000_000
@@ -68,8 +68,6 @@ def _ink_bounds(strokes, origin, scale) -> Tuple[float, float, float, float]:
 
 def _render_ink(strokes, left: int, top: int, width: int, height: int, origin, scale):
     """画布上 ``(left, top)`` 起 ``width × height`` 像素这一块的墨迹，返回透明底的 RGBA 图。"""
-    from . import docs  # noqa: WPS433 - docs 也引用本模块，用到时再取
-
     ox, oy = origin
     page_w, page_h = width / scale, height / scale  # pt，也就是白板单位
     corner = (ox + left / scale, oy + top / scale)
@@ -77,22 +75,8 @@ def _render_ink(strokes, left: int, top: int, width: int, height: int, origin, s
     ink = inkpdf.page_ink(strokes, origin=corner, matrix=[1, 0, 0, -1, 0, page_h])
     if not ink.content:
         return None
-    pdfium = docs._pdfium()
-    with docs._PDFIUM_LOCK:
-        pdf = pdfium.PdfDocument(_ink_pdf(ink, page_w, page_h))
-        try:
-            page = pdf[0]
-            try:
-                bitmap = page.render(scale=scale, fill_color=(0, 0, 0, 0), may_draw_forms=False)
-                try:
-                    # to_pil() 和 pdfium 的位图共享内存，必须复制一份再放掉位图
-                    image = bitmap.to_pil().convert("RGBA").copy()
-                finally:
-                    bitmap.close()
-            finally:
-                page.close()
-        finally:
-            pdf.close()
+    done = docproc.call("ink", blob=_ink_pdf(ink, page_w, page_h), limit=docproc.EXPORT_LIMIT, scale=scale)
+    image = done.pixels.image()
     if image.size != (width, height):  # pdfium 按页面尺寸乘比例取整，差一个像素时对齐画布
         image = image.resize((width, height), _pil().LANCZOS)
     return image
