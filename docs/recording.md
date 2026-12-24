@@ -212,7 +212,7 @@ Measured on iPad (eight recordings and panel readings):
 
 - MDN lists `getCoalescedEvents()` as limited availability, and discussion on the Apple Developer Forums (last post November 2023) states that Mobile Safari does not implement it.
 - At a writing speed of 1.6 px/ms, consecutive new positions are 26 screen px apart, while the pen line is 13 px wide.
-- Smoothing is therefore tuned for 60 Hz input. The `streamline` option of `perfect-freehand` smooths pen positions when the outline is built, so the input layer stores pen positions without additional smoothing.
+- Smoothing is therefore tuned for 60 Hz input. `stroke.js` smooths pen positions when the outline is built (`pathOf`), so the input layer stores pen positions without additional smoothing.
 
 The following settings do not change the number of new positions (about 64 per second):
 

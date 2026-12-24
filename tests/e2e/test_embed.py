@@ -266,8 +266,17 @@ def test_the_mac_views_app_boards_read_only(browser, demo):
     assert mac.evaluate("() => whiteboard.state.id") == mac.evaluate("() => whiteboard.ui.currentBoardId")
     listed = mac.evaluate("async () => (await (await fetch('/api/spaces/demo/boards')).json()).total")
     assert listed == 1
+    # 快捷键不动后面自己的白板，Esc 关掉以后照常
+    pen, eraser = (
+        '#toolbar button[aria-label="钢笔"][aria-checked="true"]',
+        '#toolbar button[aria-label="橡皮擦"][aria-checked="true"]',
+    )
+    mac.keyboard.press("e")
+    assert mac.locator(pen).count() == 1
     mac.keyboard.press("Escape")
     mac.wait_for_function("() => document.querySelector('.app-viewer') === null")
+    mac.keyboard.press("e")
+    mac.wait_for_selector(eraser)
 
 
 def test_a_pad_is_told_when_the_server_was_upgraded(browser, demo):

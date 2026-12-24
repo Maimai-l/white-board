@@ -34,8 +34,10 @@
   80 往右的点击照样落到网页上（在真窗口里用 `hitTest_` 和真点击试过）。浏览器里没有红绿灯，要在真窗口里看。
 - **盖在白板上的东西都要管键盘**：快捷键挂在 window 上，画面盖住了照样收得到。新加菜单、面板、对话框时用 `showMenu`、`openPanel`、
   `present`，或者自己调 `overlays.js` 的 `openOverlay`，不要再在 window 上听按键（`tests/test_overlay_rules.py` 会红）：在捕获阶段听的
-  几处互相拦不住（`stopPropagation` 对同一个目标没用），一次 Esc 会关掉两层。还没接进去的（导出、导入、只读查看应用白板）打开时调
-  `coverOverlays`。关掉界面的那一下还会冒泡到白板，所以处理过的键都 `preventDefault`。
+  几处互相拦不住（`stopPropagation` 对同一个目标没用），一次 Esc 会关掉两层。这一层自己有快捷键就给 `keys`（白板库、导入的回车、调整页框的缩放），
+  要照样传到后面的给 `through`（按住空格拖动画布）。
+- **盖着一层时别把滚动的键也拦了**：焦点不在任何东西上（WebKit 点按钮不给焦点）时，Page Down、方向键、空格滚动的是刚点过的那一栏，
+  拦下默认动作，导出的缩略图、白板库就不能用键盘滚了。
 - **长按松手后补的 click 要吞，用 `ui-common.js` 的 `swallowLiftClick`**：自己写「400 毫秒内的 click 都吞」，会把紧接着点菜单的那一下也吞掉。
   Chromium 的真触摸在文件夹上长按松手会补 click，在画布上不补；要测「没有补」就用合成的 `pointerdown`、`pointerup`。
 - **白板库重画会换掉正在打字的输入框**：打了的字存在 `this.renameText`、`folderEdit.value`，输入法选词时（`composing`）先不重画。

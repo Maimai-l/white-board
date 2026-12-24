@@ -15,9 +15,9 @@
 
 import { icon } from "./icons.js";
 import { startCardDrag } from "./dragsort.js";
-import { closeMenu, dropChromeFocus, menuOpen, showMenu } from "./ui-menu.js";
+import { closeMenu, dropChromeFocus, showMenu } from "./ui-menu.js";
 import { leave } from "./motion.js";
-import { dialogOpen } from "./ui-dialogs.js";
+import { openOverlay, overlayOpen } from "./overlays.js";
 import { KIND_NAMES, boardLabel, byName, iconButton, swallowLiftClick } from "./ui-common.js";
 import { boardDate, dayStart, recentGroup } from "./library-days.js";
 import { barButton, macIcon } from "./mac-chrome.js";
@@ -72,6 +72,11 @@ function kindIcon(board) {
   return board.kind === "note" ? "note" : "board";
 }
 
+/** 焦点在输入框、开关、下拉框上：按键归它。 */
+function formControl(node) {
+  return !!(node && node.closest && node.closest("input, textarea, select"));
+}
+
 const KIND_TITLES = { note: "向下延伸", board: "四向延伸", doc: "文档" };
 
 export function installBoards(proto) {
@@ -111,13 +116,11 @@ const methods = {
     closeMenu();
     this.closeNewBoard();
     if (this.gallery) {
+      if (this._libraryUncover) this._libraryUncover();
+      this._libraryUncover = null;
       leave(this.gallery);
       this.gallery = null;
       this.actions.onLibraryChange?.();
-    }
-    if (this._libraryKeys) {
-      removeEventListener("keydown", this._libraryKeys, true);
-      this._libraryKeys = null;
     }
     if (this._keyboardWatch) {
       window.visualViewport.removeEventListener("resize", this._keyboardWatch);
@@ -282,7 +285,7 @@ const methods = {
     if (sideScroll) this.libSide.querySelector(".lib-nav-list").scrollTop = sideScroll;
     this.keepFolderEditVisible();
     this.watchKeyboard();
-    this.bindLibraryKeys();
+    this.coverWithLibrary();
     this.watchDay();
     this.adoptNewBoard();
 
@@ -333,7 +336,7 @@ const methods = {
     watch.check = () => {
       clearTimeout(watch.timer);
       const now = Date.now();
-      const busy = this.renaming || this.folderEdit || menuOpen() || this.root.querySelector(".board-item.lifted");
+      const busy = this.renaming || this.folderEdit || overlayOpen("menu") || this.root.querySelector(".board-item.lifted");
       if (dayStart(now) !== watch.day && !busy) {
         watch.day = dayStart(now);
         if (this.libNav !== "settings") this.fillBoardGrid();
@@ -1439,18 +1442,9 @@ const methods = {
       panel.style.top = `${Math.max(12, (innerHeight - panel.offsetHeight) / 3)}px`;
       panel.style.left = `${(innerWidth - panel.offsetWidth) / 2}px`;
     }
-    const outside = (event) => {
-      if (!panel.contains(event.target)) this.closeNewBoard();
-    };
-    const keys = (event) => {
-      if (event.key !== "Escape") return;
-      event.stopPropagation();
-      this.closeNewBoard();
-    };
-    // 在按钮的 click 里打开，按下已经过去了：马上开始听（见 ui-menu.js）
-    addEventListener("pointerdown", outside, true);
-    addEventListener("keydown", keys, true);
-    this.newBoardPanel = { panel, outside, keys };
+    const close = () => this.closeNewBoard();
+    const uncover = openOverlay({ kind: "popover", node: panel, onOutside: close, onEscape: close });
+    this.newBoardPanel = { panel, uncover };
   },
 
   /** Mac：点按钮开，再点一下收起。 */
@@ -1505,27 +1499,24 @@ const methods = {
       panel.style.top = `${Math.max(12, (innerHeight - panel.offsetHeight) / 3)}px`;
       panel.style.transformOrigin = "center";
     }
-    const outside = (event) => {
-      const button = this.newBoardPanel && this.newBoardPanel.anchor;
-      if (panel.contains(event.target) || (button && button.contains(event.target))) return;
-      this.closeNewBoard();
-    };
-    const keys = (event) => {
-      if (event.key !== "Escape") return;
-      event.stopPropagation();
-      this.closeNewBoard();
-      dropChromeFocus();
-    };
-    addEventListener("pointerdown", outside, true);
-    addEventListener("keydown", keys, true);
-    this.newBoardPanel = { panel, outside, keys, anchor: hangs ? anchor : null };
+    const state = { panel, anchor: hangs ? anchor : null };
+    state.uncover = openOverlay({
+      kind: "popover",
+      node: panel,
+      contains: (target) => panel.contains(target) || !!(state.anchor && state.anchor.contains(target)),
+      onOutside: () => this.closeNewBoard(),
+      onEscape: () => {
+        this.closeNewBoard();
+        dropChromeFocus();
+      },
+    });
+    this.newBoardPanel = state;
   },
 
   closeNewBoard() {
     if (!this.newBoardPanel) return;
     if (this.newBoardPanel.anchor) this.newBoardPanel.anchor.classList.remove("open");
-    removeEventListener("pointerdown", this.newBoardPanel.outside, true);
-    removeEventListener("keydown", this.newBoardPanel.keys, true);
+    this.newBoardPanel.uncover();
     leave(this.newBoardPanel.panel);
     this.newBoardPanel = null;
   },
@@ -1539,50 +1530,64 @@ const methods = {
     return this.selected && this.selected.size > 1 && this.selected.has(id) ? null : id;
   },
 
-  bindLibraryKeys() {
-    if (this._libraryKeys) return;
-    this._libraryKeys = (event) => {
-      if (!this.gallery || isComposing(event) || menuOpen() || dialogOpen()) return;
-      const field = event.target && event.target.closest && event.target.closest("input, textarea, select");
-      const meta = event.metaKey || event.ctrlKey;
-      const key = event.key.toLowerCase();
-      if (meta && key === "n" && !event.shiftKey) {
-        event.preventDefault();
-        this.openNewBoard(this.gallery.querySelector(".lib-new"), this.viewFolder());
-      } else if (meta && key === "n" && event.shiftKey) {
-        event.preventDefault();
-        this.startNewFolder();
-      } else if (meta && key === "i") {
-        event.preventDefault();
-        this.pickDoc(this.viewFolder());
-      } else if (meta && key === "f") {
-        event.preventDefault();
-        const search = this.gallery.querySelector(".board-search");
-        if (search) search.focus();
-      } else if (field) {
-        return;
-      } else if (event.key === "Escape") {
-        if (this.newBoardPanel) this.closeNewBoard();
-        else if (this.selected && this.selected.size) this.clearSelection();
+  /** 白板库是盖在白板上的一层。广播来了会整个重画，``node`` 跟着换，登记的还是同一层。 */
+  coverWithLibrary() {
+    if (this._libraryUncover) return;
+    const ui = this;
+    this._libraryUncover = openOverlay({
+      kind: "library",
+      get node() {
+        return ui.gallery;
+      },
+      ownFields: true, // 搜索、改名的输入框
+      keys: (event) => this.libraryKey(event),
+      onEscape: (event) => {
+        if (formControl(event.target)) return;
+        if (this.selected && this.selected.size) this.clearSelection();
         else if (this.currentBoardId) this.closeGallery();
-        event.preventDefault();
-      } else if (event.key === "Enter" && event.target.closest && event.target.closest("button")) {
-        return; // 焦点在按钮上（用 Tab 走过去的）：回车是按这个按钮
-      } else if (event.key === "Enter" && this.focusedBoard(event.target)) {
-        // 焦点在某一块上：打开它，不管选中的是哪块
-        event.preventDefault();
-        this.openBoard(this.focusedBoard(event.target));
-      } else if ((event.key === "Enter" || (meta && (key === "o" || event.key === "ArrowDown"))) && this.selected) {
-        if (this.selected.size !== 1 || this.libNav === "trash") return;
-        event.preventDefault();
-        this.openBoard([...this.selected][0]);
-      } else if (meta && event.key === "Backspace" && this.selected && this.selected.size) {
-        event.preventDefault();
-        if (this.libNav === "trash") return;
-        this.trashBoards([...this.selected]);
-      }
-    };
-    addEventListener("keydown", this._libraryKeys, true);
+      },
+    });
+  },
+
+  /** 白板库自己的快捷键，用上了返回 true。 */
+  libraryKey(event) {
+    const meta = event.metaKey || event.ctrlKey;
+    const key = event.key.toLowerCase();
+    if (meta && key === "n") {
+      if (event.shiftKey) this.startNewFolder();
+      else this.openNewBoard(this.gallery.querySelector(".lib-new"), this.viewFolder());
+      return true;
+    }
+    if (meta && key === "i") {
+      this.pickDoc(this.viewFolder());
+      return true;
+    }
+    if (meta && key === "f") {
+      const search = this.gallery.querySelector(".board-search");
+      if (search) search.focus();
+      return true;
+    }
+    if (formControl(event.target)) return false;
+    const button = event.target.closest && event.target.closest("button");
+    // 焦点在里面的按钮上（用 Tab 走过去的）：回车是按这个按钮
+    if (event.key === "Enter" && button && this.gallery.contains(button)) return false;
+    // 焦点在某一块上：打开它，不管选中的是哪块
+    const focused = event.key === "Enter" && this.focusedBoard(event.target);
+    if (focused) {
+      this.openBoard(focused);
+      return true;
+    }
+    const { selected } = this;
+    if (event.key === "Enter" || (meta && (key === "o" || event.key === "ArrowDown"))) {
+      if (!selected || selected.size !== 1 || this.libNav === "trash") return false;
+      this.openBoard([...selected][0]);
+      return true;
+    }
+    if (meta && event.key === "Backspace" && selected && selected.size) {
+      if (this.libNav !== "trash") this.trashBoards([...selected]);
+      return true;
+    }
+    return false;
   },
 
   // ------------------------------------------------------------ 导入

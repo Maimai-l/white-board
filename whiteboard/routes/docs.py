@@ -272,10 +272,10 @@ async def open_local_file(hub: Hub, path: Path, folder: str = "") -> Dict[str, A
 
 
 async def handle_doc_text_sizes(request: web.Request) -> web.Response:
-    """``GET /api/doc/<id>/text-sizes``：文档板每一页正文的字号，新文字框照它定默认字号。
+    """``GET /api/doc/<id>/text-sizes``：文档板每一页正文的字号和右边缘，新文字框照它们定字号、换行。
 
-    回复 ``{"sizes": [每页的字号或 null]}``，顺序是白板上的页（空白页是 null）。原件不会变，
-    算一次记在内存里。量不出来不是错：那一页回 null，前端按缩放定字号。"""
+    回复 ``{"sizes": [每页的字号或 null], "rights": [正文写到离页面左边多远，或 null]}``，顺序是白板上的页
+    （空白页是 null）。原件不会变，算一次记在内存里。量不出来不是错：那一页回 null，前端按缩放定字号、写到页边。"""
     from .. import docs
 
     hub: Hub = request.app[HUB_KEY]
@@ -295,11 +295,12 @@ async def handle_doc_text_sizes(request: web.Request) -> web.Response:
     if key not in cache:
         try:
             async with request.app[RENDER_KEY].of(path):
-                cache[key] = await asyncio.to_thread(docs.page_text_sizes, path, src)
+                cache[key] = await asyncio.to_thread(docs.page_texts, path, src)
         except Exception:  # noqa: BLE001 - 量不出来不影响写字：每页都按 null 回
             log.exception("server.handle_doc_text_sizes：白板 %s 量正文字号失败", board_id)
-            cache[key] = [None] * len(src)
-    return web.json_response({"sizes": cache[key]})
+            cache[key] = [docs.PageText()] * len(src)
+    pages = cache[key]
+    return web.json_response({"sizes": [page.size for page in pages], "rights": [page.right for page in pages]})
 
 
 async def handle_doc_page(request: web.Request) -> web.StreamResponse:

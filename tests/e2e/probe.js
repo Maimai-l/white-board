@@ -261,6 +261,9 @@
     };
   }
 
+  /** 换纸的颜色。我们的界面上没有这一项，嵌入白板的应用可以设。 */
+  const setPaper = (paper) => whiteboard.setMeta({ background: { ...whiteboard.state.meta.background, paper } });
+
   /** 正开着的白板有几页。 */
   const pageCount = () => whiteboard.state.layers.filter((layer) => layer.sheet).length;
 
@@ -654,7 +657,7 @@
     ...{ fire, stroke, sample, feed, drive, penAlong, writing, palmGuarded, liveStroke, fingersDown, dropCapture },
     ...{ online, offline, joined, allSent, unsentTexts, savedHeld, savedUnsent, closeStore, viewerStatus, received, stayLocal, delayAcks },
     ...{ loseConnection, cutOff, reconnect, askAgain, loseReceipts, holdReceipts, deliverHeld, receiptsHeld, watchLive, liveBoards, breakNext, breakHeld, messagesHeld },
-    ...{ board, pageCount, inkPages, toldBoard, openBoard, chooseBoard, purgeBoard, boards, folders },
+    ...{ board, setPaper, pageCount, inkPages, toldBoard, openBoard, chooseBoard, purgeBoard, boards, folders },
     ...{ strokes, strokeCount, strokePlaces, strokeStart, putStrokes, addStrokes, removeStrokes, undo, redo, clearBoard },
     ...{ band, mask, maskChains, maskSizes, raster, render },
     ...{ textBoxes, changeTexts, holdTyping, watchSync, textsOnSync },

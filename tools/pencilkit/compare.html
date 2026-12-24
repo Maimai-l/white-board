@@ -1,0 +1,66 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>笔刷对照</title>
+<!-- 同一组笔迹：苹果画的（main.swift 存下的图）和我们各个版本的 stroke.js 画的，并排看。
+     用任意静态服务器打开，参数：
+       specs  specs.json 的地址
+       apple  苹果画的那些图所在的目录
+       ours   名字=仓库目录，逗号分开，例如 现在=/new,以前=/old
+       show   只看名字匹配这个正则的 -->
+<style>
+  body { margin: 12px; font: 14px system-ui; background: #ddd; }
+  table { border-spacing: 8px; }
+  canvas, img { display: block; background: #fff; }
+</style>
+<table></table>
+<script type="module">
+  const query = new URLSearchParams(location.search);
+  const versions = (query.get("ours") || "").split(",").map((one) => one.split("="));
+  const show = new RegExp(query.get("show") || "^(pen|monoline|real)-|^text-");
+  const specs = (await (await fetch(query.get("specs"))).json()).filter((spec) => show.test(spec.name));
+  const table = document.querySelector("table");
+  const row = (cells) => {
+    const tr = table.insertRow();
+    for (const cell of cells) tr.insertCell().append(cell);
+  };
+  row(["", "苹果", ...versions.map(([name]) => name)]);
+  const hex = (c) => "#" + c.map((v) => Math.round(v * 255).toString(16).padStart(2, "0")).join("");
+
+  /** 一条笔迹换成我们的笔画。苹果画出来的比它记的尺寸大：marker 是 1.42 倍，钢笔约 1.6 倍。 */
+  function strokeOf(js, ink, color, points) {
+    const tool = { pen: "pen", monoline: "marker", marker: "highlighter" }[ink];
+    const size = Math.max(...points.map((p) => p[3]));
+    const p = points.flatMap(([x, y, , h]) => [x, y, tool === "pen" ? js.pressureForFactor(h / size) : 0.5]);
+    return { id: "x", tool, color, w: size * (tool === "highlighter" ? 1.42 : 1.6), p };
+  }
+
+  const loaded = await Promise.all(versions.map(([, dir]) => import(`${dir}/packages/inksync/inksync/web/stroke.js`)));
+  for (const spec of specs) {
+    const [x, y, w, h] = spec.rect;
+    const apple = new Image(w, h);
+    apple.src = `${query.get("apple")}/${spec.name}.png`;
+    apple.style.background = spec.dark ? "#000" : "#fff";
+    await apple.decode().catch(() => {});
+    const drawn = loaded.map((js) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = w * 3;
+      canvas.height = h * 3;
+      canvas.style.width = `${w}px`;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = spec.dark ? "#000" : "#fff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.setTransform(3, 0, 0, 3, -x * 3, -y * 3);
+      const color = spec.dark && spec.ink !== "marker" ? "#ffffff" : hex(spec.color);
+      const draw = (ink, rgb, p) => {
+        const stroke = strokeOf(js, ink, rgb, p);
+        js.drawStroke(ctx, stroke, js.inkBlend?.(stroke, !!spec.dark)); // 旧版本没有 inkBlend
+      };
+      for (const p of spec.under || []) draw("pen", "#000000", p);
+      for (const p of spec.strokes) draw(spec.ink, color, p);
+      for (const p of spec.over || []) draw("pen", "#000000", p);
+      return canvas;
+    });
+    row([spec.name, apple, ...drawn]);
+  }
+  document.title = "画好了";
+</script>

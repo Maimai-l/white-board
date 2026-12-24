@@ -63,6 +63,8 @@ const SIDE_HIT_PX = 5;
 const MIN_DIAGONAL_PX = 24;
 // Mac：缩放、换内容停下这么久，再重算下一个新框的字号
 const IDLE_MS = 150;
+// 框的右边和换行的地方差不到这么多就是同一处（坐标存两位小数）
+const EDGE_EPS = 0.02;
 
 function svg(tag, attrs = {}) {
   const node = document.createElementNS(SVG, tag);
@@ -481,29 +483,93 @@ export class TextTool {
 
   /** 2. 文档板这一页正文的字号（没有、空白页、还没量好都是 null）。 */
   pageSize(point) {
-    const sizes = this.docSizes && this.docSizes.board === this.app.state.id ? this.docSizes.sizes : null;
-    if (!sizes || !this.app.docPageNear) return null;
     const page = this.app.docPageNear(point);
-    const size = page ? sizes[page.index] : null;
-    return Number.isFinite(size) && size > 0 ? size : null;
+    return page ? this.bodyOf(page, "sizes") : null;
   }
 
-  /** 先把文档板每页正文的字号取回来（选文字工具、换白板时），新建时就不用等。 */
+  /** 文档板第 page.index 页正文的 ``what``：sizes 是字号，rights 是正文写到离页面左边多远。 */
+  bodyOf(page, what) {
+    const known = this.docSizes && this.docSizes.board === this.app.state.id ? this.docSizes[what] : null;
+    const value = known ? known[page.index] : null;
+    return Number.isFinite(value) && value > 0 ? value : null;
+  }
+
+  /** 先把文档板每页正文的字号、右边缘取回来（选文字工具、选中文字框、换白板时），打字时就不用等。 */
   async loadDocSizes() {
     const board = this.app.state.id;
     const doc = this.app.state.meta && this.app.state.meta.data && this.app.state.meta.data.doc;
     if (!board || !doc || (this.docSizes && this.docSizes.board === board && this.docSizes.pages === doc.pages)) return;
-    this.docSizes = { board, pages: doc.pages, sizes: null };
+    this.docSizes = { board, pages: doc.pages, sizes: null, rights: null };
     try {
       const response = await fetch(`/api/doc/${encodeURIComponent(board)}/text-sizes`);
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const { sizes } = await response.json();
-      if (this.docSizes && this.docSizes.board === board) this.docSizes.sizes = Array.isArray(sizes) ? sizes : null;
+      const { sizes, rights } = await response.json();
+      if (this.docSizes && this.docSizes.board === board) {
+        this.docSizes.sizes = Array.isArray(sizes) ? sizes : null;
+        this.docSizes.rights = Array.isArray(rights) ? rights : null;
+        if (this.session && this.session.auto && this.session.touched) this.onInput(); // 换行的地方可能变了
+      }
       this.idleSoon();
     } catch (err) {
       // 量不到就按缩放定字号，写字不受影响；记下来方便查
       reportError("text-tool.loadDocSizes", err);
     }
+  }
+
+  // ------------------------------------------------------------------ 写到哪里换行
+
+  /**
+   * 从白板上 (x, y) 开始写、字号 fs 的字，最右写到哪个 x（docs/backlog/040-text-wrap-on-pages.md）。
+   * 有正文的页写到正文的右边缘，和旁边的字对齐；点在正文右边（剩下不到两个字）、页上没有正文、笔记，
+   * 写到纸边，留半个字。四向延伸的白板没有边，返回 null。
+   */
+  rightEdge([x, y], fs) {
+    const { limits, layers } = this.app.state;
+    const page = this.app.docPageNear([x, y]);
+    const sheet = page ? layers.filter((layer) => layer.sheet)[page.index] : null;
+    const paper = sheet ? sheet.x + sheet.width : limits ? limits.x1 : Infinity;
+    if (!Number.isFinite(paper)) return null;
+    const edge = paper - fs / 2;
+    const right = page ? this.bodyOf(page, "rights") : null;
+    const body = right === null ? edge : Math.min(sheet.x + right, edge);
+    return body - x >= 2 * fs ? body : edge;
+  }
+
+  /** 自动宽度的框最右到哪里（比最后一个字多一截留白），没有边的白板是 null。 */
+  frameEdge(stroke) {
+    const { p, fs } = stroke;
+    const right = this.rightEdge([p[0] + fs * PAD_X, p[1] + fs], fs);
+    return right === null ? null : right + fs * PAD_X;
+  }
+
+  /**
+   * 这个框是不是点一下打出来的：宽度跟着字走，到了右边换行。换过行的存成定宽的框（``p``、``br``，旧版本照样画得对），
+   * 所以按形状认：右边正好在换行的地方，也没有拖得比字高。挪过、拖过大小的就是普通的定宽框。
+   */
+  isAuto(stroke) {
+    if (stroke.aw) return true;
+    const edge = this.frameEdge(stroke);
+    return edge !== null && Math.abs(stroke.p[3] - edge) < EDGE_EPS && stroke.p[4] <= bottomOf(stroke) + EDGE_EPS;
+  }
+
+  /** 点一下打出来的字现在的框：一行放得下就和字一样宽，放不下就到右边为止，剩下不到两个字宽时往左挪。 */
+  fit(stroke) {
+    const next = withBreaks({ ...stroke, aw: 1 });
+    const edge = this.frameEdge(next);
+    if (edge === null || next.p[3] <= edge + EDGE_EPS) return next;
+    delete next.aw;
+    next.p = [Math.min(next.p[0], edge - narrowest(next.fs)), next.p[1], 0, edge, next.p[4], 0];
+    return next;
+  }
+
+  /** 量好再存。``auto``：这是点一下打出来的字，先看放不放得下。 */
+  laidOut(stroke, auto) {
+    if (!auto) return withBreaks(stroke);
+    const next = this.fit(stroke);
+    if (next.aw) return next;
+    const wrapped = withBreaks(next);
+    wrapped.p[4] = bottomOf(wrapped);
+    return wrapped;
   }
 
   /**
@@ -942,15 +1008,16 @@ export class TextTool {
     let y0 = start[1];
     let x1;
     let y1;
-    const minWidth = 2 * fs + 2 * fs * PAD_X;
     let auto = false;
-    if (!end || Math.abs(end[0] - start[0]) < minWidth) {
+    if (!end || Math.abs(end[0] - start[0]) < narrowest(fs)) {
       // 点一下（或拖得太小）：自动宽度的字，像 Excalidraw 一样只有光标没有框，字往右长，
-      // 想换行就按回车。光标落在点的地方：第一行字的左边和中间对着这一点
+      // 按回车或者写到页面右边（fit）才换行。光标落在点的地方：第一行字的左边和中间对着这一点
       auto = true;
       const height = fs * (LINE_HEIGHT + 2 * PAD_Y);
       x0 -= fs * PAD_X;
       y0 -= height / 2;
+      const edge = this.frameEdge({ p: [x0, y0], fs });
+      if (edge !== null) x0 = Math.min(x0, edge - narrowest(fs)); // 太靠右：往左挪到放得下两个字
       x1 = x0 + 2 * fs * PAD_X + 1;
       y1 = y0 + height;
     } else {
@@ -989,7 +1056,10 @@ export class TextTool {
       before: before ? stripCache(before) : null,
       sent: !!before,
       base: before ? stripCache(before) : null, // 编辑器里的字是从白板上这个样子改出来的，见 rebase
+      auto: this.isAuto(stroke), // 宽度跟着字走，到页面右边换行
+      touched: false, // 改过没有：以前写出页面的字，只是点进来看看不重新排
     };
+    this.loadDocSizes();
     this.app.renderer.setHidden([stroke.id]);
     const editor = this.editor;
     editor.hidden = false;
@@ -1068,7 +1138,7 @@ export class TextTool {
     style.width = stroke.aw ? "max-content" : `${frame.x1 - frame.x0}px`;
     style.minWidth = stroke.aw ? `${2 * fs * PAD_X + 2}px` : "";
     style.whiteSpace = stroke.aw ? "pre" : "pre-wrap";
-    style.minHeight = stroke.aw ? "" : `${frame.y1 - frame.y0}px`;
+    style.minHeight = session.auto ? "" : `${frame.y1 - frame.y0}px`;
     style.fontSize = `${fs}px`;
     style.padding = `${fs * PAD_Y}px ${fs * PAD_X}px`;
     style.color = stroke.color;
@@ -1088,7 +1158,7 @@ export class TextTool {
     }
     // 编辑中不画框（只有光标）；拖出来的定宽框淡淡标出边，知道字会在哪里换行
     this.frame.classList.toggle("is-hint", true);
-    if (this.desk || session.stroke.aw) {
+    if (this.desk || session.auto) {
       this.frame.hidden = true;
       return;
     }
@@ -1140,7 +1210,14 @@ export class TextTool {
     const session = this.session;
     if (!session) return;
     session.stroke = this.current();
-    this.placeFrame();
+    session.touched = true;
+    if (session.auto) {
+      // 组字时也跟着排：在这次按键画出来之前就换好行，字不会先冲出页面再跳回来
+      session.stroke = this.fit(session.stroke);
+      this.place();
+    } else {
+      this.placeFrame();
+    }
     this.renderSelection();
     this.keepVisible();
     if (this.composing) return; // 拼音还没选字：只在本机显示
@@ -1156,7 +1233,7 @@ export class TextTool {
     this.rebase();
     const session = this.session;
     if (!session || this.composing) return;
-    const stroke = withBreaks(session.stroke);
+    const stroke = this.laidOut(session.stroke, session.auto);
     if (!stroke.x && !session.sent) return;
     const first = !session.sent;
     session.sent = true;
@@ -1184,7 +1261,7 @@ export class TextTool {
     this.rebase();
     let final = session.stroke;
     try {
-      final = withBreaks(this.current());
+      final = this.laidOut(this.current(), session.auto && session.touched);
     } catch (err) {
       reportError("text-tool.read", err);
     }
@@ -1234,6 +1311,10 @@ export class TextTool {
     // 撤销只退回这台写的
     if (session.before && !session.rebased) session.before = stripCache(mergeBox(base, now, session.before));
     session.rebased = false;
+    // 别人拖过大小的，照他拖的宽度换行
+    const width = ({ p }) => p[3] - p[0];
+    const kept = Math.abs(width(base) - width(now)) < EDGE_EPS || this.isAuto(now);
+    session.auto = !!next.aw || (session.auto && kept);
     session.base = stripCache(now);
     session.stroke = next;
     if (next.x !== mine.x || String(next.b || "") !== String(mine.b || "")) {
@@ -1256,7 +1337,8 @@ export class TextTool {
       const stroke = this.app.state.byId.get(id);
       if (!stroke || !isText(stroke) || (this.session && this.session.id === id)) continue;
       const next = withBreaks(stroke);
-      if (!sameBox(next, stroke) || String(next.br || "") !== String(stroke.br || "")) fixed.push(next);
+      if (sameBox(next, stroke) && String(next.br || "") === String(stroke.br || "")) continue;
+      fixed.push(this.laidOut(stroke, this.isAuto(stroke)));
     }
     if (fixed.length) this.app.previewStrokes(fixed);
   }
@@ -1394,6 +1476,7 @@ export class TextTool {
 
   select(id) {
     this.selected = id || null;
+    if (this.selected) this.loadDocSizes();
     if (!this.selected) this.bar.closeMenu();
     // 同一时间只有一处选中：文字框的细框，或者选择工具的选区
     else if (this.desk && this.app.lasso.selection) this.app.lasso.clear();
@@ -1504,7 +1587,7 @@ export class TextTool {
     }
     const stroke = this.selectedStroke();
     if (!stroke || this.lockedBy(stroke.id)) return;
-    this.app.updateStrokes([withBreaks({ ...stripCache(stroke), ...patch })]);
+    this.app.updateStrokes([this.laidOut({ ...stripCache(stroke), ...patch }, !!patch.fs && this.isAuto(stroke))]);
     this.renderSelection();
   }
 
@@ -1566,7 +1649,7 @@ export class TextTool {
     const next = { ...stripCache(stroke), ...patch };
     if (!next.b) delete next.b;
     if (this.lockedBy(stroke.id)) return;
-    this.app.updateStrokes([withBreaks(next)]);
+    this.app.updateStrokes([this.laidOut(next, this.isAuto(stroke))]);
     this.renderSelection();
   }
 }
@@ -1610,6 +1693,17 @@ function select(root, start, end) {
   selection.addRange(range);
 }
 
+/** 框最窄多宽：放得下两个字。 */
+function narrowest(fs) {
+  return 2 * fs + 2 * fs * PAD_X;
+}
+
+/** 字写到哪里（世界坐标的 y），不管框拖得有多高。 */
+function bottomOf(stroke) {
+  const [x0, y0, , x1] = stroke.p;
+  return textLayout({ ...stripCache(stroke), p: [x0, y0, 0, x1, y0, 0] }).bottom;
+}
+
 /** 平移一个文字框。 */
 function moved(stroke, dx, dy) {
   const p = stroke.p;
@@ -1624,7 +1718,7 @@ function resized(stroke, handle, [px, py]) {
   const fs = stroke.fs || 18;
   const b = textBBox(stroke);
   let { x0, y0, x1, y1 } = b;
-  const minWidth = 2 * fs + 2 * fs * PAD_X;
+  const minWidth = narrowest(fs);
   if (handle.includes("w")) x0 = Math.min(px, x1 - minWidth);
   if (handle.includes("e")) x1 = Math.max(px, x0 + minWidth);
   if (handle.includes("n")) y0 = py;

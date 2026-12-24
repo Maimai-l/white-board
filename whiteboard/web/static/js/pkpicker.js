@@ -18,6 +18,7 @@
 // 画在画布上的尺子是白板自己的，见 ruler-view.js 和 inksync 的 ruler.js。撤销和重做都接到
 // 白板自己的历史栈上。
 
+import { openOverlay } from "./overlays.js";
 import { swallowLiftClick } from "./ui-common.js";
 import { clamp } from "/inksync/util.js";
 
@@ -297,11 +298,7 @@ function makeClass(Base) {
         set: (mode) => state.setEraserMode(mode),
       });
       this._renderUI(true);
-      this._forgetState = state.onChange((changed) => {
-        // 开着的是刚才那支的粗细、颜色：和点别的笔一样，关上。「更多」和手里是哪支无关
-        if (changed.tool && this._popKind && this._popKind !== "more") this._closePop();
-        this._renderUI();
-      });
+      this._forgetState = state.onChange(() => this._renderUI());
     }
 
     /** 手里的工具，用那份实现的叫法。它的构造函数里也会写一次，那时还没有 state，不算数。 */
@@ -396,22 +393,6 @@ function makeClass(Base) {
           this._eatClick = false;
           event.stopPropagation();
           event.preventDefault();
-        },
-        true
-      );
-      // 弹出面板开着时点面板外面就关上（用户 2026-12-17：点了墨迹粗细之后点空白关不掉）。那份实现靠
-      // 它自己画布上的 pointerdown 关，画布摘掉之后就没人管了。手指和鼠标这一下只用来关面板，不落笔、
-      // 不平移，和 iPadOS 一样；Pencil 照样写字
-      this._on(
-        window,
-        "pointerdown",
-        (event) => {
-          if (!this._popKind || event.target.closest(".pk-picker, .pk-pop")) return;
-          this._closePop();
-          if (event.pointerType === "pen") return;
-          event.stopPropagation();
-          event.preventDefault();
-          swallowLiftClick();
         },
         true
       );
@@ -1004,10 +985,36 @@ function makeClass(Base) {
       this._placePop();
     }
 
+    /**
+     * 弹层是盖在白板上的一层（overlays.js）。点外面就关上（用户 2026-12-17：点了墨迹粗细之后点空白关不掉）：
+     * 那份实现靠它自己画布上的 pointerdown 关，画布摘掉之后就没人管了。手指和鼠标这一下只用来关它，不落笔、
+     * 不平移，和 iPadOS 一样；Pencil 照样写字。上面还盖着提示时，这一下照样归那个提示。
+     */
+    _togglePop(kind, anchor) {
+      super._togglePop(kind, anchor);
+      if (!this._popKind || this._uncover) return;
+      this._uncover = openOverlay({
+        kind: "popover",
+        node: this.pop,
+        contains: (target) => this.pop.contains(target) || this.picker.contains(target),
+        ownFields: true, // 「更多」里改名的输入框
+        onEscape: () => this._closePop(),
+        onOutside: (event, top) => {
+          this._closePop();
+          if (event.pointerType === "pen" || !top) return;
+          event.stopPropagation();
+          event.preventDefault();
+          swallowLiftClick();
+        },
+      });
+    }
+
     _closePop() {
       // 正在里面改名：先算改完，再关
       if (this.pop.contains(document.activeElement)) document.activeElement.blur();
       super._closePop();
+      if (this._uncover) this._uncover();
+      this._uncover = null;
     }
 
     closePop() {

@@ -1,14 +1,16 @@
 """往标准样例 samples.json 里添笔画。
 
 samples.json 是笔迹轮廓唯一的标准：屏幕（stroke.js）、导出（whiteboard/inkpdf.py）和以后的原生实现
-都对着它测。里面的轮廓是屏幕那边算出来的，2026-12-23 定下。
+都对着它测。里面的轮廓是屏幕那边算出来的，2026-12-23 定下；2026-12-24 用户要笔迹向苹果的看齐
+（docs/backlog/039-sharp-turns.md），笔刷重做，全部换过一遍。
 
 ``samples.json``：``tolerance`` 是每个坐标最多差多少（白板单位）；``tools`` 是各种笔的不透明度；
 ``cases`` 一行一条：
 
 * ``tool``、``w``、``cut``、``p``：输入，和白板文件里存的笔画一样（``p`` 是压平的 x、y、压感；
   ``cut`` 的第 0、1 位是起笔、收笔画成平口）；
-* ``outline``：期望的轮廓点列。点数必须一样，每个坐标差不超过 ``tolerance``；
+* ``outline``：钢笔和马克笔期望的轮廓点列。点数必须一样，每个坐标差不超过 ``tolerance``；
+* ``sweep``：荧光笔期望的形状，几层、每层几个凸多边形。每层按 nonzero 填一次，层与层叠起来颜色加深；
 * ``path``（只有几条有）：轮廓点怎样连成闭合路径，``M`` 起点、``Q`` 控制点和终点、``Z`` 闭合，按 nonzero 填充。
 
 **测试红了不要来这里重新生成。** 红了说明有一边画出来的笔迹变了：已经写好的白板打开会变样，或者导出和
@@ -44,7 +46,7 @@ TOLERANCE = 1e-6
 DIGITS = 8  # 轮廓存几位小数：比容差细两位
 
 SCRIPT = """
-const { TOOLS, strokeOutline, buildPath } = await import(process.argv[1]);
+const { TOOLS, strokeOutline, strokePaths, strokeSweep } = await import(process.argv[1]);
 globalThis.Path2D = class {
   cmds = [];
   moveTo(...v) { this.cmds.push(["M", ...v]); }
@@ -55,7 +57,8 @@ let input = "";
 for await (const chunk of process.stdin) input += chunk;
 const outlines = JSON.parse(input).map((s) => {
   const stroke = { id: "x", color: "#000000", ...s };
-  return { outline: strokeOutline(stroke), path: buildPath(stroke).cmds };
+  if (s.tool === "highlighter") return { sweep: strokeSweep(stroke) };
+  return { outline: strokeOutline(stroke), path: strokePaths(stroke)[0].cmds };
 });
 const tools = Object.fromEntries(Object.entries(TOOLS).map(([k, v]) => [k, { alpha: v.alpha }]));
 process.stdout.write(JSON.stringify({ outlines, tools }));
@@ -98,10 +101,19 @@ def cases():
     yield "sharp-corners", "pen", 6, 0, spiky, False
     loop = [(2.6 * math.cos(i / 2.3), 2.1 * math.sin(i / 2.3), 0.06) for i in range(30)]
     yield "loop-smaller-than-the-nib", "marker", 14, 0, loop, False
-    # 收笔前慢下来，点越来越密：末尾 0.3 个单位里的点不画（END_NOISE_THRESHOLD ÷ INK_SCALE）
+    # 收笔前慢下来，点越来越密
     slow = [(1.5 * i, 0.5 * i, 0.06) for i in range(8)]
     slow += [(10.5 + 0.11 * i, 3.5 + 0.11 * i / 3, 0.06) for i in range(1, 13)]
     yield "slows-down-at-the-end", "pen", 0.8, 0, slow, False
+    # 点一下就抬起：起点粗、终点极细，两个点挨得很近
+    yield "tap", "pen", 13, 0, [(0, 0, 0.09), (0.6, 0.9, 0.0)], False
+    # 点一个点：两头轻、中间重，整笔走不到一个单位多一点
+    yield "dot-heaviest-in-the-middle", "pen", 13, 0, [(0, 0, 0.004), (0.4, 0.3, 0.12), (1.2, 0.9, 0.01)], False
+    yield "highlighter-dot", "highlighter", 30, 0, [(7, 7, 0.5)], False
+    yield "highlighter-line", "highlighter", 30, 0, [(i * 9, 3 * math.sin(i), 0.5) for i in range(12)], False
+    back_and_forth = [(i * 8, i * i / 90, 0.5) for i in range(20)] + [(152 - i * 8, 5 + i / 4, 0.5) for i in range(20)]
+    yield "highlighter-back-and-forth", "highlighter", 30, 0, back_and_forth, False
+    yield "highlighter-cut-both", "highlighter", 30, 3, wave, False
     yield "scribble", "highlighter", 18, 0, [(i * 1.3 + 25 * math.sin(i), i * 0.4, 0.5) for i in range(60)], False
     # 像素橡皮切出来的平口
     yield "cut-start", "pen", 16, 1, wave[:20], False
@@ -135,10 +147,12 @@ def from_screen(strokes):
 
 
 def far(a, b):
-    """两个点列差多少；点数不一样就是无穷大。"""
+    """两组（可以一层套一层的）坐标差多少；个数不一样就是无穷大。"""
+    if isinstance(a, (int, float)):
+        return abs(a - b)
     if len(a) != len(b):
         return math.inf
-    return max((abs(p - q) for u, v in zip(a, b) for p, q in zip(u, v)), default=0.0)
+    return max((far(u, v) for u, v in zip(a, b)), default=0.0)
 
 
 def nudge(points):
@@ -153,8 +167,10 @@ def nudge(points):
     return out
 
 
-def rounded(rows):
-    return [[round(v, DIGITS) if isinstance(v, (int, float)) else v for v in row] for row in rows]
+def rounded(value):
+    if isinstance(value, list):
+        return [rounded(v) for v in value]
+    return round(value, DIGITS) if isinstance(value, (int, float)) else value
 
 
 def main() -> int:
@@ -171,20 +187,22 @@ def main() -> int:
     # 换一种语言、换一个数学库就会差出几个点，不能当标准
     nudged = [dict(s, p=nudge(s["p"])) for s in inputs]
     for (name, *_), a, b in zip(wanted, result["outlines"], from_screen(nudged)["outlines"]):
-        if name not in old and far(a["outline"], b["outline"]) > TOLERANCE / 2:
+        kind = "sweep" if "sweep" in a else "outline"
+        if name not in old and far(a[kind], b[kind]) > TOLERANCE / 2:
             print(f"{name}：输入差 1e-9 轮廓就变了，换一条", file=sys.stderr)
             return 1
 
     changed, added = [], []
     for (name, *_, with_path), stroke, made in zip(wanted, inputs, result["outlines"]):
-        case = {"name": name, **stroke, "outline": rounded(made["outline"])}
+        kind = "sweep" if "sweep" in made else "outline"
+        case = {"name": name, **stroke, kind: rounded(made[kind])}
         if with_path:
             case["path"] = rounded(made["path"])
         if name not in old:
             added.append(case)
         elif any(old[name].get(k) != case.get(k) for k in ("tool", "w", "cut", "p")):
             changed.append(f"{name}（输入）")
-        elif far(old[name]["outline"], made["outline"]) > TOLERANCE:
+        elif far(old[name].get(kind, []), made[kind]) > TOLERANCE:
             changed.append(name)
     if changed:
         print("这些样例和代码现在算出来的不一样，什么都没写：" + "、".join(changed), file=sys.stderr)

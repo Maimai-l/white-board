@@ -10,7 +10,7 @@ import { Ruler } from "/inksync/ruler.js";
 import { NO_FEEDBACK, NO_LASSO, NO_SCRUBBER, NO_TEXT, brokenParts, build, onBrokenPart, partsSettled } from "./parts.js";
 import { TOOL_KEYS, UI, installParts } from "./ui.js";
 import {
-  buildPath,
+  strokePaths,
   strokeOutline,
   maskSize,
   pressureForFactor,
@@ -32,7 +32,7 @@ import {
   uploadThumb,
 } from "./boards.js";
 import { reportError, reportUncaughtErrors, setReportURL } from "/inksync/report.js";
-import { coverOverlays, overlayOpen } from "./overlays.js";
+import { openOverlay, overlayOpen } from "./overlays.js";
 import { swallowLiftClick } from "./ui-common.js";
 import { shellCommand } from "/inksync/shell.js";
 import { EDIT_REPORT_MS, VIEW_REPORT_MS, deviceName, devicePlace, viewForRect } from "./devices.js";
@@ -330,9 +330,8 @@ class App extends InkPad {
 
   bindKeys() {
     addEventListener("keydown", (event) => {
-      // 上面开着东西：菜单、面板、对话框（overlays.js）和白板库。快捷键都不收。已经有人处理过的也不收：
-      // 按 Esc 或回车关上白板库的那一下，到这里时白板库已经不在了
-      if (event.defaultPrevented || this.ui.gallery || overlayOpen() || this.appViewer) return;
+      // 上面开着东西（overlays.js）时快捷键都不收，已经有人处理过的也不收
+      if (event.defaultPrevented || overlayOpen()) return;
       // 在输入框里打字时这些键归输入框：⌘Z 撤销的是打的字，⌘+ ⌘- 也不该缩放白板
       if (isTextField(event.target)) return;
       // 套索的选区在：⌘X ⌘C ⌘D ⌫ Esc 归它；拷贝过东西时 ⌘V 也归它
@@ -358,17 +357,8 @@ class App extends InkPad {
       } else if (meta && event.key.toLowerCase() === "y") {
         event.preventDefault();
         this.redo();
-      } else if (meta && (event.key === "0" || event.key === ")")) {
+      } else if (this.zoomKey(event)) {
         event.preventDefault();
-        this.actualSize(); // 和缩放菜单里「实际大小 ⌘0」一样
-      } else if (meta && (event.key === "=" || event.key === "+")) {
-        event.preventDefault();
-        this.zoom(1.25);
-        this.syncZoom();
-      } else if (meta && event.key === "-") {
-        event.preventDefault();
-        this.zoom(0.8);
-        this.syncZoom();
       }
     });
     addEventListener("pagehide", () => {
@@ -958,6 +948,20 @@ class App extends InkPad {
   }
 
 
+  /** ⌘+ ⌘− ⌘0：是就缩放，返回 true。调整页框时也用（ui-export.js）。 */
+  zoomKey(event) {
+    if (!event.metaKey && !event.ctrlKey) return false;
+    if (event.key === "0" || event.key === ")") {
+      this.actualSize(); // 和缩放菜单里「实际大小 ⌘0」一样
+      return true;
+    }
+    const factor = { "=": 1.25, "+": 1.25, "-": 0.8 }[event.key];
+    if (!factor) return false;
+    this.zoom(factor);
+    this.syncZoom();
+    return true;
+  }
+
   /** 只读查看某个应用空间里的一块白板：浮层里放一块只读的手写板，关掉就断开。 */
   async viewAppBoard(space, board) {
     this.ui.closeGallery();
@@ -972,14 +976,8 @@ class App extends InkPad {
     const close = () => {
       this.appViewer = null;
       pad.destroy();
+      uncover();
       overlay.remove();
-      removeEventListener("keydown", onKey, true);
-    };
-    const onKey = (event) => {
-      if (event.key === "Escape") {
-        event.stopPropagation();
-        close();
-      }
     };
     const title = document.createElement("span");
     title.className = "app-viewer-title";
@@ -998,13 +996,17 @@ class App extends InkPad {
     overlay.className = "app-viewer";
     overlay.append(head, body);
     document.body.append(overlay);
-    coverOverlays(overlay);
+    const uncover = openOverlay({
+      kind: "viewer",
+      node: overlay,
+      onEscape: close,
+      through: (event) => event.code === "Space", // 按住空格拖动里面那块板
+    });
     const pad = createInkPad(body, { space, board: board.id, readonly: true, role: this.role });
     pad.on("error", ({ reason }) => {
       reportError("app.viewAppBoard 打不开应用的白板", { space, board: board.id, reason: String(reason) });
       title.textContent = "无法打开这块白板";
     });
-    addEventListener("keydown", onKey, true);
     this.appViewer = { pad, close };
   }
 
@@ -1216,7 +1218,7 @@ async function start() {
   // 切笔画的几何是纯函数，挂出来给端到端测试直接调
   Object.assign(app, {
     splitStroke,
-    buildPath,
+    strokePaths,
     maskSize,
     simplifyMask,
     Renderer,
