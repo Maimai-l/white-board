@@ -3,15 +3,20 @@
 :func:`call` 是唯一的入口，会等到有结果，所以只在工作线程里用。规则：
 
 * 子进程用到才开，开着重复用，``IDLE_SECONDS`` 没事做自己退出。平时只有一个；它忙了
-  ``PATIENCE`` 秒还没做完，别的文件才再开一个，最多 ``MAX_WORKERS`` 个。同一份文件一次只做一件：
-  一份画不动的 PDF 最多占住一个，别的照常打开。
+  ``PATIENCE`` 秒还没做完才再开，最多 ``MAX_WORKERS`` 个。同一页一次只做一件，同一份文件最多占
+  ``MAX_PER_FILE`` 个：画不动的一页不挡着同一份的别的页，一份画不动的 PDF 不挡着别的文件。
 * 每一步（一页，或者一次调用里不分页的部分）有时限，子进程用的内存有上限，超过就结束它。
   取消也一样：调用方给一个 ``threading.Event``，它响了就结束子进程。
-* 子进程崩溃的，换一个新的再试一次；同一份文件同一页同一件事失败 ``MAX_FAILURES`` 次以后不再试，直接报错。
-* 连着超时的文件（``SLOW_AFTER`` 次以后），时限缩短到 ``SHORT_LIMIT``：好的页照常画，坏的页不用每页都等满。
+* 子进程没说「收到」就不在了（闲够了退出、被系统结束），和这份文件无关，换一个新的重做，不算失败。
+  做到一半崩溃的，换一个新的再试一次。
+* 失败过的记着（``_Failure``），够了就不再试，直接报错。崩溃、超内存 ``MAX_FAILURES`` 次以后，文件不变就不再试；
+  超内存只管一样清楚和更清楚的，低一些的照常画。
+* 慢不等于坏：屏幕上的页超时以后隔 ``PAUSE`` 再试，越隔越久，画成功就从头算。一份文件有 ``SLOW_AFTER`` 页超时，
+  ``SLOW_FOR`` 秒里这份文件的时限缩短到 ``SHORT_LIMIT``，不用每页都等满。
+  给了 ``limit`` 的（导出、量字号）两条都不管：有人专门在等，或者调用方自己处理。
 
-两边用一对套接字说话，每条消息是一段 JSON，见 ``docworker.send``。应用发 ``{"op", "args"}``，子进程回若干条
-``{"at": 页}``（做到哪一页）、``{"got": 值}``（一部分结果）、``{"log": …}``，最后是 ``{"done": 值}``、
+两边用一对套接字说话，每条消息是一段 JSON，见 ``docworker.send``。应用发 ``{"op", "args"}``，子进程先回
+``{"taken": true}``（收到了），再回若干条 ``{"at": 页}``（做到哪一页）、``{"got": 值}``（一部分结果）、``{"log": …}``，最后是 ``{"done": 值}``、
 ``{"refused": 给用户看的话}`` 或 ``{"error": 说明}``。画好的图在共享内存里，``done`` 带着它的描述符；
 结果是一份文件的，调用方给路径，子进程写。
 """
@@ -33,51 +38,75 @@ import threading
 import time
 from collections import OrderedDict
 from pathlib import Path
-from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
 from . import docworker
 from .docworker import DocError
 
 log = logging.getLogger(__name__)
 
-MAX_WORKERS = 2
+MAX_WORKERS = 3
+MAX_PER_FILE = 2
 IDLE_SECONDS = 600
 PATIENCE = 1.0
-LIMIT = 30.0  # 屏幕上的页面、导入：一步最多这么多秒
-EXPORT_LIMIT = 120.0  # 导出一页的像素多几倍，也没有人盯着这一页等
+LIMIT = 90.0  # 屏幕上的页面、导入：一步最多这么多秒。正常的大幅图纸有画 40 多秒的
+EXPORT_LIMIT = 300.0  # 导出一页的像素多几倍，也没有人盯着这一页等：A1 的矢量图纸要 80 秒
 START_LIMIT = 30.0
-SHORT_LIMIT = 5.0
+SHORT_LIMIT = 15.0
 SLOW_AFTER = 3
+SLOW_FOR = 300.0
+PAUSE = 60.0  # 超时一次隔这么久再试，每多一次乘 4
+MAX_PAUSE = 3600.0
 MAX_FAILURES = 2
+MAX_VANISHED = 3  # 一件事最多换这么多次子进程，都没说「收到」就是起不来
 MAX_REMEMBERED = 2000
 TICK = 0.05  # 等的时候隔这么久看一次时间、内存和取消
 
 
 def _memory_limit() -> int:
-    """子进程最多用多少内存：物理内存的四分之一，不少于 1 GB、不多于 2 GB。
+    """子进程最多用多少内存：物理内存的一半，不少于 1.5 GB、不多于 3 GB。
 
-    画一页平常只用几十 MB；导出 4000 万像素的一页、原件里又是几亿像素的扫描图时要 1 GB 上下。
+    画一页平常只用几十 MB；A2 的 JPEG 2000 扫描件按 600 dpi 导出要 2.1 GB。
     """
     total = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
-    return max(1 << 30, min(2 << 30, total // 4))
+    return max(3 << 29, min(3 << 30, total // 2))
 
 
 MAX_MEMORY = _memory_limit()
 
 
 class WorkerGone(DocError):
-    """子进程没做完就没了。``why`` 是 ``crash``、``timeout``、``memory``、``cancelled``、``start``（没启动起来）
-    或 ``known``（以前失败过，这次没有试）；``page`` 是当时在做的那一页（从 0 起），``got`` 是已经交出来的部分结果。"""
+    """子进程没做完就没了。``why`` 是 ``crash``、``timeout``、``memory``、``cancelled``、``start``（没启动起来）、
+    ``known``（以前失败过，这次没有试，``was`` 是以前为什么）或 ``vanished``（没说收到就不在了，只在这个文件里用）；
+    ``page`` 是当时在做的那一页（从 0 起），``got`` 是已经交出来的部分结果。"""
 
-    def __init__(self, why: str, page: Optional[int] = None, got: Optional[List[Any]] = None, detail: str = ""):
-        if why == "start":
-            text = "读 PDF 的进程没有启动，重新打开白板后再试"
-        elif page is None:
-            text = "PDF 打不开，可能已加密或损坏"
-        else:
-            text = f"PDF 第 {page + 1} 页读不出来，可能已损坏"
-        super().__init__(text)
+    def __init__(
+        self,
+        why: str,
+        page: Optional[int] = None,
+        got: Optional[List[Any]] = None,
+        detail: str = "",
+        op: str = "",
+        was: str = "",
+    ):
+        super().__init__(_told(was or why, page, op))
         self.why, self.page, self.got, self.detail = why, page, got or [], detail
+
+
+def _told(why: str, page: Optional[int], op: str) -> str:
+    """给用户看的话。"""
+    if why == "start":
+        return "画页面的进程没有启动，重新打开白板后再试"
+    if why == "cancelled":
+        return "没有做完就取消了"
+    if op == "ink":
+        return "笔迹画不出来，可以重试一次"
+    where = "PDF " if page is None else f"PDF 第 {page + 1} 页"
+    if why == "timeout":
+        return f"{where}太复杂，没有在时限内画完，可以过一会儿再试"
+    if why == "memory" and op == "picture":
+        return f"{where}要用的内存太多，可以换低一些的清晰度再试"
+    return "PDF 打不开，可能已加密或损坏" if page is None else f"{where}读不出来，可能已损坏"
 
 
 class Pixels(NamedTuple):
@@ -133,7 +162,7 @@ def _stopped(stops: Stops) -> bool:
 class Worker:
     """一个开着的子进程。一次只能有一个线程用它（:class:`Pool` 管）。"""
 
-    def __init__(self) -> None:
+    def __init__(self, stops: Stops = ()) -> None:
         started = time.monotonic()
         self.errors = tempfile.TemporaryFile()  # 崩溃前打印的话，进日志
         self.sock, theirs = socket.socketpair()
@@ -153,21 +182,22 @@ class Worker:
             raise WorkerGone("start", detail=repr(exc)) from exc
         self.poll = select.poll()
         self.poll.register(self.sock, select.POLLIN)
-        self.used = False
+        self.taken = True  # 手上这件事它说过「收到」没有
         try:
-            self._wait(START_LIMIT)
+            self._wait(START_LIMIT, stops)
         except WorkerGone as exc:
+            if exc.why == "cancelled":
+                raise
             raise WorkerGone("start", detail=f"{exc.why} {exc.detail}") from exc
         log.info("docproc：读 PDF 的子进程 %d 开好了，%.0f ms", self.proc.pid, (time.monotonic() - started) * 1000)
 
     def run(self, op: str, args: Dict[str, Any], blob: bytes, limit: float, stops: Stops) -> Result:
+        self.taken = False
         try:
             docworker.send(self.sock, {"op": op, "args": args}, blob)
         except OSError as exc:
             raise self._lost("crash", None, [], repr(exc)) from exc
-        done = self._wait(limit, stops)
-        self.used = True
-        return done
+        return self._wait(limit, stops)
 
     def _wait(self, limit: float, stops: Stops = ()) -> Result:
         page: Optional[int] = None
@@ -195,7 +225,9 @@ class Worker:
             if received is None:
                 raise self._lost("crash", page, got)
             message, _blob, fd = received
-            if "at" in message:
+            if "taken" in message:
+                self.taken, late = True, now + limit
+            elif "at" in message:
                 page, late = message["at"], now + limit
             elif "got" in message:
                 got.append(message["got"])
@@ -222,12 +254,9 @@ class Worker:
         self.errors.seek(0)
         said = self.errors.read()[-600:].decode("utf-8", "replace").strip()
         self.close()
+        if not self.taken and why != "cancelled":
+            why = "vanished"
         return WorkerGone(why, page, got, f"{detail}；{said}" if said else detail)
-
-    @property
-    def retired(self) -> bool:
-        """闲够久、自己正常退出了。"""
-        return self.used and self.proc.returncode == 0
 
     def close(self) -> None:
         self.sock.close()
@@ -263,16 +292,33 @@ def memory_of(pid: int) -> int:
 # ------------------------------------------------------------------ 几个子进程
 
 
+class _Failure:
+    """一页的一件事是怎么失败的。``scale`` 是当时要多清楚：同样清楚和更清楚的也做不成。"""
+
+    def __init__(self, why: str, scale: float):
+        self.why, self.scale, self.count, self.until = why, scale, 0, 0.0
+
+    def again(self) -> None:
+        self.count += 1
+        self.until = time.monotonic() + min(MAX_PAUSE, PAUSE * 4 ** (self.count - 1))
+
+    def holds(self, scale: float) -> bool:
+        """现在要 ``scale`` 这么清楚的，是不是不用试了。"""
+        if scale < self.scale:
+            return False
+        return time.monotonic() < self.until if self.why == "timeout" else self.count >= MAX_FAILURES
+
+
 class Pool:
     def __init__(self) -> None:
         self._changed = threading.Condition()
         self._idle: List[Worker] = []
-        self._running = 0
-        self._files: Set[str] = set()  # 正在读的文件
-        self._ending = threading.Event()  # 响了：现在在做的、在等的都不做了
-        # 失败过几次：(文件, 页, 做什么) -> 次数；文件 -> 超时、超内存的次数
-        self._failures: "OrderedDict[Tuple, int]" = OrderedDict()
-        self._slow: "OrderedDict[Tuple, int]" = OrderedDict()
+        self._busy: List[Tuple[Optional[str], Optional[int]]] = []  # 正在做的：（文件, 页）
+        self._ending = threading.Event()  # 响了：在做的、在等的都不做了，也不接新的，直到 reopen()
+        # (文件, 做什么, 页) -> 失败过几次
+        self._failures: "OrderedDict[Tuple, List[_Failure]]" = OrderedDict()
+        # 文件 -> 画了 LIMIT 秒还没画完的页是什么时候的事
+        self._slow: "OrderedDict[Tuple, Dict[Optional[int], float]]" = OrderedDict()
 
     def call(
         self,
@@ -287,100 +333,154 @@ class Pool:
     ) -> Result:
         """让子进程做 ``docworker.OPS`` 里的一件事，等到做完。
 
-        ``path`` 是读哪份文件，``page`` 是哪一页（整份的不给）。``remember`` 为假时失败了不记、不重试，
-        由调用方决定怎么办。``limit`` 是一步最多多少秒，默认 ``LIMIT``。子进程没了抛 :class:`WorkerGone`；它说不行抛 :class:`DocError`，
-        没料到的错抛 ``RuntimeError``。
+        ``path`` 是读哪份文件，``page`` 是哪一页（几页或整份的不给）。``remember`` 为假时失败了不记，由调用方决定
+        怎么办。``limit`` 是一步最多多少秒；不给就是屏幕在等，用 ``LIMIT``，超时的规则见文件开头。
+        子进程没了抛 :class:`WorkerGone`；它说不行抛 :class:`DocError`，没料到的错抛 ``RuntimeError``。
         """
-        limit = LIMIT if limit is None else limit
         name = "笔迹" if path is None else Path(path).name
-        file = ("",) if path is None else _identity(path)
-        key = (file, page, op)
+        file = None if path is None else _identity(path)
         remember = remember and path is not None  # 笔迹每次不一样，没有「同一份」
+        screen = remember and limit is None
+        pages = _pages(page, args)
+        scale = float(args.get("scale") or args.get("width") or 0)
         with self._changed:
-            failures = self._failures.get(key, 0)
             stops = (self._ending,) if cancel is None else (self._ending, cancel)
-            if self._slow.get(file, 0) >= SLOW_AFTER:
-                limit = min(limit, SHORT_LIMIT)
-        if failures >= MAX_FAILURES:
-            log.info("docproc：%s 第 %s 页（%s）失败过 %d 次，不再试", name, _human(page), op, failures)
-            raise WorkerGone("known", page)
+            short = screen and self._is_slow(file)
+        if limit is None:
+            limit = min(LIMIT, SHORT_LIMIT) if short else LIMIT
         if path is not None:
             args["path"] = str(path)
         if page is not None:
             args["page"] = page
-        while True:
+        for first in (True, False):
+            if remember:
+                self._refuse_known(name, file, op, pages, scale)
             try:
                 done = self._once(op, args, blob, limit, stops)
+                break
             except WorkerGone as exc:
                 at = page if exc.page is None else exc.page
                 level = logging.INFO if exc.why == "cancelled" else logging.ERROR
                 log.log(level, "docproc：%s 第 %s 页（%s）%s", name, _human(at), op, _explain(exc))
-                with self._changed:
-                    if path is not None and exc.why in ("timeout", "memory"):
-                        _count(self._slow, file)
-                    if remember and exc.why in ("crash", "timeout", "memory"):
-                        failures = _count(self._failures, key)
-                if remember and exc.why == "crash" and failures < MAX_FAILURES:
-                    continue
-                raise WorkerGone(exc.why, at, exc.got, exc.detail) from exc
-            with self._changed:
-                self._failures.pop(key, None)
-            return done
+                if remember and (exc.why in ("crash", "memory") or (exc.why == "timeout" and screen)):
+                    self._failed(file, op, at, exc.why, scale, short)
+                if not (first and exc.why == "crash"):
+                    raise WorkerGone(exc.why, at, exc.got, exc.detail, op) from exc
+        if remember:
+            self._succeeded(file, op, pages, scale)
+        return done
+
+    def _refuse_known(self, name: str, file: Tuple, op: str, pages: Sequence[Optional[int]], scale: float) -> None:
+        with self._changed:
+            for page in pages:
+                for failure in self._failures.get((file, op, page), ()):
+                    if failure.holds(scale):
+                        log.info(
+                            "docproc：%s 第 %s 页（%s）失败过 %d 次（%s），这次不试",
+                            name,
+                            _human(page),
+                            op,
+                            failure.count,
+                            failure.why,
+                        )
+                        raise WorkerGone("known", page, op=op, was=failure.why)
+
+    def _failed(self, file: Tuple, op: str, page: Optional[int], why: str, scale: float, short: bool) -> None:
+        if why == "crash":
+            scale = 0.0  # 崩溃和要多清楚无关
+        with self._changed:
+            known = _recent(self._failures, (file, op, page), [])
+            failure = next((item for item in known if (item.why, item.scale) == (why, scale)), None)
+            if failure is None:
+                failure = _Failure(why, scale)
+                known.append(failure)
+            failure.again()
+            if why == "timeout" and not short:
+                _recent(self._slow, file, {})[page] = time.monotonic()
+
+    def _succeeded(self, file: Tuple, op: str, pages: Sequence[Optional[int]], scale: float) -> None:
+        with self._changed:
+            self._slow.pop(file, None)
+            for page in pages:
+                known = self._failures.pop((file, op, page), None)
+                left = [failure for failure in known or () if failure.scale > scale]
+                if left:
+                    self._failures[(file, op, page)] = left
+
+    def _is_slow(self, file: Tuple) -> bool:
+        since = time.monotonic() - SLOW_FOR
+        return sum(when > since for when in self._slow.get(file, {}).values()) >= SLOW_AFTER
 
     def _once(self, op: str, args: Dict[str, Any], blob: bytes, limit: float, stops: Stops) -> Result:
-        file = args.get("path")
-        worker = self._take(file, stops)
+        doing = (args.get("path"), args.get("page"))
+        worker = self._take(doing, stops)
         keep = False
         try:
-            while True:
+            for _ in range(MAX_VANISHED):
                 if worker is None:
-                    worker = Worker()
+                    worker = Worker(stops)
                 try:
                     done = worker.run(op, args, blob, limit, stops)
                     keep = True
                     return done
-                except WorkerGone:
-                    if not worker.retired:
+                except WorkerGone as exc:
+                    if exc.why != "vanished":
                         raise
-                    worker = None  # 交给它的那一刻它正好闲够了退出，换一个新的
+                    log.info("docproc：子进程 %d 没接这件事就不在了，换一个新的（%s）", worker.proc.pid, exc.detail)
+                    worker, gone = None, exc
                 except (DocError, RuntimeError):
                     keep = True  # 它好好的，只是这件事做不成
                     raise
+            raise WorkerGone("start", detail=gone.detail)
         finally:
             with self._changed:
-                self._running -= 1
-                self._files.discard(file)
-                if keep:
+                self._busy.remove(doing)
+                if keep and self._ending.is_set():
+                    worker.close()
+                elif keep:
                     self._idle.append(worker)
                 self._changed.notify_all()
 
-    def _take(self, file: Optional[str], stops: Stops) -> Optional[Worker]:
+    def _take(self, doing: Tuple[Optional[str], Optional[int]], stops: Stops) -> Optional[Worker]:
         """占一个名额，返回闲着的子进程；要新开的返回 None。"""
         since = time.monotonic()
+        file = doing[0]
         with self._changed:
             while True:
                 if _stopped(stops):
                     raise WorkerGone("cancelled")
-                if file is None or file not in self._files:
+                mine = [busy for busy in self._busy if busy[0] == file]
+                if file is None or (doing not in mine and len(mine) < MAX_PER_FILE):
                     waited = time.monotonic() - since
-                    if self._idle or not self._running or (self._running < MAX_WORKERS and waited >= PATIENCE):
+                    room = len(self._busy) < MAX_WORKERS
+                    if self._idle or not self._busy or (room and waited >= PATIENCE):
                         break
                 # 有人做完会叫醒；另外隔一会儿自己看一眼等够了没有
                 self._changed.wait(PATIENCE / 4)
-            self._running += 1
-            if file is not None:
-                self._files.add(file)
+            self._busy.append(doing)
             return self._idle.pop() if self._idle else None
 
     def close(self) -> None:
-        """结束所有子进程，还在做的马上不做了。以后再用会重新开。"""
+        """结束所有子进程：在做的、排着队的马上不做了，以后来的也不接，直到 :meth:`reopen`。"""
         with self._changed:
             self._ending.set()
-            self._ending = threading.Event()
             idle, self._idle = self._idle, []
             self._changed.notify_all()
         for worker in idle:
             worker.close()
+
+    def reopen(self) -> None:
+        with self._changed:
+            if self._ending.is_set():
+                self._ending = threading.Event()
+
+
+def _pages(page: Optional[int], args: Dict[str, Any]) -> List[Optional[int]]:
+    """这次调用会碰到原件的哪几页；``None`` 是还没到哪一页的时候（打开文件）。"""
+    if page is not None:
+        return [page]
+    several = args.get("pages") or [pair[0] for pair in args.get("pairs") or ()]
+    return [None, *dict.fromkeys(several)]
 
 
 def _identity(path: str | Path) -> Tuple:
@@ -392,12 +492,13 @@ def _identity(path: str | Path) -> Tuple:
     return (str(path), stat.st_mtime_ns, stat.st_size)
 
 
-def _count(table: "OrderedDict[Tuple, int]", key: Tuple) -> int:
-    table[key] = table.get(key, 0) + 1
+def _recent(table: "OrderedDict[Tuple, Any]", key: Tuple, empty: Any) -> Any:
+    """表里的一项，没有就放进 ``empty``；太多时丢掉最久没动过的。"""
+    found = table.setdefault(key, empty)
     table.move_to_end(key)
     while len(table) > MAX_REMEMBERED:
         table.popitem(last=False)
-    return table[key]
+    return found
 
 
 def _human(page: Optional[int]) -> str:
@@ -420,8 +521,13 @@ atexit.register(lambda: _pool.close())
 
 
 def close() -> None:
-    """应用要退出了（或者换存储目录，服务端重开）：不等还没画完的页，不然最多要等到时限。"""
+    """服务端停下（退出，或者换存储目录）：不等还没画完的页，不然最多要等到时限。排在后面的也不再开始。"""
     _pool.close()
+
+
+def reopen() -> None:
+    """服务端启动：:func:`close` 之后重新接活。"""
+    _pool.reopen()
 
 
 def call(op: str, *args: Any, **kwargs: Any) -> Result:

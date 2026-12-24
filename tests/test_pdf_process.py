@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
 import logging
 import os
 import re
@@ -24,7 +25,7 @@ import aiohttp
 import pytest
 
 from tests.test_export import Image, connect, draw, line, pdfium, pypdf, run, until
-from whiteboard import docproc, docs
+from whiteboard import docproc, docs, inkraster
 
 ROOT = Path(__file__).resolve().parents[1]
 BAD = ROOT / "tests" / "fixtures" / "bad-pdf"
@@ -240,6 +241,68 @@ def test_no_process_is_left_behind(app, how, busy):
             os.kill(worker, signal.SIGKILL)
 
 
+@pytest.mark.parametrize("asking", ["one page many times", "several files", "text sizes"])
+def test_quitting_does_not_wait_for_what_is_queued(app, asking):
+    """有页画不完、后面还排着别的时退出：排着的不再开始，不是一件一件等到时限。"""
+
+    async def main():
+        async with visitor(app) as client:
+            boards = [(await upload(client, "hang.pdf"))[1]["board"]["id"] for _ in range(3)]
+            paths = {
+                "one page many times": [f"/api/doc/{boards[0]}/1?w={w}" for w in (320, 400, 640, 1024, 1600, 2400)],
+                "several files": [f"/api/doc/{board}/1?w={w}" for board in boards for w in (400, 640)],
+                "text sizes": [f"/api/doc/{board}/text-sizes" for board in boards],
+            }[asking]
+            waiting = [asyncio.create_task(get(client, path)) for path in paths]
+            await asyncio.sleep(0)
+            await asyncio.to_thread(wait_until, lambda: _seconds_used(children(app.proc.pid)) > 1.5)
+            started = time.monotonic()
+            await asyncio.to_thread(app.stop)
+            for task in waiting:
+                task.cancel()
+            return time.monotonic() - started
+
+    assert run(main()) < 6
+    assert not children(app.proc.pid)
+
+
+def test_a_page_that_hangs_does_not_hold_up_the_other_pages(app):
+    """一页画不完，页面又按几种清晰度要它：同一份 PDF 的别的页不用等到它超时。"""
+
+    async def main():
+        async with visitor(app) as client:
+            board = (await upload(client, "hang.pdf"))[1]["board"]["id"]
+            waiting = [asyncio.create_task(get(client, f"/api/doc/{board}/1?w={w}")) for w in (640, 1600, 2400)]
+            await asyncio.to_thread(wait_until, lambda: _seconds_used(children(app.proc.pid)) > 0.6)
+            started = time.monotonic()
+            assert (await get(client, f"/api/doc/{board}/0?w=640"))[0] == 200
+            assert time.monotonic() - started < 10
+            assert not any(task.done() for task in waiting)
+            for task in waiting:
+                task.cancel()
+
+    run(main())
+
+
+def test_a_pdf_still_opens_after_the_idle_process_was_killed(app):
+    """内存紧张时系统会结束闲着的子进程：下一份 PDF 照常导入，普通白板照常导出图片。"""
+
+    async def main():
+        async with visitor(app) as client:
+            ws, board = await connect(client)
+            await draw(ws, [line("ink", 0, 0, 100, 100)])
+            assert (await upload(client, "crash.pdf"))[0] == 200
+            for again in (lambda: upload(client, "hang.pdf"), lambda: get(client, f"/api/export/{board}?format=png")):
+                for worker in children(app.proc.pid):
+                    os.kill(worker, signal.SIGKILL)
+                await asyncio.to_thread(wait_until, lambda: not children(app.proc.pid))
+                status, body = await again()
+                assert status == 200, body
+
+    run(main())
+    assert "ERROR" not in app.logged()
+
+
 def _seconds_used(pids):
     """这几个进程用了多少处理器时间（秒）。"""
     total = 0.0
@@ -268,8 +331,8 @@ def pool(monkeypatch):
     made.started = []
 
     class Counted(docproc.Worker):
-        def __init__(self):
-            super().__init__()
+        def __init__(self, *args):
+            super().__init__(*args)
             made.started.append(self)
 
     monkeypatch.setattr(docproc, "Worker", Counted)
@@ -277,6 +340,60 @@ def pool(monkeypatch):
     yield made
     made.close()
     wait_until(lambda: all(worker.proc.poll() is not None for worker in made.started), 10)
+
+
+# 子进程里真的 docworker，只是照 faked() 说的，在某件事上先磨蹭、占内存或者死掉
+FAKED = """
+import json, os, pathlib, sys, time
+sys.path[:0] = [{root!r}, {root!r} + "/packages/inksync"]
+from whiteboard import docworker
+
+def wrap(name, real):
+    def op(task, **args):
+        how = json.loads(pathlib.Path({plan!r}).read_text()).get(name, {{}})
+        for page in [args["page"]] if "page" in args else args.get("pages") or [pair[0] for pair in args.get("pairs", ())]:
+            task.at(page)
+            if page in how.get("pages", [page]):
+                time.sleep(how.get("sleep", 0))
+                if how.get("die"):
+                    os._exit(3)
+        if how.get("die") and "blob" in args:
+            os._exit(3)
+        if args.get("scale", 0) > how.get("heavy above", 1e9):
+            hog = b"x" * (400 << 20)
+            time.sleep(30)
+        return real(task, **args)
+    return op
+
+docworker.OPS = {{name: wrap(name, real) for name, real in docworker.OPS.items()}}
+docworker.main()
+"""
+
+
+@pytest.fixture
+def faked(monkeypatch, tmp_path):
+    """``faked(view={"sleep": 0.5})``：接下来子进程画每一页之前先等半秒。每次调用换掉上一次说的。"""
+    plan = tmp_path / "plan.json"
+    code = FAKED.format(root=str(ROOT), plan=str(plan))
+    real = docproc.command
+    monkeypatch.setattr(docproc, "command", lambda fd: [sys.executable, "-c", code, *real(fd)[-3:]])
+
+    def set_plan(**ops):
+        plan.write_text(json.dumps(ops))
+
+    set_plan()
+    return set_plan
+
+
+@pytest.fixture
+def pages5(tmp_path):
+    """五页空白的 PDF。"""
+    pdf = pdfium.PdfDocument.new()
+    for _ in range(5):
+        pdf.new_page(300, 300).close()
+    path = tmp_path / "pages5.pdf"
+    pdf.save(path)
+    return path
 
 
 @pytest.fixture
@@ -308,10 +425,38 @@ def test_a_process_that_retired_is_replaced_without_a_word(pool, good, monkeypat
     assert not [record for record in caplog.records if record.levelno >= logging.WARNING]
 
 
+def test_a_process_that_only_ever_refused_retires_too(pool, good, monkeypatch, tmp_path):
+    """开了子进程，做的第一件事是拒绝一份打不开的 PDF；闲够退出以后，好的 PDF 照常导入。"""
+    monkeypatch.setattr(docproc, "IDLE_SECONDS", 0.05)
+    bad = tmp_path / "bad.pdf"
+    bad.write_bytes(b"%PDF-1.7\nnothing")
+    with pytest.raises(docs.DocError, match="打不开"):
+        docs.probe(bad)
+    pool.started[0].proc.wait(10)
+    assert docs.probe(good)["total"] == 3
+
+
+def test_ink_is_drawn_after_the_idle_process_was_killed(pool):
+    canvas = Image.new("RGBA", (100, 100))
+    for _ in range(2):
+        inkraster.paint_strokes(canvas, [line("a", 10, 10, 90, 90)])
+        pool.started[-1].proc.kill()
+        pool.started[-1].proc.wait()
+    assert canvas.getbbox()
+
+
+def test_ink_that_cannot_be_drawn_does_not_blame_a_pdf(pool, faked):
+    faked(ink={"die": True})
+    with pytest.raises(docs.DocError) as gone:
+        inkraster.paint_strokes(Image.new("RGBA", (100, 100)), [line("a", 10, 10, 90, 90)])
+    assert "笔迹" in str(gone.value) and "PDF" not in str(gone.value)
+
+
 def test_a_page_that_takes_too_long_is_given_up(pool, monkeypatch, caplog):
     monkeypatch.setattr(docproc, "LIMIT", 1.0)
-    with pytest.raises(docs.DocError, match="第 2 页"):
+    with pytest.raises(docs.DocError, match="第 2 页太复杂") as gone:
         docs.render_page(BAD / "hang.pdf", 1, 400)
+    assert "损坏" not in str(gone.value)
     assert pool.started[0].proc.poll() is not None
     assert re.search(r"hang\.pdf 第 2 页（view）太久没有做完", caplog.text)
     docs.render_page(BAD / "hang.pdf", 0, 400)
@@ -349,17 +494,137 @@ def test_one_success_clears_the_count(pool, good, monkeypatch):
     docs.render_page(good, 0, 200)
 
 
-def test_a_file_that_keeps_hanging_gets_less_time(pool, monkeypatch):
+def _render(path, index, width=200):
+    """画一页用了多久、失败了是为什么。"""
+    started = time.monotonic()
+    try:
+        docs.render_page(path, index, width)
+        why = ""
+    except docproc.WorkerGone as exc:
+        why = exc.why
+    return why, time.monotonic() - started
+
+
+def test_a_file_that_keeps_hanging_gets_less_time(pool, faked, pages5, monkeypatch):
     monkeypatch.setattr(docproc, "LIMIT", 1.0)
     monkeypatch.setattr(docproc, "SHORT_LIMIT", 0.2)
-    monkeypatch.setattr(docproc, "MAX_FAILURES", 9)
-    waits = []
-    for _ in range(4):
-        started = time.monotonic()
-        with pytest.raises(docproc.WorkerGone):
-            docs.render_page(BAD / "hang.pdf", 1, 400)
-        waits.append(time.monotonic() - started)
-    assert min(waits[:3]) >= 1.0 > waits[3]
+    faked(view={"sleep": 9})
+    seen = [_render(pages5, index) for index in range(4)]
+    assert [why for why, _ in seen] == ["timeout"] * 4
+    assert min(took for _, took in seen[:3]) >= 1.0 > seen[3][1]
+    # 画成功一页就从头算：接下来慢的那一页有足够的时间
+    faked()
+    assert _render(pages5, 4)[0] == ""
+    faked(view={"sleep": 0.5})
+    assert _render(pages5, 4, 201)[0] == ""
+
+
+def test_a_hurried_file_is_given_time_again_later(pool, faked, pages5, monkeypatch):
+    """时限缩短以后，慢的页一直画不成、也就清不掉：过一会儿自己恢复。"""
+    monkeypatch.setattr(docproc, "LIMIT", 0.6)
+    monkeypatch.setattr(docproc, "SHORT_LIMIT", 0.1)
+    monkeypatch.setattr(docproc, "SLOW_FOR", 3.0)
+    faked(view={"sleep": 9})
+    assert [_render(pages5, index)[0] for index in range(3)] == ["timeout"] * 3
+    faked(view={"sleep": 0.3})
+    assert _render(pages5, 3)[0] == "timeout"
+    monkeypatch.setattr(docproc, "SLOW_FOR", 0.0)  # 过了 SLOW_FOR 秒
+    assert _render(pages5, 4)[0] == ""
+
+
+def test_measuring_text_slowly_costs_the_pages_nothing(pool, faked, pages5, monkeypatch, tmp_path):
+    """大幅图纸：量字号每页都超时，看页、导出 PNG、导出写了字的 PDF 都照常（只是慢）。"""
+    monkeypatch.setattr(docs, "TEXT_LIMIT", 0.2)
+    monkeypatch.setattr(docproc, "SHORT_LIMIT", 0.2)
+    slow = {"sleep": 0.5}
+    faked(text_sizes=slow, view=slow, compare=slow)
+    assert docs.page_text_sizes(pages5, range(5)) == [None] * 5
+    for index in range(5):
+        assert _render(pages5, index)[0] == ""
+    docs.export_pdf(pages5, [line("a", 10, 10, 90, 90)], tmp_path / "out.pdf")
+
+
+def test_exports_are_not_hurried_by_pages_that_took_too_long(pool, faked, pages5, monkeypatch, tmp_path):
+    monkeypatch.setattr(docproc, "LIMIT", 0.3)
+    monkeypatch.setattr(docproc, "SHORT_LIMIT", 0.1)
+    slow = {"sleep": 0.6}
+    faked(view=slow, picture=slow, compare=slow, redraw=slow)
+    assert [_render(pages5, index)[0] for index in range(3)] == ["timeout"] * 3
+    docproc.call("picture", pages5, 0, limit=20, scale=1.0).pixels.image()
+    docproc.call("redraw", pages5, limit=20, pages=[0], out=str(tmp_path / "redrawn.pdf"))
+    docs.export_pdf(pages5, [line("a", 10, 10, 90, 90)], tmp_path / "out.pdf")
+
+
+def test_an_export_that_took_too_long_can_be_tried_again_at_once(pool, faked, pages5):
+    faked(picture={"sleep": 9})
+    for _ in range(3):
+        with pytest.raises(docproc.WorkerGone) as gone:
+            docproc.call("picture", pages5, 0, limit=0.2, scale=1.0)
+        assert gone.value.why == "timeout" and "损坏" not in str(gone.value)
+    faked()
+    docproc.call("picture", pages5, 0, limit=20, scale=1.0).pixels.image()
+
+
+def test_a_page_that_took_too_long_is_tried_again_later(pool, faked, pages5, monkeypatch):
+    """超时不等于坏：先歇一会儿，页面每秒来要也不再画；过了时间再试，画得出来就好了。"""
+    monkeypatch.setattr(docproc, "LIMIT", 0.3)
+    faked(view={"sleep": 9, "pages": [1]})
+    assert _render(pages5, 1, 640)[0] == "timeout"
+    for width in (640, 1600):  # 更清楚的只会更慢
+        with pytest.raises(docproc.WorkerGone) as gone:
+            docs.render_page(pages5, 1, width)
+        assert gone.value.why == "known" and "损坏" not in str(gone.value)
+    assert _render(pages5, 0, 640)[0] == ""
+    faked()
+    assert _render(pages5, 1, 200)[0] == ""  # 低一些的照常画
+    assert _render(pages5, 1, 640)[0] == "known"
+    now = time.monotonic
+    monkeypatch.setattr(docproc.time, "monotonic", lambda: now() + docproc.PAUSE)
+    assert _render(pages5, 1, 640)[0] == ""
+
+
+def test_a_sharp_picture_that_needs_too_much_memory_leaves_the_others(pool, faked, pages5, monkeypatch):
+    """600 dpi 用的内存太多，换成 144 dpi 照样导得出来。"""
+    monkeypatch.setattr(docproc, "MAX_MEMORY", 300 << 20)
+    faked(picture={"heavy above": 4.0})
+    for why in ("memory", "memory", "known"):
+        with pytest.raises(docproc.WorkerGone, match="清晰度") as gone:
+            docproc.call("picture", pages5, 0, limit=20, scale=8.0)
+        assert gone.value.why == why
+    for scale in (2.0, 1.0):
+        docproc.call("picture", pages5, 0, limit=20, scale=scale).pixels.image()
+
+
+def test_a_page_whose_form_crashes_leaves_the_other_pages(pool, faked, pages5, tmp_path):
+    """几页一起做的事，崩了只记那一页：别的页的表单照样现画。"""
+    faked(redraw={"die": True, "pages": [1]})
+    out = str(tmp_path / "redrawn.pdf")
+    for why in ("crash", "known"):
+        with pytest.raises(docproc.WorkerGone) as gone:
+            docproc.call("redraw", pages5, limit=20, pages=[0, 1], out=out)
+        assert (gone.value.why, gone.value.page) == (why, 1)
+    docproc.call("redraw", pages5, limit=20, pages=[0, 2], out=out)
+
+
+def test_nothing_new_starts_after_closing(pool, good):
+    docs.render_page(good, 0, 200)
+    pool.close()
+    with pytest.raises(docproc.WorkerGone) as gone:
+        docs.render_page(good, 0, 200)
+    assert gone.value.why == "cancelled"
+    assert docs.page_text_sizes(good, [0, 2]) == [None, None]
+    assert len(pool.started) == 1
+    pool.reopen()  # 换存储目录：服务端在同一个进程里重开
+    docs.render_page(good, 0, 200)
+
+
+@pytest.mark.parametrize("args", [[], ["x", "y"], ["99", "600"]])
+def test_starting_the_worker_by_hand_says_why_not(args):
+    done = subprocess.run(
+        [sys.executable, str(ROOT / "run.py"), "--pdf-worker", *args], capture_output=True, text=True, timeout=30
+    )
+    assert done.returncode == 1
+    assert "不能单独运行" in done.stderr and "Traceback" not in done.stderr
 
 
 def test_a_page_that_hangs_does_not_hold_up_other_files(pool, good, monkeypatch):

@@ -8,12 +8,12 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, AsyncIterator, Dict, Tuple
+from typing import Any, AsyncIterator, Dict, Optional, Tuple
 from weakref import WeakValueDictionary
 
 from aiohttp import web
 
-from .. import doc_pages, models
+from .. import doc_pages, docproc, models
 from ..hub import Hub
 from .access import require
 from .common import HUB_KEY, log, read_body
@@ -26,16 +26,21 @@ RENDER_TOTAL = 4
 
 
 class RenderSlots:
-    """渲染时占着的名额：``async with slots.of(原件的路径)``。"""
+    """渲染时占着的名额：``async with slots.of(原件的路径, 哪一页)``。
+
+    同一页要好几种清晰度时一张一张来，只占一个名额：画不动的一页不会占满这份原件的，别的页照常画。
+    """
 
     def __init__(self) -> None:
         self._total = asyncio.Semaphore(RENDER_TOTAL)
-        self._each: "WeakValueDictionary[str, asyncio.Semaphore]" = WeakValueDictionary()
+        self._files: "WeakValueDictionary[str, asyncio.Semaphore]" = WeakValueDictionary()
+        self._pages: "WeakValueDictionary[Tuple, asyncio.Semaphore]" = WeakValueDictionary()
 
     @asynccontextmanager
-    async def of(self, path: Path) -> AsyncIterator[None]:
-        mine = self._each.setdefault(str(path), asyncio.Semaphore(RENDER_LIMIT))
-        async with mine, self._total:
+    async def of(self, path: Path, page: Optional[int] = None) -> AsyncIterator[None]:
+        one = self._pages.setdefault((str(path), page), asyncio.Semaphore(1))
+        mine = self._files.setdefault(str(path), asyncio.Semaphore(RENDER_LIMIT))
+        async with one, mine, self._total:
             yield
 
 
@@ -151,7 +156,7 @@ async def handle_doc_stage_page(request: web.Request) -> web.Response:
     except ValueError as exc:
         raise web.HTTPBadRequest(text="页码不对") from exc
     try:
-        async with request.app[RENDER_KEY].of(path):
+        async with request.app[RENDER_KEY].of(path, index):
             body, content_type = await asyncio.to_thread(docs.render_page, path, index, width)
     except docs.DocError as exc:
         raise web.HTTPNotFound(text=str(exc)) from exc
@@ -321,7 +326,7 @@ async def handle_doc_page(request: web.Request) -> web.StreamResponse:
         return web.Response(status=304, headers={"ETag": etag})
 
     try:
-        async with request.app[RENDER_KEY].of(path):
+        async with request.app[RENDER_KEY].of(path, index):
             body, content_type = await asyncio.to_thread(docs.cached_page, path, index, width)
     except docs.DocError as exc:
         raise web.HTTPNotFound(text=str(exc)) from exc
@@ -347,7 +352,7 @@ async def doc_thumb(app: web.Application, board_id: str):
     if path is None:
         return None
     try:
-        async with app[RENDER_KEY].of(path):
+        async with app[RENDER_KEY].of(path, 0):
             return await asyncio.to_thread(docs.render_page, path, 0, 420)
     except Exception as exc:  # noqa: BLE001 - 封面画不出来不影响选板
         log.warning("文档板封面渲染失败 %s：%s", board_id, exc)
@@ -355,12 +360,11 @@ async def doc_thumb(app: web.Application, board_id: str):
 
 
 async def stop_reading(_app: web.Application) -> None:
-    from .. import docproc
-
     docproc.close()
 
 
 def setup(app: web.Application) -> None:
+    docproc.reopen()  # 换存储目录时服务端在同一个进程里重开，上一次停下时关掉了
     app.on_shutdown.append(stop_reading)
     app[RENDER_KEY] = RenderSlots()
     app[TEXT_SIZE_KEY] = {}

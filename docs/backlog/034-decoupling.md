@@ -161,7 +161,8 @@ A1 到 A3 平时就会碰到，和离线丢字改的是同一批文件，所以�
 - 2026-12-24：第 13 条做了 pdfium 的部分（`claude/pdfium-process`，033 的 B1）。读原件、画页面、量字号、把笔迹画成图、
   现画表单域的外观、核对导出的页，全在子进程里做：`docworker.py` 是子进程，`docproc.py` 是应用这边（开、限时、限内存、重开、
   记住老是失败的页）。坏 PDF 不再拖垮应用，应用自己的进程里不加载 pdfium。
-  「取消」在接口里已经有了：`docproc.call(…, cancel=threading.Event())`，响了就结束子进程；应用退出时用的也是它。
+  画得慢的正常图纸、闲着时没了的子进程、高清晰度才放不下的扫描件都不算坏文件，规则写在 `docproc.py` 开头和 `docs/protocol.zh-CN.md`。
+  「取消」在接口里已经有了：`docproc.call(…, cancel=threading.Event())`，响了就结束子进程。服务端停下时 `docproc.close()` 之后不再接新的，换存储目录重开时 `reopen()`。
   还剩下的：
   - 整个导出流程（pypdf 写 PDF、拼压缩包、图片原件）搬进子进程：`docworker.OPS` 里加一个函数，笔迹和选项当参数，
     写到调用方给的路径，每页 `task.at`、`task.give` 报进度。现在导出 PDF 时应用自己的进程仍要用 pypdf 读原件，

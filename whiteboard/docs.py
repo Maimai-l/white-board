@@ -212,7 +212,7 @@ def page_text_sizes(path: str | Path, indices: Sequence[Optional[int]]) -> List[
             try:
                 sizes = docproc.call("text_sizes", path, remember=False, limit=TEXT_LIMIT, pages=pages).got
             except docproc.WorkerGone as exc:
-                if exc.why == "start":
+                if exc.why in ("start", "cancelled"):
                     break
                 sizes = exc.got
             for slot, size in zip(slots, sizes):

@@ -450,8 +450,11 @@ class _Forward(logging.Handler):
 
 
 def main() -> None:
-    fd, idle = int(sys.argv[2]), float(sys.argv[3])
-    sock = socket.socket(fileno=fd)
+    try:
+        fd, idle = int(sys.argv[2]), float(sys.argv[3])
+        sock = socket.socket(fileno=fd)
+    except (IndexError, ValueError, OSError):
+        raise SystemExit(f"{FLAG} 由应用自己启动，读 PDF 用，不能单独运行。启动白板时去掉这个参数") from None
     _live_and_die_with_the_app()
     root = logging.getLogger()
     root.setLevel(logging.INFO)
@@ -475,6 +478,7 @@ def main() -> None:
 
 
 def _answer(sock: socket.socket, request: Dict[str, Any], blob: bytes) -> None:
+    send(sock, {"taken": True})  # 在这之前没了的，应用换一个子进程重做，不算这份文件的错
     task = Task(lambda message: send(sock, message))
     args = request["args"]
     if blob:
