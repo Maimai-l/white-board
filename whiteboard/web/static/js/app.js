@@ -44,6 +44,7 @@ import { MacHover } from "./mac-hover.js";
 import { TextTool } from "./text-tool.js";
 import { shellCommand } from "/inksync/shell.js";
 import { EDIT_REPORT_MS, VIEW_REPORT_MS, deviceName, devicePlace, viewForRect } from "./devices.js";
+import { contentBounds } from "/inksync/exporter.js";
 import { MAX_SCALE, MIN_SCALE } from "/inksync/viewport.js";
 
 export { reportError };
@@ -93,7 +94,7 @@ const NOT_SYNCED_MS = 10000;
 const NOT_SYNCED = {
   denied: "在 Mac 上打开原来的白板后将自动重试",
   locked: "白板解除只读后将自动重试",
-  deleted: "那块白板已经彻底删除",
+  deleted: "原来的白板已永久删除",
 };
 // 文档板上手指按住一页多久弹出页面菜单（毫秒），和白板库里长按卡片一样
 const PAGE_HOLD_MS = 500;
@@ -217,7 +218,7 @@ class App extends InkPad {
       if (this.lostMessage) this.lostMessage();
       this.lostMessage = null;
     } else if (!this.lostTimer) {
-      this.lostTimer = setTimeout(() => this.sayMacIsLost(["找不到 Mac", "写的内容会在连上后同步"]), LOST_NOTICE_MS);
+      this.lostTimer = setTimeout(() => this.sayMacIsLost(["找不到 Mac", "重新连接后将自动同步"]), LOST_NOTICE_MS);
     }
   }
 
@@ -395,7 +396,7 @@ class App extends InkPad {
 
   /** 插入或删除空白页（服务端整块换掉白板，所有设备马上看到）。 */
   async changePages(action, page) {
-    const failed = action === "delete" ? "没能删除空白页" : "没能插入空白页";
+    const failed = action === "delete" ? "无法删除空白页" : "无法插入空白页";
     try {
       const response = await fetch(`/api/board/${encodeURIComponent(this.state.id)}/pages`, {
         method: "POST",
@@ -587,8 +588,47 @@ class App extends InkPad {
     else setTimeout(this.reportViewSoon, 1000); // 没发出去（连接正在重连）：过一会儿再报
   }
 
+  // ------------------------------------------------------------ 摆视野时让出顶栏
+
+  /** Mac 的顶栏盖住画布顶上多高（屏幕像素）。触摸设备没有顶栏，是 0。 */
+  barHeight() {
+    const bar = document.getElementById("topbar");
+    return bar ? bar.offsetHeight : 0;
+  }
+
   /**
-   * 跳到另一台设备正在看的地方：它看到的整块都放进自己的屏幕，居中。它在看别的白板时先打开那块，
+   * 打开一块白板时视野摆在哪。inksync 只知道画布有多大，不知道顶上盖着顶栏，所以摆好之后在这里让出来
+   * （docs/backlog/033-silent-data-loss.md 的 C10）。这台设备上看过的回到上次的地方，不动。
+   */
+  restoreView(boardId) {
+    super.restoreView(boardId);
+    if (this.views.get(boardId)) return;
+    if (this.state.limits || this.state.layers.length) this.viewport.y += this.barHeight(); // 停在页首
+    else if (this.role !== "ipad") this.fitBelowBar(contentBounds(this.state));
+  }
+
+  /** 回到内容。 */
+  fit(options = {}) {
+    super.fit(options);
+    const limits = this.state.limits;
+    if (!limits) this.fitBelowBar(contentBounds(this.state));
+    else if (limits.y1 !== undefined) this.fitBelowBar(limits); // 整份文档放进来
+    else {
+      this.viewport.y += this.barHeight(); // 停在页首
+      this.clampView();
+    }
+  }
+
+  /** 把一块地方整个放进顶栏下面那一截画布里。 */
+  fitBelowBar(bounds) {
+    const bar = this.barHeight();
+    if (!bar || !bounds) return;
+    this.viewport.fit(bounds, this.renderer.viewW, this.renderer.viewH - bar);
+    this.viewport.y += bar;
+  }
+
+  /**
+   * 跳到另一台设备正在看的地方：它看到的整块都放进自己的屏幕（Mac 上是顶栏下面那一截），居中。它在看别的白板时先打开那块，
    * 到了再跳；开着白板库（例如在设置里点的）时先关掉白板库。用户 2026-12-17：在设置里点「前往」没反应、
    * 浏览器在看别的白板时只显示「没有在看」，跳不过去。
    */
@@ -605,7 +645,9 @@ class App extends InkPad {
       this.jumpQueued = false;
       const latest = (this.devices.find((one) => one.id === id) || device).view || view;
       if (latest.board !== this.state.id) return;
-      this.animateView(viewForRect(latest, this.renderer.viewW, this.renderer.viewH, MIN_SCALE, MAX_SCALE));
+      const bar = this.barHeight();
+      const target = viewForRect(latest, this.renderer.viewW, this.renderer.viewH - bar, MIN_SCALE, MAX_SCALE);
+      this.animateView({ ...target, y: target.y + bar });
     };
     if (!this.ui.gallery && !this.justArrived) {
       go();
@@ -719,7 +761,7 @@ class App extends InkPad {
       reportError("app.importPdf 上传失败", { name: file.name, size: file.size, message: String(err) });
     }
     if (!staged) {
-      notice.update(`打不开 ${file.name}`, "close", 6000);
+      notice.update(`无法打开 ${file.name}`, "close", 6000);
       return;
     }
     await this.importStaged(staged, folder, notice);
@@ -750,17 +792,17 @@ class App extends InkPad {
       });
       if (!response.ok) {
         reportError("app.importStaged 建板没做成", { name, status: response.status, message: (await response.text()).slice(0, 200) });
-        this.ui.message(`打不开 ${name}`, "close", 6000);
+        this.ui.message(`无法打开 ${name}`, "close", 6000);
         return;
       }
     } catch (err) {
       reportError("app.importStaged 建板请求失败", { name, message: String(err) });
-      this.ui.message(`打不开 ${name}`, "close", 6000);
+      this.ui.message(`无法打开 ${name}`, "close", 6000);
       return;
     }
     notice();
     if (staged.total > staged.pages.length) {
-      this.ui.message([`只能从前 ${staged.pages.length} 页里选`, "把 PDF 拆成几份分别导入"], "info", 10000);
+      this.ui.message([`只能选择前 ${staged.pages.length} 页`, "将 PDF 拆分后分别导入"], "info", 10000);
     }
   }
 
@@ -790,8 +832,8 @@ class App extends InkPad {
       reportError("app.importDoc 上传文件失败", { name: file.name, size: file.size, message: String(err) });
       failed = true;
     }
-    if (failed) done.update(`打不开 ${file.name}`, "close", 6000);
-    else if (partial) done.update([`只导入了前 ${partial} 页`, "把 PDF 拆成几份分别导入"], "info", 10000);
+    if (failed) done.update(`无法打开 ${file.name}`, "close", 6000);
+    else if (partial) done.update([`只导入了前 ${partial} 页`, "将 PDF 拆分后分别导入"], "info", 10000);
     else done();
   }
 
@@ -826,8 +868,7 @@ class App extends InkPad {
   showExportArea(bounds) {
     const saved = { scale: this.viewport.scale, x: this.viewport.x, y: this.viewport.y };
     // 上面有按钮条（Mac 上还有顶栏），四周多留一些，页框不会钻到它们底下
-    const bar = document.getElementById("topbar");
-    this.viewport.fit(bounds, this.renderer.viewW, this.renderer.viewH, 80 + (bar ? bar.offsetHeight : 0));
+    this.viewport.fit(bounds, this.renderer.viewW, this.renderer.viewH, 80 + this.barHeight());
     this.clampView();
     this.renderer.requestFull();
     return saved;
@@ -899,7 +940,7 @@ class App extends InkPad {
     const pad = createInkPad(body, { space, board: board.id, readonly: true, role: this.role });
     pad.on("error", ({ reason }) => {
       reportError("app.viewAppBoard 打不开应用的白板", { space, board: board.id, reason: String(reason) });
-      title.textContent = "打不开这块白板";
+      title.textContent = "无法打开这块白板";
     });
     addEventListener("keydown", onKey, true);
     this.appViewer = { pad, close };

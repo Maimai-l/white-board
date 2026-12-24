@@ -19,8 +19,11 @@ def visible(page):
 
 
 def assert_shows(page, other):
-    """``page`` 现在看到的范围把 ``other`` 整块装下、中心对齐，至少有一边正好贴住。"""
+    """``page`` 现在看到的范围（Mac 上不算顶栏盖住的那一条）把 ``other`` 整块装下、中心对齐，至少有一边正好贴住。"""
     mine = visible(page)
+    bar = page.locator("#topbar")
+    if bar.count():
+        mine["y0"] += bar.bounding_box()["height"] * (mine["y1"] - mine["y0"]) / page.viewport_size["height"]
     for a, b in (("x0", "x1"), ("y0", "y1")):
         assert abs((mine[a] + mine[b]) / 2 - (other[a] + other[b]) / 2) < 2, (mine, other)
     width = (mine["x1"] - mine["x0"]) / (other["x1"] - other["x0"])

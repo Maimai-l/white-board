@@ -48,3 +48,15 @@
   Sparkle 的设置（上次检查时间、自动下载）由系统按用户保存，不随 `HOME` 走：同一台机器上一小时内（正式版一天内）不会检查第二次，
   正式版也不会自己下载。脚本用启动参数临时指定（`-SUAutomaticallyUpdate YES`、`-SULastCheckTime` 加 XML plist 写法的日期），
   应用会忽略不认识的参数。
+- **在测试 Mac 上编译 iPad 外壳**（需求会话 2026-12-24 试过）：在 `~/projects/whiteboard/.wt/xcode` 里，xcodegen 在 `.wt/tmp/tools/xcodegen`。
+  iOS 18.2 模拟器也装好了，带图标的真机版和模拟器版都能编译（工程 `WhiteboardShell.xcodeproj`，scheme `Whiteboard`）。
+  没有签名，`ldid` 还没有装，所以能发给用户的安装包仍由 CI 打。模拟器第一次启动约两分半。
+- **在模拟器里跑外壳，不能让它自己找 Mac**（2026-12-24 踩过）：它会找到同一网络里用户自己的 Mac，打开用户真实的白板。
+  先在测试 Mac 上起自己的服务，启动外壳时用参数把地址和来源都定死，再打开：
+  `xcrun simctl launch booted local.whiteboard.shell -mac.host 127.0.0.1 -mac.port <端口> -mac.source wbtest -shell_source wbtest`。
+  来源不是 `whiteboard`，自己的服务没开时它也不会改连别的 Mac。这几个参数是照 `ShellSettings` 的键写的，还没有试过：
+  第一次用时先看服务端日志，确认连进来的是自己这份，再点屏幕上的东西。万一打开了别人的白板，什么都不要点，马上关掉模拟器。
+- **模拟器里的程序读不到 `~/projects` 下的文件**：测试数据要打进 App 里。
+- **在测试 Mac 上用 cargo 下依赖常报 504**（配的是 rsproxy.cn）：给命令加 `--config` 临时换成清华的 crates.io-index，不改全局配置。
+- **清理 `.wt/tmp` 时留着 `pdfproto`**：032 在 iPad 上导出 PDF 的原型，开工前要用。
+- **测试 Mac 的 `/etc/hosts` 有一段有意屏蔽苹果更新服务器**，模拟器组件也从那里下。不要自己改它，也不要绕过；要放开先问用户。

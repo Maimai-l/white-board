@@ -159,7 +159,7 @@ def test_ink_for_a_board_deleted_for_good_is_not_dropped_silently(browser, serve
     mac.wait_for_function("(id) => !__t.boards().some((one) => one.id === id)", arg=old)
     go_online(ipad)
     wait_board(ipad, new)
-    ipad.wait_for_selector(f'{UNSENT}:has-text("那块白板已经彻底删除")')
+    ipad.wait_for_selector(f'{UNSENT}:has-text("原来的白板已永久删除")')
 
 
 # ----------------------------------------------------- 写到一半换了白板（A1）

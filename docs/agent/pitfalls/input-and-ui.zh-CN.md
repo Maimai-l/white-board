@@ -49,3 +49,5 @@
   加新的对话框、面板、工具栏按钮时在 `ipad-half`、`ipad-third` 两个尺寸下摆一遍。笔具盘停在一侧时，弹层放不下就盖在它上面。
 - **`left: 50%` 加 `translate: -50%` 的绝对定位块，最宽只有窗口的一半**：里面的字在窄窗口里会提前折成好几行。
   左右都定住（`left: 16px; right: 16px`）再居中。
+- **inksync 的视野按整块画布算，Mac 的顶栏盖着顶上 52**：加「把视野摆到某处」的功能时用 `app.js` 的 `barHeight()`、`fitBelowBar()`
+  让出来，测试在 `tests/e2e/test_under_the_bar.py`。
