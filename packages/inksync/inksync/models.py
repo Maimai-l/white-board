@@ -42,6 +42,8 @@ TEXT_TOOL = "text"
 MAX_TEXT_CHARS = 200_000
 MIN_FONT_SIZE = 1.0
 MAX_FONT_SIZE = 4000.0
+MIN_LINE_SPACING = 1.0
+MAX_LINE_SPACING = 20000.0
 MIN_TEXT_BOX = 1.0
 
 MAX_POINTS_PER_STROKE = 20000
@@ -540,7 +542,8 @@ def sanitize_text(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """校验文字框。和笔画同样的原则：坏数据丢掉或换成默认值，不抛错。
 
     字段（docs/format.md「文字框」）：``p`` 是框的两个角 ``[x0, y0, 0, x1, y1, 0]``；
-    ``x`` 是字（换行符是硬换行）；``fs`` 是字号（世界单位）；``b`` 是粗体的区间
+    ``x`` 是字（换行符是硬换行）；``fs`` 是字号（世界单位）；``lh`` 是行距（世界单位），
+    没有就按字号；``b`` 是粗体的区间
     ``[起, 止, ...]``；``br`` 是最后排版的设备算出的自动换行位置，导出照它分行。
     ``b`` 和 ``br`` 按 UTF-16 数，不是 Python 的下标：要切 ``x`` 先换算（whiteboard/textpdf.py）。"""
     stroke_id = raw.get("id")
@@ -578,6 +581,9 @@ def sanitize_text(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         "x": text,
         "fs": clamp(float(size), MIN_FONT_SIZE, MAX_FONT_SIZE),
     }
+    spacing = raw.get("lh")
+    if is_number(spacing) and MIN_LINE_SPACING <= spacing <= MAX_LINE_SPACING:
+        stroke["lh"] = float(spacing)  # 不合法的不夹到范围里：行距错得离谱，不如照字号来
     length = utf16_length(text)
     bold = _offsets(raw.get("b"), length, pairs=True)
     if bold:

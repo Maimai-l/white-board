@@ -20,17 +20,19 @@
 import { el, isComposing, uid } from "/inksync/util.js";
 import {
   BOLD_WEIGHT,
-  LINE_HEIGHT,
   PAD_X,
   PAD_Y,
   TEXT_FONT,
+  baselineAt,
   fillRuns,
   isText,
   measureAuto,
   measureBreaks,
+  rowHeight,
   textBBox,
   textLayout,
   textFrame,
+  textLines,
   wellFormed,
 } from "/inksync/text.js";
 import { reportError, reportNote } from "/inksync/report.js";
@@ -38,6 +40,7 @@ import { transformStroke } from "/inksync/selection.js";
 import { strokeBBox } from "/inksync/stroke.js";
 import { mergeBox, mergeText, sameBox } from "/inksync/textmerge.js";
 import { SIZE_STEPS, TEXT_COLORS, TextFormatBar } from "./text-format.js";
+import { firstLine, frameOn, reachRow, resizedOnLine, rowsOf, ruleAt, topOn, withoutBlankEnds } from "./text-rules.js";
 
 const SVG = "http://www.w3.org/2000/svg";
 // 移动不到这么多屏幕像素算点了一下
@@ -207,7 +210,8 @@ export class TextTool {
     this.next = {};
     this.idle = null;
     this.idleTimer = 0;
-    this.lines = null; // 页面上原有的字在哪里、多大：{ board, pages: 原件的页 → 段的数组，正在取、没取到的是 null }
+    // 页面上原有的字和答题横线（服务端的 page_marks）：{ board, pages: 原件的页 → { lines, rules }，正在取、没取到的是 null }
+    this.marks = null;
     // 选中（没在编辑）的文字框 id：显示蓝框、八个把手和格式条
     this.selected = null;
     this.syncTimer = 0;
@@ -239,8 +243,8 @@ export class TextTool {
     app.on("synced", () => {
       this.onBoardChange();
       // 断线时没取到的页，连上了再取
-      if (this.lines) for (const [source, lines] of this.lines.pages) if (!lines) this.lines.pages.delete(source);
-      if (this.active) this.loadLinesInView();
+      if (this.marks) for (const [source, marks] of this.marks.pages) if (!marks) this.marks.pages.delete(source);
+      if (this.active) this.loadMarksInView();
     });
     app.on("rebased", ({ id, from, to }) => {
       const session = this.session;
@@ -254,7 +258,7 @@ export class TextTool {
       this.idle = null;
       this.select(null);
       // 看得到的几页先取：量整份的要是先开始，它们得等一秒多
-      if (this.active) this.loadLinesInView();
+      if (this.active) this.loadMarksInView();
       if (this.active) this.loadDocSizes();
       this.auditSoon();
     });
@@ -308,10 +312,7 @@ export class TextTool {
       spellcheck: "false",
       hidden: "",
     });
-    Object.assign(this.editor.style, {
-      fontFamily: TEXT_FONT,
-      lineHeight: String(LINE_HEIGHT),
-    });
+    this.editor.style.fontFamily = TEXT_FONT;
     this.frame = el("div", { class: "text-frame", hidden: "" });
     this.locks = el("div", { class: "text-locks" });
     this.selFrame = el("div", { class: "text-selection", hidden: "" }, HANDLES.map((name) => el("i", { class: `text-handle h-${name}` })));
@@ -331,7 +332,9 @@ export class TextTool {
       // 回车：只换行，不让浏览器包一层 <div>
       if (event.inputType === "insertParagraph") {
         event.preventDefault();
-        if (this.fits("\n")) document.execCommand("insertLineBreak");
+        if (!this.fits("\n")) return;
+        document.execCommand("insertLineBreak");
+        this.eatBlankRow();
       }
       // 只收纯文字：拖进来的、富文本格式都不要
       if (event.inputType === "insertFromDrop") event.preventDefault();
@@ -368,6 +371,8 @@ export class TextTool {
       } else if (meta && event.key.toLowerCase() === "b") {
         event.preventDefault();
         this.toggleBold();
+      } else if (!meta && !event.shiftKey && !event.altKey && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+        if (this.stepLine(event.key === "ArrowDown" ? 1 : -1)) event.preventDefault();
       }
     });
     editor.addEventListener("focusout", (event) => {
@@ -375,6 +380,7 @@ export class TextTool {
       const next = event.relatedTarget;
       if (next && this.layer.contains(next)) return;
       setTimeout(() => {
+        if (this.drag && this.drag.mode === "line") return; // 正按在同一排的另一条横线上，松手接着写
         if (this.session && document.activeElement !== this.editor && !this.layer.contains(document.activeElement)) {
           // Mac：点了界面上别的东西，框留在选中的样子（写完才显示框），换成笔、橡皮时再取消
           this.finish(this.desk);
@@ -403,7 +409,7 @@ export class TextTool {
     this.next = {};
     this.idle = null;
     // 看得到的几页先取：量整份的要是先开始，它们得等一秒多
-    if (this.active) this.loadLinesInView();
+    if (this.active) this.loadMarksInView();
     if (this.active) this.loadDocSizes();
     if (!this.active) {
       this.cancelDrag();
@@ -492,7 +498,7 @@ export class TextTool {
     if (!this.active) return;
     clearTimeout(this.idleTimer);
     this.idleTimer = setTimeout(() => {
-      if (this.active) this.loadLinesInView();
+      if (this.active) this.loadMarksInView();
       if (!this.desk) return;
       this.idle = null;
       if (this.active && !this.session && !this.selected) this.renderSelection();
@@ -513,7 +519,7 @@ export class TextTool {
       if (!isText(stroke) || stroke.id === excludeId || !stroke.x) continue;
       const b = textBBox(stroke);
       const fs = stroke.fs || 18;
-      const lh = fs * LINE_HEIGHT;
+      const lh = rowHeight(stroke);
       let d = Infinity;
       if (y >= b.y1 - fs * PAD_Y && y <= b.y1 + 1.5 * lh && x >= b.x0 - 2 * fs && x <= b.x1) d = y - b.y1;
       else if (x >= b.x1 - fs * PAD_X && x <= b.x1 + 3 * fs && y >= b.y0 && y <= b.y1) d = x - b.x1;
@@ -528,10 +534,10 @@ export class TextTool {
   /** 2. 文档板的页面上，point 旁边原有的字多大；附近没有字、还没取回来是 null。 */
   sizeNear(point) {
     const page = this.app.docPageNear(point);
-    const lines = page && this.linesOn(page);
-    if (!lines) return null;
+    const marks = page && this.marksOn(page);
+    if (!marks) return null;
     const sheet = this.sheetOf(page);
-    const size = sizeBeside(lines, point[0] - sheet.x, point[1] - sheet.y);
+    const size = sizeBeside(marks.lines, point[0] - sheet.x, point[1] - sheet.y);
     return size === null ? null : Math.round(size * 2) / 2;
   }
 
@@ -546,52 +552,187 @@ export class TextTool {
     return doc.src ? doc.src[page.index] : page.index;
   }
 
-  /** 这一页上原有的字（sizeBeside 的 lines）；空白页、图片没有字，还没取回来是 null。 */
-  linesOn(page) {
+  /** 这一页上原有的字和横线；空白页、图片什么都没有，还没取回来是 null。 */
+  marksOn(page) {
     const source = this.sourceOf(page);
-    if (source === null) return [];
-    return (this.lines && this.lines.board === this.app.state.id && this.lines.pages.get(source)) || null;
+    if (source === null) return { lines: [], rules: [] };
+    return (this.marks && this.marks.board === this.app.state.id && this.marks.pages.get(source)) || null;
   }
 
   /**
-   * 屏幕上看得到的页（上、中、下三处）的字先取回来，点下去时就不用等。一页一页地取：几百页的文档
+   * 屏幕上看得到的页（上、中、下三处）的字和横线先取回来，点下去时就不用等。一页一页地取：几百页的文档
    * 一次全取有几 MB，还要等十几秒。
    */
-  loadLinesInView() {
+  loadMarksInView() {
     const { viewW, viewH } = this.app.renderer;
-    for (const at of [0.5, 0, 1]) this.loadLines(this.app.docPageNear(this.app.viewport.toWorld(viewW / 2, viewH * at)));
+    for (const at of [0.5, 0, 1]) this.loadMarks(this.app.docPageNear(this.app.viewport.toWorld(viewW / 2, viewH * at)));
   }
 
-  async loadLines(page) {
+  async loadMarks(page) {
     const source = page ? this.sourceOf(page) : null;
     if (source === null) return;
     const board = this.app.state.id;
-    if (!this.lines || this.lines.board !== board) this.lines = { board, pages: new Map() };
-    const { pages } = this.lines;
+    if (!this.marks || this.marks.board !== board) this.marks = { board, pages: new Map() };
+    const { pages } = this.marks;
     if (pages.has(source)) return;
     pages.set(source, null);
     try {
       const response = await fetch(`/api/doc/${encodeURIComponent(board)}/${source}/text`);
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      pages.set(source, (await response.json()).lines);
+      pages.set(source, await response.json());
       this.onMeasured();
     } catch (err) {
       // 取不到就用整页的字号，写字不受影响；重新连上以后再取
-      reportError("text-tool.loadLines", err);
+      reportError("text-tool.loadMarks", err);
     }
   }
 
-  /** 页面上的字刚量好：正在打的字换行的地方、刚点出来还没打字的框的字号，可能要跟着变。 */
+  /** 页面上的字刚量好：正在打的字换行的地方、刚点出来还没打字的框的字号和位置，可能要跟着变。 */
   onMeasured() {
     const { session } = this;
-    if (!session || !session.auto) return;
-    if (session.touched) this.onInput();
-    else if (session.clicked) {
-      const { fs } = this.contextStyle(session.clicked);
-      session.stroke = { ...session.stroke, fs, p: this.clickedFrame(session.clicked, fs) };
+    if (!session) return;
+    if (session.touched) {
+      if (session.auto) this.onInput();
+    } else if (session.clicked && !this.composing) {
+      const fs = session.picked || this.contextStyle(session.clicked).fs;
+      const landing = this.landing(session.clicked, fs);
+      if (this.writeOn(landing.rule)) return;
+      const { aw, lh, ...stroke } = session.stroke;
+      session.stroke = { ...stroke, fs, ...landing.shape };
+      session.auto = !!session.stroke.aw;
+      session.seated = !!landing.rule;
       this.place();
       this.renderSelection();
     }
+  }
+
+  // ------------------------------------------------------------------ 答题横线（text-rules.js）
+
+  /** point 所在那一页的 ``{ sheet, marks }``；不是文档板、还没取回来是 null。 */
+  marksNear(point) {
+    const page = this.app.docPageNear(point);
+    const marks = page && this.marksOn(page);
+    return marks ? { sheet: this.sheetOf(page), marks } : null;
+  }
+
+  /** 点一下出来的字放在哪里：``rule`` 是坐在哪条横线上（没有是 null），``shape`` 是框的 ``p`` 和 ``lh`` 或 ``aw``。 */
+  landing(point, fs) {
+    const near = this.marksNear(point);
+    const found = near && ruleAt(near.marks, point[0] - near.sheet.x, point[1] - near.sheet.y, fs);
+    if (!found) return { rule: null, shape: { p: this.clickedFrame(point, fs), aw: 1 } };
+    const { x, y } = near.sheet;
+    const rule = { ...found, left: found.left + x, right: found.right + x, ys: found.ys.map((at) => at + y) };
+    if (rule.gap) return { rule, shape: frameOn(rule, fs) };
+    const p = this.clickedFrame([Math.max(point[0], rule.left), point[1]], fs);
+    const top = topOn(rule.ys[rule.index], { fs });
+    return { rule, shape: { p: [p[0], top, 0, p[3], top + p[4] - p[1], 0], aw: 1 } };
+  }
+
+  /** 这一排横线上已经有一个文字框：接着它写到 ``rule`` 的那条线，返回 true。点的那条在两个框中间时接上面的。 */
+  writeOn(rule) {
+    if (!rule || !rule.gap) return false;
+    let best = null;
+    const reach = [rule.left, rule.ys[0] - rule.gap, rule.right, rule.ys[rule.ys.length - 1] + rule.gap];
+    for (const stroke of this.app.state.near(...reach, 0)) {
+      const first = isText(stroke) ? firstLine(stroke, rule) : null;
+      if (first === null) continue;
+      const row = rule.index - first; // 点的是它的第几行
+      const away = row < 0 ? 1000 - row : row - rowsOf(stroke);
+      if (!best || away < best.away) best = { stroke, row, away };
+    }
+    if (!best) return false;
+    const other = this.lockedBy(best.stroke.id);
+    if (other) {
+      this.finish();
+      this.ui.message(`${other.label} 正在编辑这个文字框`, "info", 2500);
+      return true;
+    }
+    const { stroke, caret } = reachRow(stripCache(best.stroke), best.row);
+    this.open(stroke, best.stroke, null);
+    select(this.editor, caret, caret);
+    return true;
+  }
+
+  /** 正在写的框坐在哪一排横线上，第一行是第几条；不在横线上是 null。 */
+  ruleUnder(stroke) {
+    if (!stroke.lh) return null;
+    const middle = [(stroke.p[0] + stroke.p[3]) / 2, stroke.p[1] + baselineAt(stroke)];
+    const near = this.marksNear(middle);
+    if (!near) return null;
+    const { x, y } = near.sheet;
+    const local = { ...stroke, p: stroke.p.map((value, i) => value - [x, y, 0][i % 3]) };
+    for (const [left, right, ...ys] of near.marks.rules) {
+      const first = firstLine(local, { left, right, ys, gap: stroke.lh });
+      if (first !== null && ys.length > 1) return { left: left + x, right: right + x, ys: ys.map((at) => at + y), first };
+    }
+    return null;
+  }
+
+  /** 编辑中光标挪到这一排的第 ``index`` 条横线：在已有的字外面就补空行。那里写着别的框、不是这一排的返回 false。 */
+  goToLine(rule, index) {
+    if (index < 0 || index >= rule.ys.length) return false;
+    const { session } = this;
+    const other = this.textAt((rule.left + rule.right) / 2, rule.ys[index] - session.stroke.fs / 2);
+    if (other && other.id !== session.id) return false;
+    const now = this.current();
+    const row = index - rule.first;
+    const rows = rowsOf(now);
+    if (row >= 0 && row < rows) return false;
+    const count = row < 0 ? -row : row - rows + 1;
+    if (!this.fits("\n".repeat(count))) return true;
+    if (row < 0) session.stroke = { ...now, p: reachRow(now, row).stroke.p };
+    const at = row < 0 ? 0 : now.x.length;
+    select(this.editor, at, at);
+    for (let i = 0; i < count; i++) document.execCommand("insertLineBreak");
+    if (row < 0) select(this.editor, 0, 0);
+    this.place();
+    this.renderSelection();
+    return true;
+  }
+
+  /** 编辑中点了同一排的另一条横线，是第几条；不是返回 null。 */
+  lineAt(point) {
+    const { session } = this;
+    const rule = session && this.ruleUnder(session.stroke);
+    const hit = rule && this.landing(point, session.stroke.fs).rule;
+    return hit && Math.abs(hit.left - rule.left) < 0.1 && Math.abs(hit.ys[0] - rule.ys[0]) < 0.1 ? { rule, index: hit.index } : null;
+  }
+
+  /** 上下方向键走到字的外面：还有横线就过去。返回 false 时照浏览器的来。 */
+  stepLine(delta) {
+    const rule = this.session && this.ruleUnder(this.session.stroke);
+    const at = rule && selectionIn(this.editor);
+    if (!at || at[0] !== at[1]) return false;
+    const rows = textLines(withBreaks(this.current()));
+    const row = rows.filter(({ start }) => start <= at[0]).length - 1;
+    if (delta > 0 ? row < rows.length - 1 : row > 0) return false;
+    return this.goToLine(rule, rule.first + row + delta);
+  }
+
+  /** 横线上多出来一行（回车、写满了）：光标后面紧接着的空行让出来，再下面的字留在原来的线上。 */
+  eatBlankRow() {
+    const { session } = this;
+    const at = session && session.stroke.lh && !this.composing ? selectionIn(this.editor) : null;
+    if (!at) return false;
+    const { text } = readEditor(this.editor);
+    const end = text.indexOf("\n", at[1]);
+    if (end < 0 || text[end + 1] !== "\n") return false;
+    select(this.editor, end, end + 1);
+    document.execCommand("delete");
+    select(this.editor, ...at);
+    return true;
+  }
+
+  /** 光标所在的那一段多排出一行时，吃掉它下面的空行。 */
+  keepLinesBelow() {
+    const { session } = this;
+    if (!session.stroke.lh || this.composing) return;
+    const before = session.rows;
+    session.rows = rowsEach(session.stroke);
+    const grown = before.length === session.rows.length && session.rows.reduce((sum, n, i) => sum + n - before[i], 0);
+    if (!(grown > 0)) return;
+    for (let i = 0; i < grown && this.eatBlankRow(); i++);
+    session.rows = rowsEach(session.stroke);
   }
 
   /** 2. 文档板这一页正文的字号（没有、空白页、还没量好都是 null）。 */
@@ -661,6 +802,7 @@ export class TextTool {
    */
   isAuto(stroke) {
     if (stroke.aw) return true;
+    if (stroke.lh) return false; // 答题横线上的框和横线一样宽
     const edge = this.frameEdge(stroke);
     return edge !== null && Math.abs(stroke.p[3] - edge) < EDGE_EPS && stroke.p[4] <= bottomOf(stroke) + EDGE_EPS;
   }
@@ -830,6 +972,11 @@ export class TextTool {
     if (event.pointerType === "touch" && !this.input.fingerDraw) return false;
     const from = [event.clientX, event.clientY];
     const type = event.pointerType;
+    const line = this.lineAt(this.toWorld(...from));
+    if (line) {
+      this.drag = { mode: "line", from, type, line };
+      return true;
+    }
     if (this.session) {
       // 编辑中点了编辑器外面：先结束这次编辑，这一下不新建
       this.finish();
@@ -878,7 +1025,7 @@ export class TextTool {
 
   onMove(event) {
     const drag = this.drag;
-    if (!drag || drag.mode === "none") return;
+    if (!drag || drag.mode === "none" || drag.mode === "line") return;
     const at = [event.clientX, event.clientY];
     if (Math.hypot(at[0] - drag.from[0], at[1] - drag.from[1]) >= TAP_PX) drag.moved = true;
     if (!drag.moved) return;
@@ -911,6 +1058,10 @@ export class TextTool {
     this.drag = null;
     this.hideDraft();
     if (!drag || drag.mode === "none") return;
+    if (drag.mode === "line") {
+      this.writeLine(drag.line);
+      return;
+    }
     if (drag.mode === "create") {
       if (!drag.moved) this.tap(drag.from[0], drag.from[1]);
       else this.create(drag.start, drag.end);
@@ -941,6 +1092,13 @@ export class TextTool {
     this.app.state.update([{ ...stroke }]);
     this.app.renderer.requestFull();
     this.renderSelection();
+  }
+
+  /** 编辑中点了同一排的另一条横线（lineAt）：接着写，过不去就结束编辑。 */
+  writeLine({ rule, index }) {
+    if (!this.session) return;
+    this.editor.focus({ preventScroll: true });
+    if (!this.goToLine(rule, index)) this.finish();
   }
 
   /**
@@ -1067,7 +1225,9 @@ export class TextTool {
         const { x, y } = tap;
         tap = null;
         if (!quick || this.input.fingerDraw || this.enabled === false || !this.canEdit()) return;
-        if (this.session) this.finish();
+        const line = this.lineAt(this.toWorld(x, y));
+        if (line) this.writeLine(line);
+        else if (this.session) this.finish();
         else this.tap(x, y);
       },
       true
@@ -1106,57 +1266,53 @@ export class TextTool {
   // ------------------------------------------------------------------ 新建、编辑
 
   /**
-   * 新建文字框。``end`` 为空（点了一下）或拖得太小：在点的地方放一个默认宽度、一行高的框。
+   * 新建文字框。``end`` 为空（点了一下）或拖得太小：在点的地方放一个默认宽度、一行高的框；
+   * 点在答题横线上就坐在线上，这一排已经写着的接着写。
    * 拖出来的框比一行字还矮：字缩小到放得下；框再大字也不变大。
    */
   create(start, end) {
     const style = this.contextStyle(start);
-    const picked = !!this.next.fs;
+    const picked = this.next.fs || null;
     // Mac：刚在选项条上选好的，比跟着旁边的字走更要紧；只管这一个框
     if (this.next.fs) style.fs = this.next.fs;
     if (this.next.color) style.color = this.next.color;
     this.next = {};
     this.idle = null;
     let fs = style.fs;
-    let x0 = start[0];
-    let y0 = start[1];
-    let x1;
-    let y1;
-    let auto = false;
-    if (!end || Math.abs(end[0] - start[0]) < narrowest(fs)) {
+    let landing;
+    const clicked = !end || Math.abs(end[0] - start[0]) < narrowest(fs);
+    if (clicked) {
       // 点一下（或拖得太小）：自动宽度的字，像 Excalidraw 一样只有光标没有框，字往右长，
       // 按回车或者写到页面右边（fit）才换行
-      auto = true;
-      [x0, y0, , x1, y1] = this.clickedFrame(start, fs);
+      landing = this.landing(start, fs);
+      if (this.writeOn(landing.rule)) return;
     } else {
-      x0 = Math.min(start[0], end[0]);
-      x1 = Math.max(start[0], end[0]);
-      y0 = Math.min(start[1], end[1]);
-      y1 = Math.max(start[1], end[1]);
-      const room = (y1 - y0) / (LINE_HEIGHT + 2 * PAD_Y);
+      const [x0, x1] = [Math.min(start[0], end[0]), Math.max(start[0], end[0])];
+      const [y0, y1] = [Math.min(start[1], end[1]), Math.max(start[1], end[1])];
+      const room = (y1 - y0) / (rowHeight({ fs: 1 }) + 2 * PAD_Y);
       if (room < fs) fs = tidy(Math.max(1, room));
+      landing = { rule: null, shape: { p: [x0, y0, 0, x1, y1, 0] } };
     }
     const stroke = {
       id: uid(12),
       tool: "text",
       color: style.color || this.defaultColor(start),
       w: 1,
-      p: [x0, y0, 0, x1, y1, 0],
       x: "",
       fs,
       dev: this.app.role,
+      ...landing.shape,
     };
-    if (auto) stroke.aw = 1;
     this.open(stroke, null, null);
-    if (!auto || picked) return;
+    if (!clicked) return;
     // 这一页的字还没取回来：先照整页的字号开始，取回来再换（onMeasured）
-    this.session.clicked = start;
-    this.loadLines(this.app.docPageNear(start));
+    Object.assign(this.session, { clicked: start, picked, seated: !!landing.rule });
+    this.loadMarks(this.app.docPageNear(start));
   }
 
   /** 点一下出来的空框（``p``）：光标落在点的地方，第一行字的左边和中间对着这一点。 */
   clickedFrame([x, y], fs) {
-    const height = fs * (LINE_HEIGHT + 2 * PAD_Y);
+    const height = rowHeight({ fs }) + 2 * fs * PAD_Y;
     const y0 = y - height / 2;
     let x0 = x - fs * PAD_X;
     const edge = this.frameEdge({ p: [x0, y0], fs });
@@ -1179,6 +1335,7 @@ export class TextTool {
       sent: !!before,
       base: before ? stripCache(before) : null, // 编辑器里的字是从白板上这个样子改出来的，见 rebase
       auto: this.isAuto(stroke), // 宽度跟着字走，到页面右边换行
+      rows: rowsEach(stroke), // 每一段（回车分开的）排成几行，见 keepLinesBelow
       touched: false, // 改过没有：以前写出页面的字，只是点进来看看不重新排
     };
     this.loadDocSizes();
@@ -1254,7 +1411,9 @@ export class TextTool {
     const frame = textFrame(stroke);
     const fs = stroke.fs;
     const root = this.layer.getBoundingClientRect();
-    const [left, top] = this.toClient(frame.x0, frame.y0);
+    // 浏览器把一行里的基线凑成整数，差的这一点挪回来：横线上的字写完不跳
+    const nudge = stroke.lh || session.seated ? baselineAt(stroke) - fs * PAD_Y - shownBaseline(stroke) : 0;
+    const [left, top] = this.toClient(frame.x0, frame.y0 + nudge);
     const style = this.editor.style;
     // 自动宽度：编辑器跟着字变宽，不换行；定宽的框：宽度是框的宽度，字在里面换行
     style.width = stroke.aw ? "max-content" : `${frame.x1 - frame.x0}px`;
@@ -1262,6 +1421,7 @@ export class TextTool {
     style.whiteSpace = stroke.aw ? "pre" : "pre-wrap";
     style.minHeight = session.auto ? "" : `${frame.y1 - frame.y0}px`;
     style.fontSize = `${fs}px`;
+    style.lineHeight = `${rowHeight(stroke)}px`;
     style.padding = `${fs * PAD_Y}px ${fs * PAD_X}px`;
     style.color = stroke.color;
     style.transform = `translate(${left - root.left}px, ${top - root.top}px) scale(${this.scale})`;
@@ -1280,7 +1440,7 @@ export class TextTool {
     }
     // 编辑中不画框（只有光标）；拖出来的定宽框淡淡标出边，知道字会在哪里换行
     this.frame.classList.toggle("is-hint", true);
-    if (this.desk || session.auto) {
+    if (this.desk || session.auto || session.stroke.lh) {
       this.frame.hidden = true;
       return;
     }
@@ -1333,6 +1493,7 @@ export class TextTool {
     if (!session) return;
     session.stroke = this.current();
     session.touched = true;
+    this.keepLinesBelow();
     if (session.auto) {
       // 组字时也跟着排：在这次按键画出来之前就换好行，字不会先冲出页面再跳回来
       session.stroke = this.fit(session.stroke);
@@ -1356,7 +1517,7 @@ export class TextTool {
     const session = this.session;
     if (!session || this.composing) return;
     const stroke = this.laidOut(session.stroke, session.auto);
-    if (!stroke.x && !session.sent) return;
+    if (!stroke.x.replace(/\n/g, "") && !session.sent) return;
     const first = !session.sent;
     session.sent = true;
     session.stroke = stroke;
@@ -1384,6 +1545,7 @@ export class TextTool {
     let final = session.stroke;
     try {
       final = this.laidOut(this.current(), session.auto && session.touched);
+      if (final.lh) final = withoutBlankEnds(final);
     } catch (err) {
       reportError("text-tool.read", err);
     }
@@ -1695,7 +1857,7 @@ export class TextTool {
   presets() {
     const target = this.session ? this.session.stroke : this.selectedStroke();
     // 没有框时和 idleState 一样看整页；有框时看第一行字开头的地方，和点下去时一样
-    const point = target ? [target.p[0] + target.fs * PAD_X, target.p[1] + target.fs] : this.app.viewCenter();
+    const point = target ? [target.p[0] + target.fs * PAD_X, target.p[1] + baselineAt(target) - 0.35 * target.fs] : this.app.viewCenter();
     const base = (target && this.sizeNear(point)) || this.contextBase(point);
     return SIZE_STEPS.map((factor) => stepped(base, factor));
   }
@@ -1703,14 +1865,16 @@ export class TextTool {
   /** 改整个框：编辑中改编辑器里的那份（结束编辑时一起记撤销），选中时直接改（记一步撤销）。 */
   changeBox(patch) {
     if (this.session) {
-      this.session.stroke = { ...this.session.stroke, ...patch };
+      const { stroke, seated } = this.session;
+      this.session.stroke = { ...(patch.fs && (stroke.lh || seated) ? resizedOnLine(stroke, patch.fs) : stroke), ...patch };
       this.place();
       this.onInput();
       return;
     }
     const stroke = this.selectedStroke();
     if (!stroke || this.lockedBy(stroke.id)) return;
-    this.app.updateStrokes([this.laidOut({ ...stripCache(stroke), ...patch }, !!patch.fs && this.isAuto(stroke))]);
+    const from = patch.fs && stroke.lh ? resizedOnLine(stroke, patch.fs) : stroke;
+    this.app.updateStrokes([this.laidOut({ ...stripCache(from), ...patch }, !!patch.fs && this.isAuto(stroke))]);
     this.renderSelection();
   }
 
@@ -1816,6 +1980,34 @@ function select(root, start, end) {
   selection.addRange(range);
 }
 
+const shownBaselines = new Map();
+
+/** 这个字号、行距的一行字，编辑器里的基线离行的上边多远（量出来的）。 */
+function shownBaseline(stroke) {
+  const key = `${stroke.fs}/${rowHeight(stroke)}`;
+  if (!shownBaselines.has(key)) {
+    // 没有内容的 inline-block 底边坐在基线上
+    const mark = el("span", { style: { display: "inline-block" } });
+    const row = el("div", { text: "国", style: { position: "fixed", visibility: "hidden", fontFamily: TEXT_FONT } });
+    Object.assign(row.style, { fontSize: `${stroke.fs}px`, lineHeight: `${rowHeight(stroke)}px` });
+    row.append(mark);
+    document.body.append(row);
+    shownBaselines.set(key, mark.getBoundingClientRect().bottom - row.getBoundingClientRect().top);
+    row.remove();
+  }
+  return shownBaselines.get(key);
+}
+
+/** 每一段（回车分开的）排成几行。 */
+function rowsEach(stroke) {
+  const rows = [0];
+  for (const { start } of textLines(withBreaks(stroke))) {
+    if (start && stroke.x[start - 1] === "\n") rows.push(0);
+    rows[rows.length - 1] += 1;
+  }
+  return rows;
+}
+
 /** 框最窄多宽：放得下两个字。 */
 function narrowest(fs) {
   return 2 * fs + 2 * fs * PAD_X;
@@ -1916,6 +2108,7 @@ function withBreaks(stroke) {
 }
 
 function changed(a, b) {
-  const keys = ["x", "fs", "color", "b", "br", "p"];
+  if (a.p.some((value, i) => Math.abs(value - b.p[i]) >= EDGE_EPS)) return true;
+  const keys = ["x", "fs", "lh", "color", "b", "br"];
   return keys.some((key) => JSON.stringify(a[key]) !== JSON.stringify(b[key]));
 }

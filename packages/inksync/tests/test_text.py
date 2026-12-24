@@ -114,6 +114,18 @@ def test_auto_width_text_keeps_its_flag_and_never_has_wrap_positions():
     assert "aw" not in models.sanitize_stroke(text(aw="yes"))
 
 
+def test_line_spacing_is_kept_in_the_file_or_dropped(tmp_path):
+    """行距：合格的存进文件、读回来一样；不合格的整个丢掉，照字号来，字和框不受影响。"""
+    store = FileStorage(tmp_path)
+    store.write_file(models.new_board_meta("ruled", {}), [{**models.sanitize_stroke(text(lh=25.5)), "n": 0}])
+    _, [stroke], problem = store.read_file("ruled")
+    assert problem is None and stroke["lh"] == 25.5 and stroke["fs"] == 18.0
+    for bad in (0, -3, 0.5, 10**6, "25", True, None, float("nan"), float("inf"), [25]):
+        clean = models.sanitize_stroke(text(lh=bad))
+        assert "lh" not in clean and clean["x"] == "牛顿第二定律\nF = ma", bad
+    assert "lh" not in models.sanitize_stroke(text())
+
+
 def test_opening_a_board_logs_how_many_strokes_and_text_boxes_were_sent(tmp_path, caplog):
     """真机上排查「打开以后字不见了」：日志要能看出那台设备收到了几笔、几个文字框（2026-12-13）。"""
 

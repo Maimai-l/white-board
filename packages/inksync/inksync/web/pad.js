@@ -69,7 +69,7 @@ const sameList = (a, b) => a === b || (!!a && !!b && a.length === b.length && a.
 
 /** 两份画出来是不是一样（不看层叠序号）。 */
 function sameStroke(a, b) {
-  if (["tool", "color", "w", "x", "fs"].some((key) => a[key] !== b[key])) return false;
+  if (["tool", "color", "w", "x", "fs", "lh"].some((key) => a[key] !== b[key])) return false;
   if ((a.cut || 0) !== (b.cut || 0) || !a.aw !== !b.aw) return false;
   if (!sameList(a.p, b.p) || !sameList(a.b || [], b.b || []) || !sameList(a.br || [], b.br || [])) return false;
   const [one, two] = [a.m || [], b.m || []];

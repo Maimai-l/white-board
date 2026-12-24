@@ -412,11 +412,11 @@
 
   const firstText = () => whiteboard.state.strokes.find((s) => s.tool === "text");
 
-  /** 板上的每个文字框：``x`` 字、``p`` 框的两角、``fs`` 字号、``color``、``b`` 粗体、``br`` 自动换行（没有是 null）。 */
+  /** 板上的每个文字框：``x`` 字、``p`` 框的两角、``fs`` 字号、``color``、``b`` 粗体、``br`` 自动换行、``lh`` 行距（没有是 null）。 */
   const texts = () =>
     strokes()
       .filter((s) => s.tool === "text")
-      .map(({ x, p, fs, color, b, br }) => ({ x, p, fs, color, b: b || null, br: br || null }));
+      .map(({ x, p, fs, color, b, br, lh }) => ({ x, p, fs, color, b: b || null, br: br || null, lh: lh || null }));
 
   /** 每个文字框的编号、字和画出来的范围（白板坐标），按编号排。 */
   const textBoxes = () =>
@@ -486,8 +486,8 @@
     return !!(known && known.sizes);
   };
 
-  /** 画面正中那一页上，字在哪里、各多大也读回来了：之后点一下打的字照着旁边的字。 */
-  const nearbyTextKnown = () => !!whiteboard.text.linesOn(whiteboard.currentDocPage());
+  /** 画面正中那一页上，字和横线在哪里也读回来了：之后点一下打的字照着旁边的字、坐在线上。 */
+  const nearbyTextKnown = () => !!whiteboard.text.marksOn(whiteboard.currentDocPage());
 
   /** 造出「文字框在数据里、屏幕上没画出来」。 */
   function hideTexts() {

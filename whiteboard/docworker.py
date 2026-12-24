@@ -29,7 +29,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
-from . import inkpdf
+from . import inkpdf, pagerules
 
 log = logging.getLogger(__name__)
 
@@ -44,6 +44,8 @@ MAX_TEXT_PT = 40.0
 MIN_NEAR_PT = 4.0
 MAX_NEAR_PT = 200.0
 SLANTED = 0.3  # 字歪得比这个多（正切），就不当成一行正着的字
+UNDERSCORES = (ord("_"), ord("＿"))
+DOTS = (ord("."), ord("…"), ord("．"), ord("·"), ord("‧"))  # 很多卷子的横线是一长串句点
 MAX_LINES = 5000  # 一页最多交这么多段。最密的税表 700 段，图纸、地图上的字可能有几万段
 # 扫描页估行高时把页面渲染成多宽（像素）：够分出行，又快
 SCAN_WIDTH = 600
@@ -309,12 +311,16 @@ class Char(NamedTuple):
     base: float  # 基线的 y
     size: float  # 字号乘上变换：Word 和很多表单写成 1 号字再放大
     upright: bool  # 在屏幕上是正着的，不是竖着、斜着写的
+    ink: Optional[float] = None  # 下划线符号、排成一长串的点画在哪个 y 上；别的字是 None
+    code: int = 0
 
 
-def _chars(page) -> List[Char]:
+def _seen_from(page) -> pagerules.Matrix:
+    """页面坐标到屏幕上看到的页面（pt，从左上角量，y 朝下）的变换，写法和 PDF 的矩阵一样 ``(a, b, c, d, e, f)``。
+
+    pdfium 只给换算好的整数点，用三个点求出系数，之后自己算。"""
     import pypdfium2.raw as raw  # noqa: WPS433
 
-    # 页面坐标到屏幕上的页面：pdfium 只给换算好的整数点，用三个点求出换算的系数，之后每个字自己算
     width, height = (round(side * 100) for side in page.get_size())
     seen = []
     for x, y in ((0, 0), (1000, 0), (0, 1000)):
@@ -322,9 +328,13 @@ def _chars(page) -> List[Char]:
         raw.FPDF_PageToDevice(page, 0, 0, width, height, 0, x, y, *at)
         seen.append((at[0].value / 100, at[1].value / 100))
     (x0, y0), across, up = seen
-    ax, ay = (across[0] - x0) / 1000, (across[1] - y0) / 1000
-    ux, uy = (up[0] - x0) / 1000, (up[1] - y0) / 1000
+    return (across[0] - x0) / 1000, (across[1] - y0) / 1000, (up[0] - x0) / 1000, (up[1] - y0) / 1000, x0, y0
 
+
+def _chars(page) -> List[Char]:
+    import pypdfium2.raw as raw  # noqa: WPS433
+
+    ax, ay, ux, uy, x0, y0 = _seen_from(page)
     out: List[Char] = []
     box = [ctypes.c_double() for _ in range(4)]
     origin = [ctypes.c_double() for _ in range(2)]
@@ -333,7 +343,8 @@ def _chars(page) -> List[Char]:
     text = page.get_textpage()
     try:
         for i in range(text.count_chars()):
-            if raw.FPDFText_GetUnicode(text.raw, i) <= 32:
+            code = raw.FPDFText_GetUnicode(text.raw, i)
+            if code <= 32:
                 continue
             owner = raw.FPDFText_GetTextObject(text.raw, i)
             here = ctypes.addressof(owner.contents) if owner else None
@@ -349,10 +360,103 @@ def _chars(page) -> List[Char]:
             left, right, bottom, top = (side.value for side in box)
             raw.FPDFText_GetCharOrigin(text.raw, i, *origin)
             ends = (x0 + left * ax + bottom * ux, x0 + right * ax + top * ux)
-            out.append(Char(min(ends), max(ends), y0 + origin[0].value * ay + origin[1].value * uy, size, upright))
+            base = y0 + origin[0].value * ay + origin[1].value * uy
+            ink = None
+            if code in UNDERSCORES:
+                ink = y0 + (left + right) / 2 * ay + (bottom + top) / 2 * uy
+                if not 0 <= ink - base <= 0.4 * size:  # 字体没写这个字多高
+                    ink = base + 0.12 * size
+            out.append(Char(min(ends), max(ends), base, size, upright, ink, code))
     finally:
         text.close()
     return out
+
+
+def _with_dotted_lines(chars: Sequence[Char]) -> List[Char]:
+    """一长串句点当成横线。后面跟着数字的是目录、税表里连到页码和编号的点，不算。"""
+    out = list(chars)
+    start = 0
+    while start < len(out):
+        end = start
+        while end < len(out) and out[end].code in DOTS and abs(out[end].base - out[start].base) <= pagerules.LEVEL:
+            end += 1
+        if end > start and out[end - 1].right - out[start].left >= pagerules.MIN_LENGTH:
+            after = out[end] if end < len(out) else None
+            to_number = after and abs(after.base - out[start].base) <= after.size / 2 and chr(after.code).isdigit()
+            if not to_number:
+                out[start:end] = [char._replace(ink=char.base) for char in out[start:end]]
+        start = max(end, start + 1)
+    return out
+
+
+def _strokes(page, seen: pagerules.Matrix) -> pagerules.Drawn:
+    """页面上画出来的横线、竖线的每一小段。``seen``：页面坐标到看到的页面的变换。"""
+    import pypdfium2.raw as raw  # noqa: WPS433
+
+    out = pagerules.Drawn([], [])
+    left = pagerules.MAX_SEGMENTS
+    waiting = [(raw.FPDFPage_GetObject(page, i), seen, 0) for i in range(raw.FPDFPage_CountObjects(page))]
+    while waiting:
+        item, outer, depth = waiting.pop()
+        kind = raw.FPDFPageObj_GetType(item)
+        if kind == raw.FPDF_PAGEOBJ_FORM and depth < pagerules.MAX_DEPTH:
+            inner = pagerules.times(_matrix_of(item), outer)
+            count = raw.FPDFFormObj_CountObjects(item)
+            waiting += [(raw.FPDFFormObj_GetObject(item, i), inner, depth + 1) for i in range(count)]
+        elif kind == raw.FPDF_PAGEOBJ_PATH:
+            left -= raw.FPDFPath_CountSegments(item)
+            _read_path(item, pagerules.times(_matrix_of(item), outer), out)
+        left -= 1
+        if left < 0:
+            return pagerules.Drawn([], [])
+    return out
+
+
+def _matrix_of(item) -> pagerules.Matrix:
+    import pypdfium2.raw as raw  # noqa: WPS433
+
+    m = raw.FS_MATRIX()
+    raw.FPDFPageObj_GetMatrix(item, m)
+    return m.a, m.b, m.c, m.d, m.e, m.f
+
+
+def _visible(item, read) -> bool:
+    """这个颜色看不看得见：白的、透明的不算。``read``：读描边或者填充颜色的函数。"""
+    color = [ctypes.c_uint(0) for _ in range(4)]
+    if not read(item, *color):
+        return True
+    *rgb, alpha = (part.value for part in color)
+    return alpha > 12 and min(rgb) < 245
+
+
+def _read_path(item, matrix: pagerules.Matrix, out: pagerules.Drawn) -> None:
+    """一个路径对象，一条子路径一条子路径地交给 pagerules.add。"""
+    import pypdfium2.raw as raw  # noqa: WPS433
+
+    fill, stroke, width = ctypes.c_int(0), ctypes.c_int(0), ctypes.c_float(0)
+    raw.FPDFPath_GetDrawMode(item, fill, stroke)
+    raw.FPDFPageObj_GetStrokeWidth(item, width)
+    a, b, c, d, e, f = matrix
+    thin = width.value * abs(a * d - b * c) ** 0.5 <= pagerules.THIN
+    filled = bool(fill.value) and _visible(item, raw.FPDFPageObj_GetFillColor)
+    lined = bool(stroke.value) and thin and _visible(item, raw.FPDFPageObj_GetStrokeColor)
+    if not (filled or lined):
+        return
+    x, y = ctypes.c_float(), ctypes.c_float()
+    shape: List[Tuple[float, float]] = []
+    curved = False
+    for i in range(raw.FPDFPath_CountSegments(item)):
+        part = raw.FPDFPath_GetPathSegment(item, i)
+        kind = raw.FPDFPathSegment_GetType(part)
+        raw.FPDFPathSegment_GetPoint(part, x, y)
+        if kind == raw.FPDF_SEGMENT_MOVETO:
+            pagerules.add(out, shape, filled, lined, curved)
+            shape, curved = [], False
+        curved = curved or kind == raw.FPDF_SEGMENT_BEZIERTO
+        shape.append((x.value * a + y.value * c + e, x.value * b + y.value * d + f))
+        if raw.FPDFPathSegment_GetClose(part) and len(shape) > 2:
+            shape.append(shape[0])
+    pagerules.add(out, shape, filled, lined, curved)
 
 
 def _body_right(chars: Sequence[Char], width: float) -> Optional[float]:
@@ -364,21 +468,31 @@ def _body_right(chars: Sequence[Char], width: float) -> Optional[float]:
     return round(end, 2) if end - start >= width / 2 else None
 
 
-def text_lines(task: Task, path: str, page: int) -> List[List[float]]:
-    """这一页上哪里有多大的字：``[左, 右, 基线, 字号]``（pt，按看到的页面），一行里字号不同、隔得远的分开。"""
+def page_marks(task: Task, path: str, page: int) -> Dict[str, List[List[float]]]:
+    """这一页上原有的字和答题横线在哪里（pt，按看到的页面，从左上角量）。
+
+    ``lines``：字，每段 ``[左, 右, 基线, 字号]``，一行里字号不同、隔得远的分开。
+    ``rules``：横线，见 pagerules.find。"""
+    empty: Dict[str, List[List[float]]] = {"lines": [], "rules": []}
     task.at(page)
     pdf = _pdfium().PdfDocument(path)
     try:
         if not 0 <= page < len(pdf):
-            return []
+            return empty
         opened = open_page(pdf, page)
         try:
             chars = _chars(opened)
+            strokes = _strokes(opened, _seen_from(opened))
+            size = opened.get_size()
         finally:
             opened.close()
     finally:
         pdf.close()
-    return [[round(value, 1) for value in line[:4]] for line in _lines(chars)[:MAX_LINES]]
+    lines = [[round(value, 1) for value in line[:4]] for line in _lines(chars)[:MAX_LINES]]
+    chars = _with_dotted_lines(chars)
+    blanks = [(char.left, char.right, char.ink, char.size) for char in chars if char.upright and char.ink is not None]
+    words = _lines([char for char in chars if char.ink is None])
+    return {"lines": lines, "rules": pagerules.find(strokes, blanks, words, size)}
 
 
 def _lines(chars: Sequence[Char]) -> List[List[float]]:
@@ -510,7 +624,7 @@ def _page_view(pdf, index: int) -> Tuple[float, ...]:
 
 
 OPS: Dict[str, Callable[..., Any]] = {
-    operation.__name__: operation for operation in (probe, view, picture, ink, text_sizes, text_lines, redraw, compare)
+    operation.__name__: operation for operation in (probe, view, picture, ink, text_sizes, page_marks, redraw, compare)
 }
 
 

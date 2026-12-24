@@ -64,6 +64,12 @@ def font_size(stroke: Dict[str, Any]) -> float:
     return size if size > 0 else DEFAULT_FS
 
 
+def row_height(stroke: Dict[str, Any]) -> float:
+    """一行占多高：框自己的行距，没有就按字号（和 text.js 的 rowHeight 一样）。"""
+    spacing = stroke.get("lh")
+    return float(spacing) if spacing else font_size(stroke) * LINE_HEIGHT
+
+
 def frame(stroke: Dict[str, Any]) -> Tuple[float, float, float, float]:
     p = stroke.get("p") or [0, 0, 0, 0, 0, 0]
     return float(p[0]), float(p[1]), float(p[3]), float(p[4])
@@ -196,7 +202,7 @@ def bottom(stroke: Dict[str, Any]) -> float:
     """框的下边：至少和拖出来的一样高，字多了往下长（和 text.js 的 textLayout 一样）。"""
     x0, y0, _, y1 = frame(stroke)
     fs = font_size(stroke)
-    return max(y1, y0 + len(lines(stroke)) * fs * LINE_HEIGHT + 2 * fs * PAD_Y)
+    return max(y1, y0 + len(lines(stroke)) * row_height(stroke) + 2 * fs * PAD_Y)
 
 
 def bbox(stroke: Dict[str, Any]) -> Tuple[float, float, float, float]:
@@ -455,7 +461,7 @@ def _shared_face(path: str, index: int) -> Face:
 
 
 def baseline_ratio(chain: Sequence[FacePair]) -> float:
-    """基线在一行里的位置（相对行顶，按字号的比例），和 text.js 的 baselineRatio 一样算。"""
+    """行高是 LINE_HEIGHT 时，基线在一行里的位置（相对行顶，按字号的比例），和 text.js 的 baselineRatio 一样算。"""
     if not chain:
         return 0.5 * LINE_HEIGHT + 0.35
     ascent, descent = chain[0].regular.metrics()
@@ -555,12 +561,15 @@ def layout(strokes: Iterable[Dict[str, Any]], chain: Sequence[FacePair]) -> List
             continue
         fs = font_size(stroke)
         x0, y0, _, _ = frame(stroke)
+        height = row_height(stroke)
+        # 行高多出来的部分上下平分，和 text.js 的 baselineAt 一样
+        first = y0 + fs * PAD_Y + (height - fs * LINE_HEIGHT) / 2 + base * fs
         color = stroke.get("color") or "#1b1b1f"
         ranges = bold_ranges(stroke)
         starts = _emoji_starts(text)
         for row, (start, end) in enumerate(lines(stroke)):
             x = x0 + fs * PAD_X
-            y = y0 + fs * PAD_Y + row * fs * LINE_HEIGHT + base * fs
+            y = first + row * height
             for run_start, run_end, bold in runs(stroke, start, end, ranges):
                 current: Optional[Tuple[Face, bool]] = None
                 chunk = ""

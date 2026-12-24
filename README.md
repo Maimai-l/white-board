@@ -330,6 +330,7 @@ To work without text, turn off 文字工具 (Text tool) in the board settings on
 | Action | Result |
 | --- | --- |
 | Click or tap | A caret appears there; type straight away. There is no box: the text grows to the right, which suits labels of unknown length. On an endless board it wraps only at return. On paper with edges (PDF and picture pages, blank pages, notes) it also wraps at the right edge of the text printed on that page, or at the edge of the paper if there is none or the click is to the right of it. |
+| Click or tap an answer line of a PDF | The text sits on the line. In a row of evenly spaced lines, return or reaching the right end goes on to the next line, and so do the up and down arrow keys on the Mac; a later click on another empty line of the row continues the same text. On a single line only the first row is lined up. Drawn, dashed and dotted lines and runs of underscores or full stops are recognized. Lines of tables and boxes, and lines on scanned pages, are not, and a click there works as on blank paper. |
 | Drag diagonally | The dragged width is the box width and text wraps at its edge; the box grows down with more text and never covers it. A drag narrower than two characters counts as a click. |
 | Click existing text | Selects it: a frame with handles; it can be dragged right away. An unselected box can also be dragged straight away. |
 | Double-click existing text | Edits it, with the caret where you clicked. |
