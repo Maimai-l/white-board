@@ -5,11 +5,11 @@ import json
 import math
 import pathlib
 import re
-import shutil
 import subprocess
 
 import pytest
 
+from tests.node_here import node_path
 from tests.pdf_here import pdf_here
 from whiteboard import docs, inkpdf, models
 from whiteboard.store import BoardStore
@@ -213,7 +213,7 @@ def test_the_highlighter_leaves_dark_ink_dark():
 
 def test_dark_highlighter_colours_are_lighter():
     """深颜色的荧光笔更淡，不然字和涂的颜色分不开。和 stroke.js 的 inkAlpha 对照。"""
-    node = shutil.which("node")
+    node = node_path()
     if node is None:
         pytest.skip("没有 node")
     colors = ["#000000", "#1b1b1f", "#0000ff", "#147efb", "#fc3142", "#53d769", "#fed031", "#ffffff"]

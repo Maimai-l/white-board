@@ -5,14 +5,13 @@
 
 from __future__ import annotations
 
-import shutil
-
 import pytest
 from device import Pages
+from tests.node_here import node_path
 from test_random_sessions import ROUNDS, many, replay
 from world import EVERYDAY
 
-pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="没有 node")
+pytestmark = pytest.mark.skipif(node_path() is None, reason="没有 node")
 
 # 服务端重开时回执也丢了的单独一条，和 test_random_sessions.py 一样
 PAGE = {**EVERYDAY, "cut-unheard": 3}
@@ -63,7 +62,8 @@ def test_a_box_kept_against_a_delete_stays_after_an_undo_offline(backend, page_d
         ("recv", 0, 3, 305),
         ("type", 0, 853, 769),
         ("type", 1, 85, 971),
-        ("burst", 0, 323, 63),
+        ("send", 0, 1),  # 先后由测试定：用 burst 一起发的话，服务端先收到 1 号的那几次测不出来
+        ("send", 1, 1),
         ("erase", 1, 361, 498),
         ("cut", 1, 48, 231),
         ("undo", 1, 851, 425),

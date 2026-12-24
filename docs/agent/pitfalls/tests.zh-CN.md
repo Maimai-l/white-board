@@ -59,6 +59,10 @@
   取中位数也会误报（2026-12-23，五次的中位数 133 ms，本机不到 1 ms）。
 - **`net.js` 会接住 `onMessage` 里的异常**：在 node 里跑页面代码时，页面抛了错测试照样往下走，要自己记下来再报
   （`tests/fault/page_device.mjs` 的 `wrong`）。
+- **跳过的测试退出码也是 0**：CI 里浏览器测试和 bug 重放跑在 Playwright 的 Python 镜像里，那里 PATH 上没有 node，
+  用 node 的测试全部跳过，重放报成「放过」。要 node 的测试用 `tests/node_here.py` 的 `node_path()`（没有就用 Playwright 自带的）；
+  有测试跳过的重放现在算「坏了」。
+- **`tests/fault/` 的步骤里只有 `burst` 的先后由服务端定**，同一串步骤有时抓得住、有时抓不住；固定的步骤写成一台一台 `send`。
 - **服务端和页面各有一道的修复，只撤掉一道时端到端测试还是绿的**：重放要撤掉两边共用的那一步，或者用不带页面的测试
   （`tools/replays/offline-ink-wrong-page*.py`）。
 - **测试里提交的反馈不会真的发到 GitHub**：`tests/conftest.py` 把 `WHITEBOARD_GH` 设成空串，当作没装 `gh`。要测发送用

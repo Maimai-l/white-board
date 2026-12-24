@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Deque, Dict, List, Optional
 
 import ink
+from tests.node_here import node_path
 
 Message = Dict[str, Any]
 Stroke = Dict[str, Any]
@@ -169,7 +170,7 @@ class Pages:
         )
         (folder / "package.json").write_text('{"type": "module"}')
         script = shutil.copy(Path(__file__).with_name("page_device.mjs"), folder)
-        node = shutil.which("node")
+        node = node_path()
         assert node, "没有 node"
         self._process = subprocess.Popen([node, script], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         self._made = 0
