@@ -63,3 +63,9 @@
 - **从 Finder 打开的应用，`PATH` 只有 `/usr/bin:/bin:/usr/sbin:/sbin`**：找不到 Homebrew 装的 `gh`，也没有终端里配的代理。
   在终端里用 `open` 打开的会带着终端的环境，看不出这个问题；要试就用 `env -i HOME=$HOME USER=$USER /usr/bin/open -n <应用>`。
 - **`gh auth status` 断网时也说令牌失效**，退出码和文字都一样：判断要不要登录，看真的请求得到的状态码（`whiteboard/ghsend.py`）。
+- **用户的 iPad 是 iPadOS 15.6，CI 里的 WebKit 是最新的，样式在两边可能排得不一样**（「更多」菜单的图标在旧系统上撑到 300 点，
+  新系统上是 20 点）。改了 iPad 界面，在测试 Mac 上跑 `bash tools/ipad_sim/check.sh ~/projects/whiteboard/.wt/rel/讲义.pdf <venv 的 python>`：
+  iOS 15.5 和 18.2 的模拟器各走一遍，控件大小对不上就报错，截图在 `test-results/ipad-sim/`。
+- **iOS 15.5 模拟器怎么装的**：Xcode 16 的下载页不再列它，从苹果的 `com.apple.pkg.iPhoneSimulatorSDK15_5-15.5.1.1653527639.dmg`
+  （devimages-cdn.apple.com，5.4 GB）里用 `pkgutil --expand-full` 解出 `Payload`，放到
+  `~/Library/Developer/CoreSimulator/Profiles/Runtimes/iOS 15.5.simruntime`，不用管理员权限，Xcode 16.2 直接认得。
