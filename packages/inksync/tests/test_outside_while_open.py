@@ -124,7 +124,7 @@ def test_what_is_only_in_memory_is_written_back(tmp_path, when):
                 await hub.stop()
             else:
                 await ticking(hub, lambda: on_disk(tmp_path)["q"] == ["s1", "s2"], "内存里的没有写回去")
-            await quiet(hub)
+                await quiet(hub)
             assert on_disk(tmp_path) == {"q": ["s1", "s2"]}, "旧的那份里没有别的，不用另存"
             assert (hub.runtime("q") is None) == (when == "idle")
 
