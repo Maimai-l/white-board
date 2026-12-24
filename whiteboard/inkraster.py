@@ -130,7 +130,9 @@ def _box(stroke) -> Tuple[float, float, float, float]:
         return _ink_bounds([stroke], (0.0, 0.0), 1.0)
     points = inkpdf.points_of(stroke)
     half = float(stroke.get("w", 3.0)) / 2
-    across = half * inkpdf.NIB_THICKNESS if stroke.get("tool") == "highlighter" else half  # 荧光笔的笔尖是竖的
+    across = half
+    if stroke.get("tool") == "highlighter" and not inkpdf.drawn_shape(points)[1]:
+        across = half * inkpdf.NIB_THICKNESS  # 荧光笔的笔尖是竖的
     xs, ys = [p[0] for p in points], [p[1] for p in points]
     return min(xs) - across - 1, min(ys) - half - 1, max(xs) + across + 1, max(ys) + half + 1
 

@@ -298,15 +298,55 @@ function quadPath(path, pts) {
 
 const NIB_THICKNESS = 0.26;
 const NIB_CORNER = 0.07;
+// 封闭图形用的圆笔尖，半径是 w 的多少：粗细在扁笔尖横着画和竖着画的中间
+const EVEN_NIB = 0.25;
+// 圆上看得出折线，抽稀的容差小一些
+const EVEN_TOLERANCE = 1 / 1000;
 // 扫过的路径抽稀到差 w 的多少：每个点都要画一个凸包，挨得太近的点只是白费
 const SWEEP_TOLERANCE = 1 / 250;
 // 半径为 1 的四分之一圆弧上的四个点（0°、30°、60°、90°）
 const HALF_SQRT3 = Math.sqrt(3) / 2;
 const QUARTER = [[1, 0], [HALF_SQRT3, 0.5], [0.5, HALF_SQRT3], [0, 1]];
+// 圆笔尖是二十四边形，也分四份：0°、15°、…、75°
+const COS15 = (Math.sqrt(6) + Math.sqrt(2)) / 4;
+const SIN15 = (Math.sqrt(6) - Math.sqrt(2)) / 4;
+const HALF_SQRT2 = Math.sqrt(2) / 2;
+const ROUND = [[1, 0], [COS15, SIN15], [HALF_SQRT3, 0.5], [HALF_SQRT2, HALF_SQRT2], [0.5, HALF_SQRT3], [SIN15, COS15]];
 
-/** 笔尖的形状：以笔尖中心为原点的凸多边形，绕一圈。 */
-function nibOf(width) {
+/**
+ * 是不是形状识别画出来的一笔（shape-fit.js 的 outline），从点上就看得出来：力度处处一样，而且有的点
+ * 连着出现。手写的点隔开一定距离才记，不会这样。用点来认，文件格式和协议都不用改，擦掉一截剩下的
+ * 部分也还认得出。
+ *
+ * - ``one``：转角是连着三个一样的点。只涂一层：接头、转角、箭头的尖都压在自己身上，叠深了是一块块脏斑。
+ * - ``even``：除了两头，每个点都至少连着出现两次，是封闭图形。用圆笔尖画：扁笔尖画出来的圆上下粗、
+ *   左右细，像一只眼睛。
+ */
+function drawnShape(flat) {
+  const n = (flat.length / 3) | 0;
+  const same = (i, j) => flat[i * 3] === flat[j * 3] && flat[i * 3 + 1] === flat[j * 3 + 1];
+  let one = false;
+  let even = n > 3;
+  for (let i = 1; i < n; i++) {
+    if (flat[i * 3 + 2] !== flat[2]) return { one: false, even: false };
+    if (i > 1 && !one) one = same(i, i - 1) && same(i, i - 2);
+    if (even && i + 1 < n) even = same(i, i - 1) || same(i, i + 1);
+  }
+  return { one: one || even, even };
+}
+
+/** 笔尖的形状：以笔尖中心为原点的凸多边形，绕一圈。``even`` 是圆的，见 drawnShape。 */
+function nibOf(width, even = false) {
   const w = Math.max(width, 0.6);
+  if (even) {
+    const r = w * EVEN_NIB;
+    return [
+      ...ROUND.map(([x, y]) => [r * x, r * y]),
+      ...ROUND.map(([x, y]) => [-r * y, r * x]),
+      ...ROUND.map(([x, y]) => [-r * x, -r * y]),
+      ...ROUND.map(([x, y]) => [r * y, -r * x]),
+    ];
+  }
   const r = w * NIB_CORNER;
   const cx = (w * NIB_THICKNESS) / 2 - r;
   const cy = w / 2 - r;
@@ -464,12 +504,15 @@ export function strokeSweep(stroke) {
   if (stroke._pts) return stroke._pts;
   if (stroke.p.length < 3) return []; // 对端刚落笔，点还没到
   const w = Math.max(stroke.w, 0.6);
-  const nib = nibOf(stroke.w);
-  const pts = thinPath(bend(pathOf(stroke.p, () => 0), w * SWEEP_TOLERANCE), w * SWEEP_TOLERANCE);
+  const { one, even } = drawnShape(stroke.p);
+  const nib = nibOf(stroke.w, even);
+  const tol = w * (even ? EVEN_TOLERANCE : SWEEP_TOLERANCE);
+  const pts = thinPath(bend(pathOf(stroke.p, () => 0), tol), tol);
   let runs;
   if (pts.length < 2) runs = [[nib.map(([x, y]) => [pts[0][0] + x, pts[0][1] + y])]];
   else {
-    runs = foldRuns(pts, w * NIB_THICKNESS).map((run) => run.slice(1).map((p, i) => sweepNib(nib, run[i], p)));
+    const layers = one ? [pts] : foldRuns(pts, w * NIB_THICKNESS);
+    runs = layers.map((run) => run.slice(1).map((p, i) => sweepNib(nib, run[i], p)));
     const cut = stroke.cut | 0;
     if (cut & 1) cutSweep(runs, pts, w);
     if (cut & 2) {
@@ -821,8 +864,10 @@ function halfWidthNear(stroke, x0, y0, x1, y1) {
  */
 function nibNear(stroke, count, x0, y0, x1, y1) {
   const flat = stroke.p;
-  const half = (Math.max(stroke.w, 0.6) * NIB_THICKNESS) / 2;
-  const arm = Math.max(stroke.w, 0.6) / 2 - half;
+  const w = Math.max(stroke.w, 0.6);
+  const { even } = drawnShape(flat);
+  const half = even ? w * EVEN_NIB : (w * NIB_THICKNESS) / 2;
+  const arm = even ? 0 : w / 2 - half;
   let best = Infinity;
   for (let i = 0; i < Math.max(1, count - 1); i++) {
     const j = Math.min(i + 1, count - 1);

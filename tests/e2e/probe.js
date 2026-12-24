@@ -46,6 +46,25 @@
   }
 
   /**
+   * 按自己定的时间写一笔：``samples`` 是 ``[[x, y, 毫秒], …]``（窗口坐标），第一个落笔、最后一个抬笔，
+   * 一次派发完，中间没有渲染帧。停多久由毫秒说了算，不用真的等。``stay`` 时最后一个不抬笔。
+   */
+  function timedPen(samples, { stay = false, down = true } = {}) {
+    const t0 = performance.now();
+    samples.forEach(([x, y, ms], i) => {
+      const type = i === 0 && down ? "pointerdown" : i + 1 === samples.length && !stay ? "pointerup" : "pointermove";
+      const up = type === "pointerup";
+      const event = new PointerEvent(type, {
+        clientX: x, clientY: y, pointerType: "pen", pointerId: 1, pressure: up ? 0 : 0.6,
+        buttons: up ? 0 : 1, bubbles: true, cancelable: true, isPrimary: true,
+      });
+      // 构造函数不收 timeStamp，只能盖在这个事件对象上
+      Object.defineProperty(event, "timeStamp", { value: t0 + ms });
+      stage().dispatchEvent(event);
+    });
+  }
+
+  /**
    * 不经过浏览器、直接交给输入层的采样（回放走的也是这条路）：浏览器造不出来的合并采样、自己定的
    * 时间戳用它。坐标相对画布左上角；getCoalescedEvents 默认只有它自己。
    */
@@ -657,7 +676,7 @@
   const replay = (data) => whiteboard.recorder.replay(data, { wait: false });
 
   window.__t = {
-    ...{ fire, stroke, sample, feed, drive, penAlong, writing, palmGuarded, liveStroke, fingersDown, dropCapture },
+    ...{ fire, stroke, timedPen, sample, feed, drive, penAlong, writing, palmGuarded, liveStroke, fingersDown, dropCapture },
     ...{ online, offline, joined, allSent, unsentTexts, savedHeld, savedUnsent, closeStore, viewerStatus, received, stayLocal, delayAcks },
     ...{ loseConnection, cutOff, reconnect, askAgain, loseReceipts, holdReceipts, deliverHeld, receiptsHeld, watchLive, liveBoards, breakNext, breakHeld, messagesHeld },
     ...{ board, setPaper, pageCount, inkPages, toldBoard, openBoard, chooseBoard, purgeBoard, boards, folders },

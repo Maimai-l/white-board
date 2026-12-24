@@ -115,6 +115,26 @@ def cases():
     yield "highlighter-back-and-forth", "highlighter", 30, 0, back_and_forth, False
     yield "highlighter-cut-both", "highlighter", 30, 3, wave, False
     yield "scribble", "highlighter", 18, 0, [(i * 1.3 + 25 * math.sin(i), i * 0.4, 0.5) for i in range(60)], False
+    # 形状识别画出来的图形：力度处处一样，转角连着三个一样的点，荧光笔只涂一层；封闭图形的每个点
+    # 都放两个（twice），荧光笔用圆笔尖
+    def outline(corners, step=12, twice=False):
+        points = [corners[0]]
+        for i, ((ax, ay), (bx, by)) in enumerate(zip(corners, corners[1:]), 2):
+            n = max(1, math.ceil(math.hypot(bx - ax, by - ay) / step))
+            points += [(ax + (bx - ax) * k / n, ay + (by - ay) * k / n) for k in range(1, n) for _ in range(2 if twice else 1)]
+            points += [(bx, by)] * (3 if i < len(corners) else 1)
+        return [(x, y, 0.3) for x, y in points]
+
+    square = [(0, 0), (159.2, 16), (150.2, 105.6), (-9, 89.6), (0, 0)]  # 斜一点，正的会卡在共线的判断上
+    arrow = outline([(0, 0), (200, 30), (163, 5), (200, 30), (156, 44)])
+    ring = [(90 * math.cos(i / 6 + 0.1), 50 * math.sin(i / 6 + 0.1)) for i in range(37)]
+    yield "drawn-rectangle-pen", "pen", 13, 0, outline(square), False
+    yield "drawn-arrow-marker", "marker", 13, 0, arrow, False
+    yield "drawn-arrow-highlighter", "highlighter", 30, 0, arrow, False
+    yield "drawn-rectangle-highlighter", "highlighter", 30, 0, outline(square, twice=True), False
+    yield "drawn-ellipse-highlighter", "highlighter", 30, 0, outline([*ring, ring[0]], twice=True), False
+    # 擦掉一截以后剩下的那段：还是一层、一样粗
+    yield "drawn-rectangle-highlighter-cut", "highlighter", 30, 3, outline(square, twice=True)[9:-12], False
     # 像素橡皮切出来的平口
     yield "cut-start", "pen", 16, 1, wave[:20], False
     yield "cut-end", "pen", 16, 2, wave[:20], False
