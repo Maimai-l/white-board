@@ -1,6 +1,6 @@
 # 拆开耦合，让很多条线同时做
 
-状态：进行中（第一批已随 1.3.1 发布；接着做第 9 条）　　优先：2　　来源：用户 2026-12-23
+状态：进行中（第一批已随 1.3.1 发布；第 13 条做了 pdfium 的部分；接着做第 9 条）　　优先：2　　来源：用户 2026-12-23
 
 ## 用户原话
 
@@ -169,6 +169,17 @@ A1 到 A3 平时就会碰到，和离线丢字改的是同一批文件，所以�
 - 2026-12-23：1.3.1 的几条都做完了：`lost-ink`、`refresh-keeps-ink`、`partial-form-export`、`export-many-links`、`byte-names` 合成一个 PR
   进 `dev`（一条接一条叠着做的），`backup-space`、`ui-state-coverage`、`emoji-export` 早一步合了。
   发版后做：存储收尾、剩下的界面用词、第 9 条、B16 到 B18、B20 和 033「进展」里记着没修的，然后第二批。
+- 2026-12-24：第 13 条做了 pdfium 的部分（`claude/pdfium-process`，033 的 B1）。读原件、画页面、量字号、把笔迹画成图、
+  现画表单域的外观、核对导出的页，全在子进程里做：`docworker.py` 是子进程，`docproc.py` 是应用这边（开、限时、限内存、重开、
+  记住老是失败的页）。坏 PDF 不再拖垮应用，应用自己的进程里不加载 pdfium。
+  画得慢的正常图纸、闲着时没了的子进程、高清晰度才放不下的扫描件都不算坏文件，规则写在 `docproc.py` 开头和 `docs/protocol.zh-CN.md`。
+  「取消」在接口里已经有了：`docproc.call(…, cancel=threading.Event())`，响了就结束子进程。服务端停下时 `docproc.close()` 之后不再接新的，换存储目录重开时 `reopen()`。
+  还剩下的：
+  - 整个导出流程（pypdf 写 PDF、拼压缩包、图片原件）搬进子进程：`docworker.OPS` 里加一个函数，笔迹和选项当参数，
+    写到调用方给的路径，每页 `task.at`、`task.give` 报进度。现在导出 PDF 时应用自己的进程仍要用 pypdf 读原件，
+    它是纯 Python，坏文件只会抛错或者慢，不会带走应用。
+  - 取消按钮：等设计稿。导出对话框关掉时，现在服务端会继续做完。
+  - C5（照片的 EXIF 方向、透明 PNG 变黑底）没有动。
 - 2026-12-24：第 9.1 步做完（`claude/ui-skeleton-1`）。`app.css` 切成 `css/` 下 14 个文件，顺序写死在 `tests/test_styles.py`。
   核心和附属的界线写在 `tests/test_parts.py` 的 `CORE`：核心的文件不能 import 附属模块，要用就走 `parts.js` 的 `part()`、`build()`。
   附属的是白板库、设置、触摸设备的外框、笔具盘、Mac 选项条、套索、文字、描边、页码滑条、尺子、导出、导入、录制。
@@ -176,3 +187,9 @@ A1 到 A3 平时就会碰到，和离线丢字改的是同一批文件，所以�
   `tests/e2e/test_broken_parts.py` 的清单。没包住的：附属模块建好之后、点开时才抛的错，只记日志，那一下没有反应。
   首次打开的请求从 57 个变成 71 个。模拟局域网（每个请求 8 ms、50 Mbit/s）时，界面建好的中位数慢了 10 到 40 ms（原来 360 到 500 ms），
   多出来的是样式的请求；本机直连量不出变慢。真机上觉得慢的话，把样式并成更少的文件。
+- 2026-12-24：第 9.2 步做完（`claude/tool-state`）。`tools-state.js` 存唯一一份：手里的工具、每支笔的颜色和粗细、哪种橡皮、文字工具
+  开没开、哪些工具用不了，存取本机的那份也归它。`ui.tool`、笔具盘的 `current` / `tools` / `textTool` / `_lastSync`、`ui.textToolOn`、
+  `ui.brokenTools` 都没有了（笔具盘的字段换成直接读写它的）。`pad.tool` 是推给手写板的，只有 `app.js` 的 `followTools` 写；
+  inksync 的接口没有动。`mac-strip.js` 里没有工具状态，不用改。
+  没有收进来的：文字下一个新框的字号和颜色（`text-tool.js`），套索、文字工具自己的 `active`（由 `followTools` 摆），
+  尺子开没开（笔具盘的 `rulerOn` 和 `ruler.js` 各一份，不属于工具）。

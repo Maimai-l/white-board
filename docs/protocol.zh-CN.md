@@ -274,6 +274,8 @@ WebSocket 握手请求先检查来源，不符合的返回 403、不建立连接
 | `boards` | `boards`、`folders`、`board` | 只是白板列表变了（例如改名之后），客户端无需重新载入笔画。 |
 | `perms` | `perms` | 权限变化后的权限名单，见[权限](#权限)。 |
 | `devices` | `devices` | 设备名单变了（有设备连上、断开，或报来新的视野）。见[连接的设备](#连接的设备)。 |
+| `feedback` | `id`、`state`；这台 Mac 上的页面另有 `title`、`source`、`submitted_at` | 一份反馈的状态变了，见[反馈](#反馈)。 |
+| `feedback-login` | `ok` | 在这台 Mac 上发起的 GitHub 登录结束了。只发给这台 Mac 上的页面。 |
 
 没有 `manage` 权限的连接在 `boards` 中只看得到自己所在的那一块，`folders` 为空。
 
@@ -584,8 +586,14 @@ inksync 的每条连接有一个身份（`Principal`：`id`、`local`、`address
 | GET | `/sketch` | — | 速写页面，见 [sketch.zh-CN.md](sketch.zh-CN.md)。 |
 | POST | `/api/sketch` | `manage` | 开始或继续速写：没有速写板 `sketch` 时新建一块空白的临时白板，跟随的连接切过去。响应为 `{"board": <meta>, "id": "sketch"}`。 |
 | DELETE | `/api/sketch` | `manage` | 结束速写：丢弃速写板，还在上面的跟随连接回到当前白板，其他连接收到 `deleted`。响应为 `{"ended": <布尔值>}`。 |
+| POST | `/api/feedback?client=<客户端编号>` | 连着的设备 | 提交一份反馈，见[反馈](#反馈) |
+| GET | `/api/feedback` | 这台 Mac | 还没送到的反馈 |
+| GET | `/api/feedback/{id}?client=<客户端编号>` | 连着的设备 | 一份反馈的状态 |
+| GET | `/api/feedback/log?client=<客户端编号>` | 连着的设备 | 最近 30 分钟的 Mac 日志，纯文本 |
+| POST | `/api/feedback/screen` | 这台 Mac | Mac 窗口的截图 |
+| POST | `/api/feedback/login` | 这台 Mac | 发起 GitHub 登录 |
 
-缺少权限时返回 `403`。
+缺少权限时返回 `403`。「这台 Mac」指没有哪项权限能放开给别的设备。「连着的设备」指 `client` 是一条现在开着的 WebSocket 连接的客户端编号，并且来自同一个地址；这台 Mac 自己的请求总是可以。
 
 ### 接口细节
 
@@ -603,8 +611,26 @@ inksync 的每条连接有一个身份（`Principal`：`id`、`local`、`address
 
 - 页面图片层的 `src` 带 `{w}`，前端只按 640、1024、1600、2400 这几个宽度请求（见 [format.zh-CN.md](format.zh-CN.md#meta-字段)），浏览器缓存因此可以长期有效。
 - 发给页面的消息（`board`、`meta` 操作）里，PDF 文档板的页图地址由服务端加上 `&v=<版本>`：应用更新后画法变了，每台设备都会取新图。白板文件、`boards` 列表和 HTTP 接口的回复里没有这个版本；客户端发来的 `layers` 里带着的，服务端去掉。1.0.x 页面自己拼地址，没有 `v`。
-- 同一时间最多渲染 2 页（`server.RENDER_LIMIT`）。所有 pdfium 调用由同一把锁串行执行（`docs._PDFIUM_LOCK`），因为 pdfium 不是线程安全的，并发调用会导致进程崩溃。
+- 每份原件同一时间最多渲染 2 页（`RENDER_LIMIT`），全部原件合计最多 4 页（`RENDER_TOTAL`，均在 `whiteboard/routes/docs.py`）。
+- pdfium 只在子进程中运行（`whiteboard/docworker.py`），由 `whiteboard/docproc.py` 启动和监管，因此损坏的 PDF 不会使应用退出。pdfium 不是线程安全的：每个子进程只有一个线程调用它，一次处理一项。平时只有一个子进程；它连续忙超过 1 秒且还有调用在等待时再开，最多 3 个。同一页的调用依次执行，同一份原件最多占用 2 个子进程。空闲 10 分钟的子进程自行退出。空闲时退出或被系统结束的子进程由新的代替，等待它的调用照常完成。
+- 单步时限为 90 秒（导出为 300 秒，测量字号为 10 秒），每一页重新计时；子进程的内存上限为物理内存的一半，不低于 1.5 GB、不高于 3 GB。超过任一限制时结束子进程。日志记录文件、页码和原因。
+  - 崩溃：立即换一个子进程重试一次；失败两次后，在应用重新启动或文件改变之前不再尝试。
+  - 内存超限：失败两次后，同一页同样清晰或更清晰的图不再尝试，较低的清晰度不受影响。
+  - 显示页面时超时：该页隔 1 分钟再尝试，再次超时依次隔 4 分钟、16 分钟，最长 1 小时；渲染成功后重新计算。同一份原件有 3 页超时后，5 分钟内显示页面的时限缩短为 15 秒，任一页渲染成功即恢复。导出和测量字号超时不计入，也不受缩短的时限影响。
+  - 失败时 `GET /api/doc/{board}/{页码}` 返回 `404`，导入和导出返回 `400`，正文说明是第几页：崩溃为 `PDF 第 N 页读不出来，可能已损坏`，超时为 `PDF 第 N 页太复杂，没有在时限内画完，可以过一会儿再试`，导出 PNG 时内存超限为 `PDF 第 N 页要用的内存太多，可以换低一些的清晰度再试`。
 - 页面使用带 `download` 属性的 `<a>` 链接触发下载，不给 `location.href` 赋值。在 iPad 外壳（WKWebView）中，给 `location.href` 赋值会离开当前页面并关闭 WebSocket，见 [ipad-shell.md](ipad-shell.md)。
+
+### 反馈
+
+实现在 `whiteboard/routes/feedback.py`、`whiteboard/feedback.py`（存放和重试）和 `whiteboard/ghsend.py`（用 Mac 上已登录的 `gh` 发送）。
+
+- `POST /api/feedback`：请求体是 `multipart/form-data`，`meta`（JSON）和可省略的 `screen`（PNG，最大 20 MB）。`meta` 里有 `id`（8～64 个字母、数字和 `-`，页面给每份反馈生成一次）、`text`（最多 20000 个字符）、`log`（`false` 是不附日志）、`device`（`model`、`os`、`shell`，都是可省略的字符串）；离线时写的另带 `submitted_at` 和 `sent_at`（设备自己的钟的毫秒数，要一起给）。日志是提交之前 30 分钟的。存进磁盘后返回 `{"id", "state"}`。同一个 `id` 再交一次什么也不变，返回现在的状态。出错：`400`、`413`；没有存下时返回 `{"error": …}`，状态码 `507`（`full`）、`500`（`unwritable`）或 `429`（`too-many`）。
+- `state` 是 `sending`、`network`（等网络或 GitHub）、`login`（等登录 GitHub）或 `sent`。
+- `GET /api/feedback` 返回 `{"items": [{"id", "state", "title", "source", "submitted_at"}]}`，先提交的在前。`title` 是第一行字，`source` 是 `mac`、`ipad` 或 `browser`。
+- `GET /api/feedback/{id}` 返回 `{"id", "state"}`；不认识的编号返回 `404`。
+- `GET /api/feedback/log` 还收 `model`、`os`、`shell`。文字开头是版本、设备和白板概况，空一行之后是日志。
+- `POST /api/feedback/screen` 返回 PNG；没有窗口可截时返回 `204`。
+- `POST /api/feedback/login` 返回 `{"code", "url"}`：一次性验证码和输入它的网页。登录还在等的时候返回同一个验证码。开始不了时返回 `503` 和 `{"error": "no-gh"}` 或 `{"error": "network"}`。
 
 ### 分页导出
 

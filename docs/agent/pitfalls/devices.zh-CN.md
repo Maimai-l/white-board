@@ -60,3 +60,6 @@
 - **在测试 Mac 上用 cargo 下依赖常报 504**（配的是 rsproxy.cn）：给命令加 `--config` 临时换成清华的 crates.io-index，不改全局配置。
 - **清理 `.wt/tmp` 时留着 `pdfproto`**：032 在 iPad 上导出 PDF 的原型，开工前要用。
 - **测试 Mac 的 `/etc/hosts` 有一段有意屏蔽苹果更新服务器**，模拟器组件也从那里下。不要自己改它，也不要绕过；要放开先问用户。
+- **从 Finder 打开的应用，`PATH` 只有 `/usr/bin:/bin:/usr/sbin:/sbin`**：找不到 Homebrew 装的 `gh`，也没有终端里配的代理。
+  在终端里用 `open` 打开的会带着终端的环境，看不出这个问题；要试就用 `env -i HOME=$HOME USER=$USER /usr/bin/open -n <应用>`。
+- **`gh auth status` 断网时也说令牌失效**，退出码和文字都一样：判断要不要登录，看真的请求得到的状态码（`whiteboard/ghsend.py`）。

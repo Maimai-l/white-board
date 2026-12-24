@@ -1,6 +1,6 @@
 # 一键拷贝日志、在 App 里提交反馈
 
-状态：待办　　优先：2　　来源：用户 2026-12-21
+状态：进行中（服务端已做，界面待做）　　优先：2　　来源：用户 2026-12-21
 
 设计稿（用户 2026-12-23 定稿）：https://claude.ai/artifact/TCvGRdJyYVjzBHWPxdGS1s
 
@@ -115,3 +115,86 @@ user-circle、device-laptop。提示里的图标是深灰，只有「登录…�
 
 - 2026-12-21：门铃 PR `Maimai-l/ops-exchange#1` 已建、已订阅。
 - 2026-12-23：设计稿定稿，等开发。
+- 2026-12-24：服务端做完（分支 `claude/feedback-delivery`）：存放、补发、发送、日志、截 Mac 窗口、给页面用的接口。
+  界面和「帮助」菜单没有做；下面是界面那条线要用的。在测试 Mac 的真窗口里从页面提交过一份，发到假的 GitHub：先显示要登录，
+  登录好以后自动送到，文字、日志、截图和一条评论都在。没有往真的 `ops-exchange` 发过。
+
+### 登录的结论（「开工先核实」）
+
+在测试 Mac 上只读地看过；登录的全过程用真的 `gh` 2.89.0 对着假的 GitHub 跑过（`tests/test_ghsend.py`），没有对着真的 GitHub 登录过。
+
+- 从应用里跑得通 `gh auth login --web`。没有终端时它不开浏览器，把一次性验证码和网址打在标准错误里，然后自己等着，
+  用户在网页上输完码、点了同意它就结束。不改 git 的设置。
+- **必须给用户看一次性验证码**：网页要他输入。设计稿里没有这个界面，要补，见下面「设计稿里没有的」。
+- 从 Finder 打开的应用找不到 `gh`：那时 `PATH` 只有 `/usr/bin:/bin:/usr/sbin:/sbin`，Homebrew 装的在 `/opt/homebrew/bin`。
+  所以除了 `PATH` 还找几个常见的位置（`ghsend.GH_FOLDERS`）。
+- `gh` 只认环境变量里的代理，不看系统设置；从 Finder 打开的应用没有那些变量，由应用把系统设置里的代理交给它。
+- `gh auth status` 断网时也说令牌失效，退出码一样，不能用来判断。现在看的是请求本身得到的状态码。
+- 文件走 GitHub 的接口（`gh api`），不用 `git`：不用在本机留一份仓库；没装 Xcode 命令行工具的 Mac 上，`/usr/bin/git` 会弹安装窗口。
+- 登录着的账号写不了 `ops-exchange` 时，也算要登录。
+
+### 截 Mac 窗口的结论
+
+用 WKWebView 自己的截图接口（`whiteboard/capture.py`），不要「屏幕录制」的授权。在测试 Mac 上用真窗口试过：笔迹、工具栏和提示都在图里，
+约 0.1 秒，窗口藏起来时也截得到。主窗口没有系统标题栏，图里只少了红绿灯。用的是从源码运行的窗口，打包好的应用没有试。
+
+### 给页面用的接口
+
+字段和错误的完整说明在 docs/protocol.zh-CN.md「反馈」。`client` 是页面自己的编号（`whiteboard.net.clientId`），每个请求都带上。
+
+**打开提交窗口之前先截图**
+- Mac 窗口里：`POST /api/feedback/screen`，200 是 PNG，204 是截不到（没有截图那一行）。它截的总是 Mac 应用的主窗口，
+  所以 Mac 上用浏览器打开的白板不要调，照 iPad 的 Safari 那样截画布。
+- iPad 由页面或外壳自己截。
+
+**提交** `POST /api/feedback?client=…`，`FormData` 两项：
+- `meta`：`{"id": 每份反馈生成一次的编号, "text": "…", "log": true, "device": {"model": "…", "os": "…", "shell": "…"}}`。
+  没勾日志就是 `"log": false`。`device` 在 Mac 上可以不给，型号和系统由服务端补。
+- `screen`：PNG，没有截图或没勾就不带。
+
+返回 `{"id", "state"}`。`id` 要和写到一半的内容一起存着，重试时不换：没有收到返回就原样再交，不会变成两份。
+
+**iPad 没连上时提交**：连同截图存在 iPad 上，记下 `submitted_at: Date.now()`。连上以后照样提交，`meta` 里多带
+`submitted_at` 和 `sent_at`（发送这一刻的 `Date.now()`）。两个都是 iPad 自己的钟，和 Mac 的对不上也没关系。
+白板概况这时才数，是连上那一刻的。
+
+**状态变化** 从 WebSocket 来：`{"t": "feedback", "id", "state"}`。这台 Mac 上的页面另有 `title`（第一行字）、`source`
+（`mac`、`ipad`、`browser`）、`submitted_at`。所有打开着的页面都会收到，iPad 只理自己交的编号。
+它可能比提交的返回先到，以它为准。断线期间漏掉的，
+连上后用 `GET /api/feedback/<编号>?client=…` 问一次。
+
+**还没发出的** `GET /api/feedback`（只有这台 Mac）：`{"items": [同上的几个字段]}`。打开设置时取一次，之后跟着通知改。
+
+**登录** `POST /api/feedback/login`（只有这台 Mac）：返回 `{"code": "ABCD-1234", "url": "…"}`。显示验证码，用 `open_external(url)`
+打开浏览器。登录没结束时再调一次，还是同一个验证码。结束时来 `{"t": "feedback-login", "ok": true 或 false}`；成了就自动补发。
+
+**拷贝日志** `GET /api/feedback/log?client=…&model=…&os=…&shell=…`：纯文本，整份放进剪贴板。
+白板是 `http://` 地址，iPad 上没有 `navigator.clipboard`，要在点按的那一下里拷贝；先取好日志再让它能点（推断，待真机确认）。
+
+每种情况显示哪句：
+
+| 收到什么 | Mac 上交的 | iPad 上交的 |
+| --- | --- | --- |
+| 提交返回 `sending` | 正在提交反馈 | 正在提交反馈 |
+| 通知 `sent`，之前是 `sending` | 同一条变成 已提交反馈，几秒后消失 | 同左 |
+| 通知 `sent`，已经显示过下面几句 | 不提示，从列表里去掉 | 不提示 |
+| 通知 `network` | 联网后自动提交；列表里写等待网络 | 联网后自动提交；Mac 上只进列表 |
+| 通知 `login` | 登录 GitHub 后自动提交，带「登录…」；列表里也是「登录…」 | iPad 上同一句、没有按钮；Mac 上也提示，带「登录…」 |
+| iPad 没有连着，或者请求没有发到 | — | 连上 Mac 后自动提交 |
+
+### 设计稿里没有的
+
+要主会话补稿：
+
+- 登录时显示一次性验证码的界面：验证码、拷贝、打开 GitHub，和等着的样子。
+- 登录开始不了：`503`，`no-gh`（这台 Mac 上没有 gh）、`network`；登录没有成（`feedback-login` 的 `ok` 是 `false`，
+  用户在网页上取消了，或者 15 分钟没有输）。
+- 反馈没有存下：`507` 磁盘已满，`500` 写不了，`429` 已经攒了 50 份没发出去。窗口不能关，写的字要留着。
+
+### 界面的测试怎么写
+
+`tests/fake_github.py` 的 `FakeGitHub` 是假的 GitHub 加一个假的 `gh`：`monkeypatch.setenv(ghsend.GH_ENV, github.gh)` 之后应用就发到它那里，
+断网、登录失效、评论失败、用户点同意都能摆出来，用法见 `tests/test_feedback.py`。没有设时测试里当作没装 `gh`，不会真的发出去。
+要让补发快一点，改 `feedback.RETRY_AFTER`。
+
+发版检查表要加的，等界面做好一起写：双击打开的应用里真的登录一次、发一份到 `ops-exchange`；「帮助」菜单的两项。

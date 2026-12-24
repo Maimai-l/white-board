@@ -28,8 +28,6 @@ import {
   saveFingerDraw,
   saveScrubber,
   saveShapeLines,
-  saveTextTool,
-  loadTextTool,
   prepareThumb,
   uploadThumb,
 } from "./boards.js";
@@ -115,21 +113,21 @@ class App extends InkPad {
       perms: resolvePerms(),
       actions: this.actions(),
     });
-    this.tool = this.ui.toolState();
+    this.tool = this.ui.tools.forPad();
     this.bindPad();
     // 套索：选区、拖动、菜单都在 lasso.js；上次停在套索上的话，这里接上它的输入
     this.lasso = build("lasso", ({ Lasso }) => new Lasso(this)) || NO_LASSO;
     // 文字：对角拖出文字框、打字，见 text-tool.js
     this.text = build("text", ({ TextTool }) => new TextTool(this)) || NO_TEXT;
-    this.text.setEnabled(loadTextTool());
-    if (this.lasso.missing) this.ui.toolBroken("lasso", this.ui.touchDevice ? "套索" : "选择工具");
-    if (this.text.missing) this.ui.toolBroken("text", "文字工具");
-    this.tool = this.ui.toolState(); // 上次停在用不了的工具上时已经换成钢笔
+    this.text.setEnabled(this.ui.tools.textOn);
+    this.ui.tools.onChange((changed) => this.followTools(changed));
+    if (this.lasso.missing) this.ui.tools.setBroken("lasso", this.ui.touchDevice ? "套索" : "选择工具");
+    if (this.text.missing) this.ui.tools.setBroken("text", "文字工具");
     // Mac：指针指着的东西描一圈边（画在套索那一层里）
     if (!this.ui.touchDevice && !this.lasso.missing) {
       this.hover = build("hover", ({ MacHover }) => new MacHover(this, this.lasso, this.text));
     }
-    this.setTool(this.tool);
+    this.followTools({ tool: true });
 
     this.uploadThumbSoon = debounce(() => {
       if (this.role === "mac") uploadThumb(this.state, this.state.id);
@@ -271,12 +269,19 @@ class App extends InkPad {
     }
   }
 
-  /** 换工具：选着套索或文字时白板上的单指输入交给它（导出时调整页框优先）。 */
-  setTool(tool) {
-    super.setTool(tool);
-    if (!this.lasso || !this.text) return; // 界面先建好、套索和文字工具还没建的那一下
-    const lasso = tool.tool === "lasso";
-    const text = tool.tool === "text";
+  /**
+   * 手里的工具、颜色、橡皮变了（tools-state.js）：推给手写板；选着套索或文字时白板上的单指输入交给它
+   * （导出时调整页框优先）。手写板的 tool 只在这里写。
+   */
+  followTools(changed) {
+    const { tools } = this.ui;
+    if (changed.textOn) {
+      this.text.setEnabled(tools.textOn);
+      if (tools.textOn && this.text.missing) this.ui.message("无法使用文字工具", "close");
+    }
+    this.setTool(tools.forPad());
+    const lasso = tools.current === "lasso";
+    const text = tools.current === "text";
     if (lasso === this.lasso.active && text === this.text.active) return;
     if (lasso !== this.lasso.active) this.lasso.setActive(lasso);
     // Mac：在选择和文字之间换，选中的那个文字框还选着；从选择换成笔、橡皮就收起来
@@ -337,7 +342,7 @@ class App extends InkPad {
         const tool = Object.keys(TOOL_KEYS).find((name) => TOOL_KEYS[name] === key) || (key === "V" ? "lasso" : null);
         if (tool) {
           event.preventDefault();
-          this.ui.selectTool(tool);
+          this.ui.tools.select(tool);
           return;
         }
       }
@@ -1024,12 +1029,6 @@ class App extends InkPad {
         this.input.setShapeLines(enabled);
         saveShapeLines(enabled);
       },
-      onTextTool: (enabled) => {
-        saveTextTool(enabled);
-        if (this.text) this.text.setEnabled(enabled);
-        if (enabled && this.text && this.text.missing) this.ui.message("无法使用文字工具", "close");
-      },
-      onToolChange: (tool) => this.setTool(tool),
       onRuler: (shown) => this.showRuler(shown),
       onUndo: () => this.undo(),
       // Mac 选项条上「已选几项」旁边的复制、删除

@@ -61,3 +61,7 @@
   （`tests/fault/page_device.mjs` 的 `wrong`）。
 - **服务端和页面各有一道的修复，只撤掉一道时端到端测试还是绿的**：重放要撤掉两边共用的那一步，或者用不带页面的测试
   （`tools/replays/offline-ink-wrong-page*.py`）。
+- **测试里提交的反馈不会真的发到 GitHub**：`tests/conftest.py` 把 `WHITEBOARD_GH` 设成空串，当作没装 `gh`。要测发送用
+  `tests/fake_github.py`；自己写脚本起应用时也要设它，否则会用这台机器登录着的 `gh` 往真的仓库推。
+- **真的 `gh` 能连到假的 GitHub**：`--hostname github.localhost` 时它走 `http`，再用 `http_proxy` 指到本机的假服务，
+  不用证书；配置目录用 `GH_CONFIG_DIR` 隔开（`tests/test_ghsend.py`）。

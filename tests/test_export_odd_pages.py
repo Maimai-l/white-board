@@ -13,7 +13,7 @@ import random
 import pytest
 
 from tests.test_export import Image, connect, draw, export, line, make_client, pdf_images, pdfium, pypdf, run
-from whiteboard import docs, inkpdf
+from whiteboard import docworker, inkpdf
 
 RED, GREEN, BLUE = "#ff0000", "#00c000", "#0000ff"
 # 原件自己的内容：一块蓝色。下面每一种页面都看得见它
@@ -421,7 +421,7 @@ def pdfium_view(data):
 
     pdf = pdfium.PdfDocument(data)
     try:
-        page = docs.open_page(pdf, 0)
+        page = docworker.open_page(pdf, 0)
         try:
             rect = raw.FS_RECTF()
             assert raw.FPDF_GetPageBoundingBox(page.raw, rect)

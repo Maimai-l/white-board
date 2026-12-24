@@ -7,12 +7,13 @@
 ``diagnostics``           构建号、服务端状态、页面报来的诊断和录像
 ``docs``                  文档板：导入、加删页、渲染
 ``export``                导出和下载白板文件
+``feedback``              拷贝日志、提交反馈、登录 GitHub
 ``access``                权限：每个接口都从这里问
 ``common``                共用的键、日志、读请求体
 ========================  ===========================================================
 
 谁引用谁只有一个方向：``common`` ← ``access`` ← ``shell`` / ``apps`` / ``diagnostics`` /
-``docs`` / ``export`` ← ``pages`` ← ``server``。``pages`` 还要用 ``apps`` 的应用列表、``diagnostics``
+``docs`` / ``export`` / ``feedback`` ← ``pages`` ← ``server``。``pages`` 还要用 ``apps`` 的应用列表、``diagnostics``
 的构建号、``docs`` 的封面；其余几个互不引用。这里不能引用 ``whiteboard.server``。
 
 每个模块的 ``setup(app)`` 登记自己的路由，也放好只有自己用的键：渲染的名额 ``RENDER_KEY`` 和

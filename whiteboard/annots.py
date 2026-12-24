@@ -14,10 +14,12 @@ from __future__ import annotations
 import io
 import logging
 import math
+import tempfile
 from collections import Counter, defaultdict
+from pathlib import Path
 from typing import Any, Callable, Dict, List, NamedTuple, Sequence, Tuple
 
-from . import inkpdf, pdfcopy, pdfnames
+from . import docproc, inkpdf, pdfcopy, pdfnames
 
 log = logging.getLogger(__name__)
 
@@ -166,23 +168,19 @@ def form_fields(root) -> Fields:
     return Fields(isinstance(form, dict), bool(getattr(flag, "value", flag)))
 
 
-def drawn_by_pdfium(pdf, indexes: Sequence[int]) -> Dict[int, List[Any]]:
+def drawn_by_pdfium(path: Path, indexes: Sequence[int]) -> Dict[int, List[Any]]:
     """原件这几页（从 0 起）的批注，表单域的外观是 pdfium 按填的值画的，也就是屏幕上看到的。
 
-    ``pdf`` 是建好表单环境的 pypdfium2 文档：打开页面时它把该重画的外观画好，存一份出来就读得到。
+    建好表单环境再打开页面时，它把该重画的外观画好，存一份出来就读得到（``docworker.redraw``）。
     画不出来返回空的，记日志。
     """
     import pypdf  # noqa: WPS433
-    import pypdfium2.raw as raw  # noqa: WPS433
 
     try:
-        pages = [pdf[index] for index in indexes]
-        try:
-            buffer = io.BytesIO()
-            pdf.save(buffer, flags=raw.FPDF_REMOVE_SECURITY)
-        finally:
-            for page in pages:
-                page.close()
+        with tempfile.TemporaryDirectory(prefix="whiteboard-export-") as folder:
+            out = Path(folder) / "redrawn.pdf"
+            docproc.call("redraw", path, limit=docproc.EXPORT_LIMIT, pages=list(indexes), out=str(out))
+            buffer = io.BytesIO(out.read_bytes())
         pdfnames.keep_names()
         reader = pypdf.PdfReader(buffer)
         pdfcopy.flatten(reader)

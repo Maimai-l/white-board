@@ -7,6 +7,7 @@ import re
 
 import pytest
 
+from tests.pdf_here import pdf_here
 from whiteboard import docs, inkpdf, models
 from whiteboard.store import BoardStore
 
@@ -724,6 +725,7 @@ def test_pages_are_closed_before_their_document(tmp_path, monkeypatch):
         return original(self, *args, **kwargs)
 
     monkeypatch.setattr(pdfium.PdfDocument, "close", spy)
+    pdf_here(monkeypatch)
     path = make_pdf(tmp_path / "src.pdf", sizes=((595, 842),) * 4)
     docs.probe(path)
     docs.render_page(path, 2, 300)

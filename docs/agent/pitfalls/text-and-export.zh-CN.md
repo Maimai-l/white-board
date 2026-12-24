@@ -15,8 +15,8 @@
 - **页面多大、看到哪一块由 pdfium 说了算**：屏幕上的页面是它画的。`pypdf` 的 `page.cropbox`、`rotation` 不理顺反着写的框、
   不和 MediaBox 取交集，不能直接拿来放笔迹，用 `inkpdf.page_geometry`。改它之后跑 `tests/test_export_odd_pages.py`，里面拿随机写坏的页面和 pdfium 逐个对。
 - **pypdf 读一遍再写出去，页面可能就变了**：写坏的数字（`400.5.5`）、指向不存在的对象，两边读出来不一样。
-  写完由 `docs._check_pages` 再用 pdfium 核对（看到哪一块、朝向），写了字的页对不上就报错。
-- **画 PDF 的页面走 `docs.shown_page`，只读大小、文字的走 `docs.open_page`，不直接 `pdf[index]`**：什么都看不到的页它会改成显示整页，规则和 `inkpdf.page_box` 一样，要改一起改。
+  写完由 `docs._check_pages` 再用 pdfium（`docworker.compare`）核对（看到哪一块、朝向），写了字的页对不上就报错。
+- **画 PDF 的页面走 `docworker.shown_page`，只读大小、文字的走 `docworker.open_page`，不直接 `pdf[index]`**：什么都看不到的页它会改成显示整页，规则和 `inkpdf.page_box` 一样，要改一起改。
 - **原件的内容流不一定收拾干净**：少写、多写 `Q`，路径、字符串没写完，都会影响接在后面的笔迹。前后加 `q`、`Q` 只对收拾干净的页管用；
   多写的 `Q` 会弹掉我们的 `q`，连原内容都变样。说不准的包成表单（`docs._isolated`）。
   改 `pagecontent.ending` 之后跑 `tests/test_export_content_state.py`，里面拿随机拼的内容流逐个像素和 pdfium 比。
@@ -59,7 +59,7 @@
 - **PDF 里的名字是字节，不是文字**：pypdf 猜编码、写成 UTF-8，资源表和内容流就对不上了（033 的 B24）。`pdfnames.keep_names` 换掉了它读写名字的
   函数，特别的写法记在名字的 `spelled` 里。拷贝字典时键直接用原来的（`new[key] = …`），写成 `NameObject(key)` 就把写法丢了。
   测试里挑这种名字要当心：「图」的 GBK 编码正好也是合法的 UTF-8，看不出问题。
-- **改了页面画出来的样子（`docs.shown_page`、`render_page`、升级 pypdfium2），`models.DOC_RENDER` 加一**：浏览器把页图存一年，地址不变就一直是旧图。
+- **改了页面画出来的样子（`docworker.shown_page`、`docs.render_page`、升级 pypdfium2），`models.DOC_RENDER` 加一**：浏览器把页图存一年，地址不变就一直是旧图。
 - **原件里几页可能是同一个页对象**：pypdf 整份克隆后写出去只有一份，改了后一页，前一页就没了。`docs._separate_pages` 先把它们分开。
 - **笔迹轮廓的标准只有 `tests/fixtures/outlines/samples.json`**：测试红了改代码，不重新生成样例；什么时候能动样例见旁边的 `make.py`。
 - **反复改坏同一个 .py 再跑测试，要关掉字节码缓存**（`PYTHONDONTWRITEBYTECODE=1` 并删掉 `__pycache__`）：
@@ -76,3 +76,12 @@
   页面上按位置切字的（`runsOf`、分行）都要一次走完：别的设备能发来两万个国旗字母、上万个区间，每个位置往前数一遍就卡死。
 - **导出几页时，读选中的页以外的东西一律用 `pdfcopy.read`、`pdfcopy.entry`**：别处坏一个对象，pypdf 就抛错，好的页也导不出来。
   页上的东西照旧让它抛错，不能悄悄少内容。
+- **要用 pdfium 就在 `docworker.OPS` 里加一个函数，通过 `docproc.call` 调**，别的模块不能 `import pypdfium2`（`tests/test_pdf_process.py` 会查）：
+  有的 PDF 让它崩溃、卡死或者吃光内存，和应用在同一个进程里就会一起退出。函数里每做一页先 `task.at(页)`：时限从这时重新算，
+  日志里也才有页码。应用崩不崩只有起一个真的进程才测得出，pytest 自己跑在同一个进程里时是整套测试一起没了。
+- **测试里要改 pdfium 的函数，先 `pdf_here(monkeypatch)`**（`tests/pdf_here.py`）：平时它在子进程里，改了也没用，测试照样绿。
+- **画得慢不等于坏，子进程没了也不等于文件坏**：A1 的矢量图纸一页画二三十秒是正常的。给 `docproc` 加规则时，超时、超内存、
+  没开始就断了要分开算，一件事（量字号）失败不能算到别的事（看页、导出）头上。测试里用 `faked(view={"sleep": 0.5})`
+  （`tests/test_pdf_process.py`）让某件事变慢、占内存、死掉，不用真的大图纸。
+- **正在画的一页会拖住退出**：Python 退出前要等线程池里的线程做完。`docproc.close()` 要在关服务端时调（`routes/docs.py` 的 `stop_reading`），
+  写在 `atexit` 里太晚。排在线程池里还没开始的也要拦住，不然关掉以后又开出新的子进程。
