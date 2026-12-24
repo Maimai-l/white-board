@@ -1,0 +1,173 @@
+/* ------------------------------------------------- 笔具盘（beta） */
+
+/* PencilKit 那条工具盘盖在画布上：自己不吃事件，只有工具栏和弹层吃 */
+#toolbar.hidden { display: none; }
+/* #ui 里面这几层的上下关系：笔具盘 1，盖满屏幕的界面 2，对话框和抽屉 3，
+   提示条 4。笔具盘自己带 z-index，不排的话它会浮在白板选择界面上面。 */
+#pk-host {
+  position: absolute;
+  inset: env(safe-area-inset-top) 0 0;
+  pointer-events: none;
+  z-index: 1;
+  /* .pk-root 自带一层白底，那是给它自己的画布用的，这里必须透出白板 */
+  background: transparent;
+}
+/* 面板只在打开时（data-open）吃事件。关上之后它只是变透明，内容、大小和位置都还在；
+   不加 [data-open] 的话，它会一直挡在上次打开的位置，那块画布就写不上字。 */
+#pk-host .pk-picker,
+#pk-host .pk-pop[data-open] { pointer-events: auto; }
+/* 白板选择界面开着：笔具盘整条收起来，见 ui.js 的 watchOverlays */
+#ui[data-overlay="1"] #pk-host { display: none; }
+/*
+ * 工具盘的底色跟着白板的配色走，但**始终是实的**，不磨砂。
+ *
+ * 原来这里给它加了背景模糊、底色换成半透明，落笔时再切回实色（模糊层底下是每帧
+ * 都在变的画布，iPad 上开销很大）。两个问题：一是工具盘就压在写字的地方，半透明
+ * 意味着刚写的字直接透出来；二是那个开关是按「一笔」切的，写一个字要落笔抬笔好
+ * 几次，工具盘就在磨砂和实色之间来回跳。
+ *
+ * 所以不切了，一直是实色：看不出磨砂的必要，顺带也没有每帧重新合成模糊层的开销。
+ * 弹层和提示条不在写字的地方，磨砂留着。
+ */
+#pk-host {
+  --pk-bar: var(--glass-solid);
+  --pk-bubble: var(--glass-solid);
+  --pk-pop: var(--glass);
+  --pk-cp: var(--glass);
+}
+#pk-host .pk-pop {
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+/* 「更多」和连接面板是同一种面板：实色，圆角 16 */
+#pk-host .pk-pop.pk-more {
+  background: var(--panel-solid);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border-radius: 16px;
+}
+
+/*
+ * 工具盘的动画由 js/pkpicker.js 在 .pk-picker 上设置 data-motion 切换。
+ * 时长和曲线写在 pkpicker.js 顶部的常量里，由它填进这几个 --pkm-* 变量，要调去那里调。
+ *   travel（默认）：圆的飞行，收成圆、飞到角落，不回弹
+ *   grow：「甩」之后的展开，带回弹
+ *   slide：「甩」时上下两边之间直接滑过去的长条，时长按距离计算、速度有上限
+ *   smooth：「慢放」之后的展开，以及在手底下已展开的长条贴到边上，不回弹
+ *   follow：拖动中跟手，位置和形状由 js 逐帧计算（以手指为中心伸缩），不用 css 过渡
+ */
+@media (prefers-reduced-motion: no-preference) {
+  #pk-host .pk-picker {
+    transition:
+      left var(--pkm-travel), top var(--pkm-travel),
+      width var(--pkm-travel), height var(--pkm-travel),
+      border-radius var(--pkm-travel),
+      box-shadow .3s ease, background-color .3s;
+  }
+  #pk-host .pk-picker[data-motion="grow"] {
+    transition:
+      left var(--pkm-grow), top var(--pkm-grow),
+      width var(--pkm-grow), height var(--pkm-grow),
+      border-radius var(--pkm-grow),
+      box-shadow .3s ease, background-color .3s;
+  }
+  #pk-host .pk-picker[data-motion="smooth"] {
+    transition:
+      left var(--pkm-smooth), top var(--pkm-smooth),
+      width var(--pkm-smooth), height var(--pkm-smooth),
+      border-radius var(--pkm-smooth),
+      box-shadow .3s ease, background-color .3s;
+  }
+  /* 甩：上下两边之间长条直接滑过去，时长由 js 按距离算好写进 --pkm-slide */
+  #pk-host .pk-picker[data-motion="slide"] {
+    transition:
+      left var(--pkm-slide), top var(--pkm-slide),
+      width var(--pkm-slide), height var(--pkm-slide),
+      border-radius var(--pkm-slide),
+      box-shadow .3s ease, background-color .3s;
+  }
+  /* 拖动中的位置和形状由 js 逐帧计算，这里不再加过渡 */
+  #pk-host .pk-picker[data-motion="follow"] {
+    transition: box-shadow .3s ease;
+  }
+  /* 圆里的笔转向 */
+  #pk-host .pk-bubble-art { transition: transform var(--pkm-turn); }
+}
+
+/* 顶部停靠：阴影朝上，面板往下开（原实现只有下 / 左 / 右） */
+#pk-host .pk-picker[data-dock="top"] { --pk-shy: -1; }
+#pk-host .pk-pop[data-side="bottom"]::after {
+  left: calc(var(--ax) - 12px);
+  bottom: 100%;
+  clip-path: polygon(0 100%, 100% 100%, 50% 0);
+}
+/* 笔迹格式里还没有不透明度，先把相关的控件藏起来，面板高度跟着收一收 */
+#pk-host .pk-tp { height: 58px; }
+#pk-host .pk-tp-line,
+#pk-host .pk-tp .pk-slider,
+#pk-host .pk-cp-op-label,
+#pk-host .pk-cp-op { display: none; }
+
+/* 二选一：橡皮的对象 / 像素，和笔具盘里那个长得一样 */
+.seg {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--fill);
+}
+.seg button {
+  flex: 1;
+  border: 0;
+  padding: 5px 10px;
+  border-radius: 7px;
+  background: none;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--on-surface-variant);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--motion), color var(--motion);
+}
+.seg button.is-on {
+  background: var(--surface-1);
+  color: var(--on-surface);
+  box-shadow: var(--shadow-1);
+}
+
+/* iOS 那种绿色小开关 */
+.perm-row input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  flex: 0 0 auto;
+  width: 44px;
+  height: 26px;
+  margin: 0;
+  border-radius: 13px;
+  background: var(--fill);
+  box-shadow: inset 0 0 0 .5px var(--glass-border);
+  cursor: pointer;
+  transition: background var(--motion);
+}
+.perm-row input[type="checkbox"]::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, .22);
+  transition: transform var(--motion);
+}
+.perm-row input[type="checkbox"]:checked { background: #34c759; }
+.perm-row input[type="checkbox"]:checked::after { transform: translateX(18px); }
+
+#zoombar {
+  position: absolute;
+  right: calc(12px + env(safe-area-inset-right));
+  bottom: calc(14px + env(safe-area-inset-bottom));
+  flex-direction: column;
+}

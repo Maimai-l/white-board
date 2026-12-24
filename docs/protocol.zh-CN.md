@@ -258,7 +258,7 @@ WebSocket 握手请求先检查来源，不符合的返回 403、不建立连接
 | `restore` | `board` | 将白板移出回收站（删除 `data.trashed`），发送 `boards`。白板保留原来的文件夹；该文件夹已不在文件夹名单中时重新加入。当前白板不变。不在回收站中的白板忽略。 |
 | `purge` | `board` | 彻底删除回收站中的一块白板：白板文件、缩略图和文档原件。发送 `boards`。不在回收站中的白板忽略。 |
 | `emptytrash` | — | 彻底删除回收站中的全部白板，同 `purge`。发送 `boards`。回收站为空时忽略。 |
-| `rename` | `board`、`name` | 给任意一块白板改名，发送 `boards`。不改变 `updated`。 |
+| `rename` | `board`、`name` | 给任意一块白板改名，发送 `boards`。不改变 `updated`。没有改成时（例如文件不在），只向发来的连接发送 `boards`。 |
 | `folder` | `board`、`folder` | 将白板放入文件夹（写 `data.folder`）；空串表示移出。新的名字会登记到文件夹名单中。发送 `boards`，不改变 `updated`。 |
 | `order` | `ids` | `ids` 是发送方在当前层级（最外层或某个文件夹内）看到的顺序。所列白板只在它们原本占据的位置之间调换，其他白板位置不变。至少需要 2 个已知 id。发送 `boards`。 |
 | `newfolder` | `name` | 新建空文件夹。名字为空或已存在时忽略。发送 `boards`。 |
@@ -455,8 +455,9 @@ WebSocket 握手请求先检查来源，不符合的返回 403、不建立连接
 
 - 针对该白板的每个 `op`（包括 `meta`）都会收到带 `"rejected":"locked"` 的 `ack`，白板内容不变。
 - 客户端停止接受输入，并对每块白板显示一次提示。
-- `rename` 和 `folder` 仍然有效，它们只改写文件中的 `meta`。
-- `unlock` 作用于连接当前的白板，需经规则 `can_unlock` 许可（白板应用：`manage` 权限）。服务端先将文件复制到 `backups/locked/`；复制失败，或内容尚未读出（`missing`、`unreadable`）时，白板保持只读，不发送任何消息。复制成功后，服务端向显示这块白板的所有连接发送 `{"t":"locked","board":…,"locked":null}`。白板 id 和 `epoch` 不变，客户端保留当前视图和撤销记录。
+- `rename` 和 `folder` 仍然有效，它们只改写文件中的 `meta`。文件不在（`missing`）时没有效果，移进回收站也一样。
+- 文件回来了或者变得可以读取时，服务端几秒内重新读取，向显示这块白板的连接发送 `switch`；内容完整的，接着发送 `locked: null` 的 `locked`。
+- `unlock` 作用于连接当前的白板，需经规则 `can_unlock` 许可（白板应用：`manage` 权限）。文件在打开之后有变化时，服务端先重新读取；内容已经完整的，按上一条处理，不再解除只读。否则先将文件复制到 `backups/locked/`；复制失败，或内容尚未读出（`missing`、`unreadable`）时，白板保持只读，不发送任何消息。复制成功后，服务端向显示这块白板的所有连接发送 `{"t":"locked","board":…,"locked":null}`。白板 id 和 `epoch` 不变，客户端保留当前视图和撤销记录。
 
 ## 错误处理
 

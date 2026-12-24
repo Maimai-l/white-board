@@ -46,7 +46,7 @@
 
   var watch = setInterval(function () {
     var now = Date.now();
-    if (window.whiteboard || ran) {
+    if (window.whiteboard || (ran && !window.whiteboardBoot.waiting)) {
       clearInterval(watch);
       if (window.whiteboard) reloads(0);
       return;
@@ -61,6 +61,7 @@
   }, 500);
 
   window.whiteboardBoot = {
+    waiting: false, // app.js 跑起来了，还在等附属模块（parts.js）
     ran: function () { ran = true; },
     failed: function () { lost("脚本取不到"); },
   };
@@ -136,7 +137,21 @@
 </script>
 <link rel="apple-touch-icon" href="/icon.png">
 <link rel="icon" href="/icon.png">
-<link rel="stylesheet" href="/static/css/app.css">
+<script type="module" async src="/static/js/parts.js"></script>
+<link rel="stylesheet" href="/static/css/base.css">
+<link rel="stylesheet" href="/static/css/picker.css">
+<link rel="stylesheet" href="/static/css/popups.css">
+<link rel="stylesheet" href="/static/css/library.css">
+<link rel="stylesheet" href="/static/css/menus.css">
+<link rel="stylesheet" href="/static/css/export.css">
+<link rel="stylesheet" href="/static/css/frame.css">
+<link rel="stylesheet" href="/static/css/motion.css">
+<link rel="stylesheet" href="/static/css/settings.css">
+<link rel="stylesheet" href="/static/css/tools.css">
+<link rel="stylesheet" href="/static/css/mac.css">
+<link rel="stylesheet" href="/static/css/mac-library.css">
+<link rel="stylesheet" href="/static/css/mac-export.css">
+<link rel="stylesheet" href="/static/css/narrow.css">
 </head>
 <body>
   <div id="stage">

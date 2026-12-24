@@ -6,6 +6,7 @@ import errno
 import json
 import os
 import shutil
+import threading
 import zlib
 from pathlib import Path
 
@@ -357,9 +358,10 @@ def test_a_file_that_never_stops_changing_is_left_for_the_next_save(store, monke
     path, count, save_outside = store.board_path("a"), [], store._save_outside
 
     def busy(*args):
-        save_outside(*args)
+        known = save_outside(*args)
         count.append(1)
         outside(path, ink(f"x{len(count)}"))
+        return known
 
     monkeypatch.setattr(store, "_save_outside", busy)
     outside(path, ink("x0"))
@@ -504,3 +506,33 @@ def test_a_change_never_written_to_the_file_is_not_taken_for_someone_elses(tmp_p
     store.delete_file("a")
     assert on_disk(tmp_path) == {}
     store.close()
+
+
+# ------------------------------------------------------------ 不是普通文件的
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="没有管道的系统")
+def test_a_pipe_among_the_boards_does_not_hold_up_anything(tmp_path):
+    """名字像白板的管道：去读会一直等有人往里写。启动、打开、保存都不能停在这里。"""
+    store = FileStorage(tmp_path)
+    put(store, models.new_board_meta("a", {"name": "甲"}), ink("s1"))
+    put(store, models.new_board_meta("b", {"name": "乙"}), ink("s2"))
+    store.close()
+    store.board_path("b").unlink()
+    os.mkfifo(store.board_path("b"))
+    os.mkfifo(store.board_path("c"))
+    done = []
+
+    def use():
+        again = FileStorage(tmp_path)
+        done.append(again.ids())
+        done.append(again.read_file("b")[2]["reason"])
+        again.write_file(models.new_board_meta("c", {}), [ink("s3")])
+        done.append(again.read_file("a")[2])
+        again.close()
+
+    worker = threading.Thread(target=use, daemon=True)
+    worker.start()
+    worker.join(20)
+    assert done == [["a"], "unreadable", None], "停在管道上了"
+    assert [s["id"] for s in read(store.board_path("c"))["strokes"]] == ["s3"]

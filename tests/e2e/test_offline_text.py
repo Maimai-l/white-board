@@ -613,7 +613,7 @@ def test_a_board_cleared_once_is_not_cleared_again_by_a_resend(browser, server, 
 
 # ------------------------------------------------- 很长的字、半个表情
 
-FULL = '.notice:not(.leaving):has-text("一个文字框最多 20000 个字")'
+FULL = '.notice:not(.leaving):has-text("文字框最多可输入 20000 个字")'
 
 
 def lines_of(word, count):

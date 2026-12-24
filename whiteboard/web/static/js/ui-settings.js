@@ -105,7 +105,7 @@ const methods = {
     // 放不下就在面板里滚，离窗口下边留 10 点
     node.style.maxHeight = `calc(100vh - ${top + 10}px)`;
     node.style.transformOrigin = `${box.left + box.width / 2 - left}px top`;
-    // 消息条排在面板左边：面板比消息条低一层（见 app.css 的层级），不让开就会被「iPad 已连接」盖住
+    // 消息条排在面板左边：面板比消息条低一层（见 picker.css 的层级），不让开就会被「iPad 已连接」盖住
     document.documentElement.style.setProperty("--notices-right", `${innerWidth - left + 8}px`);
   },
 

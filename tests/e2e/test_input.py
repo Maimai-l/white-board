@@ -150,7 +150,7 @@ def test_stage_blocks_ios_selection_gestures(browser, server):
     assert blocked["touchAction"] == "none"
 
     # -webkit-touch-callout 只有 Safari 认，这里只能确认样式确实发出去了
-    css = ipad.evaluate("async () => (await fetch('/static/css/app.css')).text()")
+    css = ipad.evaluate("async () => (await fetch('/static/css/base.css')).text()")
     assert "-webkit-touch-callout: none" in css
 
 

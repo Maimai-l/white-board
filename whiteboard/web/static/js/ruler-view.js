@@ -1,7 +1,7 @@
 // 尺子的样子：画布上面单独一层，只管画，不吃事件。
 //
 // 手指和笔怎么跟尺子打交道在 inksync 的 input-ruler.js 里，几何和状态在 ruler.js 里；
-// 这里只根据 Ruler 的状态摆一个元素。样式在 css/app.css 的「尺子」那一节，照 vendor 里
+// 这里只根据 Ruler 的状态摆一个元素。样式在 css/base.css 的「尺子」那一节，照 vendor 里
 // PencilKit 复刻的直尺画。
 //
 // 结构：

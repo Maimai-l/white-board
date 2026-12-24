@@ -325,11 +325,11 @@ function makeClass(Base) {
       this.el.lasso.after(text);
       this.el.ruler.title = "尺子";
       this.el.ruler.setAttribute("aria-label", "尺子");
-      // 动画的时长和曲线交给 css/app.css 里 #pk-host 那几段使用，数值只在本文件顶部的 TUNING 里维护
+      // 动画的时长和曲线交给 css/picker.css 里 #pk-host 那几段使用，数值只在本文件顶部的 TUNING 里维护
       this._applyTuning();
     }
 
-    /** 把 TUNING 里的动画时长和曲线写进 css/app.css 使用的 --pkm-* 变量；改了 TUNING 后再调一次。 */
+    /** 把 TUNING 里的动画时长和曲线写进 css/picker.css 使用的 --pkm-* 变量；改了 TUNING 后再调一次。 */
     _applyTuning() {
       const style = this.picker.style;
       style.setProperty("--pkm-travel", `${TUNING.TRAVEL_MS}ms ${TUNING.TRAVEL_EASE}`);
@@ -1091,7 +1091,11 @@ function makeClass(Base) {
         button.classList.add("pk-bump");
         button.addEventListener("animationend", () => button.classList.remove("pk-bump"), { once: true });
       }
-      if (this.onRuler) this.onRuler(this.rulerOn);
+      // 返回 false 是没能显示：开关退回去，下次点还是打开
+      if (this.onRuler && this.onRuler(this.rulerOn) === false) {
+        this.rulerOn = false;
+        this._renderUI();
+      }
     }
 
     /** 那份实现的直尺不存在：滚轮转直尺那段就永远不接手，滚轮照常缩放白板。 */

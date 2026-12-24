@@ -175,7 +175,7 @@ def test_double_click_follows_the_system_setting(monkeypatch):
 def test_the_page_knows_whether_to_leave_room_for_the_lights():
     assert titlebar.window_mode(False) == "inset"
     assert titlebar.window_mode(True) == "full"
-    # 和 app.css 的 --lights 一致：三个 12 的按钮从 20 排到 72
+    # 和 frame.css 的 --lights 一致：三个 12 的按钮从 20 排到 72
     assert titlebar.light_origins([(12, 12)] * 3)[-1][0] + 12 == 72
 
 

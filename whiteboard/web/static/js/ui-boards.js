@@ -212,12 +212,12 @@ const methods = {
     }
     if (nav === "trash") {
       const boards = [...this.trashedBoards()].sort((a, b) => (b.trashed || 0) - (a.trashed || 0));
-      return { title: "回收站", sections: [{ label: "", boards }], empty: "回收站是空的", trash: true };
+      return { title: "回收站", sections: [{ label: "", boards }], empty: "回收站为空", trash: true };
     }
     if (nav.startsWith("folder:")) {
       const name = nav.slice(7);
       const boards = this.liveBoards().filter((board) => board.folder === name);
-      return { title: name, sections: [{ label: "", boards: this.sorted(boards) }], empty: "这个文件夹是空的", create: true };
+      return { title: name, sections: [{ label: "", boards: this.sorted(boards) }], empty: "文件夹为空", create: true };
     }
     if (nav === "all") {
       return { title: "全部白板", sections: [{ label: "", boards: this.sorted(this.liveBoards()) }], empty: "暂无白板", create: true };
@@ -628,7 +628,7 @@ const methods = {
           onSelect: () =>
             this.confirm("trash", "删除这个文件夹", () => this.actions.onDeleteFolder(name), {
               verb: "删除",
-              note: "里面的白板会留在全部白板中",
+              note: "其中的白板将保留在全部白板中",
             }),
         },
       ],
@@ -862,7 +862,7 @@ const methods = {
       onclick: () =>
         this.confirm("trash", "清空回收站", () => this.actions.onEmptyTrash(), {
           verb: "清空",
-          note: "回收站里的白板会永久删除",
+          note: "回收站中的白板将永久删除",
         }),
     });
   },

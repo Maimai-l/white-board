@@ -2,7 +2,7 @@
 
 界面上的每一处文字都按这里写：按钮、标签、提示（title）、aria-label、占位文字、消息条、
 对话框，以及发给用户看的 HTML 页面（速写页、iPad 外壳安装页、启动失败的窗口）。
-写法参照 macOS 自带应用。`tests/test_ui_text.py` 扫描页面脚本和 HTML，发现不允许的符号或明确的口语就失败。
+写法参照 macOS 自带应用。`tests/test_ui_text.py` 扫描页面脚本、HTML 和 iPad 外壳的 Swift，发现不允许的符号或明确的口语就失败。
 
 日志不算界面文字：`reportError(…)`、`console.*(…)`、Python 的 `log.*(…)` 和抛给开发者的
 异常可以照常写中文标点。

@@ -155,8 +155,8 @@ def reordered():
 
 def forgetful():
     """收过哪些操作没有和内容一起存盘：重开之后重发的又做一遍。"""
-    real = storage.FileStorage.encode
-    storage.FileStorage.encode = staticmethod(lambda meta, strokes, _cids=(): real(meta, strokes))
+    real = storage.FileStorage.write_file
+    storage.FileStorage.write_file = lambda self, meta, strokes, skip=None, _cids=(): real(self, meta, strokes, skip)
 
 
 def lying():
