@@ -26,6 +26,7 @@ from whiteboard import feedback, ghsend, resources
 from whiteboard.config import Config
 from whiteboard.feedback import Clock
 from whiteboard.routes.feedback import CAPTURE_KEY, FEEDBACK_KEY
+from whiteboard.runner import ServerThread
 from whiteboard.server import HUB_KEY, create_app
 from whiteboard.store import BoardStore
 
@@ -268,6 +269,23 @@ def test_the_board_summary_counts_without_naming(mac, github):
     report = only(github)[1]["report.md"].decode()
     assert "- 白板：白板，2 笔，1 个文字框\n" in report
     assert "私人名字" not in report and "秘密" not in report
+
+
+def test_it_works_in_the_app_s_server_thread(tmp_path, github):
+    """应用里服务端跑在后台线程：那里也要能运行 gh。"""
+    config = Config(path=tmp_path / "home" / "config.json")
+    config.data_dir = tmp_path / "home" / "data"
+    config.port = 8541
+    server = ServerThread(config, advertise=False, bonjour=False)
+    server.start()
+    try:
+        box = server.app[FEEDBACK_KEY]
+        item = feedback.new_item("report-0001", "写字时卡住了", "mac", time.time(), time.time(), ["report.md"])
+        server.run_coroutine(box.submit(item, {"report.md": b"x"})).result(10)
+        asyncio.run(until(lambda: github.comments))
+    finally:
+        server.stop()
+    assert only(github) == (item.folder, {"report.md": b"x"})
 
 
 # -------------------------------------------------------------------- 送不出去
