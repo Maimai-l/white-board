@@ -82,3 +82,8 @@
 - **测试里停白板服务要发 SIGINT，不要直接 `kill`**：回执先回、每 3 秒才存盘，SIGTERM 会丢掉刚回执的几笔，看着像同步丢了笔迹。
   后台命令默认不理 SIGINT，要先装回去（写法见那个脚本的 `run=`）。
 - **测试 Mac 上 `.wt/v132` 不是 1.3.2**，别的会话会把它换到别的提交：要旧版本就按标签另开一个 worktree，并看一眼 `__version__`。
+- **外壳里打开的别的网页能请求 App 的自定义协议**：`WKURLSchemeHandler` 收得到 http 页面发来的 `no-cors` 请求（iOS 15.5 上试过，能往 Mac 上导入文件）。
+  转发前要看 `mainDocumentURL` 和 `Origin`（`PageAddress.trusts`），不能只看地址。
+- **Mac 睡着和 Mac 不在是两回事**：不在时连接马上失败，睡着时既不失败也不关，等它的请求一直没有结果。查的时候给自己起的服务发 `kill -STOP`，
+  完了 `kill -CONT`。只试关掉服务的话，白板库打不开这种问题看不出来。
+- **别的手写服务的库和白板同名**（`inksync:`，例如 `examples/qb-server`）：凡是按库名找数据的，先认出是不是白板（`ipad/Whiteboard/move.js` 的 `whose`）。

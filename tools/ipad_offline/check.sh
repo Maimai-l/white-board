@@ -201,6 +201,7 @@ check() { # <名字>
   start_mac
   SIMCTL_CHILD_WB_SLOW_MOVE="look 26" launch 自带 "late 12"; result "搬家超时，先写着"; quit
   grep -qa '^@@ LATE look' "$log" || { say "没过：晚到的那一步没有回来，这一步没有意义"; exit 1; }
+  grep -qa '没搬成.*CancellationError' "$log" || { say "没过：超时之后还在搬"; exit 1; }
   arrived "$moved" 14; stop_mac
   local point
   for point in kept written cleared; do # 接进文件之后、写进新地址之后、删掉旧的之后，都当场结束

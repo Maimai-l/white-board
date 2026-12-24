@@ -119,6 +119,11 @@ test("读的时候写的几笔不会被读出来的盖掉", async () => {
   keeper.write([item("new")], []);
   await loading;
   assert.deepEqual((await reopen()).sort(), ["new", "old"]);
+  const again = fresh();
+  const reading = again.load();
+  again.write([{ ...item("old"), held: "locked" }], []);
+  await reading;
+  assert.equal((await fresh().load()).find((one) => one.cid === "old").held, "locked");
 });
 
 test("App 里文件和表单都变成字节，内容不变", async () => {
