@@ -10,7 +10,7 @@ here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd); cd "$root"
 out=$root/test-results/ipad-sim; rm -rf "$out"; mkdir -p "$out/T.app" "$out/home"
 port=18950; server=; booted=()
 finish() {
-  [ -z "$server" ] || kill "$server" 2>/dev/null || true
+  [ -z "$server" ] || { kill "$server" && wait "$server"; } 2>/dev/null || true
   for device in ${booted[@]+"${booted[@]}"}; do xcrun simctl shutdown "$device" 2>/dev/null || true; done
 }
 trap finish EXIT
@@ -41,7 +41,7 @@ run() { # <结果的名字> <设备号>
   SIMCTL_CHILD_WB_URL="http://127.0.0.1:$port/?role=ipad" SIMCTL_CHILD_WB_JS="$(base64 <"$here/tour.js" | tr -d '\n')" \
     perl -e 'alarm 120; exec @ARGV' xcrun simctl launch --console-pty "$2" local.whiteboard.webtest >"$out/$1.txt" 2>&1 &
   local app=$!
-  for _ in $(seq 1 220); do grep -qE "^@@ (OK|FAIL)" "$out/$1.txt" && break; sleep .5; done
+  for _ in $(seq 1 220); do grep -qsE "^@@ (OK|FAIL)" "$out/$1.txt" && break; sleep .5; done
   xcrun simctl io "$2" screenshot "$out/$1.png" >/dev/null 2>&1
   xcrun simctl terminate "$2" local.whiteboard.webtest 2>/dev/null || true
   kill $app 2>/dev/null || true

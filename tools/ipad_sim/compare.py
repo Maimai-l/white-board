@@ -9,7 +9,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-SLACK = 12
+SLACK = 6
 
 
 def load(path):
