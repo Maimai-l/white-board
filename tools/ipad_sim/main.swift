@@ -10,12 +10,21 @@ func say(_ text: String) {
     fflush(stdout)
 }
 
+/// 页面走到一个界面时说一声（webkit.messageHandlers.shot），check.sh 看到就截一张图。
+final class Shot: NSObject, WKScriptMessageHandler {
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        say("SHOT \(message.body)")
+    }
+}
+
 final class Page: UIViewController, WKNavigationDelegate {
     private var web: WKWebView!
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        web = WKWebView(frame: view.bounds, configuration: WKWebViewConfiguration())
+        let setup = WKWebViewConfiguration()
+        setup.userContentController.add(Shot(), name: "shot")
+        web = WKWebView(frame: view.bounds, configuration: setup)
         web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         web.navigationDelegate = self
         web.scrollView.contentInsetAdjustmentBehavior = .never

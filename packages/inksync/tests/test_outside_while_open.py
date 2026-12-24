@@ -98,7 +98,9 @@ def test_a_board_stored_separately_is_announced(tmp_path):
             await ticking(hub, lambda: told, "另存之后没有通知")
             ((first, board, name), (second, same, _)) = told
             assert (first, second) == ("created", "kept") and board == same and "在别处改过的版本" in name
-            assert on_disk(tmp_path) == {"q": ["s1", "s2", "s3"], board: ["x1"]}
+            # 别处那份先留好、通知，接着才写这一份：通知到时可能还在写
+            both = {"q": ["s1", "s2", "s3"], board: ["x1"]}
+            await ticking(hub, lambda: on_disk(tmp_path) == both, "没有写成两份")
             await ws.close()
 
     asyncio.run(main())

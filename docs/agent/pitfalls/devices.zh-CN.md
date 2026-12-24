@@ -65,7 +65,12 @@
 - **`gh auth status` 断网时也说令牌失效**，退出码和文字都一样：判断要不要登录，看真的请求得到的状态码（`whiteboard/ghsend.py`）。
 - **用户的 iPad 是 iPadOS 15.6，CI 里的 WebKit 是最新的，样式在两边可能排得不一样**（「更多」菜单的图标在旧系统上撑到 300 点，
   新系统上是 20 点）。改了 iPad 界面，在测试 Mac 上跑 `bash tools/ipad_sim/check.sh ~/projects/whiteboard/.wt/rel/讲义.pdf <venv 的 python>`：
-  iOS 15.5 和 18.2 的模拟器各走一遍，控件大小对不上就报错，截图在 `test-results/ipad-sim/`。
+  iOS 15.5 和 18.2 的模拟器各走一遍，控件大小对不上就报错。**还要看一遍 `test-results/ipad-sim/sheet.png`**（每个界面左旧右新）：旧系统的搜索框里
+  自带一个放大镜，和我们画的重复，比大小比不出来，看图才发现。
+- **模拟器里能真的点**：测试 Mac 上装了 `axe`（`axe tap -x X -y Y --udid <设备号>`，单位是点；长按 `axe touch --down --up --delay 0.9`；
+  手指写字 `axe draw x,y x,y …`，先打开「用手指绘图」）。iOS 15.5 上点按、长按、写字、弹键盘、粘贴都试过，能用；
+  `xcrun simctl pbcopy`、`pbpaste` 在 15.5 上会超时，看剪贴板就点开一个输入框，按键盘左上角的粘贴。
+  网页里的按钮按名字找不到，要截图认坐标。真按下去才放行的事（拷贝、弹键盘）用它试，不用脚本 `click()`。
 - **iOS 15.5 模拟器怎么装的**：Xcode 16 的下载页不再列它，从苹果的 `com.apple.pkg.iPhoneSimulatorSDK15_5-15.5.1.1653527639.dmg`
   （devimages-cdn.apple.com，5.4 GB）里用 `pkgutil --expand-full` 解出 `Payload`，放到
   `~/Library/Developer/CoreSimulator/Profiles/Runtimes/iOS 15.5.simruntime`，不用管理员权限，Xcode 16.2 直接认得。

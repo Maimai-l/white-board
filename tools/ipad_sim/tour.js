@@ -1,4 +1,4 @@
-// 在页面里跑（callAsyncJavaScript）：把 iPad 上的主要界面走一遍，记下每个控件多大、在哪。check.sh 拿两个系统的结果比。
+// 在页面里跑（callAsyncJavaScript）：把 iPad 上的主要界面走一遍，记下每个控件多大、在哪。check.sh 拿两个系统的结果比，每个界面各截一张图。
 const nap = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const q = (selector) => document.querySelector(selector);
 const until = async (find, what) => {
@@ -26,6 +26,8 @@ const step = async (name, act) => {
     const r = el.getBoundingClientRect();
     return [`${el.tagName.toLowerCase()}.${classes(el)} < ${classes(el.parentElement)}`, ...[r.left, r.top, r.width, r.height].map(Math.round)];
   });
+  webkit.messageHandlers.shot.postMessage(name);
+  await nap(1800); // 等 check.sh 截好图
 };
 const escape = () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
 
