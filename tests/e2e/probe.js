@@ -367,6 +367,9 @@
       whiteboard.state.strokes.map((s) => ({ ...s, p: s.p.map((v, i) => (i % 3 === 0 ? v + dx : i % 3 === 1 ? v + dy : v)) })),
     );
 
+  /** 整板的笔迹换成这个颜色，和选中以后在面板里改颜色一样发给别的设备。 */
+  const recolor = (color) => whiteboard.updateStrokes(whiteboard.state.strokes.map((s) => ({ ...s, color })));
+
   const undo = () => whiteboard.undo();
   const redo = () => whiteboard.redo();
 
@@ -693,7 +696,7 @@
     ...{ online, offline, joined, allSent, unsentTexts, savedHeld, savedUnsent, closeStore, viewerStatus, received, stayLocal, delayAcks },
     ...{ loseConnection, cutOff, reconnect, askAgain, loseReceipts, holdReceipts, deliverHeld, receiptsHeld, watchLive, liveBoards, breakNext, breakHeld, messagesHeld },
     ...{ board, setPaper, pageCount, inkPages, toldBoard, openBoard, chooseBoard, purgeBoard, boards, folders },
-    ...{ strokes, strokeCount, strokePlaces, strokeStart, putStrokes, addStrokes, removeStrokes, shiftStrokes, undo, redo, clearBoard },
+    ...{ strokes, strokeCount, strokePlaces, strokeStart, putStrokes, addStrokes, removeStrokes, shiftStrokes, recolor, undo, redo, clearBoard },
     ...{ band, mask, maskChains, maskSizes, raster, render },
     ...{ textBoxes, changeTexts, holdTyping, watchSync, textsOnSync },
     ...{ texts, textRows, textOnScreen, watchTexts, textsSeen, bodySizesKnown, nearbyTextKnown, hideTexts, missingTexts },

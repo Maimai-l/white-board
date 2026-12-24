@@ -123,6 +123,24 @@ test("large letters turn into a shape only when they are one, like 0 and O", (t)
   }
 });
 
+test("a big letter with a tail is not trimmed into a circle", (t) => {
+  // σ 从右上往左画一圈回到头顶；a 画完一圈再往下带一笔
+  const letters = {
+    a: LETTERS.a,
+    9: LETTERS[9],
+    Q: [...Array.from({ length: 25 }, (_, i) => [0.4 + 0.4 * Math.cos(-1.5 - i * 0.27), 0.5 + 0.5 * Math.sin(-1.5 - i * 0.27)]), [0.5, 0.7], [0.9, 1.1]],
+    σ: [[0.8, 0], [0.3, 0], [0, 0.4], [0.2, 0.9], [0.5, 0.9], [0.7, 0.5], [0.4, 0]],
+  };
+  for (const [name, path] of Object.entries(letters)) {
+    const rng = random(9);
+    const n = 400;
+    let i = 0;
+    const counts = tally(n, () => kind(glyph(rng, path, [120, 130, 150, 180][i++ % 4])));
+    t.diagnostic(`${name}: ${JSON.stringify(counts)}`);
+    assert.ok((counts.ellipse ?? 0) <= n * 0.02, `${name}: ${JSON.stringify(counts)}`);
+  }
+});
+
 for (const name of Object.keys(DOODLES)) {
   test(`${name}: left as drawn`, (t) => {
     const rng = random(5);

@@ -44,6 +44,9 @@ const OPENING = 0.22;
 // 一段，两条边在角上交叉以后冲过头。最多剪这么多，占整笔长度的比例
 const HEAD = 0.15;
 const TAIL = 0.2;
+// 从椭圆上剪下来的一截最多离它这么远，占图形大小的比例。造的笔画里多画一截的
+// 最多 0.145，字母 a 的尾巴从 0.167 起
+const STRAY = 0.155;
 // 线两头的钩：最多占整笔的 ``part``，不超过 ``maxPx``；沿着原路折回来，和线的夹角不到 ``turn`` 弧度，
 // 张开的是箭头的倒钩、数字 1 的起笔，不能剪。不到 ``leastPx`` 的不用剪，直线容得下；两头离得比
 // ``minPx`` 近的不剪，那是写字
@@ -317,7 +320,15 @@ function cornered(quad) {
 function closedShape(pts, length) {
   if (length > sizeOf(pts) * 5) return null; // 来回涂
   // 起笔往圈里钩得深的，钩尖离收笔最近，要先去掉一小截才对得上
-  return closedLoop(pts, FIT) || closedLoop(trimmed(pts), TRIMMED_FIT) || closedLoop(trimmed(pts, HEAD / 2), TRIMMED_FIT);
+  return closedLoop(pts, FIT) || trimmedLoop(pts) || trimmedLoop(pts, HEAD / 2);
+}
+
+/** 剪掉头尾再认。剪下来的一截离椭圆远的不认：那是字母 a、σ 的尾巴，不是多画的一段。多边形的边冲过头可以冲得远。 */
+function trimmedLoop(pts, from = 0) {
+  const { loop, rest } = trimmed(pts, from);
+  const shape = closedLoop(loop, TRIMMED_FIT);
+  if (!shape || shape.type !== "ellipse" || !rest.length) return shape;
+  return closeness(rest, ellipsePoints(shape, 48), sizeOf(loop)).max > STRAY ? null : shape;
 }
 
 /** 收笔又画过起点的那一小段不算。 */
@@ -331,7 +342,7 @@ function withoutOverrun(pts) {
 
 /**
  * 开头一截和末尾一截交叉的，剪到交叉的地方；没有交叉就剪到两截离得最近的地方（一圈多画了
- * 一段，两段并排）。``from``：开头这么大比例的先不要。
+ * 一段，两段并排）。``from``：开头这么大比例的先不要。``loop`` 是留下的一圈，``rest`` 是剪下来的点。
  */
 function trimmed(pts, from = 0) {
   const head = Math.floor(SAMPLES * HEAD);
@@ -340,12 +351,12 @@ function trimmed(pts, from = 0) {
   for (let i = Math.floor(SAMPLES * from); i < head; i++) {
     for (let j = pts.length - 2; j >= tail; j--) {
       const at = crossing(pts[i], pts[i + 1], pts[j], pts[j + 1]);
-      if (at) return [at, ...pts.slice(i + 1, j + 1), at];
+      if (at) return { loop: [at, ...pts.slice(i + 1, j + 1), at], rest: [...pts.slice(0, i + 1), ...pts.slice(j + 1)] };
       const d = dist(pts[i], pts[j]);
       if (!best || d < best.d) best = { d, i, j };
     }
   }
-  return pts.slice(best.i, best.j + 1);
+  return { loop: pts.slice(best.i, best.j + 1), rest: [...pts.slice(0, best.i), ...pts.slice(best.j + 1)] };
 }
 
 /** 两条线段相交的点，不相交是 null。 */

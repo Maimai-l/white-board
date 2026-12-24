@@ -151,14 +151,27 @@ const methods = {
   },
 
   /**
-   * 抬笔了，要用掉的那几笔还在原处吗。按着笔的时候别的设备挪过、擦过一截的，箭头已经对不上它，换掉还会
-   * 把人家改过的删掉：不合成，头照手写的留下。整条被擦掉的不算，箭头完整留着。
+   * 抬笔了，要用掉的那几笔还是原样吗。按着笔的时候别的设备挪过、擦过一截、换过颜色的，箭头已经对不上它，
+   * 换掉还会把人家改过的删掉：不合成。整条被别的设备擦掉的不算，箭头完整留着。
    */
   checkEaten(draw) {
-    if (draw.eaten.every(({ stroke }) => !this.getStroke(stroke.id) || this.untouched(stroke))) return;
+    if (!draw.eaten.every(({ stroke }) => !this.getStroke(stroke.id) || this.untouched(stroke))) this.unjoin(draw);
+  },
+
+  /** 这台设备自己撤销或重做了一步：箭头用掉的笔被撤销掉了，马上散开，不等抬笔。 */
+  afterHistory() {
+    const { draw } = this;
+    if (draw && draw.eaten.some(({ stroke }) => !this.getStroke(stroke.id))) this.unjoin(draw);
+  },
+
+  /** 不合成了：换下去的几笔画回来，头照手写的样子接着写。 */
+  unjoin(draw) {
     this.showEaten(draw, true);
     draw.shape = null;
     draw.eaten = [];
+    this.pendingLive = [];
+    this.renderer.setLive("local", draw.stroke);
+    this.hooks.onLiveRestart?.(draw.stroke);
   },
 
   // ------------------------------------------------------------- 先线后头
@@ -183,10 +196,11 @@ const methods = {
     this.joinHead(draw, frame, pairs(draw.stroke.p).map(frame.into), false);
   },
 
-  /** 这一笔还原样在板上：没擦掉、没擦过一截、没挪过。存盘按 1/8 取整，差这么多还算没挪过。 */
+  /** 这一笔还原样在板上：没擦掉、没擦过一截、没挪过、没换过笔和颜色。存盘按 1/8 取整，差这么多还算没挪过。 */
   untouched(stroke) {
     const now = this.getStroke(stroke.id);
     if (!now || now.m || now.cut || now.p.length !== stroke.p.length) return false;
+    if (now.tool !== stroke.tool || now.color !== stroke.color || now.w !== stroke.w) return false;
     const ends = [0, 1, now.p.length - 3, now.p.length - 2];
     return ends.every((at) => Math.abs(now.p[at] - stroke.p[at]) <= 0.1);
   },

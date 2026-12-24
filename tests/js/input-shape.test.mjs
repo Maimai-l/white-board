@@ -59,6 +59,13 @@ const FIGURES = {
     const k = h * rng.between(0.3, 1);
     return sides([[100, 100 + h], [100 + w, 100 + h], [100 + w - k, 100], [100 + k, 100]]);
   },
+  // 先底边，再两条短的斜边：各接在底边的一头，也是一左一右，但不在同一端
+  "base and two short legs"(rng) {
+    const w = rng.between(150, 350);
+    const l = w * rng.between(0.12, 0.4);
+    const [dx, dy] = [l * 0.8, l * 0.6];
+    return [[[100, 400], [100 + w, 400]], [[100 + w, 400], [100 + w - dx, 400 - dy]], [[100, 400], [100 + dx, 400 - dy]]];
+  },
   angle(rng) {
     const w = rng.between(120, 350);
     const v = w * rng.between(0.3, 1);
@@ -68,14 +75,17 @@ const FIGURES = {
 };
 
 for (const [name, figure] of Object.entries(FIGURES)) {
-  test(`${name} put together from straight lines has no arrow in it`, () => {
-    const rng = random(3);
-    for (let i = 0; i < 600; i++) {
-      const pad = new Pad();
-      const got = figure(rng).map((side) => pad.write(draw(rng, side, dist(side) * 0.015), true));
-      assert.ok(!got.includes("arrow"), `第 ${i} 个：${got}`);
-    }
-  });
+  // 第一条总要停住变直，后面的停不停都一样
+  for (const held of [true, false]) {
+    test(`${name} put together from straight lines has no arrow in it, ${held ? "" : "no "}pauses`, () => {
+      const rng = random(3);
+      for (let i = 0; i < 600; i++) {
+        const pad = new Pad();
+        const got = figure(rng).map((side, k) => pad.write(draw(rng, side, dist(side) * 0.015), held || k === 0));
+        assert.ok(!got.includes("arrow"), `第 ${i} 个：${got}`);
+      }
+    });
+  }
 }
 
 test("two barbs make an arrow whether or not the pen pauses on them", (t) => {

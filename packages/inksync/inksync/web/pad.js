@@ -801,6 +801,7 @@ export class InkPad {
       return;
     }
     this.applyHistory(action, true);
+    this.input.afterHistory();
     this.redoStack.push(action);
     this.syncHistory();
   }
@@ -812,6 +813,7 @@ export class InkPad {
       return;
     }
     this.applyHistory(action, false);
+    this.input.afterHistory();
     this.undoStack.push(action);
     this.syncHistory();
   }

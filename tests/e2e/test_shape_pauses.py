@@ -189,6 +189,50 @@ def test_a_line_that_was_rubbed_or_moved_takes_no_head(two):
     assert_mirrored(mac, tablet, [(260, 300 + down), (600, 300 + down)], vee((600, 300)))
 
 
+@pytest.mark.parametrize("when", ["before the head", "while the head is held"])
+def test_a_line_given_another_colour_elsewhere_keeps_it(two, when):
+    """Mac 给线换了颜色：再补头不合成，不能把线变回原来的颜色；头还按着的时候换的也一样。"""
+    mac, tablet = two
+    pen(tablet, LINE_BY_HAND, hold=HOLD)
+    wait_strokes(mac, 1)
+    head = vee((600, 300))
+    if when != "before the head":
+        start_holding(tablet, head)
+        assert_arrow(tablet, *LINE)
+    mac.evaluate("() => __t.recolor('#e03131')")
+    tablet.wait_for_function("() => __t.strokes()[0].color === '#e03131'")
+    if when == "before the head":
+        pen(tablet, head)
+    else:
+        lift(tablet, head[-1])
+    wait_strokes(tablet, 2)
+    wait_strokes(mac, 2)
+    for page in (mac, tablet):
+        line, vee_drawn = page.evaluate("() => __t.strokes().map((s) => s.color)")
+        assert line == "#e03131" and vee_drawn != line
+
+
+@pytest.mark.parametrize("times", [1, 2])
+def test_undoing_the_line_while_the_head_is_held_leaves_the_head(two, times):
+    """箭头已经显示出来、笔还按着，另一只手点了撤销：直线退回手写的样子（再点一次就没了），箭头马上散开，
+    抬笔以后头照手画的留着，不叠一支箭头上去。"""
+    mac, tablet = two
+    pen(tablet, LINE_BY_HAND, hold=HOLD)
+    wait_strokes(mac, 1)
+    head = vee((600, 300))
+    start_holding(tablet, head)
+    assert_arrow(tablet, *LINE)
+    undo(tablet, times)
+    left = [LINE_BY_HAND, head] if times == 1 else [head]
+    wait_drawn(tablet)
+    assert_drawn(tablet, *left, within=4)
+    lift(tablet, head[-1])
+    wait_strokes(tablet, len(left))
+    wait_strokes(mac, len(left))
+    assert_drawn(tablet, *left, within=4)
+    assert_mirrored(mac, tablet, *left)
+
+
 @pytest.mark.parametrize("change", ["pen", "colour"])
 def test_a_head_in_another_ink_stays_apart(tablet, change):
     """换了笔或者换了颜色再画的 V：不是给那条线补的，两笔都留着，颜色各是各的。"""
@@ -325,6 +369,28 @@ def test_the_line_gets_the_force_that_arrives_after_it_was_recognized(browser, s
         undo(tablet, 2)
         wait_strokes(tablet, 0)
     assert inks[0] == pytest.approx(inks[1], rel=0.05), "力度改过以后，线还是原来那么细"
+
+
+def test_pressing_hard_while_dragging_does_not_thicken_the_line(tablet):
+    """轻轻画完停住，再用力拖很远：线的粗细是画的时候的，和轻轻画完就抬笔的一样。"""
+    more = walk([LINE_BY_HAND[-1], (600, 520), (260, 520), (600, 300)])
+    tablet.evaluate("() => __t.lookAt(0, 0, 5)")  # 放大了写，粗细差多少才看得出来
+    wait_drawn(tablet)
+    inks = []
+    for then in ([LINE_BY_HAND[-1]], more):
+        light = [[x, y, i * 8] for i, (x, y) in enumerate(LINE_BY_HAND)]
+        at = light[-1][2] + HOLD
+        hard = [[x, y, at + i * 8] for i, (x, y) in enumerate(then)]
+        tablet.evaluate("(s) => __t.timedPen(s, { stay: true, init: { pressure: 0.1 } })", light)
+        tablet.evaluate(
+            "(s) => __t.timedPen(s, { down: false, init: { pressure: 1 } })", [*hard, [600, 300, hard[-1][2] + 8]]
+        )
+        wait_strokes(tablet, 1)
+        assert_drawn(tablet, [*LINE], within=14)
+        inks.append(count(shot(tablet, AREA)))
+        undo(tablet, 2)
+        wait_strokes(tablet, 0)
+    assert inks[1] == pytest.approx(inks[0], rel=0.03), "拖动时用的力把线变粗了"
 
 
 def test_a_short_highlighter_arrow_looks_the_same_before_and_after_lifting(tablet):
