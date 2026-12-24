@@ -86,7 +86,7 @@ export class AppSocket {
   }
 
   send(text) {
-    if (this.readyState !== 1) throw new Error("AppSocket 还没连上");
+    if (this.readyState !== 1) throw new Error("AppSocket 未连接");
     post({ type: "socket", id: this.id, act: "send", text });
   }
 
@@ -151,13 +151,13 @@ export class Keeper {
         for (const cid of drop) found.delete(cid);
       } catch (err) {
         broken += 1;
-        console.warn("app-host.Keeper.load 有一行读不出来，跳过", err);
+        console.warn("app-host.Keeper.load 有一行无法读取，跳过", err);
       }
     }
     // 读的时候页面可能已经又写了几笔：那几笔以页面上的为准
     for (const [cid, item] of found) if (!this.items.has(cid)) this.items.set(cid, item);
     this.loaded = true;
-    if (broken) this.onFail(`有 ${broken} 行读不出来`);
+    if (broken) this.onFail(`有 ${broken} 行无法读取`);
     this._rewrite(broken > 0);
     return [...found.values()];
   }

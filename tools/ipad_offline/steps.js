@@ -131,6 +131,61 @@ const steps = {
     await saved();
     return "写了";
   },
+
+  /**
+   * 连着 Mac 时快不快（speed.sh）：写字时的帧间隔、一笔抬起到收到回执、换到一块大白板、页图到手。Mac 的页面和
+   * 自己带的页面各量一遍，只看前后差多少。a 是大白板有几笔，b 是一份 PDF（base64 之后太长，由服务端的数据目录给）。
+   */
+  async speed() {
+    await until("连上 Mac", () => pad.net.joined);
+    await until("Pencil 走外壳", () => document.documentElement.dataset.shell === "active");
+    const at = (list, part) => list.sort((x, y) => x - y)[Math.floor((list.length - 1) * part)].toFixed(1);
+    const shown = (list) => `${at(list, 0.5)}/${at(list, 0.95)}`;
+    const big = await newBoard();
+    const gaps = [];
+    const trips = [];
+    let last = 0;
+    let recording = true;
+    requestAnimationFrame(function loop(now) {
+      if (last) gaps.push(now - last);
+      last = now;
+      if (recording) requestAnimationFrame(loop);
+    });
+    for (let i = 0; i < Number(a); i += 1) {
+      await stroke(60 + (i % 5) * 140, 100 + (i % 20) * 30);
+      const lifted = performance.now();
+      await new Promise((done) => {
+        const look = () => (count() > i && !pad.net.outbox.length ? done() : setTimeout(look, 0));
+        look();
+      });
+      trips.push(performance.now() - lifted);
+    }
+    recording = false;
+    const small = await newBoard();
+    await write(1, 80);
+    await sent();
+    const switches = [];
+    for (let i = 0; i < 10; i += 1) {
+      for (const [id, n] of [[big, Number(a)], [small, 1]]) {
+        const asked = performance.now();
+        pad.net.send({ t: "sel", board: id });
+        while (!(pad.state.id === id && count() === n)) await new Promise((done) => setTimeout(done, 0));
+        if (id === big) switches.push(performance.now() - asked);
+      }
+    }
+    // 翻页要的页图：每张都是第一次要，浏览器和外壳都没有存着
+    const pages = [];
+    for (let i = 0; i < 30; i += 1) {
+      const url = new URL(b, location.origin);
+      url.searchParams.set("n", `${Date.now()}-${i}`);
+      const asked = performance.now();
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      pages.push(performance.now() - asked);
+    }
+    return `${kind()}：帧间隔 ${shown(gaps)}，抬笔到回执 ${shown(trips)}，换到大白板 ${shown(switches)}，页图 ${shown(pages)}`;
+  },
 };
 
 if (!steps[name]) throw new Error(`没有这一步：${name}`);

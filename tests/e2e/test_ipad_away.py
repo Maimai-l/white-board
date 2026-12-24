@@ -32,7 +32,7 @@ from e2e.support import (
 from e2e.test_doc_pages import pdf_base64
 
 BOARD = "() => __t.board().id"
-LAST = "() => !!window.whiteboard && whiteboard.pendingRestored"
+LAST = "() => !!window.__t && __t.offline() && !!__t.board().id"
 
 
 @pytest.fixture
@@ -106,7 +106,13 @@ def leave(page, killed=False):
               document.dispatchEvent(new Event("visibilitychange"));
             }"""
         )
-        page.evaluate("async () => { await whiteboard.cache.get('last'); }")  # 前面的写库排在它前面
+        page.evaluate(  # 前面的写库排在这次读的前面
+            """async () => {
+              const db = await new Promise((done) => { const r = indexedDB.open("inksync:"); r.onsuccess = () => done(r.result); });
+              await new Promise((done) => { db.transaction("kv").objectStore("kv").count().onsuccess = done; });
+              db.close();
+            }"""
+        )
     page.close()
     return context
 
@@ -296,11 +302,11 @@ def test_moving_does_not_replace_what_is_newer(browser, make_server, make_app):
     step(page, "write", {"key": "board:a", "value": {"meta": {"name": "旧"}}, "used": 10})
     step(page, "write", {"key": "last", "value": "a", "used": 0})
     step(page, "write", {"key": "last", "value": "b", "used": 0})
-    step(page, "settle", {"settings": {"whiteboard.x": "新"}})
-    step(page, "settle", {"settings": {"whiteboard.x": "旧", "whiteboard.y": "旧"}})
+    step(page, "settle", {"settings": {"inksync:x": "新"}})
+    step(page, "settle", {"settings": {"inksync:x": "旧", "inksync:y": "旧"}})
     assert step(page, "read", {"key": "board:a"}) == {"value": {"meta": {"name": "新"}}, "used": 20}
     assert step(page, "read", {"key": "last"})["value"] == "a"
-    assert step(page, "look")["settings"] == {"whiteboard.x": "新", "whiteboard.y": "旧"}
+    assert step(page, "look")["settings"] == {"inksync:x": "新", "inksync:y": "旧"}
 
 
 def test_ink_the_mac_already_had_is_not_added_again(browser, make_server, make_app):

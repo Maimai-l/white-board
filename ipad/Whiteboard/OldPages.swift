@@ -60,7 +60,7 @@ final class OldPages: NSObject, WKNavigationDelegate {
         Task { @MainActor in
             while !self.over {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
-                if Date().timeIntervalSince(self.steppedAt) > OldPages.patience { finish("等太久了，下次打开再搬") }
+                if Date().timeIntervalSince(self.steppedAt) > OldPages.patience { finish("超时，下次打开再搬") }
             }
         }
     }
@@ -103,10 +103,11 @@ final class OldPages: NSObject, WKNavigationDelegate {
         }
         _ = try await run(new, "settle", ["settings": settings])
         guard !over else { throw CancellationError() }
+        // 删旧的之前就记下：删完再记，中间没了的话下次看旧地址是空的，搬过来的白板反而打不开
+        if keys.contains(where: { $0.hasPrefix("board:") }) { ShellSettings.setOpened(library) }
         stopForCheck("written")
         _ = try await run(old, "clear", [:])
         stopForCheck("cleared")
-        if keys.contains(where: { $0.hasPrefix("board:") }) { ShellSettings.setOpened(library) }
         NSLog("白板外壳：%@ 搬好了，白板 %d 块，没送到的 %d 项", page.absoluteString, keys.count, fresh.count)
     }
 

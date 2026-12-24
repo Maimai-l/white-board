@@ -69,7 +69,7 @@ struct KeptFile {
 
     private static func failure(_ step: String) -> NSError {
         NSError(domain: NSPOSIXErrorDomain, code: Int(errno), userInfo: [
-            NSLocalizedDescriptionKey: "\(step)失败：\(String(cString: strerror(errno)))",
+            NSLocalizedDescriptionKey: "\(step)失败 \(String(cString: strerror(errno)))",
         ])
     }
 }
