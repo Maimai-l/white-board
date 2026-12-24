@@ -1,10 +1,10 @@
 #!/bin/bash
 # 等一个提交的 CI 跑完，打印每个 job 的结果：tools/github/wait-ci.sh <完整的提交号>
 # GitHub 没有空闲的 macOS 机器时 package（发布时是 updates）会被取消，只剩它没过就重跑，最多 7 次。放在后台跑。
-# 分支上推了更新的提交就不重跑旧的。
+# 分支上推了更新的提交就不重跑旧的。replay 是另一个流程（test-audit.yml）的，不看。
 set -u
 R=repos/Maimai-l/white-board; sha=$1; tries=0
-jobs_of() { gh api "$R/commits/$sha/check-runs?per_page=100&filter=latest" --jq '.check_runs[]|"\(.name)=\(.conclusion // .status)"' | sort -u; }
+jobs_of() { gh api "$R/commits/$sha/check-runs?per_page=100&filter=latest" --jq '.check_runs[]|select(.name!="replay")|"\(.name)=\(.conclusion // .status)"' | sort -u; }
 sleep 40
 for _ in $(seq 1 350); do
   jobs=$(jobs_of)
