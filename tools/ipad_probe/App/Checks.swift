@@ -116,6 +116,7 @@ struct Checks {
                     let task = URLSession.shared.webSocketTask(with: URL(string: address)!)
                     task.resume()
                     defer { task.cancel(with: .goingAway, reason: nil) }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 5) { task.cancel() } // 一直没有回音也要有结果
                     try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
                         task.sendPing { error in if let error = error { done.resume(throwing: error) } else { done.resume() } }
                     }

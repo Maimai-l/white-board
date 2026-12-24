@@ -88,7 +88,9 @@ final class Loopback {
         setup.allowLocalEndpointReuse = true
         setup.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!)
         if socket {
-            setup.defaultProtocolStack.applicationProtocols.insert(NWProtocolWebSocket.Options(), at: 0)
+            let options = NWProtocolWebSocket.Options()
+            options.autoReplyPing = true
+            setup.defaultProtocolStack.applicationProtocols.insert(options, at: 0)
         }
         let listener = try NWListener(using: setup)
         listener.newConnectionHandler = { connection in
