@@ -880,6 +880,7 @@ export class InkPad {
         this.onMessage(msg);
       } catch (err) {
         reportError("pad.release 处理消息出错", { t: msg.t, message: String(err) });
+        this.net.astray = true; // 序号已经过了这一条，下次连上取整块，和 net._deliver 一样
       }
     }
   }

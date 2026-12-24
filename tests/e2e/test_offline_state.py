@@ -198,6 +198,38 @@ def test_what_a_fault_kept_off_the_screen_is_there_after_another_board(two):
     assert drawn(here, LINE_BOX)
 
 
+def test_a_stroke_lost_while_the_pen_was_down_is_there_after_a_refresh(two):
+    """正写着，Mac 换了白板，又在新的那块写了一笔：抬笔时才处理。处理出错的话，刷新后那一笔要看得到。"""
+    here, there = two
+    first = here.evaluate("() => __t.board().id")
+    board = new_board(there)
+    here.wait_for_function("(id) => __t.board().id === id", arg=board)
+    there.evaluate("(id) => __t.chooseBoard(id)", first)
+    for page in two:
+        page.wait_for_function("(id) => __t.board().id === id", arg=first)
+    here.bring_to_front()
+    here.mouse.move(400, 500)
+    here.mouse.down()
+    here.mouse.move(450, 520, steps=4)
+    here.evaluate("() => __t.breakHeld('op')")
+    there.evaluate("(id) => __t.chooseBoard(id)", board)
+    there.wait_for_function("(id) => __t.board().id === id", arg=board)
+    here.wait_for_function("() => __t.messagesHeld() === 1")
+    draw(there, LINE)
+    here.wait_for_function("() => __t.messagesHeld() > 1")
+    wait_delivered(there)
+    here.bring_to_front()
+    here.mouse.up()
+    here.wait_for_function("(id) => __t.board().id === id", arg=board)
+    draw(there, OTHER)
+    wait_strokes(here, 1)
+    poll_page(here, f"async (id) => await ({CACHED_STROKES})(id) === 1", board)
+    here.reload()
+    wait_online(here)
+    wait_strokes(here, 2)
+    assert here.evaluate(PLACES) == there.evaluate(PLACES)
+
+
 # ------------------------------------------------------------ 回执来得慢
 
 # 横着的一笔，和竖着擦过它中间的一道

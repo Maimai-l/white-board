@@ -201,6 +201,21 @@
   const liveBoards = () => [...live];
 
   /** 页面处理下一条 ``kind`` 消息时出错：代替界面里谁也没料到的错。 */
+  /** 写着字时攒下、抬笔才处理的消息里，让下一条这种的处理不成。 */
+  function breakHeld(kind) {
+    const { onMessage } = whiteboard;
+    whiteboard.onMessage = (msg) => {
+      if (msg.t !== kind || msg.mine) {
+        onMessage.call(whiteboard, msg);
+        return;
+      }
+      whiteboard.onMessage = onMessage;
+      throw new Error("测试里故意让这条消息处理不成");
+    };
+  }
+
+  const messagesHeld = () => (whiteboard.waiting ? whiteboard.waiting.queue.length : 0);
+
   function breakNext(kind) {
     const { net } = whiteboard;
     const { onMessage } = net;
@@ -638,7 +653,7 @@
   window.__t = {
     ...{ fire, stroke, sample, feed, drive, penAlong, writing, palmGuarded, liveStroke, fingersDown, dropCapture },
     ...{ online, offline, joined, allSent, unsentTexts, savedHeld, savedUnsent, closeStore, viewerStatus, received, stayLocal, delayAcks },
-    ...{ loseConnection, cutOff, reconnect, askAgain, loseReceipts, holdReceipts, deliverHeld, receiptsHeld, watchLive, liveBoards, breakNext },
+    ...{ loseConnection, cutOff, reconnect, askAgain, loseReceipts, holdReceipts, deliverHeld, receiptsHeld, watchLive, liveBoards, breakNext, breakHeld, messagesHeld },
     ...{ board, pageCount, inkPages, toldBoard, openBoard, chooseBoard, purgeBoard, boards, folders },
     ...{ strokes, strokeCount, strokePlaces, strokeStart, putStrokes, addStrokes, removeStrokes, undo, redo, clearBoard },
     ...{ band, mask, maskChains, maskSizes, raster, render },
