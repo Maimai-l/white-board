@@ -127,6 +127,7 @@ def _path_of(points: Sequence[Tuple[float, float, float]]) -> List[Tuple[float, 
         if len(raw) == 1 and i + 1 < len(points):
             dx, dy = x - raw[0][0], y - raw[0][1]
             if dx * dx + dy * dy < START_NOISE * START_NOISE:
+                raw[0] = (raw[0][0], raw[0][1], max(raw[0][2], third))
                 continue
         raw.append((x, y, third))
     out = []
@@ -630,13 +631,16 @@ def rgb(color: str) -> Tuple[float, float, float]:
         return (0.1, 0.1, 0.12)
 
 
-# 图形状态名的第三个字母表示和底下的东西怎么混：``WBa100`` 普通盖上去，``WBd80`` 取深的
-# 那个（荧光笔），``WBl80`` 取浅的那个（深色纸上的荧光笔）；后面的数是不透明度的百分数
-_BLEND = {"a": None, "d": "/Darken", "l": "/Lighten"}
+# 图形状态名的第三个字母表示和底下的东西怎么混：``WBn100`` 普通盖上去，``WBd80`` 取深的
+# 那个（荧光笔），``WBl80`` 取浅的那个（深色纸上的荧光笔）；后面的数是不透明度的百分数。
+#
+# 普通的也要写明混合方式：``gs`` 只改它列出来的那几项，不写就接着用上一支荧光笔的，后面的浅色字会消失。
+# 1.3.2 及以前导出的 PDF 里有不写混合方式的 ``WBa100``，同名的又不会改（add_resources），所以换了名字
+_BLEND = {"n": "/Normal", "d": "/Darken", "l": "/Lighten"}
 
 
 def _state(tool: str, color: str, dark: bool) -> str:
-    kind = ("l" if dark else "d") if tool == "highlighter" else "a"
+    kind = ("l" if dark else "d") if tool == "highlighter" else "n"
     return "WB%s%d" % (kind, round(ink_alpha(tool, color) * 100))
 
 
@@ -823,8 +827,7 @@ def add_resources(writer, resources, ink: Ink) -> None:
             state[NameObject("/Type")] = NameObject("/ExtGState")
             state[NameObject("/ca")] = FloatObject(int(key[3:]) / 100.0)
             state[NameObject("/CA")] = FloatObject(int(key[3:]) / 100.0)
-            if _BLEND[key[2]]:
-                state[NameObject("/BM")] = NameObject(_BLEND[key[2]])
+            state[NameObject("/BM")] = NameObject(_BLEND[key[2]])
             states[name] = writer._add_object(state)
     if ink.fonts:
         fonts = sub("/Font")

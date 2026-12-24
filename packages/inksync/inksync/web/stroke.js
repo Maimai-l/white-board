@@ -121,7 +121,11 @@ function pathOf(flat, third) {
     if (raw.length === 1 && i + 5 < flat.length) {
       const dx = x - raw[0][0];
       const dy = y - raw[0][1];
-      if (dx * dx + dy * dy < START_NOISE * START_NOISE) continue;
+      if (dx * dx + dy * dy < START_NOISE * START_NOISE) {
+        // 位置不要，力度留最重的：点一个点时两头都轻，中间那一下才是它该有的大小
+        raw[0][2] = Math.max(raw[0][2], third(flat[i + 2]));
+        continue;
+      }
     }
     raw.push([x, y, third(flat[i + 2])]);
   }
@@ -152,6 +156,7 @@ function pathOf(flat, third) {
  */
 export function strokeOutline(stroke) {
   if (stroke._pts) return stroke._pts;
+  if (stroke.p.length < 3) return []; // 对端刚落笔，点还没到
   const near = Math.min(Math.max(stroke.w, 0.6) / 10, MIN_SPACING);
   const path = [];
   const smooth = pathOf(stroke.p, (pressure) => strokeRadius(stroke.tool, stroke.w, pressure));
@@ -423,7 +428,9 @@ function foldRuns(pts, slack) {
   for (const axis of [0, 1]) {
     // 先按左右切；整条笔画左右没走出笔尖的厚度，就是竖着画的，按上下切
     const values = pts.map((p) => p[axis]);
-    if (axis === 0 && Math.max(...values) - Math.min(...values) <= slack) continue;
+    // 不用 Math.max(...values)：点多到几万个时，参数太多会抛错
+    const reach = (pick) => values.reduce((a, b) => pick(a, b));
+    if (axis === 0 && reach(Math.max) - reach(Math.min) <= slack) continue;
     let start = 0;
     let far = 0;
     let heading = 0;
@@ -455,6 +462,7 @@ function foldRuns(pts, slack) {
  */
 export function strokeSweep(stroke) {
   if (stroke._pts) return stroke._pts;
+  if (stroke.p.length < 3) return []; // 对端刚落笔，点还没到
   const w = Math.max(stroke.w, 0.6);
   const nib = nibOf(stroke.w);
   const pts = thinPath(bend(pathOf(stroke.p, () => 0), w * SWEEP_TOLERANCE), w * SWEEP_TOLERANCE);
@@ -560,15 +568,15 @@ export function strokeBBox(stroke) {
 
 /**
  * 画一条笔画。遮罩不在这里处理——擦掉的地方由 renderer.js 在这一笔画完之后
- * 把背景重新画回去，见 paintStrokes。``dark``：画在深色的纸上，见 inkBlend。
+ * 把背景重新画回去，见 paintStrokes。``blend``：荧光笔怎么混色，见 inkBlend。
  */
-export function drawStroke(ctx, stroke, dark = false) {
+export function drawStroke(ctx, stroke, blend = "darken") {
   if (isText(stroke)) return drawText(ctx, stroke);
   ctx.save();
   ctx.fillStyle = stroke.color;
   if (stroke.tool === "highlighter") {
     ctx.globalAlpha = inkAlpha(stroke);
-    ctx.globalCompositeOperation = inkBlend(stroke, dark);
+    ctx.globalCompositeOperation = blend;
   }
   for (const path of strokePaths(stroke)) ctx.fill(path);
   ctx.restore();

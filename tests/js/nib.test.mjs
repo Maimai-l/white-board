@@ -87,6 +87,25 @@ test("原路折回去的地方，笔画外侧是完整的圆，没有疙瘩", ()
 
 const inSweep = (runs, x, y) => runs.map((run) => run.some((polygon) => winding(polygon, x, y) !== 0));
 
+test("点一个点：大小看最重的那一下，不看落笔和抬笔", () => {
+  const dot = strokeBBox({ id: "d", tool: "pen", color: "#000", w: 13, p: [0, 0, 0.004, 0.4, 0.3, 0.12, 1.2, 0.9, 0.01] });
+  assert.ok(dot.y1 - dot.y0 >= 2 * strokeRadius("pen", 13, 0.12) - 0.1, JSON.stringify(dot));
+});
+
+test("还没有点的笔画不出错：对端刚落笔时就是这样", () => {
+  for (const tool of ["pen", "marker", "highlighter"]) {
+    const empty = { id: "e", tool, color: "#000", w: 13, p: [] };
+    assert.deepEqual(tool === "highlighter" ? strokeSweep(empty) : strokeOutline(empty), []);
+    strokeBBox({ ...empty });
+  }
+});
+
+test("点特别多、来回特别乱的荧光笔也算得出来", () => {
+  const p = [];
+  for (let i = 0; i < 20000; i++) p.push(300 * Math.sin(i * 2.1), 300 * Math.cos(i * 1.3), 0.5);
+  assert.ok(strokeBBox(highlight(p, 12)).x1 > 200);
+});
+
 test("荧光笔竖着放：横着画是粗的，竖着画是细的", () => {
   const across = strokeBBox(highlight([0, 0, 0.5, 50, 0, 0.5, 100, 0, 0.5]));
   assert.ok(Math.abs(across.y1 - across.y0 - 30) < 0.5, JSON.stringify(across));

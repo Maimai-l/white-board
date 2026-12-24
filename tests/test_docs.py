@@ -176,7 +176,7 @@ def test_page_matrix_reports_rotated_size():
 
 def test_content_stream_is_integer_coordinates():
     raw, alphas = inkpdf.content_stream([wave(20, 20)])
-    assert alphas == {"WBa100"}
+    assert alphas == {"WBn100"}
     assert raw.startswith(b"q ") and raw.endswith(b"Q\n")
     points = [line for line in raw.split(b"\n") if line.endswith((b" m", b" l"))]
     assert points
@@ -244,7 +244,7 @@ def test_export_pdf_keeps_pages_and_adds_ink(tmp_path):
     for page in reader.pages:
         blob = b"".join(part.get_object().get_data() for part in page[pypdf.generic.NameObject("/Contents")])
         assert b" l\n" in blob or b" m\n" in blob
-        assert "/WBa100" in page["/Resources"]["/ExtGState"]
+        assert "/WBn100" in page["/Resources"]["/ExtGState"]
 
 
 def test_export_pdf_without_strokes_does_not_grow(tmp_path):
@@ -867,3 +867,26 @@ def test_a_scanned_page_estimates_the_size_from_its_line_height(tmp_path):
 def test_a_blank_page_has_no_body_size(tmp_path):
     pdf = make_pdf(tmp_path / "blank.pdf", sizes=((595, 842),))
     assert docs.page_text_sizes(pdf, [0]) == [None]
+
+
+def test_ink_added_to_an_old_export_is_not_blended_like_the_highlighter(tmp_path):
+    """1.3.2 导出的 PDF 里有不写混合方式的 ``/WBa100``，再批注一次导出：涂过荧光笔以后写的字还是本来的颜色。"""
+    import pypdfium2 as pdfium
+    from pypdf.generic import DictionaryObject, FloatObject, NameObject
+
+    writer = pypdf.PdfWriter(clone_from=make_pdf(tmp_path / "new.pdf"))
+    state = DictionaryObject({NameObject("/ca"): FloatObject(1), NameObject("/CA"): FloatObject(1)})
+    for page in writer.pages:
+        page["/Resources"][NameObject("/ExtGState")] = DictionaryObject({NameObject("/WBa100"): state})
+    old = tmp_path / "old.pdf"
+    writer.write(old)
+    top = docs.layout(docs.probe(old)["pages"])[0]["y"]
+    line = [v for i in range(30) for v in (100 + i * 10, top + 200, 0.5)]
+    strokes = [
+        {"id": "h", "tool": "highlighter", "color": "#fed031", "w": 40, "p": line},
+        {"id": "m", "tool": "marker", "color": "#1971c2", "w": 12, "p": line},
+    ]
+    out = tmp_path / "out.pdf"
+    docs.export_pdf(old, strokes, out)
+    image = pdfium.PdfDocument(out)[0].render(scale=1).to_pil().convert("RGB")
+    assert image.getpixel((250, 200)) == (0x19, 0x71, 0xC2)

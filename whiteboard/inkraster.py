@@ -12,7 +12,6 @@
 from __future__ import annotations
 
 import io
-import itertools
 import math
 from typing import Any, Dict, List, Sequence, Tuple
 
@@ -98,9 +97,41 @@ def paint_strokes(
     strokes = [stroke for stroke in strokes if inkpdf.points_of(stroke) or textpdf.is_text(stroke)]
     # 荧光笔要和底下的画面混色，墨迹单独画成一张图之后就看不到底下了，所以挨着的、同一种颜色的荧光笔
     # 自成一组，一组一组地叠
-    marks = lambda stroke: stroke.get("color") if stroke.get("tool") == "highlighter" else None  # noqa: E731
-    for color, group in itertools.groupby(strokes, key=marks):
-        _paint_group(canvas, list(group), origin, scale, dark, color is not None)
+    for marker, group in _groups(strokes):
+        _paint_group(canvas, group, origin, scale, dark, marker is not None)
+
+
+def _groups(strokes) -> List[Tuple[Any, List[Dict[str, Any]]]]:
+    """按能不能一起画分组：``(荧光笔的颜色，别的笔是 None, 笔画)``，从下往上。
+
+    每组都要调一次 pdfium。写几个字、涂一下、再写几个字这样交错着来，照先后分会有几百组；和上面几组都
+    不挨着的笔画挪到下面同类的那一组里，画出来一样。
+    """
+    groups: List[Tuple[Any, List[Dict[str, Any]], List[Tuple[float, float, float, float]]]] = []
+    for stroke in strokes:
+        marker = stroke.get("color") if stroke.get("tool") == "highlighter" else None
+        box = _box(stroke)
+        for kind, members, boxes in reversed(groups):
+            if kind == marker:
+                members.append(stroke)
+                boxes.append(box)
+                break
+            if any(b[0] < box[2] and box[0] < b[2] and b[1] < box[3] and box[1] < b[3] for b in boxes):
+                groups.append((marker, [stroke], [box]))
+                break
+        else:
+            groups.append((marker, [stroke], [box]))
+    return [(kind, members) for kind, members, _ in groups]
+
+
+def _box(stroke) -> Tuple[float, float, float, float]:
+    """一笔最多画到哪里（白板坐标）：每边多算一个单位，边缘的半透明像素也不会碰到。"""
+    if textpdf.is_text(stroke):
+        return _ink_bounds([stroke], (0.0, 0.0), 1.0)
+    points = inkpdf.points_of(stroke)
+    pad = float(stroke.get("w", 3.0)) / 2 + 1
+    xs, ys = [p[0] for p in points], [p[1] for p in points]
+    return min(xs) - pad, min(ys) - pad, max(xs) + pad, max(ys) + pad
 
 
 def _paint_group(canvas, strokes, origin, scale, dark: bool, highlighter: bool) -> None:

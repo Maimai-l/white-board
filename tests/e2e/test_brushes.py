@@ -69,6 +69,28 @@ def test_highlighting_never_fades_the_writing(sheet):
         assert near(image.getpixel((220, 250)), marked), (when, image.getpixel((220, 250)), marked)
 
 
+def test_writing_over_the_highlighter_keeps_its_color(sheet):
+    """涂完荧光笔再写字：字盖在上面，屏幕、PNG、PDF 里都是笔本来的颜色。"""
+    mac, at = sheet
+    pick(mac, "荧光笔")
+    stroke(mac, [at(150, 250), at(480, 250)])
+    wait_strokes(mac, 1)
+    pick(mac, "马克笔", thickest=True)
+    mac.click('#props [role="radio"][aria-label="蓝色"]')
+    by_pen(mac, [at(300, 150), at(300, 350)])
+    wait_strokes(mac, 2)
+    mac.mouse.move(*at(700, 560))
+    seen = {"屏幕": on_screen(mac, at), "PNG": exported(mac, "PNG")}
+    mac.keyboard.press("Escape")
+    mac.wait_for_selector(".export-card", state="detached")
+    seen["PDF"] = exported(mac, "PDF")
+    blue = seen["屏幕"].getpixel((300, 180))
+    assert blue[2] > blue[0] + 100, blue
+    for when, image in seen.items():
+        assert near(image.getpixel((300, 250)), blue), (when, image.getpixel((300, 250)), blue)
+        assert near(image.getpixel((300, 180)), blue), (when, image.getpixel((300, 180)), blue)
+
+
 def test_the_highlighter_has_a_flat_upright_nib(sheet):
     """横着涂是一道粗条、两端是直的，竖着画是一条细线；往回再涂一遍颜色变深，但还是笔的颜色。"""
     mac, at = sheet

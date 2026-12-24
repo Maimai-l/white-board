@@ -166,7 +166,7 @@ function paintStrokes(ctx, strokes, repaintBackground, isDark) {
   for (const stroke of strokes) {
     const masked = stroke.m && stroke.m.length;
     if (box && !masked && overlaps(strokeBBox(stroke), box)) flush();
-    drawStroke(ctx, stroke, isDark(stroke));
+    drawStroke(ctx, stroke, inkBlend(stroke, isDark(stroke)));
     if (isText(stroke)) texts.push(stroke);
     if (!masked) continue;
     if (!path) path = new Path2D();
@@ -682,7 +682,7 @@ export class Renderer {
     const ctx = this.baseCtx;
     const clipped = this.clipToPage(ctx);
     this._applyTransform(ctx);
-    drawStroke(ctx, stroke, paperUnder(this.state)(stroke));
+    drawStroke(ctx, stroke, inkBlend(stroke, paperUnder(this.state)(stroke)));
     if (clipped) ctx.restore();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
   }
@@ -745,7 +745,7 @@ export class Renderer {
   blendLive(isDark) {
     let blend = "";
     for (const stroke of this.liveStrokes.values()) {
-      if (stroke.tool === "highlighter") blend = inkBlend(stroke, isDark(stroke));
+      if (stroke.tool === "highlighter" && stroke.p.length >= 3) blend = inkBlend(stroke, isDark(stroke));
     }
     if (this.live.style.mixBlendMode !== blend) this.live.style.mixBlendMode = blend;
   }
@@ -763,7 +763,9 @@ export class Renderer {
     const clipped = this.clipToPage(ctx);
     this._applyTransform(ctx);
     for (const stroke of this.liveStrokes.values()) {
-      if (stroke.p.length >= 3) drawStroke(ctx, stroke, isDark(stroke));
+      // 这张画布上没有别的墨，和底下的字混色归 blendLive 管。这里用 darken 结果一样，但 iPad 上每层
+      // 要多花一毫秒，来回涂上几秒就跟不上笔
+      if (stroke.p.length >= 3) drawStroke(ctx, stroke, "source-over");
     }
     if (this.cursor) {
       ctx.lineWidth = 1 / this.viewport.scale;

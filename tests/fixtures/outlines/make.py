@@ -107,6 +107,8 @@ def cases():
     yield "slows-down-at-the-end", "pen", 0.8, 0, slow, False
     # 点一下就抬起：起点粗、终点极细，两个点挨得很近
     yield "tap", "pen", 13, 0, [(0, 0, 0.09), (0.6, 0.9, 0.0)], False
+    # 点一个点：两头轻、中间重，整笔走不到一个单位多一点
+    yield "dot-heaviest-in-the-middle", "pen", 13, 0, [(0, 0, 0.004), (0.4, 0.3, 0.12), (1.2, 0.9, 0.01)], False
     yield "highlighter-dot", "highlighter", 30, 0, [(7, 7, 0.5)], False
     yield "highlighter-line", "highlighter", 30, 0, [(i * 9, 3 * math.sin(i), 0.5) for i in range(12)], False
     back_and_forth = [(i * 8, i * i / 90, 0.5) for i in range(20)] + [(152 - i * 8, 5 + i / 4, 0.5) for i in range(20)]
