@@ -33,6 +33,7 @@ import {
 } from "./boards.js";
 import { reportError, reportUncaughtErrors, setReportURL } from "/inksync/report.js";
 import { coverOverlays, overlayOpen } from "./overlays.js";
+import { swallowLiftClick } from "./ui-common.js";
 import { shellCommand } from "/inksync/shell.js";
 import { EDIT_REPORT_MS, VIEW_REPORT_MS, deviceName, devicePlace, viewForRect } from "./devices.js";
 import { contentBounds } from "/inksync/exporter.js";
@@ -447,19 +448,13 @@ class App extends InkPad {
    * 不认长按，用更多菜单里的那一项。
    */
   bindPageMenu() {
-    // 菜单开在手指底下：有的浏览器长按松手后还会补一下 click，它会落在菜单项上，不吞掉就等于
-    // 替用户选了一项（Chromium 不补，测试里看不出来；这里是保险）
-    const swallowLiftClick = (pointerId) => {
+    // 菜单开在手指底下：有的浏览器长按松手后还会补一下 click，它会落在菜单项上，不吞掉就等于替用户选了一项
+    const swallowAfterLift = (pointerId) => {
       const lifted = (event) => {
         if (event.pointerId !== pointerId) return;
         removeEventListener("pointerup", lifted, true);
         removeEventListener("pointercancel", lifted, true);
-        const eat = (click) => {
-          click.stopPropagation();
-          click.preventDefault();
-        };
-        addEventListener("click", eat, { capture: true, once: true });
-        setTimeout(() => removeEventListener("click", eat, true), 400);
+        swallowLiftClick();
       };
       addEventListener("pointerup", lifted, true);
       addEventListener("pointercancel", lifted, true);
@@ -512,7 +507,7 @@ class App extends InkPad {
         const { clientX, clientY, pointerId } = event;
         hold = { pointerId, x: clientX, y: clientY, timer: setTimeout(() => {
           hold = null;
-          if (open(clientX, clientY)) swallowLiftClick(pointerId);
+          if (open(clientX, clientY)) swallowAfterLift(pointerId);
         }, PAGE_HOLD_MS) };
       },
       true

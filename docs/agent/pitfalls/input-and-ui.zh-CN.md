@@ -36,6 +36,8 @@
   `present`，或者自己调 `overlays.js` 的 `openOverlay`，不要再在 window 上听按键（`tests/test_overlay_rules.py` 会红）：在捕获阶段听的
   几处互相拦不住（`stopPropagation` 对同一个目标没用），一次 Esc 会关掉两层。还没接进去的（导出、导入、只读查看应用白板）打开时调
   `coverOverlays`。关掉界面的那一下还会冒泡到白板，所以处理过的键都 `preventDefault`。
+- **长按松手后补的 click 要吞，用 `ui-common.js` 的 `swallowLiftClick`**：自己写「400 毫秒内的 click 都吞」，会把紧接着点菜单的那一下也吞掉。
+  Chromium 的真触摸在文件夹上长按松手会补 click，在画布上不补；要测「没有补」就用合成的 `pointerdown`、`pointerup`。
 - **白板库重画会换掉正在打字的输入框**：打了的字存在 `this.renameText`、`folderEdit.value`，输入法选词时（`composing`）先不重画。
 - **给面板起类名前先搜一遍**：触摸设备的「更多」叫 `.panel-more`，撞上 Mac 白板设置里的「所有设置…」按钮，按钮被撑成一块面板。
   面板的规则写成 `.panel.panel-more`。

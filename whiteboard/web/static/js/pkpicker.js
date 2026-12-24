@@ -18,31 +18,11 @@
 // 画在画布上的尺子是白板自己的，见 ruler-view.js 和 inksync 的 ruler.js。撤销和重做都接到
 // 白板自己的历史栈上。
 
+import { swallowLiftClick } from "./ui-common.js";
 import { clamp } from "/inksync/util.js";
 
 // 工具盘的布局，数值和 vendor 里的 PK_LAYOUT 一样（套索在橡皮和尺子之间）。vendor 那份是模块
 // 内部的常量，拿不到，所以抄一份；以前去掉套索时把尺子和后面的色块挪过一格，套索回来之后又照原样。
-/**
- * 关面板的那一下松手时浏览器还会补一个 click：吞掉，免得它落到白板的按钮上。只吞这一下的：
- * 下一次按下之前没来就不等了，不然紧接着点的按钮会被吞掉。
- */
-function swallowNextClick() {
-  const eat = (event) => {
-    event.stopPropagation();
-    event.preventDefault();
-    stop();
-  };
-  const stop = () => {
-    removeEventListener("click", eat, true);
-    removeEventListener("pointerdown", stop, true);
-    clearTimeout(timer);
-  };
-  // 晚一拍再听 pointerdown：现在正处在关面板的那次 pointerdown 里
-  setTimeout(() => addEventListener("pointerdown", stop, true), 0);
-  addEventListener("click", eat, true);
-  const timer = setTimeout(stop, 400);
-}
-
 // 文字那一格占的位置：关掉文字工具时，它后面的尺子、色块、更多往回挪这么多，工具盘也短这么多
 const TEXT_SLOT = 52;
 
@@ -431,7 +411,7 @@ function makeClass(Base) {
           if (event.pointerType === "pen") return;
           event.stopPropagation();
           event.preventDefault();
-          swallowNextClick();
+          swallowLiftClick();
         },
         true
       );

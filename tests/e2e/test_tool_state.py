@@ -80,10 +80,7 @@ def test_editing_a_text_from_its_menu_lights_the_text_tool(browser, server):
     mac.mouse.click(900, 650)
     x0, y0, x1, y1 = box_on_screen(page)
     finger_hold(page, (x0 + x1) / 2, (y0 + y1) / 2, 900)
-    item = page.locator(".menu-layer:not(.leaving) .menu-item", has_text="编辑文字")
-    item.click()
-    if item.count():  # 松手后 0.4 秒内的第一下点击被长按那一段吞掉（033 的 C11），再点一次
-        item.click()
+    page.locator(".menu-layer:not(.leaving) .menu-item", has_text="编辑文字").click()
     page.wait_for_selector("#ui .text-editor", state="visible")
     wait_lit(page, "文字")
     page.click(PICKER_TOOL.format("钢笔"))

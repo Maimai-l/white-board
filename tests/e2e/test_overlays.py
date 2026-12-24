@@ -2,6 +2,7 @@
 （whiteboard/web/static/js/overlays.js，docs/backlog/034-decoupling.md 的 9.3）。
 
 * 接着键盘的 iPad：上面开着东西时，按键不动后面的白板；Esc 一次只关一层，关的是看起来在最上面的那层。
+* 长按弹出菜单，松手后马上点其中一项，那一下就算数；松手本身补出来的 click 不能选中什么（033 的 C11）。
 """
 
 from __future__ import annotations
@@ -16,9 +17,12 @@ from e2e.support import (
     draw,
     enable_pk_picker,
     finger_hold,
+    folder_row,
+    gallery_with_folder,
     new_page,
     open_mac,
     open_pages,
+    open_touch,
     wait_online,
     wait_strokes,
 )
@@ -43,6 +47,11 @@ def middle(page):
     return (x0 + x1) / 2, (y0 + y1) / 2
 
 
+def item_center(page, label):
+    box = page.locator(f"{MENU} .menu-item", has_text=label).bounding_box()
+    return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+
+
 def ipad_with_text(browser, server):
     """一台 iPad，白板上有一个别的设备打的文字框。"""
     mac, page = open_pages(browser, server.port, picker=True)
@@ -51,6 +60,55 @@ def ipad_with_text(browser, server):
     mac.mouse.click(900, 650)
     page.bring_to_front()
     return page
+
+
+# ------------------------------------------------------------------- 长按弹出的菜单（C11）
+
+
+def test_a_tap_right_after_a_long_press_picks_the_item(browser, server):
+    """松手后马上点「编辑文字」，点一下就开始编辑，不用等、不用再点一次。"""
+    page = ipad_with_text(browser, server)
+    where = []
+    finger_hold(page, *middle(page), HOLD_MS, during=lambda: where.extend(item_center(page, "编辑文字")))
+    page.touchscreen.tap(*where)
+    page.wait_for_selector(EDITOR, state="visible", timeout=3000)
+    assert page.locator(MENU).count() == 0
+
+
+# 在文件夹上按住再松手，松手后不补 click（iPad 的 Safari 按得久了就不补，Chromium 的真触摸总会补）
+HOLD_FOLDER = """async ([sel, ms]) => {
+  const at = __t.center(sel), touch = { pointerType: 'touch', pointerId: 13, pressure: 0, buttons: 0 };
+  __t.fire('pointerdown', ...at, touch, document.querySelector(sel));
+  await new Promise((done) => setTimeout(done, ms));
+  __t.fire('pointerup', ...at, touch, document.querySelector(sel));
+}"""
+
+
+@pytest.mark.webkit
+def test_a_tap_right_after_a_long_press_on_a_folder_picks_the_item(browser, server):
+    """白板库边栏里长按文件夹弹出的菜单也一样。"""
+    page = open_touch(browser, server.port, picker=True)
+    name = gallery_with_folder(page, "物理")
+    page.evaluate(HOLD_FOLDER, [folder_row(name), HOLD_MS])
+    page.touchscreen.tap(*item_center(page, "重命名"))
+    page.wait_for_selector('.lib-nav-edit[data-focus-key="folder-edit"]', timeout=3000)
+
+
+CLICK_ON_LIFT = """(sel) => addEventListener('pointerup', () => setTimeout(() => {
+  [...document.querySelectorAll(sel)].find((item) => item.textContent.includes('编辑文字')).click();
+  window.clicked = true;
+}), { once: true })"""
+
+
+def test_the_click_of_the_lift_itself_picks_nothing(browser, server):
+    """有的浏览器在长按松手后补一下 click，没有新的按下：它落在菜单项上也不算选了它，菜单还开着。"""
+    page = ipad_with_text(browser, server)
+    page.evaluate(CLICK_ON_LIFT, f"{MENU} .menu-item")
+    finger_hold(page, *middle(page), HOLD_MS)
+    page.wait_for_function("() => window.clicked")
+    assert page.locator(MENU).count() == 1 and not page.locator(EDITOR).is_visible()
+    page.touchscreen.tap(*item_center(page, "编辑文字"))
+    page.wait_for_selector(EDITOR, state="visible", timeout=3000)
 
 
 # ------------------------------------------------------------------- 接着键盘的 iPad：按键归最上面那层

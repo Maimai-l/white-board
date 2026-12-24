@@ -4,5 +4,6 @@
 
 ### Fixed
 
+- Interface: The first tap on a menu item directly after a long press on a touch device had no effect.
 - Interface: Escape closed two things at once when the read-only message appeared over an open panel or menu.
 - Interface: Escape saved a half-typed board name in More on Android tablets instead of discarding it.

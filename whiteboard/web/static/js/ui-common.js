@@ -35,6 +35,27 @@ export function iconButton(name, title, onClick, extraClass = "") {
   });
 }
 
+/**
+ * 吞掉松手时浏览器补的那个 click，免得它落到刚打开的菜单、刚露出来的按钮上。只吞这一下的：
+ * 补的 click 前面没有新的按下，有了新的按下就是用户又点了一次，要算数。
+ */
+export function swallowLiftClick() {
+  const eat = (event) => {
+    event.stopPropagation();
+    event.preventDefault();
+    stop();
+  };
+  const stop = () => {
+    removeEventListener("click", eat, true);
+    removeEventListener("pointerdown", stop, true);
+    clearTimeout(timer);
+  };
+  // 晚一拍再听 pointerdown：调用的地方可能正处在这一次的 pointerdown 里
+  setTimeout(() => addEventListener("pointerdown", stop, true), 0);
+  addEventListener("click", eat, true);
+  const timer = setTimeout(stop, 400);
+}
+
 // 导出和导入两个对话框共用的（ui-export.js、ui-import.js）。``desk`` 是 Mac 的界面
 
 /** 左栏上面那句：Mac 上写着一共几页，触摸设备只写选了几页。 */
