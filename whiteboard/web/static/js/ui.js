@@ -22,6 +22,7 @@ import { UI_WITHOUT, build, part } from "./parts.js";
 import { ALL_TOOLS, COLORS, ERASER_MODES, INK_TOOLS, PICKABLE_TOOLS, ToolState, WIDTHS } from "./tools-state.js";
 import { closeMenu, dropChromeFocus, showMenu } from "./ui-menu.js";
 import { leave } from "./motion.js";
+import { openOverlay } from "./overlays.js";
 import { Notices } from "./notices.js";
 import { el, clamp } from "/inksync/util.js";
 import { reportError } from "/inksync/report.js";
@@ -481,8 +482,6 @@ export class UI {
     }
     if (this.colorDot) this.colorDot.style.background = tools.ink.color;
     this.renderProps();
-    // 颜色面板里是刚才那支的（用外接键盘换的工具；点工具时它自己就关了）
-    if (changed.tool && this.palette && this.palette === this.popover) this.closePopover();
   }
 
   /** Mac 工具下面的选项条：建一次，换工具时 renderProps 重填。 */
@@ -643,8 +642,7 @@ export class UI {
     if (this.popover) {
       leave(this.popover);
       this.popover = null;
-      removeEventListener("pointerdown", this._popoverCloser, true);
-      removeEventListener("keydown", this._popoverKeys, true);
+      this._popoverDismiss();
     }
   }
 
@@ -664,19 +662,16 @@ export class UI {
     // 进场动画从按钮那头长出来：开在按钮下面时从上沿
     if (above < 12) popover.style.transformOrigin = "top center";
     this.popover = popover;
-    this._popoverCloser = (event) => {
-      if (!popover.contains(event.target) && !anchor.contains(event.target)) this.closePopover();
-    };
-    // Esc 也关上，和别的面板一样
-    this._popoverKeys = (event) => {
-      if (event.key !== "Escape") return;
-      event.stopPropagation();
-      this.closePopover();
-      dropChromeFocus();
-    };
-    // 在按钮的 click 里打开，按下已经过去了：马上开始听（见 ui-menu.js）
-    addEventListener("pointerdown", this._popoverCloser, true);
-    addEventListener("keydown", this._popoverKeys, true);
+    this._popoverDismiss = openOverlay({
+      kind: "popover",
+      node: popover,
+      contains: (target) => popover.contains(target) || anchor.contains(target),
+      onOutside: () => this.closePopover(),
+      onEscape: () => {
+        this.closePopover();
+        dropChromeFocus();
+      },
+    });
     return popover;
   }
 
@@ -783,7 +778,7 @@ export class UI {
     } else {
       parts.push(this.colorSwatches(), this.widthOptions());
     }
-    this.palette = this.showPopover(anchor, parts);
+    this.showPopover(anchor, parts);
   }
 
   toast(iconName) {

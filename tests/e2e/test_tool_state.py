@@ -192,14 +192,18 @@ def test_the_tool_in_hand_comes_back_after_a_reload(browser, server):
 # ------------------------------------------------------------ 普通工具栏
 
 
-def test_a_key_closes_the_palette_of_the_pen_put_down(browser, server):
-    """没有笔具盘的平板接着键盘：开着颜色面板按 E，面板里还是钢笔的颜色和粗细。"""
+def test_a_key_does_not_change_the_pen_behind_its_palette(browser, server):
+    """没有笔具盘的平板接着键盘：开着颜色面板按 E，手里换成了橡皮，面板里还是钢笔的颜色和粗细。
+    现在面板开着时按键归它，关上以后才换工具。"""
     page = open_touch(browser, server.port)
     page.click('#toolbar button[title="颜色与粗细"]')
     page.wait_for_selector(".popover .swatches")
     page.keyboard.press("e")
-    wait_lit(page, "橡皮擦")
+    assert lit(page) == ["钢笔"] and page.locator(".popover:not(.leaving) .swatches").count() == 1
+    page.keyboard.press("Escape")
     page.wait_for_selector(".popover", state="detached")
+    page.keyboard.press("e")
+    wait_lit(page, "橡皮擦")
 
 
 # ------------------------------------------------------------ 随便怎么换

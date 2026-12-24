@@ -785,6 +785,8 @@ whiteboard/
       ui-feedback.js, feedback-*.js   feedback and copying the log; storing and retrying while the Mac is away
       tools-state.js                the tool in hand and the color and width of each
                                     pen; the only copy on the page
+      overlays.js                   the open menus, panels and dialogs: which one is on
+                                    top, gets the keys and closes on Esc
       boards.js                     board kind, folder and document in the interface
       ui.js, ui-*.js                chrome, toolbar and tool picker; library,
                                     dialogs, settings, menus

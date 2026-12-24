@@ -5,48 +5,36 @@
 
 import { icon } from "./icons.js";
 import { leave } from "./motion.js";
-import { el, isComposing } from "/inksync/util.js";
+import { openOverlay, overlayOpen } from "./overlays.js";
+import { el } from "/inksync/util.js";
 
 /** 对话框里的文字按钮。title 和文字一样，按钮靠文字认，不靠图标。 */
 function textButton(text, onclick, kind = "") {
   return el("button", { class: `lib-btn${kind ? ` ${kind}` : ""}`, type: "button", title: text, text, onclick });
 }
 
-// 开着的对话框（淡出中的不算）
-const presented = new Set();
-
 /** 有没有确认框或只读提示开着。开着时按键都归它：白板库先于对话框听到按键，要自己让开。 */
 export function dialogOpen() {
-  return presented.size > 0;
+  return overlayOpen("dialog");
 }
 
 /**
  * 把 scrim 挂上页面，返回关掉它的函数：淡出（motion.js），按 Esc 等于点 ``onEscape``
- * 那个按钮（不给就是直接关）。别的键不传给后面的白板和白板库，回车和空格也按不到后面的按钮。
- * 几个叠着时按键归最上面那个；输入法选词时的 Esc 是取消选词，不关对话框。
+ * 那个按钮（不给就是直接关）。按键归谁见 overlays.js。
  */
 export function present(root, scrim, onEscape = null) {
   const before = document.activeElement;
-  const keys = (event) => {
-    if ([...presented].at(-1) !== scrim) return;
-    event.stopImmediatePropagation();
-    if (isComposing(event)) return;
-    if (event.key === "Escape") {
-      event.preventDefault();
-      if (onEscape) onEscape();
-      else close();
-    } else if ((event.key === "Enter" || event.key === " ") && !scrim.contains(event.target)) event.preventDefault();
-  };
+  let dismiss = null;
   const close = () => {
-    if (!presented.delete(scrim)) return;
-    removeEventListener("keydown", keys, true);
+    if (!dismiss) return;
+    dismiss();
+    dismiss = null;
     // 焦点还给原来的地方，接着用键盘的人不用重新走一遍
     if (scrim.contains(document.activeElement) && before && before.isConnected) before.focus({ preventScroll: true });
     leave(scrim);
   };
-  presented.add(scrim);
-  addEventListener("keydown", keys, true);
   root.append(scrim);
+  dismiss = openOverlay({ kind: "dialog", node: scrim, onEscape: onEscape || close });
   const dialog = scrim.querySelector(".dialog");
   dialog.tabIndex = -1;
   dialog.focus({ preventScroll: true });

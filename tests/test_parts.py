@@ -23,6 +23,7 @@ CORE = {
     "mac-chrome.js",
     "motion.js",
     "notices.js",
+    "overlays.js",
     "parts.js",
     "tools-state.js",
     "ui-common.js",

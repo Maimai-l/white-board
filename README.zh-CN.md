@@ -782,6 +782,7 @@ whiteboard/
       parts.js                      附属模块的载入；坏了一个，别的照常
       ui-feedback.js、feedback-*.js   提交反馈和拷贝日志；交不到 Mac 时的存放和重试
       tools-state.js                手里的工具、每支笔的颜色和粗细，全页只有这一份
+      overlays.js                   开着的菜单、面板、对话框：哪个在最上面、按键归谁、Esc 关哪个
       boards.js                     白板在界面中的类型、文件夹与文档
       ui.js、ui-*.js                外框、工具栏与笔具盘；白板库、
                                     对话框、设置、菜单

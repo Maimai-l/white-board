@@ -22,8 +22,7 @@
 - **`.panel`、`.menu`、`.lib-btn` 几处共用**：改 Mac 面板的样子只写 `:root[data-chrome="bar"] .panel …`，
   改完把触摸设备的面板和白板库的设置页前后各截一张逐像素比。
 - **导出和导入对话框共用 `.export-*` 的样式，Mac 和触摸设备共用一份 DOM**：Mac 的差别在 JS 里看 `this.desk`，
-  样式只写 `:root[data-chrome="bar"] .export-…`。对话框里再开菜单时，对话框自己的 Esc 要先让给菜单（`menuOpen()`）：
-  两边都在 window 的捕获阶段听，先挂上的对话框会先收到。
+  样式只写 `:root[data-chrome="bar"] .export-…`。对话框里再开菜单时，按键先归菜单（`overlays.js`）。
 - **Mac 的缩略图画布要和样式里的宽度一样**（一列 183、两列 85）：差一个像素，非高分屏上整张发虚。
 - **Mac 顶栏下的选项条（`#props`）**：面板、缩放菜单碰到它就从它下沿开（`placePanel`、showMenu 的 `avoid`），
   消息条在它下面（`--strip-bottom`）；导出调范围时和工具一起藏起来。
@@ -33,9 +32,10 @@
   Mac 上侧栏、顶栏、右边是分开更新的，加东西时看 `syncNav`、`updateHead`、`renderMain` 各管哪块。
 - **Mac 顶栏左边 x < 80 的地方归窗口按钮**：绿灯画到 78，网页的按钮放进去就压着它、点不到。标题栏那一层虽然宽到 90，
   80 往右的点击照样落到网页上（在真窗口里用 `hitTest_` 和真点击试过）。浏览器里没有红绿灯，要在真窗口里看。
-- **盖在白板上的东西都要管键盘**：快捷键挂在 window 上，画面盖住了照样收得到。新加盖住白板的界面时，`app.js` 的
-  `bindKeys` 要认得它；在 window 捕获阶段听的几处互相拦不住（`stopPropagation` 对同一个目标没用），先挂上的先收到，
-  靠 `menuOpen()`、`dialogOpen()` 让开。关掉界面的那一下还会冒泡到白板，所以处理过的键都 `preventDefault`。
+- **盖在白板上的东西都要管键盘**：快捷键挂在 window 上，画面盖住了照样收得到。新加菜单、面板、对话框时用 `showMenu`、`openPanel`、
+  `present`，或者自己调 `overlays.js` 的 `openOverlay`，不要再在 window 上听按键（`tests/test_overlay_rules.py` 会红）：在捕获阶段听的
+  几处互相拦不住（`stopPropagation` 对同一个目标没用），一次 Esc 会关掉两层。还没接进去的（导出、导入、只读查看应用白板）打开时调
+  `coverOverlays`。关掉界面的那一下还会冒泡到白板，所以处理过的键都 `preventDefault`。
 - **白板库重画会换掉正在打字的输入框**：打了的字存在 `this.renameText`、`folderEdit.value`，输入法选词时（`composing`）先不重画。
 - **给面板起类名前先搜一遍**：触摸设备的「更多」叫 `.panel-more`，撞上 Mac 白板设置里的「所有设置…」按钮，按钮被撑成一块面板。
   面板的规则写成 `.panel.panel-more`。

@@ -32,7 +32,7 @@ import {
   uploadThumb,
 } from "./boards.js";
 import { reportError, reportUncaughtErrors, setReportURL } from "/inksync/report.js";
-import { dialogOpen } from "./ui-dialogs.js";
+import { coverOverlays, overlayOpen } from "./overlays.js";
 import { shellCommand } from "/inksync/shell.js";
 import { EDIT_REPORT_MS, VIEW_REPORT_MS, deviceName, devicePlace, viewForRect } from "./devices.js";
 import { contentBounds } from "/inksync/exporter.js";
@@ -329,9 +329,9 @@ class App extends InkPad {
 
   bindKeys() {
     addEventListener("keydown", (event) => {
-      // 白板被白板库、对话框盖着：看不见的笔迹不能动，快捷键都不收。已经有人处理过的也不收：
+      // 上面开着东西：菜单、面板、对话框（overlays.js）和白板库。快捷键都不收。已经有人处理过的也不收：
       // 按 Esc 或回车关上白板库的那一下，到这里时白板库已经不在了
-      if (event.defaultPrevented || this.ui.gallery || dialogOpen() || this.appViewer) return;
+      if (event.defaultPrevented || this.ui.gallery || overlayOpen() || this.appViewer) return;
       // 在输入框里打字时这些键归输入框：⌘Z 撤销的是打的字，⌘+ ⌘- 也不该缩放白板
       if (isTextField(event.target)) return;
       // 套索的选区在：⌘X ⌘C ⌘D ⌫ Esc 归它；拷贝过东西时 ⌘V 也归它
@@ -1003,6 +1003,7 @@ class App extends InkPad {
     overlay.className = "app-viewer";
     overlay.append(head, body);
     document.body.append(overlay);
+    coverOverlays(overlay);
     const pad = createInkPad(body, { space, board: board.id, readonly: true, role: this.role });
     pad.on("error", ({ reason }) => {
       reportError("app.viewAppBoard 打不开应用的白板", { space, board: board.id, reason: String(reason) });
