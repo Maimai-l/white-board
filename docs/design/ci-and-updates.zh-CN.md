@@ -106,6 +106,7 @@ checks 总是跑。package 需要 iPad 外壳，所以 package 跑时 ipad 也�
   - 要手动启动 `ci.yml`：GitHub 规定用 `GITHUB_TOKEN` 推的标签不触发别的工作流，`workflow_dispatch` 除外。
   - 版本号忘了改、更新日志没收完、dev 上不是全绿时失败，不打标签。失败后可以直接重跑，不会重复发布。
   - 预发布 `vX.Y.Z-rc.N` 仍然靠推标签。
+  - 热修复（2026-12-24 起）：正式版里有必须马上修的问题，而 `dev` 上还有没准备好发的改动时，从 `stable` 拉 `claude/hotfix-X.Y.Z`，只放这一处修复。`release_tag.py` 也认这个分支上全绿的那次运行（提交说明写 `[ci: all]`）；标签上照样再跑一遍完整门禁。发完把这个分支合进 `dev`，下次 `stable` 仍然可以快进。
 - 并发：工作分支上新的推送会取消正在跑的那次（`cancel-in-progress`）。tag 和 `dev` 不取消，`dev` 上每个提交各跑各的：
   以前会取消，2026-12-21 有个改动合并后被后面两次合并连着打断，37 分钟才发出去。发布到 Pages 的步骤用一个独立的并发组排队，不取消。
 - 依赖和缓存：一律从锁文件安装（`pip install --require-hashes -r …lock`），缓存用 `setup-python` 的 pip 缓存，键是锁文件。测试装 `requirements-test.lock`（本地 `make deps` 和 CI 同一份），打包和发布装 `requirements.lock`（应用依赖 + PyInstaller + cryptography）。锁文件由 `make lock`（`tools/lock_deps.py`，`uv pip compile --universal --generate-hashes`）从 `requirements*.txt` 生成，一份锁覆盖 macOS arm64 和 Linux x86_64；第一行记着输入的指纹，输入改了没重新生成时 checks 失败（`tests/test_dependency_lock.py`）。package 把 `pip freeze` 写进运行摘要，同一个提交两次打包可以直接对比（docs/backlog/006）。

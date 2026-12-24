@@ -20,8 +20,9 @@ OTHER = "b" * 40
 class GitHub:
     """假的 gh：按请求的地址回答，记下所有改东西的请求。"""
 
-    def __init__(self, tagged=None, dev="success", tag_runs=0, tags=()):
-        self.tagged, self.dev, self.tag_runs = tagged, dev, tag_runs
+    def __init__(self, tagged=None, dev="success", tag_runs=0, tags=(), hotfix="none"):
+        self.tagged, self.tag_runs = tagged, tag_runs
+        self.ci = {"dev": dev, "claude/hotfix-1.3.0": hotfix}
         self.tags = list(tags) + (["v1.3.0"] if tagged else [])
         self.writes = []
 
@@ -37,9 +38,11 @@ class GitHub:
             return json.dumps({"sha": self.tagged})
         if "branch=v1.3.0" in path:
             return json.dumps({"total_count": self.tag_runs})
-        assert f"branch=dev&head_sha={SHA}" in path, path
-        status = "completed" if self.dev else "in_progress"
-        runs = [] if self.dev == "none" else [{"conclusion": self.dev, "status": status}]
+        branch, _, rest = path.partition("branch=")[2].partition("&")
+        assert rest.startswith(f"head_sha={SHA}"), path
+        result = self.ci[branch]  # 问别的分支就是 KeyError
+        status = "completed" if result else "in_progress"
+        runs = [] if result == "none" else [{"conclusion": result, "status": status}]
         return json.dumps({"workflow_runs": runs})
 
 
@@ -78,6 +81,19 @@ def test_a_commit_that_is_not_green_on_dev_is_not_tagged(repo, dev, capsys):
     assert release_tag.main(repo, github) == 1
     assert github.writes == []
     assert "::error::" in capsys.readouterr().out
+
+
+def test_a_hotfix_tested_on_its_own_branch_is_released(repo):
+    github = GitHub(dev="none", hotfix="success")
+    assert release_tag.main(repo, github) == 0
+    assert github.writes == [TAG, START]
+
+
+@pytest.mark.parametrize("hotfix", ["failure", "cancelled", None])
+def test_a_hotfix_that_is_not_green_is_not_tagged(repo, hotfix):
+    github = GitHub(dev="none", hotfix=hotfix)
+    assert release_tag.main(repo, github) == 1
+    assert github.writes == []
 
 
 def test_a_version_released_from_another_commit_is_refused(repo, capsys):

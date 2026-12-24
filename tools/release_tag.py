@@ -5,7 +5,7 @@
 
 - 版本号是正式版的写法（X.Y.Z）；
 - CHANGELOG.md 里这个版本的一节写了日期，changelog.d/ 里没有没收的条目；
-- 这个提交在 dev 上的那次 ci.yml 是全绿的；
+- 这个提交在 dev 上的那次 ci.yml 是全绿的；热修复直接从 stable 拉分支，认 claude/hotfix-X.Y.Z 上的那次；
 - 这个版本的标签还没有指向别的提交（也就是忘了改版本号）。
 
 标签已经指向这个提交时不再打；它的 ci.yml 没启动过才补启动，所以失败后可以直接重跑。
@@ -63,10 +63,13 @@ def release(version: str, sha: str, repo: str, call: Callable[..., str] = gh) ->
         if json.loads(call("api", f"{runs}?branch={tag}&per_page=1"))["total_count"]:
             return f"{tag} 已经打过，{WORKFLOW} 也启动过，不重复"
     else:
-        tested = json.loads(call("api", f"{runs}?branch=dev&head_sha={sha}&per_page=1"))["workflow_runs"]
-        if not tested or tested[0]["conclusion"] != "success":
-            state = tested[0]["conclusion"] or tested[0]["status"] if tested else "没有运行"
-            raise RuntimeError(f"{sha[:7]} 在 dev 上的 {WORKFLOW} 不是全绿（{state}）：等它通过再重跑这一步")
+        states = {}
+        for branch in ("dev", f"claude/hotfix-{version}"):
+            tested = json.loads(call("api", f"{runs}?branch={branch}&head_sha={sha}&per_page=1"))["workflow_runs"]
+            states[branch] = tested[0]["conclusion"] or tested[0]["status"] if tested else "没有运行"
+        if "success" not in states.values():
+            seen = "，".join(f"{branch}：{state}" for branch, state in states.items())
+            raise RuntimeError(f"{sha[:7]} 的 {WORKFLOW} 不是全绿（{seen}）：等它通过再重跑这一步")
         call("api", "-X", "POST", f"repos/{repo}/git/refs", "-f", f"ref=refs/tags/{tag}", "-f", f"sha={sha}")
     call("api", "-X", "POST", f"repos/{repo}/actions/workflows/{WORKFLOW}/dispatches", "-f", f"ref={tag}")
     return f"{tag} → {sha[:7]}，已在标签上启动 {WORKFLOW}"
