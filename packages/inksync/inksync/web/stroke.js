@@ -24,8 +24,8 @@ const HIGHLIGHT_MIN_ALPHA = 0.3;
 /**
  * 这一笔的不透明度，两位小数。
  *
- * 荧光笔和底下的东西是相乘的（inkBlend），浅颜色浓到 0.8 黑字照样是黑的。深颜色相乘之后
- * 本身就接近黑，浓了会把字盖住，所以颜色越深越淡，黑色降到 0.3。
+ * 荧光笔不把字盖淡（inkBlend），浅颜色浓到 0.8 黑字照样是黑的。深颜色涂在字上，字和涂的颜色
+ * 就分不开了，所以颜色越深越淡，黑色降到 0.3。
  */
 export function inkAlpha(stroke) {
   const { alpha } = TOOLS[stroke.tool] || TOOLS.pen;
@@ -36,10 +36,15 @@ export function inkAlpha(stroke) {
   return Math.floor((HIGHLIGHT_MIN_ALPHA + (alpha - HIGHLIGHT_MIN_ALPHA) * light) * 100 + 0.5) / 100;
 }
 
-/** 这一笔怎么和底下的东西混在一起。荧光笔不盖住字：白纸上相乘，深色纸（``dark``）上反过来。 */
+/**
+ * 这一笔怎么和底下的东西混在一起。
+ *
+ * 荧光笔取两者里深的那个：黑字还是黑的，同一种颜色叠几层越来越接近笔的本色，和苹果的一样。用相乘
+ * 的话黑字也不变，但黄色叠两层就成了橙色。深色纸（``dark``）上反过来，取浅的那个。
+ */
 export function inkBlend(stroke, dark) {
   if (stroke.tool !== "highlighter") return "source-over";
-  return dark ? "screen" : "multiply";
+  return dark ? "lighten" : "darken";
 }
 
 // 压感通道的膝点。iPad Safari 报的 `event.pressure` 不是铺满 0～1 的：真机录像里

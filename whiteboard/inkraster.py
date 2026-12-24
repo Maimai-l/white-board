@@ -96,10 +96,11 @@ def paint_strokes(
     画布之外的部分直接裁掉。笔画之间的先后、半透明叠加和 PDF 导出里一样。
     """
     strokes = [stroke for stroke in strokes if inkpdf.points_of(stroke) or textpdf.is_text(stroke)]
-    # 荧光笔要和底下的画面相乘，墨迹单独画成一张图之后就看不到底下了，所以挨着的荧光笔自成一组，
-    # 一组一组地叠
-    for highlighter, group in itertools.groupby(strokes, key=lambda stroke: stroke.get("tool") == "highlighter"):
-        _paint_group(canvas, list(group), origin, scale, dark, highlighter)
+    # 荧光笔要和底下的画面混色，墨迹单独画成一张图之后就看不到底下了，所以挨着的、同一种颜色的荧光笔
+    # 自成一组，一组一组地叠
+    marks = lambda stroke: stroke.get("color") if stroke.get("tool") == "highlighter" else None  # noqa: E731
+    for color, group in itertools.groupby(strokes, key=marks):
+        _paint_group(canvas, list(group), origin, scale, dark, color is not None)
 
 
 def _paint_group(canvas, strokes, origin, scale, dark: bool, highlighter: bool) -> None:
@@ -125,7 +126,7 @@ def _blended(under, ink, dark: bool):
     """墨迹的颜色换成和 ``under`` 混过的，透明度不变；``under`` 透明的地方颜色照旧（PDF 的混色公式）。"""
     from PIL import ImageChops  # noqa: WPS433
 
-    mix = ImageChops.screen if dark else ImageChops.multiply
+    mix = ImageChops.lighter if dark else ImageChops.darker
     color = ink.convert("RGB")
     out = _pil().composite(mix(under.convert("RGB"), color), color, under.getchannel("A"))
     out.putalpha(ink.getchannel("A"))

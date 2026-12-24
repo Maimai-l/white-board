@@ -13,8 +13,8 @@
 * 坐标按 1/4 pt 取整，靠 ``cm`` 缩放回去，整数比小数好压得多；
 * 钢笔和马克笔的每一笔都是「一次填充闭合轮廓」，和屏幕上的画法逐段对应：两侧是穿过中点的
   曲线，笔尖是半圆；
-* 荧光笔是扁笔尖扫过的一串凸多边形，往回折一次多填一层；和底下的字相乘（/BM /Multiply），
-  不把字盖淡。
+* 荧光笔是扁笔尖扫过的一串凸多边形，往回折一次多填一层；和底下的
+  东西取深的那个（/BM /Darken），不把字盖淡。
 
 结果是每笔几百字节，和自家 .wbz 的矢量存储在同一量级。
 """
@@ -91,7 +91,7 @@ def ink_alpha(tool: str, color: str) -> float:
 
 
 def is_dark(paper: str) -> bool:
-    """纸是不是深色的：荧光笔在深色纸上改用 /Screen，和屏幕一样（renderer.js 的 darkPaper）。"""
+    """纸是不是深色的：荧光笔在深色纸上改用 /Lighten，和屏幕一样（renderer.js 的 darkPaper）。"""
     red, green, blue = (v * 255 for v in rgb(paper))
     return 0.299 * red + 0.587 * green + 0.114 * blue < 128
 
@@ -542,13 +542,13 @@ def rgb(color: str) -> Tuple[float, float, float]:
         return (0.1, 0.1, 0.12)
 
 
-# 图形状态名的第三个字母表示和底下的东西怎么混：``WBa100`` 普通盖上去，``WBm80`` 相乘，
-# ``WBs80`` 是深色纸上的 Screen；后面的数是不透明度的百分数
-_BLEND = {"a": None, "m": "/Multiply", "s": "/Screen"}
+# 图形状态名的第三个字母表示和底下的东西怎么混：``WBa100`` 普通盖上去，``WBd80`` 取深的
+# 那个（荧光笔），``WBl80`` 取浅的那个（深色纸上的荧光笔）；后面的数是不透明度的百分数
+_BLEND = {"a": None, "d": "/Darken", "l": "/Lighten"}
 
 
 def _state(tool: str, color: str, dark: bool) -> str:
-    kind = ("s" if dark else "m") if tool == "highlighter" else "a"
+    kind = ("l" if dark else "d") if tool == "highlighter" else "a"
     return "WB%s%d" % (kind, round(ink_alpha(tool, color) * 100))
 
 

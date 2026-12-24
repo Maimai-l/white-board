@@ -26,12 +26,12 @@
   row(["", "苹果", ...versions.map(([name]) => name)]);
   const hex = (c) => "#" + c.map((v) => Math.round(v * 255).toString(16).padStart(2, "0")).join("");
 
-  /** 一条笔迹换成我们的笔画。苹果的 marker 笔尖画出来的长边是它记的高的 1.42 倍。 */
+  /** 一条笔迹换成我们的笔画。苹果画出来的比它记的尺寸大：marker 是 1.42 倍，钢笔约 1.6 倍。 */
   function strokeOf(js, ink, color, points) {
     const tool = { pen: "pen", monoline: "marker", marker: "highlighter" }[ink];
     const size = Math.max(...points.map((p) => p[3]));
     const p = points.flatMap(([x, y, , h]) => [x, y, tool === "pen" ? js.pressureForFactor(h / size) : 0.5]);
-    return { id: "x", tool, color, w: tool === "highlighter" ? size * 1.42 : size, p };
+    return { id: "x", tool, color, w: size * (tool === "highlighter" ? 1.42 : 1.6), p };
   }
 
   const loaded = await Promise.all(versions.map(([, dir]) => import(`${dir}/packages/inksync/inksync/web/stroke.js`)));
