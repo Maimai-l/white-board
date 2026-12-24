@@ -232,8 +232,12 @@ def test_no_process_is_left_behind(app, how, busy):
 
     run(main())
     [worker] = children(app.proc.pid)
-    app.stop(getattr(signal, how))
-    wait_until(lambda: not alive(worker), 5)
+    try:
+        app.stop(getattr(signal, how))
+        wait_until(lambda: not alive(worker), 5)
+    finally:
+        if alive(worker):  # 测出来留下了的，不能真的留在机器上
+            os.kill(worker, signal.SIGKILL)
 
 
 def _seconds_used(pids):

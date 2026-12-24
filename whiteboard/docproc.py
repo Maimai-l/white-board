@@ -214,7 +214,7 @@ class Worker:
             self.proc.kill()
         try:
             code = self.proc.wait(5)
-        except subprocess.TimeoutExpired:  # 套接字断了，进程却没退出
+        except subprocess.TimeoutExpired:  # 忽略：套接字断了，进程却没退出，结束它就是
             self.proc.kill()
             code = self.proc.wait()
         if why == "crash":
@@ -243,9 +243,12 @@ def _exit_name(code: int) -> str:
     return names.get(code) or f"退出码 {code}"
 
 
+_DARWIN = sys.platform == "darwin"
+
+
 def memory_of(pid: int) -> int:
     """一个进程占着多少内存（字节），包括换到磁盘上的、压缩了的。看不到（刚退出）是 0。"""
-    if sys.platform == "darwin":
+    if _DARWIN:
         info = (ctypes.c_uint64 * 32)()  # struct rusage_info_v0：16 字节的 uuid，第 8 个数是 ri_phys_footprint
         failed = ctypes.CDLL(None).proc_pid_rusage(pid, 0, ctypes.byref(info))
         return 0 if failed else info[2 + 7]
