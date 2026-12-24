@@ -1273,12 +1273,14 @@ export class InkPad {
         break;
       case "add":
         for (const stroke of op.strokes) this.dropRemoteLive(stroke.id);
-        this.settle(op.strokes.map((stroke) => [stroke.id, stroke]));
+        if (mine) this.renumber(op.strokes);
+        else this.settle(op.strokes.map((stroke) => [stroke.id, stroke]));
         break;
-      // 下面几种是这台自己的回执时不用动：改动早就显示了，这一步从「没回执的」变成「服务端上的」，加起来不变。
+      // 这台自己的回执不动画面：改动早就显示了，这一步从「没回执的」变成「服务端上的」，加起来不变。写完一笔、
+      // 回执还没到时又改了它，有的改动还没进待发队列（这一帧擦掉的、套索正拖着的），从服务端的那份重算就没了。
       // 照着做反而会错：擦掉、撤销、再挪动，擦掉的回执一到，撤销回来又挪过的那一笔就没了。遮罩和挪动发的是
       // 全量，回执到时本地往往又擦、又拖了几下，盖回来就是拿旧的盖掉新的（擦痕一节一节，选区拽回半路）。
-      // 服务端做出来和发去的不一样时：层叠序号在 add 里，文字框在 settleBoxes 和 onAck 里
+      // 服务端做出来和发去的不一样时：层叠序号见 renumber，文字框在 settleBoxes 和 onAck 里
       case "remove":
         if (!mine) this.settle((op.ids || []).map((id) => [id, null]));
         break;
@@ -1301,6 +1303,12 @@ export class InkPad {
     // 自己的回执也要：删掉、撤销回来、再改字，前两步的回执到时要在撤销出来的那份上接着算
     this.settleBoxes(op, own || mine);
     this.saveCache();
+  }
+
+  /** 这台写的几笔有了正式的层叠序号。已经不在板上的（写完又擦了）不管。 */
+  renumber(strokes) {
+    const { reordered } = this.state.add(strokes.filter(({ id }) => this.state.byId.has(id)));
+    if (reordered) this.renderer.requestFull();
   }
 
   /**

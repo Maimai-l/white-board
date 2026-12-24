@@ -555,6 +555,7 @@ test("前一次打开的失败晚到，不算在后一次头上", () => {
 });
 
 test("手写板处理一条消息时出错：攒着的照样发，下次连上取整块", () => {
+  net.target.board = "b";
   net.sendOp({ op: "add", strokes: [{ id: "a", p: [0, 0, 1] }] }, { board: "b" });
   net.onMessage = (msg) => {
     if (msg.t !== "ack") throw new Error("界面坏了");
@@ -568,11 +569,18 @@ test("手写板处理一条消息时出错：攒着的照样发，下次连上�
   assert.equal(net.status, "online");
   assert.ok(quiet.mock.callCount() >= 1, "出错没有留下记录");
   net.onMessage = () => {};
-  latest().die();
-  pass(5000);
-  latest().open();
-  assert.equal(latest().sent[0].epoch, null);
-  assert.equal(latest().sent[0].since, 0);
+  const again = () => {
+    latest().die();
+    pass(5000);
+    latest().open();
+    return latest().sent[0];
+  };
+  const { epoch, since } = again();
+  assert.deepEqual([epoch, since], [null, 0]);
+  // 整块还没到又断了：下一次还是取整块；到了以后才回到补差量
+  assert.equal(again().epoch, null, "整块没有到过，却当作对齐了");
+  latest().receive({ t: "init", board: { id: "b" }, epoch: "e", seq: 9, strokes: [] });
+  assert.equal(again().epoch, "e");
 });
 
 const pen = (id, y = 0) => ({ id, tool: "pen", p: [0, y, 1, 10, y, 1] });

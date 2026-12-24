@@ -1,4 +1,4 @@
-"""断线时做的事，连上以后两台设备显示的一样（docs/backlog/033-silent-data-loss.md 的 A17、A20、A21、A23、B4、B5）。
+"""断线时、回执还没到时做的事，之后两台设备显示的一样（docs/backlog/033-silent-data-loss.md 的 A17、A20、A21、A23、B4、B5）。
 
 两个窗口打开同一块板，一样大，所以同一个屏幕位置就是板上同一个地方。随机的步骤见
 tests/fault/test_page_sessions.py，这里是用户报得出来的那几种。
@@ -9,7 +9,17 @@ from __future__ import annotations
 import pytest
 
 from e2e.screen import ink
-from e2e.support import draw, go_offline, go_online, gone, open_mac, wait_delivered, wait_strokes
+from e2e.support import (
+    draw,
+    fire,
+    go_offline,
+    go_online,
+    gone,
+    open_mac,
+    pick_pixel_eraser,
+    wait_delivered,
+    wait_strokes,
+)
 from e2e.test_doc_pages import drop_pdf, page_point
 from e2e.test_lasso import LASSO_MAC, OUTLINE, mouse_drag, ring
 
@@ -140,3 +150,79 @@ def test_a_fault_while_showing_the_board_does_not_hold_back_what_was_written(two
     wait_delivered(here)
     draw(here, OTHER)
     wait_strokes(there, 2)
+
+
+# ------------------------------------------------------------ 回执来得慢
+
+# 横着的一笔，和竖着擦过它中间的一道
+STROKE = [(400 + 20 * i, 300) for i in range(12)]
+STROKE_BOX = (390, 290, 630, 310)
+BITE = [(500, 300 + y) for y in range(-24, 25, 6)]
+BITE_BOX = (498, 290, 502, 310)
+MASKS = "() => JSON.stringify(__t.maskSizes())"
+
+# 擦过去，擦掉的还没有随这一帧发出去，写这一笔的回执就到了：都在一个任务里，中间不会有一帧
+ERASE_THEN_RECEIPT = """(path) => {
+  const mouse = { pointerType: "mouse" };
+  __t.fire("pointerdown", ...path[0], mouse);
+  for (const at of path.slice(1)) __t.fire("pointermove", ...at, mouse);
+  __t.deliverHeld();
+}"""
+
+
+def write_unheard(here, there, points):
+    """写一笔：另一台看到了，这台的回执到了但攒着。"""
+    here.bring_to_front()
+    here.evaluate("() => __t.holdReceipts()")
+    draw(here, points)
+    wait_strokes(there, 1)
+    here.wait_for_function("() => __t.receiptsHeld() === 1")
+
+
+def test_ink_bitten_just_before_its_receipt_stays_bitten(two):
+    """像素橡皮：写完马上擦掉一块，回执这时到了，擦掉的那块不能又冒出来。"""
+    here, there = two
+    write_unheard(here, there, STROKE)
+    pick_pixel_eraser(here)
+    here.evaluate(ERASE_THEN_RECEIPT, BITE)
+    fire(here, "up", *BITE[-1], "mouse", pressure=0)
+    wait_delivered(here)
+    there.wait_for_function("() => __t.maskSizes()[0] > 0")
+    assert here.evaluate(MASKS) == there.evaluate(MASKS)
+    for page in (here, there):
+        assert drawn(page, STROKE_BOX) and not drawn(page, BITE_BOX)
+
+
+def test_ink_erased_just_before_its_receipt_stays_erased(two):
+    """整笔橡皮：写完马上擦掉，回执这时到了，这一笔不能又冒出来。"""
+    here, there = two
+    write_unheard(here, there, STROKE)
+    here.click('button[aria-label="橡皮擦"]')
+    assert here.evaluate("() => __t.eraserMode()") == "object"
+    here.evaluate(ERASE_THEN_RECEIPT, BITE)
+    fire(here, "up", *BITE[-1], "mouse", pressure=0)
+    wait_delivered(here)
+    wait_strokes(there, 0)
+    wait_strokes(here, 0)
+    for page in (here, there):
+        assert not drawn(page, STROKE_BOX)
+
+
+def test_ink_being_dragged_stays_under_the_mouse_when_its_receipt_arrives(two):
+    """套索：写完马上拖走，拖到一半回执到了，这一笔不能跳回原处。"""
+    here, there = two
+    write_unheard(here, there, LINE)
+    here.click(LASSO_MAC)
+    draw(here, ring(480, 315, 130), pointer_type="mouse")
+    here.wait_for_selector(OUTLINE, state="visible")
+    here.mouse.move(480, 315)
+    here.mouse.down()
+    here.mouse.move(480, 615, steps=10)
+    here.wait_for_function("(was) => __t.strokePlaces() !== was", arg=there.evaluate(PLACES))
+    dragged = here.evaluate(PLACES)
+    here.evaluate("() => __t.deliverHeld()")
+    assert here.evaluate(PLACES) == dragged
+    assert drawn(here, OTHER_BOX) and not drawn(here, LINE_BOX)
+    here.mouse.up()
+    wait_same(here, there)
+    assert here.evaluate(PLACES) == dragged

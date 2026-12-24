@@ -165,6 +165,7 @@
   }
 
   let late = null;
+  let heldAcks = () => 0;
 
   /** 收到的先攒着，``deliverHeld()`` 时再按顺序交给页面：回执来得慢。 */
   function holdReceipts() {
@@ -172,6 +173,7 @@
     const now = ws.onmessage;
     const messages = [];
     ws.onmessage = (event) => messages.push(event);
+    heldAcks = () => messages.filter(({ data }) => JSON.parse(data).t === "ack").length;
     late = () => {
       ws.onmessage = now;
       messages.forEach((event) => now(event));
@@ -179,6 +181,9 @@
   }
 
   const deliverHeld = () => late();
+
+  /** 攒着几条回执。 */
+  const receiptsHeld = () => heldAcks();
 
   let live = [];
 
@@ -627,7 +632,7 @@
   window.__t = {
     ...{ fire, stroke, sample, feed, drive, penAlong, writing, palmGuarded, liveStroke, fingersDown, dropCapture },
     ...{ online, offline, joined, allSent, unsentTexts, savedHeld, savedUnsent, closeStore, viewerStatus, received, stayLocal, delayAcks },
-    ...{ loseConnection, cutOff, reconnect, askAgain, loseReceipts, holdReceipts, deliverHeld, watchLive, liveBoards, breakNext },
+    ...{ loseConnection, cutOff, reconnect, askAgain, loseReceipts, holdReceipts, deliverHeld, receiptsHeld, watchLive, liveBoards, breakNext },
     ...{ board, pageCount, inkPages, toldBoard, openBoard, chooseBoard, purgeBoard, boards, folders },
     ...{ strokes, strokeCount, strokePlaces, strokeStart, putStrokes, addStrokes, removeStrokes, undo, redo, clearBoard },
     ...{ band, mask, maskChains, maskSizes, raster, render },

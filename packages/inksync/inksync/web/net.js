@@ -198,7 +198,6 @@ export class Net {
     if (this._astray) {
       msg.since = 0;
       msg.epoch = null;
-      this._astray = false;
     }
     if (target.follow) {
       msg.follow = true;
@@ -287,6 +286,7 @@ export class Net {
       if (kind !== "switch") this._answered(msg);
       this._given = { board: this.boardId, epoch: this.epoch, meta: msg.board, strokes: msg.strokes };
       this._settlePending(msg);
+      if (msg.strokes) this._astray = false; // 整块到了，不只是要过
       if (typeof msg.seq === "number") this.lastSeq = msg.seq;
       this._setStatus("online");
     } else if (kind === "op" && msg.op && typeof msg.op.seq === "number") {
