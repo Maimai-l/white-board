@@ -762,6 +762,7 @@ whiteboard/
   app.py        pywebview 窗口与本地文件对话框
   titlebar.py、appmenu.py   Mac 窗口的标题栏；菜单栏与「关于白板」
   web/          前端（原生 ES Module，无构建步骤）
+    static/css/                     样式，按界面区域分文件；引用顺序就是层叠顺序（见 index.html）
     static/js/                      界面；手写板取自 /inksync/
       app.js                        建立在手写板之上的白板应用：白板库、
                                     设置、导入导出、更新
@@ -770,7 +771,7 @@ whiteboard/
                                     对话框、设置、菜单
       mac-*.js                      Mac 顶栏、选项条与悬停描边
       lasso.js、text-*.js           选择和套索；文字工具与格式条
-      ruler-view.js                 尺子的外观（样式在 css/app.css）
+      ruler-view.js                 尺子的外观（样式在 css/base.css）
     static/lab/                     参数调试页面（仅源码运行）
 ipad/           iPad 外壳（Swift，工程由 XcodeGen 生成）
 extensions/sketch/   Edge / Chrome 插件（工具栏弹出的速写），只嵌入 /sketch 页面

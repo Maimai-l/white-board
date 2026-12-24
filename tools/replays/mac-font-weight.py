@@ -1,5 +1,5 @@
 BUG = "界面字比访达的粗（025）"
-FILE = "whiteboard/web/static/css/app.css"
+FILE = "whiteboard/web/static/css/mac-export.css"
 OLD = (
     "  font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif;\n  font-size: 13px;\n  font-weight: 400;"
 )

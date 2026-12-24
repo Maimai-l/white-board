@@ -42,7 +42,7 @@ export function countText(desk, count, total) {
   return desk ? `已选 ${count} / ${total} 页` : `已选 ${count} 页`;
 }
 
-/** 缩略图的大小：Mac 上占满一栏，只定比例（app.css）；触摸设备是定死的像素。 */
+/** 缩略图的大小：Mac 上占满一栏，比例写在这里；触摸设备是定死的像素。 */
 export function thumbSize(desk, width, height) {
   return desk ? { aspectRatio: `${width} / ${height}` } : { width: `${width}px`, height: `${height}px` };
 }

@@ -25,14 +25,14 @@ from typing import Any, Callable, List, Sequence, Tuple
 
 log = logging.getLogger(__name__)
 
-# 和 app.css 里的 --top-inset、--lights 一致：顶栏 52 高，红绿灯离左边 20，三个按钮之间 8
+# 和 frame.css 里的 --top-inset、--lights 一致：顶栏 52 高，红绿灯离左边 20，三个按钮之间 8
 BAR_HEIGHT = 52
 LIGHTS_LEFT = 20
 LIGHTS_GAP = 8
 # 标题栏那层只留到绿灯右边这么宽：它盖在网页上面，太宽会挡住顶栏里的按钮
 CONTAINER_PAD = 12
 
-# 页面画出来之前窗口的底色，等待页和错误页（app._page）也用它。深色和 app.css 的底色一样
+# 页面画出来之前窗口的底色，等待页和错误页（app._page）也用它。深色和 base.css 的底色一样
 BACKDROP = "#fdfbff"
 BACKDROP_DARK = "#1c1c1e"
 

@@ -18,7 +18,7 @@ export function installTouch(proto) {
 }
 
 // 这一条离屏幕边 20，最长 319（窗口窄时两边各留 20）。名字以外的宽度：两个 44 的按钮加图标前面的 9；
-// 没有返回按钮时左边是 16 的空当（app.css 的 #topleft）
+// 没有返回按钮时左边是 16 的空当（frame.css 的 #topleft）
 const EDGE = 20;
 const CORNER_MAX = 319;
 const CORNER_SIDES = 97;

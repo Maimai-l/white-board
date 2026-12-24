@@ -1,0 +1,310 @@
+/* ------------------------------------------------------------- 页码滑条 */
+
+/* 文档白板右边的页码滑条（page-scrubber.js）。看不到的时候整条不接输入，贴着右边写字不受影响。
+   Mac 上夹在顶栏和右下角缩放之间，触摸设备上从左上角一条的下沿开始，到底下的笔具盘为止。
+   选择器要带上 #ui：上面 `#ui > *` 那条给了 pointer-events: auto，权重比 `.scrubber` 高，
+   写成 `.scrubber` 的话整条一直接输入，Pencil 和鼠标在右边那一条写不上字（用户反馈）。
+   只有滑块和轨道在要用的时候（下面的 data-state）才打开。 */
+#ui > .scrubber {
+  position: absolute;
+  z-index: 1;
+  right: calc(4px + env(safe-area-inset-right));
+  top: 72px;
+  bottom: 100px;
+  width: 36px;
+  pointer-events: none;
+}
+:root[data-chrome="touch"] .scrubber { top: calc(84px + env(safe-area-inset-top)); bottom: 120px; width: 44px; }
+.scrubber[hidden] { display: none; }
+.scrubber-track {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 4px;
+  margin-left: -2px;
+  border-radius: 2px;
+  background: rgba(0, 0, 0, .1);
+  opacity: 0;
+  transition: opacity var(--motion);
+}
+/* 轨道左右各放宽一些当作点按的范围 */
+.scrubber-track::before { content: ""; position: absolute; inset: 0 -14px; }
+/* 滑块：一整条宽的可按区域，里面是看得见的那根 */
+.scrubber-hit {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 56px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+  outline: none;
+}
+.scrubber-thumb {
+  width: 5px;
+  height: 36px;
+  border-radius: 3px;
+  background: rgba(60, 60, 67, .55);
+  opacity: 0;
+  transition: opacity var(--motion), width var(--motion), height var(--motion), background-color var(--motion);
+}
+.scrubber-bubble {
+  position: absolute;
+  top: 0;
+  right: calc(100% + 6px);
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 9px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--on-surface);
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: 0 0 0 .5px var(--glass-border), var(--shadow-2);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--motion);
+}
+:root[data-chrome="touch"] .scrubber-bubble { height: 44px; padding: 0 16px; font-size: 17px; border-radius: 12px; }
+.scrubber-total { color: var(--on-surface-variant); font-weight: 500; }
+
+.scrubber[data-state="scroll"] .scrubber-thumb { opacity: 1; }
+.scrubber[data-state="scroll"] .scrubber-hit,
+.scrubber[data-state="active"] .scrubber-hit,
+.scrubber[data-state="active"] .scrubber-track { pointer-events: auto; }
+.scrubber[data-state="active"] .scrubber-track { opacity: 1; }
+.scrubber[data-state="active"] .scrubber-thumb {
+  opacity: 1;
+  width: 8px;
+  height: 44px;
+  border-radius: 4px;
+  background: #636366;
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, .9);
+}
+:root[data-chrome="touch"] .scrubber[data-state="active"] .scrubber-thumb { width: 10px; height: 48px; border-radius: 5px; }
+.scrubber.dragging .scrubber-bubble { opacity: 1; }
+
+@media (prefers-color-scheme: dark) {
+  .scrubber-track { background: rgba(255, 255, 255, .16); }
+  .scrubber-thumb { background: rgba(235, 235, 245, .55); }
+  .scrubber[data-state="active"] .scrubber-thumb { background: #aeaeb2; box-shadow: 0 0 0 1.5px rgba(0, 0, 0, .6); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .scrubber-track, .scrubber-thumb, .scrubber-bubble { transition: none; }
+}
+
+/* ------------------------------------------------------------- 套索 */
+
+/* 套索（lasso.js）：圈的时候的虚线、选中之后贴着笔迹的灰色虚线和四角的圆点，照 iPadOS 的套索。
+   整层不接输入：圈、拖、拉圆点都是白板输入接管的（InputController.setClaim），只有那条菜单接点按。
+   选择器要带上 #ui：`#ui > *` 那条给了 pointer-events: auto，写成 `.lasso-layer` 会截走 Pencil。 */
+#ui > .lasso-layer { position: absolute; inset: 0; pointer-events: none; }
+.lasso-svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.lasso-trail { fill: none; stroke: #8e8e93; stroke-width: 1.5; stroke-dasharray: 5 5; stroke-linecap: round; }
+.lasso-outline { fill: none; stroke: #636366; stroke-width: 1.5; stroke-dasharray: 6 6; stroke-linejoin: round; }
+.lasso-handle { fill: #ffffff; stroke: var(--primary); stroke-width: 1.6; }
+
+/* 触摸设备上选区上方那条菜单（剪切 拷贝 删除 复制；空白处的粘贴），和 iPadOS 的编辑菜单一样深色 */
+.lasso-menu {
+  position: absolute;
+  display: flex;
+  align-items: stretch;
+  height: 44px;
+  border-radius: 10px;
+  background: rgba(40, 40, 44, .94);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .22);
+  pointer-events: auto;
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.lasso-menu[hidden] { display: none; }
+.lasso-menu button {
+  border: 0;
+  padding: 0 16px;
+  background: transparent;
+  color: #ffffff;
+  font: inherit;
+  font-size: 15px;
+  white-space: nowrap;
+}
+.lasso-menu button:first-child { border-radius: 10px 0 0 10px; }
+.lasso-menu button:last-child { border-radius: 0 10px 10px 0; }
+.lasso-menu button:active { background: rgba(255, 255, 255, .14); }
+.lasso-menu button + button { box-shadow: inset 1px 0 rgba(255, 255, 255, .22); }
+/* 小三角指着选区 */
+.lasso-menu::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: var(--arrow, 50%);
+  margin-left: -7px;
+  border: 7px solid transparent;
+  border-top-color: rgba(40, 40, 44, .94);
+  border-bottom: 0;
+}
+.lasso-menu.below::after { top: auto; bottom: 100%; border-top: 0; border-bottom: 7px solid rgba(40, 40, 44, .94); }
+
+/* ------------------------------------------------------------- 文字 */
+
+/* 文字工具（text-tool.js）：拖框时的虚线框、编辑中的文字框和它的蓝边。
+   整层不接输入（和套索一样，拖框是白板输入接管的），只有编辑器本身接点按和打字。
+   编辑器的排版用世界单位，整体按白板缩放 transform（字号、留白、宽度在 JS 里按文字框设）。 */
+#ui > .text-layer { position: absolute; inset: 0; pointer-events: none; }
+.text-svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; display: none; }
+.text-svg.is-drafting { display: block; }
+.text-draft { fill: rgba(0, 122, 255, .06); stroke: var(--primary); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.text-editor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  box-sizing: border-box;
+  margin: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  transform-origin: 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: normal;
+  line-break: strict;
+  font-kerning: normal;
+  -webkit-text-size-adjust: none;
+  text-size-adjust: none;
+  caret-color: var(--primary);
+  pointer-events: auto;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+.text-editor b { font-weight: 600; }
+.text-frame {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1.5px solid var(--primary);
+  border-radius: 3px;
+  pointer-events: none;
+}
+/* 编辑中的定宽框：只淡淡标出边（知道字会在哪里换行），编辑完选中时才是蓝框 */
+.text-frame.is-hint { border: 1px dashed rgba(60, 60, 67, .28); border-radius: 2px; }
+/* 别的设备正在改的文字框：框上方一个小标签 */
+.text-locks { position: absolute; inset: 0; }
+.text-lock {
+  position: absolute;
+  transform: translateY(calc(-100% - 4px));
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--primary);
+  color: #ffffff;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+/* 选中的文字框：蓝色细框、四角和四边八个把手（编辑完才显示，编辑中只有光标） */
+.text-selection { position: absolute; box-sizing: border-box; border: 1.5px solid var(--primary); border-radius: 2px; pointer-events: none; }
+.text-handle { position: absolute; box-sizing: border-box; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 5px; background: #ffffff; border: 1.5px solid var(--primary); }
+.text-handle.h-n, .text-handle.h-s { width: 20px; height: 8px; margin: -4px 0 0 -10px; border-radius: 4px; }
+.text-handle.h-e, .text-handle.h-w { width: 8px; height: 20px; margin: -10px 0 0 -4px; border-radius: 4px; }
+.h-nw { left: 0; top: 0; } .h-n { left: 50%; top: 0; } .h-ne { left: 100%; top: 0; }
+.h-e { left: 100%; top: 50%; } .h-se { left: 100%; top: 100%; } .h-s { left: 50%; top: 100%; }
+.h-sw { left: 0; top: 100%; } .h-w { left: 0; top: 50%; }
+:root[data-role="ipad"] .text-handle { transform: scale(1.3); }
+
+/* 格式条：浮在文字框上方的白色圆角条（设计稿「格式条」），按下的按钮浅蓝底 */
+.text-format {
+  position: absolute;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 40px;
+  box-sizing: border-box;
+  padding: 0 5px;
+  background: #ffffff;
+  border: 1px solid #e5e5ea;
+  border-radius: 11px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, .12);
+  pointer-events: auto;
+  color: #1d1d1f;
+}
+.text-format[hidden] { display: none; }
+.tf-btn {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  min-width: 30px;
+  justify-content: center;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  cursor: default;
+}
+@media (hover: hover) {
+  .tf-btn:hover { background: rgba(0, 0, 0, .05); }
+}
+.tf-btn svg:last-child { color: #6e6e73; }
+.tf-number { min-width: 18px; text-align: right; font-variant-numeric: tabular-nums; }
+.tf-bold { font-weight: 700; font-size: 15px; padding: 0; width: 30px; }
+.tf-bold.is-on { background: #e6edfb; color: #2459cc; }
+.tf-dot { width: 16px; height: 16px; border-radius: 8px; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .12); }
+.tf-sep { width: 1px; height: 18px; margin: 0 4px; background: #e0e0e5; }
+.text-format.is-touch { height: 52px; padding: 0 6px; border-radius: 14px; }
+.text-format.is-touch .tf-btn { height: 44px; min-width: 44px; font-size: 17px; }
+.text-format.is-touch .tf-bold { width: 44px; font-size: 18px; }
+.text-format.is-touch .tf-dot { width: 22px; height: 22px; border-radius: 11px; }
+.text-format-menu {
+  position: absolute;
+  z-index: 4;
+  min-width: 150px;
+  box-sizing: border-box;
+  padding: 5px;
+  background: rgba(246, 246, 248, .98);
+  border: 1px solid #e3e3e8;
+  border-radius: 10px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .16);
+  pointer-events: auto;
+  font-size: 13px;
+  color: #1d1d1f;
+}
+.text-format-menu[hidden] { display: none; }
+.text-format-menu.is-colors { display: flex; gap: 2px; min-width: 0; padding: 6px; }
+.tf-item { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 28px; padding: 2px 10px 2px 8px; border: 0; border-radius: 5px; background: transparent; color: inherit; font: inherit; text-align: left; }
+@media (hover: hover) {
+  .tf-item:hover { background: var(--primary); color: #ffffff; }
+  .tf-item:hover .tf-value { color: #ffffff; }
+}
+.tf-check { width: 14px; flex: none; }
+.tf-preview, .tf-label { flex: 1; line-height: 1.15; white-space: nowrap; }
+.tf-value { color: #6e6e73; font-variant-numeric: tabular-nums; }
+.tf-menu-sep { height: 1px; margin: 5px 8px; background: #dcdce1; }
+.tf-swatch { display: flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0; border: 0; background: transparent; }
+.tf-swatch span { width: 20px; height: 20px; border-radius: 10px; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .12); }
+.tf-swatch.is-on span { box-shadow: 0 0 0 2px #ffffff, 0 0 0 3.5px var(--primary); }
+
+/* 尺子按钮：点一下升起来再落回去（开、关都是），不像笔那样一直升着。升起的高度和选中的笔一样（vendor 的 DESEL） */
+@keyframes pk-ruler-bump {
+  0% { transform: translateY(18px); }
+  40% { transform: none; }
+  60% { transform: none; }
+  100% { transform: translateY(18px); }
+}
+#pk-host .pk-tool.pk-bump .pk-tool-art {
+  animation: pk-ruler-bump 0.6s cubic-bezier(0.3, 1.2, 0.45, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  #pk-host .pk-tool.pk-bump .pk-tool-art { animation: none; }
+}
