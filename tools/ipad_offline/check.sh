@@ -12,7 +12,7 @@ here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd)
 mac=${2:-$root}; mac=$(cd "$mac" && pwd); python=${PYTHON:-python3}
 port=18960; id=local.whiteboard.shell; server=; app=; device=; booted=()
 say() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*"; }
-# 像用户退出 Mac 应用那样停：先把内存里的存完。直接 kill 会丢掉最后一秒左右已经回执、还没落盘的，那是 Mac 端
+# 像用户退出 Mac 应用那样停：先把内存里的存完。直接 kill 会丢掉最后几秒（自动保存每 3 秒一次）已经回执、还没落盘的，那是 Mac 端
 # 一直就有的窗口，这里不查它
 stop_mac() { [ -z "$server" ] || { kill -INT "$server" && wait "$server"; } 2>/dev/null || true; server=; }
 quit() { # 划掉外壳：先到后台，再结束
@@ -114,6 +114,7 @@ check() { # <名字>
   local board total
   step 自带 "more 5" "Mac 又不在，写 5 笔"; read -r board total <<<"$answer"; quit
   local store; store=$(container)
+  find "$store/Library/WebKit" -name '*.sqlite3' | grep -q . || { say "没过：网页的库不在以为的地方，这一步没有意义"; exit 1; }
   rm -rf "$store/Library/WebKit" "$store/Library/Caches/WebKit"; [ -d "$store/Library/Application Support/Unsent" ]
   start_mac
   step 自带 back "清掉网页的库之后"; quit
@@ -127,7 +128,13 @@ check() { # <名字>
   for _ in $(seq 1 120); do grep -qa '^@@ BOARD' "$log" && break; sleep .25; done
   local moved; moved=$(sed -nE 's/^@@ BOARD ([0-9a-z-]+).*/\1/p' "$log" | head -1); [ -n "$moved" ] || { tail -20 "$log"; exit 1; }
   stop_mac; result "升级之前，Mac 不在时写 5 笔"; quit
-  local wait; for wait in .3 .6 1; do launch 自带 again; sleep $wait; kill_app; done
+  local point
+  for point in kept written cleared; do # 接进文件之后、写进新地址之后、删掉旧的之后，都当场结束
+    SIMCTL_CHILD_WB_STOP_MOVE=$point launch 自带 again
+    for _ in $(seq 1 60); do grep -qa '^@@ STOPPED' "$log" && break; sleep .25; done
+    grep -qa "^@@ STOPPED $point" "$log" || { say "没过：搬家没走到 $point"; tail -20 "$log"; exit 1; }
+    kill_app
+  done
   step 自带 "again $moved 7" "升级之后，搬家搬到一半被结束过三次"; quit
   start_mac
   step 自带 back "搬过来的送到 Mac"; quit

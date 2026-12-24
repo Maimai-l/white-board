@@ -9,7 +9,7 @@ import WebKit
 @MainActor
 final class OldPages: NSObject, WKNavigationDelegate {
     private static let doneKey = "moved.done"
-    private static let countKey = "moved.unsent"
+    private static let keptKey = "moved.kept"
     /// 这么久一步都没走完：不等了，先让用户写字，下次打开再搬
     private static let patience: TimeInterval = 20
 
@@ -72,6 +72,7 @@ final class OldPages: NSObject, WKNavigationDelegate {
         return PageAddress.oldPages(hosts: records.map { $0.displayName }, saved: ShellSettings.savedMac())
     }
 
+    /// ``keptKey``：旧地址 → 已经接进文件的操作编号
     private func move(_ page: URL) async throws {
         try await load(old) { $0.loadHTMLString("<!DOCTYPE html>", baseURL: page) }
         let found = try await run(old, "look", [:])
@@ -82,15 +83,16 @@ final class OldPages: NSObject, WKNavigationDelegate {
         let library = PageAddress.library(name)
 
         // 上次接进文件之后、删旧的之前没了，这期间页面可能已经送到了：接过的不再接
-        var moved = UserDefaults.standard.dictionary(forKey: OldPages.countKey) as? [String: [String]] ?? [:]
+        var moved = UserDefaults.standard.dictionary(forKey: OldPages.keptKey) as? [String: [String]] ?? [:]
         let before = Set(moved[page.absoluteString] ?? [])
         let fresh = unsent.filter { !before.contains($0["cid"] as? String ?? "") }
         if !fresh.isEmpty {
             let line = try JSONSerialization.data(withJSONObject: ["put": fresh])
             try host.keepNow(String(decoding: line, as: UTF8.self), library: library)
             moved[page.absoluteString] = Array(before) + fresh.compactMap { $0["cid"] as? String }
-            UserDefaults.standard.set(moved, forKey: OldPages.countKey)
+            UserDefaults.standard.set(moved, forKey: OldPages.keptKey)
         }
+        stopForCheck("kept")
 
         try await load(new) { $0.load(URLRequest(url: URL(string: "\(PageAddress.scheme)://\(library)/_app/blank")!)) }
         for key in keys {
@@ -101,9 +103,21 @@ final class OldPages: NSObject, WKNavigationDelegate {
         }
         _ = try await run(new, "settle", ["settings": settings])
         guard !over else { throw CancellationError() }
+        stopForCheck("written")
         _ = try await run(old, "clear", [:])
+        stopForCheck("cleared")
         if keys.contains(where: { $0.hasPrefix("board:") }) { ShellSettings.setOpened(library) }
         NSLog("白板外壳：%@ 搬好了，白板 %d 块，没送到的 %d 项", page.absoluteString, keys.count, fresh.count)
+    }
+
+    /// 在模拟器里检查用：走到这一步就当 App 被结束了（tools/ipad_offline/check.sh）。正式构建里什么都不做。
+    private func stopForCheck(_ point: String) {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["WB_STOP_MOVE"] == point {
+            ShellCheck.say("STOPPED \(point)")
+            exit(9)
+        }
+        #endif
     }
 
     // MARK: - 在空白页里跑 move.js

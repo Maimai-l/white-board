@@ -8,12 +8,13 @@ from __future__ import annotations
 
 import base64
 import io
+import json
 import time
 
 import pytest
 from PIL import Image
 
-from e2e.fake_app import FakeApp
+from e2e.fake_app import ROOT, FakeApp
 from e2e.support import (
     IPAD_UA,
     LIBRARY,
@@ -216,6 +217,90 @@ def test_unsent_ink_survives_losing_the_web_storage(browser, away, make_server):
     wait_strokes(mac, 22)
     assert len(set(ids(mac))) == 22
     all_confirmed(app)
+
+
+def step(page, name, value=None):
+    """在这个来源的页面里跑 ipad/Whiteboard/move.js 的一步，和 OldPages.swift 一样。"""
+    code = (ROOT / "ipad/Whiteboard/move.js").read_text("utf-8")
+    run = "([code, step, input]) => new (async () => {}).constructor('step', 'input', code)(step, input)"
+    return json.loads(page.evaluate(run, [code, name, json.dumps(value or {})]))
+
+
+def move(old, new, app, *, clear=True):
+    """搬一次家：先后和 OldPages.move 一样。``clear=False``：搬到删旧的之前就没了。"""
+    found = step(old, "look")
+    if found["unsent"]:
+        with app.kept.open("a", encoding="utf-8") as kept:
+            kept.write("\n" + json.dumps({"put": found["unsent"]}) + "\n")
+    for key in found["keys"]:
+        step(new, "write", {**step(old, "read", {"key": key}), "key": key})
+    step(new, "settle", {"settings": found["settings"]})
+    if clear:
+        step(old, "clear")
+    return found
+
+
+def test_ink_from_before_the_update_moves_over_once(browser, make_server, make_app):
+    """升级之前页面从 Mac 载入，没送到的在那个地址下。搬过来，搬到一半没了再搬一次：都在，Mac 上不重复。"""
+    server = make_server()
+    app = make_app(server.port)
+    before = new_page(browser, user_agent=IPAD_UA, touch=True)
+    before.context.add_init_script(app.shim)  # 只在 App 自己的地址下起作用
+    prepare(before)
+    before.goto(f"http://127.0.0.1:{server.port}/?role=ipad&home=1")
+    wait_online(before)
+    board = new_board(before, "大白板")
+    lines(before, 2)
+    wait_delivered(before)
+    server.stop()
+    before.wait_for_function("() => __t.offline()")
+    lines(before, 5, x=300)
+    context = leave(before)
+
+    make_server(port=server.port)
+    old, new = context.new_page(), context.new_page()
+    old.goto(f"http://127.0.0.1:{server.port}/ipad/version")  # 同一个地址，不是白板的页面
+    new.goto(f"http://127.0.0.1:{app.port}/_app/unsent")
+    # 页面关掉时没来得及进库的几笔在 localStorage 里：把其中一笔挪过去
+    old.evaluate(
+        """async () => {
+          const db = await new Promise((done) => { const r = indexedDB.open("inksync:"); r.onsuccess = () => done(r.result); });
+          const store = db.transaction("kv", "readwrite").objectStore("kv");
+          const items = await new Promise((done) => { const r = store.getAll(IDBKeyRange.bound("op:", "op:~")); r.onsuccess = () => done(r.result); });
+          localStorage.setItem("inksync:left:x", JSON.stringify([items[0]]));
+          await new Promise((done) => { store.delete(`op:${items[0].cid}`).onsuccess = done; });
+          db.close();
+        }"""
+    )
+    assert len(move(old, new, app, clear=False)["unsent"]) == 5
+    assert len(move(old, new, app)["unsent"]) == 5, "没搬完之前旧的都还在"
+    assert step(old, "look")["unsent"] == [] and step(old, "look")["keys"] == []
+
+    page = open_app(browser, app, context=context)
+    assert page.evaluate(BOARD) == board
+    wait_strokes(page, 7)
+    wait_delivered(page)
+    mac = open_mac(browser, server.port)
+    wait_strokes(mac, 7)
+    assert len(set(ids(mac))) == 7
+    all_confirmed(app)
+
+
+def test_moving_does_not_replace_what_is_newer(browser, make_server, make_app):
+    """新的地址下已经有这块白板、而且用得更晚：留新的。设置也一样，已经有的不动。"""
+    server = make_server()
+    app = make_app(server.port)
+    page = new_page(browser, user_agent=IPAD_UA, touch=True)
+    page.goto(f"http://127.0.0.1:{app.port}/_app/unsent")
+    step(page, "write", {"key": "board:a", "value": {"meta": {"name": "新"}}, "used": 20})
+    step(page, "write", {"key": "board:a", "value": {"meta": {"name": "旧"}}, "used": 10})
+    step(page, "write", {"key": "last", "value": "a", "used": 0})
+    step(page, "write", {"key": "last", "value": "b", "used": 0})
+    step(page, "settle", {"settings": {"whiteboard.x": "新"}})
+    step(page, "settle", {"settings": {"whiteboard.x": "旧", "whiteboard.y": "旧"}})
+    assert step(page, "read", {"key": "board:a"}) == {"value": {"meta": {"name": "新"}}, "used": 20}
+    assert step(page, "read", {"key": "last"})["value"] == "a"
+    assert step(page, "look")["settings"] == {"whiteboard.x": "新", "whiteboard.y": "旧"}
 
 
 def test_ink_the_mac_already_had_is_not_added_again(browser, make_server, make_app):
