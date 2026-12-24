@@ -165,8 +165,3 @@
 /* 按钮文字是常规体；加粗的只有标题 */
 :root[data-chrome="bar"] .lib-btn,
 :root[data-chrome="bar"] .lib-btn span { font-weight: 400; }
-
-/* 小一点的 iPad 横着拿、边栏开着：返回上的白板名少写几个字，「新建白板」才和别的按钮在一行 */
-@media (min-width: 900px) and (max-width: 1080px) {
-  .gallery.library[data-touch="1"]:not([data-side="hidden"]) .lib-back { max-width: 170px; }
-}
