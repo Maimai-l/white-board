@@ -1,8 +1,12 @@
 // 笔画几何：把采样点变成可填充的轮廓。
 //
-// 每条笔画生成「一条闭合轮廓」而不是若干段线段的叠加，原因是荧光笔是半透明的：
-// 一次 fill 才不会在重叠处出现更深的色块。轮廓在世界坐标里生成并缓存成 Path2D，
-// 缩放和平移时直接复用。
+// 两种笔尖，都照着苹果的 PencilKit 对过（tools/pencilkit，docs/backlog/039-sharp-turns.md）：
+//
+// * 钢笔和马克笔是圆的：一条笔画是一条闭合轮廓（strokeOutline），一次 fill；
+// * 荧光笔是竖着拿的扁笔尖：笔尖沿路径扫过的地方就是墨（strokeSweep），横着画宽、竖着画细，
+//   往回折的地方叠第二层，颜色更深。
+//
+// 形状在世界坐标里生成并缓存成 Path2D，缩放和平移时直接复用。
 
 import { drawText, isText, textBBox } from "./text.js";
 import { getStrokeOutlinePoints, getStrokePoints } from "./vendor/perfect-freehand.js";
@@ -11,8 +15,32 @@ import { TAU, clamp } from "./util.js";
 export const TOOLS = {
   pen: { alpha: 1, scale: 1 },
   marker: { alpha: 1, scale: 2.6 },
-  highlighter: { alpha: 0.3, scale: 6 },
+  highlighter: { alpha: 0.8, scale: 6 },
 };
+
+// 荧光笔最少的浓度，给黑色这样的深颜色用，见 inkAlpha
+const HIGHLIGHT_MIN_ALPHA = 0.3;
+
+/**
+ * 这一笔的不透明度，两位小数。
+ *
+ * 荧光笔和底下的东西是相乘的（inkBlend），浅颜色浓到 0.8 黑字照样是黑的。深颜色相乘之后
+ * 本身就接近黑，浓了会把字盖住，所以颜色越深越淡，黑色降到 0.3。
+ */
+export function inkAlpha(stroke) {
+  const { alpha } = TOOLS[stroke.tool] || TOOLS.pen;
+  if (stroke.tool !== "highlighter") return alpha;
+  const channel = (at) => parseInt(stroke.color.slice(at, at + 2), 16) || 0;
+  const luma = (0.299 * channel(1) + 0.587 * channel(3) + 0.114 * channel(5)) / 255;
+  const light = clamp((luma - 0.15) / 0.3, 0, 1);
+  return Math.floor((HIGHLIGHT_MIN_ALPHA + (alpha - HIGHLIGHT_MIN_ALPHA) * light) * 100 + 0.5) / 100;
+}
+
+/** 这一笔怎么和底下的东西混在一起。荧光笔不盖住字：白纸上相乘，深色纸（``dark``）上反过来。 */
+export function inkBlend(stroke, dark) {
+  if (stroke.tool !== "highlighter") return "source-over";
+  return dark ? "screen" : "multiply";
+}
 
 // 压感通道的膝点。iPad Safari 报的 `event.pressure` 不是铺满 0～1 的：真机录像里
 // 一整段手写都挤在 0.007～0.125（中位数 0.028），也就是说有用的量程只有八分之一。
@@ -41,7 +69,7 @@ export function penForce(pressure) {
   return (p * (1 + PEN_KNEE)) / (p + PEN_KNEE);
 }
 
-/** 单点半径：钢笔跟随压感，马克笔和荧光笔等宽（和 iPad 上的手感一致）。 */
+/** 单点半径：钢笔跟随压感，马克笔等宽。荧光笔是扁笔尖，这里是它长边的一半。 */
 export function strokeRadius(tool, width, pressure) {
   const half = Math.max(0.3, width / 2);
   if (tool !== "pen") return half;
@@ -78,6 +106,34 @@ function outlinePressure(stroke, pressure) {
 }
 
 /**
+ * 转弯的地方让笔尖转过去，而不是一下子换方向。
+ *
+ * perfect-freehand 在转弯处往两侧撑开的距离是前后两个方向插值出来的，没有归一：弯越急撑得越短，
+ * 超过 90° 时补的那个圆就从旁边凸出来，看上去是一个疙瘩。这里把转角大的点原地重复几次，方向每次
+ * 只转一点，每一次都按完整的半径撑开，转角外侧就是一段完整的圆弧，和苹果的钢笔一样。
+ */
+function roundTurns(points) {
+  const out = [];
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i];
+    out.push(p);
+    if (i === 0 || i + 1 >= points.length) continue;
+    const [ax, ay] = p.vector;
+    const [bx, by] = points[i + 1].vector;
+    const angle = Math.atan2(ax * by - ay * bx, ax * bx + ay * by);
+    const steps = Math.ceil(Math.abs(angle) / TURN_STEP - 1e-9);
+    if (steps < 2) continue;
+    for (let k = 1; k < steps; k++) {
+      const c = Math.cos((angle * k) / steps);
+      const n = Math.sin((angle * k) / steps);
+      out.push({ ...p, vector: [ax * c - ay * n, ax * n + ay * c] });
+    }
+    out.push({ ...p, vector: [bx, by] });
+  }
+  return out;
+}
+
+/**
  * 笔画的轮廓点列，由 perfect-freehand 生成，结果缓存在 ``stroke._pts`` 上。
  *
  * 为什么用它而不是自己写：这套东西的值不是推出来的，是有人拿真笔反复调出来的
@@ -110,7 +166,7 @@ export function strokeOutline(stroke) {
     streamline: OUTLINE_STREAMLINE,
     last: true,
   });
-  const out = getStrokeOutlinePoints(points, {
+  const out = getStrokeOutlinePoints(roundTurns(points), {
     size: size * INK_SCALE,
     thinning: 1,
     smoothing: OUTLINE_SMOOTHING,
@@ -127,11 +183,13 @@ export function strokeOutline(stroke) {
   return out;
 }
 
-// perfect-freehand 的两个默认值，原样用。smoothing 决定轮廓点之间的最小间距
-// （``(size * smoothing)²``），streamline 是对输入位置的平滑，转弯处会把路径
-// 往内侧拉一点。
-const OUTLINE_SMOOTHING = 0.5;
+// smoothing 决定轮廓点之间的最小间距（``(size * smoothing)²``）。它的默认值是 0.5，转角外侧的
+// 圆弧上只剩一两个点，圆弧就瘪了，所以取一半。streamline 是对输入位置的平滑，用默认值，转弯处会
+// 把路径往内侧拉一点。
+const OUTLINE_SMOOTHING = 0.25;
 const OUTLINE_STREAMLINE = 0.5;
+// 转弯时方向每次最多转多少（弧度），见 roundTurns
+const TURN_STEP = Math.PI / 9;
 // 起笔处先丢掉多长一段（世界单位）。原版拿笔宽当这个值，对笔来说太大了——
 // 落笔抖动的幅度是一两个像素，不是一个笔宽。
 const START_NOISE = 1;
@@ -167,6 +225,195 @@ function quadPath(path, pts) {
   path.closePath();
 }
 
+// ------------------------------------------------------- 荧光笔的扁笔尖
+//
+// 尺寸照 PencilKit 的 marker 量的：笔尖竖着，长是线宽 w，厚是长的 0.26 倍，四角略圆；方向固定，
+// 不跟着笔的方位角转（在模拟器里转方位角，它记下来的方向也不变）。
+//
+// 笔尖是凸的，从一个点挪到下一个点扫过的地方是两个笔尖的凸包，整条笔画就是这些凸包的并集：同向绕的
+// 子路径用 nonzero 填充正好是并集，没有缝也没有洞。
+
+const NIB_THICKNESS = 0.26;
+const NIB_CORNER = 0.07;
+// 扫过的路径抽稀到差 w 的多少：每个点都要画一个凸包，挨得太近的点只是白费
+const SWEEP_TOLERANCE = 1 / 250;
+// 半径为 1 的四分之一圆弧上的四个点（0°、30°、60°、90°）
+const HALF_SQRT3 = Math.sqrt(3) / 2;
+const QUARTER = [[1, 0], [HALF_SQRT3, 0.5], [0.5, HALF_SQRT3], [0, 1]];
+
+/** 笔尖的形状：以笔尖中心为原点的凸多边形，绕一圈。 */
+function nibOf(width) {
+  const w = Math.max(width, 0.6);
+  const r = w * NIB_CORNER;
+  const cx = (w * NIB_THICKNESS) / 2 - r;
+  const cy = w / 2 - r;
+  const out = [];
+  for (const [x, y] of QUARTER) out.push([cx + r * x, cy + r * y]);
+  for (const [x, y] of QUARTER) out.push([-cx - r * y, cy + r * x]);
+  for (const [x, y] of QUARTER) out.push([-cx - r * x, -cy - r * y]);
+  for (const [x, y] of QUARTER) out.push([cx + r * y, -cy - r * x]);
+  return out;
+}
+
+/** 笔尖从 a 挪到 b 扫过的凸多边形：朝着走的方向的边取 b 那一份，其余取 a 那一份。 */
+function sweepNib(nib, a, b) {
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const n = nib.length;
+  const ahead = (i) => {
+    const p = nib[i % n];
+    const q = nib[(i + 1) % n];
+    return (q[1] - p[1]) * dx - (q[0] - p[0]) * dy > 0;
+  };
+  const out = [];
+  let before = ahead(n - 1);
+  for (let i = 0; i < n; i++) {
+    const after = ahead(i);
+    const [x, y] = nib[i];
+    if (before) out.push([b[0] + x, b[1] + y]);
+    if (!before || !after) out.push([a[0] + x, a[1] + y]);
+    if (!before && after) out.push([b[0] + x, b[1] + y]);
+    before = after;
+  }
+  return out;
+}
+
+/** 凸多边形只留 ``(p - at)·dir >= 0`` 的那一半。 */
+function clipHalf(poly, at, dir) {
+  const side = (p) => (p[0] - at[0]) * dir[0] + (p[1] - at[1]) * dir[1];
+  const out = [];
+  for (let i = 0; i < poly.length; i++) {
+    const p = poly[i];
+    const q = poly[(i + 1) % poly.length];
+    const sp = side(p);
+    const sq = side(q);
+    if (sp >= 0) out.push(p);
+    if (sp >= 0 !== sq >= 0) {
+      const t = sp / (sp - sq);
+      out.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]);
+    }
+  }
+  return out;
+}
+
+/** 按 Ramer–Douglas–Peucker 抽稀，容差 tol。不开方：要和 inkpdf.py 算得一位不差。 */
+function thinPath(pts, tol) {
+  const keep = new Uint8Array(pts.length);
+  keep[0] = keep[pts.length - 1] = 1;
+  const stack = [[0, pts.length - 1]];
+  while (stack.length) {
+    const [a, b] = stack.pop();
+    const [ax, ay] = pts[a];
+    const dx = pts[b][0] - ax;
+    const dy = pts[b][1] - ay;
+    const span = dx * dx + dy * dy;
+    let best = tol * tol;
+    let far = -1;
+    for (let i = a + 1; i < b; i++) {
+      const px = pts[i][0] - ax;
+      const py = pts[i][1] - ay;
+      const t = span > 0 ? clamp((px * dx + py * dy) / span, 0, 1) : 0;
+      const ex = px - dx * t;
+      const ey = py - dy * t;
+      const d = ex * ex + ey * ey;
+      if (d > best) {
+        best = d;
+        far = i;
+      }
+    }
+    if (far < 0) continue;
+    keep[far] = 1;
+    stack.push([a, far], [far, b]);
+  }
+  return pts.filter((_, i) => keep[i]);
+}
+
+/**
+ * 路径在哪里往回折，切成几段，每段叠一层。
+ *
+ * 扁笔尖竖着，左右方向一反过来就会压在刚画过的地方上，真的荧光笔那里颜色更深。只看左右：竖着画的
+ * 一笔本来就细，上下来回时新旧两层几乎重合，也算折返。往回走不到 ``slack`` 的不算，那是手抖。
+ */
+function foldRuns(pts, slack) {
+  const runs = [];
+  for (const axis of [0, 1]) {
+    // 先按左右切；整条笔画左右没走出笔尖的厚度，就是竖着画的，按上下切
+    const values = pts.map((p) => p[axis]);
+    if (axis === 0 && Math.max(...values) - Math.min(...values) <= slack) continue;
+    let start = 0;
+    let far = 0;
+    let heading = 0;
+    for (let i = 1; i < pts.length; i++) {
+      const moved = values[i] - values[far];
+      if (heading === 0) {
+        if (Math.abs(values[i] - values[start]) > slack) {
+          heading = Math.sign(values[i] - values[start]);
+          far = i;
+        }
+      } else if (moved * heading >= 0) far = i;
+      else if (-moved * heading > slack) {
+        runs.push(pts.slice(start, far + 1));
+        start = far;
+        heading = -heading;
+        far = i;
+      }
+    }
+    runs.push(pts.slice(start));
+    break;
+  }
+  return runs;
+}
+
+/**
+ * 荧光笔的一笔：几层，每层是一串凸多边形，结果缓存在 ``stroke._pts`` 上。
+ *
+ * ``whiteboard/inkpdf.py`` 的 ``sweep`` 是同一套算法，两边对着同一份标准样例测。
+ */
+export function strokeSweep(stroke) {
+  if (stroke._pts) return stroke._pts;
+  const flat = stroke.p;
+  const input = [];
+  for (let i = 0; i + 2 < flat.length; i += 3) input.push([flat[i], flat[i + 1]]);
+  const w = Math.max(stroke.w, 0.6);
+  const nib = nibOf(stroke.w);
+  let pts = input.slice(0, 1);
+  if (input.length > 1) {
+    pts = getStrokePoints(input, { size: START_NOISE, streamline: OUTLINE_STREAMLINE, last: true }).map((p) => p.point);
+  }
+  pts = thinPath(pts, w * SWEEP_TOLERANCE);
+  let runs;
+  if (pts.length < 2) runs = [[nib.map(([x, y]) => [pts[0][0] + x, pts[0][1] + y])]];
+  else {
+    runs = foldRuns(pts, w * NIB_THICKNESS).map((run) => run.slice(1).map((p, i) => sweepNib(nib, run[i], p)));
+    const cut = stroke.cut | 0;
+    if (cut & 1) cutSweep(runs, pts, w);
+    if (cut & 2) {
+      runs.reverse().forEach((run) => run.reverse());
+      cutSweep(runs, pts.slice().reverse(), w);
+      runs.reverse().forEach((run) => run.reverse());
+    }
+    runs = runs.map((run) => run.filter((poly) => poly.length > 2));
+  }
+  stroke._pts = runs;
+  return runs;
+}
+
+/** 橡皮切出来的那一头齐着切口画平：笔尖伸到切口外面的部分去掉。``pts`` 从切口那一头数起；
+ * 离切口超过 ``reach`` 的笔尖够不到切口，不用管。 */
+function cutSweep(runs, pts, reach) {
+  const at = pts[0];
+  const dir = [pts[1][0] - at[0], pts[1][1] - at[1]];
+  let gone = 0;
+  let i = 0;
+  for (const run of runs) {
+    for (let k = 0; k < run.length; k++, i++) {
+      if (gone > reach) return;
+      run[k] = clipHalf(run[k], at, dir);
+      gone += Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
+    }
+  }
+}
+
 /** 清掉一条笔画的几何缓存。点列一变就得整条清掉，三个缓存是一套。 */
 export function clearStrokeCache(stroke) {
   stroke._layout = null;
@@ -176,23 +423,32 @@ export function clearStrokeCache(stroke) {
 }
 
 /**
- * 笔画的可填充路径。
+ * 笔画的可填充路径，每条各填一次（nonzero）。钢笔和马克笔只有一条，荧光笔往回折几次就多几条。
  *
- * 轮廓点列由 perfect-freehand 生成（见 strokeOutline），这里把它画成一条闭合的
- * 二次贝塞尔回路。整条笔画是**一次 fill**，不是若干段叠加——荧光笔是半透明的，
- * 分段画会在重叠处出现更深的色块。
- *
- * 之前自己写过两版：先是两侧各算一条斜接偏移线接成闭合回路，采样比笔粗密的时候
- * 内侧偏移点会折回去自交，nonzero 下自交出来的小环算 0，笔画里破白洞；后来改成
- * 「相邻两点画两圆凸包、逐段求并」，白洞没有了，但中心线还是折线，笔走得快时
- * 一眼能看出是直线拼出来的。换成 perfect-freehand 之后这两件事都不用自己管。
+ * 钢笔自己写过两版：先是两侧各算一条斜接偏移线接成闭合回路，采样比笔粗密的时候内侧偏移点会折回去
+ * 自交，nonzero 下自交出来的小环算 0，笔画里破白洞；后来改成「相邻两点画两圆凸包、逐段求并」，
+ * 白洞没有了，但中心线还是折线，笔走得快时一眼能看出是直线拼出来的。轮廓交给 perfect-freehand 之后
+ * 这两件事都不用自己管。荧光笔用的是后一种：路径先平滑、再按看不出来的误差抽稀，又是大块的浅色，
+ * 折线看不出来。
  */
-export function buildPath(stroke) {
+export function strokePaths(stroke) {
   if (stroke._path) return stroke._path;
-  const path = new Path2D();
-  stroke._path = path;
-  quadPath(path, strokeOutline(stroke));
-  return path;
+  if (stroke.tool === "highlighter") {
+    stroke._path = strokeSweep(stroke).map((run) => {
+      const path = new Path2D();
+      for (const poly of run) {
+        path.moveTo(poly[0][0], poly[0][1]);
+        for (let i = 1; i < poly.length; i++) path.lineTo(poly[i][0], poly[i][1]);
+        path.closePath();
+      }
+      return path;
+    });
+  } else {
+    const path = new Path2D();
+    quadPath(path, strokeOutline(stroke));
+    stroke._path = [path];
+  }
+  return stroke._path;
 }
 
 export function strokeBBox(stroke) {
@@ -200,7 +456,7 @@ export function strokeBBox(stroke) {
   if (isText(stroke)) return (stroke._bbox = textBBox(stroke));
   // 直接用轮廓点算：二次贝塞尔回路落在轮廓点的凸包里，所以轮廓点的包围盒一定
   // 框得住墨迹。以前是「中心线包围盒外扩一个最大半径」，那是个偏大的估计。
-  const pts = strokeOutline(stroke);
+  const pts = stroke.tool === "highlighter" ? strokeSweep(stroke).flat(2) : strokeOutline(stroke);
   let x0 = Infinity;
   let y0 = Infinity;
   let x1 = -Infinity;
@@ -230,15 +486,17 @@ export function strokeBBox(stroke) {
 
 /**
  * 画一条笔画。遮罩不在这里处理——擦掉的地方由 renderer.js 在这一笔画完之后
- * 把背景重新画回去，见 paintStrokes。
+ * 把背景重新画回去，见 paintStrokes。``dark``：画在深色的纸上，见 inkBlend。
  */
-export function drawStroke(ctx, stroke) {
+export function drawStroke(ctx, stroke, dark = false) {
   if (isText(stroke)) return drawText(ctx, stroke);
-  const style = TOOLS[stroke.tool] || TOOLS.pen;
   ctx.save();
   ctx.fillStyle = stroke.color;
-  if (style.alpha < 1) ctx.globalAlpha = style.alpha;
-  ctx.fill(buildPath(stroke));
+  if (stroke.tool === "highlighter") {
+    ctx.globalAlpha = inkAlpha(stroke);
+    ctx.globalCompositeOperation = inkBlend(stroke, dark);
+  }
+  for (const path of strokePaths(stroke)) ctx.fill(path);
   ctx.restore();
 }
 
@@ -283,6 +541,10 @@ export function strokeHit(stroke, x, y, radius) {
   if (x < bbox.x0 - radius || x > bbox.x1 + radius) return false;
   if (y < bbox.y0 - radius || y > bbox.y1 + radius) return false;
   const flat = stroke.p;
+  if (stroke.tool === "highlighter") {
+    const { half, dist } = halfWidthNear(stroke, x, y, x, y);
+    return dist <= radius + half;
+  }
   const reach = radius + bbox.r;
   if (flat.length === 3) return Math.hypot(flat[0] - x, flat[1] - y) <= reach;
   for (let i = 0; i + 5 < flat.length; i += 3) {
@@ -448,6 +710,7 @@ function segmentDistance(ax, ay, bx, by, cx, cy, dx, dy) {
 function halfWidthNear(stroke, x0, y0, x1, y1) {
   const flat = stroke.p;
   const count = (flat.length / 3) | 0;
+  if (stroke.tool === "highlighter") return nibNear(stroke, count, x0, y0, x1, y1);
   const radiusAt = (i) => Math.max(0.35, strokeRadius(stroke.tool, stroke.w, flat[i * 3 + 2]));
   if (count === 1) {
     return {
@@ -466,6 +729,35 @@ function halfWidthNear(stroke, x0, y0, x1, y1) {
       best = d;
       half = Math.max(radiusAt(i), radiusAt(i + 1));
     }
+  }
+  return { half, dist: best };
+}
+
+/**
+ * 荧光笔的 halfWidthNear：扁笔尖当成一条竖线段加上半个厚度，它从一个点挪到下一个点扫过一个
+ * 平行四边形。按圆算的话，竖着画的一笔两边空着的地方也会被当成擦到了。
+ */
+function nibNear(stroke, count, x0, y0, x1, y1) {
+  const flat = stroke.p;
+  const half = (Math.max(stroke.w, 0.6) * NIB_THICKNESS) / 2;
+  const arm = Math.max(stroke.w, 0.6) / 2 - half;
+  let best = Infinity;
+  for (let i = 0; i < Math.max(1, count - 1); i++) {
+    const j = Math.min(i + 1, count - 1);
+    const ax = flat[i * 3];
+    const ay = flat[i * 3 + 1];
+    const bx = flat[j * 3];
+    const by = flat[j * 3 + 1];
+    // 橡皮的起点落在平行四边形里面；从外面穿进来的话会和某一条边相交
+    const t = bx === ax ? -1 : (x0 - ax) / (bx - ax);
+    if (t >= 0 && t <= 1 && Math.abs(y0 - (ay + (by - ay) * t)) <= arm) return { half, dist: 0 };
+    best = Math.min(
+      best,
+      segmentDistance(ax, ay - arm, ax, ay + arm, x0, y0, x1, y1),
+      segmentDistance(bx, by - arm, bx, by + arm, x0, y0, x1, y1),
+      segmentDistance(ax, ay - arm, bx, by - arm, x0, y0, x1, y1),
+      segmentDistance(ax, ay + arm, bx, by + arm, x0, y0, x1, y1)
+    );
   }
   return { half, dist: best };
 }

@@ -1,4 +1,4 @@
-"""写出给 main.swift 画的一组笔迹（JSON）：python3 tools/pencilkit/specs.py > specs.json
+"""写出给 main.swift 和 compare.html 画的一组笔迹（JSON）：python3 tools/pencilkit/specs.py > specs.json
 
 每点是 [x, y, 宽, 高, 不透明度, 力度, 方向, 倾角]，和 PKStrokePoint 的字段一一对应。
 """
@@ -83,12 +83,22 @@ def main():
             [path([(30, 40), (270, 40)], 8, 24, opacity=o)],
             [0, 0, 300, 80],
         )
-    # 真的用 Pencil 画时（默认粗细）笔尖是 15.17×21.09：横、竖、斜各画一条，压在黑字上面和下面各一次
-    lines = [
-        path([(30, 40), (270, 40)], 15.17, 21.09, az=math.pi / 2),
-        path([(60, 70), (60, 160)], 15.17, 21.09, az=math.pi / 2),
-    ]
-    lines.append(path([(120, 80), (200, 160)], 15.17, 21.09, az=math.pi / 2))
+
+    # 真的用 Pencil 画时，默认粗细的 marker 笔尖记成 15.17×21.09、方向竖直，画出来约 30 高、8 厚。
+    # 和我们的荧光笔对照用的都是这一种（compare.html）
+    def real(points):
+        return path(points, 15.17, 21.09, az=math.pi / 2)
+
+    zigzag = [(30, 90), (80, 25), (110, 95), (135, 30), (270, 34), (180, 60), (270, 90)]
+    for name, strokes, rect in (
+        ("curve", [real(curve())], [0, 0, 300, 120]),
+        ("turns", [real(zigzag)], [0, 0, 300, 130]),
+        ("back", [real([(40, 40), (260, 42), (45, 52), (255, 56)])], [0, 0, 300, 100]),
+        ("overlap", [real([(30, 50), (270, 50)]), real([(150, 15), (150, 105)])], [0, 0, 300, 120]),
+        ("dot", [real([(40, 40), (40.2, 40)])], [0, 0, 80, 80]),
+    ):
+        add(f"real-{name}", "marker", YELLOW, 20, strokes, rect)
+    lines = [real([(30, 40), (270, 40)]), real([(60, 70), (60, 160)]), real([(120, 80), (200, 160)])]
     pen = [path([(20 + 40 * i, 20), (50 + 40 * i, 150)], 6) for i in range(6)]
     for name, color in (("yellow", YELLOW), ("blue", BLUE)):
         add(f"text-{name}", "marker", color, 20, lines, [0, 0, 300, 180], under=pen[:3], over=pen[3:])

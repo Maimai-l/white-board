@@ -337,7 +337,8 @@ def _pdf_page_stream(page: Dict[str, Any], strokes, pattern: str, paper_color: s
                 cells.extend(b"%s c\n" % b" ".join(num(v) for v in cmd[1:]) for cmd in arc)
             parts.append(b"".join(cells) + b"f\n")
     matrix = [scale, 0.0, 0.0, -scale, left, ph - top]
-    ink = inkpdf.page_ink(strokes, origin=(page["x"], page["y"]), matrix=matrix)
+    dark = background and inkpdf.is_dark(paper_color)
+    ink = inkpdf.page_ink(strokes, origin=(page["x"], page["y"]), matrix=matrix, dark=dark)
     parts.append(ink.content)
     parts.append(b"Q\n")
     return ink._replace(content=b"".join(parts))
@@ -518,7 +519,7 @@ def _board_png(meta, pairs, page, dpi: float, background: bool):
     scale, left, top = pagination.placement(page)
     unit = scale * k  # 每个白板单位多少像素
     x0, y0 = round(left * k), round(top * k)
-    frame = Image.new("RGBA", (max(1, round(page["w"] * unit)), max(1, round(page["h"] * unit))), (0, 0, 0, 0))
+    frame = Image.new("RGBA", (max(1, round(page["w"] * unit)), max(1, round(page["h"] * unit))), fill)
     if background:
         xs, ys, dots = _pattern_lines(page, pattern, scale, pixels=unit)
         draw = ImageDraw.Draw(frame)
@@ -534,7 +535,8 @@ def _board_png(meta, pairs, page, dpi: float, background: bool):
         for x, y in dots:
             px, py = (x - page["x"]) * unit, (y - page["y"]) * unit
             draw.ellipse((px - radius, py - radius, px + radius, py + radius), fill=color)
-    inkraster.paint_strokes(frame, strokes_in(pairs, page), origin=(page["x"], page["y"]), scale=unit)
+    dark = background and inkpdf.is_dark(paper_color)
+    inkraster.paint_strokes(frame, strokes_in(pairs, page), origin=(page["x"], page["y"]), scale=unit, dark=dark)
     canvas.alpha_composite(frame, (x0, y0))
     return (canvas.convert("RGB") if background else canvas), k
 

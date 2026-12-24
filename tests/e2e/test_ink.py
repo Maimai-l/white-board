@@ -95,7 +95,7 @@ def test_the_outline_is_drawn_as_curves_not_chords(browser, server):
     相邻两点的中点、顶点当控制点」。直接 lineTo 连那串点也能出形状，但笔走得快、
     轮廓点隔得开的时候边上就是一段段直线——正是当初那个「直线拼出来的曲线」。
 
-    判据：同一串轮廓点，一份按 buildPath 画，一份 lineTo 连起来，两份填出来的
+    判据：同一串轮廓点，一份按 strokePaths 画，一份 lineTo 连起来，两份填出来的
     像素要明显不一样。用真机录的那一笔量，它的采样点隔开几十个单位，差别最明显。
     """
     mac = open_mac(browser, server.port)
@@ -112,7 +112,7 @@ def test_the_outline_is_drawn_as_curves_not_chords(browser, server):
       chords.moveTo(pts[0][0], pts[0][1]);
       for (let i = 1; i < pts.length; i++) chords.lineTo(pts[i][0], pts[i][1]);
       chords.closePath();
-      const curve = __t.raster(whiteboard.buildPath(stroke), box).ink;
+      const curve = __t.raster(whiteboard.strokePaths(stroke)[0], box).ink;
       const lines = __t.raster(chords, box).ink;
       let area = 0, diff = 0;
       for (let i = 0; i < curve.length; i++) { area += curve[i]; diff += curve[i] !== lines[i]; }
@@ -144,7 +144,7 @@ def test_a_stroke_never_has_holes_in_it(browser, server):
         x0 = Math.min(x0, flat[i]); x1 = Math.max(x1, flat[i]);
         y0 = Math.min(y0, flat[i + 1]); y1 = Math.max(y1, flat[i + 1]);
       }
-      const path = whiteboard.buildPath({ id: 'x', tool: 'pen', color: '#000', w: width, p: flat });
+      const [path] = whiteboard.strokePaths({ id: 'x', tool: 'pen', color: '#000', w: width, p: flat });
       const { ink, width: W, height: H } = __t.raster(path, [x0 - 8, y0 - 8, x1 + 8, y1 + 8], S);
       // 从边界往里灌：白色而且灌得到的就是外面
       const seen = new Uint8Array(W * H);
@@ -170,11 +170,11 @@ def test_a_stroke_never_has_holes_in_it(browser, server):
 
 
 def test_screen_and_pdf_outlines_agree(browser, server):
-    """屏幕的 buildPath 和导出的 outline_path 必须画出同一个形状。
+    """屏幕的 strokePaths 和导出的 outline_path 必须画出同一个形状。
 
     两边是两份独立实现（一份 JS 一份 Python），任何一边动了几何都可能悄悄跑偏，
     而跑偏只会在导出的 PDF 里看出来。这里让 Python 算出导出用的路径指令，
-    交给浏览器用同样的光栅化画一遍，和 buildPath 的结果逐像素比。
+    交给浏览器用同样的光栅化画一遍，和 strokePaths 的结果逐像素比。
     """
     ipad = open_touch(browser, server.port)
 
@@ -187,8 +187,8 @@ def test_screen_and_pdf_outlines_agree(browser, server):
 
     compare = """([cmds, flat, width, cut]) => {
       const box = [0, 0, 460, 340];
-      const screen = __t.raster(whiteboard.buildPath(
-        { id: 'x', tool: 'pen', color: '#000', w: width, cut, p: flat }), box).ink;
+      const screen = __t.raster(whiteboard.strokePaths(
+        { id: 'x', tool: 'pen', color: '#000', w: width, cut, p: flat })[0], box).ink;
       const path = new Path2D();
       for (const c of cmds) {
         if (c[0] === 'm') path.moveTo(c[1], c[2]);
