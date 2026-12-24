@@ -360,7 +360,8 @@ The four sessions are eraser tests, not normal writing, so the assumption requir
 
 Estimated property updates (phase 1):
 
-- An update is applied only if its sample belongs to the stroke that is still being written. The page recomputes the point's pressure from the new `f` and `alt`, with the same tilt adjustment and smoothing as `addSample`.
+- An update is applied only if its sample belongs to the stroke that is still being written. The page recomputes the point's pressure from the new `f` and `alt`, with the same tilt adjustment and smoothing as `addSample`, and then recomputes every later point in order.
+- The `f` of a sample that is still waiting for its update is the force of about 6 samples earlier. Such samples use the last received `f` until their own update arrives. Changing a single point leaves a step in width between the corrected points and the later ones (the burrs in 1.3.2 and earlier).
 - Updates that arrive after the stroke is committed are discarded and counted in the diagnostics line “抬笔后丢弃” (Discarded after lift).
 - The table of pending updates is cleared when it exceeds 4096 entries.
 
@@ -373,7 +374,7 @@ Statistics from the four InkProbe sessions (80 Pencil strokes; 19,139 samples ex
 | test3-drag | 7191 | 101 | 1.4% | 25.3 / 39.0 ms | −0.090 |
 | test4-contrast | 4698 | 43 | 0.9% | 26.1 / 41.3 ms | −0.016 |
 
-In total, 475 updates (2.5%) arrive after pen up. In every stroke they belong to the last 6 or so samples (about 25 ms), and all of them reduce the force. Discarding them leaves the last few points of a stroke 0.02 to 0.09 (in `f / fmax`) too high. `trimSettledTail` in the input layer usually removes the settled end points of a stroke, so the remaining effect is a slightly thicker stroke end.
+In total, 475 updates (2.5%) arrive after pen up. In every stroke they belong to the last 6 or so samples (about 25 ms), and all of them reduce the force. With their own `f`, these samples would be 0.02 to 0.09 (in `f / fmax`) too high; the page uses the last force received before pen up instead. `trimSettledTail` in the input layer usually removes the settled end points of a stroke, so the remaining effect is a slightly thicker stroke end.
 
 ### 7.3 Recording
 

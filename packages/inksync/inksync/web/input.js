@@ -95,6 +95,11 @@ export function penAltitude(event) {
   return Math.PI / 2; // 什么都报不出来，按竖直算
 }
 
+/** 压感的平滑：从前一个采样的值往这一个的读数走一步。 */
+function smoothPressure(previous, target) {
+  return previous + (target - previous) * PRESSURE_SMOOTH;
+}
+
 /** 压感读数加上倾斜：笔身放平时笔迹变宽，模拟侧锋。 */
 function tiltedPressure(pressure, altitude) {
   const tilt = 1 - altitude / (Math.PI / 2);
@@ -848,7 +853,7 @@ export class InputController {
     }
     this.traceShell(sample, false);
     if (phase === "move") {
-      const before = this.draw ? this.draw.stroke.p.length : 0;
+      const before = this.draw ? this.draw.forces.length : 0;
       this.onMove(event);
       this.noteEstimate(sample, event, before);
       return;
@@ -872,21 +877,28 @@ export class InputController {
     return !!target && this.stage.contains(target);
   }
 
-  /** 这个采样等着更新力度，而且真的落成了笔画上的一个点：记下是哪一个点。 */
+  /** 这个采样等着更新力度，而且算进了正在写的这一笔：记下是 `draw.forces` 里的哪一个。 */
   noteEstimate(sample, event, before) {
     const draw = this.draw;
     if (!draw || draw.pointerId !== event.pointerId) return;
     if (sample.ui === null || sample.ui === undefined) return;
     if (!Array.isArray(sample.est) || !sample.est.length) return;
-    const points = draw.stroke.p;
-    if (points.length <= before) return; // 位移太小没有落点，修不修都一样
-    this.shell.est.set(sample.ui, { stroke: draw.stroke, index: points.length / 3 - 1, sample });
+    if (draw.forces.length <= before) return;
+    const index = draw.forces.length - 1;
+    draw.forces[index].waiting = penAltitude(event);
+    this.shell.est.set(sample.ui, { stroke: draw.stroke, index, sample });
   }
 
   /**
    * 估计属性更新（通常是力度）。第一阶段只修还没提交的那一笔；笔画提交之后才到的
    * 只能丢掉，记个数。按 InkProbe 四份会话，更新在采样之后约 25 ms 到达，每一笔
    * 最后约 6 个采样的更新会落在抬笔之后（见 docs/ipad-shell.md 7.2 节）。
+   *
+   * 平滑是一个接一个往下算的，改了一个采样，后面的都要跟着重算。只改它自己那个点的话，
+   * 最后几个等不到更新的点还接着旧的力度，和改过的点之间粗细突然差一截，就是笔迹上的毛刺。
+   *
+   * 还在等更新的采样，自己带的力度是大约六个采样之前的（真机笔迹里量到的：改过的力度
+   * 0.50 0.38 0.32，后面没改的又是 0.50 0.38 0.32）。所以先按刚收到的这个力度算，等它们自己的到了再改。
    */
   shellUpdate(update) {
     const shell = this.shell;
@@ -898,19 +910,24 @@ export class InputController {
       this.stats.shellUpdLate += 1;
       return;
     }
-    const points = draw.stroke.p;
-    const i = entry.index;
-    if (i * 3 + 2 >= points.length) return;
     const sample = entry.sample;
     const force = typeof update.f === "number" ? update.f : sample.f;
     const altitude = typeof update.alt === "number" ? update.alt : sample.alt;
     if (!(sample.fmax > 0) || !(force > 0)) return;
-    const target = tiltedPressure(
-      clamp(force / sample.fmax, 0, 1),
+    const { forces } = draw;
+    const pressure = clamp(force / sample.fmax, 0, 1);
+    forces[entry.index].waiting = null;
+    forces[entry.index].target = tiltedPressure(
+      pressure,
       clamp(typeof altitude === "number" ? altitude : Math.PI / 2, 0, Math.PI / 2),
     );
-    // 和 addSample 里一样的平滑：从前一个点的压感往目标走一步
-    points[i * 3 + 2] = i === 0 ? target : points[i * 3 - 1] + (target - points[i * 3 - 1]) * PRESSURE_SMOOTH;
+    for (let i = entry.index; i < forces.length; i++) {
+      const step = forces[i];
+      if (step.waiting !== null) step.target = tiltedPressure(pressure, step.waiting);
+      step.sp = i === 0 ? step.target : smoothPressure(forces[i - 1].sp, step.target);
+      if (step.point !== null) draw.stroke.p[step.point + 2] = step.sp;
+    }
+    draw.sp = forces[forces.length - 1].sp;
     clearStrokeCache(draw.stroke);
     if (draw.straight) draw.lineDirty = true;
     this.stats.shellUpd += 1;
@@ -944,7 +961,7 @@ export class InputController {
           : draw.lastPressure > 0
             ? draw.lastPressure
             : pressureForFactor(NO_PRESSURE_FACTOR);
-      sp += (tiltedPressure(raw, penAltitude(event)) - sp) * PRESSURE_SMOOTH;
+      sp = smoothPressure(sp, tiltedPressure(raw, penAltitude(event)));
       points.push(wx, wy, sp);
     }
     this.renderer.setLive("local", { ...draw.stroke, p: points, _pts: null, _path: null, _bbox: null });
@@ -1114,6 +1131,9 @@ export class InputController {
         event.pointerType === "pen" && event.pressure > 0
           ? event.pressure
           : pressureForFactor(NO_PRESSURE_FACTOR),
+      // 每个采样的力度、平滑之后的值、落成的点在 stroke.p 里的位置（没有落点是 null）、
+      // 还在等力度更新的话是笔身的角度（不等是 null）。更新到了要从那个采样起重算，见 shellUpdate
+      forces: [],
       // 这一笔里报过正压感没有：报过的话，后面的 0 就是掉读数而不是「没有压感」
       lastPressure: event.pointerType === "pen" && event.pressure > 0 ? event.pressure : 0,
       lastTime: event.timeStamp,
@@ -1161,7 +1181,9 @@ export class InputController {
     draw.lastScreen = [screenX, screenY];
 
     const target = this.pressureFor(event, { speed });
-    draw.sp = first ? target : draw.sp + (target - draw.sp) * PRESSURE_SMOOTH;
+    draw.sp = first ? target : smoothPressure(draw.sp, target);
+    const step = { target, sp: draw.sp, point: null, waiting: null };
+    draw.forces.push(step);
 
     if (draw.limits) {
       draw.sx = clamp(draw.sx, draw.limits.x0, draw.limits.x1);
@@ -1179,6 +1201,7 @@ export class InputController {
       );
       if (dx * dx + dy * dy < minDist * minDist) return;
     }
+    step.point = points.length;
     points.push(draw.sx, draw.sy, draw.sp);
     this.sampleCount += 1;
     this.pendingLive.push(draw.sx, draw.sy, draw.sp);
