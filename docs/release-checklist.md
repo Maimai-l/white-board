@@ -170,6 +170,7 @@ Copy `examples/apps/demo/` into `apps/` in the storage directory first.
 
 ### Drawing
 
+- [ ] Highlighter (iPad, Pencil): horizontal lines are wide and vertical ones thin, going back over a place makes it darker, black writing and PDF text under it stay black, and the colour does not change when the pen is lifted. Cover half a page without pausing: it keeps up with the pen. If not, send back a screen recording and the copied log.
 - [ ] Apple Pencil: pressure and tilt apply, fast strokes do not break, stroke ends have no blob, and a palm resting on the screen leaves no mark (palm rejection).
 - [ ] Continuous writing: fill half a page at normal speed. The ink follows the tip without stutter and no stroke is missing. If it feels slower than 1.3.0, say which board it is, tap the connection icon at the top left three times quickly to open the diagnostics panel, and send a screenshot.
 - [ ] One finger pans and two fingers zoom. With finger drawing turned on, one finger draws.

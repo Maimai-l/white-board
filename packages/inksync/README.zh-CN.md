@@ -339,7 +339,7 @@ class Principal:
 | `m` | 可选，像素橡皮擦去的部分：`[[半径, x0, y0, x1, y1, …], …]`。 |
 | `cut` | 可选，1 表示起点是切口，2 表示终点是切口，3 表示两端都是。 |
 
-笔画的轮廓算法见白板项目的 `stroke.js`（前端）与 `whiteboard/freehand.py`（Python），服务端渲染时可以参考。
+笔画的轮廓算法见白板项目的 `stroke.js`（前端）与 `whiteboard/inkpdf.py`（Python），服务端渲染时可以参考。
 
 ## 6. iPad 外壳
 

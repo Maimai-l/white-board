@@ -577,7 +577,7 @@ Measurement: record writing in the shell and in InkProbe with 240 fps slow-motio
 ### 10.2 Basic requirements
 
 - A transparent native layer above the WKWebView draws only the stroke being written, including its prediction. On pen up, the stroke is handed to the web page for final rendering and the native layer is cleared.
-- The native layer must produce the same outline as `stroke.js` in the web page; otherwise the ink shifts on pen up. This requires porting perfect-freehand and the outline computation of `stroke.js` to Swift, with point-by-point comparison. `whiteboard/freehand.py` and `tests/test_docs.py` already use this method to keep the Python port identical to the original.
+- The native layer must produce the same outline as `stroke.js` in the web page; otherwise the ink shifts on pen up. This requires porting the outline computation of `stroke.js` to Swift, with point-by-point comparison. `whiteboard/inkpdf.py` and `tests/test_outline_parity.py` already use this method for the Python side.
 - Detailed phase 2 requirements are written when phase 2 starts.
 
 ## 11. Out of scope

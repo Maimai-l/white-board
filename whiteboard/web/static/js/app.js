@@ -10,7 +10,7 @@ import { Ruler } from "/inksync/ruler.js";
 import { NO_FEEDBACK, NO_LASSO, NO_SCRUBBER, NO_TEXT, brokenParts, build, onBrokenPart, partsSettled } from "./parts.js";
 import { TOOL_KEYS, UI, installParts } from "./ui.js";
 import {
-  buildPath,
+  strokePaths,
   strokeOutline,
   maskSize,
   pressureForFactor,
@@ -1218,7 +1218,7 @@ async function start() {
   // 切笔画的几何是纯函数，挂出来给端到端测试直接调
   Object.assign(app, {
     splitStroke,
-    buildPath,
+    strokePaths,
     maskSize,
     simplifyMask,
     Renderer,

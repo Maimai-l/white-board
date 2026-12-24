@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { TOOLS, buildPath, strokeOutline } from "../../packages/inksync/inksync/web/stroke.js";
+import { TOOLS, strokeOutline, strokePaths, strokeSweep } from "../../packages/inksync/inksync/web/stroke.js";
 
 const file = new URL("../fixtures/outlines/samples.json", import.meta.url);
 const { cases, tolerance, tools } = JSON.parse(readFileSync(file, "utf8"));
@@ -21,6 +21,13 @@ function assertClose(got, want, what) {
 
 for (const sample of cases) {
   test(`标准样例 ${sample.name}：屏幕上的轮廓没有变`, () => {
+    if (sample.sweep) {
+      const sweep = strokeSweep(strokeOf(sample));
+      const shape = (runs) => runs.map((polygons) => polygons.map((points) => points.length));
+      assert.deepEqual(shape(sweep), shape(sample.sweep), "几层、每层几个多边形、各几个点");
+      assertClose(sweep.flat(3), sample.sweep.flat(3), "坐标");
+      return;
+    }
     const outline = strokeOutline(strokeOf(sample));
     assert.equal(outline.length, sample.outline.length, "轮廓的点数");
     sample.outline.forEach((point, i) => assertClose(outline[i], point, `第 ${i} 个点`));
@@ -45,7 +52,7 @@ test("轮廓点连成路径的方法和标准样例一样", (t) => {
   const drawn = cases.filter((sample) => sample.path);
   assert.ok(drawn.length);
   for (const sample of drawn) {
-    const { cmds } = buildPath(strokeOf(sample));
+    const [{ cmds }] = strokePaths(strokeOf(sample));
     assert.deepEqual(cmds.map((c) => c[0]), sample.path.map((c) => c[0]), sample.name);
     cmds.forEach((cmd, i) => assertClose(cmd.slice(1), sample.path[i].slice(1), `${sample.name} 第 ${i} 段`));
   }
