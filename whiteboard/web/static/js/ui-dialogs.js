@@ -5,7 +5,7 @@
 
 import { icon } from "./icons.js";
 import { leave } from "./motion.js";
-import { el } from "/inksync/util.js";
+import { el, isComposing } from "/inksync/util.js";
 
 /** 对话框里的文字按钮。title 和文字一样，按钮靠文字认，不靠图标。 */
 function textButton(text, onclick, kind = "") {
@@ -23,11 +23,14 @@ export function dialogOpen() {
 /**
  * 把 scrim 挂上页面，返回关掉它的函数：淡出（motion.js），按 Esc 等于点 ``onEscape``
  * 那个按钮（不给就是直接关）。别的键不传给后面的白板和白板库，回车和空格也按不到后面的按钮。
+ * 几个叠着时按键归最上面那个；输入法选词时的 Esc 是取消选词，不关对话框。
  */
-function present(root, scrim, onEscape = null) {
+export function present(root, scrim, onEscape = null) {
   const before = document.activeElement;
   const keys = (event) => {
+    if ([...presented].at(-1) !== scrim) return;
     event.stopImmediatePropagation();
+    if (isComposing(event)) return;
     if (event.key === "Escape") {
       event.preventDefault();
       if (onEscape) onEscape();

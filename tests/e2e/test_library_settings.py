@@ -39,7 +39,7 @@ def test_the_library_has_settings_at_the_bottom_left(browser, server):
     mac.click(f'{LIBRARY} .lib-nav:has-text("设置")')
     mac.wait_for_selector(f"{LIBRARY} .lib-settings")
     assert mac.locator(f"{LIBRARY} .lib-title").inner_text() == "设置"
-    assert mac.evaluate(SECTION_TITLES) == ["连接其他设备", "其他设备可以", "存储位置"]
+    assert mac.evaluate(SECTION_TITLES) == ["连接其他设备", "其他设备可以", "存储位置", "反馈"]
     # 连接：二维码、地址、连着的设备都在这一页上，不用先打开一块白板
     mac.wait_for_function("() => document.querySelector('.lib-settings .connect-qr')?.naturalWidth > 0")
     assert mac.locator(".lib-settings .addr").first.inner_text().startswith("127.0.0.1:")

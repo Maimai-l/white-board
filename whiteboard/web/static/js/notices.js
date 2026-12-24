@@ -1,7 +1,7 @@
 // 消息条：几条同时在时往下排开，最多三条。
 //
 // 有的消息要用户看到：出错的（close 图标）、进行中的（以省略号结尾）、第二行告诉用户怎么办的
-// （docs/ui-text.md 规则 3、4）。别的是普通消息，例如「iPad 已连接」。放满三条之后，再来的顶掉
+// （docs/ui-text.md 规则 3、4）、上面有按钮的，和调用的地方说了 keep 的。别的是普通消息，例如「iPad 已连接」。放满三条之后，再来的顶掉
 // 最早的普通消息；三条都要看到时，新来的等着，空出位置再显示，不会丢。
 
 import { leave } from "./motion.js";
@@ -32,27 +32,29 @@ export class Notices {
    * 显示一条，``ms`` 毫秒后收起，点一下也收起。返回收起它的函数，上面还有：
    * ``update(text, icon, ms)`` 原地换成另一句（进行中的变成结果）、重新计时，已经收起了就另起一条；
    * ``open()`` 还在屏幕上（或者在等位置）。
+   * ``more``：``action`` 是右边的按钮 ``{ label, run }``，点了也收起；``keep`` 是这一条要给用户看到。
    */
-  show(text, iconName, ms) {
+  show(text, iconName, ms, more = {}) {
     const note = { node: el("div", { class: "notice" }), timer: 0 };
     note.node.addEventListener("click", () => this.close(note));
-    this.fill(note, text, iconName, ms);
+    this.fill(note, text, iconName, ms, more);
     this.place(note);
     const close = () => this.close(note);
     close.open = () => this.shown.includes(note) || this.waiting.includes(note);
-    close.update = (next, nextIcon = iconName, nextMs = ms) => {
-      if (!close.open()) return this.show(next, nextIcon, nextMs);
-      this.fill(note, next, nextIcon, nextMs);
+    close.update = (next, nextIcon = iconName, nextMs = ms, nextMore = {}) => {
+      if (!close.open()) return this.show(next, nextIcon, nextMs, nextMore);
+      this.fill(note, next, nextIcon, nextMs, nextMore);
       if (this.shown.includes(note)) this.count(note);
       return close;
     };
     return close;
   }
 
-  fill(note, text, iconName, ms) {
+  fill(note, text, iconName, ms, { action = null, keep = false }) {
     note.node.innerHTML = icon(iconName);
     note.node.append(lines(text));
-    note.matters = matters(text, iconName);
+    if (action) note.node.append(el("button", { class: "notice-action", type: "button", text: action.label, onclick: action.run }));
+    note.matters = keep || !!action || matters(text, iconName);
     note.ms = ms;
     note.stale = Date.now() + ms;
   }

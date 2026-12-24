@@ -7,6 +7,7 @@
 //
 // 这些方法装到 UI.prototype 上（见 ui.js 末尾），里面的 this 就是那个 UI。
 
+import { icon } from "./icons.js";
 import { boardLabel } from "./ui-common.js";
 import { dropChromeFocus } from "./ui-menu.js";
 import { inShell, shellCommand } from "/inksync/shell.js";
@@ -42,6 +43,9 @@ const SHARE = row20(
 );
 const ADD_PAGE = row20('<path d="M7 3.8h7l4 4V20H7zM14 3.8v4h4M12.5 11.5v5M10 14h5"/>');
 const FIT = row20('<path d="M4 9V4.8h4.4M15.6 4.8H20V9M20 15v4.2h-4.4M8.4 19.2H4V15"/>');
+
+const FEEDBACK = icon("tabler-message", 20);
+const COPY_LOG = icon("tabler-copy", 20);
 
 const methods = {
   // ------------------------------------------------------------ 左上角一条
@@ -241,7 +245,7 @@ const methods = {
 
   /**
    * 「更多」的内容。没有权限的项整项不出现，一组都空了连分隔线一起没有。
-   * 名字 | 导出、插入空白页、背景 | 这台设备的开关 | 清空白板
+   * 名字 | 导出、插入空白页、背景 | 这台设备的开关 | 反馈、日志 | 清空白板
    */
   moreContent() {
     const doc = this.isDocBoard();
@@ -271,6 +275,10 @@ const methods = {
     if (doc) switches.push(this.switchRow("页码滑条", this.scrubberOn, (on) => this.setScrubber(on)));
     if (this.pk) switches.push(this.switchRow("自动最小化", this.pk.autoMin, (on) => (this.pk.autoMin = on)));
     groups.push([el("div", { class: "more-group" }, switches)]);
+
+    const copy = this.actionRow("拷贝最近的日志", COPY_LOG, () => this.actions.onCopyLog());
+    this.actions.followCopy(copy);
+    groups.push([el("div", { class: "more-group" }, [this.actionRow("提交反馈…", FEEDBACK, () => this.actions.onFeedback()), copy])]);
 
     if (this.may("clear")) {
       groups.push([this.actionRow("清空白板…", "", () => this.confirmClear(), "danger")]);

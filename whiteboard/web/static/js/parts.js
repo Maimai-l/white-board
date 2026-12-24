@@ -22,6 +22,7 @@ const PARTS = {
   ruler: { name: "尺子", on: "touch", load: () => import("./ruler-view.js") },
   export: { name: "导出", load: () => import("./ui-export.js") },
   import: { name: "导入", load: () => import("./ui-import.js") },
+  feedback: { name: "反馈", load: () => import("./ui-feedback.js") },
   recorder: { load: () => import("./recorder.js") },
 };
 
@@ -138,6 +139,13 @@ export const NO_SCRUBBER = {
   place: nothing,
   setBoard: nothing,
   setEnabled: nothing,
+};
+
+export const NO_FEEDBACK = {
+  missing: true,
+  followCopy: nothing,
+  onMessage: nothing,
+  setOnline: nothing,
 };
 
 /** 本来是内容的地方写一句。 */

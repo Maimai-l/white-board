@@ -48,7 +48,9 @@ COLLOQUIAL = {
 }
 
 # 暂时放过的口语：(文件, 那一处完整的文字) → 为什么。改掉之后测试会提醒把那一行从这里删掉
-WAIVED: dict[tuple[str, str], str] = {}
+WAIVED: dict[tuple[str, str], str] = {
+    ("whiteboard/web/static/js/ui-feedback.js", "连上 Mac 后自动提交"): "用户 2026-12-23 定稿的设计稿里的原话（030）",
+}
 
 # 正则字面量不扫（page-range.js 的分隔符要认用户敲的全角逗号和顿号），所以不需要例外名单。
 

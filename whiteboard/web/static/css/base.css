@@ -133,6 +133,9 @@ input, textarea, [contenteditable] {
    写成 :where 是为了不压过别处自己定的外边距；勾选框两边都有默认的，不动 */
 :where(button, select, textarea, input:not([type="checkbox"], [type="radio"])) { margin: 0; }
 
+/* 旧 Safari 在搜索框里自带一个放大镜，和我们画的那个重复；新的没有 */
+input[type="search"]::-webkit-search-decoration { display: none; }
+
 html, body {
   margin: 0;
   height: 100%;

@@ -1,0 +1,271 @@
+/* ------------------------------------------------------------- 提交反馈 */
+
+/*
+ * 提交窗口、放大的截图、设置里「反馈」一组，和它们的提示（ui-feedback.js，设计稿见 docs/backlog/030-feedback-and-logs.md）。
+ * 窗口两种样子：Mac 上是一张白的表单，按钮在底下；触摸设备上照 iPadOS，取消和提交在顶上一条里。
+ */
+
+/* 提示：图标是深灰的细线条，只有「登录…」是蓝的 */
+.notice svg.tabler { color: var(--on-surface); opacity: .82; }
+.notice-action {
+  flex: none;
+  height: 26px;
+  margin: -3px -8px -3px 0;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 13px;
+  background: var(--primary-tint);
+  font: inherit;
+  white-space: nowrap;
+  color: var(--link);
+  cursor: default;
+}
+:root[data-chrome="touch"] .notice:has(> svg.tabler) { font-size: 15px; }
+
+/* 用不了的一行（没有连着 Mac 时的拷贝日志）。正在取日志时很快就好，过一会儿还没好才变灰 */
+#ui .more-row:disabled .more-label { opacity: .42; }
+#ui .more-row:disabled .more-icon { opacity: .5; }
+#ui .more-row:disabled:not([data-soon]):active { background: none; }
+#ui .more-row[data-soon] :is(.more-label, .more-icon) { opacity: 1; }
+.lib-btn[data-soon]:disabled { opacity: 1; }
+
+/* --- 提交窗口 */
+
+.dialog.feedback-dialog {
+  box-sizing: border-box;
+  flex-direction: column;
+  align-items: stretch;
+  bottom: auto;
+  overflow: hidden;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border: 0;
+  font-weight: 400;
+}
+.feedback-heading { margin: 0; font-size: 15px; font-weight: 600; line-height: 20px; }
+.feedback-words {
+  display: block;
+  flex: none;
+  box-sizing: border-box;
+  width: 100%;
+  resize: none;
+  font: inherit;
+  color: inherit;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+.feedback-ticks { flex: none; overflow: hidden; }
+.feedback-row { display: flex; align-items: center; }
+.feedback-tick { display: flex; align-items: center; align-self: stretch; }
+.feedback-thumb {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  background: #fff;
+  color: #6e6e73;
+  cursor: default;
+}
+button.feedback-thumb { cursor: zoom-in; }
+.feedback-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.feedback-thumb img:not([src]) { visibility: hidden; }
+.feedback-name { flex: 1; min-width: 0; align-self: stretch; display: flex; align-items: center; }
+
+/* Mac */
+:root[data-chrome="bar"] .feedback-dialog {
+  top: 18.75vh;
+  gap: 16px;
+  width: min(480px, calc(100vw - 48px));
+  max-height: calc(81.25vh - 16px);
+  padding: 20px;
+  border-radius: 12px;
+  background: var(--mac-raised);
+  box-shadow: var(--mac-pop-shadow);
+  color: var(--mac-text);
+  font-size: 13px;
+  animation-name: pop-in;
+}
+:root[data-chrome="bar"] .feedback-words {
+  height: 120px;
+  padding: 8px 10px;
+  border: 1px solid var(--mac-fill-3);
+  border-radius: 6px;
+  background: var(--mac-field);
+  line-height: 1.5;
+}
+:root[data-chrome="bar"] .feedback-words:focus { border-color: var(--primary); outline: 3px solid color-mix(in srgb, var(--primary) 30%, transparent); outline-offset: 0; }
+:root[data-chrome="bar"] .feedback-ticks { border-radius: 8px; border: 1px solid var(--mac-line); background: var(--mac-group); }
+:root[data-chrome="bar"] .feedback-row { height: 48px; margin-left: 12px; padding-right: 12px; gap: 12px; }
+:root[data-chrome="bar"] .feedback-row + .feedback-row { box-shadow: inset 0 1px 0 var(--mac-line); }
+:root[data-chrome="bar"] .feedback-tick input { width: 14px; height: 14px; margin: 0; accent-color: var(--primary); }
+:root[data-chrome="bar"] .feedback-thumb { width: 48px; height: 32px; border-radius: 3px; box-shadow: 0 0 0 .5px rgba(0, 0, 0, .25); }
+/* 登录的窗口也用 */
+:root[data-chrome="bar"] .feedback-footer { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+:root[data-chrome="bar"] .feedback-footer .lib-btn { justify-content: center; min-width: 68px; height: 28px; padding: 0 14px; border-radius: 6px; }
+:root[data-chrome="bar"] .feedback-footer .lib-btn.primary { box-shadow: none; }
+:root[data-chrome="bar"] .feedback-footer .lib-btn:not(.primary) { background: var(--mac-fill-2); }
+
+/* 没有存下的原因：Mac 上在按钮左边，触摸设备上在两行勾选下面 */
+.feedback-why { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; margin: 0; color: var(--feedback-red); }
+.feedback-why svg { flex: none; }
+:is(.feedback-why, .feedback-wait) svg.tabler { stroke-width: 1.8; }
+:root[data-chrome="touch"] .feedback-why { flex: none; font-size: 15px; }
+:root[data-chrome="touch"] .feedback-why:empty { display: none; }
+
+/* 触摸设备。--room：屏幕键盘出来以后还剩多高（ui-feedback.js） */
+:root[data-chrome="touch"] .feedback-dialog {
+  top: calc(var(--room, 100vh) * .11 + env(safe-area-inset-top) * .5);
+  gap: 0;
+  width: min(540px, calc(100vw - 24px));
+  max-height: calc(var(--room, 100vh) * .89 - 12px);
+  padding: 0;
+  border-radius: 14px;
+  background: var(--feedback-back);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, .25);
+  color: var(--on-surface);
+  font-size: 17px;
+}
+:root { --feedback-back: #f2f2f7; --feedback-bar: #f9f9fb; --feedback-card: #fff; --feedback-line: #e5e5ea; --feedback-red: #c5000f; }
+@media (prefers-color-scheme: dark) {
+  :root { --feedback-back: #1c1c1e; --feedback-bar: #242426; --feedback-card: #2c2c2e; --feedback-line: #3a3a3c; --feedback-red: #ff6961; }
+}
+.feedback-bar {
+  flex: none;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  height: 56px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--feedback-line);
+  background: var(--feedback-bar);
+}
+.feedback-bar .feedback-heading { font-size: 17px; }
+.feedback-bar-btn {
+  justify-self: start;
+  min-width: 64px;
+  height: 44px;
+  padding: 0 12px;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: start;
+  color: var(--primary);
+  cursor: default;
+}
+.feedback-bar-btn.strong { justify-self: end; text-align: end; font-weight: 600; }
+.feedback-bar-btn:active { opacity: .5; }
+.feedback-bar-btn:disabled { color: var(--on-surface-variant); opacity: .7; }
+.feedback-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 0;
+  padding: 20px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+:root[data-chrome="touch"] .feedback-words {
+  height: 150px;
+  padding: 12px 16px;
+  border: 0;
+  border-radius: 10px;
+  outline: none;
+  background: var(--feedback-card);
+  line-height: 1.4;
+}
+:root[data-chrome="touch"] .feedback-ticks { border-radius: 10px; background: var(--feedback-card); }
+:root[data-chrome="touch"] .feedback-row { height: 64px; margin-left: 16px; padding-right: 16px; gap: 14px; }
+:root[data-chrome="touch"] .feedback-row + .feedback-row { box-shadow: inset 0 1px 0 var(--feedback-line); }
+/* iPadOS 的圆形勾选。没勾是一个灰圈 */
+:root[data-chrome="touch"] .feedback-tick input {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px var(--outline-strong);
+}
+:root[data-chrome="touch"] .feedback-tick input:checked {
+  box-shadow: none;
+  background: var(--primary) center / 24px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 12.5l3.4 3.4L17 9'/%3E%3C/svg%3E");
+}
+:root[data-chrome="touch"] .feedback-thumb { width: 60px; height: 42px; border-radius: 5px; box-shadow: 0 0 0 .5px rgba(0, 0, 0, .25); }
+
+/* --- 放大的截图：盖住整个窗口，点哪里都回来 */
+
+.dialog.feedback-large {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  padding: 24px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
+  justify-content: center;
+  cursor: zoom-out;
+}
+:root[data-chrome="bar"] .feedback-large { padding-top: 60px; } /* 让开红绿灯 */
+.feedback-viewer { background: rgba(0, 0, 0, .6); }
+.feedback-large img { max-width: 100%; max-height: 100%; border-radius: 8px; box-shadow: var(--shadow-3); }
+
+/* --- 设置里的一组 */
+
+.settings-card.feedback-card { gap: 0; padding: 0; }
+.feedback-line { position: relative; display: flex; align-items: center; gap: 12px; height: 35px; padding: 0 12px; font-size: 13px; font-weight: 400; }
+.feedback-line > :last-child { flex: none; }
+.feedback-card > .feedback-line + .feedback-line::before,
+.feedback-list > .feedback-line::before { content: ""; position: absolute; left: 12px; right: 0; top: 0; height: 1px; background: var(--hairline); }
+.feedback-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.feedback-state { color: var(--on-surface-variant); }
+
+/* --- 登录 GitHub 的小窗口，只在 Mac 自己的页面上 */
+
+:root[data-chrome="bar"] .feedback-login {
+  box-sizing: border-box;
+  top: 28.75vh;
+  bottom: auto;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 16px;
+  width: min(360px, calc(100vw - 48px));
+  padding: 20px;
+  border: 0;
+  border-radius: 12px;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: var(--mac-raised);
+  box-shadow: var(--mac-pop-shadow);
+  color: var(--mac-text);
+  font-size: 13px;
+  font-weight: 400;
+  animation-name: pop-in;
+}
+.feedback-note { margin: -8px 0 0; line-height: 1.5; color: var(--mac-text-2); }
+.feedback-digits {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 72px;
+  border-radius: 8px;
+  background: var(--mac-group);
+  font-size: 30px;
+  font-weight: 600;
+  letter-spacing: .08em;
+  font-variant-numeric: tabular-nums;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.feedback-wait { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--mac-text-2); }
+
+/* 拷贝时借用的输入框：要在页面上、能选中，但看不见 */
+.feedback-copying { position: fixed; top: 0; left: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; font-size: 16px; }

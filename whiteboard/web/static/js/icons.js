@@ -94,7 +94,31 @@ export const ICONS = {
     path("M13.5 10.5a3.5 3.5 0 0 0-5 0L6 13a3.5 3.5 0 0 0 5 5l1-1"),
 };
 
+// Tabler 的线条图标（https://tabler.io/icons，MIT）：反馈和它的提示用这一套，线比上面的细（docs/backlog/030-feedback-and-logs.md）
+const TABLER = {
+  "tabler-loader-2": path("M12 3a9 9 0 1 0 9 9"),
+  "tabler-alert-circle": path("M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0") + path("M12 8v4") + path("M12 16h.01"),
+  "tabler-check": path("M5 12l5 5l10 -10"),
+  "tabler-cloud-off": path("M9.58 5.548c.24 -.11 .492 -.207 .752 -.286c1.88 -.572 3.956 -.193 5.444 1c1.488 1.19 2.162 3.007 1.77 4.769h.99c1.913 0 3.464 1.56 3.464 3.486c0 .957 -.383 1.824 -1.003 2.454m-2.997 1.033h-11.343c-2.572 -.004 -4.657 -2.011 -4.657 -4.487c0 -2.475 2.085 -4.482 4.657 -4.482c.13 -.582 .37 -1.128 .7 -1.62") +
+    path("M3 3l18 18"),
+  "tabler-user-circle": path("M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0") + path("M9 10a3 3 0 1 0 6 0a3 3 0 1 0 -6 0") +
+    path("M6.168 18.849a4 4 0 0 1 3.832 -2.849h4a4 4 0 0 1 3.834 2.855"),
+  "tabler-device-laptop": path("M3 19l18 0") +
+    path("M5 7a1 1 0 0 1 1 -1h12a1 1 0 0 1 1 1v8a1 1 0 0 1 -1 1h-12a1 1 0 0 1 -1 -1l0 -8"),
+  "tabler-message": path("M8 9h8") + path("M8 13h6") +
+    path("M18 4a3 3 0 0 1 3 3v8a3 3 0 0 1 -3 3h-5l-5 3v-3h-2a3 3 0 0 1 -3 -3v-8a3 3 0 0 1 3 -3h12"),
+  "tabler-copy": path("M7 9.667a2.667 2.667 0 0 1 2.667 -2.667h8.666a2.667 2.667 0 0 1 2.667 2.667v8.666a2.667 2.667 0 0 1 -2.667 2.667h-8.666a2.667 2.667 0 0 1 -2.667 -2.667l0 -8.666") +
+    path("M4.012 16.737a2.005 2.005 0 0 1 -1.012 -1.737v-10c0 -1.1 .9 -2 2 -2h10c.75 0 1.158 .385 1.5 1"),
+  "tabler-file-text": path("M14 3v4a1 1 0 0 0 1 1h4") +
+    path("M17 21h-10a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2h7l5 5v11a2 2 0 0 1 -2 2") +
+    path("M9 9l1 0") + path("M9 13l6 0") + path("M9 17l6 0"),
+};
+
 export function icon(name, size = 24) {
+  if (TABLER[name]) {
+    return `<svg class="tabler" aria-hidden="true" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor"
+      stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${TABLER[name]}</svg>`;
+  }
   return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor"
     stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ""}</svg>`;
 }
