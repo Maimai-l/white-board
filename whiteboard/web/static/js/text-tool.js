@@ -331,7 +331,13 @@ export class TextTool {
 
     const editor = this.editor;
     editor.addEventListener("beforeinput", (event) => {
-      if (this.silent) return;
+      if (this.silent) {
+        // WebKit 里我们自己插入带换行的字，每个换行也会走到这里：同样不让它包 <div>，粗体也不会断
+        if (event.inputType !== "insertParagraph") return;
+        event.preventDefault();
+        document.execCommand("insertLineBreak");
+        return;
+      }
       const history = event.inputType === "historyUndo" || event.inputType === "historyRedo";
       if (history && this.ownsUndo) {
         // 菜单里的撤销、iPad 上的手势（⌘Z 在 keydown 里就接走了）
@@ -356,7 +362,7 @@ export class TextTool {
       const text = pasted.replace(/\r\n?/g, "\n");
       const range = text && this.trimmed();
       if (range) select(editor, ...range);
-      if (text && this.fits(text)) this.command("insertText", text);
+      if (text && this.fits(text)) this.insertRows(text);
     });
     for (const type of ["copy", "cut"]) editor.addEventListener(type, (event) => this.copyWritten(event));
     editor.addEventListener("input", () => this.onInput());
@@ -931,6 +937,27 @@ export class TextTool {
     this.command("delete");
   }
 
+  /**
+   * 在光标处插入 ``text``。横线上的框一行一行地插：光标后面还有补的空行，整段交给浏览器的话，它会把中间几行包进 <div>，
+   * 丢掉粗体。没有 ``lh`` 的框整段插，浏览器撤销一次就退掉。
+   */
+  insertRows(text) {
+    if (!this.session.stroke.lh || !text.includes("\n")) {
+      this.command("insertText", text);
+      return;
+    }
+    const bold = this.boldState(this.session.stroke);
+    this.quiet(() => {
+      for (const [i, row] of text.split("\n").entries()) {
+        if (i) document.execCommand("insertLineBreak");
+        this.keepBold(bold);
+        if (row) document.execCommand("insertText", false, row);
+      }
+    });
+    this.onInput();
+    this.keepBold(bold);
+  }
+
   /** 做一次编辑，``onInput`` 等做完了再走一次：浏览器不许在 execCommand 引起的事件里再调 execCommand。 */
   command(name, value) {
     const bold = this.session.stroke.lh && this.boldState(this.session.stroke);
@@ -940,11 +967,12 @@ export class TextTool {
   }
 
   quiet(run) {
+    const { silent } = this;
     this.silent = true;
     try {
       run();
     } finally {
-      this.silent = false;
+      this.silent = silent;
     }
   }
 

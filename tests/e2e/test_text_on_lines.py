@@ -14,7 +14,7 @@ import json
 import pytest
 
 from e2e.screen import is_letter, shot
-from e2e.support import draw, go_offline, go_online, open_mac, open_pages, reload, wait_delivered, wait_page_ms
+from e2e.support import ENGINE, draw, go_offline, go_online, open_mac, open_pages, reload, wait_delivered, wait_page_ms
 from e2e.test_export_dialog import EXPORT, download
 from e2e.test_text import EDITOR, SELECTION, TEXT_MAC, drop, texts, wait_text
 from lined_pdf import (
@@ -680,6 +680,32 @@ def paste(page, text):
     }""",
         text,
     )
+
+
+@pytest.mark.webkit
+@pytest.mark.parametrize("ruled", [False, True])
+def test_bold_goes_on_across_pasted_rows(browser, server, ruled):
+    """接着打粗体时粘贴几行：每一行都是粗的，换行的地方也不断。"""
+    mac = open_mac(browser, server.port)
+    if ruled:
+        open_paper(mac)
+        click_line(mac, ROWS[1])
+    else:
+        mac.click(TEXT_MAC)
+        mac.mouse.click(300, 300)
+        mac.wait_for_selector(EDITOR, state="visible")
+    mac.keyboard.press("ControlOrMeta+b")
+    mac.keyboard.type("ONE")
+    paste(mac, "TWO\nTHREE\n")
+    mac.keyboard.type("FOUR")
+    close(mac)
+    (box,) = mac.evaluate("() => __t.texts()")
+    assert (box["x"], bool(box["lh"])) == ("ONETWO\nTHREE\nFOUR", ruled)
+    bold = [set(range(*box["b"][i : i + 2])) for i in range(0, len(box["b"]), 2)]
+    rows = {at for at, char in enumerate(box["x"]) if char != "\n"}
+    assert not rows - set().union(*bold), "有几行变细了"
+    if ruled or ENGINE == "webkit":  # Chromium 在普通的框里断在换行符上，看不出来
+        assert box["b"] == [0, 17]
 
 
 @pytest.mark.webkit
