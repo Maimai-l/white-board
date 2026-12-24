@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from e2e.screen import ink_box
+from e2e.screen import ink_box, is_letter
 from e2e.support import open_mac, open_pages
 from e2e.test_text import EDITOR, SELECTION, STRIP, TEXT_MAC, drop, wait_text
 
@@ -68,7 +68,7 @@ def tall(page, x0, x1, baseline, size):
     """白板上 ``x0`` 到 ``x1`` 之间、坐在 ``baseline`` 上下的那一行字有多高（屏幕像素）。"""
     left, top = window(page, x0, baseline - size)
     right, bottom = window(page, x1, baseline + 0.35 * size)
-    found = ink_box(page, (left, top, right, bottom))
+    found = ink_box(page, (left, top, right, bottom), is_letter)
     assert found, "没有画出字来"
     return found[3] - found[1]
 
@@ -106,7 +106,7 @@ def test_just_below_a_line_follows_it_and_far_from_text_follows_the_page(browser
     mac.wait_for_selector(EDITOR, state="visible")
     mac.keyboard.type("H")
     title = tall(mac, 60, x + 0.7 * size, y, size)  # 只有大写的 H
-    below = ink_box(mac, (*window(mac, x + 15, y + 0.35 * size), *window(mac, x + 60, y + 2 * size)))
+    below = ink_box(mac, (*window(mac, x + 15, y + 0.35 * size), *window(mac, x + 60, y + 2 * size)), is_letter)
     assert below[3] - below[1] == pytest.approx(title, rel=0.12, abs=2)
     mac.keyboard.press("Escape")
     mac.keyboard.press("Escape")
@@ -114,8 +114,8 @@ def test_just_below_a_line_follows_it_and_far_from_text_follows_the_page(browser
     mac.mouse.click(*window(mac, 300, 420))
     mac.wait_for_selector(EDITOR, state="visible")
     mac.keyboard.type("Height")
-    far = ink_box(mac, (*window(mac, 295, 405), *window(mac, 400, 435)))
-    assert far[3] - far[1] == pytest.approx(tall(mac, 60, 100, BODY[0][1], 12), rel=0.1, abs=1.5)
+    far = ink_box(mac, (*window(mac, 298, 405), *window(mac, 308, 435)), is_letter)  # 只量 H
+    assert far[3] - far[1] == pytest.approx(tall(mac, 70, 80, BODY[0][1], 12), rel=0.1, abs=1.5)
 
 
 def sideways(x, y):
