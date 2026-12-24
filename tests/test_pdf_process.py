@@ -167,7 +167,7 @@ def test_a_page_that_crashes_pdfium_is_the_only_one_lost(app):
             assert (await get(client, f"/api/doc/{board}/2?w=400"))[0] == 200
 
             status, body = await get(client, f"/api/doc/{board}/text-sizes")
-            assert status == 200 and body == b'{"sizes": [24.0, null, 24.0]}'
+            assert status == 200 and json.loads(body)["sizes"] == [24.0, None, 24.0]
 
             # 白板上的字都在，好的页照常导出；PDF 不用画页面，整份都导得出来
             assert await lines_of(client, board) == ["one", "two"]
@@ -541,7 +541,7 @@ def test_measuring_text_slowly_costs_the_pages_nothing(pool, faked, pages5, monk
     monkeypatch.setattr(docproc, "SHORT_LIMIT", 0.2)
     slow = {"sleep": 0.5}
     faked(text_sizes=slow, view=slow, compare=slow)
-    assert docs.page_text_sizes(pages5, range(5)) == [None] * 5
+    assert docs.page_texts(pages5, range(5)) == [(None, None)] * 5
     for index in range(5):
         assert _render(pages5, index)[0] == ""
     docs.export_pdf(pages5, [line("a", 10, 10, 90, 90)], tmp_path / "out.pdf")
@@ -615,7 +615,7 @@ def test_nothing_new_starts_after_closing(pool, good):
     with pytest.raises(docproc.WorkerGone) as gone:
         docs.render_page(good, 0, 200)
     assert gone.value.why == "cancelled"
-    assert docs.page_text_sizes(good, [0, 2]) == [None, None]
+    assert docs.page_texts(good, [0, 2]) == [(None, None)] * 2
     assert len(pool.started) == 1
     pool.reopen()  # 换存储目录：服务端在同一个进程里重开
     docs.render_page(good, 0, 200)
@@ -700,7 +700,8 @@ def test_a_page_that_hangs_does_not_hold_up_other_files(pool, good, monkeypatch)
 
 
 def test_only_the_bad_pages_have_no_text_size(pool):
-    assert docs.page_text_sizes(BAD / "crash.pdf", [0, None, 1, 2]) == [24.0, None, None, 24.0]
+    pages = docs.page_texts(BAD / "crash.pdf", [0, None, 1, 2])
+    assert [page.size for page in pages] == [24.0, None, None, 24.0]
 
 
 def test_a_process_that_cannot_start_is_said_so(pool, good, monkeypatch, caplog):

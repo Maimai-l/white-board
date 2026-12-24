@@ -804,7 +804,38 @@ def make_text_pdf(path, lines, size=(595, 842)):
 def test_body_size_is_the_most_common_size_on_the_page(tmp_path):
     lines = [(18, "Chapter 3")] + [(11, f"Body text line {i}") for i in range(8)] + [(8, "Page 1")]
     pdf = make_text_pdf(tmp_path / "a.pdf", lines)
-    assert docs.page_text_sizes(pdf, [0, None]) == [11.0, None]
+    assert [page.size for page in docs.page_texts(pdf, [0, None])] == [11.0, None]
+
+
+def body_right(path):
+    return docs.page_texts(path, [0])[0].right
+
+
+def test_the_right_edge_of_the_body_is_measured_as_the_page_is_seen(tmp_path):
+    """正文写到哪里：空格不算；裁掉一条边、转了 180° 的，按看到的页面从左边量。"""
+    line = "Body text that fills the whole column from the left margin to the right one"
+    path = make_text_pdf(tmp_path / "a.pdf", [(18, "Chapter 3")] + [(12, line)] * 6)
+    with Image.open(io.BytesIO(docs.render_page(path, 0, 1190)[0])) as page:  # 一个 pt 两个像素
+        ink = page.convert("L").point(lambda value: 255 * (value < 128)).getbbox()
+    right = body_right(path)
+    assert right == pytest.approx(ink[2] / 2, abs=1)
+
+    def changed(name, old, new):
+        out = tmp_path / name
+        out.write_bytes(path.read_bytes().replace(old, new))
+        return out
+
+    spaces = make_text_pdf(tmp_path / "spaces.pdf", [(12, line + " " * 12)] * 6)
+    assert body_right(spaces) == right
+    cropped = changed("crop.pdf", b"/Contents 4", b"/CropBox [50 0 595 842] /Contents 4")
+    assert body_right(cropped) == pytest.approx(right - 50, abs=0.05)
+    turned = changed("turn.pdf", b"/Contents 4", b"/Rotate 180 /Contents 4")
+    assert body_right(turned) == pytest.approx(595 - ink[0] / 2, abs=1)
+
+
+def test_a_few_short_lines_are_not_a_body_to_align_with(tmp_path):
+    path = make_text_pdf(tmp_path / "a.pdf", [(18, "Homework 3")] + [(12, f"{i}. Why?") for i in range(6)])
+    assert docs.page_texts(path, [0]) == [(12.0, None)]
 
 
 def test_a_scanned_page_estimates_the_size_from_its_line_height(tmp_path):
@@ -817,10 +848,11 @@ def test_a_scanned_page_estimates_the_size_from_its_line_height(tmp_path):
         draw.rectangle([150, top, 1050, top + 30], fill="black")  # 一行字高 30 像素
     path = tmp_path / "scan.pdf"
     image.save(path, resolution=144)  # 1200 像素宽 = 600 pt 宽
-    [size] = docs.page_text_sizes(path, [0])
+    [(size, right)] = docs.page_texts(path, [0])
+    assert right is None  # 没有文字层，不知道正文到哪里
     assert 15 <= size <= 20  # 30 像素 = 15 pt 高，字号约 15 / 0.85
 
 
 def test_a_blank_page_has_no_body_size(tmp_path):
     pdf = make_pdf(tmp_path / "blank.pdf", sizes=((595, 842),))
-    assert docs.page_text_sizes(pdf, [0]) == [None]
+    assert docs.page_texts(pdf, [0]) == [(None, None)]

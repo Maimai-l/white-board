@@ -212,7 +212,7 @@ A text box is stored as a stroke with `tool` set to `text`, so stacking order, a
 | `fs` | number | Font size in world units, clamped to 1–4000. Default 18. |
 | `b` | integer array | Optional. Bold ranges `[start, end, ...]` as [offsets](#text-offsets) into `x`, increasing and not overlapping. An invalid list is dropped as a whole. |
 | `br` | integer array | Optional. Where lines wrap automatically, as increasing [offsets](#text-offsets) into `x`, computed by the last device that laid the text out. Export follows these breaks so the page matches the screen. An invalid list is dropped. |
-| `aw` | 1 | Optional. Auto width: text started with a click. It wraps only at `\n`, the box is as wide as the longest line, and `br` is not stored. Dragging a side handle turns it into a fixed-width box. |
+| `aw` | 1 | Optional. Auto width: text started with a click. It wraps only at `\n`, the box is as wide as the longest line, and `br` is not stored. Dragging a side handle turns it into a fixed-width box. So does the web app when the text reaches the right edge of a page: it is stored without `aw`, with that width and `br`, and gets `aw` back once it fits on one line again. |
 | `w`, `m`, `cut` | | Not used. `w` is stored as 1. |
 
 ```jsonc

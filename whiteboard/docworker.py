@@ -26,7 +26,7 @@ import threading
 import traceback
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from . import inkpdf
 
@@ -265,17 +265,17 @@ def ink(task: Task, blob: bytes, scale: float) -> Dict[str, Any]:
 
 
 def text_sizes(task: Task, path: str, pages: Sequence[int]) -> None:
-    """原件这几页正文的字号（pt），量出一页交一页。"""
+    """原件这几页正文的字号和右边缘 ``[字号, 右边缘]``（pt，没有的是 None），量出一页交一页。"""
     pdf = _pdfium().PdfDocument(path)
     try:
         for index in pages:
             task.at(index)
-            task.give(_text_size(pdf, index) if 0 <= index < len(pdf) else None)
+            task.give(_page_text(pdf, index) if 0 <= index < len(pdf) else [None, None])
     finally:
         pdf.close()
 
 
-def _text_size(pdf, index: int) -> Optional[float]:
+def _page_text(pdf, index: int) -> List[Optional[float]]:
     import pypdfium2.raw as raw  # noqa: WPS433
 
     page = open_page(pdf, index)
@@ -283,15 +283,21 @@ def _text_size(pdf, index: int) -> Optional[float]:
         text = page.get_textpage()
         try:
             sizes = []
+            box = [ctypes.c_double() for _ in range(4)]
+            left = bottom = float("inf")  # 所有字的外框，PDF 坐标（旋转之前）
+            right = top = float("-inf")
             for i in range(text.count_chars()):
                 if raw.FPDFText_GetUnicode(text.raw, i) <= 32:
                     continue
                 sizes.append(float(raw.FPDFText_GetFontSize(text.raw, i)))
+                if raw.FPDFText_GetCharBox(text.raw, i, *box):
+                    left, right = min(left, box[0].value), max(right, box[1].value)
+                    bottom, top = min(bottom, box[2].value), max(top, box[3].value)
         finally:
             text.close()
         size = _mode_size(sizes)
         if size is not None:
-            return size
+            return [size, _body_right(page, left, bottom, right, top) if left < right else None]
         pt_width = max(1.0, float(page.get_size()[0]))
         bitmap = page.render(scale=SCAN_WIDTH / pt_width)
         try:
@@ -299,9 +305,26 @@ def _text_size(pdf, index: int) -> Optional[float]:
         finally:
             bitmap.close()
         pixels = scan_text_size(image)
-        return round(pixels * pt_width / image.width * 2) / 2 if pixels else None
+        return [round(pixels * pt_width / image.width * 2) / 2 if pixels else None, None]
     finally:
         page.close()
+
+
+def _body_right(page, left: float, bottom: float, right: float, top: float) -> Optional[float]:
+    """这一页的字（外框是 PDF 坐标）在屏幕上看到的页面里写到多靠右，离页面左边多少 pt。
+
+    字占不到半页宽的（只有标题、几个题号）不算正文，返回 None：照它换行的话几个字就断一次。"""
+    import pypdfium2.raw as raw  # noqa: WPS433
+
+    width, height = page.get_size()
+    seen = []
+    for x, y in ((left, bottom), (right, top)):
+        at = (ctypes.c_int(), ctypes.c_int())
+        # 页面的旋转、裁剪由 pdfium 算；它只给整数，放大 100 倍留住小数
+        raw.FPDF_PageToDevice(page, 0, 0, round(width * 100), round(height * 100), 0, x, y, *at)
+        seen.append(at[0].value / 100)
+    start, end = max(0.0, min(seen)), min(width, max(seen))
+    return round(end, 2) if end - start >= width / 2 else None
 
 
 def _mode_size(sizes: Sequence[float]) -> Optional[float]:
