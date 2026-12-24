@@ -11,7 +11,8 @@ bash tools/ipad_probe/build.sh <输出目录> 1 sim    # 模拟器版 Probe.app
 `xcodegen`、`ldid` 不在 PATH 里时用环境变量 `XCODEGEN`、`LDID` 指定。手写板和 Pencil 采样的代码在打包时从
 `packages/inksync` 和 `ipad/Whiteboard/PencilCapture.swift` 拷进去，和正式的是同一份。
 
-模拟器里不用人点：带着 `WB_AUTO=1` 启动，全部跑一遍，结果打在标准输出里，每行前面有 `@@`，最后一行是 `@@ OK`。
+模拟器里不用人点：带着 `WB_AUTO=1` 启动，全部跑一遍，结果打在标准输出里，每行前面有 `@@`，最后一行是 `@@ OK`；
+`WB_AUTO=swap` 时第三项先跑本机小服务。
 `WB_OLD=http://<这台 Mac 的地址>:<端口>` 让第四项用真的白板服务当旧地址；看到 `@@ STOP` 时把那个服务停掉。
 
 ## 结论（2026-12-25，iOS 15.5 和 18.2 模拟器）

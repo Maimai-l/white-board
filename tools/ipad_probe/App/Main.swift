@@ -94,7 +94,9 @@ final class Home: UIViewController {
         // WKWebView 里登记 http：看是不是真的崩
         if environment["WB_AUTO"] == "http" { WKWebViewConfiguration().setURLSchemeHandler(OwnScheme(), forURLScheme: "http") }
         show("四 搬没发出去的笔迹", await checks.move())
-        for (name, origin) in [("三 从 App 加载", ownOrigin), ("三 从本机小服务加载", loopbackOrigin)] {
+        // 先跑的那个总要慢一点（App 刚起来），所以两种次序都要跑
+        let ways = [("三 从 App 加载", ownOrigin), ("三 从本机小服务加载", loopbackOrigin)]
+        for (name, origin) in environment["WB_AUTO"] == "swap" ? ways.reversed() : ways {
             guard let page = write(name, origin) else { continue }
             await page.drawAlone()
             page.dismiss(animated: false)
