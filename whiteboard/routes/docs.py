@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, AsyncIterator, Dict, Optional, Tuple
@@ -48,6 +49,8 @@ class RenderSlots:
 RENDER_KEY: "web.AppKey[RenderSlots]" = web.AppKey("render_slots", RenderSlots)
 # 文档板每页正文字号的缓存（键里带着原件的修改时间和页的对应关系）。也只有这个文件用
 TEXT_SIZE_KEY: "web.AppKey[dict]" = web.AppKey("text_sizes")
+# docproc.reopen() 给的，停下时交回去
+READING_KEY: "web.AppKey[threading.Event]" = web.AppKey("reading", threading.Event)
 
 
 async def handle_doc_upload(request: web.Request) -> web.Response:
@@ -359,12 +362,12 @@ async def doc_thumb(app: web.Application, board_id: str):
         return None
 
 
-async def stop_reading(_app: web.Application) -> None:
-    docproc.close()
+async def stop_reading(app: web.Application) -> None:
+    docproc.close(app[READING_KEY])
 
 
 def setup(app: web.Application) -> None:
-    docproc.reopen()  # 换存储目录时服务端在同一个进程里重开，上一次停下时关掉了
+    app[READING_KEY] = docproc.reopen()  # 换存储目录时服务端在同一个进程里重开，上一次停下时关掉了
     app.on_shutdown.append(stop_reading)
     app[RENDER_KEY] = RenderSlots()
     app[TEXT_SIZE_KEY] = {}

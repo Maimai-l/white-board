@@ -23,9 +23,12 @@ from pathlib import Path
 
 import aiohttp
 import pytest
+from aiohttp.test_utils import TestClient, TestServer
 
 from tests.test_export import Image, connect, draw, line, pdfium, pypdf, run, until
 from whiteboard import docproc, docs, inkraster
+from whiteboard.config import Config
+from whiteboard.server import create_app
 
 ROOT = Path(__file__).resolve().parents[1]
 BAD = ROOT / "tests" / "fixtures" / "bad-pdf"
@@ -616,6 +619,51 @@ def test_nothing_new_starts_after_closing(pool, good):
     assert len(pool.started) == 1
     pool.reopen()  # 换存储目录：服务端在同一个进程里重开
     docs.render_page(good, 0, 200)
+
+
+def test_a_server_that_stops_late_leaves_the_next_one_reading(pool, good, tmp_path):
+    """换存储目录：旧的服务端 8 秒没停下就不等了，它停完时新的已经开着。"""
+
+    def serve(name):
+        config = Config(tmp_path / name / "config.json")
+        config.data_dir = tmp_path / name
+        return TestClient(TestServer(create_app(config)))
+
+    async def go():
+        old, new = serve("old"), serve("new")
+        await old.start_server()
+        await new.start_server()
+        try:
+            await old.close()
+            async with new.post("/api/doc?name=a.pdf", data=good.read_bytes()) as response:
+                return response.status, await response.text()
+        finally:
+            await new.close()
+
+    status, text = asyncio.run(go())
+    assert status == 200, text
+
+
+def test_pdfs_can_be_read_when_no_temporary_file_can_be_made(pool, good, monkeypatch, caplog):
+    """磁盘一个字节都不剩时重新打开应用：看 PDF 用不着写磁盘。"""
+
+    def full(*_args, **_kwargs):
+        raise FileNotFoundError("No usable temporary directory found")
+
+    monkeypatch.setattr(docproc.tempfile, "TemporaryFile", full)
+    docs.render_page(good, 0, 200)
+    assert "No usable temporary directory" in caplog.text
+    monkeypatch.setattr(docproc, "command", lambda fd: [sys.executable, "-c", "raise SystemExit('nope')"])
+    pool.close()
+    pool.reopen()
+    with pytest.raises(docs.DocError, match="没有启动"):
+        docs.render_page(good, 0, 200)
+
+
+def test_an_unexpected_error_is_logged_with_where_it_happened(pool, good, caplog):
+    with pytest.raises(RuntimeError):
+        docproc.call("view", good, page="first", width=200)
+    assert "Traceback" in caplog.text and "docworker.py" in caplog.text
 
 
 @pytest.mark.parametrize("args", [[], ["x", "y"], ["99", "600"]])

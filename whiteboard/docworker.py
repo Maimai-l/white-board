@@ -23,6 +23,7 @@ import socket
 import struct
 import sys
 import threading
+import traceback
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Sequence, Tuple
@@ -488,7 +489,7 @@ def _answer(sock: socket.socket, request: Dict[str, Any], blob: bytes) -> None:
     except DocError as exc:
         reply = {"refused": str(exc)}
     except Exception as exc:  # noqa: BLE001 - 不管什么错都交给应用，它来记日志
-        reply = {"error": repr(exc)}
+        reply = {"error": repr(exc), "trace": traceback.format_exc()}
     send(sock, reply, fd=task.fd if "done" in reply else None)
     if task.fd is not None:
         os.close(task.fd)

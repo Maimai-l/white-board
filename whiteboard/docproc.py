@@ -38,7 +38,7 @@ import threading
 import time
 from collections import OrderedDict
 from pathlib import Path
-from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Tuple
+from typing import IO, Any, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
 from . import docworker
 from .docworker import DocError
@@ -164,7 +164,7 @@ class Worker:
 
     def __init__(self, stops: Stops = ()) -> None:
         started = time.monotonic()
-        self.errors = tempfile.TemporaryFile()  # 崩溃前打印的话，进日志
+        self.errors = _scratch()  # 崩溃前打印的话，进日志
         self.sock, theirs = socket.socketpair()
         try:
             with theirs:
@@ -173,12 +173,13 @@ class Worker:
                     command(theirs.fileno()),
                     stdin=subprocess.PIPE,
                     stdout=subprocess.DEVNULL,
-                    stderr=self.errors,
+                    stderr=self.errors or subprocess.DEVNULL,
                     pass_fds=(theirs.fileno(),),
                 )
         except OSError as exc:
             self.sock.close()
-            self.errors.close()
+            if self.errors is not None:
+                self.errors.close()
             raise WorkerGone("start", detail=repr(exc)) from exc
         self.poll = select.poll()
         self.poll.register(self.sock, select.POLLIN)
@@ -237,6 +238,7 @@ class Worker:
             elif "refused" in message:
                 raise DocError(message["refused"])
             elif "error" in message:
+                log.error("docproc：子进程里出错：\n%s", message.get("trace", ""))
                 raise RuntimeError(message["error"])
             elif "ready" in message or "done" in message:
                 return result(message.get("done"), got, fd)
@@ -251,8 +253,10 @@ class Worker:
             code = self.proc.wait()
         if why == "crash":
             detail = f"{_exit_name(code)} {detail}".strip()
-        self.errors.seek(0)
-        said = self.errors.read()[-600:].decode("utf-8", "replace").strip()
+        said = ""
+        if self.errors is not None:
+            self.errors.seek(0)
+            said = self.errors.read()[-600:].decode("utf-8", "replace").strip()
         self.close()
         if not self.taken and why != "cancelled":
             why = "vanished"
@@ -261,7 +265,17 @@ class Worker:
     def close(self) -> None:
         self.sock.close()
         self.proc.stdin.close()  # 它读到结尾就退出
-        self.errors.close()
+        if self.errors is not None:
+            self.errors.close()
+
+
+def _scratch() -> Optional[IO[bytes]]:
+    """一个临时文件。磁盘写满时建不了，返回 None：少几句日志，PDF 还是要能看。"""
+    try:
+        return tempfile.TemporaryFile()
+    except OSError as exc:
+        log.warning("docproc：建不了临时文件，子进程崩溃前打印的话记不下来：%s", exc)
+        return None
 
 
 def _exit_name(code: int) -> str:
@@ -460,19 +474,26 @@ class Pool:
             self._busy.append(doing)
             return self._idle.pop() if self._idle else None
 
-    def close(self) -> None:
-        """结束所有子进程：在做的、排着队的马上不做了，以后来的也不接，直到 :meth:`reopen`。"""
+    def close(self, opened: Optional[threading.Event] = None) -> None:
+        """结束所有子进程：在做的、排着队的马上不做了，以后来的也不接，直到 :meth:`reopen`。
+
+        ``opened`` 是 :meth:`reopen` 给的。之后又打开过一次的话，只停下在那以前交来的，子进程留给后面那次用。
+        """
         with self._changed:
+            if opened not in (None, self._ending):
+                opened.set()
+                self._changed.notify_all()
+                return
             self._ending.set()
             idle, self._idle = self._idle, []
             self._changed.notify_all()
         for worker in idle:
             worker.close()
 
-    def reopen(self) -> None:
+    def reopen(self) -> threading.Event:
         with self._changed:
-            if self._ending.is_set():
-                self._ending = threading.Event()
+            self._ending = threading.Event()
+            return self._ending
 
 
 def _pages(page: Optional[int], args: Dict[str, Any]) -> List[Optional[int]]:
@@ -520,14 +541,17 @@ _pool = Pool()
 atexit.register(lambda: _pool.close())
 
 
-def close() -> None:
-    """服务端停下（退出，或者换存储目录）：不等还没画完的页，不然最多要等到时限。排在后面的也不再开始。"""
-    _pool.close()
+def close(opened: Optional[threading.Event] = None) -> None:
+    """服务端停下（退出，或者换存储目录）：不等还没画完的页，不然最多要等到时限。排在后面的也不再开始。
+
+    换存储目录时，旧的服务端可能在新的打开之后才停完，所以要交出 :func:`reopen` 给它的那个。
+    """
+    _pool.close(opened)
 
 
-def reopen() -> None:
-    """服务端启动：:func:`close` 之后重新接活。"""
-    _pool.reopen()
+def reopen() -> threading.Event:
+    """服务端启动：开始接活。返回的东西停下时交给 :func:`close`。"""
+    return _pool.reopen()
 
 
 def call(op: str, *args: Any, **kwargs: Any) -> Result:
