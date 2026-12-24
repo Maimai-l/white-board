@@ -64,4 +64,4 @@
 - **调试接口的 `Storage.overrideQuotaForOrigin` 拦不住 IndexedDB**（Chromium 159，普通和持久的上下文都试过，配额 1 MB 时写进 16 MB 照样成功）：
   要测存不下，在页面里数写进去的字节、超过就 `transaction.abort()`（`tests/e2e/test_feedback_ui.py` 的 `ALMOST_FULL`）。
 - **Playwright 的 WebKit 不拦手势之外的拷贝**：点按之后等 6 秒再 `execCommand("copy")` 照样成功，Chromium 会拒绝。
-  所以它证明不了 Safari 会不会拒绝，只能证明在点按的那一下里拷贝是行的。
+  真的 WKWebView（macOS 14.5）连一次本机请求之后都拒绝：和拷贝有关的要在测试 Mac 的真窗口里试。

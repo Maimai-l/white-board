@@ -121,6 +121,7 @@ user-circle、device-laptop。提示里的图标是深灰，只有「登录…�
 
 - 2026-12-24：界面做完（分支 `claude/feedback-ui`）：三处入口、提交窗口、提示、iPad 上离线存放和自动补交、拷贝日志。
   下面「设计稿里没有的」三处先用现成的对话框和提示，都在 `ui-feedback.js`「等设计稿」那一段，定稿以后只换那里。
+  在测试 Mac 的真窗口里点过「帮助」菜单两项、提交、登录和自动补发，发到假的 GitHub。
 
 ### 离线存放的结论
 
@@ -133,6 +134,8 @@ user-circle、device-laptop。提示里的图标是深灰，只有「登录…�
 ### 拷贝日志的结论
 
 - `http://` 的局域网地址上，WebKit 和 Chromium 都没有 `navigator.clipboard`，只能 `document.execCommand("copy")`，而且要在点按的那一下里。
+  在测试 Mac 的真窗口（WKWebView，macOS 14.5）里试过：点按里当场拷贝成功；点按以后先请求本机的日志再拷贝，被拒绝。
+  Linux 上 Playwright 的 WebKit 两种都放行，看不出区别。iPad 真机还没有试。
 - 所以按钮一出现就先向 Mac 取日志，取到了才能点，点的时候不再请求；按钮一直显示着时每分钟重新取一次。没有连着时变灰。
 - Mac 窗口里由应用自己写剪贴板（`NativeApi.copy_log`），「帮助」菜单用的也是它，页面坏了也能拷贝。
 

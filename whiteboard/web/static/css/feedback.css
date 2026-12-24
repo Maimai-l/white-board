@@ -206,6 +206,7 @@ button.feedback-thumb { cursor: zoom-in; }
   justify-content: center;
   cursor: zoom-out;
 }
+:root[data-chrome="bar"] .feedback-large { padding-top: 60px; } /* 让开红绿灯 */
 .feedback-viewer { background: rgba(0, 0, 0, .6); }
 .feedback-large img { max-width: 100%; max-height: 100%; border-radius: 8px; box-shadow: var(--shadow-3); }
 
