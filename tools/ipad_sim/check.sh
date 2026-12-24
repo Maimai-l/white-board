@@ -40,16 +40,17 @@ device() { # <名字> <机型> <系统的正则>
 run() { # <结果的名字> <设备号>
   xcrun simctl boot "$2"; booted+=("$2"); xcrun simctl bootstatus "$2" >/dev/null
   xcrun simctl install "$2" "$out/T.app"
+  : >"$out/$1.txt" # 下面一开始就读它
   SIMCTL_CHILD_WB_URL="http://127.0.0.1:$port/?role=ipad" SIMCTL_CHILD_WB_JS="$(base64 <"$here/tour.js" | tr -d '\n')" \
     perl -e 'alarm 120; exec @ARGV' xcrun simctl launch --console-pty "$2" local.whiteboard.webtest >"$out/$1.txt" 2>&1 &
   local app=$!
   local taken=0 name
   for _ in $(seq 1 400); do
-    name=$(sed -nE 's/^@@ SHOT ([a-z-]+).*/\1/p' "$out/$1.txt" 2>/dev/null | sed -n "$((taken + 1))p")
+    name=$(sed -nE 's/^@@ SHOT ([a-z-]+).*/\1/p' "$out/$1.txt" | sed -n "$((taken + 1))p")
     if [ -n "$name" ]; then
       xcrun simctl io "$2" screenshot "$out/$1-$name.png" >/dev/null 2>&1; taken=$((taken + 1))
     else
-      grep -qsE "^@@ (OK|FAIL)" "$out/$1.txt" && break; sleep .25
+      grep -qE "^@@ (OK|FAIL)" "$out/$1.txt" && break; sleep .25
     fi
   done
   xcrun simctl terminate "$2" local.whiteboard.webtest 2>/dev/null || true
