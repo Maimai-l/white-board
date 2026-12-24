@@ -9,7 +9,7 @@
 // 形状在世界坐标里生成并缓存成 Path2D，缩放和平移时直接复用。
 
 import { drawText, isText, textBBox } from "./text.js";
-import { getStrokeOutlinePoints, getStrokePoints } from "./vendor/perfect-freehand.js";
+import { getStrokePoints } from "./vendor/perfect-freehand.js";
 import { TAU, clamp } from "./util.js";
 
 export const TOOLS = {
@@ -95,128 +95,156 @@ export function pressureForFactor(factor) {
   return clamp((force * PEN_KNEE) / (1 + PEN_KNEE - force), 0, 1);
 }
 
-/**
- * 交给 perfect-freehand 的「压感」。
- *
- * 它的半径公式是 ``size * easing(0.5 - thinning * (0.5 - p))``。取 ``thinning = 1``
- * 之后这个式子塌成 ``size * p``，所以只要把 ``size`` 设成笔宽、``p`` 设成
- * 「半径 ÷ 笔宽」，算出来的半径就正好是 strokeRadius 给的那个数。
- *
- * 这样做是为了把两件事分开：粗细还是我们自己那条按 iPad 实际量程定的曲线
- * （见 strokeRadius），轮廓的形状交给 perfect-freehand。它自带的 thinning 是按
- * 「设备把 0～1 用满」写的，这台设备只报 0.003～0.13，直接用等于没有压感。
- */
-function outlinePressure(stroke, pressure) {
-  return strokeRadius(stroke.tool, stroke.w, pressure) / Math.max(stroke.w, 1e-6);
-}
+// 起笔处先丢掉多长一段（世界单位），挡落笔时一两个像素的抖动。不能按笔宽算：13 宽的笔要走满
+// 13 个单位才开始出墨，写小字时每个笔画的头都被吞掉一截。
+const START_NOISE = 1;
+// 对输入位置的平滑（perfect-freehand 的 streamline，用它的默认值），转弯处会把路径往内侧拉一点
+const OUTLINE_STREAMLINE = 0.5;
+// 路径上的点挨得比笔宽的这么多倍还近就去掉：改变不了形状，方向却乱跳
+const MIN_SPACING = 0.1;
+// 转角超过这么多（弧度）就画出笔尖转过去的圆弧；圆弧上的点最多隔这么远
+const TURN_STEP = Math.PI / 12;
+const TURN_COS = Math.cos(TURN_STEP);
 
 /**
- * 转弯的地方让笔尖转过去，而不是一下子换方向。
+ * 笔画的轮廓点列（钢笔和马克笔），结果缓存在 ``stroke._pts`` 上。
  *
- * perfect-freehand 在转弯处往两侧撑开的距离是前后两个方向插值出来的，没有归一：弯越急撑得越短，
- * 超过 90° 时补的那个圆就从旁边凸出来，看上去是一个疙瘩。这里把转角大的点原地重复几次，方向每次
- * 只转一点，每一次都按完整的半径撑开，转角外侧就是一段完整的圆弧，和苹果的钢笔一样。
- */
-function roundTurns(points) {
-  const out = [];
-  for (let i = 0; i < points.length; i++) {
-    const p = points[i];
-    out.push(p);
-    if (i === 0 || i + 1 >= points.length) continue;
-    const [ax, ay] = p.vector;
-    const [bx, by] = points[i + 1].vector;
-    const angle = Math.atan2(ax * by - ay * bx, ax * bx + ay * by);
-    const steps = Math.ceil(Math.abs(angle) / TURN_STEP - 1e-9);
-    if (steps < 2) continue;
-    for (let k = 1; k < steps; k++) {
-      const c = Math.cos((angle * k) / steps);
-      const n = Math.sin((angle * k) / steps);
-      out.push({ ...p, vector: [ax * c - ay * n, ax * n + ay * c] });
-    }
-    out.push({ ...p, vector: [bx, by] });
-  }
-  return out;
-}
-
-/**
- * 笔画的轮廓点列，由 perfect-freehand 生成，结果缓存在 ``stroke._pts`` 上。
+ * 就是圆笔尖沿路径扫过的地方：每一段往两侧各撑开一个半径，转弯的外侧补一段圆弧，两头是半圆。
+ * ``cut`` 的两位是像素橡皮切出来的平口。输入位置先由 perfect-freehand 的 getStrokePoints 平滑。
  *
- * 为什么用它而不是自己写：这套东西的值不是推出来的，是有人拿真笔反复调出来的
- * ——急转弯处补的圆帽、末端那一圈半的收尾、按 ``smoothing`` 抽掉挨得太近的轮廓点，
- * 每一条都有它的道理，自己从头写只会把这些坑再踩一遍。
+ * 轮廓以前也交给 perfect-freehand。它在转弯处往两侧撑开的距离是前后两个方向插值出来的，没有归一：
+ * 弯越急撑得越短，超过 90° 时补的那个圆就从旁边凸出来，看上去是一个疙瘩（用户 2026-12-24 说的
+ * 「毛刺」）。
  *
- * ``cut`` 的两位是像素橡皮切出来的平口，对应它的 ``start.cap`` / ``end.cap``。
- * ``simulatePressure`` 永远关掉：鼠标和手指没有压感读数，但我们在输入层已经把
- * 速度折算进压感通道了（见 input.js 的 pressureFor），不需要它再猜一遍。
+ * 为什么不会有洞：弯比笔还小的时候，内侧撑出去的点会往回走，那一小块绕向反过来，按 nonzero 填充
+ * 和正着绕的抵消，笔画里就破一个白洞。所以往回走的地方不取前后两段的平均方向，两段各撑各的，中间
+ * 经过路径上的点本身——这样每一块都是正着绕的，只会叠加，不会抵消。
  */
 export function strokeOutline(stroke) {
   if (stroke._pts) return stroke._pts;
   const flat = stroke.p;
   const input = [];
   for (let i = 0; i + 2 < flat.length; i += 3) {
-    input.push([
-      flat[i] * INK_SCALE,
-      flat[i + 1] * INK_SCALE,
-      outlinePressure(stroke, flat[i + 2]),
-    ]);
+    input.push([flat[i], flat[i + 1], strokeRadius(stroke.tool, stroke.w, flat[i + 2])]);
   }
-  const cut = stroke.cut | 0;
-  const size = Math.max(stroke.w, 0.6);
-  // 分两步调，不用 getStroke 那个一把梭的入口：它把同一个 size 同时当成「起笔处
-  // 先丢掉多长一段」和「笔有多粗」，而这两件事没关系。起笔那一段是用来挡落笔
-  // 抖动的，按笔宽算的话，13 宽的笔要走满 13 个单位才开始出墨——写小字时每个
-  // 笔画的头都被吞掉一截，手感上就是「笔动了墨没跟上」。
-  const points = getStrokePoints(input, {
-    size: START_NOISE * INK_SCALE,
-    streamline: OUTLINE_STREAMLINE,
-    last: true,
+  const near = Math.max(stroke.w, 0.6) * MIN_SPACING;
+  const path = [];
+  const smooth = getStrokePoints(input, { size: START_NOISE, streamline: OUTLINE_STREAMLINE, last: true });
+  smooth.forEach(({ point: [x, y], pressure: r }, i) => {
+    while (path.length) {
+      const [px, py, pr] = path[path.length - 1];
+      const d = Math.sqrt((x - px) * (x - px) + (y - py) * (y - py));
+      // 笔尖整个落在前一个里面的点不影响形状，反过来就是前一个不影响。留着的话两侧的边会算错：
+      // 点一下就抬起的短笔，起点粗、终点极细，常常这样
+      if (d <= pr - r) return;
+      if (d > r - pr) {
+        // 最后一个点一定留着，离它太近的让位（起点除外）
+        if (d < near && i + 1 < smooth.length) return;
+        if (d >= near || path.length === 1) break;
+      }
+      path.pop();
+    }
+    path.push([x, y, r]);
   });
-  const out = getStrokeOutlinePoints(roundTurns(points), {
-    size: size * INK_SCALE,
-    thinning: 1,
-    smoothing: OUTLINE_SMOOTHING,
-    simulatePressure: false,
-    last: true,
-    start: { cap: !(cut & 1) },
-    end: { cap: !(cut & 2) },
-  });
-  for (const q of out) {
-    q[0] /= INK_SCALE;
-    q[1] /= INK_SCALE;
-  }
-  stroke._pts = out;
-  return out;
+  return (stroke._pts = roundOutline(path, stroke.cut | 0));
 }
 
-// smoothing 决定轮廓点之间的最小间距（``(size * smoothing)²``）。它的默认值是 0.5，转角外侧的
-// 圆弧上只剩一两个点，圆弧就瘪了，所以取一半。streamline 是对输入位置的平滑，用默认值，转弯处会
-// 把路径往内侧拉一点。
-const OUTLINE_SMOOTHING = 0.25;
-const OUTLINE_STREAMLINE = 0.5;
-// 转弯时方向每次最多转多少（弧度），见 roundTurns
-const TURN_STEP = Math.PI / 9;
-// 起笔处先丢掉多长一段（世界单位）。原版拿笔宽当这个值，对笔来说太大了——
-// 落笔抖动的幅度是一两个像素，不是一个笔宽。
-const START_NOISE = 1;
-// 送进 perfect-freehand 之前先把坐标放大这么多倍，出来再缩回去。
-//
-// 它里面有一个写死的绝对常数 END_NOISE_THRESHOLD = 3：末端 3 个单位之内的轮廓点
-// 一律跳过，用来掐掉抬笔前的噪声。在它自己的坐标系里 3 很小，在我们的世界坐标里
-// 3 差不多是 13 宽的笔的半个半径——笔画末尾那一小段就没有轮廓点了，二次贝塞尔
-// 直接从更靠前的地方拐进末端的圆帽，于是先细一下再鼓个球。真机录像里量到末尾
-// 五个点的墨迹宽度从应有的 96% 一路掉到 66%。
-//
-// 放大坐标之后那个常数在我们这边相当于 0.3 个世界单位，影响就看不出来了。其他
-// 参数（size、压感折算出来的半径、smoothing 决定的最小间距）都是长度，跟着一起
-// 放大，形状不变。
-const INK_SCALE = 10;
+/** 从 ``(x, y)`` 往 ``normal`` 方向撑开 r，再转过 ``sweep`` 弧度，一路上的点（含两头）。 */
+function arc(out, [x, y, r], [nx, ny], sweep) {
+  const steps = Math.max(1, Math.ceil(Math.abs(sweep) / TURN_STEP - 1e-9));
+  for (let k = 0; k <= steps; k++) {
+    const c = Math.cos((sweep * k) / steps);
+    const s = Math.sin((sweep * k) / steps);
+    out.push([x + r * (nx * c - ny * s), y + r * (nx * s + ny * c)]);
+  }
+}
+
+/** 圆笔尖沿 ``path``（``[x, y, 半径]``）扫过的轮廓，见 strokeOutline。 */
+function roundOutline(path, cut) {
+  const n = path.length;
+  if (n === 1) {
+    const dot = [];
+    arc(dot, path[0], [1, 0], TAU);
+    return dot;
+  }
+  const length = [];
+  const side = []; // 每一段往左撑开的方向
+  for (let i = 0; i + 1 < n; i++) {
+    const dx = path[i + 1][0] - path[i][0];
+    const dy = path[i + 1][1] - path[i][1];
+    length.push(Math.sqrt(dx * dx + dy * dy));
+    side.push([-dy / length[i], dx / length[i]]);
+  }
+  const mean = [side[0]]; // 每个点前后两段的平均方向
+  const split = [false]; // 这个点前后两段各撑各的
+  for (let i = 1; i + 1 < n; i++) {
+    const [ax, ay] = side[i - 1];
+    const [bx, by] = side[i];
+    split.push(ax * bx + ay * by < TURN_COS);
+    const m = Math.sqrt((ax + bx) * (ax + bx) + (ay + by) * (ay + by)) || 1;
+    mean.push([(ax + bx) / m, (ay + by) / m]);
+  }
+  mean.push(side[n - 2]);
+  split.push(false);
+  // 撑出去的点往回走的那几段，两头都改成各撑各的。改了一头会影响旁边那段，所以查到没有为止
+  for (let again = true; again; ) {
+    again = false;
+    for (let i = 0; i + 1 < n; i++) {
+      const [sx, sy] = side[i];
+      const along = (at) => (split[at] ? 0 : (mean[at][0] * sy - mean[at][1] * sx) * path[at][2]);
+      const slip = along(i + 1) - along(i);
+      if (length[i] - Math.abs(slip) > 1e-9) continue;
+      for (const at of [i, i + 1]) {
+        if (at === 0 || at === n - 1 || split[at]) continue;
+        split[at] = true;
+        again = true;
+      }
+    }
+  }
+
+  const left = [];
+  const right = [];
+  for (let i = 0; i < n; i++) {
+    const [x, y, r] = path[i];
+    const push = (out, [nx, ny], sign) => out.push([x + nx * r * sign, y + ny * r * sign]);
+    if (!split[i]) {
+      push(left, mean[i], 1);
+      push(right, mean[i], -1);
+      continue;
+    }
+    const a = side[i - 1];
+    const b = side[i];
+    const turn = Math.atan2(a[0] * b[1] - a[1] * b[0], a[0] * b[0] + a[1] * b[1]);
+    const [inner, outer, sign] = turn > 0 ? [left, right, 1] : [right, left, -1];
+    push(inner, a, sign);
+    inner.push([x, y], [x, y]); // 写两遍，连成曲线时才真的经过这个点
+    push(inner, b, sign);
+    arc(outer, path[i], [-a[0] * sign, -a[1] * sign], turn);
+  }
+
+  const cap = (at, flatEnd, from) => {
+    const out = [];
+    if (!flatEnd) arc(out, path[at], from, -Math.PI);
+    else {
+      // 平口：两个角各写两遍，角才是尖的
+      const [x, y, r] = path[at];
+      for (const sign of [1, 1, -1, -1]) out.push([x + from[0] * r * sign, y + from[1] * r * sign]);
+    }
+    return out;
+  };
+  const last = side[n - 2];
+  return [
+    ...left,
+    ...cap(n - 1, cut & 2, last),
+    ...right.reverse(),
+    ...cap(0, cut & 1, [-side[0][0], -side[0][1]]),
+  ];
+}
 
 /**
  * 把轮廓点列画成闭合路径：二次贝塞尔穿过相邻两点的中点，顶点当控制点。
  *
- * 这就是 perfect-freehand README 里 getSvgPathFromStroke 那条 ``Q`` 加一串 ``T``
- * 展开之后的样子——``T`` 的控制点是上一个控制点关于端点的反射，推一遍就会发现
- * 第 i 段的控制点正好是第 i 个轮廓点。这里直接调 quadraticCurveTo，不拼字符串。
+ * 路径上的点隔得远时（笔走得快），连出来的是曲线，不是看得出来的折线。
  */
 function quadPath(path, pts) {
   const len = pts.length;
@@ -430,11 +458,8 @@ export function clearStrokeCache(stroke) {
 /**
  * 笔画的可填充路径，每条各填一次（nonzero）。钢笔和马克笔只有一条，荧光笔往回折几次就多几条。
  *
- * 钢笔自己写过两版：先是两侧各算一条斜接偏移线接成闭合回路，采样比笔粗密的时候内侧偏移点会折回去
- * 自交，nonzero 下自交出来的小环算 0，笔画里破白洞；后来改成「相邻两点画两圆凸包、逐段求并」，
- * 白洞没有了，但中心线还是折线，笔走得快时一眼能看出是直线拼出来的。轮廓交给 perfect-freehand 之后
- * 这两件事都不用自己管。荧光笔用的是后一种：路径先平滑、再按看不出来的误差抽稀，又是大块的浅色，
- * 折线看不出来。
+ * 钢笔不用「相邻两点画两圆凸包、逐段求并」：中心线是折线，笔走得快时一眼能看出是直线拼出来的。
+ * 荧光笔可以：抽稀的误差看不出来，又是大块的浅色。
  */
 export function strokePaths(stroke) {
   if (stroke._path) return stroke._path;

@@ -36,19 +36,12 @@ HIGHLIGHT_MIN_ALPHA = 0.3
 QUANT = 4  # 坐标网格：1/4 pt
 
 
-# 交给 perfect-freehand 的两个参数和转弯时方向每次最多转多少，必须和 stroke.js 的
-# OUTLINE_SMOOTHING / OUTLINE_STREAMLINE / TURN_STEP 一致。
-OUTLINE_SMOOTHING = 0.25
-OUTLINE_STREAMLINE = 0.5
-TURN_STEP = math.pi / 9
-# 起笔处先丢掉多长一段（世界单位）。必须和 stroke.js 的 START_NOISE 一致。
+# 轮廓的几个常数，必须和 stroke.js 的同名常数一致，为什么这么取写在那边。
 START_NOISE = 1.0
-# 送进 perfect-freehand 之前把坐标放大这么多倍，出来再缩回去。它里面有一个写死的
-# 绝对常数 END_NOISE_THRESHOLD = 3（末端三个单位之内的轮廓点一律跳过），在我们的
-# 世界坐标里那差不多是 13 宽的笔的半个半径，笔画末尾会先细一下再鼓个球。放大之后
-# 它相当于 0.3 个世界单位。必须和 stroke.js 的 INK_SCALE 一致。
-INK_SCALE = 10.0
-
+OUTLINE_STREAMLINE = 0.5
+MIN_SPACING = 0.1
+TURN_STEP = math.pi / 12
+TURN_COS = math.cos(TURN_STEP)
 
 # 荧光笔的扁笔尖，必须和 stroke.js 的同名常数一致，尺寸怎么来的写在那边。
 NIB_THICKNESS = 0.26
@@ -132,40 +125,106 @@ def outline_points(
     points: Sequence[Tuple[float, float, float]], tool: str, width: float, cut: int = 0
 ) -> List[Tuple[float, float]]:
     """笔画的轮廓点列，和 stroke.js 的 strokeOutline 一样；两边都对着 tests/fixtures/outlines/ 的标准样例测。"""
-    half = max(width, 0.6)
-    pts = [(x * INK_SCALE, y * INK_SCALE, radius(tool, width, pr) / max(width, 1e-6)) for x, y, pr in points]
-    path = freehand.get_stroke_points(pts, size=START_NOISE * INK_SCALE, streamline=OUTLINE_STREAMLINE, last=True)
-    outline = freehand.get_stroke_outline_points(
-        _round_turns(path),
-        size=half * INK_SCALE,
-        thinning=1.0,
-        smoothing=OUTLINE_SMOOTHING,
-        cap_start=not cut & 1,
-        cap_end=not cut & 2,
-        last=True,
-    )
-    return [(x / INK_SCALE, y / INK_SCALE) for x, y in outline]
+    near = max(width, 0.6) * MIN_SPACING
+    raw = [(x, y, radius(tool, width, pr)) for x, y, pr in points]
+    smooth = freehand.get_stroke_points(raw, size=START_NOISE, streamline=OUTLINE_STREAMLINE, last=True)
+    path: List[Tuple[float, float, float]] = []
+    for i, p in enumerate(smooth):
+        (x, y), r = p.point, p.pressure
+        last = i + 1 == len(smooth)
+        keep = True
+        while path:
+            px, py, pr = path[-1]
+            d = math.sqrt((x - px) * (x - px) + (y - py) * (y - py))
+            if d <= pr - r:
+                keep = False
+                break
+            if d > r - pr:
+                if d < near and not last:
+                    keep = False
+                    break
+                if d >= near or len(path) == 1:
+                    break
+            path.pop()
+        if keep:
+            path.append((x, y, r))
+    return _round_outline(path, cut)
 
 
-def _round_turns(points: List[freehand.StrokePoint]) -> List[freehand.StrokePoint]:
-    """转弯的地方原地重复几次、方向每次转一点，转角外侧是完整的圆弧。和 stroke.js 的 roundTurns 相同。"""
-    out: List[freehand.StrokePoint] = []
-    for i, p in enumerate(points):
-        out.append(p)
-        if i == 0 or i + 1 >= len(points):
+def _outline_arc(out: List, point, normal, sweep_by: float) -> None:
+    (x, y, r), (nx, ny) = point, normal
+    steps = max(1, math.ceil(abs(sweep_by) / TURN_STEP - 1e-9))
+    for k in range(steps + 1):
+        c, s = math.cos(sweep_by * k / steps), math.sin(sweep_by * k / steps)
+        out.append((x + r * (nx * c - ny * s), y + r * (nx * s + ny * c)))
+
+
+def _round_outline(path: List[Tuple[float, float, float]], cut: int) -> List[Tuple[float, float]]:
+    """圆笔尖沿 ``path``（``(x, y, 半径)``）扫过的轮廓，和 stroke.js 的 roundOutline 逐句对应。"""
+    n = len(path)
+    if n == 1:
+        dot: List[Tuple[float, float]] = []
+        _outline_arc(dot, path[0], (1.0, 0.0), 2 * math.pi)
+        return dot
+    length, side = [], []
+    for a, b in zip(path, path[1:]):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        d = math.sqrt(dx * dx + dy * dy)
+        length.append(d)
+        side.append((-dy / d, dx / d))
+    mean, split = [side[0]], [False]
+    for i in range(1, n - 1):
+        (ax, ay), (bx, by) = side[i - 1], side[i]
+        split.append(ax * bx + ay * by < TURN_COS)
+        m = math.sqrt((ax + bx) * (ax + bx) + (ay + by) * (ay + by)) or 1.0
+        mean.append(((ax + bx) / m, (ay + by) / m))
+    mean.append(side[n - 2])
+    split.append(False)
+
+    def along(at: int, sx: float, sy: float) -> float:
+        return 0.0 if split[at] else (mean[at][0] * sy - mean[at][1] * sx) * path[at][2]
+
+    again = True
+    while again:
+        again = False
+        for i in range(n - 1):
+            slip = along(i + 1, *side[i]) - along(i, *side[i])
+            if length[i] - abs(slip) > 1e-9:
+                continue
+            for at in (i, i + 1):
+                if at not in (0, n - 1) and not split[at]:
+                    split[at] = again = True
+
+    left: List[Tuple[float, float]] = []
+    right: List[Tuple[float, float]] = []
+    for i, (x, y, r) in enumerate(path):
+
+        def push(out, normal, sign):
+            out.append((x + normal[0] * r * sign, y + normal[1] * r * sign))
+
+        if not split[i]:
+            push(left, mean[i], 1)
+            push(right, mean[i], -1)
             continue
-        (ax, ay), (bx, by) = p.vector, points[i + 1].vector
-        angle = math.atan2(ax * by - ay * bx, ax * bx + ay * by)
-        steps = math.ceil(abs(angle) / TURN_STEP - 1e-9)
-        if steps < 2:
-            continue
-        vectors = []
-        for k in range(1, steps):
-            c, n = math.cos(angle * k / steps), math.sin(angle * k / steps)
-            vectors.append((ax * c - ay * n, ax * n + ay * c))
-        for vector in [*vectors, (bx, by)]:
-            out.append(freehand.StrokePoint(p.point, p.pressure, vector, p.distance, p.running_length))
-    return out
+        a, b = side[i - 1], side[i]
+        turn = math.atan2(a[0] * b[1] - a[1] * b[0], a[0] * b[0] + a[1] * b[1])
+        inner, outer, sign = (left, right, 1) if turn > 0 else (right, left, -1)
+        push(inner, a, sign)
+        inner += [(x, y), (x, y)]
+        push(inner, b, sign)
+        _outline_arc(outer, path[i], (-a[0] * sign, -a[1] * sign), turn)
+
+    def cap(at: int, flat: int, normal) -> List[Tuple[float, float]]:
+        out: List[Tuple[float, float]] = []
+        if not flat:
+            _outline_arc(out, path[at], normal, -math.pi)
+        else:
+            x, y, r = path[at]
+            out = [(x + normal[0] * r * sign, y + normal[1] * r * sign) for sign in (1, 1, -1, -1)]
+        return out
+
+    start = (-side[0][0], -side[0][1])
+    return left + cap(n - 1, cut & 2, side[n - 2]) + right[::-1] + cap(0, cut & 1, start)
 
 
 # ------------------------------------------------------------- 荧光笔的扁笔尖
