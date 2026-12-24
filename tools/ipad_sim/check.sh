@@ -38,7 +38,7 @@ device() { # <名字> <机型> <系统的正则>
   echo "$id"
 }
 run() { # <结果的名字> <设备号>
-  xcrun simctl boot "$2"; booted+=("$2"); xcrun simctl bootstatus "$2" >/dev/null
+  xcrun simctl bootstatus "$2" -b >/dev/null; booted+=("$2")
   xcrun simctl install "$2" "$out/T.app"
   : >"$out/$1.txt" # 下面一开始就读它
   SIMCTL_CHILD_WB_URL="http://127.0.0.1:$port/?role=ipad" SIMCTL_CHILD_WB_JS="$(base64 <"$here/tour.js" | tr -d '\n')" \

@@ -233,17 +233,22 @@
 
 ## 笔画轮廓
 
-每条笔画渲染为一个填充的闭合轮廓，轮廓由 perfect-freehand 根据笔画的采样点、线宽和压感生成。
+每条笔画是一块填充的形状，由笔画的采样点、线宽和压感算出。形状以苹果 PencilKit 的笔为准，`tools/pencilkit` 可以把两者并排画出来。
+
+| 工具 | 笔尖 | 形状 |
+| --- | --- | --- |
+| `pen`、`marker` | 圆形 | 一条闭合轮廓（`strokeOutline`） |
+| `highlighter` | 竖直的扁笔尖，高 `w`，宽 0.26 `w` | 笔尖扫过的区域，由凸多边形组成（`strokeSweep`） |
 
 | 用途 | 实现 |
 | --- | --- |
-| 屏幕 | `packages/inksync/inksync/web/vendor/perfect-freehand.js`（perfect-freehand 1.2.3，未经修改的 ESM 构建），由 `stroke.js` 调用 |
-| 导出 | `whiteboard/freehand.py`，Python 移植版本，供服务端的 `/api/export/{board_id}` 使用 |
+| 屏幕 | `packages/inksync/inksync/web/stroke.js` |
+| 导出 | `whiteboard/inkpdf.py`，供服务端的 `/api/export/{board_id}` 使用 |
 
-两份实现必须生成完全相同的轮廓点。`tests/test_outline_parity.py::test_python_outline_matches_perfect_freehand` 使用真机录制的笔画逐点比对，容差为 1e-9。
+两份实现必须生成完全相同的点。`tests/test_outline_parity.py` 将两者互相比对，并与 `tests/fixtures/outlines/samples.json` 中的样例比对。
 
 > **警告**
-> 修改仓库中的 perfect-freehand 文件或 `freehand.py` 之后，须运行 `test_python_outline_matches_perfect_freehand`。
+> 修改 `stroke.js` 或 `inkpdf.py` 的轮廓代码之后，须运行 `tests/test_outline_parity.py`。
 
 ### 工具属性
 
@@ -251,19 +256,21 @@
 | --- | --- | --- | --- |
 | `pen` | 1 | 1 | 是 |
 | `marker` | 1 | 2.6 | 否 |
-| `highlighter` | 0.3 | 6 | 否 |
+| `highlighter` | 0.3～0.8 | 6 | 否 |
 
 线宽倍数在落笔时计入，保存的 `w` 已包含该倍数。
 
+荧光笔的不透明度取决于颜色：浅色为 0.8，颜色越深越低，黑色为 0.3（`inkAlpha`、`ink_alpha`）。荧光笔与下方内容混合时，每个通道取两者中较深的值（`darken`，PDF 中为 `/Darken`），因此黑色字迹保持黑色。深色纸上取较浅的值（`lighten`、`/Lighten`）。含 PDF 的白板按每一页自己的纸色处理，PDF 页按浅色处理。
+
 ### 压感与粗细
 
-每个采样点的半径由本项目自己的压感曲线计算，不使用 perfect-freehand 的 `thinning`。
+每个采样点的半径由压感曲线计算。
 
 ```text
 half   = max(0.3, w / 2)
 force  = p · (1 + KNEE) / (p + KNEE)                        p 限制在 0～1
 radius = half · (FLOOR + (1 − FLOOR) · force^GAMMA)          钢笔
-radius = half                                                马克笔、荧光笔
+radius = half                                                马克笔
 ```
 
 | 常数 | 值 | 定义位置 |
@@ -274,41 +281,56 @@ radius = half                                                马克笔、荧光�
 
 该曲线按 iPad Safari 的实际读数设计：iPad Safari 报告的压感大致在 0.003～0.13 之间，而不是完整的 0～1。鼠标和手指没有压感读数，输入层将移动速度换算为压感值（`input.js` 的 `pressureFor`，`stroke.js` 的 `pressureForFactor`）。
 
-### 轮廓参数
+### 路径
 
-| 参数 | 值 | 说明 |
+两种笔尖沿同一条路径移动，路径由保存的采样点得出（`pathOf`、`_path_of`）：
+
+1. 起笔处与第一个点的距离小于 `START_NOISE` 的点去掉。
+2. 除第一个和最后一个点外，每个点取自身和前后两点的加权平均（1:2:1），移动距离不超过 `MAX_NUDGE`。半径按同样的方法平均。
+
+| 常数 | 值 | 说明 |
 | --- | --- | --- |
-| `size` | `max(w, 0.6)` | 线宽 |
-| 传入的压感 | `radius / w` | `thinning` 为 1 时，perfect-freehand 的半径公式化简为 `size × 压感`，结果等于 `radius`。 |
-| `thinning` | 1 | 粗细完全由上文的压感曲线决定。 |
-| `smoothing` | 0.5 | 轮廓点之间的最小间距为 `(size × smoothing)²`。 |
-| `streamline` | 0.5 | 对输入位置的平滑。 |
-| `simulatePressure` | false | 速度已换算进压感值。 |
-| `start.cap` / `end.cap` | 由 `cut` 决定 | 切口端不画圆头，见[切口端（cut）](#切口端cut)。 |
-| 起笔阈值（`START_NOISE`） | 1 个世界单位 | 起笔处丢弃的长度。 |
-| 坐标放大倍数（`INK_SCALE`） | 10 | 调用前坐标与长度乘以 10，调用后除以 10。 |
+| `START_NOISE` | 1 个世界单位 | 起笔处丢弃的长度。 |
+| `MAX_NUDGE` | 0.5 个世界单位 | 平滑时一个点最多移动的距离。 |
 
-程序分别调用 `getStrokePoints` 和 `getStrokeOutlinePoints`，不使用 `getStroke`，使起笔阈值（1 个世界单位）与线宽无关。
+### 圆笔尖
 
-`INK_SCALE` 将 perfect-freehand 中固定的 `END_NOISE_THRESHOLD = 3` 的作用范围缩小到 0.3 个世界单位，笔画末端因此保留轮廓点，不会在末端圆头之前变细。
+轮廓是以每个点的半径为半径的圆沿路径移动时覆盖的区域。
+
+- 一个点的圆在相邻点的圆之内，或者与相邻点的距离小于 `MIN_SPACING`（0.2 个世界单位，细笔为线宽的十分之一）时，去掉该点。
+- 每个点沿相邻两段的平均方向向两侧各偏移一个半径。
+- 路径转角超过 `TURN_STEP`（π/12），或者偏移后的点会往回走时，前后两段分别偏移：外侧补一段圆弧，内侧经过路径点本身。这样轮廓的每一部分绕向相同，按 nonzero 规则填充不会出现空洞。
+- 两端为半圆；`cut` 标出的一端为平口，见[切口端（cut）](#切口端cut)。
+
+### 扁笔尖
+
+荧光笔的笔尖是竖直的圆角矩形，不随笔的方位角转动。
+
+| 常数 | 值 | 说明 |
+| --- | --- | --- |
+| `NIB_THICKNESS` | 0.26 | 笔尖的宽，相对于 `w`。 |
+| `NIB_CORNER` | 0.07 | 圆角半径，相对于 `w`。 |
+| `SWEEP_TOLERANCE` | 1/250 | 抽稀后的路径与原路径的最大偏差，相对于 `w`。 |
+
+路径的每一段加入笔尖在两端位置的凸包。笔画在水平方向折返时开始新的一层，单独填充，因此重复涂过的地方颜色更深，与真实的荧光笔一致。
 
 > **注意**
-> `START_NOISE`、`INK_SCALE`、`OUTLINE_SMOOTHING`、`OUTLINE_STREAMLINE` 在 `stroke.js` 和 `inkpdf.py` 中必须取相同的值。
+> 上述常数在 `stroke.js` 和 `inkpdf.py` 中必须取相同的值，由 `tests/test_docs.py` 检查。
 
 ### 输入过滤
 
-采样点进入轮廓计算之前，输入层会去掉可能使笔画末端变形的采样点。
+采样点进入轮廓计算之前，输入层会去掉只含抖动的采样点。
 
 | 规则 | 值 | 代码 |
 | --- | --- | --- |
-| 采样点之间的最小间距 | 1.2 个屏幕像素，**并且**不小于笔半宽的 12 % | `input.js` 的 `MIN_STEP_PX`、`MIN_STEP_RATIO` |
-| 抬笔时去掉的末尾采样点 | 与最后一个点的距离小于笔半宽 30 % 的采样点 | `input.js` 的 `TAIL_SETTLE`、`trimSettledTail` |
+| 采样点之间的最小间距 | 1.2 个屏幕像素 | `input.js` 的 `MIN_STEP_PX` |
+| 抬笔时去掉的末尾采样点 | 与最后一个点的距离小于笔半宽 30 %、且不超过 1.5 个屏幕像素的采样点 | `input.js` 的 `TAIL_SETTLE`、`TAIL_SETTLE_PX`、`trimSettledTail` |
 
 ### 路径构造
 
-轮廓点连成一条闭合路径：每段是二次贝塞尔曲线，经过相邻两点的中点，以轮廓点为控制点。
+圆笔尖的轮廓点连成一条闭合路径：每段是二次贝塞尔曲线，经过相邻两点的中点，以轮廓点为控制点。
 
-该路径即 perfect-freehand README 中的 `Q` + `T` 路径；第 *i* 段的控制点是第 *i* 个轮廓点，因此 `stroke.js` 直接调用 `quadraticCurveTo`（`quadPath`）。
+第 *i* 段的控制点是第 *i* 个轮廓点（`quadPath`）。
 
 PDF 不支持二次曲线。`inkpdf.py` 将每段精确转换为三次曲线：
 
@@ -317,7 +339,7 @@ C1 = P0 + 2/3 · (Q − P0)
 C2 = P2 + 2/3 · (Q − P2)
 ```
 
-每条笔画按 nonzero 规则一次填充。一次填充使半透明荧光笔在自身重叠处保持均匀的不透明度。
+钢笔和马克笔的笔画按 nonzero 规则一次填充。荧光笔的笔画每层填充一次。
 
 ## 切口端（cut）
 
@@ -585,7 +607,7 @@ PDF 导出将笔迹作为新的内容流追加到每一页，原有的内容流�
 | 分页 | 按笔画包围盒的中心归页。落在页间空隙中的笔画归入最近的一页。 |
 | 轮廓 | 与屏幕相同的轮廓，用全部采样点生成（不抽稀，抽稀会让轮廓偏离屏幕上的样子），处理 `cut` 和遮罩，每条笔画一次 nonzero 填充。 |
 | 坐标 | 取整到 1/4 pt 的整数，再用 `cm` 缩放回原尺寸。 |
-| 不透明度 | `/ExtGState` 中的 `/WBa<百分比>` 条目，设置 `ca` 和 `CA`。 |
+| 不透明度和混合 | `/ExtGState` 中的条目，设置 `ca`、`CA` 和 `BM`：`/WBn<百分比>` 直接盖上去（`Normal`）；荧光笔用 `/WBd<百分比>`（`Darken`），画在深色纸上时用 `/WBl<百分比>`（`Lighten`）。1.3.2 及以前用 `/WBa<百分比>`，只设置 `ca` 和 `CA`。 |
 | 页面内容 | `/Contents` 改为数组：`q`、原有内容流、`Q`、笔迹内容流。 |
 | 原内容没有收拾干净 | 原内容没有收尾的，在笔迹前面补上：`Q`、`ET`、`EMC`，画了一半没有显示的路径补 `n`。多余的 `Q` 后面不再画东西时，在最前面多垫一个 `q`。说不准结束时是什么状态的（多余的 `Q` 后面还画了东西、字符串没写完、内嵌图片找不到结尾、压缩的数据坏了），原内容包成一个表单（Form XObject，`/WBpage`），页面资源保留，笔迹接在后面；包起来的页，无障碍标签读不到里面的文字。代码：`whiteboard/pagecontent.py`。 |
 | 笔迹下面的批注和表单域 | 阅读器把批注画在页面内容上面，会盖住写在页面内容里的笔迹。笔迹碰到的（按画出来的形状算，不按包围盒）可见批注，外观先画进页面（`/WBan<对象编号>`，页面上已有这个名字时后面加 `_`），笔迹接在后面。叠在这种批注下面、重叠超过 1 pt 的批注也按原来的先后画进去，不然它们会反过来盖住它。批注本身留在文件里，外观换成空的，并设为隐藏；附了话（`/Contents`）或有回复的不隐藏。表单域填的值保留。没有外观的表单域，以及文件带 `/NeedAppearances` 时的所有表单域，用 pdfium 按填的值生成的外观。屏幕上不画的表单域（带 Invisible 标志、文件里没有 AcroForm、没有写类型、勾选框和单选没有有效的 `/AS`），笔迹碰到时不画进页面，只设为隐藏。链接、便笺、附件、别的没有外观的批注，以及其余的批注都不变；自己给它们画外观的阅读器仍会画在笔迹上面。代码：`whiteboard/annots.py`。 |

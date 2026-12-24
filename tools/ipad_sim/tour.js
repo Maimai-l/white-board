@@ -38,6 +38,23 @@ whiteboard.open(doc.id);
 await until(() => whiteboard.net.joined && q("#topleft").textContent.includes("ipad-sim"), "文档板");
 await nap(1500);
 await step("editor", () => {});
+// 荧光笔盖在黑字上：看字有没有变淡，写着的时候（highlighting）和抬笔以后（highlighted）颜色一不一样
+const pen = (type, x, y) => whiteboard.input.stage.dispatchEvent(new PointerEvent(type, {
+  clientX: x, clientY: y, pointerType: "pen", pointerId: 7, isPrimary: true, pressure: type === "pointerup" ? 0 : 0.05,
+  buttons: type === "pointerup" ? 0 : 1, bubbles: true, cancelable: true,
+}));
+await step("highlighting", async () => {
+  pen("pointerdown", 180, 170);
+  for (let i = 1; i <= 60; i++) pen("pointermove", 180 + i * 6, i % 12 < 6 ? 170 + (i % 6) * 40 : 370 - (i % 6) * 40);
+  pen("pointerup", 540, 170);
+  q('#pk-host [data-tool="marker"]').click();
+  for (const y of [200, 280, 360]) {
+    pen("pointerdown", 150, y);
+    for (let x = 156; x <= 600; x += 6) { pen("pointermove", x, y + Math.sin(x / 60) * 6); if (x % 60 === 0) await nap(16); }
+    if (y !== 360) pen("pointerup", 600, y);
+  }
+});
+await step("highlighted", () => { pen("pointerup", 600, 360); q('#pk-host [data-tool="pen"]').click(); });
 await step("more", async () => { q('#pk-host button[data-act="more"]').click(); await node("#pk-host .pk-pop[data-open] .more"); });
 await step("feedback", async () => { (await named(".more-row", "提交反馈")).click(); await node(".feedback-dialog"); });
 await step("export", async () => {
@@ -56,4 +73,6 @@ await step("board-menu", async () => {
 });
 await step("new-board", async () => { escape(); await nap(600); q(".lib-new").click(); await node(".lib-new-panel"); });
 await step("settings", async () => { escape(); await nap(600); (await named(".lib-side .lib-nav", "设置")).click(); });
+// 下一台打开的是同一块白板，写过的要撤掉
+for (let i = 0; i < 4; i++) { whiteboard.undo(); await nap(200); }
 return JSON.stringify(states);

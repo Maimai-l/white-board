@@ -648,10 +648,10 @@ def test_whole_board_pdf_is_one_page_the_size_of_the_ink(tmp_path):
 
 
 def solid(prefix, x, y, color, size=3000):
-    """一大块实心墨迹（最粗的笔一行挨一行）：缩到很小也看得出颜色。"""
+    """一大块实心墨迹（最粗的笔一行压着一行，中间不留缝）：缩到很小也看得出颜色。"""
     return [
-        line(f"{prefix}{r}", x, y + r * 80, x + size, y + r * 80, color=color, width=96.0, steps=4)
-        for r in range(size // 80 + 1)
+        line(f"{prefix}{r}", x, y + r * 40, x + size, y + r * 40, color=color, width=96.0, steps=4)
+        for r in range(size // 40 + 1)
     ]
 
 
