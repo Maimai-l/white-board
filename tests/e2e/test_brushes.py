@@ -9,8 +9,8 @@ import math
 
 import pytest
 
-from e2e.screen import count
-from e2e.support import wait_strokes
+from e2e.screen import count, shot
+from e2e.support import open_mac, wait_strokes
 from e2e.test_export_matches_screen import stroke
 from e2e.test_export_pens_on_screen import exported, on_screen, paper, pick, pressed_stroke
 
@@ -94,6 +94,26 @@ def test_the_highlighter_has_a_flat_upright_nib(sheet):
     once, twice = image.getpixel((250, 150)), image.getpixel((250, 303))
     assert twice[2] < once[2] - 15, (once, twice)
     assert near(twice, YELLOW, 20), twice
+
+
+def test_highlighting_on_dark_paper(browser, server):
+    """嵌入白板的应用可以用深色纸：荧光笔要看得见，白字照样是白的，正在涂的时候和抬笔以后一样。"""
+    mac = open_mac(browser, server.port)
+    mac.evaluate("() => __t.setPaper('#1c1c1e')")
+    mac.wait_for_function("() => whiteboard.state.meta.background.paper === '#1c1c1e'")
+    pick(mac, "荧光笔")
+    mac.mouse.move(400, 400)
+    mac.mouse.down()
+    mac.mouse.move(700, 400, steps=30)
+    mac.wait_for_function("() => whiteboard.renderer.liveStrokes.size > 0")
+    writing = shot(mac).getpixel((500, 400))
+    mac.mouse.up()
+    wait_strokes(mac, 1)
+    pick(mac, "钢笔")
+    mac.mouse.move(600, 650)
+    after = shot(mac).getpixel((500, 400))
+    assert after[0] > 180 and after[1] > 140, after
+    assert near(writing, after), (writing, after)
 
 
 def away(x, y, corners):

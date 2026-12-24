@@ -1,6 +1,7 @@
 # 踩过的坑：文字、墨迹和导出
 
-- **送进 perfect-freehand 的点不能抽稀**，它输出的轮廓也不能抽稀（是贝塞尔控制点）。
+- **钢笔和马克笔的点不能抽稀**，轮廓也不能抽稀（是贝塞尔控制点）。粗笔的采样点也不能按笔宽丢：往回折的尖端会缺一块。
+- **两种语言各算一份的几何，遇到「差不多一样大」要留余量再比**：并列时留哪个全看浮点误差，两边会选得不一样。
 - **Pillow 的 `ImageDraw.polygon` 按 even-odd 填充**：要 nonzero 交给 pdfium 画（inkraster.py）。
 - **导出的字和屏幕用同一个字体**：Linux 上 Chrome 把 `sans-serif` 当 Arial（Liberation Sans），textpdf 照 Chrome 找；Mac 上都是苹方。
 - **苹方是按 CID 编号的 CFF**：截子集后 CID 和字形序号对不上，pdfium（导出 PNG、Chrome 打开 PDF）拿 CID 当字形序号，

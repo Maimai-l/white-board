@@ -577,7 +577,7 @@ dns-sd -L "<服务名>" _whiteboard._tcp          # TXT 记录包含 host、port
 ### 10.2 基本要求
 
 - 在 WKWebView 上方添加一个透明的原生图层，只绘制正在书写的那一笔（包括预测部分）。抬笔后，这一笔交给网页正式绘制，原生图层清空。
-- 原生图层绘制的轮廓必须与网页 `stroke.js` 绘制的轮廓一致，否则抬笔时墨迹会发生位移。为此需要把 perfect-freehand 和 `stroke.js` 的轮廓计算移植到 Swift，并逐点比对。`whiteboard/freehand.py` 和 `tests/test_docs.py` 已用同样的方法保证 Python 移植与原版逐点一致。
+- 原生图层绘制的轮廓必须与网页 `stroke.js` 绘制的轮廓一致，否则抬笔时墨迹会发生位移。为此需要把 `stroke.js` 的轮廓计算移植到 Swift，并逐点比对。Python 一侧的 `whiteboard/inkpdf.py` 和 `tests/test_outline_parity.py` 已采用同样的方法。
 - 第二阶段的详细需求在启动时另行编写。
 
 ## 11. 不在本次范围内

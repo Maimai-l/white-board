@@ -21,7 +21,7 @@ Whiteboard is a Mac app that serves a handwriting board to the local network. Th
 ## Features
 
 - **Real-time sync over the LAN.** The Mac serves the page and stores the boards; any device on the network opens the page in a browser and writes.
-- **Vector ink.** Strokes are stored as points, not images. A 500-point stroke is usually under 2 KB. Outlines are drawn with [perfect-freehand](https://github.com/steveruizok/perfect-freehand).
+- **Vector ink.** Strokes are stored as points, not images. A 500-point stroke is usually under 2 KB.
 - **Apple Pencil input.** Pressure and tilt set the pen width, the palm is ignored while the Pencil is down, and fingers pan and zoom unless finger drawing is on.
 - **Ruler on the iPad.** Turn it on in the tool picker, move and rotate it with two fingers, and draw straight lines along its edge with the Pencil. The ruler stays on the iPad; the lines sync.
 - **Shape recognition.** With it turned on, a stroke whose pen stays still for half a second at the end becomes a straight line; one undo brings back the handwriting. It is off by default and turned on per device next to finger drawing.
@@ -266,7 +266,7 @@ Background blur is turned off while a stroke is in progress. The tool picker is 
 | Finger (finger drawing on) | One finger draws; two fingers pan and zoom. A stroke just started is withdrawn when a second finger lands. The setting is remembered on the device. |
 | Palm | Ignored while the Pencil is down and for 0.5 s after it lifts. Movement from a palm that landed before the Pencil is undone when the Pencil lands. |
 
-- The pen varies its width with pressure and tilt. The marker and the highlighter have a uniform width; the highlighter is translucent.
+- The pen varies its width with pressure and tilt. The marker has a uniform width. The highlighter has a flat, upright nib: horizontal lines are wide and vertical ones thin, going over the same place again is darker, and the writing under it is not faded.
 - The pressure curve fits the range an iPad reports: a whole line of handwriting falls between 0 and 0.13. See [docs/format.md](docs/format.md).
 - The page suppresses Safari's text selection, lookup and long-press gestures on the canvas, which otherwise take over fast strokes.
 - Text fields (board names, search, folder names) accept typing normally.
@@ -765,7 +765,6 @@ whiteboard/
   inkraster.py  ink drawn into images (PNG export, image documents)
   pagination.py automatic page frames for export
   export.py     paged export: selected pages as PDF, a ZIP of PNG files or one PNG
-  freehand.py   Python port of perfect-freehand, for export
   profile.py    .mobileconfig and icon generation (PNG written in pure Python)
   netinfo.py, codec.py   point to the modules of the same name in inksync (old import paths)
   ipadshell.py  the shell's install page, version endpoint and IPA download
