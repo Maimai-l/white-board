@@ -28,7 +28,7 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from whiteboard.config import Config
 from whiteboard.hub import Hub
-from whiteboard.server import create_app
+from whiteboard.server import HUB_KEY, create_app
 from whiteboard.store import FILE_VERSION, BoardStore
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -324,22 +324,151 @@ def test_a_document_is_not_deleted_while_the_other_version_needs_its_original(ch
     assert originals(store) == [meta["id"]] and store.core.board_path(meta["id"]).exists()
 
 
-def test_a_board_trashed_while_its_file_was_away_leaves_nothing_behind(tmp_path):
-    """文件不在的时候移进回收站，文件原样回来，再清空回收站：没有人在别处改过，不多出一块。"""
+@pytest.mark.parametrize("opened", [True, False])
+def test_a_board_whose_file_is_away_is_not_changed_only_in_the_list(tmp_path, opened):
+    """文件不在的时候改名、移进回收站都写不进去：要说没改成，不能只改列表，文件一回来又变回去。"""
 
     async def main():
         store = BoardStore(tmp_path)
         board = store.create_board("线性代数", make_current=False)["id"]
         path = store.core.board_path(board)
         store.save_board(store.get_meta(board), [stroke("s1")])
-        hub, away = Hub(store), path.with_suffix(".away")
+        hub, away = Hub(store, autosave=0.01), path.with_suffix(".away")
         path.rename(away)
-        await hub.core.load(board)
-        assert await hub.trash_board(board)
+        if opened:
+            await hub.core.load(board)
+        assert not await hub.rename_board(board, "改了名")
+        assert not await hub.trash_board(board)
+        assert store.get_meta(board)["name"] == "线性代数" and not hub.is_trashed(board)
         away.rename(path)
+        hub.core.start()
+        while not await hub.trash_board(board):
+            await asyncio.sleep(0.01)
         assert await hub.empty_trash() == 1
         assert not [m["name"] for m in store.list_metas() if "线性代数" in m["name"]] and not path.exists()
+        await hub.stop()
         store.core.close()
+
+    asyncio.run(asyncio.wait_for(main(), 20))
+
+
+@pytest.mark.parametrize("change", ["rename", "delete"])
+@pytest.mark.parametrize("others", [0, 1])
+def test_a_folder_keeps_the_board_whose_file_is_away(tmp_path, change, others):
+    """文件夹改名、删除时有一块白板的文件不在：它留在原来的文件夹里，文件夹也留着，重启后还是这样。
+    别的白板照常改；一块都改不了就什么也不变。"""
+
+    async def main():
+        async with running(tmp_path) as client:
+            hub = client.app[HUB_KEY]
+            hub.create_folder("数学")
+            away = (await hub.create_board(folder="数学", name="甲"))["id"]
+            for index in range(others):
+                await hub.create_board(folder="数学", name=f"乙{index}")
+            await hub.core.flush()
+            hub.core.forget(away)
+            aside = tmp_path / "aside"
+            path = hub.store.core.board_path(away)
+            path.rename(aside)
+            if change == "rename":
+                assert await hub.rename_folder("数学", "高数") is bool(others)
+                wanted = {"高数": others, "数学": 1} if others else {"数学": 1}
+            else:
+                assert await hub.delete_folder("数学") is bool(others)
+                wanted = {"数学": 1}
+            assert shown(hub) == wanted
+            aside.rename(path)
+        async with running(tmp_path) as client:
+            assert shown(client.app[HUB_KEY]) == wanted
+
+    def shown(hub):
+        payload = hub.boards_payload()
+        inside = [board["data"].get("folder") for board in payload["boards"]]
+        return {name: inside.count(name) for name in payload["folders"]}
+
+    asyncio.run(main())
+
+
+@pytest.mark.parametrize("restarted", [False, True])
+@pytest.mark.parametrize("ours", [False, True], ids=["only-theirs", "both"])
+def test_blank_pages_inserted_on_either_computer_are_kept(tmp_path, ours, restarted):
+    """两台电脑开着同一份 PDF。只有另一台插入了空白页：同步过来不能被这台的旧内容盖掉。
+    这台也插入过：两边的页都在，一份是另存的。"""
+
+    async def main():
+        one = tmp_path / "one"
+        store = BoardStore(one)
+        board = store.import_doc(pdf_bytes(), "讲义.pdf")["id"]
+        store.core.close()
+        shutil.copytree(one, tmp_path / "two")
+        here, there = Hub(BoardStore(one)), Hub(BoardStore(tmp_path / "two"))
+        path, other = (hub.store.core.board_path(board) for hub in (here, there))
+        await here.core.load(board)
+        if ours:
+            await here.change_doc_pages(board, "insert-before", 0)
+            await here.change_doc_pages(board, "insert-before", 0)
+            await here.core.flush()
+        if restarted:
+            await close(here)
+            here = Hub(BoardStore(one))
+            await here.core.load(board)
+        await there.core.load(board)
+        before = pages(other)
+        await there.change_doc_pages(board, "insert-after", 0)
+        await close(there)
+        aside = tmp_path / "sync"
+        shutil.copy(other, aside)
+        os.replace(aside, path)
+        for _ in range(3):
+            here.core.tick()
+            await here.core._check
+        await close(here)
+        found = sorted(pages(p) for p in path.parent.glob("*.wbz") if "doc" in read(p)["meta"]["data"])
+        assert pages(path) == before + 1 and found == [before + 1, before + 2][: 1 + ours]
+
+    async def close(hub):
+        await hub.core.stop()
+        hub.store.core.close()
+
+    def pages(path):
+        return len(read(path)["meta"]["data"]["doc"]["pages"])
+
+    asyncio.run(main())
+
+
+def test_the_page_is_told_when_a_rename_did_not_happen(tmp_path):
+    async def main():
+        async with running(tmp_path) as client:
+            ws, init = await connect(client)
+            board = init["board"]["id"]
+            other = client.app[HUB_KEY].store.create_board("线性代数", make_current=False)["id"]
+            path = tmp_path / "data" / "boards" / f"{other}.wbz"
+            path.rename(tmp_path / "aside")
+            await ws.send_json({"t": "rename", "board": other, "name": "改了名"})
+            while (message := await ws.receive_json(timeout=5)).get("t") != "boards":
+                pass
+            assert {m["id"]: m["name"] for m in message["boards"]}[other] == "线性代数" and board != other
+            await ws.close()
+
+    asyncio.run(main())
+
+
+def test_the_other_version_shows_up_in_the_library_by_itself(tmp_path):
+    """别处改过的那份另存之后，白板列表马上发给开着的页面。"""
+
+    async def main():
+        async with running(tmp_path) as client:
+            ws, init = await connect(client)
+            board = init["board"]["id"]
+            await write(ws, "c1", "first")
+            await save_now(client, board)
+            path = tmp_path / "data" / "boards" / f"{board}.wbz"
+            change(path, "from-sync")
+            await write(ws, "c2", "second")
+            while (message := await ws.receive_json(timeout=10)).get("t") != "boards":
+                pass
+            assert [m for m in message["boards"] if "在别处改过的版本" in m["name"]]
+            await ws.close()
 
     asyncio.run(main())
 
