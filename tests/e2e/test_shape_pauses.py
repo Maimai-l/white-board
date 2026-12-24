@@ -175,6 +175,7 @@ def test_a_line_that_was_rubbed_or_moved_takes_no_head(two):
     tablet.wait_for_function("() => __t.strokes().some((s) => s.m || s.cut)")
     pen(tablet, vee((600, 300)))
     wait_strokes(tablet, 2)
+    wait_strokes(mac, 2)
     mac.evaluate("() => __t.removeStrokes(__t.strokes().map((s) => s.id))")
     wait_strokes(tablet, 0)
 
