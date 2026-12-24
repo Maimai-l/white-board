@@ -310,7 +310,8 @@ def _pdf_page_stream(page: Dict[str, Any], strokes, pattern: str, paper_color: s
     bottom = ph - top - height
     num = inkpdf._num
     parts: List[bytes] = []
-    if background and paper_color != PAPER_COLOR:
+    # 荧光笔要和纸色混，白纸也得画出来：没有底色时两种颜色叠在一起，和屏幕上不一样
+    if background and (paper_color != PAPER_COLOR or any(s.get("tool") == "highlighter" for s in strokes)):
         r, g, b = inkpdf.rgb(paper_color)
         parts.append(b"%s %s %s rg 0 0 %s %s re f\n" % (num(r), num(g), num(b), num(pw), num(ph)))
     parts.append(b"q %s %s %s %s re W n\n" % (num(left), num(bottom), num(width), num(height)))

@@ -740,6 +740,8 @@ def content_stream(
             (cmd[0],) + tuple(v - (ox if i % 2 == 0 else oy) for i, v in enumerate(cmd[1:])) for cmd in path
         ]
         paths = ink_paths(points, tool, width, int(stroke.get("cut") or 0))
+        if not paths:
+            continue  # 荧光笔切碎以后，有的碎段两头一切什么都不剩
         moved = [shift(path) for path in paths]
         chains = stroke.get("m") or []
         if chains:
