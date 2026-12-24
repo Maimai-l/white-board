@@ -13,41 +13,20 @@
 // （parts.js）：没载入时装上替身，入口点了给提示。
 
 import { icon } from "./icons.js";
-import { loadFingerDraw, loadScrubber, loadShapeLines, loadTextTool } from "./boards.js";
+import { loadFingerDraw, loadScrubber, loadShapeLines } from "./boards.js";
 import { inShell } from "/inksync/shell.js";
 import { boardLabel, iconButton } from "./ui-common.js";
 import { barButton, macIcon, penIcon, watchTips } from "./mac-chrome.js";
 import { installDialogs } from "./ui-dialogs.js";
 import { UI_WITHOUT, build, part } from "./parts.js";
+import { ALL_TOOLS, COLORS, ERASER_MODES, INK_TOOLS, PICKABLE_TOOLS, ToolState, WIDTHS } from "./tools-state.js";
 import { closeMenu, dropChromeFocus, showMenu } from "./ui-menu.js";
 import { leave } from "./motion.js";
 import { Notices } from "./notices.js";
 import { el, clamp } from "/inksync/util.js";
 import { reportError } from "/inksync/report.js";
 
-// 系统色：黑、灰、蓝、红、绿、橙、黄、紫。笔具盘的取色器能调出任意颜色，存下来的不限于这几个。
-export const COLORS = [
-  "#1c1c1e", "#8e8e93", "#007aff", "#ff3b30", "#34c759", "#ff9500", "#ffcc00", "#af52de",
-];
-// 五档粗细，和笔具盘的五档一一对应（每支笔记的是档位，见 sanitizeEntry）
-export const WIDTHS = [1.5, 3, 5, 8, 13];
 const WIDTH_TITLES = ["极细", "细", "中", "粗", "极粗"];
-// 两种橡皮。对象：碰到哪一笔就整笔删掉。像素：把笔画从扫过的地方切开，留下两头。
-// 笔迹始终是矢量的，「像素」指的是擦起来的手感，不是真去抹位图。
-export const ERASER_MODES = [
-  { key: "object", title: "对象橡皮擦" },
-  { key: "pixel", title: "像素橡皮擦" },
-];
-// 橡皮的粗细不用手动调：对象橡皮擦一直是笔尖，像素橡皮擦跟着笔身角度走，
-// 数值都在 input-erase.js 的 ERASER_* 里。
-
-const TOOL_KEY = "whiteboard.tool";
-
-export const INK_TOOLS = ["pen", "marker", "highlighter"];
-export const ALL_TOOLS = [...INK_TOOLS, "eraser"];
-// 工具栏上能选的：写字的几支笔、橡皮，再加套索（圈选写好的笔迹，没有颜色和粗细，见 lasso.js）
-// 和文字（文字框的字号、颜色在框上的格式条里改，见 text-tool.js）
-export const PICKABLE_TOOLS = [...ALL_TOOLS, "lasso", "text"];
 const TOOL_TITLES = { pen: "钢笔", marker: "马克笔", highlighter: "荧光笔", eraser: "橡皮擦", lasso: "套索", text: "文字" };
 // Mac 顶栏上工具的顺序和名字（重新设计：第一件是「选择」，现在由套索担当，V 和 L 都切到它）
 const DESK_TOOLS = ["lasso", "pen", "marker", "highlighter", "eraser", "text"];
@@ -56,50 +35,6 @@ const DESK_KEYS = { pen: "P", marker: "M", highlighter: "H", eraser: "E", lasso:
 const COLOR_NAMES = ["黑色", "灰色", "蓝色", "红色", "绿色", "橙色", "黄色", "紫色"];
 // 单个字母切工具（Mac 上，和 Excalidraw、Freeform 一样不用按 ⌘），工具按钮右下角标着这个字母
 export const TOOL_KEYS = { pen: "P", marker: "M", highlighter: "H", eraser: "E", lasso: "L", text: "T" };
-
-/** 每件工具各记一套颜色和粗细，换笔不会把上一支的设置带过去。 */
-function defaultTool() {
-  return {
-    tool: "pen",
-    pen: { color: COLORS[0], widthIndex: 1 },
-    marker: { color: COLORS[3], widthIndex: 2 },
-    highlighter: { color: COLORS[6], widthIndex: 3 },
-    eraser: { color: COLORS[0], widthIndex: 0 },
-    eraserMode: "object", // object：碰到哪一笔删哪一笔；pixel：把笔画切开
-  };
-}
-
-const HEX = /^#[0-9a-fA-F]{6}$/;
-
-function sanitizeEntry(raw, fallback) {
-  const entry = { ...fallback };
-  // 笔具盘的取色器能调出任意颜色，不限于面板上那几个
-  if (raw && typeof raw.color === "string" && HEX.test(raw.color)) entry.color = raw.color;
-  if (raw && raw.widthIndex >= 0 && raw.widthIndex < WIDTHS.length) {
-    entry.widthIndex = raw.widthIndex;
-  }
-  return entry;
-}
-
-function loadTool() {
-  const fallback = defaultTool();
-  try {
-    const saved = JSON.parse(localStorage.getItem(TOOL_KEY) || "null");
-    if (!saved) return fallback;
-    const state = { ...fallback };
-    state.tool = PICKABLE_TOOLS.includes(saved.tool) ? saved.tool : "pen";
-    state.eraserMode = ERASER_MODES.some((m) => m.key === saved.eraserMode)
-      ? saved.eraserMode
-      : fallback.eraserMode;
-    // 老版本只存了一套颜色 / 粗细，摊给每件工具，升级上来不会突然变样
-    const flat = saved.color !== undefined || saved.widthIndex !== undefined ? saved : null;
-    for (const key of ALL_TOOLS) state[key] = sanitizeEntry(saved[key] || flat, fallback[key]);
-    return state;
-  } catch (err) {
-    // 忽略：读不了 localStorage 或存的东西坏了，就从默认设置开始
-    return fallback;
-  }
-}
 
 /**
  * 是不是 iPad。笔具盘（PencilKit 那条工具盘，见 pkpicker.js）只给 iPad：它照着
@@ -126,8 +61,6 @@ export class UI {
     this.perms = perms || new Set();
     this.actions = actions;
     this.root = document.getElementById("ui");
-    this.tool = loadTool();
-    this.brokenTools = new Map(); // 用不了的工具和它的名字（见 toolBroken）
     this.meta = null;
     this.boards = [];
     this.folders = [];
@@ -141,6 +74,8 @@ export class UI {
     // 默认只认 Apple Pencil，手指负责平移缩放；没有 Pencil 的人在设置里打开手指书写。
     this.touchDevice = this.role === "ipad" || navigator.maxTouchPoints > 1;
     this.picker = isIPad();
+    this.tools = new ToolState({ picker: this.picker, reportError });
+    this.tools.onRefused = (name) => this.message(`无法使用${name}`, "close");
     this.undoEnabled = false;
     this.redoEnabled = false;
     this.netStatus = "offline";
@@ -190,8 +125,6 @@ export class UI {
     this.fingerDraw = loadFingerDraw();
     this.shapeLines = loadShapeLines();
     this.scrubberOn = loadScrubber();
-    this.textToolOn = loadTextTool();
-    if (!this.textToolOn && this.tool.tool === "text") this.tool.tool = "pen";
 
     this.toolbar = el("div", { id: "toolbar", class: "pill", role: "toolbar", "aria-label": "绘图工具" });
     this.root.append(this.toolbar);
@@ -205,6 +138,7 @@ export class UI {
 
     this.buildChrome();
     this.watchOverlays();
+    this.tools.onChange((changed) => this.showTool(changed));
   }
 
   /**
@@ -376,7 +310,7 @@ export class UI {
     this.fillClassicBar(bar);
     this.setUndoEnabled(this.undoEnabled);
     this.setRedoEnabled(this.redoEnabled);
-    this.selectTool(this.tool.tool);
+    this.showTool();
     if (this.picker) this.mountPicker();
   }
 
@@ -404,7 +338,7 @@ export class UI {
           "data-tip": DESK_TITLES[key],
           "data-key": DESK_KEYS[key],
           html: this.toolIcon(key),
-          onclick: () => this.selectTool(key),
+          onclick: () => this.tools.select(key),
         });
         this.toolButtons[key] = button;
         if (key === "text") button.style.display = this.textToolOn ? "" : "none";
@@ -414,7 +348,7 @@ export class UI {
       return;
     }
     for (const key of PICKABLE_TOOLS) {
-      this.toolButtons[key] = iconButton(key, TOOL_TITLES[key], () => this.selectTool(key));
+      this.toolButtons[key] = iconButton(key, TOOL_TITLES[key], () => this.tools.select(key));
       if (key === "text") this.toolButtons[key].style.display = this.textToolOn ? "" : "none";
       bar.append(this.toolButtons[key]);
     }
@@ -425,7 +359,7 @@ export class UI {
       "aria-label": "颜色与粗细",
       onclick: (event) => this.togglePalette(event.currentTarget),
     });
-    this.colorDot = el("i", { class: "color-dot", style: { background: this.ink.color } });
+    this.colorDot = el("i", { class: "color-dot", style: { background: this.tools.ink.color } });
     this.colorButton.append(this.colorDot);
     bar.append(this.colorButton, el("div", { class: "sep" }));
     this.undoButton = iconButton("undo", "撤销", () => this.actions.onUndo());
@@ -481,20 +415,12 @@ export class UI {
       if (!this.picker) return; // 还没装好就被关掉了
       this.pkHost = el("div", { id: "pk-host" });
       this.root.append(this.pkHost);
-      const pk = new Picker(this.pkHost, { theme: "auto" });
-      pk.onChange = (state) => this.onPickerChange(state);
+      const pk = new Picker(this.pkHost, { theme: "auto" }, this.tools);
       pk.onUndo = () => this.actions.onUndo();
       pk.onRedo = () => this.actions.onRedo();
       pk.moreContent = () => this.moreContent();
       // 尺子只在笔具盘里有，也就是只在 iPad 上有（见 isIPad）
       pk.onRuler = (shown) => this.actions.onRuler(shown);
-      pk.applyState({
-        tool: this.tool.tool,
-        color: this.ink.color,
-        sizeIndex: this.ink.widthIndex,
-        textTool: this.textToolOn,
-        eraserMode: this.tool.eraserMode,
-      });
       this.pk = pk;
       pk.setHistory(this.undoEnabled, this.redoEnabled);
       this.toolbar.classList.add("hidden");
@@ -506,20 +432,6 @@ export class UI {
     } finally {
       this.pkLoading = false;
     }
-  }
-
-  /** 工具盘那边改了工具 / 颜色 / 粗细，同步到白板。 */
-  onPickerChange(state) {
-    const entry = this.tool[state.tool];
-    if (entry) {
-      entry.color = state.color;
-      entry.widthIndex = Math.max(0, Math.min(WIDTHS.length - 1, state.sizeIndex));
-    }
-    if (state.eraserMode && state.eraserMode !== this.tool.eraserMode) {
-      this.tool.eraserMode = state.eraserMode;
-      this.rememberTool();
-    }
-    this.selectTool(state.tool);
   }
 
   /** 落笔时通知工具盘（开了「自动最小化」就收起来）。 */
@@ -545,47 +457,32 @@ export class UI {
 
   // ------------------------------------------------------------- 工具
 
-  /** 当前这支笔自己的颜色与粗细。 */
-  get ink() {
-    return this.tool[this.tool.tool] || this.tool.pen;
+  /** 文字工具开没开（设置和「更多」里的开关）。 */
+  get textToolOn() {
+    return this.tools.textOn;
   }
 
   /** Mac 顶栏上一件工具的图标：笔是笔身加它现在颜色的笔尖，别的是线稿。 */
   toolIcon(key) {
-    if (INK_TOOLS.includes(key)) return penIcon(key, this.tool[key].color);
+    if (INK_TOOLS.includes(key)) return penIcon(key, this.tools.inks[key].color);
     return macIcon(key === "lasso" ? "select" : key);
   }
 
-  /** 这件工具用不了（没载入，或者建的时候出错）：选它时说一句，手里的工具不变。 */
-  toolBroken(tool, name) {
-    this.brokenTools.set(tool, name);
-    if (this.tool.tool === tool) this.keepTool(tool);
-  }
-
-  /** 选了用不了的工具：留在原来那件上，原来就是它的话换成钢笔。笔具盘也跟着回来。 */
-  keepTool(tool) {
-    const back = this.tool.tool === tool ? "pen" : this.tool.tool;
-    if (this.pk) this.pk.applyState({ tool: back });
-    this.selectTool(back);
-  }
-
-  selectTool(tool) {
-    if (this.brokenTools.has(tool)) {
-      this.message(`无法使用${this.brokenTools.get(tool)}`, "close");
-      this.keepTool(tool);
-      return;
-    }
-    if (tool === "text" && !this.textToolOn) tool = this.tool.tool === "text" ? "pen" : this.tool.tool;
-    this.tool.tool = PICKABLE_TOOLS.includes(tool) ? tool : "pen";
-    this.rememberTool();
+  /** 手里的工具、颜色变了（tools-state.js），或者工具栏刚填好（不给 changed）：照着画一遍。 */
+  showTool(changed = { tool: true }) {
+    const { tools } = this;
+    if (changed.textOn && this.toolButtons.text) this.toolButtons.text.style.display = tools.textOn ? "" : "none";
+    if (!changed.tool && !changed.ink) return;
     for (const [key, button] of Object.entries(this.toolButtons)) {
-      const on = key === this.tool.tool;
+      const on = key === tools.current;
       button.classList.toggle("active", on);
       button.setAttribute(this.touchDevice ? "aria-pressed" : "aria-checked", String(on));
+      if (!this.touchDevice && changed.ink && changed.ink.includes(key)) button.innerHTML = this.toolIcon(key);
     }
-    if (this.colorDot) this.colorDot.style.background = this.ink.color;
+    if (this.colorDot) this.colorDot.style.background = tools.ink.color;
     this.renderProps();
-    this.actions.onToolChange(this.toolState());
+    // 颜色面板里是刚才那支的（用外接键盘换的工具；点工具时它自己就关了）
+    if (changed.tool && this.palette && this.palette === this.popover) this.closePopover();
   }
 
   /** Mac 工具下面的选项条：建一次，换工具时 renderProps 重填。 */
@@ -609,7 +506,7 @@ export class UI {
    */
   renderProps() {
     if (!this.props) return;
-    const tool = this.tool.tool;
+    const tool = this.tools.current;
     let kids = [];
     let key = "";
     if (this.textState) {
@@ -695,16 +592,9 @@ export class UI {
    * 普通工具栏仍然是一改全改，升级上来的人手感不变。
    */
   setInk(patch) {
-    // 套索没有自己的颜色和粗细：选着套索时改的是钢笔那一支（工具栏上的色点显示的也是它）
-    const own = this.tool[this.tool.tool] ? this.tool.tool : "pen";
     // 笔具盘和 Mac 顶栏：每支笔各记各的（顶栏上三支笔的笔尖各是各的颜色）；底部那条一改全改
-    const targets = this.picker || !this.touchDevice ? [own] : ALL_TOOLS;
-    for (const key of targets) Object.assign(this.tool[key], patch);
-    this.rememberTool();
-    if (!this.touchDevice && this.toolButtons[own]) this.toolButtons[own].innerHTML = this.toolIcon(own);
-    if (this.colorDot) this.colorDot.style.background = this.ink.color;
-    this.renderProps();
-    this.actions.onToolChange(this.toolState());
+    if (this.picker || !this.touchDevice) this.tools.setInk(patch);
+    else this.tools.setInk(patch, ALL_TOOLS);
   }
 
   // 「更多」里的几个开关（Mac 上文字工具、页码滑条在白板设置里）：每台设备自己开关
@@ -725,38 +615,14 @@ export class UI {
     this.actions.onScrubber(on);
   }
 
-  /** 文字工具开关：关掉时正在用文字工具就换回钢笔。 */
   setTextTool(on) {
-    this.textToolOn = !!on;
-    if (this.toolButtons && this.toolButtons.text) this.toolButtons.text.style.display = this.textToolOn ? "" : "none";
-    this.actions.onTextTool(this.textToolOn);
-    const fallback = !this.textToolOn && this.tool.tool === "text";
-    if (this.pk) this.pk.applyState(fallback ? { textTool: false, tool: "pen" } : { textTool: this.textToolOn });
-    if (fallback) this.selectTool("pen");
+    this.tools.setTextOn(on);
   }
 
   setShapeLines(on) {
     if (on === this.shapeLines) return;
     this.shapeLines = on;
     this.actions.onShapeLines(on);
-  }
-
-  rememberTool() {
-    try {
-      localStorage.setItem(TOOL_KEY, JSON.stringify(this.tool));
-    } catch (err) {
-      /* 忽略：存不下就每次从默认值开始 */
-    }
-  }
-
-  toolState() {
-    const ink = this.ink;
-    return {
-      tool: this.tool.tool,
-      color: ink.color,
-      width: WIDTHS[ink.widthIndex],
-      eraserMode: this.tool.eraserMode,
-    };
   }
 
   setUndoEnabled(enabled) {
@@ -819,7 +685,7 @@ export class UI {
     const desk = !this.touchDevice;
     const swatches = el("div", { class: "swatches", role: desk ? "radiogroup" : null, "aria-label": desk ? "颜色" : null });
     for (const [index, color] of COLORS.entries()) {
-      const on = color === this.ink.color.toLowerCase();
+      const on = color === this.tools.ink.color.toLowerCase();
       const button = el("button", {
         class: `swatch${on ? " active" : ""}`,
         style: desk ? null : { background: color },
@@ -856,19 +722,19 @@ export class UI {
     WIDTHS.forEach((width, index) => {
       // 一道横线，越粗越厚：和设计稿一样画成笔画的样子，不画圆点。Mac 上按这支笔真实的粗细画
       // （原型：荧光笔宽、半透明，马克笔比钢笔粗一些），最细 1.5、最粗 16
-      const tool = this.tool.tool;
+      const tool = this.tools.current;
       const real = tool === "highlighter" ? width * 2.6 + 6 : tool === "marker" ? width * 1.5 : width;
       const factor = tool === "highlighter" ? 0.42 : tool === "marker" ? 0.7 : 1;
       const size = this.touchDevice ? [2, 3, 4, 6, 8][index] : clamp(real * factor, 1.5, 16);
       const button = el(
         "button",
         {
-          class: `width-opt${index === this.ink.widthIndex ? " active" : ""}`,
+          class: `width-opt${index === this.tools.ink.widthIndex ? " active" : ""}`,
           title: desk ? null : WIDTH_TITLES[index],
           "data-tip": desk ? WIDTH_TITLES[index] : null,
           "aria-label": WIDTH_TITLES[index],
           role: desk ? "radio" : null,
-          "aria-checked": desk ? String(index === this.ink.widthIndex) : null,
+          "aria-checked": desk ? String(index === this.tools.ink.widthIndex) : null,
           onclick: () => {
             this.setInk({ widthIndex: index });
             for (const node of widths.querySelectorAll(".width-opt")) {
@@ -877,7 +743,7 @@ export class UI {
             }
           },
         },
-        [el("i", { style: { height: `${size}px`, background: this.ink.color, opacity: !this.touchDevice && tool === "highlighter" ? ".45" : "" } })]
+        [el("i", { style: { height: `${size}px`, background: this.tools.ink.color, opacity: !this.touchDevice && tool === "highlighter" ? ".45" : "" } })]
       );
       widths.append(button);
     });
@@ -889,19 +755,16 @@ export class UI {
     const row = el("div", { class: "seg", role: "radiogroup", "aria-label": "橡皮擦类型" });
     for (const mode of ERASER_MODES) {
       const button = el("button", {
-        class: this.tool.eraserMode === mode.key ? "is-on" : "",
+        class: this.tools.eraserMode === mode.key ? "is-on" : "",
         role: "radio",
-        "aria-checked": String(this.tool.eraserMode === mode.key),
+        "aria-checked": String(this.tools.eraserMode === mode.key),
         text: mode.title,
         onclick: () => {
-          this.tool.eraserMode = mode.key;
-          this.rememberTool();
+          this.tools.setEraserMode(mode.key);
           for (const node of row.children) {
             node.classList.toggle("is-on", node === button);
             node.setAttribute("aria-checked", String(node === button));
           }
-          this.actions.onToolChange(this.toolState());
-          if (this.pk) this.pk.setEraserMode(mode.key);
         },
       });
       row.append(button);
@@ -915,12 +778,12 @@ export class UI {
       return;
     }
     const parts = [];
-    if (this.tool.tool === "eraser") {
+    if (this.tools.current === "eraser") {
       parts.push(this.eraserModes());
     } else {
       parts.push(this.colorSwatches(), this.widthOptions());
     }
-    this.showPopover(anchor, parts);
+    this.palette = this.showPopover(anchor, parts);
   }
 
   toast(iconName) {
