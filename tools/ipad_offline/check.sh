@@ -84,14 +84,17 @@ if [ -z "${APP:-}" ]; then
   codesign -s - -f "$APP" 2>/dev/null
 fi
 
+import_pdf() { # 导入一份三页的 PDF，说出文档板的编号
+  (cd "$root" && "$python" -c 'import sys; sys.path.insert(0, "tests"); from fixtures.paper_pdf import paper_pdf
+open(sys.argv[1], "wb").write(paper_pdf(3))' "$out/paper.pdf")
+  curl -sf --data-binary "@$out/paper.pdf" "http://127.0.0.1:$port/api/doc?name=paper.pdf" |
+    "$python" -c 'import json, sys; print(json.load(sys.stdin)["board"]["id"])'
+}
+
 # SPEED=<几笔>：只量连着 Mac 时快不快，Mac 的页面（以前的走法）和自己带的页面轮着各量三次
 speed() {
   ready "$1"; start_mac
-  "$python" -c 'import sys; sys.path.insert(0, "tests"); from fixtures.paper_pdf import paper_pdf
-open(sys.argv[1], "wb").write(paper_pdf(3))' "$out/paper.pdf"
-  local doc; doc=$(curl -sf --data-binary "@$out/paper.pdf" "http://127.0.0.1:$port/api/doc?name=paper.pdf" |
-    "$python" -c 'import json, sys; print(json.load(sys.stdin)["board"]["id"])')
-  [ -n "$doc" ] || { say "没过：导入不了 PDF"; exit 1; }
+  local doc; doc=$(import_pdf)
   local turn page
   for turn in 1 2 3; do for page in "Mac 的" 自带; do
     step "$page" "speed $SPEED /api/doc/$doc/0?w=1600" "第 $turn 次（毫秒，中位/95 分位）"; quit
@@ -119,6 +122,11 @@ check() { # <名字>
   kill_app; say "  不找局域网里的 Mac；没连过时不打开空页面"
 
   start_mac
+  local doc; doc=$(import_pdf)
+  step 自带 "files $doc" "导出"
+  local got; got=$(cd "$(container)/tmp" && find . -path '*export-*' -type f -exec stat -f '%z' {} \; | sort -n | tr '\n' ' ')
+  [ "$(wc -w <<<"$got")" -eq 2 ] && [ "${got%% *}" -eq 9 ] || { say "没过：应该下载到两个文件，实际大小是 $got"; exit 1; }
+  say "  下载到两个文件，$got字节"; quit
   step 自带 online "连着 Mac 写"; read -r first second <<<"$answer"; quit
   stop_mac
   step 自带 "away $second $first" "Mac 不在，写 20 笔，换一块再写 3 笔"; quit

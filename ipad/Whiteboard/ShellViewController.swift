@@ -428,7 +428,7 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
             decisionHandler(.download)
             return
         }
-        if ["http", "https", "about", "blob", "data"].contains(scheme) {
+        if [PageAddress.scheme, "http", "https", "about", "blob", "data"].contains(scheme) {
             decisionHandler(.allow)
             return
         }

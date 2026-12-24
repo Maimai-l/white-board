@@ -78,6 +78,18 @@ const steps = {
     return `${first} ${second}`;
   },
 
+  /** 导出：网页里做好的（blob）和 Mac 做好的各下载一份，白板的页面不能被换掉。a 是一块文档板。 */
+  async files() {
+    await until("连上 Mac", () => pad.net.joined);
+    const { downloadURL } = await import("/inksync/exporter.js");
+    downloadURL(URL.createObjectURL(new Blob(["一二三"], { type: "text/plain" })), "页面.txt");
+    await new Promise((done) => setTimeout(done, 3000)); // 等分享面板出来再点下一个
+    downloadURL(`/api/export/${a}?format=pdf`, "文档.pdf");
+    await new Promise((done) => setTimeout(done, 3000));
+    if (!pad.net.joined) throw new Error("下载之后和 Mac 断开了");
+    return "点了两次下载，页面还在";
+  },
+
   /** Mac 不在：马上看到上次那块（a），写 20 笔，换到另一块（b）写 3 笔。 */
   async away() {
     await until("上次那块", () => pad.state.id === a && count() === 2, 5000);
