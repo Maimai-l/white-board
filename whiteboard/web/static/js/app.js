@@ -68,7 +68,10 @@ function nativeApi() {
 }
 
 
-/** Mac 现在有没有回音：取一个很小的文件，等不到就算没有。 */
+/**
+ * 给页面的那一头现在有没有回音：取一个很小的文件，等不到就算没有。平时是 Mac；iPad App 自己带的页面，文件在 App 里，
+ * 总是有的，Mac 不在时有一部分载入不了也不说成找不到 Mac。
+ */
 async function macAnswers() {
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), 3000);
@@ -1211,8 +1214,8 @@ async function start() {
   const boot = window.whiteboardBoot;
   boot.waiting = true;
   if (!(await partsSettled)) forgetReload();
-  else if (!appHost() && !(await macAnswers())) {
-    // 不是模块坏了，是 Mac 在这中间没了：和核心的文件取不到一样处理。App 自己带的页面不从 Mac 来，和它没关系
+  else if (!(await macAnswers())) {
+    // 不是模块坏了，是 Mac 在这中间没了：和核心的文件取不到一样处理
     boot.failed();
     return;
   } else if (reloadOnce()) return;
