@@ -75,6 +75,15 @@ CI runs only Chromium and WebKit on Linux. Apple Pencil input, iPadOS Safari, th
 - [ ] Close and reopen the window. Recently written content is present. The same holds after writing and pressing ⌘Q at once, and after writing, changing the storage directory at once and pressing ⌘Q before the window has changed: the strokes are in the previous directory.
 - [ ] Each line in the log file `~/Library/Logs/Whiteboard.log` appears only once.
 
+### Feedback
+
+Do these in the app opened with a double-click in Finder: it finds `gh` and the system proxy differently from a run in Terminal. The reports really go to the maintainer's private repository.
+
+- [ ] 帮助 (Help) menu: 提交反馈… opens the dialog, and brings the window back first if it is in the Dock. After 拷贝最近的日志 the window shows 已拷贝最近的日志; pasted into TextEdit, the text starts with the version, the system and a summary of the board, followed by the log of the last 30 minutes. If an item does nothing, send the log lines that start with `app._ask_page`.
+- [ ] Submit a report: write a sentence in Chinese; pressing Return to choose a word neither submits nor closes the dialog. Click the screenshot: it shows the window as it was, without the dialog. Click 提交: the dialog closes at once and 正在提交反馈 changes to 已提交反馈. The branch of the private repository has the text, the log and the screenshot, and the pull request has one new comment.
+- [ ] Log in for real: run `gh auth logout` in Terminal and submit a report; the message reads 登录 GitHub 后自动提交. Click 登录…, then 拷贝并打开 GitHub, and the dialog changes to 正在等待登录…. Paste the code on the web page and approve. The dialog closes by itself, the message 已登录 GitHub appears, the report is sent, and it leaves 设置 (Settings) → 反馈 (Feedback). If it is not sent, take a screenshot and send the log lines that start with `feedback` and `ghsend`.
+- [ ] Turn off Wi-Fi on the Mac and submit a report: the message reads 联网后自动提交. Quit the app, open it again and turn Wi-Fi on: the report is sent within a few minutes, once.
+
 ### Open With
 
 CI cannot check these items: they depend on the packaged app's Info.plist and on Finder.
@@ -102,7 +111,7 @@ Run this section twice: once in the iPad shell and once from the Home Screen ico
 
 ### Shell and toolbar
 
-- [ ] Interface on an old system: on a Mac with an iOS 15 simulator, run `bash tools/ipad_sim/check.sh <a PDF file>`. The last line reports 0 differences (「不一样的 0 处」). If it reports any, send the output and the screenshots in `test-results/ipad-sim/`.
+- [ ] Interface on an old system: on a Mac with an iOS 15 simulator, run `bash tools/ipad_sim/check.sh <a PDF file>`. The last line reports 0 differences (「不一样的 0 处」). Then look at `test-results/ipad-sim/sheet.png`: the two pictures of each screen (old system, current system) look the same. If anything differs, send the output and this picture.
 - [ ] Shell: after launch, the “有新版本” (New version available) prompt does not reappear repeatedly. When the shell needs an update, the installed shell has the same version number as the Mac app.
 - [ ] Automatic shell update: after the Mac installs an alpha that changes the shell's code (`ipad/`), opening the shell or returning it to the foreground switches straight to TrollStore without a prompt and installs the new shell; after reopening, “版本” on the shell's page in the Settings app shows the new build and the shell no longer switches away. An alpha that only changes the web page does not switch. If it does not switch, switches without installing (the next return shows that the automatic update did not install) or shows “无法打开 TrollStore”, send a screenshot and the lines containing `ipadshell.answer_shell` from the Mac log. Shells from before 2026-12-21 still prompt once; tap “更新”. Manual update: in the shell, the connection icon at the top left opens a panel with an “iPad App” row with the Mac's build; tapping “更新” switches to TrollStore and installs it, and after reopening “版本” in the Settings app shows that build. If it does not switch, send a screenshot.
 - [ ] The 2026-11-22 shell: on an iPad that still has the shell from 22 November, open the shell after the Mac updates. It shows “可以更新到 1.3.0.<build>” (1.3.0.<build> is available), and “更新” installs the new shell through TrollStore; after reopening, no prompt appears. If tapping “更新” does nothing, a new shell shows “无法打开 TrollStore” (only new shells show it); if nothing happens at all, send the lines containing `ipadshell.answer_shell` from the Mac log.
@@ -191,6 +200,12 @@ If a lasso item fails, send a screen recording and say which device and whether 
 - [ ] The Mac falls asleep while a board is open on the iPad. Within about 15 s the iPad shows 找不到 Mac; writing, turning pages and zooming still work. About 10 s after the Mac wakes, the iPad is connected again and the ink appears on the Mac. If the board does not respond, send a screen recording.
 - [ ] Cancel switching Macs: quit the app on the Mac, tap the connection icon at the top left in the shell, then 换一台 Mac… (Switch Mac). 取消 (Cancel) is there during the search and on the 找不到 Mac page; it returns to the board, and the ink is still there.
 - [ ] In the iPad shell, tap the connection icon at the top left: the first row is this Mac. Turn to another page and zoom on the Mac, then tap 前往 (Go): the iPad shows the same area as the Mac window. Clicking the iPad's 前往 in the Mac's 连接其他设备 panel does the same the other way, and so does clicking it in the library's 设置 (Settings) page, which closes the library. Open the board in a browser on another computer and leave it alone: its row on the Mac has 前往. If it shows 没有打开白板, send the lines containing `hub._on_view` from the Mac log. If they differ, send screenshots of both screens and the Mac's log file.
+
+### Feedback
+
+- [ ] … in the tool picker → 提交反馈…: with the on-screen keyboard open, the text field and 提交 stay on screen, and the two rows can be scrolled to. After submitting, the iPad shows 已提交反馈.
+- [ ] … in the tool picker → 拷贝最近的日志, once in the shell and once in Safari: 已拷贝最近的日志 appears, and the Mac's log can be pasted into Notes. If 无法拷贝日志 appears, say whether it was the shell or Safari, and the system version.
+- [ ] Turn off Wi-Fi on the iPad: 拷贝最近的日志 is dimmed. Write a few strokes and submit a report; the message reads 连上 Mac 后自动提交. Close the app from the app switcher, open it again and turn Wi-Fi on: the strokes and the report arrive, each once.
 
 ## 3. Read-only board (optional)
 

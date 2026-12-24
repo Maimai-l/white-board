@@ -7,7 +7,7 @@ import { InkPad, deviceClientId } from "/inksync/pad.js";
 import { penAltitude } from "/inksync/input.js";
 import { Renderer } from "/inksync/renderer.js";
 import { Ruler } from "/inksync/ruler.js";
-import { NO_LASSO, NO_SCRUBBER, NO_TEXT, brokenParts, build, onBrokenPart, partsSettled } from "./parts.js";
+import { NO_FEEDBACK, NO_LASSO, NO_SCRUBBER, NO_TEXT, brokenParts, build, onBrokenPart, partsSettled } from "./parts.js";
 import { TOOL_KEYS, UI, installParts } from "./ui.js";
 import {
   buildPath,
@@ -128,6 +128,8 @@ class App extends InkPad {
       this.hover = build("hover", ({ MacHover }) => new MacHover(this, this.lasso, this.text));
     }
     this.followTools({ tool: true });
+    // 提交反馈、拷贝日志（ui-feedback.js）
+    this.feedback = build("feedback", ({ Feedback }) => new Feedback(this)) || NO_FEEDBACK;
 
     this.uploadThumbSoon = debounce(() => {
       if (this.role === "mac") uploadThumb(this.state, this.state.id);
@@ -225,6 +227,7 @@ class App extends InkPad {
     const shown = connected ? "online" : "offline";
     const changed = shown !== this.ui.netStatus;
     this.ui.setStatus(shown);
+    this.feedback.setOnline(connected);
     if (changed && this.ui.panel && this.ui.panel.kind === "status") this.ui.refreshPanel();
     if (connected) {
       clearTimeout(this.lostTimer);
@@ -259,6 +262,7 @@ class App extends InkPad {
     if (Array.isArray(msg.boards)) {
       this.ui.setBoards(msg.boards.map(boardView), this.state.id, msg.folders);
     }
+    if (msg.t === "feedback" || msg.t === "feedback-login") this.feedback.onMessage(msg);
     if (msg.t === "perms") this.ui.setPerms(new Set(msg.perms || []));
     // 打开着白板的设备（自己也在里面）：init / sync 里带着一份，之后有变化单独发 devices
     if (Array.isArray(msg.devices)) {
@@ -889,6 +893,23 @@ class App extends InkPad {
     return nativeApi();
   }
 
+  /** 提交反馈的窗口。「帮助」菜单（whiteboard/app.py）、白板库的设置和触摸设备的「更多」都从这里打开。 */
+  openFeedback() {
+    if (this.feedback.missing) this.ui.message("无法提交反馈", "close");
+    else this.feedback.open();
+  }
+
+  copyLog() {
+    if (this.feedback.missing) this.ui.message("无法拷贝日志", "close");
+    else this.feedback.copyLog();
+  }
+
+  /** 「帮助」菜单里的那一项由应用自己拷贝，也到这里来说。 */
+  sayCopied(copied) {
+    if (copied) this.ui.message("已拷贝最近的日志", "tabler-check", 4000);
+    else this.ui.message("无法拷贝日志", "close");
+  }
+
   viewSize() {
     return [this.renderer.viewW, this.renderer.viewH];
   }
@@ -1106,6 +1127,12 @@ class App extends InkPad {
       onNewDoc: (files, folder) => this.importDocs([].concat(files), folder),
       onViewAppBoard: (space, board) => this.viewAppBoard(space, board),
       onExport: () => this.openExport(),
+      onFeedback: () => this.openFeedback(),
+      onCopyLog: () => this.copyLog(),
+      // 拷贝日志的按钮跟着连接变灰、变回来
+      followCopy: (button) => this.feedback.followCopy(button),
+      // 白板库设置里「反馈」一组的内容，模块没载入时是 null
+      feedbackRows: () => (this.feedback.missing ? null : this.feedback.settingsRows()),
       onProfile: async () => {
         const api = nativeApi();
         if (api && api.save_profile) {

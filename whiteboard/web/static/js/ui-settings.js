@@ -435,6 +435,9 @@ const methods = {
       const status = this.statusContent();
       sections.push(section("连接", [card(status.children)]));
     }
+    // 触摸设备的在「更多」里（ui-touch.js）
+    const feedback = this.touchDevice && !this.native ? null : this.actions.feedbackRows();
+    if (feedback) sections.push(section("反馈", [feedback]));
     return el("div", { class: "lib-settings" }, sections);
   },
 

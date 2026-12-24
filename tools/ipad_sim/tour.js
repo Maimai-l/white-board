@@ -1,4 +1,4 @@
-// 在页面里跑（callAsyncJavaScript）：把 iPad 上的主要界面走一遍，记下每个控件多大、在哪。check.sh 拿两个系统的结果比。
+// 在页面里跑（callAsyncJavaScript）：把 iPad 上的主要界面走一遍，记下每个控件多大、在哪。check.sh 拿两个系统的结果比，每个界面各截一张图。
 const nap = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const q = (selector) => document.querySelector(selector);
 const until = async (find, what) => {
@@ -26,6 +26,8 @@ const step = async (name, act) => {
     const r = el.getBoundingClientRect();
     return [`${el.tagName.toLowerCase()}.${classes(el)} < ${classes(el.parentElement)}`, ...[r.left, r.top, r.width, r.height].map(Math.round)];
   });
+  webkit.messageHandlers.shot.postMessage(name);
+  await nap(1800); // 等 check.sh 截好图
 };
 const escape = () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
 
@@ -37,7 +39,14 @@ await until(() => whiteboard.net.joined && q("#topleft").textContent.includes("i
 await nap(1500);
 await step("editor", () => {});
 await step("more", async () => { q('#pk-host button[data-act="more"]').click(); await node("#pk-host .pk-pop[data-open] .more"); });
-await step("export", async () => { (await named(".more-row", "导出")).click(); await node(".export-card"); });
+await step("feedback", async () => { (await named(".more-row", "提交反馈")).click(); await node(".feedback-dialog"); });
+await step("export", async () => {
+  (await named(".feedback-dialog button", "取消")).click();
+  await nap(600);
+  q('#pk-host button[data-act="more"]').click();
+  (await named(".more-row", "导出")).click(); 
+  await node(".export-card");
+});
 await step("status", async () => { (await named(".export-footer button", "取消")).click(); await nap(600); q("#status").click(); });
 await step("library", async () => { escape(); q('#topleft button[aria-label="白板库"]').click(); await node(".gallery.library .board-item[data-board]"); });
 await step("board-menu", async () => {

@@ -5,6 +5,9 @@
 
 from __future__ import annotations
 
+import sys
+import types
+
 from whiteboard import app, appmenu, resources
 from whiteboard.config import Config
 
@@ -69,6 +72,74 @@ def test_check_for_updates_in_the_app_menu(tmp_path, monkeypatch):
     assert api.window.scripts == []
 
 
+class FakeItem:
+    """pywebview 的 Menu、MenuAction（Linux 上没有装）。"""
+
+    def __init__(self, title, content):
+        self.title = title
+        self.items = self.function = content
+
+
+def test_the_help_menu_has_two_items(monkeypatch):
+    """「帮助」菜单：提交反馈…、拷贝最近的日志，各做各的。"""
+    fake = types.ModuleType("webview.menu")
+    fake.Menu = fake.MenuAction = FakeItem
+    monkeypatch.setitem(sys.modules, "webview", types.ModuleType("webview"))
+    monkeypatch.setitem(sys.modules, "webview.menu", fake)
+    done = []
+    menus = appmenu.build_menu(*[lambda name=name: done.append(name) for name in ("update", "feedback", "log")])
+    items = {menu.title: [(item.title, item.function) for item in menu.items] for menu in menus}
+    assert [title for title, _ in items["帮助"]] == ["提交反馈…", "拷贝最近的日志"]
+    for _title, run in items["帮助"]:
+        run()
+    assert done == ["feedback", "log"]
+
+
+class ReadyPage(FakeWindow):
+    """准备好了的页面：``ask`` 问一次就有回答。"""
+
+    def __init__(self):
+        super().__init__()
+        self.shown = 0
+
+    def show(self):
+        self.shown += 1
+
+    def evaluate_js(self, script):
+        super().evaluate_js(script)
+        return {"value": None}
+
+
+def test_feedback_in_the_help_menu_opens_the_dialog(tmp_path):
+    """窗口收在程序坞里时先放出来。"""
+    api = app.NativeApi(Config(tmp_path / "config.json"), server=None)
+    api.window = api._page.window = ReadyPage()
+    api._menu_feedback()
+    assert api.window.shown == 1
+    (script,) = api.window.scripts
+    assert "app.openFeedback()" in script
+
+
+def test_copying_the_log_puts_the_whole_text_on_the_clipboard(tmp_path, monkeypatch):
+    """和别的设备向 Mac 要的是同一份；拷贝好了、拷贝不了，窗口里都说一句。"""
+    from e2e.support import start_server
+
+    server = start_server(tmp_path)
+    copied = []
+    monkeypatch.setattr(app.pasteboard, "write", lambda text: copied.append(text) or True)
+    api = app.NativeApi(server.config, server)
+    api.window = api._page.window = ReadyPage()
+    try:
+        api._menu_copy_log()
+    finally:
+        server.stop()
+    (text,) = copied
+    assert text.startswith("版本：") and "\n白板：" in text
+    assert "app.sayCopied(true)" in api.window.scripts[-1]
+    api._menu_copy_log()  # 服务端停了
+    assert len(copied) == 1 and "app.sayCopied(false)" in api.window.scripts[-1]
+
+
 def test_about_shows_the_whole_version_and_two_links():
     """系统关于窗口：「版本 1.3.0 (alpha.…)」，下面是更新日志和日志文件两个链接。"""
     about = appmenu.about_options(
@@ -88,5 +159,5 @@ def test_about_shows_the_build_for_a_release_or_a_source_run():
 def test_menu_methods_are_not_exposed_to_the_page():
     """pywebview 把 js_api 上不以下划线开头的方法暴露给网页；菜单用的不该在里面。"""
     exposed = {name for name in dir(app.NativeApi) if not name.startswith("_")}
-    assert "_menu_check_update" not in exposed
+    assert not {name for name in exposed if "menu" in name}
     assert not hasattr(app.NativeApi, "_menu_about")

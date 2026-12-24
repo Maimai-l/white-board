@@ -23,6 +23,7 @@ from . import (
     backup,
     capture,
     netinfo,
+    pasteboard,
     profile,
     resources,
     sparkle,
@@ -98,6 +99,39 @@ class NativeApi:
         text = UPDATE_MESSAGES.get(result.get("status", ""))
         if text and self.window is not None:
             self.window.evaluate_js(f"whiteboard.ui.message({json.dumps(text, ensure_ascii=False)})")
+
+    def _menu_feedback(self) -> None:
+        """「帮助」菜单里的「提交反馈…」：窗口收在程序坞里时先放出来，再在页面上打开提交窗口。"""
+        if self.window is not None:
+            self.window.show()
+        self._ask_page("app.openFeedback()")
+
+    def _menu_copy_log(self) -> None:
+        """「帮助」菜单里的「拷贝最近的日志」：页面坏了也能拷贝，拷贝好了在窗口里说一句。"""
+        copied = "true" if self.copy_log() else "false"
+        self._ask_page(f"app.sayCopied({copied})")
+
+    def _ask_page(self, expression: str) -> None:
+        try:
+            self._page.ask(f"({expression}, null)")
+        except PageError as exc:
+            log.warning("app._ask_page：页面没有做 %s：%s", expression, exc)
+
+    # ------------------------------------------------------------------ 日志
+
+    def copy_log(self) -> bool:
+        """把最近的日志放进剪贴板。内容向自己的服务端要，和别的设备拷贝到的是同一份。"""
+        import urllib.request
+
+        url = f"http://127.0.0.1:{self._current_server().port}/api/feedback/log"
+        try:
+            # 不走系统设置里的代理
+            with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url, timeout=15) as response:
+                text = response.read().decode("utf-8")
+        except (OSError, ValueError) as exc:
+            log.error("app.copy_log：取不到日志：%s", exc)
+            return False
+        return pasteboard.write(text)
 
     def zoom_window(self) -> bool:
         """双击顶栏空白处：和双击系统标题栏一样，按系统设置放大或最小化窗口（titlebar.py）。"""
@@ -643,7 +677,7 @@ def run(
             _on_started,
             debug=debug,
             localization=appmenu.LOCALIZATION,
-            menu=appmenu.build_menu(api._menu_check_update),
+            menu=appmenu.build_menu(api._menu_check_update, api._menu_feedback, api._menu_copy_log),
         )
     finally:
         capture.window = None

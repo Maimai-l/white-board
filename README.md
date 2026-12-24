@@ -33,6 +33,7 @@ Whiteboard is a Mac app that serves a handwriting board to the local network. Th
 - **Library.** Folders, search, sorting, duplicating and a trash; right-click menus, multiple selection and shortcuts on the Mac, long-press menus on the iPad.
 - **Updates in the app.** From 1.3.0 on, the Mac app checks for, downloads and installs updates through Sparkle. See [Updates](#updates).
 - **Offline writing.** Strokes queue locally and in IndexedDB and are sent in order when the connection returns.
+- **Feedback.** Write a sentence in the app and submit it with a screenshot and the recent log attached, or copy the log on its own. See [Submitting feedback and copying the log](#submitting-feedback-and-copying-the-log).
 - **Permissions.** Any device on the network can write. Managing boards, changing settings, clearing and exporting are each granted separately on the Mac.
 - **Sketch.** Write freely on the iPad, then copy a PNG from the sketch that pops up from the Edge toolbar on the Mac into Claude or other pages; it is discarded when closed and never stored. See [docs/sketch.md](docs/sketch.md).
 
@@ -74,7 +75,7 @@ Builds published from 1.3.0 on update through [Sparkle](https://sparkle-project.
 
 1.2.0 and earlier have their own updater: it reads `releases/latest` on GitHub and offers 1.3.0 in its update dialog. From 1.3.0 on, the app has no updater other than Sparkle. A build without Sparkle (running from source, or a local build without the public key) does not update itself; update it with `git pull` or install a new download.
 
-In the Mac window, the app menu (白板) holds 关于白板 (About) and 检查更新… (Check for Updates…), and the whole menu bar is in Chinese. 检查更新… opens the Sparkle window directly; when running from source it says to update with `git pull`, and in a packaged build without a working Sparkle it reads 这个版本不支持自动更新 (this version does not support automatic updates), with the reason in the log file. 关于白板 opens the standard macOS About window: the app icon, name and version (an alpha shows its build time in parentheses, for example 版本 1.3.0 (alpha.20261121.150435); a source run shows `branch@commit`), and below them two links: 更新日志 (changelog) and 日志文件 (log file, opens in Console). The address for the iPad is under 连接其他设备 (Connect other devices).
+In the Mac window, the app menu (白板) holds 关于白板 (About) and 检查更新… (Check for Updates…), the 帮助 (Help) menu holds 提交反馈… (Submit Feedback…) and 拷贝最近的日志 (Copy Recent Log), and the whole menu bar is in Chinese. 检查更新… opens the Sparkle window directly; when running from source it says to update with `git pull`, and in a packaged build without a working Sparkle it reads 这个版本不支持自动更新 (this version does not support automatic updates), with the reason in the log file. 关于白板 opens the standard macOS About window: the app icon, name and version (an alpha shows its build time in parentheses, for example 版本 1.3.0 (alpha.20261121.150435); a source run shows `branch@commit`), and below them two links: 更新日志 (changelog) and 日志文件 (log file, opens in Console). The address for the iPad is under 连接其他设备 (Connect other devices).
 
 ### Running from source
 
@@ -241,6 +242,7 @@ The iPad uses the **tool picker**; every other device uses the **classic toolbar
 | 文字工具 (Text tool) | Switch; when off, the toolbar has no Text button. See [Text](#text). |
 | 页码滑条 (Page scrubber) | Switch, only on document boards. |
 | 自动最小化 (Auto-minimize) | Switch, only with the tool picker: the picker shrinks to a circle when a stroke starts. |
+| 提交反馈… (Submit feedback), 拷贝最近的日志 (Copy recent log) | See [Submitting feedback and copying the log](#submitting-feedback-and-copying-the-log). The log cannot be copied while the Mac is not connected. |
 | 清空白板… (Clear board) | Clears the whole board after confirmation; needs the Clear board permission. |
 
 The tool picker is the implementation in [static/vendor](whiteboard/web/static/vendor/README.md), with these additions:
@@ -432,7 +434,7 @@ At the bottom of the panel, 清空白板… (Clear board; needs the Clear board 
 
 ### Settings in the library
 
-设置 (Settings) at the bottom of the library's sidebar shows the app's settings on one page, without opening a board. In the Mac window: 连接其他设备 (Connect other devices: the QR code, the address with 拷贝 (Copy), the connected devices and the links to install the iPad shell and save the profile), 其他设备可以 (Other devices can), 存储位置 (Storage) and, when apps are installed, 首页 (Home). On other devices the page shows the connection: the Mac's address and, in the iPad shell, 换一台 Mac (Switch Mac). The board settings panel keeps the same switches for quick changes.
+设置 (Settings) at the bottom of the library's sidebar shows the app's settings on one page, without opening a board. In the Mac window: 连接其他设备 (Connect other devices: the QR code, the address with 拷贝 (Copy), the connected devices and the links to install the iPad shell and save the profile), 其他设备可以 (Other devices can), 存储位置 (Storage), 反馈 (Feedback; see [Submitting feedback and copying the log](#submitting-feedback-and-copying-the-log)) and, when apps are installed, 首页 (Home). On other devices the page shows the connection: the Mac's address and, in the iPad shell, 换一台 Mac (Switch Mac). The board settings panel keeps the same switches for quick changes.
 
 ### Board kinds
 
@@ -673,6 +675,16 @@ To check your boards before upgrading, run `python tools/check_boards.py`.
 
 ## Troubleshooting
 
+### Submitting feedback and copying the log
+
+提交反馈… (Submit Feedback…) and 拷贝最近的日志 (Copy Recent Log) are in the 帮助 (Help) menu of the Mac and under 设置 (Settings) → 反馈 (Feedback) in the library. On the iPad they are in the … menu of the tool picker (更多 (More) on the plain toolbar).
+
+Write a sentence and submit it. A screenshot and the last 30 minutes of the Mac's log are attached unless cleared; tap the screenshot to enlarge it. The window closes at once. The feedback is stored on the Mac first and then sent to a private repository of the maintainer; without a network it is sent when the network returns. Sending uses the [GitHub CLI](https://cli.github.com) (`gh`) that is logged in on the Mac, and needs write access to that repository. When the login has expired, the message has a 登录… (Log In…) button. Feedback that has not been sent is listed under Settings → Feedback.
+
+The iPad can submit while the Mac is not connected: the feedback is stored on the iPad and handed to the Mac on reconnection. If the iPad is short of storage, only the text is kept. The screenshot shows the whole window on the Mac, and the board without the toolbars on the iPad and in a browser.
+
+The log contains the computer name, local network addresses and board names. Send a copied log only to someone trusted.
+
 ### Diagnostics panel
 
 Open the diagnostics panel in any of these ways: in the Mac window, click 连接其他设备 (Connect other devices) three times; on the iPad, tap the connection icon at the top left three times; in a desktop browser, click the red dot next to the board name three times while it shows; or add `?debug=1` to the address. It shows frame rate and longest frame gap, render time, sample rate, strokes started, strokes interrupted by the system, event intervals, disk write times, and the Pencil's raw tilt and altitude readings with the angle in use.
@@ -762,6 +774,7 @@ whiteboard/
   runner.py     runs the server in a background thread
   app.py        pywebview window and native file dialogs
   titlebar.py, appmenu.py   title bar of the Mac window; menu bar and About window
+  pasteboard.py the clipboard of the Mac, for copying the log from the menu
   web/          front end (native ES modules, no build step)
     static/css/                     styles, one file per area; index.html loads them in cascade order
     static/js/                      interface; the pad is loaded from /inksync/
@@ -769,6 +782,7 @@ whiteboard/
                                     settings, import / export, updates
       parts.js                      loads the optional modules; one that fails
                                     does not stop the rest
+      ui-feedback.js, feedback-*.js   feedback and copying the log; storing and retrying while the Mac is away
       tools-state.js                the tool in hand and the color and width of each
                                     pen; the only copy on the page
       boards.js                     board kind, folder and document in the interface

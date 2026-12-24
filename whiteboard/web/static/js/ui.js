@@ -793,8 +793,8 @@ export class UI {
   }
 
   /** 消息条（notices.js）。``text`` 可以是一句，也可以是两句的数组（各占一行，docs/ui-text.md）。 */
-  message(text, iconName = "info", ms = 4000) {
-    return this.notices.show(text, iconName, ms);
+  message(text, iconName = "info", ms = 4000, more = {}) {
+    return this.notices.show(text, iconName, ms, more);
   }
 
   /** 一条可点掉的提示，用于页面无能为力、只能让用户去改系统设置的情况。一天只提示一次。 */

@@ -2,7 +2,9 @@
 # 在 iPad 模拟器里检查界面，在测试 Mac 上跑：bash tools/ipad_sim/check.sh <一份 PDF> [Python]
 #
 # CI 里的 WebKit 是最新的，用户的 iPad 停在 iPadOS 15.6：同一份样式两边排出来可能不一样。这里在 iOS 15 和
-# 最新的模拟器里各走一遍主要界面（tour.js），比每个控件的大小（compare.py）。截图和结果在 test-results/ipad-sim/。
+# 最新的模拟器里各走一遍主要界面（tour.js），比每个控件的大小（compare.py），
+# 每个界面各截一张图拼成对照图（sheet.png，左边旧、右边新）：多出来的图标、颜色不对这些比大小比不出来，要看一遍。
+# 结果在 test-results/ipad-sim/。
 # 服务端是自己起的，数据在临时目录里，不碰这台机器上的白板。模拟器怎么装见 docs/agent/pitfalls/devices.zh-CN.md。
 set -euo pipefail
 pdf=$(cd "$(dirname "$1")" && pwd)/$(basename "$1"); python=${2:-python3}
@@ -41,8 +43,15 @@ run() { # <结果的名字> <设备号>
   SIMCTL_CHILD_WB_URL="http://127.0.0.1:$port/?role=ipad" SIMCTL_CHILD_WB_JS="$(base64 <"$here/tour.js" | tr -d '\n')" \
     perl -e 'alarm 120; exec @ARGV' xcrun simctl launch --console-pty "$2" local.whiteboard.webtest >"$out/$1.txt" 2>&1 &
   local app=$!
-  for _ in $(seq 1 220); do grep -qsE "^@@ (OK|FAIL)" "$out/$1.txt" && break; sleep .5; done
-  xcrun simctl io "$2" screenshot "$out/$1.png" >/dev/null 2>&1
+  local taken=0 name
+  for _ in $(seq 1 400); do
+    name=$(sed -nE 's/^@@ SHOT ([a-z-]+).*/\1/p' "$out/$1.txt" 2>/dev/null | sed -n "$((taken + 1))p")
+    if [ -n "$name" ]; then
+      xcrun simctl io "$2" screenshot "$out/$1-$name.png" >/dev/null 2>&1; taken=$((taken + 1))
+    else
+      grep -qsE "^@@ (OK|FAIL)" "$out/$1.txt" && break; sleep .25
+    fi
+  done
   xcrun simctl terminate "$2" local.whiteboard.webtest 2>/dev/null || true
   kill $app 2>/dev/null || true
   grep -a "^@@ iOS" "$out/$1.txt"
@@ -50,4 +59,5 @@ run() { # <结果的名字> <设备号>
 }
 old=$(device wb-old iPad-Air--4th-generation- '^iOS 15'); new=$(device wb-new iPad-Air-11-inch-M2 '^iOS')
 run old "$old"; run new "$new"
+"$python" "$here/sheet.py" "$out"
 "$python" "$here/compare.py" "$out/old.txt" "$out/new.txt"

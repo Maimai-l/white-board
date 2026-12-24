@@ -37,6 +37,7 @@ MAC_PARTS = [
     "page-scrubber.js",
     "ui-export.js",
     "ui-import.js",
+    "ui-feedback.js",
     "recorder.js",
 ]
 IPAD_PARTS = [
@@ -47,6 +48,7 @@ IPAD_PARTS = [
     "ruler-view.js",
     "lasso.js",
     "text-tool.js",
+    "ui-feedback.js",
 ]
 THROW = " throw new Error('broken');"
 
@@ -148,6 +150,7 @@ def test_with_every_part_refused_the_ipad_still_writes_syncs_and_keeps(browser, 
         ("mac-strip.js", '    this.note = el("span", { class: "strip-note" });'),
         ("page-scrubber.js", "    this.sheets = [];"),
         ("recorder.js", "    this.onChange = null;"),
+        ("ui-feedback.js", "    this.notes = new Map();"),
     ],
 )
 def test_a_part_that_throws_while_being_built_leaves_the_rest_working(browser, server, caplog, file, line):
@@ -240,7 +243,7 @@ def test_tablet_entries_whose_part_is_missing_say_so(browser, make_server):
     notice(page, "无法使用套索")
 
 
-@pytest.mark.parametrize("missing", ["ui-settings.js", "ui-touch.js", "lasso.js", "ruler-view.js"])
+@pytest.mark.parametrize("missing", ["ui-settings.js", "ui-touch.js", "lasso.js", "ruler-view.js", "ui-feedback.js"])
 def test_ipad_picker_works_around_a_missing_part(browser, server, missing):
     page = ipad_page(browser)
     refuse(page, missing)
@@ -259,6 +262,11 @@ def test_ipad_picker_works_around_a_missing_part(browser, server, missing):
             notice(page, "无法显示尺子")
             page.locator(".notice", has_text="无法显示尺子").click()
             page.wait_for_selector(".notice", state="detached")
+    elif missing == "ui-feedback.js":
+        for entry, says in (("提交反馈…", "无法提交反馈"), ("拷贝最近的日志", "无法拷贝日志")):
+            page.click(MORE_BUTTON)
+            page.click(f'#pk-host .more-row:has-text("{entry}")')
+            notice(page, says)
     else:
         page.click(MORE_BUTTON)
         shown = "无法显示更多选项" if missing == "ui-touch.js" else "形状识别"

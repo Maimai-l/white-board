@@ -488,6 +488,12 @@
   /** 同上，返回应用给的那个对象：可以接着 update 成结果。 */
   const saying = (text, icon = "info") => whiteboard.ui.message(text, icon, 600000);
 
+  /** 提示这台设备上的一份反馈到了哪一步（sending、sent、mac、network、login），每次算新的一份。 */
+  const feedbackSays = (state) => whiteboard.feedback.say(`shown-${performance.now()}`, state);
+
+  /** 用户在 GitHub 的网页上点了同意（或者没有成），Mac 告诉页面。 */
+  const feedbackLogin = (ok) => whiteboard.feedback.onMessage({ t: "feedback-login", ok });
+
   /** 一下子新建几个文件夹：「第 1 章」「第 2 章」……。 */
   function newFolders(count) {
     for (let n = 1; n <= count; n += 1) whiteboard.net.send({ t: "newfolder", name: `第 ${n} 章` });
@@ -611,7 +617,7 @@
     ...{ band, mask, maskChains, maskSizes, raster, render },
     ...{ textBoxes, changeTexts, holdTyping, watchSync, textsOnSync },
     ...{ texts, textRows, textOnScreen, watchTexts, textsSeen, bodySizesKnown, hideTexts, missingTexts },
-    ...{ tool, ink, eraserMode, eraserCircle, picker, minimizePicker, dockPicker, nativeReady, say, saying, hush, newFolders, devicesSeen },
+    ...{ tool, ink, eraserMode, eraserCircle, picker, minimizePicker, dockPicker, nativeReady, say, saying, feedbackSays, feedbackLogin, hush, newFolders, devicesSeen },
     ...{ view, scale, viewStill, toBoard, toWindow, lookAt, fitAll, zoomTo, lookAtPage, paperEdges, drawn, fullRedraws, center },
     ...{ penSource, shellReport, record, stopRecording, replay },
   };

@@ -25,6 +25,7 @@ ORDER = [
     "mac",  # Mac 的顶栏、选项条、菜单、面板
     "mac-library",  # Mac 的白板库、确认框
     "mac-export",  # Mac 的导出和导入、界面的字体
+    "feedback",  # 提交反馈的窗口、提示和设置里的一组
     "narrow",  # iPad 分屏
 ]
 
