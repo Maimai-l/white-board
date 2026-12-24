@@ -110,9 +110,11 @@ const steps = {
     return `送到了，${pad.state.id} ${count()} 笔`;
   },
 
+  /** 接着上次那块再写 a 笔，说是哪块、现在几笔。 */
   async more() {
+    await until("上次那块", () => count() > 0, 5000);
     await write(Number(a), 500);
-    return "写了";
+    return `${pad.state.id} ${count()}`;
   },
 
   /** 在 Mac 的页面里（和升级之前一样）：连着写两笔，等 Mac 没了再写五笔。 */

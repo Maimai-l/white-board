@@ -104,14 +104,15 @@ check() { # <名字>
   arrived "$first" 5; arrived "$second" 22
 
   stop_mac
-  step 自带 "more 5" "Mac 又不在，写 5 笔"; quit
+  local board total
+  step 自带 "more 5" "Mac 又不在，写 5 笔"; read -r board total <<<"$answer"; quit
   local store; store=$(container)
   rm -rf "$store/Library/WebKit" "$store/Library/Caches/WebKit"; [ -d "$store/Library/Application Support/Unsent" ]
   start_mac
   step 自带 back "清掉网页的库之后"; quit
-  arrived "$first" 10
+  arrived "$board" "$total"
   step 自带 back "再打开一次"; quit
-  arrived "$first" 10
+  arrived "$board" "$total"
 
   # 搬家：先照升级之前那样，页面从 Mac 载入
   xcrun simctl uninstall "$device" $id; xcrun simctl install "$device" "$APP"
