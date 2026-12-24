@@ -94,7 +94,7 @@ const NOT_SYNCED_MS = 10000;
 const NOT_SYNCED = {
   denied: "在 Mac 上打开原来的白板后将自动重试",
   locked: "白板解除只读后将自动重试",
-  deleted: "那块白板已经彻底删除",
+  deleted: "原来的白板已永久删除",
 };
 // 文档板上手指按住一页多久弹出页面菜单（毫秒），和白板库里长按卡片一样
 const PAGE_HOLD_MS = 500;
@@ -218,7 +218,7 @@ class App extends InkPad {
       if (this.lostMessage) this.lostMessage();
       this.lostMessage = null;
     } else if (!this.lostTimer) {
-      this.lostTimer = setTimeout(() => this.sayMacIsLost(["找不到 Mac", "写的内容会在连上后同步"]), LOST_NOTICE_MS);
+      this.lostTimer = setTimeout(() => this.sayMacIsLost(["找不到 Mac", "重新连接后将自动同步"]), LOST_NOTICE_MS);
     }
   }
 
@@ -396,7 +396,7 @@ class App extends InkPad {
 
   /** 插入或删除空白页（服务端整块换掉白板，所有设备马上看到）。 */
   async changePages(action, page) {
-    const failed = action === "delete" ? "没能删除空白页" : "没能插入空白页";
+    const failed = action === "delete" ? "无法删除空白页" : "无法插入空白页";
     try {
       const response = await fetch(`/api/board/${encodeURIComponent(this.state.id)}/pages`, {
         method: "POST",
@@ -761,7 +761,7 @@ class App extends InkPad {
       reportError("app.importPdf 上传失败", { name: file.name, size: file.size, message: String(err) });
     }
     if (!staged) {
-      notice.update(`打不开 ${file.name}`, "close", 6000);
+      notice.update(`无法打开 ${file.name}`, "close", 6000);
       return;
     }
     await this.importStaged(staged, folder, notice);
@@ -792,17 +792,17 @@ class App extends InkPad {
       });
       if (!response.ok) {
         reportError("app.importStaged 建板没做成", { name, status: response.status, message: (await response.text()).slice(0, 200) });
-        this.ui.message(`打不开 ${name}`, "close", 6000);
+        this.ui.message(`无法打开 ${name}`, "close", 6000);
         return;
       }
     } catch (err) {
       reportError("app.importStaged 建板请求失败", { name, message: String(err) });
-      this.ui.message(`打不开 ${name}`, "close", 6000);
+      this.ui.message(`无法打开 ${name}`, "close", 6000);
       return;
     }
     notice();
     if (staged.total > staged.pages.length) {
-      this.ui.message([`只能从前 ${staged.pages.length} 页里选`, "把 PDF 拆成几份分别导入"], "info", 10000);
+      this.ui.message([`只能选择前 ${staged.pages.length} 页`, "将 PDF 拆分后分别导入"], "info", 10000);
     }
   }
 
@@ -832,8 +832,8 @@ class App extends InkPad {
       reportError("app.importDoc 上传文件失败", { name: file.name, size: file.size, message: String(err) });
       failed = true;
     }
-    if (failed) done.update(`打不开 ${file.name}`, "close", 6000);
-    else if (partial) done.update([`只导入了前 ${partial} 页`, "把 PDF 拆成几份分别导入"], "info", 10000);
+    if (failed) done.update(`无法打开 ${file.name}`, "close", 6000);
+    else if (partial) done.update([`只导入了前 ${partial} 页`, "将 PDF 拆分后分别导入"], "info", 10000);
     else done();
   }
 
@@ -940,7 +940,7 @@ class App extends InkPad {
     const pad = createInkPad(body, { space, board: board.id, readonly: true, role: this.role });
     pad.on("error", ({ reason }) => {
       reportError("app.viewAppBoard 打不开应用的白板", { space, board: board.id, reason: String(reason) });
-      title.textContent = "打不开这块白板";
+      title.textContent = "无法打开这块白板";
     });
     addEventListener("keydown", onKey, true);
     this.appViewer = { pad, close };

@@ -137,7 +137,7 @@ def test_looking_at_a_board_of_an_app(browser, make_server, size_name):
     page.reload()
     wait_online(page)
     app_boards(page, "many")  # 列出来的白板其实都不在
-    view("app-board-failed", "打不开这块白板")
+    view("app-board-failed", "无法打开这块白板")
     tour.done()
 
 

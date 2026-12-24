@@ -103,7 +103,7 @@ final class ReachabilityProbe {
 
 /// 启动时和回到前台时问一下 Mac：它带的外壳是不是比自己新（docs/ipad-shell.md 8.3 节）。
 final class UpdateChecker {
-    /// 自动安装没成功后，用户在提示里点了「以后再说」：本次运行期间不再提示。
+    /// 自动安装没成功后，用户在提示里点了「稍后」：本次运行期间不再提示。
     private var declined = false
     private var inFlight = false
 

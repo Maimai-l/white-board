@@ -1112,7 +1112,7 @@ export class TextTool {
     if (count(text) - count(text.slice(from, to)) + count(added) <= MAX_TYPED) return true;
     if (!this.fullNotice) {
       this.fullNotice = setTimeout(() => (this.fullNotice = 0), FULL_NOTICE_MS);
-      this.ui.message(`一个文字框最多 ${MAX_TYPED} 个字`, "info", FULL_NOTICE_MS);
+      this.ui.message(`文字框最多可输入 ${MAX_TYPED} 个字`, "info", FULL_NOTICE_MS);
     }
     return false;
   }
