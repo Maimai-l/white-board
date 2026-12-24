@@ -17,7 +17,8 @@
      "canvas": {"mode": "infinite" | "column" | "fixed", "width", "height"},
      "background": {"pattern": "grid", "paper": "#ffffff"},
      "layers": [{"src", "x", "y", "width", "height"?, "z"?, "sheet"?}],
-     "data": {...}}
+     "data": {...},
+     "moves": [...]}      # 整块挪过内容时才有，见 moves.py
 """
 
 from __future__ import annotations
@@ -27,7 +28,9 @@ import math
 import re
 import time
 import uuid
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from .moves import sanitize_moves
 
 CANVAS_MODES = ("infinite", "column", "fixed")
 PATTERNS = ("blank", "grid", "lines", "dots")
@@ -61,6 +64,9 @@ MAX_NAME = 64
 # 最多 400 页，每页最高 14400 pt（PDF 允许的最大页面），加上页间距约 580 万，这里留到一千万。
 # 以前是 10 万，一百来页的 A4 就超了，教材导入时被当成不合法拒掉。
 MAX_CANVAS = 10_000_000.0
+# 收操作时坐标的上限。再远的页面分不清相邻的格子（浮点数的整数到 2^53 为止），循环停不下来，文件也存不准
+# （codec 按 1/8 取整）。手动缩小、平移到不了这么远。读文件时不查：旧文件里真有的话照常打开
+MAX_COORD = 1e15
 MAX_LAYERS = 1000
 MAX_SRC = 512
 MAX_DATA_BYTES = 16 * 1024
@@ -275,6 +281,9 @@ def sanitize_meta(raw: Dict[str, Any], allow_src: Callable[[str], bool] = defaul
         "layers": sanitize_layers(raw.get("layers"), allow_src) or [],
         "data": sanitize_data(raw.get("data")) or {},
     }
+    moved = sanitize_moves(raw.get("moves"))
+    if moved:
+        meta["moves"] = moved
     return meta
 
 
@@ -450,6 +459,53 @@ def sanitize_stroke(raw: Any) -> Optional[Dict[str, Any]]:
     if isinstance(n, int) and not isinstance(n, bool) and 0 <= n < 1 << 40:
         stroke["n"] = n
     return stroke
+
+
+def _too_far(values: Any) -> bool:
+    return any(abs(value) > MAX_COORD for value in values)
+
+
+def incoming_stroke(raw: Any) -> Optional[Dict[str, Any]]:
+    """收到的操作里的一笔：:func:`sanitize_stroke`，再加上坐标不能大得离谱。"""
+    stroke = sanitize_stroke(raw)
+    if stroke is None or _too_far(stroke["p"]) or any(_too_far(chain) for chain in stroke.get("m", ())):
+        return None
+    return stroke
+
+
+def incoming_strokes(raw: Any) -> Optional[List[Dict[str, Any]]]:
+    """收到的操作里的全部笔画；不是列表、有一笔不合法时返回 None，不悄悄丢掉其中几笔。"""
+    if not isinstance(raw, list):
+        return None
+    strokes = []
+    for item in raw:
+        stroke = incoming_stroke(item)
+        if stroke is None:
+            return None
+        strokes.append(stroke)
+    return strokes
+
+
+def incoming_masks(raw: Any) -> Optional[List[Tuple[str, List[List[float]]]]]:
+    """收到的 ``mask`` 操作里的 ``(编号, 遮罩)``；有一项不合法时返回 None。段数超过上限的照旧截断。"""
+    if not isinstance(raw, list):
+        return None
+    out = []
+    for item in raw:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+            return None
+        chains = item.get("m")
+        if chains is None:
+            chains = []
+        if not isinstance(chains, list):
+            return None
+        for chain in chains:
+            if not isinstance(chain, list) or len(chain) < 5 or len(chain) % 2 == 0:
+                return None
+            if not all(is_number(value) for value in chain) or chain[0] <= 0 or _too_far(chain):
+                return None
+        out.append((item["id"], sanitize_mask(chains)))
+    return out
 
 
 def utf16_length(text: str) -> int:

@@ -10,8 +10,7 @@
 多跑几轮：``WB_FAULT_ROUNDS=5000 python -m pytest tests/fault/test_random_sessions.py``，从哪个种子开始用
 ``WB_FAULT_SEED``。失败时打印种子和缩到最短的步骤，照着用 :func:`replay` 重放。
 
-服务端已知的毛病由下面 ``xfail(strict=True)`` 的守着，步骤是缩短过的。修好一条，就把它的动作加进
-world.py 的 ``EVERYDAY``，步骤移到 ``FOUND``。
+找到服务端的新毛病：缩短过的步骤放进 ``FOUND``。
 """
 
 from __future__ import annotations
@@ -101,7 +100,6 @@ def test_problems_found_before_in_the_fewest_steps(backend, steps):
     replay(backend, steps)
 
 
-@pytest.mark.xfail(strict=True, reason="033 的 C7：没有改动的回执抢在别人的改动前面发出去", raises=AssertionError)
 def test_an_ack_never_runs_ahead_of_the_ops_it_counts(backend, tmp_path):
     """回执里的 seq 说「到这一步你都有了」，设备拿它当下次补发的起点。它先到、那一步还在路上时断线，
     那一步就再也补不来了。要两台设备的消息同一刻到，所以多试几次。"""

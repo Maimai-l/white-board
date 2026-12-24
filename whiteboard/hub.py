@@ -216,6 +216,7 @@ class Hub:
         """白板列表。没有「管理白板」权限的连接只看得到自己所在的那块，文件夹为空。"""
         metas = self.store.list_metas()
         for meta in metas:
+            meta.pop("moves", None)  # 只有打开着的那块用得到，随整块内容给
             runtime = self.core.runtime(meta["id"])
             if runtime is not None:
                 meta.update(name=runtime.meta["name"], updated=runtime.meta["updated"])
@@ -724,7 +725,8 @@ class Hub:
             meta, strokes = doc_pages.insert_blank(runtime.meta, strokes, page, after=action == "insert-after")
         else:
             raise doc_pages.PageError(f"不认识的操作 {action!r}")
-        result = await self.core.replace_board(board_id, meta, strokes)
+        moved = doc_pages.moved_by(runtime.meta, action, page)
+        result = await self.core.replace_board(board_id, meta, strokes, moved)
         if result is None:
             raise doc_pages.PageError("换不了白板的内容")
         log.info(
