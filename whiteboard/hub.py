@@ -544,11 +544,13 @@ class Hub:
         clean = models.sanitize_folder(name)
         if clean not in self.store.folders():
             return False
+        moved, left = 0, 0
         for meta in self.store.list_metas():
             meta = self.core.board_meta(meta["id"]) or meta
             if models.folder_of(meta) == clean and models.trashed_at(meta) is None:
-                await self._edit(meta["id"], {"data": {"folder": None}})
-        return self.store.forget_folder(clean)
+                done = await self._edit(meta["id"], {"data": {"folder": None}})
+                moved, left = moved + done, left + (not done)
+        return self.store.finish_folder_delete(clean, moved, left)
 
     async def rename_folder(self, name: str, to: str) -> bool:
         """给文件夹改名。名字就是身份，里面每块白板上记的名字都要跟着改。"""
@@ -557,11 +559,13 @@ class Hub:
         folders = self.store.folders()
         if not target or target == clean or clean not in folders or target in folders:
             return False
+        moved, left = 0, 0
         for meta in self.store.list_metas():
-            if models.folder_of(self.core.board_meta(meta["id"]) or meta) == clean:
-                await self._edit(meta["id"], {"data": {"folder": target}})
-        self.store.rename_folder_entry(clean, target)
-        return True
+            meta = self.core.board_meta(meta["id"]) or meta
+            if models.folder_of(meta) == clean:
+                done = await self._edit(meta["id"], {"data": {"folder": target}})
+                moved, left = moved + done, left + (not done and models.trashed_at(meta) is None)
+        return self.store.finish_folder_rename(clean, target, moved, left)
 
     async def delete_board(self, board_id: str) -> bool:
         """彻底删除：白板文件、缩略图和文档原件都删掉。当前白板被删时换成第一块还在用的。"""
@@ -878,12 +882,20 @@ class Hub:
             await self.broadcast_boards()
 
     async def _on_delete_folder(self, conn: Conn, msg: Dict[str, Any]) -> None:
-        if self._may(conn, "manage") and await self.delete_folder(msg.get("name")):
+        if not self._may(conn, "manage"):
+            return
+        if await self.delete_folder(msg.get("name")):
             await self.broadcast_boards()
+        elif conn.ext.get("follow"):
+            await self._send_boards(conn)
 
     async def _on_rename_folder(self, conn: Conn, msg: Dict[str, Any]) -> None:
-        if self._may(conn, "manage") and await self.rename_folder(msg.get("name"), msg.get("to")):
+        if not self._may(conn, "manage"):
+            return
+        if await self.rename_folder(msg.get("name"), msg.get("to")):
             await self.broadcast_boards()
+        elif conn.ext.get("follow"):
+            await self._send_boards(conn)
 
     # ------------------------------------------------------------ 生命周期
 

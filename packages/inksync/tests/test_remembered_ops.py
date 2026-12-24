@@ -118,7 +118,11 @@ def test_the_list_in_the_file_stays_short_and_only_belongs_to_that_board(tmp_pat
             for index in range(5):
                 await send_op(ws, f"c{index}", {"op": "add", "strokes": [stroke(f"s{index}")]})
             hub.save_all()
-            assert payload(board_file(tmp_path))["cids"] == ["c2", "c3", "c4"]
+            assert [c for c in payload(board_file(tmp_path))["cids"] if not storage.MARK_RE.fullmatch(c)] == [
+                "c2",
+                "c3",
+                "c4",
+            ]
             # 导入成新白板、发给别人的都不带
             outside = tmp_path / "copy.wbz"
             outside.write_bytes(board_file(tmp_path).read_bytes())
@@ -391,7 +395,7 @@ def test_what_cannot_be_encoded_is_replaced_when_saving_and_logged(tmp_path, cap
     assert saved["meta"]["name"] == "半\ufffd个" and [one["id"] for one in saved["strokes"]] == ["s"]
     store.kv.set("名字", "\ud800")
     store.close()
-    assert sum("写不成 UTF-8" in record.getMessage() for record in caplog.records) == 2
+    assert sum("写不成 UTF-8" in record.getMessage() for record in caplog.records) == 3  # 内容、编号、小数据
     again = FileStorage(tmp_path / "data")
     assert again.kv.get("名字") == "\ufffd"
     again.close()

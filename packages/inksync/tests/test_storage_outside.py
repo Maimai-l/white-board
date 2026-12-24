@@ -358,9 +358,10 @@ def test_a_file_that_never_stops_changing_is_left_for_the_next_save(store, monke
     path, count, save_outside = store.board_path("a"), [], store._save_outside
 
     def busy(*args):
-        save_outside(*args)
+        known = save_outside(*args)
         count.append(1)
         outside(path, ink(f"x{len(count)}"))
+        return known
 
     monkeypatch.setattr(store, "_save_outside", busy)
     outside(path, ink("x0"))

@@ -204,8 +204,11 @@ class BoardStore:
         self.kv.set("folders", [f for f in folders if f != name])
         return True
 
-    def rename_folder_entry(self, name: str, to: str) -> None:
-        self.kv.set("folders", [to if f == name else f for f in self.folders()])
+    def rename_folder_entry(self, name: str, to: str, keep: bool = False) -> None:
+        """名单里的 ``name`` 换成 ``to``。``keep``：还有白板没能改过去（文件不在），原来的也留着，排在后面。"""
+        self.kv.set(
+            "folders", [new for f in self.folders() for new in (([to, f] if keep else [to]) if f == name else [f])]
+        )
 
     def set_order(self, ids: Any) -> bool:
         """按 ``ids`` 给白板重新排序。
@@ -304,10 +307,20 @@ class BoardStore:
         folders = self.folders()
         if not target or target == clean or clean not in folders or target in folders:
             return False
+        moved, left = 0, 0
         for meta in self.list_metas():
             if models.folder_of(meta) == clean:
-                self.edit_meta(meta["id"], data={"folder": target})
-        self.rename_folder_entry(clean, target)
+                done = self.edit_meta(meta["id"], data={"folder": target})
+                moved, left = moved + done, left + (not done and models.trashed_at(meta) is None)
+        return self.finish_folder_rename(clean, target, moved, left)
+
+    def finish_folder_rename(self, name: str, to: str, moved: int, left: int) -> bool:
+        """里面的白板改完之后改名单。有 ``left`` 块没改成（文件不在）的留在原来的文件夹；一块都没改成就不改。"""
+        if left:
+            log.warning("BoardStore：文件夹改名时 %d 块白板没有改成，留在原来的文件夹里", left)
+        if left and not moved:
+            return False
+        self.rename_folder_entry(name, to, keep=bool(left))
         return True
 
     def delete_folder(self, name: str) -> bool:
@@ -316,10 +329,19 @@ class BoardStore:
         clean = models.sanitize_folder(name)
         if clean not in self.folders():
             return False
+        moved, left = 0, 0
         for meta in self.list_metas():
             if models.folder_of(meta) == clean and models.trashed_at(meta) is None:
-                self.edit_meta(meta["id"], data={"folder": None})
-        return self.forget_folder(clean)
+                done = self.edit_meta(meta["id"], data={"folder": None})
+                moved, left = moved + done, left + (not done)
+        return self.finish_folder_delete(clean, moved, left)
+
+    def finish_folder_delete(self, name: str, moved: int, left: int) -> bool:
+        """里面的白板移出来之后去掉名字。有 ``left`` 块没移成（文件不在）的，文件夹和它们都留着。"""
+        if left:
+            log.warning("BoardStore：删文件夹时 %d 块白板没有移出来，文件夹留着", left)
+            return moved > 0
+        return self.forget_folder(name)
 
     def delete_board(self, board_id: str) -> bool:
         """删一块没有载入内存的白板；否则走 Hub。"""

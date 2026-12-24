@@ -24,7 +24,11 @@ def path_of(tmp_path, board="q"):
 
 
 def read(path):
-    return json.loads(zlib.decompress(path.read_bytes()))
+    return read_bytes_of(path.read_bytes())
+
+
+def read_bytes_of(data):
+    return json.loads(zlib.decompress(data))
 
 
 def replace(path, content):
@@ -87,12 +91,14 @@ def test_a_board_stored_separately_is_announced(tmp_path):
         async with serve(tmp_path, hub=hub) as (client, _):
             ws, old = await opened(client, hub, path_of(tmp_path))
             told.clear()
-            replace(path_of(tmp_path), old)
+            theirs = read_bytes_of(old)
+            theirs["strokes"][0]["id"] = "x1"
+            replace(path_of(tmp_path), theirs)
             await send_op(ws, "pad-one-c", {"op": "add", "strokes": [stroke("s3")]})
             await ticking(hub, lambda: told, "另存之后没有通知")
             ((first, board, name), (second, same, _)) = told
             assert (first, second) == ("created", "kept") and board == same and "在别处改过的版本" in name
-            assert on_disk(tmp_path) == {"q": ["s1", "s2", "s3"], board: ["s1"]}
+            assert on_disk(tmp_path) == {"q": ["s1", "s2", "s3"], board: ["x1"]}
             await ws.close()
 
     asyncio.run(main())
@@ -118,9 +124,8 @@ def test_what_is_only_in_memory_is_written_back(tmp_path, when):
                 await hub.stop()
             else:
                 await ticking(hub, lambda: on_disk(tmp_path)["q"] == ["s1", "s2"], "内存里的没有写回去")
-            assert on_disk(tmp_path)["q"] == ["s1", "s2"] and copies(tmp_path) == [["s1"]]
             await quiet(hub)
-            assert copies(tmp_path) == [["s1"]]
+            assert on_disk(tmp_path) == {"q": ["s1", "s2"]}, "旧的那份里没有别的，不用另存"
             assert (hub.runtime("q") is None) == (when == "idle")
 
     asyncio.run(main())
@@ -180,8 +185,9 @@ def test_pages_inserted_here_are_not_lost_to_a_newer_file(tmp_path):
             await hub.flush()
             theirs["meta"]["updated"] = time.time() + 5
             replace(path_of(tmp_path), theirs)
-            await ticking(hub, lambda: on_disk(tmp_path)["q"] == ["moved-s1", "moved-s2"])
-            assert copies(tmp_path) == [["s1", "s2"]]
+            await ticking(hub, lambda: copies(tmp_path), "这边插入的页没有留下")
+            await quiet(hub)
+            assert on_disk(tmp_path)["q"] == ["s1", "s2"] and copies(tmp_path) == [["moved-s1", "moved-s2"]]
             await ws.close()
 
     asyncio.run(main())
@@ -232,7 +238,7 @@ def test_the_file_is_not_fought_over_forever_but_nothing_is_lost(tmp_path):
             assert on_disk(tmp_path)["q"] == ["s1"]
             await ws.close()
             await ticking(hub, lambda: hub.runtime("q") is None)
-            assert on_disk(tmp_path)["q"] == ["s1", "s2"] and copies(tmp_path) == [["s1"]]
+            assert on_disk(tmp_path) == {"q": ["s1", "s2"]}
 
     asyncio.run(main())
 
@@ -254,13 +260,11 @@ def test_a_file_still_being_synced_is_waited_for(tmp_path):
             await quiet(hub)
             assert hub.runtime("q") is not None, "文件里没有的内容不能从内存里丢掉"
             await hub.stop()
-            assert on_disk_ids(path_of(tmp_path)) == ["s1", "s2"]
+            assert path_of(tmp_path).read_bytes() == half, "可能马上就下载完，不能换掉"
+            (kept,) = [p for p in path_of(tmp_path).parent.glob("*.wbz") if p != path_of(tmp_path)]
+            assert [s["id"] for s in read(kept)["strokes"]] == ["s1", "s2"]
 
     asyncio.run(main())
-
-
-def on_disk_ids(path):
-    return sorted(s["id"] for s in read(path)["strokes"])
 
 
 def test_a_board_whose_file_is_gone_stays_in_memory(tmp_path):

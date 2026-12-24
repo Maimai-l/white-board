@@ -352,6 +352,90 @@ def test_a_board_whose_file_is_away_is_not_changed_only_in_the_list(tmp_path, op
     asyncio.run(asyncio.wait_for(main(), 20))
 
 
+@pytest.mark.parametrize("change", ["rename", "delete"])
+@pytest.mark.parametrize("others", [0, 1])
+def test_a_folder_keeps_the_board_whose_file_is_away(tmp_path, change, others):
+    """文件夹改名、删除时有一块白板的文件不在：它留在原来的文件夹里，文件夹也留着，重启后还是这样。
+    别的白板照常改；一块都改不了就什么也不变。"""
+
+    async def main():
+        async with running(tmp_path) as client:
+            hub = client.app[HUB_KEY]
+            hub.create_folder("数学")
+            away = (await hub.create_board(folder="数学", name="甲"))["id"]
+            for index in range(others):
+                await hub.create_board(folder="数学", name=f"乙{index}")
+            await hub.core.flush()
+            hub.core.forget(away)
+            aside = tmp_path / "aside"
+            path = hub.store.core.board_path(away)
+            path.rename(aside)
+            if change == "rename":
+                assert await hub.rename_folder("数学", "高数") is bool(others)
+                wanted = {"高数": others, "数学": 1} if others else {"数学": 1}
+            else:
+                assert await hub.delete_folder("数学") is bool(others)
+                wanted = {"数学": 1}
+            assert shown(hub) == wanted
+            aside.rename(path)
+        async with running(tmp_path) as client:
+            assert shown(client.app[HUB_KEY]) == wanted
+
+    def shown(hub):
+        payload = hub.boards_payload()
+        inside = [board["data"].get("folder") for board in payload["boards"]]
+        return {name: inside.count(name) for name in payload["folders"]}
+
+    asyncio.run(main())
+
+
+@pytest.mark.parametrize("restarted", [False, True])
+@pytest.mark.parametrize("ours", [False, True], ids=["only-theirs", "both"])
+def test_blank_pages_inserted_on_either_computer_are_kept(tmp_path, ours, restarted):
+    """两台电脑开着同一份 PDF。只有另一台插入了空白页：同步过来不能被这台的旧内容盖掉。
+    这台也插入过：两边的页都在，一份是另存的。"""
+
+    async def main():
+        one = tmp_path / "one"
+        store = BoardStore(one)
+        board = store.import_doc(pdf_bytes(), "讲义.pdf")["id"]
+        store.core.close()
+        shutil.copytree(one, tmp_path / "two")
+        here, there = Hub(BoardStore(one)), Hub(BoardStore(tmp_path / "two"))
+        path, other = (hub.store.core.board_path(board) for hub in (here, there))
+        await here.core.load(board)
+        if ours:
+            await here.change_doc_pages(board, "insert-before", 0)
+            await here.change_doc_pages(board, "insert-before", 0)
+            await here.core.flush()
+        if restarted:
+            await close(here)
+            here = Hub(BoardStore(one))
+            await here.core.load(board)
+        await there.core.load(board)
+        before = pages(other)
+        await there.change_doc_pages(board, "insert-after", 0)
+        await close(there)
+        aside = tmp_path / "sync"
+        shutil.copy(other, aside)
+        os.replace(aside, path)
+        for _ in range(3):
+            here.core.tick()
+            await here.core._check
+        await close(here)
+        found = sorted(pages(p) for p in path.parent.glob("*.wbz") if "doc" in read(p)["meta"]["data"])
+        assert pages(path) == before + 1 and found == [before + 1, before + 2][: 1 + ours]
+
+    async def close(hub):
+        await hub.core.stop()
+        hub.store.core.close()
+
+    def pages(path):
+        return len(read(path)["meta"]["data"]["doc"]["pages"])
+
+    asyncio.run(main())
+
+
 def test_the_page_is_told_when_a_rename_did_not_happen(tmp_path):
     async def main():
         async with running(tmp_path) as client:
