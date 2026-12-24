@@ -11,7 +11,7 @@ set -euo pipefail
 mkdir -p "$1"; out=$(cd "$1" && pwd)
 here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd)
 mac=${2:-$root}; mac=$(cd "$mac" && pwd); python=${PYTHON:-python3}
-port=18960; id=local.whiteboard.shell; server=; app=; device=; booted=()
+port=18960; id=local.whiteboard.shell; server=; app=; device=; passed=; booted=()
 say() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*"; }
 # 像用户退出 Mac 应用那样停：先把内存里的存完。直接 kill 会丢掉最后几秒（自动保存每 3 秒一次）已经回执、还没落盘的，那是 Mac 端
 # 一直就有的窗口，这里不查它
@@ -29,6 +29,7 @@ finish() {
     xcrun simctl uninstall "$one" $id 2>/dev/null || true
     xcrun simctl shutdown "$one" 2>/dev/null || true
   done
+  [ -n "$passed" ] || exit 1 # 中途停下的，不管怎么停的都不算过（macOS 的 bash 3.2 遇到没定义的变量会带着 0 退出）
 }
 trap finish EXIT
 
@@ -126,7 +127,7 @@ check() { # <名字>
   step 自带 "files $doc" "导出"
   local got; got=$(cd "$(container)/tmp" && find . -path '*export-*' -type f -exec stat -f '%z' {} \; | sort -n | tr '\n' ' ')
   [ "$(wc -w <<<"$got")" -eq 2 ] && [ "${got%% *}" -eq 9 ] || { say "没过：应该下载到两个文件，实际大小是 $got"; exit 1; }
-  say "  下载到两个文件，$got字节"; quit
+  say "  下载到两个文件，${got}字节"; quit
   step 自带 online "连着 Mac 写"; read -r first second <<<"$answer"; quit
   stop_mac
   step 自带 "away $second $first" "Mac 不在，写 20 笔，换一块再写 3 笔"; quit
@@ -172,4 +173,4 @@ check() { # <名字>
   xcrun simctl uninstall "$device" $id; xcrun simctl shutdown "$device"; device=
 }
 for one in ${DEVICES:-wb-old wb-new}; do if [ -n "${SPEED:-}" ]; then speed "$one"; else check "$one"; fi; done
-say "都过了"
+passed=1; say "都过了"
