@@ -33,7 +33,7 @@ iPad 外壳是一个可选的 iPad 原生应用。它用 WKWebView 加载 Mac �
 | 结果 | 说明 |
 |---|---|
 | Safari 访问保持完整可用 | 通过 Safari 访问时功能完整，只是输入质量较低。 |
-| 多数改动不需要重新安装外壳 | 除外壳本身的原生代码外，其余改动都随 Mac 端更新生效。外壳下次启动时加载新的网页代码。 |
+| 外壳跟着 Mac 更新 | Mac 端更新后附带的外壳带着同一份页面，外壳自动安装它（8.3 节）。 |
 
 ## 2. 前提条件
 
@@ -713,7 +713,7 @@ Q2 的结论与措施：
 
 | 部分 | 位置 |
 |---|---|
-| 外壳（第 4 节） | `ipad/Whiteboard/`：`AppDelegate.swift`（窗口、URL scheme、回到前台），`PencilCapture.swift`（4.2、5.1），`ConnectionPlan.swift`（4.1 的每一步怎么走，用例在 `ipad/Tests/`），`ShellViewController.swift`（4.1、4.1.1、4.3、5.2、8.3），`StatusView.swift`（查找、列表、错误页面），`MacDiscovery.swift`（Bonjour 查找、更新检查），`MacAddress.swift`（地址、本机保存、版本比较），`Settings.bundle`（「重新查找 Mac」、版本号、当前 Mac），`Info.plist`；`ipad/project.yml`、`ipad/make_icon.py` |
+| 外壳（第 4 节） | `ipad/Whiteboard/`：`AppDelegate.swift`（窗口、URL scheme、回到前台），`PencilCapture.swift`（4.2、5.1），`ConnectionPlan.swift`（4.1 的每一步怎么走，用例在 `ipad/Tests/`），`ShellViewController.swift`（4.1、4.1.1、4.3、5.2、8.3），`StatusView.swift`（查找、列表、错误页面），`PageHost.swift`、`PageAddress.swift`、`KeptFile.swift`、`OldPages.swift`、`move.js`（第 13 节），`MacDiscovery.swift`（Bonjour 查找、更新检查），`MacAddress.swift`（地址、本机保存、版本比较），`Settings.bundle`（「重新查找 Mac」、版本号、当前 Mac），`Info.plist`；`ipad/project.yml`、`ipad/make_icon.py` |
 | 网页（第 7 节） | `input.js` 的外壳输入部分（输入来源、坐标偏差、估计属性更新、预测），`shell-fallback.js`（0.9.43 版外壳的补救逻辑），`shell.js`（握手），`recorder.js`（7.3），`perf.js`（7.4），`ui.js`（外壳中的笔具盘），`ui-settings.js`（「连接其他设备」面板中的安装页二维码、iPad 上的连接状态和「换一台 Mac」），`exporter.js`（4.1.1） |
 | Mac 端服务（第 8 节） | `whiteboard/ipadshell.py`（`/ipad`、`/ipad/version`、`/ipad/Whiteboard.ipa`），`whiteboard/routes/shell.py` 中的路由，`netinfo.BonjourService`（8.4），`runner.py`，`run.py`（`--no-bonjour`） |
 | 构建（8.1 节） | `.github/workflows/ci.yml` 的 `ipad` 和 `package` 任务；`packaging/whiteboard.spec`；`packaging/smoke_ipad.py`（检查打包后的应用能提供 IPA 和安装页） |

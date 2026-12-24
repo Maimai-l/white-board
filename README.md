@@ -175,7 +175,7 @@ The profile uses the `.local` mDNS host name, so it keeps working when the Mac's
 
 ### iPad shell
 
-The iPad shell is an optional native app that wraps a `WKWebView`. It loads the same page from the Mac and passes UIKit Pencil samples to it. All board logic stays in the page, so updating the Mac also updates the shell's behavior the next time it opens.
+The iPad shell is an optional native app that wraps a `WKWebView`. It carries the same page and passes UIKit Pencil samples to it. Without the Mac it still opens the last board and any other board opened on this iPad, and sends what was written when the Mac is back; a board that was never opened needs the Mac. The page is updated with the shell, which updates itself after the Mac is updated.
 
 | Input path | New Pencil positions per second | Coordinates | Predicted samples |
 | --- | --- | --- | --- |
@@ -671,7 +671,7 @@ To check your boards before upgrading, run `python tools/check_boards.py`.
 - Thumbnails frame the content with a margin.
 
 > **Note**
-> `http://*.local` is not a secure context, so Service Workers are unavailable and the iPad cannot open the page while the server is not running. The iPad shell then shows 找不到 Mac (Mac not found) and connects by itself when the Mac is back; Safari shows its own error page. A server restart while the page is open is handled.
+> `http://*.local` is not a secure context, so Service Workers are unavailable and a browser cannot open the page while the server is not running; Safari shows its own error page. The iPad shell carries the page and is not affected; a shell that has never connected to a Mac shows 找不到 Mac (Mac not found) and connects by itself when the Mac is back. A server restart while the page is open is handled.
 
 ## Troubleshooting
 

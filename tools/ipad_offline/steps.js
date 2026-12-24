@@ -29,6 +29,7 @@ async function stroke(x, y) {
       x: x + 3 * (i + k) + 0.37, y: y + Math.sin((i + k) / 6) * 8, f: 1.2, fmax, alt: 0.95, az: 2.21, est: [], ui: null,
     }));
     window.whiteboardShell.receive({ bridge: 1, samples, pred: null, updates: [] });
+    if (i === 36) return performance.now(); // 抬笔的时候
     await frame();
   }
 }
@@ -152,13 +153,13 @@ const steps = {
       if (recording) requestAnimationFrame(loop);
     });
     for (let i = 0; i < Number(a); i += 1) {
-      await stroke(60 + (i % 5) * 140, 100 + (i % 20) * 30);
-      const lifted = performance.now();
+      const lifted = await stroke(60 + (i % 5) * 140, 100 + (i % 20) * 30);
       await new Promise((done) => {
         const look = () => (count() > i && !pad.net.outbox.length ? done() : setTimeout(look, 0));
         look();
       });
       trips.push(performance.now() - lifted);
+      await frame();
     }
     recording = false;
     const small = await newBoard();
