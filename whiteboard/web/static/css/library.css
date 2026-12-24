@@ -233,6 +233,8 @@
 .gallery-empty p { margin: 0; }
 
 .board-item { position: relative; display: flex; flex-direction: column; min-width: 0; cursor: default; }
+/* 连不上 Mac、这台设备上又没有内容的白板（away.js）：和别处不能用的控件一样变淡 */
+.board-item[aria-disabled="true"] > * { opacity: .45; }
 .board-card {
   position: relative;
   aspect-ratio: 4 / 3;

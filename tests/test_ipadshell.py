@@ -139,7 +139,7 @@ def fake_ipa(path, build, rev, binary=True):
 
 def test_version_reports_the_bundled_shell_build_and_revision(tmp_path, monkeypatch):
     """用户反馈：alpha 之间 iPad 外壳从不提示更新。版本号都是 1.3.0，外壳去掉 -alpha 后缀再比，
-    永远一样。现在回复里带上 Mac 附带的外壳自己的构建号和源码指纹（ipad/ 目录的 git tree），
+    永远一样。现在回复里带上 Mac 附带的外壳自己的构建号和指纹（外壳和它带着的网页），
     外壳的源码变了才提示。"""
     ipa = fake_ipa(tmp_path / "Whiteboard.ipa", "20261122.071630", "3f9c2a1b7d4e")
     monkeypatch.setattr(ipadshell, "ipa_path", lambda: ipa)

@@ -16,6 +16,13 @@ final class MacDiscovery {
 
     func start() {
         stop()
+        #if DEBUG
+        // 在模拟器里检查时（tools/ipad_offline）：不去找局域网里别人的 Mac
+        if UserDefaults.standard.bool(forKey: "shell_no_browse") {
+            NSLog("白板外壳：不查找（shell_no_browse）")
+            return
+        }
+        #endif
         let parameters = NWParameters()
         parameters.includePeerToPeer = false
         let browser = NWBrowser(
@@ -98,6 +105,33 @@ final class ReachabilityProbe {
         round += 1
         session?.invalidateAndCancel()
         session = nil
+    }
+}
+
+/// Mac 上设了「iPad 首页」（白板库的设置里选一个应用）时，打开外壳要进入那个应用：首页会跳到它的地址。
+final class HomeProbe: NSObject, URLSessionTaskDelegate {
+    private static let limit: TimeInterval = 3
+
+    /// ``done`` 拿到应用的路径（``/apps/<名>/``）；没设、问不到就不调。
+    func ask(_ mac: MacAddress, done: @escaping (String) -> Void) {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForResource = HomeProbe.limit
+        let session = URLSession(configuration: config, delegate: self, delegateQueue: .main)
+        session.dataTask(with: mac.pageURL) { _, response, _ in
+            guard let http = response as? HTTPURLResponse, (300..<400).contains(http.statusCode),
+                  let place = http.value(forHTTPHeaderField: "Location"), place.hasPrefix("/apps/"),
+                  let path = MacAddress.cleanPath(place)
+            else { return }
+            done(path)
+        }.resume()
+        session.finishTasksAndInvalidate()
+    }
+
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(nil) // 只看它要跳到哪里
     }
 }
 

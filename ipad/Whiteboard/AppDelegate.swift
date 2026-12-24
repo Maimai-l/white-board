@@ -46,6 +46,10 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         return true
     }
 
+    func applicationDidEnterBackground(_ application: UIApplication) {
+        shell.didEnterBackground()
+    }
+
     func applicationWillEnterForeground(_ application: UIApplication) {
         shell.didEnterForeground()
     }

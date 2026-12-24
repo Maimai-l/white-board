@@ -10,6 +10,7 @@
 import { icon } from "./icons.js";
 import { boardLabel } from "./ui-common.js";
 import { dropChromeFocus } from "./ui-menu.js";
+import { macOrigin } from "/inksync/app-host.js";
 import { inShell, shellCommand } from "/inksync/shell.js";
 import { el, isComposing } from "/inksync/util.js";
 import { reportError } from "/inksync/report.js";
@@ -392,7 +393,7 @@ const methods = {
       return {
         version: m ? `${Number(m[1])} 月 ${Number(m[2])} 日 ${m[3]}:${m[4]}` : info.version,
         // apple-magnifier:// 新旧外壳都会交给系统打开（ShellViewController 的 decidePolicyFor），由 TrollStore 装上
-        href: `apple-magnifier://install?url=${location.origin}/ipad/Whiteboard.ipa`,
+        href: `apple-magnifier://install?url=${macOrigin()}/ipad/Whiteboard.ipa`,
       };
     } catch (err) {
       reportError("ui-touch.shellRelease 读不到 Mac 带的外壳版本", { message: String(err) });

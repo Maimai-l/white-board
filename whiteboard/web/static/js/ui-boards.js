@@ -161,6 +161,10 @@ const methods = {
 
   /** 已安装的应用：每个应用的白板在它自己的空间里，边栏里各占一行。 */
   async loadApps() {
+    if (this.within) {
+      this.apps = []; // 连不上 Mac，问不到
+      return;
+    }
     try {
       const response = await fetch("/api/apps");
       this.apps = response.ok ? (await response.json()).apps || [] : [];
@@ -1041,6 +1045,17 @@ const methods = {
 
   // ------------------------------------------------------------ 一块白板
 
+  /** 连不上 Mac、这台上又没存着内容的白板打不开（``within`` 见 away.js）。 */
+  outOfReach(id) {
+    return !!this.within && !this.within.has(id) && id !== this.currentBoardId;
+  },
+
+  /** 标成打不开的样子；点了还是有回应（openBoard 说明要连接 Mac）。 */
+  markReach(node, id) {
+    if (this.outOfReach(id)) node.setAttribute("aria-disabled", "true");
+    return node;
+  },
+
   boardItem(board, grid, content) {
     const selected = this.selected && this.selected.has(board.id);
     const card = el("div", {
@@ -1056,7 +1071,7 @@ const methods = {
       this.makeOption(item, board, selected, "option");
     }
     this.bindBoardPointer(item, card, board, grid, content);
-    return item;
+    return this.markReach(item, board.id);
   },
 
   /** Mac：一块白板能用 Tab 走到（按 Enter 打开，见 bindLibraryKeys），读屏知道它选没选中。 */
@@ -1250,6 +1265,10 @@ const methods = {
    */
   openBoard(id) {
     closeMenu();
+    if (this.outOfReach(id)) {
+      this.message(["无法打开这块白板", "连接 Mac 后才能打开"], "connect", 4000);
+      return;
+    }
     const current = this.meta && this.meta.id;
     if (!this.gallery || id === current) {
       this.closeGallery();
@@ -1438,7 +1457,7 @@ const methods = {
         ]);
         this.makeOption(row, board, this.selected && this.selected.has(board.id), "row");
         this.bindBoardPointer(row, thumb, board, group, content);
-        group.append(row);
+        group.append(this.markReach(row, board.id));
       }
       table.append(group);
     }
@@ -1473,7 +1492,7 @@ const methods = {
           el("span", { class: "lib-cell", role: "cell", text: boardDate(when || 0) }),
         ]);
         this.bindBoardPointer(row, thumb, board, group, content);
-        group.append(row);
+        group.append(this.markReach(row, board.id));
       }
       table.append(group);
     }

@@ -225,7 +225,79 @@ func severalMacsAndSources() {
     check(shell.screen == .list([other]), "到点还没有，把找到的都列出来")
 }
 
+/// 页面是 App 自己带的：Mac 换了端口不用重新载入，换一台才算另一台。
+func portMovedWhileOpen() {
+    var shell = Shell()
+    shell.openPage(mac)
+    check(!shell.plan.moved(to: mac), "没变")
+    check(!shell.plan.moved(to: other), "别的 Mac 不能自己换过去")
+    check(shell.plan.moved(to: moved) && shell.plan.opened == moved && shell.plan.target == moved, "同一台换了端口")
+    check(shell.screen == .page && shell.loads == 1, "页面不动")
+}
+
+func pageAddresses() {
+    typealias Page = PageAddress
+    let target = { (text: String) in Page.target(of: URL(string: text)!) }
+    check(Page.home(MacAddress(host: "Studio.local", port: 8848)!).absoluteString == "wbapp://studio.local/?role=ipad", "同一台 Mac 一个来源，不带端口")
+    check(target("wbapp://studio.local/?role=ipad") == .file("index.html"), "首页")
+    check(target("wbapp://studio.local/static/js/app.js?v=1") == .file("static/js/app.js"), "包里的文件")
+    check(target("wbapp://studio.local/static/%2E%2E/%2E%2E/Info.plist") == .file("不存在"), "不能走出 pages")
+    check(target("wbapp://studio.local/_app/unsent") == .unsent, "没送到的")
+    check(target("wbapp://studio.local/_app/index") == .mac("/?role=ipad&home=1"), "Mac 的首页")
+    check(target("wbapp://studio.local/api/doc?name=%E5%9B%BE%2B1.png&folder=") == .mac("/api/doc?name=%E5%9B%BE%2B1.png&folder="), "转给 Mac 的原样带着参数")
+
+    let at = MacAddress(host: "studio.local", port: 8848)!
+    let move = { (text: String, download: Bool) in Page.move(to: URL(string: text)!, download: download, mac: at) }
+    check(move("wbapp://studio.local/?role=ipad", false) == .allow, "自己的页面")
+    check(move("wbapp://studio.local/apps/qb/", false) == .mac("/apps/qb/"), "应用的页面从 Mac 来")
+    check(move("wbapp://studio.local/profile.mobileconfig", false) == .download("/profile.mobileconfig"), "描述文件")
+    check(move("http://studio.local:8848/?home=1", false) == .home, "从应用回白板")
+    check(move("http://studio.local:8848/apps/qb/", false) == .allow, "应用里面")
+    check(move("http://air.local:8848/", false) == .allow, "别的 Mac")
+    check(!Page.carries(MacAddress(host: "a.local", port: 1, source: "qb", path: "/")!), "别的服务用它自己的页面")
+    check(!Page.passes(header: "Origin") && Page.passes(header: "Content-Type"), "来源不带给 Mac")
+
+    let old = Page.oldPages(hosts: ["studio.local"], saved: MacAddress(host: "Studio.local", port: 9000)!)
+    check(old.first?.absoluteString == "http://studio.local:9000/", "正在用的那个最先搬")
+    check(old.contains(URL(string: "http://studio.local:8849/")!), "端口被占用时挪过的也要找")
+    check(Set(old).count == old.count, "一个地址只搬一次")
+}
+
+func keptFile() {
+    let folder = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("kept-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let file = KeptFile(folder: folder, library: "studio.local")
+    let lines = { String(decoding: (try? file.read()) ?? Data(), as: UTF8.self).split(separator: "\n").map(String.init) }
+    do {
+        check(try file.read().isEmpty, "还没有文件")
+        try file.append("一")
+        try file.append("二")
+        check(lines() == ["一", "二"], "往后加")
+        // 写到一半断电：最后一行没有写完，也没有换行
+        let handle = try FileHandle(forWritingTo: file.url)
+        handle.seekToEndOfFile()
+        handle.write(Data("\n{\"put\":[{".utf8))
+        handle.closeFile()
+        try file.append("三")
+        check(lines() == ["一", "二", "{\"put\":[{", "三"], "后来的不接在坏的一行后面")
+        // 换一份新的时断电：新的写到一半，旧的还是原来的
+        try Data("半".utf8).write(to: file.url.appendingPathExtension("new"))
+        check(lines().count == 4, "没换成的不算")
+        try file.replace("四", aside: true)
+        check(lines() == ["四"], "整个换掉")
+        let names = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        check(names.contains { $0.contains("bad-") }, "读不全的旧文件另存一份")
+        try file.replace("", aside: false)
+        check(try file.read().isEmpty, "都送到了就空了")
+    } catch {
+        check(false, "\(error)")
+    }
+}
+
 macAsleepAtStart()
+portMovedWhileOpen()
+pageAddresses()
+keptFile()
 portMoved()
 staleBonjourRecord()
 firstTimeWithoutAMac()

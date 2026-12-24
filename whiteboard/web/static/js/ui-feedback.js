@@ -5,6 +5,7 @@
 // - 交给 Mac、交不到时存着，在 feedback-outbox.js；存在这台设备的哪里，在 feedback-store.js。
 // - 登录 GitHub 的小窗口（LoginDialog）：验证码、等着、没有成，都在同一个窗口里换内容。
 
+import { postForm } from "/inksync/app-host.js";
 import { reportError } from "/inksync/report.js";
 import { inShell } from "/inksync/shell.js";
 import { el, uid } from "/inksync/util.js";
@@ -172,7 +173,7 @@ export class Feedback {
     form.append("meta", JSON.stringify({ id, text, log, submitted_at, sent_at: Date.now(), device: item.device }));
     if (item.screen) form.append("screen", item.screen, "screen.png");
     try {
-      const response = await fetch(this.url(""), { method: "POST", body: form, signal: timeout.signal });
+      const response = await postForm(this.url(""), form, { signal: timeout.signal });
       if (response.ok) return { state: (await response.json()).state };
       const type = response.headers.get("Content-Type") || "";
       const reason = type.includes("json") ? (await response.json()).error : "";

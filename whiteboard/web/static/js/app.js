@@ -35,6 +35,8 @@ import { reportError, reportUncaughtErrors, setReportURL } from "/inksync/report
 import { openOverlay, overlayOpen } from "./overlays.js";
 import { swallowLiftClick } from "./ui-common.js";
 import { shellCommand } from "/inksync/shell.js";
+import { appHost, postFile } from "/inksync/app-host.js";
+import { Away, rememberedPerms } from "./away.js";
 import { EDIT_REPORT_MS, VIEW_REPORT_MS, deviceName, devicePlace, viewForRect } from "./devices.js";
 import { contentBounds } from "/inksync/exporter.js";
 import { MAX_SCALE, MIN_SCALE } from "/inksync/viewport.js";
@@ -56,7 +58,8 @@ function resolveRole() {
 
 /** 服务端发下来的权限清单。真正的拦截在服务端，这里只决定画不画那个入口。 */
 function resolvePerms() {
-  const raw = document.documentElement.dataset.perms || "";
+  // iPad App 自己带的页面里没有清单：先用上次的，连上 Mac 再问（away.js）
+  const raw = appHost() ? rememberedPerms() : document.documentElement.dataset.perms || "";
   return new Set(raw.split(" ").filter(Boolean));
 }
 
@@ -70,7 +73,8 @@ async function macAnswers() {
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), 3000);
   try {
-    return (await fetch("/inksync/version.js", { cache: "no-store", signal: abort.signal })).ok;
+    // App 自己带的页面：别的文件都在 App 里，这一个要问到 Mac
+    return (await fetch(appHost() ? "/ipad/version" : "/inksync/version.js", { cache: "no-store", signal: abort.signal })).ok;
   } catch (err) {
     console.warn("macAnswers Mac 没有回音", err);
     return false;
@@ -115,6 +119,7 @@ class App extends InkPad {
       actions: this.actions(),
     });
     this.tool = this.ui.tools.forPad();
+    this.away = appHost() ? new Away(this) : null;
     this.bindPad();
     // 套索：选区、拖动、菜单都在 lasso.js；上次停在套索上的话，这里接上它的输入
     this.lasso = build("lasso", ({ Lasso }) => new Lasso(this)) || NO_LASSO;
@@ -184,7 +189,10 @@ class App extends InkPad {
       root.dataset.shell = shell.active ? "active" : "inactive";
     });
     // 服务端升级了（例如 Mac 上装了新版本）：等手上没有进行中的书写，再重新载入页面
-    this.on("outdated", ({ server }) => this.reloadWhenIdle(server));
+    // （App 自己带的页面重新载入还是这一份，由 App 更新，见 docs/ipad-shell.md 第 13 节）
+    this.on("outdated", ({ server }) => {
+      if (!this.away) this.reloadWhenIdle(server);
+    });
     this.on("strokestart", () => {
       root.dataset.drawing = "1";
       this.ui.strokeStarted();
@@ -229,6 +237,7 @@ class App extends InkPad {
     const changed = shown !== this.ui.netStatus;
     this.ui.setStatus(shown);
     this.feedback.setOnline(connected);
+    if (this.away) this.away.setOnline(connected);
     if (changed && this.ui.panel && this.ui.panel.kind === "status") this.ui.refreshPanel();
     if (connected) {
       clearTimeout(this.lostTimer);
@@ -265,6 +274,7 @@ class App extends InkPad {
     }
     if (msg.t === "feedback" || msg.t === "feedback-login") this.feedback.onMessage(msg);
     if (msg.t === "perms") this.ui.setPerms(new Set(msg.perms || []));
+    if (this.away) this.away.onMessage(msg);
     // 打开着白板的设备（自己也在里面）：init / sync 里带着一份，之后有变化单独发 devices
     if (Array.isArray(msg.devices)) {
       this.devices = msg.devices;
@@ -770,7 +780,7 @@ class App extends InkPad {
     const notice = this.ui.message(`正在导入 ${file.name}…`, "doc", 60000);
     let staged = null;
     try {
-      const response = await fetch(`/api/doc/stage?name=${encodeURIComponent(file.name)}`, { method: "POST", body: file });
+      const response = await postFile(`/api/doc/stage?name=${encodeURIComponent(file.name)}`, file);
       if (!response.ok) {
         const text = (await response.text()) || `${response.status}`;
         reportError("app.importPdf 暂存不了", { name: file.name, status: response.status, message: text.slice(0, 200) });
@@ -836,10 +846,7 @@ class App extends InkPad {
     let partial = 0;
     try {
       const query = `name=${encodeURIComponent(file.name)}&folder=${encodeURIComponent(folder)}`;
-      const response = await fetch(`/api/doc?${query}`, {
-        method: "POST",
-        body: file,
-      });
+      const response = await postFile(`/api/doc?${query}`, file);
       if (response.ok) {
         // 超过页数上限的 PDF 只导入前面的页：回复里 total 是原件一共的页数
         const body = await response.json();
@@ -1069,11 +1076,12 @@ class App extends InkPad {
         const page = this.currentDocPage();
         if (page) this.changePages("insert-after", page.index);
       },
-      onBoardsOpen: () => uploadThumb(this.state, this.state.id),
+      // App 里 Mac 不在时不用等封面传不出去才打开白板库
+      onBoardsOpen: () => (this.away && !this.net.joined ? null : uploadThumb(this.state, this.state.id)),
       onSelectBoard: async (boardId) => {
         if (boardId === this.state.id) return;
         if (!this.net.online) {
-          this.askMac({ t: "sel", board: boardId });
+          if (!(this.away && (await this.away.open(boardId)))) this.askMac({ t: "sel", board: boardId });
           return;
         }
         // 图趁现在画（白板一换就画不了这块了），传等 sel 发出去之后再传，不拦着切换

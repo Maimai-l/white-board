@@ -158,6 +158,17 @@ struct ConnectionPlan {
         return open(mac)
     }
 
+    /// 开着的那台换了端口（Mac 应用重开之后端口变了）。页面是 App 自己带的，不用重新载入，之后的请求走新的。
+    /// 不是同一台、没有变就返回 false。
+    mutating func moved(to mac: MacAddress) -> Bool {
+        guard phase == .open, let now = opened, now.host.lowercased() == mac.host.lowercased(),
+              now.source == mac.source, now.port != mac.port
+        else { return false }
+        opened = mac
+        target = mac
+        return true
+    }
+
     // MARK: - 查找
 
     /// Bonjour 找到的有变化。``matches`` 是其中符合「设置」里来源的。
