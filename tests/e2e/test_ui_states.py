@@ -395,7 +395,10 @@ def test_mac_feedback_states(browser, make_server, monkeypatch, size_name):
     open_gallery(page)
     page.click('.lib-side .lib-nav:has(.lib-nav-label:text-is("设置"))')
     page.locator(".feedback-waiting").first.wait_for()
-    page.locator(".feedback-waiting").last.scroll_into_view_if_needed()
+    # 列表取到数据会重画：找到那一行和滚过去要在同一下里做完，不然滚的是换掉的那一行
+    page.evaluate(
+        "() => [...document.querySelectorAll('.feedback-waiting')].at(-1).scrollIntoView({ block: 'nearest' })"
+    )
     problems += check(page, f"{size_name}-feedback-list")
     page.click('.feedback-waiting button:has-text("登录…")')
     page.wait_for_selector('.feedback-login:has-text("无法连接 GitHub")')
