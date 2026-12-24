@@ -51,9 +51,13 @@
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       ctx.setTransform(3, 0, 0, 3, -x * 3, -y * 3);
       const color = spec.dark && spec.ink !== "marker" ? "#ffffff" : hex(spec.color);
-      for (const p of spec.under || []) js.drawStroke(ctx, strokeOf(js, "pen", "#000000", p), false);
-      for (const p of spec.strokes) js.drawStroke(ctx, strokeOf(js, spec.ink, color, p), !!spec.dark);
-      for (const p of spec.over || []) js.drawStroke(ctx, strokeOf(js, "pen", "#000000", p), false);
+      const draw = (ink, rgb, p) => {
+        const stroke = strokeOf(js, ink, rgb, p);
+        js.drawStroke(ctx, stroke, js.inkBlend?.(stroke, !!spec.dark)); // 旧版本没有 inkBlend
+      };
+      for (const p of spec.under || []) draw("pen", "#000000", p);
+      for (const p of spec.strokes) draw(spec.ink, color, p);
+      for (const p of spec.over || []) draw("pen", "#000000", p);
       return canvas;
     });
     row([spec.name, apple, ...drawn]);
