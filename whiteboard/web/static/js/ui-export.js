@@ -31,6 +31,7 @@ import { Renderer } from "/inksync/renderer.js";
 import { reportError } from "/inksync/report.js";
 import { el } from "/inksync/util.js";
 import { leave } from "./motion.js";
+import { coverOverlays } from "./overlays.js";
 import { countText, thumbSize } from "./ui-common.js";
 import { closeMenu, menuOpen, showMenu } from "./ui-menu.js";
 
@@ -304,6 +305,7 @@ export class ExportDialog {
 
   async open() {
     this.ui.root.append(this.scrim);
+    coverOverlays(this.scrim);
     addEventListener("keydown", this.keys, true);
     this.refresh();
     await this.loadAuto();

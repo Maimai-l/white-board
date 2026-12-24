@@ -18,7 +18,7 @@ import { startCardDrag } from "./dragsort.js";
 import { closeMenu, dropChromeFocus, menuOpen, showMenu } from "./ui-menu.js";
 import { leave } from "./motion.js";
 import { dialogOpen } from "./ui-dialogs.js";
-import { KIND_NAMES, boardLabel, byName, iconButton } from "./ui-common.js";
+import { KIND_NAMES, boardLabel, byName, iconButton, swallowLiftClick } from "./ui-common.js";
 import { boardDate, dayStart, recentGroup } from "./library-days.js";
 import { barButton, macIcon } from "./mac-chrome.js";
 import { el, isComposing } from "/inksync/util.js";
@@ -1773,14 +1773,7 @@ const methods = {
         removeEventListener("pointerup", stop);
         removeEventListener("pointercancel", stop);
         // 长按出了菜单，松手时补的那一下 click 别再把文件夹打开
-        if (fired && up && up.type === "pointerup") {
-          const eat = (click) => {
-            click.stopPropagation();
-            click.preventDefault();
-          };
-          addEventListener("click", eat, { capture: true, once: true });
-          setTimeout(() => removeEventListener("click", eat, true), 400);
-        }
+        if (fired && up && up.type === "pointerup") swallowLiftClick();
       };
       const move = (moved) => {
         if (Math.hypot(moved.clientX - start.x, moved.clientY - start.y) > 10) stop();

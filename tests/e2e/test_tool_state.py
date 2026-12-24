@@ -80,10 +80,7 @@ def test_editing_a_text_from_its_menu_lights_the_text_tool(browser, server):
     mac.mouse.click(900, 650)
     x0, y0, x1, y1 = box_on_screen(page)
     finger_hold(page, (x0 + x1) / 2, (y0 + y1) / 2, 900)
-    item = page.locator(".menu-layer:not(.leaving) .menu-item", has_text="编辑文字")
-    item.click()
-    if item.count():  # 松手后 0.4 秒内的第一下点击被长按那一段吞掉（033 的 C11），再点一次
-        item.click()
+    page.locator(".menu-layer:not(.leaving) .menu-item", has_text="编辑文字").click()
     page.wait_for_selector("#ui .text-editor", state="visible")
     wait_lit(page, "文字")
     page.click(PICKER_TOOL.format("钢笔"))
@@ -192,14 +189,18 @@ def test_the_tool_in_hand_comes_back_after_a_reload(browser, server):
 # ------------------------------------------------------------ 普通工具栏
 
 
-def test_a_key_closes_the_palette_of_the_pen_put_down(browser, server):
-    """没有笔具盘的平板接着键盘：开着颜色面板按 E，面板里还是钢笔的颜色和粗细。"""
+def test_a_key_does_not_change_the_pen_behind_its_palette(browser, server):
+    """没有笔具盘的平板接着键盘：开着颜色面板按 E，手里换成了橡皮，面板里还是钢笔的颜色和粗细。
+    现在面板开着时按键归它，关上以后才换工具。"""
     page = open_touch(browser, server.port)
     page.click('#toolbar button[title="颜色与粗细"]')
     page.wait_for_selector(".popover .swatches")
     page.keyboard.press("e")
-    wait_lit(page, "橡皮擦")
+    assert lit(page) == ["钢笔"] and page.locator(".popover:not(.leaving) .swatches").count() == 1
+    page.keyboard.press("Escape")
     page.wait_for_selector(".popover", state="detached")
+    page.keyboard.press("e")
+    wait_lit(page, "橡皮擦")
 
 
 # ------------------------------------------------------------ 随便怎么换

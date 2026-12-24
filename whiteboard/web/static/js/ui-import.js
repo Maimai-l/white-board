@@ -10,6 +10,7 @@ import { icon } from "./icons.js";
 import { formatPages, parsePages } from "./page-range.js";
 import { el } from "/inksync/util.js";
 import { leave } from "./motion.js";
+import { coverOverlays } from "./overlays.js";
 import { countText, thumbSize } from "./ui-common.js";
 
 // 缩略图宽度（像素，两列）和从服务端要的图宽（高分屏上也清楚）
@@ -212,6 +213,7 @@ export class ImportDialog {
 
   open() {
     this.ui.root.append(this.scrim);
+    coverOverlays(this.scrim);
     addEventListener("keydown", this.keys, true);
     this.refresh();
     this.primary.focus();

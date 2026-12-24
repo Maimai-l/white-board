@@ -9,6 +9,7 @@
 // 窗口失焦都会关上。
 
 import { leave } from "./motion.js";
+import { openOverlay } from "./overlays.js";
 import { el } from "/inksync/util.js";
 
 let open = null;
@@ -168,34 +169,26 @@ export function showMenu(items, at, { root = document.body, label = "", classNam
     place(panel, at);
   }
 
-  // 落在任何一张菜单（含子菜单）以外就关；这一下本身照常落到底下的东西上
-  const outside = (event) => {
-    const target = event.target instanceof Element ? event.target : null;
-    // 按在打开它的那个按钮上：留给接下来的 click 收起；在这里关掉的话，click 又会把它打开
-    if (toggle && anchor && target && anchor.contains(target)) return;
-    if (!target || !target.closest(".menu") || !layer.contains(target)) close();
-  };
-  const key = (event) => {
-    if (event.key === "Escape") {
-      event.stopPropagation();
-      event.preventDefault();
+  const dismiss = openOverlay({
+    kind: "menu",
+    node: layer,
+    // 任何一张菜单（含子菜单）里面。按在打开它的那个按钮上也算：留给接下来的 click 收起，
+    // 在按下时就关掉的话，click 又会把它打开
+    contains: (target) => (toggle && anchor && anchor.contains(target)) || (layer.contains(target) && !!target.closest(".menu")),
+    onOutside: close,
+    onEscape() {
       close();
       dropChromeFocus();
-    }
-  };
-  // 菜单都是在一次点按（或右键、长按）结束时打开的，那一下的按下已经过去了，
-  // 所以马上开始听；晚一拍再听的话，手快时紧接着的那一下会漏掉
-  addEventListener("pointerdown", outside, true);
-  addEventListener("keydown", key, true);
-  addEventListener("blur", close);
+    },
+    onBlur: close,
+    typing: keepFocus,
+  });
   open = {
     layer,
     anchor,
     teardown() {
       if (anchor) anchor.classList.remove("open");
-      removeEventListener("pointerdown", outside, true);
-      removeEventListener("keydown", key, true);
-      removeEventListener("blur", close);
+      dismiss();
       leave(layer);
     },
   };
