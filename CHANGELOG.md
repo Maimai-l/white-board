@@ -2,7 +2,85 @@
 
 This file lists the notable changes to the board app and to inksync. The section of a version is used as its GitHub release notes and is shown in the in-app update dialog. Entries follow [docs/changelog-style.md](docs/changelog-style.md).
 
-## 1.3.3 (unreleased)
+## 1.3.3 (2026-12-24)
+
+This version draws the pens and the highlighter anew, adds a way to submit feedback, and fixes the loss of ink when board files are replaced or PDF files are damaged.
+
+### Upgrade notes
+
+- Ink: Existing boards are shown and exported with the new pens and the new highlighter. The saved strokes are not changed.
+- inksync: An operation that contains an invalid stroke is now rejected as a whole, and coordinates above 10^15 are rejected.
+
+### Added
+
+- Feedback: A report can be submitted from the Help menu, from Settings in the library and from More on the iPad. A screenshot and the log of the last 30 minutes are attached by default.
+- Feedback: A report that cannot be sent is stored, and is sent when the network, the GitHub login or the connection to the Mac returns.
+- Feedback: Settings in the library lists the reports that have not been sent.
+- Feedback: Copy Recent Log copies the log of the last 30 minutes to the clipboard, on the Mac and on the iPad.
+- inksync: `Hub.on` accepts the event `kept`, which reports a version changed by another program that was stored as a new board.
+
+### Changed
+
+- Ink: The highlighter now has a flat, upright nib. Horizontal lines are wide, vertical ones thin, and going over a place again makes it darker.
+- Ink: The highlighter no longer fades the writing under it, on screen and in exported PDFs and images.
+- Ink: Pen and marker strokes follow the pencil more closely. Existing boards are shown the new way too; the saved strokes are not changed.
+- Text: On a PDF page, new text takes the size of the text next to the click instead of the most common size on the page. Scanned pages are unchanged.
+- Text: Existing text that runs past the edge of the paper keeps its look, and wraps the next time it is edited.
+- iPad: The back button, search, view, sort and New Board are in one row at the top of the library, with the title on the next row, aligned with the boards.
+- iPad: View and sort in the library share one menu.
+- iPad: In a narrow window, library search is an icon that opens a search field across the top row, and New Board shows only a plus sign.
+- Interface: While a menu, a panel or the color panel is open, keys on a hardware keyboard no longer change the tool or edit the board behind it.
+- Interface: Several messages use standard system wording, and a file that cannot be opened is reported the same way everywhere.
+- Documents: Pages of a PDF are drawn in a separate process that uses about 40 MB of memory. It starts when first needed and exits after 10 minutes without use.
+- Documents: Drawing a PDF page stops after 90 seconds, or after 5 minutes during an export. The page then stays empty and is tried again later, or the export fails.
+- Storage: Renaming, filing or deleting a board whose file is missing has no effect. Previously the change was shown and was lost when the file returned.
+- Storage: Renaming or deleting a folder leaves boards whose files are missing in the folder, and the folder stays in the list.
+- inksync: An operation that contains an invalid stroke is rejected as a whole. Previously the invalid strokes were skipped without notice.
+- inksync: Coordinates above 10^15 in operations are rejected. Existing files are not affected.
+- inksync: `Hub.replace_board` accepts `moved`, which describes how the content moved, so that ink written offline follows it.
+
+### Fixed
+
+- Storage: A new name, folder or background was lost if the computer lost power within a few seconds.
+- Storage: Quitting at the moment the application restarted for a new storage directory could skip the final steps of shutting down.
+- Storage: Ink that was saved could be lost if an older file replaced the file of an open board. Erased strokes, names and backgrounds also went back. The newer content is now restored.
+- Storage: If two computers had changed a board separately, one version could be lost when a sync service replaced the file. The version in memory is now stored as a separate board.
+- Storage: Editing a read-only board just after its file had finished downloading showed an empty board.
+- Storage: A board opened read-only because its file was missing or incomplete stayed read-only after the file returned. It now opens within seconds.
+- Storage: A separate board made from a version changed elsewhere did not appear in the library until the next refresh.
+- Storage: The application did not start if the storage directory contained a pipe with the name of a board.
+- Sync: After an interface error, a stroke written on another device could be missing on this device even after the page was refreshed.
+- Sync: After the name or background was changed offline, a device no longer received changes from others after it reconnected.
+- Sync: Ink that was erased, restored and moved offline returned to its old place on that device after it reconnected.
+- Sync: Ink written offline was not sent after an interface error, although the status was online.
+- Sync: Ink that could not be accepted stayed visible on the device where it was written, but was missing on others.
+- Sync: A stroke with extremely large coordinates made the page stop responding.
+- Sync: A device that reconnected kept showing old content if the board file had been replaced in the meantime.
+- Documents: Ink written offline appeared on another page if a page had been inserted or deleted in the meantime.
+- Documents: Certain damaged PDF files made the application quit during import, and strokes from the last few seconds were lost.
+- Documents: A PDF page that could not be drawn made the application quit each time the page was displayed.
+- Documents: A PDF page that took very long to draw blocked the pages of all other PDFs and kept the application from quitting.
+- Text: Text typed after a click ran past the right edge of PDF pages, pictures, blank pages and notes. It now wraps at the edge of the printed text or of the paper.
+- Ink: Sharp turns no longer look as if they had a bump beside them.
+- Ink: Thick marker strokes no longer end short of where the pen was lifted.
+- Ink: A pen stroke written on iPad could suddenly become thicker near its end.
+- Ink: A wavy line drawn on purpose, such as an underline, is no longer turned into a straight line when the pen pauses at its end.
+- Mac: The top of the first page was hidden behind the top bar after a PDF was imported or a board was opened for the first time.
+- Mac: Back to content, the page scrubber and jumping to another device left the top of the page behind the top bar.
+- iPad: On iPadOS 15, menus were taller than intended and buttons were 2 points out of position.
+- iPad: On iPadOS 15, the search field in the library showed two magnifying glasses.
+- Tool picker: A tool chosen with a hardware keyboard or by editing a text box from its menu was not shown on the iPad, and the previous tool could not be selected again.
+- Tool picker: The color and width chosen for a pen were lost after the page reloaded, except for the pen in use.
+- Tool picker: The width and color panels of a pen stayed open after another tool was chosen with the keyboard.
+- Boards: On Mac, ⌘⌫ and Return acted on the board selected behind the New Board panel.
+- Boards: Return directly after opening the library pressed the button behind it instead of opening the selected board.
+- Export: While adjusting the pages, shortcuts such as E and ⌘Z changed the board. Escape now returns to the export window.
+- Interface: On iPad, shortcuts on a hardware keyboard changed the board behind an open export or import window, or an open tool picker panel.
+- Interface: The first tap on the read-only message had no effect while a tool picker panel was open.
+- Interface: The first tap on a menu item directly after a long press on a touch device had no effect.
+- Interface: Escape closed two things at once when the read-only message appeared over an open panel or menu.
+- Interface: Escape saved a half-typed board name in More on Android tablets instead of discarding it.
+- Interface: The app showed no board when one part of the interface, such as the library or export, failed to load. The board now opens, and a message names the missing part.
 
 ## 1.3.2 (2026-12-24)
 
