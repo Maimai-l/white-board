@@ -108,6 +108,30 @@ test("scribbling back and forth along a line is not a line", () => {
   assert.equal(isLine(p), false);
 });
 
+/** 沿 x 轴的波浪：``height`` 是偏离连线的高度，``humps`` 是峰和谷一共几个。 */
+function wave(length, height, humps, count = 97) {
+  const p = [];
+  for (let i = 0; i < count; i++) {
+    const t = i / (count - 1);
+    p.push(length * t, height * Math.sin(Math.PI * humps * t), 0.5);
+  }
+  return p;
+}
+
+test("a wave drawn on purpose is not a line, even a low one", () => {
+  assert.equal(isLine(wave(330, 14, 6)), false);
+  assert.equal(isLine(wave(330, 7, 8)), false);
+  assert.equal(isLine(wave(80, 6, 5)), false);
+  // 按屏幕算：缩小到一半看，同一条波浪的世界坐标大一倍
+  assert.equal(isLine(wave(660, 14, 8), 0.5), false);
+});
+
+test("a shaky hand still draws a line", () => {
+  assert.equal(isLine(wave(330, 2.5, 20)), true); // 抖得多但很小
+  assert.equal(isLine(wave(330, 9, 2)), true); // 弯成一个 S
+  assert.equal(isLine(wave(330, 12, 1)), true);
+});
+
 test("a tiny stroke is not a line, measured on screen", () => {
   const p = arc(0, 0, LINE_MIN_PX - 2, 0);
   assert.equal(isLine(p, 1), false);
