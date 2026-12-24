@@ -83,6 +83,15 @@ def main():
             [path([(30, 40), (270, 40)], 8, 24, opacity=o)],
             [0, 0, 300, 80],
         )
+    # 真的用 Pencil 画时（默认粗细）笔尖是 15.17×21.09：横、竖、斜各画一条，压在黑字上面和下面各一次
+    lines = [
+        path([(30, 40), (270, 40)], 15.17, 21.09, az=math.pi / 2),
+        path([(60, 70), (60, 160)], 15.17, 21.09, az=math.pi / 2),
+    ]
+    lines.append(path([(120, 80), (200, 160)], 15.17, 21.09, az=math.pi / 2))
+    pen = [path([(20 + 40 * i, 20), (50 + 40 * i, 150)], 6) for i in range(6)]
+    for name, color in (("yellow", YELLOW), ("blue", BLUE)):
+        add(f"text-{name}", "marker", color, 20, lines, [0, 0, 300, 180], under=pen[:3], over=pen[3:])
     print(json.dumps(specs))
 
 

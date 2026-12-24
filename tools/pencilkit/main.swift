@@ -11,6 +11,8 @@ struct Spec: Decodable {
     let strokes: [[[CGFloat]]]  // 每点 x y w h opacity force azimuth altitude
     let rect: [CGFloat]
     let dark: Bool?
+    let under: [[[CGFloat]]]?  // 先用黑色钢笔画在下面的
+    let over: [[[CGFloat]]]?  // 再用黑色钢笔画在上面的
 }
 
 func inkType(_ s: String) -> PKInk.InkType {
@@ -89,14 +91,17 @@ final class Main: UIViewController {
         say("OK")
     }
     func render(_ s: Spec) {
-        let ink = PKInk(inkType(s.ink), color: color(s.color))
-        let strokes = s.strokes.map { pts -> PKStroke in
-            let p = pts.enumerated().map { i, v in
-                PKStrokePoint(location: CGPoint(x: v[0], y: v[1]), timeOffset: Double(i) / 240, size: CGSize(width: v[2], height: v[3]),
-                              opacity: v[4], force: v[5], azimuth: v[6], altitude: v[7])
+        func make(_ ink: PKInk, _ list: [[[CGFloat]]]) -> [PKStroke] {
+            list.map { pts in
+                let p = pts.enumerated().map { i, v in
+                    PKStrokePoint(location: CGPoint(x: v[0], y: v[1]), timeOffset: Double(i) / 240, size: CGSize(width: v[2], height: v[3]),
+                                  opacity: v[4], force: v[5], azimuth: v[6], altitude: v[7])
+                }
+                return PKStroke(ink: ink, path: PKStrokePath(controlPoints: p, creationDate: Date(timeIntervalSince1970: 0)), transform: .identity, mask: nil)
             }
-            return PKStroke(ink: ink, path: PKStrokePath(controlPoints: p, creationDate: Date(timeIntervalSince1970: 0)), transform: .identity, mask: nil)
         }
+        let black = PKInk(.pen, color: .black)
+        let strokes = make(black, s.under ?? []) + make(PKInk(inkType(s.ink), color: color(s.color)), s.strokes) + make(black, s.over ?? [])
         let drawing = PKDrawing(strokes: strokes)
         let r = CGRect(x: s.rect[0], y: s.rect[1], width: s.rect[2], height: s.rect[3])
         UITraitCollection(userInterfaceStyle: s.dark == true ? .dark : .light).performAsCurrent {
