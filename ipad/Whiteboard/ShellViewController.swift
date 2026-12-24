@@ -528,6 +528,12 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
         if origin.`protocol` == PageAddress.scheme, host.handle(body, library: origin.host) {
             return
         }
+        #if DEBUG
+        if body["type"] as? String == "say" {
+            ShellCheck.say(body["text"] as? String ?? "")
+            return
+        }
+        #endif
         // 页面上的「换一台 Mac」：重新查找，这次即便只有一台也列出来让用户确认
         if body["type"] as? String == "rediscover" {
             perform(plan.search(switching: true))

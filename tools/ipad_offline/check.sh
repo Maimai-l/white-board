@@ -1,0 +1,133 @@
+#!/bin/bash
+# 真的 iPad 外壳在模拟器里：Mac 不在时打开、写、补发、文件副本、更新、搬家（docs/ipad-shell.md 第 13 节）。
+#
+#   PYTHON=… XCODEGEN=… bash tools/ipad_offline/check.sh <输出目录> [旧版源码的目录]
+#
+# 在测试 Mac 上跑。白板服务是自己起的，数据在输出目录里；外壳用调试构建，地址由启动参数写死，不找局域网里的 Mac
+# （shell_no_browse），第一步就验证它真的不找。给了第二个参数（例如 1.3.2 的 worktree），服务用那一份代码跑：新外壳连旧 Mac。
+# 模拟器用 wb-old（iOS 15）和 wb-new（见 tools/ipad_sim/check.sh），用完卸掉外壳。
+set -euo pipefail
+mkdir -p "$1"; out=$(cd "$1" && pwd)
+here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd)
+mac=${2:-$root}; mac=$(cd "$mac" && pwd); python=${PYTHON:-python3}
+port=18960; id=local.whiteboard.shell; server=; app=; device=; booted=()
+say() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*"; }
+stop_mac() { [ -z "$server" ] || { kill "$server" && wait "$server"; } 2>/dev/null || true; server=; }
+quit() { # 划掉外壳：先到后台，再结束
+  [ -n "$device" ] || return 0
+  xcrun simctl launch "$device" com.apple.Preferences >/dev/null 2>&1 || true; sleep 1.5
+  kill_app
+}
+kill_app() { xcrun simctl terminate "$device" $id 2>/dev/null || true; [ -z "$app" ] || wait "$app" 2>/dev/null || true; app=; }
+finish() {
+  stop_mac
+  for one in ${booted[@]+"${booted[@]}"}; do
+    xcrun simctl terminate "$one" $id 2>/dev/null || true
+    xcrun simctl uninstall "$one" $id 2>/dev/null || true
+    xcrun simctl shutdown "$one" 2>/dev/null || true
+  done
+}
+trap finish EXIT
+
+start_mac() {
+  mkdir -p "$out/home"
+  (cd "$mac" && exec env HOME="$out/home" CFFIXED_USER_HOME="$out/home" WHITEBOARD_GH= "$python" run.py --headless --no-mdns \
+    --no-bonjour --port $port --data-dir "$data") >>"$out/server.txt" 2>&1 &
+  server=$!
+  for _ in $(seq 1 100); do curl -sf "http://127.0.0.1:$port/ipad/version" >/dev/null && return; sleep .1; done
+  echo "白板服务没起来，见 $out/server.txt" >&2; exit 1
+}
+
+# 打开外壳跑一步，等结果；说 FAIL 就停。old：页面照升级之前那样从 Mac 载入（入口路径不是默认的，外壳就不用自带的）
+launch() { # <自带|Mac 的> <一步>
+  local path='/?role=ipad'; [ "$1" = 自带 ] || path='/?role=ipad&home=1'
+  log="$out/$name-$(printf '%s' "$2" | tr -c 'a-z0-9' -)-$(date +%s).txt"; : >"$log"
+  SIMCTL_CHILD_WB_STEP="$2" SIMCTL_CHILD_WB_JS="$(base64 <"$here/steps.js" | tr -d '\n')" \
+    perl -e 'alarm 150; exec @ARGV' xcrun simctl launch --console-pty "$device" $id \
+    -mac.host 127.0.0.1 -mac.port $port -mac.source whiteboard -mac.path "$path" -shell_source whiteboard \
+    -shell_no_browse YES >"$log" 2>&1 &
+  app=$!
+}
+result() {
+  for _ in $(seq 1 480); do grep -qaE '^@@ (OK|FAIL)' "$log" && break; sleep .25; done
+  if ! grep -qa '^@@ OK' "$log"; then
+    say "没过：$1"; tail -30 "$log"; xcrun simctl io "$device" screenshot "$out/failed.png" >/dev/null 2>&1 || true; exit 1
+  fi
+  answer=$(grep -a '^@@ OK' "$log" | head -1 | tr -d '\r' | cut -c7-)
+  say "  $1：$answer"
+}
+step() { launch "$1" "$2"; result "$3"; }
+arrived() { # <白板> <几笔>
+  local got; got=$("$python" "$here/count.py" $port "$1")
+  [ "$got" = "$2 $2" ] || { say "没过：Mac 上的 $1 应该有 $2 笔、不重复，实际（总数、不重复的）是 $got"; exit 1; }
+  say "  Mac 上 $1 有 $2 笔，没有重复"
+}
+container() { xcrun simctl get_app_container "$device" $id data; }
+
+if [ -z "${APP:-}" ]; then
+  say "编译外壳"
+  [ -f "$root/ipad/Whiteboard/Assets.xcassets/AppIcon.appiconset/icon.png" ] || "$python" "$root/ipad/make_icon.py" >/dev/null
+  (cd "$root/ipad" && "${XCODEGEN:-xcodegen}" generate -q)
+  xcodebuild -quiet -project "$root/ipad/WhiteboardShell.xcodeproj" -target Whiteboard -configuration Debug \
+    -sdk iphonesimulator -arch arm64 SYMROOT="$out/build" OBJROOT="$out/build/obj" \
+    CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build >"$out/build.txt" 2>&1 ||
+    { tail -30 "$out/build.txt"; exit 1; }
+  APP=$out/build/Debug-iphonesimulator/Whiteboard.app
+  codesign -s - -f "$APP" 2>/dev/null
+fi
+
+check() { # <名字>
+  name=$1
+  device=$(xcrun simctl list devices | sed -nE "s/^ *$1 \(([0-9A-F-]{36})\).*/\1/p" | head -1)
+  [ -n "$device" ] || { echo "没有模拟器 $1，先跑 tools/ipad_sim/check.sh" >&2; exit 1; }
+  data=$out/data-$name; rm -rf "$data"; mkdir -p "$data"
+  xcrun simctl bootstatus "$device" -b >/dev/null; booted+=("$device")
+  xcrun simctl uninstall "$device" $id 2>/dev/null || true
+  xcrun simctl install "$device" "$APP"
+  say "$name $(xcrun simctl getenv "$device" SIMULATOR_RUNTIME_VERSION)，Mac 端是 $(sed -n 's/^__version__ = //p' "$mac/whiteboard/__init__.py")"
+
+  # 没有 Mac、也没连过：停在找不到 Mac，不去找局域网里别人的
+  launch 自带 again; sleep 9
+  grep -qa 'shell_no_browse' "$log" || { say "没过：外壳可能在找局域网里的 Mac，不往下跑"; kill_app; exit 1; }
+  ! grep -qaE '^@@ ' "$log" || { say "没过：没有 Mac 却打开了页面"; exit 1; }
+  kill_app; say "  不找局域网里的 Mac；没连过时不打开空页面"
+
+  start_mac
+  step 自带 online "连着 Mac 写"; read -r first second <<<"$answer"; quit
+  stop_mac
+  step 自带 "away $second $first" "Mac 不在，写 20 笔，换一块再写 3 笔"; quit
+  step 自带 "again $first 5" "划掉再打开"; quit
+  xcrun simctl install "$device" "$APP"
+  step 自带 "again $first 5" "更新外壳之后"
+  start_mac; quit
+  step 自带 back "Mac 回来"; quit
+  arrived "$first" 5; arrived "$second" 22
+
+  stop_mac
+  step 自带 "more 5" "Mac 又不在，写 5 笔"; quit
+  local store; store=$(container)
+  rm -rf "$store/Library/WebKit" "$store/Library/Caches/WebKit"; [ -d "$store/Library/Application Support/Unsent" ]
+  start_mac
+  step 自带 back "清掉网页的库之后"; quit
+  arrived "$first" 10
+  step 自带 back "再打开一次"; quit
+  arrived "$first" 10
+
+  # 搬家：先照升级之前那样，页面从 Mac 载入
+  xcrun simctl uninstall "$device" $id; xcrun simctl install "$device" "$APP"
+  launch "Mac 的" before
+  for _ in $(seq 1 120); do grep -qa '^@@ BOARD' "$log" && break; sleep .25; done
+  local moved; moved=$(sed -nE 's/^@@ BOARD ([0-9a-z-]+).*/\1/p' "$log" | head -1); [ -n "$moved" ] || { tail -20 "$log"; exit 1; }
+  stop_mac; result "升级之前，Mac 不在时写 5 笔"; quit
+  local wait; for wait in .3 .6 1; do launch 自带 again; sleep $wait; kill_app; done
+  step 自带 "again $moved 7" "升级之后，搬家搬到一半被结束过三次"; quit
+  start_mac
+  step 自带 back "搬过来的送到 Mac"; quit
+  arrived "$moved" 7
+  step 自带 back "再打开一次"; quit
+  arrived "$moved" 7
+  stop_mac
+  xcrun simctl uninstall "$device" $id; xcrun simctl shutdown "$device"; device=
+}
+for one in ${DEVICES:-wb-old wb-new}; do check "$one"; done
+say "都过了"
