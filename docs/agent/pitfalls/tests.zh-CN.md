@@ -57,3 +57,7 @@
   看正中的颜色怎么变，有没有闪白一看就知道。
 - **量「不随白板数变慢」这类开销用 `time.process_time()`**：钟表时间里有等磁盘写完的时间，CI 共享机器的磁盘一慢，
   取中位数也会误报（2026-12-23，五次的中位数 133 ms，本机不到 1 ms）。
+- **测试里提交的反馈不会真的发到 GitHub**：`tests/conftest.py` 把 `WHITEBOARD_GH` 设成空串，当作没装 `gh`。要测发送用
+  `tests/fake_github.py`；自己写脚本起应用时也要设它，否则会用这台机器登录着的 `gh` 往真的仓库推。
+- **真的 `gh` 能连到假的 GitHub**：`--hostname github.localhost` 时它走 `http`，再用 `http_proxy` 指到本机的假服务，
+  不用证书；配置目录用 `GH_CONFIG_DIR` 隔开（`tests/test_ghsend.py`）。

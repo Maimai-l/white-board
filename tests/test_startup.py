@@ -26,7 +26,7 @@ import run as run_py
 from fake_page import FakePage
 from test_backup import full_disk, running, upgrades
 from test_runner import busy, draw, drawn_in
-from whiteboard import app, backup, page, runner, startup
+from whiteboard import app, backup, capture, page, runner, startup
 from whiteboard import server as server_module
 from whiteboard.config import Config
 from whiteboard.runner import ServerThread
@@ -138,6 +138,14 @@ def boards(url):
 
 def start_app(config):
     app.run(config, advertise=False, bonjour=False)
+
+
+def test_the_main_window_can_be_captured_while_it_is_open(tmp_path, desktop):
+    """反馈里附的截图截的是主窗口（capture.py）。"""
+    seen = []
+    desktop.use = lambda window: seen.append(capture.window is window)
+    start_app(make_config(tmp_path, 8508))
+    assert seen == [True] and capture.window is None
 
 
 # ------------------------------------------------------------------ 起不来
