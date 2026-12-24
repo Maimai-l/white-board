@@ -42,11 +42,11 @@ MORE = "#pk-host button[data-act='more']"
 
 
 def pk_tool(page):
-    return page.evaluate("() => whiteboard.tool")
+    return page.evaluate("() => ({ tool: __t.tool(), ...__t.ink() })")
 
 
 def wait_state(page, state, timeout=4000):
-    page.wait_for_function("(s) => whiteboard.ui.pk.state === s", arg=state, timeout=timeout)
+    page.wait_for_function("(s) => __t.picker().state === s", arg=state, timeout=timeout)
 
 
 # ----------------------------------------------------------------- 谁有笔具盘
@@ -117,8 +117,8 @@ def test_the_picker_floats_over_the_corner_without_moving_it(browser, server):
     ipad.wait_for_selector(PICKER)
     home = """() => { const node = document.querySelector('#topleft'); const r = node.getBoundingClientRect();
       const s = getComputedStyle(node); return [r.left, r.top, r.width, r.height, s.opacity, s.transform]; }"""
-    dock = "(side) => { const pk = whiteboard.ui.pk; pk.dock = side; pk.minCorner = null; pk._layoutBar(); pk._setState('docked'); pk._apply(pk._geom()); }"
-    corner = "(c) => whiteboard.ui.pk.minimize(c)"
+    dock = "(side) => __t.dockPicker(side)"
+    corner = "(c) => __t.minimizePicker(c)"
     for width, height in ((1180, 820), (820, 1180), (1133, 744)):
         ipad.set_viewport_size({"width": width, "height": height})
         wait_still(ipad)
@@ -274,15 +274,15 @@ def test_picker_switches_eraser_mode(browser, server):
     ipad = open_touch(browser, server.port, picker=True)
     ipad.wait_for_selector(PICKER)
     ipad.click('#pk-host [data-tool="eraser"]')
-    ipad.wait_for_function("() => whiteboard.tool.tool === 'eraser'")
+    ipad.wait_for_function("() => __t.tool() === 'eraser'")
     ipad.click('#pk-host [data-tool="eraser"]')  # 再点一次弹出面板
     ipad.wait_for_selector('#pk-host [data-emode="pixel"]')
     ipad.click('#pk-host [data-emode="pixel"]')
-    ipad.wait_for_function("() => whiteboard.tool.eraserMode === 'pixel'")
+    ipad.wait_for_function("() => __t.eraserMode() === 'pixel'")
 
     # 重新打开页面，选择还在
     reload(ipad)
-    assert ipad.evaluate("() => whiteboard.tool.eraserMode") == "pixel"
+    assert ipad.evaluate("() => __t.eraserMode()") == "pixel"
 
 
 # ----------------------------------------------------------------- 停靠和收起
@@ -313,7 +313,7 @@ def test_picker_docks_to_the_top(browser, server):
     enable_pk_picker(ipad)
 
     drag(ipad, *settled_center(ipad), 590, 24)
-    ipad.wait_for_function("() => whiteboard.ui.pk.dock === 'top'")
+    ipad.wait_for_function("() => __t.picker().dock === 'top'")
     # 贴边有动画，等它停下来再量
     ipad.wait_for_function(
         "() => document.querySelector('#pk-host .pk-picker').getBoundingClientRect().top < 100",
@@ -365,7 +365,7 @@ def test_picker_expands_while_dragging_to_an_edge(browser, server):
     assert picker_top(ipad) > 40  # 还没贴到顶（贴上去是 20）
 
     ipad.mouse.move(60, 410)  # 换到左边触发区，重新计时
-    ipad.wait_for_function("() => whiteboard.ui.pk.dock === 'left'", timeout=2000)
+    ipad.wait_for_function("() => __t.picker().dock === 'left'", timeout=2000)
 
     ipad.mouse.move(590, 410)  # 回到中间：出了触发区立刻缩成圆，不等
     assert pk_form(ipad)[0] == "moving"
@@ -391,7 +391,7 @@ def test_picker_only_snaps_to_the_edge_after_release(browser, server):
     # 贴到顶边：离屏幕边 20，浮在左上角一条的上面，见 test_the_picker_floats_over_the_corner_…
     ipad.wait_for_function(
         "() => { const pk = document.querySelector('#pk-host .pk-picker'); const top = pk.getBoundingClientRect().top;"
-        " return whiteboard.ui.pk.state === 'docked' && whiteboard.ui.pk.dock === 'top' && Math.abs(top - parseFloat(pk.style.top)) < 1; }",
+        " return __t.picker().state === 'docked' && __t.picker().dock === 'top' && Math.abs(top - parseFloat(pk.style.top)) < 1; }",
         timeout=4000,
     )
     assert before > picker_top(ipad) + 20  # 松手之前没贴上去
@@ -405,11 +405,11 @@ def test_picker_fling_carries_past_the_release_point(browser, server):
 
     # 慢放：松手点略偏下半屏，落到底边
     drag(ipad, *settled_center(ipad), 590, 420)
-    ipad.wait_for_function("() => whiteboard.ui.pk.dock === 'bottom'", timeout=4000)
+    ipad.wait_for_function("() => __t.picker().dock === 'bottom'", timeout=4000)
 
     # 同一个松手点，一路向上甩：惯性把停点推过顶部触发区
     fling(ipad, *settled_center(ipad), 590, 420)
-    ipad.wait_for_function("() => whiteboard.ui.pk.dock === 'top'", timeout=4000)
+    ipad.wait_for_function("() => __t.picker().dock === 'top'", timeout=4000)
 
 
 def test_picker_takes_a_tap_right_after_a_drag(browser, server):
@@ -421,20 +421,21 @@ def test_picker_takes_a_tap_right_after_a_drag(browser, server):
     # 在底边触发区里原地小幅拖一下，长条贴回原位；松手后马上点马克笔（白板里是荧光笔）
     nudge(ipad, *center(ipad, GRIP), [(0, step * 4) for step in range(1, 7)])
     ipad.touchscreen.tap(*center(ipad, '#pk-host [data-tool="marker"]'))
-    ipad.wait_for_function("() => whiteboard.tool.tool === 'highlighter'", timeout=2000)
+    ipad.wait_for_function("() => __t.tool() === 'highlighter'", timeout=2000)
 
     # 但松手当下那一下要挡住：长条以手指为中心跟手，手指正压在橡皮那一格上
-    ipad.evaluate("() => whiteboard.ui.pk.applyState({tool: 'pen', color: '#000000', sizeIndex: 1})")
+    ipad.touchscreen.tap(*center(ipad, '#pk-host [data-tool="pen"]'))
+    ipad.wait_for_function("() => __t.tool() === 'pen'")
     nudge(ipad, *center(ipad, GRIP), [(0, -8), (0, -16)], pause=HAND_STEP_MS // 2)
     wait_still(ipad)  # 长条贴回原位，这次松手连同它派生的点击都处理完了
-    assert ipad.evaluate("() => whiteboard.tool.tool") == "pen"
+    assert ipad.evaluate("() => __t.tool()") == "pen"
 
     # 圆也一样：蹭一下不算点一下，不该展开
     minimize_picker(ipad, "br")
     wait_still(ipad)
     nudge(ipad, *center(ipad, PICKER), [(-8, 0), (-16, 0)], pause=HAND_STEP_MS // 2)
     wait_still(ipad)  # 误展开的话这时已经展开完了
-    assert ipad.evaluate("() => whiteboard.ui.pk.state") == "minimized"
+    assert ipad.evaluate("() => __t.picker().state") == "minimized"
 
 
 def test_picker_expands_when_the_pointer_is_over_the_circle(browser, server):
@@ -449,7 +450,7 @@ def test_picker_expands_when_the_pointer_is_over_the_circle(browser, server):
     circle = ipad.locator(PICKER).bounding_box()
     y = circle["y"] + circle["height"] / 2
     ipad.mouse.move(circle["x"] - 6, y)
-    assert ipad.evaluate("() => whiteboard.ui.pk.state") == "minimized"
+    assert ipad.evaluate("() => __t.picker().state") == "minimized"
     ipad.mouse.move(circle["x"] + 6, y)
     wait_state(ipad, "docked")
 
@@ -468,5 +469,5 @@ def test_a_tap_on_the_board_closes_the_size_popover_without_drawing(browser, ser
         # 真手指（CDP 触摸）：落在屏幕那一点上真正的元素上，和用户一样，不是直接往 #stage 发事件
         touch_frames(ipad, [[(500, 300)], [(510, 305)], [(520, 310)]])
         ipad.wait_for_function("() => !document.querySelector('#pk-host .pk-pop[data-open]')")
-        assert ipad.evaluate("() => whiteboard.state.strokes.length") == 0
+        assert ipad.evaluate("() => __t.strokeCount()") == 0
         assert ipad.evaluate("() => [whiteboard.viewport.x, whiteboard.viewport.y]") == view

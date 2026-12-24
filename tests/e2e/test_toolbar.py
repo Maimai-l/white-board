@@ -22,9 +22,9 @@ def test_toolbar_still_responds_to_taps(browser, server):
     """挡掉触摸默认行为之后，iOS 仍然要能在按钮上合成 click。"""
     ipad = open_touch(browser, server.port)
     ipad.tap('button[aria-label="橡皮擦"]')
-    assert ipad.evaluate("() => whiteboard.tool.tool") == "eraser"
+    assert ipad.evaluate("() => __t.tool()") == "eraser"
     ipad.tap('button[aria-label="钢笔"]')
-    assert ipad.evaluate("() => whiteboard.tool.tool") == "pen"
+    assert ipad.evaluate("() => __t.tool()") == "pen"
     ipad.tap('#toolbar button[title="更多"]')
     more_switch(ipad, "用手指绘图").tap()
     assert ipad.evaluate("() => whiteboard.input.fingerDraw") is True
@@ -46,20 +46,20 @@ def test_classic_toolbar_still_shares_one_colour(browser, server):
     ipad = open_touch(browser, server.port)
     ipad.click('button[title="颜色与粗细"]')
     ipad.click(".popover .swatch:nth-child(4)")
-    picked = ipad.evaluate("() => whiteboard.tool.color")
+    picked = ipad.evaluate("() => __t.ink().color")
     ipad.click('button[aria-label="马克笔"]')
-    assert ipad.evaluate("() => whiteboard.tool.color") == picked
+    assert ipad.evaluate("() => __t.ink().color") == picked
 
 
 def test_classic_toolbar_width_changes_the_pen(browser, server):
     ipad = open_touch(browser, server.port)
-    before = ipad.evaluate("() => whiteboard.tool.width")
+    before = ipad.evaluate("() => __t.ink().width")
     ipad.click('button[title="颜色与粗细"]')
     options = ipad.query_selector_all(".popover .width-opt")
     assert len(options) >= 2
     target = next(o for o in options if "active" not in (o.get_attribute("class") or ""))
     target.click()
-    assert ipad.evaluate("() => whiteboard.tool.width") != before
+    assert ipad.evaluate("() => __t.ink().width") != before
     draw(ipad, [(300, 300), (380, 340), (460, 300)])
     wait_strokes(ipad, 1)
     assert ipad.evaluate("() => whiteboard.state.strokes[0].w") > 0

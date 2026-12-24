@@ -310,7 +310,8 @@
     const p = [];
     for (let i = 0; i < count; i++) p.push(from + i * step, y, 1);
     putStrokes([{ id: "band", tool: "pen", color: "#000", w: width, p, n: 1 }]);
-    whiteboard.tool = { ...whiteboard.tool, tool: "eraser", eraserMode: "pixel" };
+    whiteboard.ui.tools.select("eraser");
+    whiteboard.ui.tools.setEraserMode("pixel");
   }
 
   /** 这条笔画被像素橡皮擦出来的痕迹：每次拖动一条链 ``[半径, x, y, x, y, …]``，没擦过是空数组。 */
@@ -453,6 +454,9 @@
 
   /** 白板现在认的是哪件工具：pen / marker / highlighter / eraser / lasso / text。 */
   const tool = () => whiteboard.tool.tool;
+
+  /** 手里这支的颜色和写出来的粗细。 */
+  const ink = () => ({ color: whiteboard.tool.color, width: whiteboard.tool.width });
 
   /** 哪一种橡皮：object 整笔删 / pixel 擦掉碰到的。 */
   const eraserMode = () => whiteboard.tool.eraserMode;
@@ -607,7 +611,7 @@
     ...{ band, mask, maskChains, maskSizes, raster, render },
     ...{ textBoxes, changeTexts, holdTyping, watchSync, textsOnSync },
     ...{ texts, textRows, textOnScreen, watchTexts, textsSeen, bodySizesKnown, hideTexts, missingTexts },
-    ...{ tool, eraserMode, eraserCircle, picker, minimizePicker, dockPicker, nativeReady, say, saying, hush, newFolders, devicesSeen },
+    ...{ tool, ink, eraserMode, eraserCircle, picker, minimizePicker, dockPicker, nativeReady, say, saying, hush, newFolders, devicesSeen },
     ...{ view, scale, viewStill, toBoard, toWindow, lookAt, fitAll, zoomTo, lookAtPage, paperEdges, drawn, fullRedraws, center },
     ...{ penSource, shellReport, record, stopRecording, replay },
   };

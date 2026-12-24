@@ -47,6 +47,7 @@ class ServerThread:
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._runner: Optional[web.AppRunner] = None
         self._thread: Optional[threading.Thread] = None
+        self._beginning = threading.Lock()  # 线程从存下到启动的那一下：这时 stop() 等不了它（join 会抛错）
         self._locked = threading.Event()  # 存储目录归这个进程了，开始备份
         self._prepared = threading.Event()  # 备份做完（或者没做成）
         self._ready = threading.Event()
@@ -79,8 +80,9 @@ class ServerThread:
 
     def begin(self) -> None:
         """在后台开始启动，不等它。"""
-        self._thread = threading.Thread(target=self._run, name="whiteboard-server", daemon=True)
-        self._thread.start()
+        with self._beginning:
+            self._thread = threading.Thread(target=self._run, name="whiteboard-server", daemon=True)
+            self._thread.start()
 
     def ready_within(self, seconds: float) -> bool:
         """等一会儿，就绪了返回 True；启动失败时抛出原因。"""
@@ -225,7 +227,8 @@ class ServerThread:
 
     def stop(self, timeout: float = 8.0) -> None:
         self._stopping.set()  # 还在备份的话，做完手上这个文件就停；还没有启动完的，启动到一半就停
-        thread, loop = self._thread, self._loop
+        with self._beginning:
+            thread, loop = self._thread, self._loop
         if thread is None:
             return
         if loop is not None:

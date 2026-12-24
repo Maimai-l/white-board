@@ -53,7 +53,7 @@ def test_the_strip_under_the_tools_shows_what_the_current_tool_can_change(browse
     mac.click(TOOL.format("橡皮擦"))
     assert strip.locator('[role="radio"]').all_inner_texts() == ["对象橡皮擦", "像素橡皮擦"]
     strip.locator('[role="radio"]:has-text("像素橡皮擦")').click()
-    mac.wait_for_function("() => whiteboard.tool.eraserMode === 'pixel'")
+    mac.wait_for_function("() => __t.eraserMode() === 'pixel'")
 
     mac.click(TOOL.format("选择"))
     strip.wait_for(state="hidden")
@@ -114,9 +114,9 @@ def test_hovering_a_button_shows_its_name_and_shortcut(browser, server):
 def test_letter_v_picks_the_select_tool(browser, server):
     mac = open_mac(browser, server.port)
     mac.keyboard.press("p")
-    mac.wait_for_function("() => whiteboard.tool.tool === 'pen'")
+    mac.wait_for_function("() => __t.tool() === 'pen'")
     mac.keyboard.press("v")
-    mac.wait_for_function("() => whiteboard.tool.tool === 'lasso'")
+    mac.wait_for_function("() => __t.tool() === 'lasso'")
     assert mac.locator(TOOL.format("选择")).get_attribute("aria-checked") == "true"
 
 

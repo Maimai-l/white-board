@@ -141,7 +141,7 @@ def test_single_letter_keys_pick_tools(browser, server):
         ("l", "lasso", "选择"),
     ):
         mac.keyboard.press(key)
-        mac.wait_for_function(f"() => whiteboard.tool.tool === '{tool}'")
+        mac.wait_for_function(f"() => __t.tool() === '{tool}'")
         assert mac.locator(f'#toolbar [aria-label="{label}"]').get_attribute("aria-checked") == "true"
 
 
@@ -370,7 +370,7 @@ def test_clicking_outside_closes_the_zoom_menu(browser, server):
     mac.wait_for_selector(".menu")
     mac.click('#toolbar button[aria-label="橡皮擦"]')
     mac.wait_for_selector(".menu", state="detached")
-    assert mac.evaluate("() => whiteboard.tool.tool") == "eraser"
+    assert mac.evaluate("() => __t.tool()") == "eraser"
 
 
 def test_clicking_outside_closes_the_panels(browser, server):

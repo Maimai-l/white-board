@@ -1,6 +1,7 @@
 #!/bin/bash
 # 等一个提交的 CI 跑完，打印每个 job 的结果：tools/github/wait-ci.sh <完整的提交号>
 # GitHub 没有空闲的 macOS 机器时 package（发布时是 updates）会被取消，只剩它没过就重跑，最多 7 次。放在后台跑。
+# 分支上推了更新的提交就不重跑旧的。
 set -u
 R=repos/Maimai-l/white-board; sha=$1; tries=0
 jobs_of() { gh api "$R/commits/$sha/check-runs?per_page=100&filter=latest" --jq '.check_runs[]|"\(.name)=\(.conclusion // .status)"' | sort -u; }
@@ -12,7 +13,10 @@ for _ in $(seq 1 350); do
     bad=$(grep -vE "=(success|skipped)$|^(package|updates)=cancelled$|^checks completed=" <<<"$jobs")
     if [ -n "$bad" ] || [ $tries -ge 7 ] || ! grep -qxE "(package|updates)=cancelled" <<<"$jobs"; then break; fi
     tries=$((tries + 1))
-    run=$(gh api "$R/actions/runs?head_sha=$sha&event=push&per_page=1" --jq '.workflow_runs[0].id')
+    read -r run branch < <(gh api "$R/actions/runs?head_sha=$sha&event=push&per_page=1" --jq '.workflow_runs[0]|"\(.id) \(.head_branch)"')
+    # 分支上已经有更新的提交：重跑旧的会把新的那次取消（同一个分支一次只跑一个）
+    newest=$(git ls-remote origin "refs/heads/$branch" | cut -f1)
+    if [ "$branch" != dev ] && [ "$newest" != "$sha" ]; then echo "$branch 上已经有更新的提交 $newest，不再等"; break; fi
     gh api -X POST "$R/actions/runs/$run/rerun-failed-jobs" >/dev/null || echo "重跑不了 $run"
     sleep 60
   fi
