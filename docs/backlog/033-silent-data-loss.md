@@ -301,8 +301,6 @@ A17 到 A23、C6 到 C8 是 2026-12-23 写 034 第 6 条线的测试时发现的
 
 - 字很多的文字框排版很慢：没有换行位置的一整段字，量换行的时间按字数的平方涨（`text.js` 的 `measureBreaks`，
   Chromium 上 5000 字 0.15 秒、15000 字 1.2 秒、40000 字 9 秒）。`dev` 上一直这样；现在合起来可以超过 20000 字，更容易碰到。
-- `test_quitting_while_changing_the_folder_keeps_the_last_strokes` 时红时绿（2026-12-24，机器忙的时候 `dev` 上 6 次红 3 次）：
-  换目录时新的服务端刚建好线程、还没启动，这时退出，`runner.stop` 对它 `join` 抛错（`whiteboard/runner.py`）。没有修。
 - A17 剩下的界面一半（`claude/offline-state` 没有动别的线的文件）：
   - Mac 不收、又不留着的（`rejected` 的原因是 `invalid`）只进日志，屏幕上那一笔直接消失，没有说明（`app.js` 的 `sayNotSynced`）。
   - 文字框粘贴、打字接近 20000 个字时在输入的地方提示，到了就拦住并说明（`text-tool.js`）。文字先定。
