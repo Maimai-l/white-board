@@ -25,7 +25,7 @@ import aiohttp
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
-from tests.test_export import Image, connect, draw, line, pdfium, pypdf, run, until
+from tests.test_export import Image, connect, draw, export, line, make_client, pdfium, pypdf, run, until
 from whiteboard import docproc, docs, inkraster
 from whiteboard.config import Config
 from whiteboard.server import create_app
@@ -738,3 +738,26 @@ def test_pictures_leave_no_open_files(good):
     for _ in range(5):
         docs.render_page(good, 0, 800)
     assert len(os.listdir("/dev/fd")) <= before + 6  # 第一次用时开的子进程：套接字、管道、报错的文件
+
+
+def test_time_limits_are_long_enough_for_real_files():
+    """定过的几个时限：大幅图纸一页要画 40 多秒，导出 A1 的矢量图纸要 80 秒，改短了就又打不开、导不出。
+
+    只比数：别的用例都把时限改小了跑，真等的话一条就要几分钟；数写错了没有别的地方看得出来。
+    """
+    assert (docproc.LIMIT, docproc.EXPORT_LIMIT, docproc.IDLE_SECONDS) == (90, 300, 600)
+
+
+def test_an_exported_page_may_take_longer_than_one_on_the_screen(pool, faked, pages5, monkeypatch, tmp_path):
+    """导出一页 PNG 用的是导出的时限：屏幕上早就放弃了的一页，照样导得出来。"""
+
+    async def scenario():
+        async with make_client(tmp_path) as (client, _app):
+            done = await client.post("/api/doc?name=图纸.pdf", data=pages5.read_bytes())
+            board = (await done.json())["board"]["id"]
+            monkeypatch.setattr(docproc, "LIMIT", 0.3)
+            faked(picture={"sleep": 0.8})
+            answer = await export(client, board, format="png", select=[0], dpi=72)
+            assert answer.status == 200, await answer.text()
+
+    run(scenario())

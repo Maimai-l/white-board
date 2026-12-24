@@ -255,7 +255,7 @@ def test_a_clear_that_arrived_is_not_done_again_much_later(browser, server, monk
         draw(mac, [(540, 200 + 40 * n), (640, 210 + 40 * n)])
     wait_strokes(ipad, 6)
     # 收拾是停笔几秒之后做的：等它存过一次白板的内容，或者没有可清的了
-    poll_page(ipad, f"async () => ({SET_ASIDE})() === 0", timeout=15_000)
+    assert poll_page(ipad, f"async () => ({SET_ASIDE})() === 0", timeout=15_000)
     ipad.reload()
     wait_online(ipad)
     wait_delivered(ipad)

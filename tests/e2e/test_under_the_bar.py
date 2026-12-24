@@ -14,7 +14,18 @@ from PIL import Image, ImageDraw
 
 from e2e.more import more_pick
 from e2e.screen import ink_box, shot
-from e2e.support import LIBRARY, draw, gone, new_board, new_page, open_gallery, open_touch, wait_online, wait_strokes
+from e2e.support import (
+    LIBRARY,
+    draw,
+    gone,
+    new_board,
+    new_page,
+    open_gallery,
+    open_touch,
+    wait_delivered,
+    wait_online,
+    wait_strokes,
+)
 from e2e.test_chrome import native_mac, remote_ipad
 from e2e.test_device_jump import settled
 from e2e.test_doc_pages import DROP_FILE
@@ -164,3 +175,28 @@ def test_what_is_written_at_the_top_of_a_note_shows_on_the_mac(browser, server):
     for seen in (opened, fitted):
         assert seen and seen[1] > 55, (opened, fitted)
         assert abs((seen[3] - seen[1]) - (opened[3] - opened[1])) <= 2
+
+
+def test_a_board_seen_for_the_first_time_on_the_mac_is_clear_of_the_bar(browser, server):
+    """四向延伸的白板，这台 Mac 上第一次打开：写过的都放进顶栏下面那一截，最上面的不在顶栏底下，上下留的空一样。"""
+    ipad = remote_ipad(browser, server.port)
+    ipad.evaluate(
+        "(s) => __t.addStrokes([s])",
+        {
+            "id": "tall",
+            "tool": "marker",
+            "color": "#1b1b1f",
+            "w": 12,
+            "p": [500, 0, 0.5, 500, 3000, 0.5],
+        },
+    )
+    wait_delivered(ipad)
+    mac = open_window(browser, server.port)
+    wait_strokes(mac, 1)
+    bar = mac.locator("#topbar").bounding_box()
+    under = bar["y"] + bar["height"]
+    left, _ = mac.evaluate("() => __t.toWindow(400, 0)")
+    right, _ = mac.evaluate("() => __t.toWindow(600, 0)")
+    box = ink_box(mac, (left, under, right, 800))
+    above, below = box[1] - under, 800 - box[3]
+    assert above > 2 and abs(above - below) <= 3, f"上面空 {above}，下面空 {below}"

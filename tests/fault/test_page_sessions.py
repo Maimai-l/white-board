@@ -5,14 +5,14 @@
 
 from __future__ import annotations
 
-import shutil
-
+import ink
 import pytest
 from device import Pages
+from tests.node_here import node_path
 from test_random_sessions import ROUNDS, many, replay
 from world import EVERYDAY
 
-pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="没有 node")
+pytestmark = pytest.mark.skipif(node_path() is None, reason="没有 node")
 
 # 服务端重开时回执也丢了的单独一条，和 test_random_sessions.py 一样
 PAGE = {**EVERYDAY, "cut-unheard": 3}
@@ -63,7 +63,8 @@ def test_a_box_kept_against_a_delete_stays_after_an_undo_offline(backend, page_d
         ("recv", 0, 3, 305),
         ("type", 0, 853, 769),
         ("type", 1, 85, 971),
-        ("burst", 0, 323, 63),
+        ("send", 0, 1),  # 先后由测试定：用 burst 一起发的话，服务端先收到 1 号的那几次测不出来
+        ("send", 1, 1),
         ("erase", 1, 361, 498),
         ("cut", 1, 48, 231),
         ("undo", 1, 851, 425),
@@ -85,3 +86,20 @@ def test_a_text_box_deleted_while_the_board_was_loading_stays_deleted(backend, p
         ("move", 1, 861, 395),
     ]
     replay(backend, steps, page_device, exact=False)
+
+
+def test_ink_sent_while_the_board_is_fetched_again_goes_with_its_page(page_device):
+    """正要重新取整块时写的，宿主没说照着哪一版写的：照着上次给的那一版，那之后页往下挪了，它也跟着挪。
+
+    只能这样测：白板自己的页面（pad.js）每次都说清楚照着哪一版，走不到这里；直接用 net.js 的才会。
+    """
+    page = page_device("one", "b")
+    page.hello()
+    board = {"id": "b", "name": "", "canvas": {}}
+    page.receive({"t": "init", "board": board, "epoch": "r.1.0f0f0f0f-s", "seq": 1, "strokes": []})
+    page.forget_epoch()
+    page.send_plain(ink.add({**ink.stroke("low"), "p": [0, 500, 1, 10, 500, 1]}))
+    moved = {**board, "moves": [{"from": "0", "to": "beef", "at": 100, "dy": 824}]}
+    page.receive({"t": "init", "board": moved, "epoch": "q.2.0f0f0f0f.beef-s", "seq": 1, "strokes": [], "applied": []})
+    (item,) = page.outbox
+    assert item["op"]["strokes"][0]["p"][1] == 1324
