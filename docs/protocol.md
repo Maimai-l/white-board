@@ -274,6 +274,8 @@ Server to following connections:
 | `boards` | `boards`, `folders`, `board` | Only the board list changed (for example after a rename); the client does not reload strokes. |
 | `perms` | `perms` | The permission list after a change; see [The whiteboard app's permissions](#the-whiteboard-apps-permissions). |
 | `devices` | `devices` | The device list changed: a device connected or left, or reported a new view. See [Connected devices](#connected-devices). |
+| `feedback` | `id`, `state`; on this Mac also `title`, `source`, `submitted_at` | The state of a feedback report changed; see [Feedback](#feedback). |
+| `feedback-login` | `ok` | The GitHub login started from this Mac finished. Sent only to pages on this Mac. |
 
 Without `manage`, a connection sees only its own board in `boards`, and `folders` is empty.
 
@@ -570,8 +572,14 @@ The role (`mac` or `ipad`) selects the interface layout.
 | GET | `/sketch` | — | The sketch page; see [sketch.md](sketch.md). |
 | POST | `/api/sketch` | `manage` | Start or continue a sketch: when there is no sketch board `sketch`, create a blank temporary board, and switch following connections to it. Response: `{"board": <meta>, "id": "sketch"}`. |
 | DELETE | `/api/sketch` | `manage` | End the sketch: discard the sketch board; following connections still on it return to the current board, other connections receive `deleted`. Response: `{"ended": <boolean>}`. |
+| POST | `/api/feedback?client=<client>` | connected device | Submit a feedback report. See [Feedback](#feedback). |
+| GET | `/api/feedback` | this Mac | Reports that have not been delivered yet |
+| GET | `/api/feedback/{id}?client=<client>` | connected device | State of one report |
+| GET | `/api/feedback/log?client=<client>` | connected device | The last 30 minutes of the Mac log, as text |
+| POST | `/api/feedback/screen` | this Mac | Picture of the Mac window |
+| POST | `/api/feedback/login` | this Mac | Start a GitHub login |
 
-A missing permission returns `403`.
+A missing permission returns `403`. "This Mac" means that no permission opens the endpoint to other devices. "Connected device" means that `client` is the client ID of a WebSocket connection that is open now and comes from the same address; requests from this Mac are always accepted.
 
 ### Endpoint details
 
@@ -591,6 +599,18 @@ A missing permission returns `403`.
 - In messages to pages (`board`, `meta` operations), the server adds `&v=<version>` to the page image addresses of PDF boards, so that every device fetches new images after an update that draws pages differently. The version is not in board files, in the `boards` list or in responses of the HTTP API; the server removes it from `layers` that a client sends. 1.0.x pages build the address themselves, without `v`.
 - At most 2 pages render at the same time (`server.RENDER_LIMIT`). All pdfium calls are serialized by one lock (`docs._PDFIUM_LOCK`), because pdfium is not thread-safe and concurrent calls crash the process.
 - The page triggers downloads with an `<a download>` link, never by assigning `location.href`. In the iPad shell (WKWebView), assigning `location.href` navigates away and closes the WebSocket; see [ipad-shell.md](ipad-shell.md).
+
+### Feedback
+
+Implemented in `whiteboard/routes/feedback.py`, `whiteboard/feedback.py` (storage and retries) and `whiteboard/ghsend.py` (delivery with the `gh` that is logged in on the Mac).
+
+- `POST /api/feedback`: the body is `multipart/form-data` with `meta` (JSON) and optionally `screen` (PNG, at most 20 MB). `meta` has `id` (8–64 letters, digits and `-`, made by the page once per report), `text` (at most 20,000 characters), `log` (`false` leaves the log out), `device` (`model`, `os`, `shell`, all optional strings) and, for a report written while offline, `submitted_at` and `sent_at` (milliseconds on the device's own clock, always together). The log covers the 30 minutes before the report was submitted. The response, `{"id", "state"}`, is sent once the report is on disk. Submitting the same `id` again changes nothing and returns the current state. Errors: `400`, `413`, and `{"error": …}` with `507` (`full`), `500` (`unwritable`) or `429` (`too-many`) when the report was not stored.
+- `state` is `sending`, `network` (waiting for the network or for GitHub), `login` (waiting for a GitHub login) or `sent`.
+- `GET /api/feedback` returns `{"items": [{"id", "state", "title", "source", "submitted_at"}]}`, oldest first. `title` is the first line of the text; `source` is `mac`, `ipad` or `browser`.
+- `GET /api/feedback/{id}` returns `{"id", "state"}`, or `404` for an unknown report.
+- `GET /api/feedback/log` also takes `model`, `os` and `shell`. The text starts with the version, device and a summary of the board, then an empty line.
+- `POST /api/feedback/screen` returns a PNG, or `204` when there is no window to capture.
+- `POST /api/feedback/login` returns `{"code", "url"}`: the one-time code and the page where the user enters it. While a login is waiting, it returns the same code. `503` with `{"error": "no-gh"}` or `{"error": "network"}` if the login cannot start.
 
 ### Paged export
 

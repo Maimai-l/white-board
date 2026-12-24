@@ -15,7 +15,7 @@ from inksync import server as inksync_server
 from . import __version__, netinfo
 from .config import Config
 from .hub import Hub
-from .routes import access, apps, diagnostics, docs, export, pages, shell
+from .routes import access, apps, diagnostics, docs, export, feedback, pages, shell
 from .routes.access import authenticate, permissions, refresh_permissions  # noqa: F401
 from .routes.apps import list_apps, space_factory  # noqa: F401
 from .routes.common import CONFIG_KEY, HUB_KEY, SPACES_KEY, WEB_DIR
@@ -81,7 +81,7 @@ def create_app(config: Config, store: Optional[BoardStore] = None) -> web.Applic
 
     spaces = mount(app, Spaces(space_factory(config, hub)), path="/ws", authenticate=authenticate, info=server_info)
     app[SPACES_KEY] = spaces
-    for module in (pages, shell, diagnostics, docs, export, apps):
+    for module in (pages, shell, diagnostics, docs, export, apps, feedback):
         module.setup(app)
     app.router.add_static("/static/", WEB_DIR / "static", name="static")
     serve_sdk(app, prefix="/inksync/")
