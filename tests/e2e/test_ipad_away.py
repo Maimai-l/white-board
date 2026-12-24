@@ -24,12 +24,14 @@ from e2e.support import (
     new_page,
     open_gallery,
     open_mac,
+    poll_page,
     prepare,
     wait_delivered,
     wait_online,
     wait_strokes,
 )
 from e2e.test_doc_pages import pdf_base64
+from e2e.test_embed import draw_embedded, open_qb, qb_server  # noqa: F401 —— qb_server 是夹具
 
 BOARD = "() => __t.board().id"
 LAST = "() => !!window.__t && __t.offline() && !!__t.board().id"
@@ -290,6 +292,133 @@ def test_ink_from_before_the_update_moves_over_once(browser, make_server, make_a
     wait_strokes(mac, 7)
     assert len(set(ids(mac))) == 7
     all_confirmed(app)
+
+
+def blank(context, port):
+    """旧地址下的一张空白页，那边的服务在不在都行：App 里是 ``loadHTMLString``。"""
+    page = context.new_page()
+    page.route("**/*", lambda route: route.fulfill(status=200, content_type="text/html", body="<!DOCTYPE html>"))
+    page.goto(f"http://127.0.0.1:{port}/")
+    return page
+
+
+def test_the_move_leaves_another_service_alone(browser, make_server, make_app, make_gate, qb_server):  # noqa: F811
+    """外壳也打开过别的手写服务（examples/qb-server），它的库和白板同名：搬家不能把那边没送到的发给白板的 Mac，更不能删。"""
+    gate = make_gate(qb_server["port"])
+    page = open_qb(browser, gate.port, "42")
+    context = page.context
+    count = "() => pad.snapshot().strokes.length"
+    draw_embedded(page, [(100, 400), (160, 440), (230, 400)])
+    page.wait_for_function("() => pad.status === 'online' && pad.snapshot().strokes.length === 1")
+    gate.refuse()
+    page.wait_for_function("() => pad.status === 'offline'")
+    for i in range(3):
+        draw_embedded(page, [(100, 460 + 40 * i), (160, 470 + 40 * i), (230, 460 + 40 * i)])
+    page.wait_for_function("() => pad.snapshot().strokes.length === 4")
+    page.close()
+
+    server = make_server()
+    app = make_app(server.port)
+    context.add_init_script(app.shim)
+    old, new = blank(context, gate.port), context.new_page()
+    new.goto(f"http://127.0.0.1:{app.port}/_app/unsent")
+    found = move(old, new, app)
+    assert not found["whiteboard"] and app.unsent() == []
+    old.close()
+    new.close()
+    page = open_app(browser, app, context=context)
+    assert page.evaluate("() => __t.allSent()")
+    page.close()
+
+    gate.restore()
+    page = context.new_page()
+    page.goto(f"http://127.0.0.1:{gate.port}/")
+    page.wait_for_function("() => window.pad && pad.status === 'online' && pad.snapshot().strokes.length > 0")
+    assert page.evaluate(count) == 4
+
+
+# 各版本打开一次就留下的（2026-12-24 逐个版本跑起来看的，1.0.0 到 1.3.2）：localStorage 的键，库 → 键
+LEFT_BY = {
+    "1.0": (["whiteboard.client", "whiteboard.tool"], {"whiteboard": ["last", "warmup", "pending"]}),
+    "1.1 到 1.3.0": (["inksync:client", "whiteboard.tool"], {"inksync:": ["last", "warmup", "pending"]}),
+    "1.3.1 起": (["inksync:client", "whiteboard.tool"], {"inksync:": ["last", "warmup", "op:1"]}),
+    "只剩库": ([], {"inksync:": ["last", "op:1"]}),
+    "只剩设置": (["whiteboard.tool"], {"inksync:": ["op:1"]}),
+}
+SERVICE = (["inksync:client", "inksync:views"], {"inksync:": ["board:u1-q1", "used", "warmup", "op:1", "pending"]})
+FILL = """async ([settings, databases]) => {
+  const wait = (r) => new Promise((ok, bad) => { r.onsuccess = () => ok(r.result); r.onerror = () => bad(r.error); });
+  localStorage.clear();
+  for (const { name } of await indexedDB.databases()) await wait(indexedDB.deleteDatabase(name));
+  for (const key of settings) localStorage.setItem(key, "x");
+  const item = { cid: "1", n: 1, board: "a", op: { op: "add", strokes: [] } };
+  for (const [name, keys] of Object.entries(databases)) {
+    const request = indexedDB.open(name, 1);
+    request.onupgradeneeded = () => request.result.createObjectStore("kv");
+    const db = await wait(request);
+    for (const key of keys) {
+      await wait(db.transaction("kv", "readwrite").objectStore("kv").put(key === "pending" ? [item] : key === "op:1" ? item : "a", key));
+    }
+    db.close();
+  }
+}"""
+DATABASES = "async () => (await indexedDB.databases()).map(({ name }) => name).sort()"
+
+
+def test_every_released_version_is_recognized_when_moving(browser, make_server):
+    """认不出旧地址是白板，没送到的就不搬：每个发布过的版本留下的都要认得，别的服务的一样都不动。"""
+    page = blank(browser.new_context(), make_server().port)
+    for version, left in LEFT_BY.items():
+        page.evaluate(FILL, left)
+        found = step(page, "look")
+        assert found["whiteboard"], version
+        # 1.0 的库另有名字，这一版还不搬（docs/backlog/041 的「以后」）：说一声，不删
+        assert (len(found["unsent"]), found["legacy"]) == ((0, True) if version == "1.0" else (1, False)), version
+        step(page, "clear")
+        assert page.evaluate(DATABASES) == (["whiteboard"] if version == "1.0" else []), version
+    page.evaluate(FILL, SERVICE)
+    found = step(page, "look")
+    assert (found["whiteboard"], found["unsent"], found["keys"], found["settings"]) == (False, [], [], {})
+    step(page, "clear")
+    assert page.evaluate(DATABASES) == ["inksync:"]
+    page.context.close()
+
+
+STORED = """async (id) => {
+  const db = await new Promise((done) => { const r = indexedDB.open("inksync:"); r.onsuccess = () => done(r.result); });
+  const board = await new Promise((done) => {
+    const r = db.transaction("kv").objectStore("kv").get(`board:${id}`);
+    r.onsuccess = () => done(r.result);
+  });
+  db.close();
+  return !!board && board.strokes.length > 0;
+}"""
+
+
+def test_the_library_opens_right_after_the_update_without_the_mac(browser, make_server, make_app):
+    """刚升级、搬了家，还没连上过 Mac，不知道这台设备有哪些权限：看过的白板照样从白板库里换。"""
+    server = make_server()
+    app = make_app(server.port)
+    before = new_page(browser, user_agent=IPAD_UA, touch=True)
+    before.context.add_init_script(app.shim)
+    prepare(before)
+    before.goto(f"http://127.0.0.1:{server.port}/?role=ipad&home=1")
+    wait_online(before)
+    first = new_board(before, "大白板")
+    lines(before, 2)
+    assert poll_page(before, STORED, first)
+    second = new_board(before, "大白板")
+    lines(before, 1)
+    wait_delivered(before)
+    context = leave(before)
+    server.stop()
+    old, new = blank(context, server.port), context.new_page()
+    new.goto(f"http://127.0.0.1:{app.port}/_app/unsent")
+    move(old, new, app)
+    page = open_app(browser, app, context=context, online=False)
+    assert page.evaluate(BOARD) == second
+    pick_and_wait(page, first)
+    wait_strokes(page, 2)
 
 
 def test_moving_does_not_replace_what_is_newer(browser, make_server, make_app):

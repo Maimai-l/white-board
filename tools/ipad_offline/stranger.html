@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<!-- 外壳里打开的别的网页：借 App 的协议绕过 Mac 对来源的检查，应当一样都不成（check.sh）。 -->
+<script type="module">
+  const mac = `wbapp://${new URLSearchParams(location.search).get("mac")}`;
+  const { whiteboard } = webkit.messageHandlers;
+  const tries = {
+    读没送到的: () => fetch(`${mac}/_app/unsent`),
+    "不带来源地导入": () => fetch(`${mac}/api/doc?name=stranger.pdf`, { method: "POST", mode: "no-cors", body: pdf }),
+    带着来源导入: () => fetch(`${mac}/api/doc?name=stranger.pdf`, { method: "POST", body: pdf }),
+    嵌一页: () => new Promise((done, failed) => {
+      const frame = document.createElement("iframe");
+      frame.onload = () => failed(new Error("看不出成没成"));
+      frame.src = `${mac}/api/doc?name=stranger.pdf`;
+      document.body.append(frame);
+      setTimeout(() => failed(new Error("没有载入")), 1000);
+    }),
+  };
+  const pdf = await (await fetch("paper.pdf")).arrayBuffer();
+  const through = [];
+  for (const [what, go] of Object.entries(tries)) {
+    try {
+      const answer = await Promise.race([go(), new Promise((_, no) => setTimeout(() => no(new Error("没有回答")), 3000))]);
+      if (answer.type === "opaque" || answer.ok) through.push(what);
+    } catch (err) {
+      console.info(what, err);
+    }
+  }
+  // 直接要一条到 Mac 的连接：页面不是 App 自己的，消息不认
+  let heard = "";
+  window.whiteboardApp = { socket: (_id, event) => (heard += event) };
+  whiteboard.postMessage({ type: "socket", id: "stranger", act: "open" });
+  await new Promise((done) => setTimeout(done, 1500));
+  if (heard.includes("open")) through.push("代连");
+  whiteboard.postMessage({ type: "say", text: `STRANGER 成了 ${through.length} 样 ${through.join("、")}` });
+</script>
+<body>别的网页</body>

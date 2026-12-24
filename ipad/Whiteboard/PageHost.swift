@@ -18,6 +18,7 @@ final class PageHost: NSObject, WKURLSchemeHandler, URLSessionDataDelegate, URLS
 
     private struct Exchange {
         let task: WKURLSchemeTask
+        let work: URLSessionDataTask
         let path: String
         var response: HTTPURLResponse?
         /// 要存下来的（页图、封面）先攒着
@@ -28,6 +29,7 @@ final class PageHost: NSObject, WKURLSchemeHandler, URLSessionDataDelegate, URLS
     /// 网页还等着回答的；停掉的不在里面
     private var waiting: Set<ObjectIdentifier> = []
     private var sockets: [String: URLSessionWebSocketTask] = [:]
+    /// Mac 有回音。没有的时候页图和封面用存着的
     private var reachable = true
 
     private let files = DispatchQueue(label: "whiteboard.kept", qos: .userInitiated)
@@ -106,16 +108,35 @@ final class PageHost: NSObject, WKURLSchemeHandler, URLSessionDataDelegate, URLS
         switch PageAddress.target(of: url) {
         case let .file(name): sendFile(name, to: task)
         case .blank: answer(task, status: 200, type: PageAddress.type(of: "blank.html"), body: Data("<!DOCTYPE html>".utf8))
-        case .unsent: sendUnsent(to: task, library: url.host ?? "")
-        case let .mac(path): forward(path, for: task)
+        case .unsent:
+            guard trusts(task, url.host ?? "") else { return }
+            sendUnsent(to: task, library: PageAddress.library(url.host ?? ""))
+        case let .mac(path):
+            // 换 Mac 的一瞬间，旧页面还在：它的请求不能送到新的那台
+            guard trusts(task, mac.map { PageAddress.library($0.host) } ?? "") else { return }
+            forward(path, for: task)
         }
+    }
+
+    /// 不是自带的页面发来的，回掉。
+    private func trusts(_ task: WKURLSchemeTask, _ library: String) -> Bool {
+        let request = task.request
+        let origin = request.value(forHTTPHeaderField: "Origin")
+        if request.url?.host.map(PageAddress.library) == PageAddress.library(library),
+           PageAddress.trusts(document: request.mainDocumentURL, origin: origin, library: PageAddress.library(library))
+        {
+            return true
+        }
+        NSLog("白板外壳：不转发 %@，页面 %@，来源 %@", request.url?.path ?? "-", request.mainDocumentURL?.absoluteString ?? "-", origin ?? "-")
+        fail(task, URLError(.noPermissionsToReadFile))
+        return false
     }
 
     func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {
         waiting.remove(ObjectIdentifier(task))
         for (id, exchange) in exchanges where exchange.task === task {
             exchanges[id] = nil
-            session.getAllTasks { tasks in tasks.first { $0.taskIdentifier == id }?.cancel() }
+            exchange.work.cancel()
         }
     }
 
@@ -199,7 +220,7 @@ final class PageHost: NSObject, WKURLSchemeHandler, URLSessionDataDelegate, URLS
         guard waiting.contains(ObjectIdentifier(task)) else { return }
         let work = session.dataTask(with: request)
         let keep = request.httpMethod == "GET" && PageAddress.keeps(path)
-        exchanges[work.taskIdentifier] = Exchange(task: task, path: path, response: nil, body: keep ? Data() : nil)
+        exchanges[work.taskIdentifier] = Exchange(task: task, work: work, path: path, response: nil, body: keep ? Data() : nil)
         work.resume()
     }
 
@@ -290,13 +311,20 @@ final class PageHost: NSObject, WKURLSchemeHandler, URLSessionDataDelegate, URLS
         case "socket":
             guard let id = body["id"] as? String else { return true }
             switch body["act"] as? String {
-            case "open": openSocket(id)
+            case "open": openSocket(id, library)
             case "send": sendText(body["text"] as? String ?? "", id)
+            case "lost": // 网页等不到回音（Mac 睡着时连接既不报错也不关），不等了
+                guard let socket = sockets.removeValue(forKey: id) else { return true }
+                socket.cancel()
+                unanswered("没有回音")
             default: sockets.removeValue(forKey: id)?.cancel(with: .normalClosure, reason: nil)
             }
             return true
         case "keep":
-            keep(body["text"] as? String ?? "", library, whole: body["whole"] as? Bool ?? false, aside: body["aside"] as? Bool ?? false)
+            keep(
+                body["text"] as? String ?? "", library, whole: body["whole"] as? Bool ?? false,
+                aside: body["aside"] as? Bool ?? false, drop: body["drop"] as? [String] ?? []
+            )
             return true
         default:
             return false
@@ -307,8 +335,12 @@ final class PageHost: NSObject, WKURLSchemeHandler, URLSessionDataDelegate, URLS
 
     // 网页自己连不了：它会带上 App 的来源，Mac 当成别的网站拒绝。这里连的没有来源，旧版本的 Mac 应用也收。
 
-    private func openSocket(_ id: String) {
-        guard let mac = mac, let url = URL(string: "ws://\(mac.host):\(mac.port)/ws") else { return tell(id, "close") }
+    private func openSocket(_ id: String, _ library: String) {
+        // 换 Mac 的一瞬间，旧页面还会要连接：给了它，写给那一台的就送到这一台了
+        guard let mac = mac, PageAddress.library(mac.host) == library else {
+            return NSLog("白板外壳：%@ 的页面要连接，现在连的不是它", library)
+        }
+        guard let url = URL(string: "ws://\(mac.host):\(mac.port)/ws") else { return tell(id, "close") }
         let socket = session.webSocketTask(with: url)
         socket.maximumMessageSize = PageHost.longestMessage
         sockets[id] = socket
@@ -361,15 +393,27 @@ final class PageHost: NSObject, WKURLSchemeHandler, URLSessionDataDelegate, URLS
         guard let id = id(of: socket) else { return } // 网页自己关的，或者已经说过了
         sockets[id] = nil
         socket.cancel()
-        reachable = false
-        NSLog("白板外壳：和 Mac 的连接断了 %@", error.map { ($0 as NSError).localizedDescription } ?? "对方关了")
         tell(id, "close")
+        unanswered(error.map { ($0 as NSError).localizedDescription } ?? "对方关了")
+    }
+
+    /// Mac 没了。正等着它给的页图和封面，存过的就用存着的，不接着等。
+    private func unanswered(_ why: String) {
+        NSLog("白板外壳：和 Mac 的连接断了 %@", why)
+        reachable = false
+        for (id, exchange) in exchanges where exchange.body != nil && exchange.response == nil {
+            guard let saved = saved(exchange.path) else { continue }
+            exchanges[id] = nil
+            exchange.work.cancel()
+            send(saved.response, saved.data, to: exchange.task)
+        }
         onSocket?(false)
     }
 
     // MARK: - 没送到的笔迹
 
-    private func keep(_ text: String, _ library: String, whole: Bool, aside: Bool) {
+    /// ``drop``：网页说不要了的几项（Mac 收到了，或者并进了别的一步）。
+    private func keep(_ text: String, _ library: String, whole: Bool, aside: Bool, drop: [String]) {
         let file = KeptFile(folder: keptFolder, library: library)
         files.async { [weak self] in
             do {
@@ -378,6 +422,9 @@ final class PageHost: NSObject, WKURLSchemeHandler, URLSessionDataDelegate, URLS
                 } else {
                     try file.append(text)
                 }
+                OldPages.dropped(drop)
+                guard whole && aside else { return }
+                DispatchQueue.main.async { self?.run("window.whiteboardApp && whiteboardApp.keptAside && whiteboardApp.keptAside()") }
             } catch {
                 NSLog("白板外壳：没送到的笔迹写不进文件 %@", error.localizedDescription)
                 let message = PageHost.json(error.localizedDescription)
@@ -392,6 +439,12 @@ final class PageHost: NSObject, WKURLSchemeHandler, URLSessionDataDelegate, URLS
     func keepNow(_ line: String, library: String) throws {
         let file = KeptFile(folder: keptFolder, library: library)
         try files.sync { try file.append(line) }
+    }
+
+    /// 搬家时用：这台 Mac 的文件里现在有哪些没送到的。
+    func kept(library: String) throws -> Set<String> {
+        let file = KeptFile(folder: keptFolder, library: library)
+        return try files.sync { KeptFile.cids(in: try file.read()) }
     }
 
     /// 切到后台：排着队的写完再让系统挂起。

@@ -255,6 +255,16 @@ func pageAddresses() {
     check(move("http://studio.local:8848/apps/qb/", false) == .allow, "应用里面")
     check(move("http://air.local:8848/", false) == .allow, "别的 Mac")
     check(!Page.carries(MacAddress(host: "a.local", port: 1, source: "qb", path: "/")!), "别的服务用它自己的页面")
+    let own = URL(string: "wbapp://studio.local/?role=ipad")!
+    let trusts = { (document: String?, origin: String?) in
+        Page.trusts(document: document.flatMap(URL.init(string:)), origin: origin, library: "studio.local")
+    }
+    check(trusts(own.absoluteString, nil) && trusts("wbapp://Studio.local/", "wbapp://studio.local"), "自己的页面")
+    check(!trusts("http://studio.local:8900/", nil), "别的服务的页面，没带来源")
+    check(!trusts("http://studio.local:8900/", "wbapp://studio.local"), "主文档不是自带的页面")
+    check(!trusts(own.absoluteString, "http://studio.local:8900") && !trusts(own.absoluteString, "null"), "自带的页面里嵌着别人的")
+    check(!trusts("wbapp://air.local/", nil) && !trusts("wbapp://air.local/", "wbapp://air.local"), "刚才那台 Mac 的页面")
+    check(!trusts(nil, nil), "说不出是哪个页面")
     check(!Page.passes(header: "Origin") && Page.passes(header: "Content-Type"), "来源不带给 Mac")
 }
 
@@ -313,6 +323,10 @@ func keptFile() {
         check(lines().count == 4, "没换成的不算")
         try file.replace("四", aside: true)
         check(lines() == ["四"], "整个换掉")
+        // 和网页的算法一样：坏的一行跳过，去掉的不算
+        let text = "{\"put\":[{\"cid\":\"1\",\"op\":{}},{\"cid\":\"2\",\"op\":{}},{\"cid\":\"没有操作\"}]}\n\n{\"put\":[{\"cid\":\"9\"\n"
+            + "\n{\"put\":[{\"cid\":\"3\",\"op\":{}}],\"drop\":[\"1\"]}\n"
+        check(KeptFile.cids(in: Data(text.utf8)) == ["2", "3"], "文件里还有哪些")
         let names = try FileManager.default.contentsOfDirectory(atPath: folder.path)
         check(names.contains { $0.contains("bad-") }, "读不全的旧文件另存一份")
         try file.replace("", aside: false)

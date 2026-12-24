@@ -340,6 +340,7 @@ export class Journal {
   constructor(cache, onFail = () => {}, keeper = null) {
     this.cache = cache;
     this.keeper = keeper;
+    this.loaded = false; // 上次留下的读完了，可以照队列删了
     this.onFail = onFail;
     this.saved = new Map(); // cid → {copy, done}：交去写的那一份，和队列里的比，看变了没有；done 是确认存下了
     this.missed = new Map(); // cid → 没存下的那一项：下次存得下时一起补上
@@ -363,10 +364,14 @@ export class Journal {
       all.push(item);
     }
     all.sort((a, b) => a.n - b.n);
-    const left = all.filter((item) => !(item.held === "deleted" && now - (item.since || now) > KEEP_UNDELIVERABLE));
-    if (left.length < all.length) {
-      console.warn(`cache.Journal 白板已经彻底删除 30 天，清掉没送到的 ${all.length - left.length} 项`);
+    // 几处不一定是同一刻存的：一处已经并进别的一步里的，另一处还单独留着，再排进去就会把旧的样子又写一遍
+    const merged = new Set(all.flatMap((item) => item.covers || []));
+    const whole = all.filter((item) => !merged.has(item.cid));
+    const left = whole.filter((item) => !(item.held === "deleted" && now - (item.since || now) > KEEP_UNDELIVERABLE));
+    if (left.length < whole.length) {
+      console.warn(`cache.Journal 白板已经彻底删除 30 天，清掉没送到的 ${whole.length - left.length} 项`);
     }
+    this.loaded = true;
     return left;
   }
 
@@ -402,14 +407,17 @@ export class Journal {
     this._write([item], []);
   }
 
-  /** 和整个队列对齐：变了的重写，不在队列里的删掉。 */
+  /**
+   * 和整个队列对齐：变了的重写，不在队列里的删掉。上次留下的还没读完时不从文件里删：那几项还没放回队列
+   * （文件比库先读完时，它们已经在 ``keeper.items`` 里了）。
+   */
   sync(outbox) {
     const kept = new Set(outbox.map((item) => item.cid));
     if (this.keeper) {
       const { items } = this.keeper;
       this.keeper.write(
         outbox.filter((item) => !sameItem(items.get(item.cid), item)).map(copyOf),
-        [...items.keys()].filter((cid) => !kept.has(cid))
+        this.loaded ? [...items.keys()].filter((cid) => !kept.has(cid)) : []
       );
     }
     // 送到了的先从 localStorage 里去掉，不管 IndexedDB 用不用得了：一直留着的话，服务端早晚不记得收过，会再做一遍

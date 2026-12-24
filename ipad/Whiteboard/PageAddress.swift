@@ -58,6 +58,14 @@ enum PageAddress {
         return .mac((parts?.percentEncodedPath ?? path) + query)
     }
 
+    /// 这个请求能不能转给 Mac、能不能读没送到的笔迹：打开着的页面（``document``）是 ``library`` 这台自带的页面，
+    /// 发请求的也是它自己（``origin``，有的请求不带）。外壳里也打开别的服务和应用的网页，它们借这个协议就能绕过 Mac
+    /// 对来源的检查：转过去的请求不带来源，Mac 分不出是谁发的。
+    static func trusts(document: URL?, origin: String?, library: String) -> Bool {
+        guard let document = document, document.scheme == scheme, document.host.map(self.library) == library else { return false }
+        return origin == nil || origin == "\(scheme)://\(library)"
+    }
+
     /// 值得存下来、Mac 不在时也给的：页图和封面。
     static func keeps(_ path: String) -> Bool {
         path.hasPrefix("/api/doc/") || path.hasPrefix("/api/thumb/")

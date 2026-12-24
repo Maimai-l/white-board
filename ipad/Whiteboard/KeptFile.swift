@@ -21,6 +21,19 @@ struct KeptFile {
         return try Data(contentsOf: url)
     }
 
+    /// 文件里还有哪些没送到的，按编号。算法和 app-host.js 的 ``Keeper.load`` 一样：读不出来的行跳过。
+    static func cids(in data: Data) -> Set<String> {
+        var found: Set<String> = []
+        for line in data.split(separator: UInt8(ascii: "\n")) {
+            guard let change = (try? JSONSerialization.jsonObject(with: Data(line))) as? [String: Any] else { continue }
+            for item in change["put"] as? [[String: Any]] ?? [] {
+                if let cid = item["cid"] as? String, item["op"] != nil { found.insert(cid) }
+            }
+            found.subtract(change["drop"] as? [String] ?? [])
+        }
+        return found
+    }
+
     func append(_ line: String) throws {
         try makeFolder()
         try write(Data("\n\(line)\n".utf8), to: url, flags: O_WRONLY | O_CREAT | O_APPEND)

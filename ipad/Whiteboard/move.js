@@ -2,9 +2,12 @@
 // 来源变了，旧的看不到。OldPages.swift 在两个来源的空白页里各跑这里的函数（docs/ipad-shell.md 13.5 节）。
 //
 // 每一步都可以再来一遍：搬过去的按编号认，没确认写好之前不删旧的。
+//
+// 外壳也能打开别的手写服务（例如 examples/qb-server），它们用同样的库名。先认出旧地址是白板才搬、才删，见 whose。
 
 const DB = "inksync:";
 const LEFT = "inksync:left:"; // 页面关掉的时候没来得及进库的几笔（cache.js 的 Journal）
+const LEGACY_DB = "whiteboard"; // 1.0.x 的库
 const wait = (request) => new Promise((resolve, reject) => {
   request.onsuccess = () => resolve(request.result);
   request.onerror = () => reject(request.error);
@@ -14,8 +17,10 @@ const finished = (tx) => new Promise((resolve, reject) => {
   tx.onerror = tx.onabort = () => reject(tx.error || new Error("没有存下"));
 });
 
+const has = async (database) => (await indexedDB.databases()).some(({ name }) => name === database);
+
 async function open(create) {
-  if (!create && !(await indexedDB.databases()).some(({ name }) => name === DB)) return null;
+  if (!create && !(await has(DB))) return null;
   const request = indexedDB.open(DB, 1);
   request.onupgradeneeded = () => {
     if (!request.result.objectStoreNames.contains("kv")) request.result.createObjectStore("kv");
@@ -37,9 +42,26 @@ async function withStore(mode, create, work) {
   }
 }
 
+/**
+ * 旧地址下是不是白板。1.0.0 到 1.3.2 每个版本，页面打开一次就留下两样（逐个版本跑起来看过）：
+ * - localStorage 的 ``whiteboard.tool``（还有 ``whiteboard.client``、``whiteboard.fingerDraw``、
+ *   ``whiteboard.toolbar``、``whiteboard.library.view`` 等，都以 ``whiteboard.`` 开头）；
+ * - 库里的 ``last``：跟着大家看同一块时上次看的是哪块，只有白板应用这样打开（1.1 起在 ``inksync:``，1.0.x 在
+ *   名叫 ``whiteboard`` 的库里）。
+ * 有一样就是：两样分开存，可能只剩一样。别的服务用的手写板（inkpad.js）总是指定白板，两样都没有。
+ */
+async function whose() {
+  const legacy = await has(LEGACY_DB);
+  const settings = Object.keys(localStorage).some((key) => key.startsWith("whiteboard."));
+  const last = await withStore("readonly", false, async (store) => (await wait(store.getKey("last"))) !== undefined);
+  return { whiteboard: legacy || settings || !!last, legacy };
+}
+
 const steps = {
-  /** 旧地址下有什么：没送到的操作（库里一项一条的、1.3.0 存成一条的、localStorage 里的），别的键，设置。 */
+  /** 旧地址下有什么：没送到的操作（库里一项一条的、1.3.0 存成一条的、localStorage 里的），别的键，设置。不是白板的什么都不给。 */
   async look() {
+    const { whiteboard, legacy } = await whose();
+    if (!whiteboard) return { whiteboard, legacy, unsent: [], settings: {}, keys: [] };
     const found = new Map();
     const take = (items) => {
       for (const item of items) if (item && item.cid && item.op && !found.has(item.cid)) found.set(item.cid, item);
@@ -65,6 +87,8 @@ const steps = {
       } else if (key.startsWith("inksync:") || key.startsWith("whiteboard.")) settings[key] = value;
     }
     return {
+      whiteboard,
+      legacy,
       unsent: [...found.values()],
       settings,
       keys: keys.filter((key) => typeof key === "string" && (key.startsWith("board:") || key === "last" || key === "library")),
@@ -99,8 +123,9 @@ const steps = {
     return true;
   },
 
-  /** 都搬好了：删掉旧的。 */
+  /** 都搬好了：删掉旧的。1.0.x 的库没有搬，不删。 */
   async clear() {
+    if (!(await whose()).whiteboard) return false;
     for (const key of Object.keys(localStorage)) if (key.startsWith(LEFT)) localStorage.removeItem(key);
     if (await withStore("readonly", false, async () => true)) await wait(indexedDB.deleteDatabase(DB));
     return true;

@@ -12,7 +12,8 @@ const until = async (what, check, limit = 15000) => {
     await new Promise((done) => setTimeout(done, 20));
   }
 };
-const pad = await until("页面跑起来", () => window.whiteboard);
+
+const pad = name === "service" ? null : await until("页面跑起来", () => window.whiteboard);
 const count = () => pad.state.strokes.length;
 const sent = () => until("都送到 Mac", () => pad.net.joined && pad.net.outbox.length === 0, 30000);
 const frame = () => new Promise((done) => requestAnimationFrame(done));
@@ -33,6 +34,22 @@ async function stroke(x, y) {
     await frame();
   }
 }
+
+// 别的手写服务（examples/qb-server）的页面，它的库和白板同名。a 是写几笔，b 是写完该有几笔
+if (name === "service") {
+  const page = await until("刷题页跑起来", () => window.pad && window.pad.board && window.pad);
+  const strokes = () => page.snapshot().strokes.length;
+  if (Number(a)) {
+    await until("连上", () => page.status === "online" && page.shell.active);
+    webkit.messageHandlers.whiteboard.postMessage({ type: "say", text: "SERVICE" });
+    await until("服务关了", () => page.status === "offline", 40000);
+    for (let i = 0; i < Number(a); i += 1) await stroke(100, 420 + i * 30);
+    await new Promise((done) => setTimeout(done, 1500)); // 等它进库
+  } else await until("送到了", () => page.status === "online");
+  await until(`${b} 笔，现在 ${strokes()}`, () => strokes() === Number(b));
+  return `刷题页 ${strokes()} 笔`;
+}
+
 async function write(n, x) {
   const before = count();
   for (let i = 0; i < n; i += 1) await stroke(x, 120 + (i % 20) * 28);
@@ -111,6 +128,37 @@ const steps = {
   async again() {
     await until(`${b} 笔都在，现在 ${count()}`, () => pad.state.id === a && count() === Number(b), 5000);
     return `${kind()}，${count()} 笔，页面起来到看见 ${Math.round(performance.now())} 毫秒`;
+  },
+
+  /** Mac 睡着了，连得上、没有回音：封面用存着的，不等它。a、b 是两块看过的白板。 */
+  async asleep() {
+    await until("看过的白板", () => count() > 0, 5000);
+    await pad.ui.openBoards();
+    const shown = (id) => {
+      const image = document.querySelector(`.board-item[data-board="${id}"] img`);
+      return image && image.complete && image.naturalWidth > 0;
+    };
+    await until("两块的封面", () => shown(a) && shown(b), 12000);
+    return `页面起来到封面都在 ${Math.round(performance.now())} 毫秒`;
+  },
+
+  /** 从自己带的页面去别的网页（a 是地址），看它能不能借 App 的协议找 Mac。结果由那一页说（stranger.html）。 */
+  async stranger() {
+    await until("连上 Mac", () => pad.net.joined);
+    setTimeout(() => (location.href = a), 300);
+    return "去别的网页";
+  },
+
+  /** 搬家超时，先打开了页面，那一步晚几秒才回来：这几秒里一直写、一直送到。 */
+  async late() {
+    await until("连上 Mac", () => pad.net.joined);
+    for (let i = 0; i < Number(a); i += 1) {
+      await write(1, 500);
+      await sent();
+      pad.persist();
+      await new Promise((done) => setTimeout(done, 1000));
+    }
+    return `${pad.state.id} ${count()} 笔`;
   },
 
   /** Mac 回来了：都送到。 */

@@ -11,10 +11,11 @@ set -euo pipefail
 mkdir -p "$1"; out=$(cd "$1" && pwd)
 here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd)
 mac=${2:-$root}; mac=$(cd "$mac" && pwd); python=${PYTHON:-python3}
-port=18960; host=127.0.0.1; id=local.whiteboard.shell; server=; app=; device=; passed=; booted=()
+port=18960; host=127.0.0.1; id=local.whiteboard.shell; server=; app=; device=; passed=; booted=(); other=
 say() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*"; }
 # 像用户退出 Mac 应用那样停：先把内存里的存完。直接 kill 会丢掉最后几秒（自动保存每 3 秒一次）已经回执、还没落盘的，那是 Mac 端
 # 一直就有的窗口，这里不查它
+stop_other() { [ -z "$other" ] || { kill "$other" && wait "$other"; } 2>/dev/null || true; other=; }
 stop_mac() { [ -z "$server" ] || { kill -INT "$server" && wait "$server"; } 2>/dev/null || true; server=; }
 quit() { # 划掉外壳：先到后台，再结束
   [ -n "$device" ] || return 0
@@ -23,7 +24,8 @@ quit() { # 划掉外壳：先到后台，再结束
 }
 kill_app() { xcrun simctl terminate "$device" $id 2>/dev/null || true; [ -z "$app" ] || wait "$app" 2>/dev/null || true; app=; }
 finish() {
-  stop_mac
+  [ -z "$server" ] || kill -CONT "$server" 2>/dev/null || true # 睡着的那一步停在半路
+  stop_mac; stop_other
   for one in ${booted[@]+"${booted[@]}"}; do
     xcrun simctl terminate "$one" $id 2>/dev/null || true
     xcrun simctl uninstall "$one" $id 2>/dev/null || true
@@ -47,9 +49,24 @@ start_mac() {
   echo "白板服务没起来，见 $out/server.txt" >&2; exit 1
 }
 
+# 别的手写服务（examples/qb-server），和白板同一个主机名、另一个端口
+start_service() {
+  (cd "$root" && exec "$python" -c 'import sys; sys.path[:0] = ["packages/inksync", "examples/qb-server"]
+import server; from pathlib import Path; from aiohttp import web
+web.run_app(server.create_app(Path(sys.argv[1])), port=int(sys.argv[2]))' "$data/service" $((port + 5))) >>"$out/service.txt" 2>&1 &
+  other=$!
+  for _ in $(seq 1 100); do curl -s "http://127.0.0.1:$((port + 5))/" >/dev/null && return; sleep .1; done
+  echo "刷题服务没起来，见 $out/service.txt" >&2; exit 1
+}
+heard() { # <正则>：等外壳说这一句
+  for _ in $(seq 1 240); do grep -qaE "^@@ $1" "$log" && return; sleep .25; done
+  say "没过：没等到 $1"; tail -30 "$log"; exit 1
+}
+
 # 打开外壳跑一步，等结果；说 FAIL 就停。old：页面照升级之前那样从 Mac 载入（入口路径不是默认的，外壳就不用自带的）
-launch() { # <自带|Mac 的> <一步>
-  local path='/?role=ipad'; [ "$1" = 自带 ] || path='/?role=ipad&home=1'
+launch() { # <自带|Mac 的|刷题> <一步>
+  local path='/?role=ipad' port=$port
+  case $1 in 自带) ;; 刷题) path=/; port=$((port + 5)) ;; *) path='/?role=ipad&home=1' ;; esac
   log="$out/$name-$(printf '%s' "$2" | tr -c 'a-z0-9' -)-$(date +%s).txt"; : >"$log"
   SIMCTL_CHILD_WB_STEP="$2" SIMCTL_CHILD_WB_JS="$(base64 <"$here/steps.js" | tr -d '\n')" \
     perl -e 'alarm 150; exec @ARGV' xcrun simctl launch --console-pty "$device" $id \
@@ -129,6 +146,23 @@ check() { # <名字>
   [ "$(wc -w <<<"$got")" -eq 2 ] && [ "${got%% *}" -eq 9 ] || { say "没过：应该下载到两个文件，实际大小是 $got"; exit 1; }
   say "  下载到两个文件，${got}字节"; quit
   step 自带 online "连着 Mac 写"; read -r first second <<<"$answer"; quit
+
+  # 别的网页借 App 的协议找 Mac：都要被拒
+  mkdir -p "$out/stranger"; cp "$here/stranger.html" "$out/paper.pdf" "$out/stranger/"
+  (cd "$out/stranger" && exec "$python" -m http.server --bind 127.0.0.1 $((port + 6))) >"$out/stranger.txt" 2>&1 &
+  other=$!
+  step 自带 "stranger http://127.0.0.1:$((port + 6))/stranger.html?mac=$host" "打开别的网页"
+  heard STRANGER; stop_other
+  grep -qa '^@@ STRANGER 成了 0 样' "$log" || { say "没过：$(grep -a '^@@ STRANGER' "$log")"; exit 1; }
+  ! grep -rqa stranger "$data" || { say "没过：别的网页往 Mac 上导入了东西"; exit 1; }
+  say "  别的网页找不到 Mac"; quit
+
+  # Mac 睡着：连得上，什么都不答
+  kill -STOP "$server"
+  step 自带 "asleep $first $second" "Mac 睡着，没有回音"
+  grep -qa '没有回音' "$log" || { say "没过：外壳不知道 Mac 没有回音"; exit 1; }
+  kill -CONT "$server"; quit
+
   stop_mac
   step 自带 "away $second $first" "Mac 不在，写 20 笔，换一块再写 3 笔"; quit
   step 自带 "again $first 5" "划掉再打开"; quit
@@ -158,6 +192,15 @@ check() { # <名字>
   for _ in $(seq 1 120); do grep -qa '^@@ BOARD' "$log" && break; sleep .25; done
   local moved; moved=$(sed -nE 's/^@@ BOARD ([0-9a-z-]+).*/\1/p' "$log" | head -1); [ -n "$moved" ] || { tail -20 "$log"; exit 1; }
   stop_mac; result "升级之前，Mac 不在时写 5 笔"; quit; port=$after
+
+  # 以前也用外壳打开过别的手写服务，那边也有没送到的：不搬、不删
+  start_service; launch 刷题 "service 3 3"; heard SERVICE; stop_other; result "刷题页，服务不在时写 3 笔"; quit
+
+  # 搬家超时，页面先开了，看旧库的那一步才回来：不能再往文件里接，更不能删旧的
+  start_mac
+  SIMCTL_CHILD_WB_SLOW_MOVE="look 26" launch 自带 "late 12"; result "搬家超时，先写着"; quit
+  grep -qa '^@@ LATE look' "$log" || { say "没过：晚到的那一步没有回来，这一步没有意义"; exit 1; }
+  arrived "$moved" 14; stop_mac
   local point
   for point in kept written cleared; do # 接进文件之后、写进新地址之后、删掉旧的之后，都当场结束
     SIMCTL_CHILD_WB_STOP_MOVE=$point launch 自带 again
@@ -165,13 +208,15 @@ check() { # <名字>
     grep -qa "^@@ STOPPED $point" "$log" || { say "没过：搬家没走到 $point"; tail -20 "$log"; exit 1; }
     kill_app
   done
-  step 自带 "again $moved 7" "升级之后，搬家搬到一半被结束过三次"; quit
+  step 自带 "again $moved 19" "升级之后，搬家搬到一半被结束过三次"; quit
   start_mac
   step 自带 back "搬过来的送到 Mac"; quit
-  arrived "$moved" 7
+  arrived "$moved" 19
   step 自带 back "再打开一次"; quit
-  arrived "$moved" 7
-  stop_mac; host=127.0.0.1
+  arrived "$moved" 19
+  stop_mac; start_service
+  step 刷题 "service 0 3" "刷题服务回来，那边写的还在、送到了"; quit; stop_other
+  host=127.0.0.1
   xcrun simctl uninstall "$device" $id; xcrun simctl shutdown "$device"; device=
 }
 for one in ${DEVICES:-wb-old wb-new}; do if [ -n "${SPEED:-}" ]; then speed "$one"; else check "$one"; fi; done

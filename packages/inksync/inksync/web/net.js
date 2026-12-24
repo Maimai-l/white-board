@@ -64,7 +64,7 @@ export class Net {
    *     AppSocket（接口相同）
    */
   constructor({ clientId, device, target, url, Socket, onMessage, onStatus }) {
-    this.Socket = Socket || WebSocket;
+    this.Socket = Socket || null; // 没给就在连的时候取 window 上的：宿主页面可能后来才换掉它
     this.clientId = clientId;
     this.device = device || "";
     this.url = url || null;
@@ -140,9 +140,9 @@ export class Net {
 
   /**
    * 扔下现在这条连接。先摘掉它的回调：对方没有回音时，它的 onclose 可能几十秒后才来，
-   * 那时新的连接早就好了，不能再被它标成断开。
+   * 那时新的连接早就好了，不能再被它标成断开。``lost``：不是不要它了，是对方没了。
    */
-  _drop() {
+  _drop(lost = false) {
     clearTimeout(this._connectTimer);
     clearInterval(this._watchTimer);
     const ws = this.ws;
@@ -151,7 +151,8 @@ export class Net {
     if (!ws) return;
     ws.onopen = ws.onmessage = ws.onclose = ws.onerror = null;
     try {
-      ws.close();
+      if (lost && ws.lost) ws.lost(); // iPad App 代连的（app-host.js 的 AppSocket）：App 也要知道
+      else ws.close();
     } catch (err) {
       /* 忽略：本来就是要丢掉这条连接 */
     }
@@ -159,7 +160,7 @@ export class Net {
 
   /** 这条连接没用了（对方关了，或者没有回音）：标成断开，过一会儿再连。 */
   _lost() {
-    this._drop();
+    this._drop(true);
     this._setStatus("offline");
     this._scheduleReconnect();
   }
@@ -235,7 +236,8 @@ export class Net {
     this._drop();
 
     const protocol = location.protocol === "https:" ? "wss:" : "ws:";
-    const ws = new this.Socket(this.url || `${protocol}//${location.host}/ws`);
+    const Socket = this.Socket || WebSocket;
+    const ws = new Socket(this.url || `${protocol}//${location.host}/ws`);
     this.ws = ws;
     this._setStatus("syncing");
     this._connectTimer = setTimeout(() => this._lost(), CONNECT_TIMEOUT);

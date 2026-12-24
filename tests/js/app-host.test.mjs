@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import { beforeEach, mock, test } from "node:test";
 
 import { AppSocket, Keeper, postFile, postForm } from "../../packages/inksync/inksync/web/app-host.js";
+import { Journal } from "../../packages/inksync/inksync/web/cache.js";
+import { Net } from "../../packages/inksync/inksync/web/net.js";
 
 const item = (cid, n = 1) => ({ cid, n, board: "b", op: { op: "add", strokes: [] } });
 const cids = (items) => items.map((one) => one.cid);
@@ -175,4 +177,106 @@ test("有一次没写进文件：下一次写的时候整份重写，补上那�
   assert.equal(failures.length, 1);
   keeper.write([item("3")], []);
   assert.deepEqual(await reopen(), ["1", "2", "3"]);
+});
+
+test("有坏行、换掉旧文件没换成：之后每次重写都还要另存，直到 App 说存好了", async () => {
+  file = `{"put":[{"cid":"坏\n${JSON.stringify({ put: [item("1")] })}\n`;
+  const keeper = fresh();
+  await keeper.load();
+  assert.equal(posted.at(-1).aside, true);
+  // 空间满了，没有换成；App 的回话还在路上时，页面又重写了一次
+  keeper.write([], ["1"]);
+  assert.deepEqual([posted.at(-1).whole, posted.at(-1).aside], [true, true]);
+  window.whiteboardApp.keepFailed("No space left on device");
+  keeper.write([item("2")], []);
+  assert.deepEqual([posted.at(-1).whole, posted.at(-1).aside], [true, true]);
+  window.whiteboardApp.keptAside();
+  keeper.write([], ["2"]);
+  assert.deepEqual([posted.at(-1).whole, posted.at(-1).aside], [true, false], "存好了就不再存一份");
+});
+
+test("不要了的每次都说明是哪几项，整份重写的时候也说", async () => {
+  const keeper = fresh();
+  await keeper.load();
+  keeper.write([item("1"), item("2")], []);
+  keeper.write([], ["1", "没有的"]);
+  assert.deepEqual([posted.at(-1).whole, posted.at(-1).drop], [undefined, ["1"]]);
+  keeper.write([], ["2"]);
+  assert.deepEqual([posted.at(-1).whole, posted.at(-1).drop], [true, ["2"]]);
+});
+
+// ------------------------------------------------------------ 库和文件两份一起读、一起写（cache.js 的 Journal）
+
+const memory = (items = []) => ({
+  name: "inksync:",
+  loadOps: async () => ({ items, old: [] }),
+  saveOps: async () => true,
+});
+const kept = (...items) => `${JSON.stringify({ put: items })}\n`;
+
+beforeEach(() => {
+  globalThis.localStorage = Object.create({ getItem: () => null, setItem() {}, removeItem() {} });
+});
+
+test("文件先读完、库还没读完时存了一次：刚读出来的几项还在文件里", async () => {
+  file = kept(item("1", 1), item("2", 2));
+  const cache = memory();
+  let go;
+  cache.loadOps = () => new Promise((done) => (go = () => done({ items: [], old: [] })));
+  const journal = new Journal(cache, () => {}, fresh());
+  const loading = journal.load();
+  await new Promise((done) => setImmediate(done));
+  const now = item("3", 9);
+  journal.add(now);
+  journal.sync([now]); // 写完一笔、切到后台都会走到这里
+  assert.deepEqual((await reopen()).sort(), ["1", "2", "3"]);
+  go();
+  const pending = await loading;
+  assert.deepEqual(cids(pending).slice(0, 2), ["1", "2"]);
+  journal.sync([now]); // 读完之后就照队列删：前两项送到了
+  assert.deepEqual(await reopen(), ["3"]);
+});
+
+test("库里已经并成一步、文件里还是两步：不把并掉的又排进队列", async () => {
+  const box = (text) => ({ op: "update", strokes: [{ id: "t", x: text }] });
+  const first = { ...item("1", 1), op: box("ab") };
+  const second = { ...item("2", 2), op: box("abcd") };
+  const merged = { ...second, n: 1, covers: ["1"] };
+  file = kept(first, second);
+  assert.deepEqual(cids(await new Journal(memory([merged]), () => {}, fresh()).load()), ["2"]);
+  // 反过来也一样
+  file = kept(merged);
+  const pending = await new Journal(memory([first]), () => {}, fresh()).load();
+  assert.deepEqual(pending.map((one) => [one.cid, one.op.strokes[0].x]), [["2", "abcd"]]);
+  // 两步都在库里，文件里的那一份不用，它并掉的就不能少
+  file = kept(merged);
+  assert.deepEqual(cids(await new Journal(memory([first, second]), () => {}, fresh()).load()), ["1", "2"]);
+});
+
+test("队列里变了的一项，文件里也换成新的样子", async () => {
+  const journal = new Journal(memory(), () => {}, fresh());
+  await journal.load();
+  const one = item("1");
+  journal.add(one);
+  one.held = "locked"; // Mac 说先不收，留着
+  journal.sync([one]);
+  assert.deepEqual((await fresh().load()).map((it) => it.held), ["locked"]);
+  journal.sync([{ ...one, op: { op: "update", strokes: [{ id: "t" }] } }]);
+  assert.deepEqual((await fresh().load()).map((it) => it.op.op), ["update"]);
+});
+
+test("Mac 没有回音，网页自己不等了：告诉 App 是断了，不是不要这条连接了", () => {
+  mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
+  globalThis.WebSocket = { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 };
+  globalThis.location = { protocol: "wbapp:", host: "studio.local" };
+  globalThis.addEventListener = () => {};
+  globalThis.document = { hidden: false, addEventListener() {} };
+  const net = new Net({ clientId: "c", target: { follow: true }, Socket: AppSocket });
+  net.connect();
+  mock.timers.tick(5000);
+  assert.deepEqual(posted.map(({ act }) => act), ["open", "lost"]);
+  net.connect(true);
+  net.connect(true); // 换一条：没有断
+  assert.deepEqual(posted.slice(2).map(({ act }) => act), ["open", "close", "open"]);
+  mock.timers.reset();
 });

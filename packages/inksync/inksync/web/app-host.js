@@ -91,10 +91,19 @@ export class AppSocket {
   }
 
   close() {
+    this._end("close");
+  }
+
+  /** 等不到 Mac 的回音，不等了。App 自己不知道：Mac 睡着的时候，连接既不报错也不关。 */
+  lost() {
+    this._end("lost");
+  }
+
+  _end(act) {
     if (this.readyState === 3) return;
     this.readyState = 3;
     sockets.delete(this.id);
-    post({ type: "socket", id: this.id, act: "close" });
+    post({ type: "socket", id: this.id, act });
   }
 }
 
@@ -115,7 +124,10 @@ const REWRITE_AFTER = 300;
  * - 操作进了待发队列就写（``put``），不等空闲；
  * - 只有它离开了待发队列才删（``drop``），也就是 Mac 回执说收下了、或者明确不收也不留（net.js 的 _ack）；
  *   并进别的一步里的，和那一步在同一行里换，不会两头都没有；
- * - 文件没读出来之前不重写整个文件，只往后加：不会拿不全的盖掉全的。
+ * - 每条消息都写明不要了哪几项（``drop``）：App 搬家时只认这个，文件里没有、又没说过不要的，是丢了，要再接一次
+ *   （ipad/Whiteboard/OldPages.swift）；
+ * - 文件没读出来之前不重写整个文件，只往后加：不会拿不全的盖掉全的；
+ * - 有读不出来的行时，App 说另存好了之前，每次重写都要它另存（``aside``）。
  */
 export class Keeper {
   constructor(onFail = () => {}) {
@@ -123,11 +135,15 @@ export class Keeper {
     this.items = new Map(); // 编号 → 文件里那一份
     this.loaded = false;
     this.stale = 0;
+    this.aside = false; // 文件里有读不出来的行，App 还没说已经另存
     this.missed = false; // 有一次没写进文件：文件里缺的不知道是哪几项，下次整份重写
     appHost().keepFailed = (message) => {
       console.error("app-host.Keeper App 写不进文件", message);
       this.missed = true;
       onFail(message);
+    };
+    appHost().keptAside = () => {
+      this.aside = false;
     };
   }
 
@@ -159,8 +175,11 @@ export class Keeper {
     // 读的时候页面可能已经又写了几笔：那几笔以页面上的为准
     for (const [cid, item] of found) if (!this.items.has(cid)) this.items.set(cid, item);
     this.loaded = true;
-    if (broken) this.onFail(`有 ${broken} 行无法读取`);
-    this._rewrite(broken > 0);
+    if (broken) {
+      this.aside = true;
+      this.onFail(`有 ${broken} 行无法读取`);
+    }
+    this._rewrite([]);
     return [...found.values()];
   }
 
@@ -174,16 +193,15 @@ export class Keeper {
     }
     for (const cid of gone) this.items.delete(cid);
     this.stale += gone.length;
-    if (this.loaded && (!this.items.size || this.missed || this.stale > REWRITE_AFTER)) this._rewrite();
-    else this._post(JSON.stringify({ put, drop: gone }), {});
+    if (this.loaded && (!this.items.size || this.missed || this.stale > REWRITE_AFTER)) this._rewrite(gone);
+    else this._post(JSON.stringify({ put, drop: gone }), { drop: gone });
   }
 
-  /** ``aside``：旧文件里有读不出来的，App 换掉之前另存一份。 */
-  _rewrite(aside = false) {
+  _rewrite(drop) {
     this.stale = 0;
     this.missed = false;
     const put = [...this.items.values()];
-    this._post(put.length ? JSON.stringify({ put }) : "", { whole: true, aside });
+    this._post(put.length ? JSON.stringify({ put }) : "", { whole: true, aside: this.aside, drop });
   }
 
   _post(text, more) {
