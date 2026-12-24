@@ -11,7 +11,7 @@ set -euo pipefail
 mkdir -p "$1"; out=$(cd "$1" && pwd)
 here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd)
 mac=${2:-$root}; mac=$(cd "$mac" && pwd); python=${PYTHON:-python3}
-port=18960; id=local.whiteboard.shell; server=; app=; device=; passed=; booted=()
+port=18960; host=127.0.0.1; id=local.whiteboard.shell; server=; app=; device=; passed=; booted=()
 say() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*"; }
 # 像用户退出 Mac 应用那样停：先把内存里的存完。直接 kill 会丢掉最后几秒（自动保存每 3 秒一次）已经回执、还没落盘的，那是 Mac 端
 # 一直就有的窗口，这里不查它
@@ -53,7 +53,7 @@ launch() { # <自带|Mac 的> <一步>
   log="$out/$name-$(printf '%s' "$2" | tr -c 'a-z0-9' -)-$(date +%s).txt"; : >"$log"
   SIMCTL_CHILD_WB_STEP="$2" SIMCTL_CHILD_WB_JS="$(base64 <"$here/steps.js" | tr -d '\n')" \
     perl -e 'alarm 150; exec @ARGV' xcrun simctl launch --console-pty "$device" $id \
-    -mac.host 127.0.0.1 -mac.port $port -mac.source whiteboard -mac.path "$path" -shell_source whiteboard \
+    -mac.host "$host" -mac.port $port -mac.source whiteboard -mac.path "$path" -shell_source whiteboard \
     -shell_no_browse YES >"$log" 2>&1 &
   app=$!
 }
@@ -150,12 +150,14 @@ check() { # <名字>
   step 自带 back "再打开一次"; quit
   arrived "$board" "$total"
 
-  # 搬家：先照升级之前那样，页面从 Mac 载入
+  # 搬家：先照升级之前那样，页面从 Mac 载入。用真的 .local 主机名，之后 Mac 换一个端口：旧地址不是正在用的那个，
+  # 要自己找出来
+  stop_mac; local after=$port; host=$(scutil --get LocalHostName).local; port=$((port + 1)); start_mac
   xcrun simctl uninstall "$device" $id; xcrun simctl install "$device" "$APP"
   launch "Mac 的" before
   for _ in $(seq 1 120); do grep -qa '^@@ BOARD' "$log" && break; sleep .25; done
   local moved; moved=$(sed -nE 's/^@@ BOARD ([0-9a-z-]+).*/\1/p' "$log" | head -1); [ -n "$moved" ] || { tail -20 "$log"; exit 1; }
-  stop_mac; result "升级之前，Mac 不在时写 5 笔"; quit
+  stop_mac; result "升级之前，Mac 不在时写 5 笔"; quit; port=$after
   local point
   for point in kept written cleared; do # 接进文件之后、写进新地址之后、删掉旧的之后，都当场结束
     SIMCTL_CHILD_WB_STOP_MOVE=$point launch 自带 again
@@ -169,7 +171,7 @@ check() { # <名字>
   arrived "$moved" 7
   step 自带 back "再打开一次"; quit
   arrived "$moved" 7
-  stop_mac
+  stop_mac; host=127.0.0.1
   xcrun simctl uninstall "$device" $id; xcrun simctl shutdown "$device"; device=
 }
 for one in ${DEVICES:-wb-old wb-new}; do if [ -n "${SPEED:-}" ]; then speed "$one"; else check "$one"; fi; done

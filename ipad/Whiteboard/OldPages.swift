@@ -46,7 +46,7 @@ final class OldPages: NSObject, WKNavigationDelegate {
         }
         Task { @MainActor in
             var complete = true
-            for page in await self.pages() where !self.over {
+            for page in self.pages() where !self.over {
                 do {
                     try await self.move(page)
                 } catch {
@@ -65,13 +65,11 @@ final class OldPages: NSObject, WKNavigationDelegate {
         }
     }
 
-    private func pages() async -> [URL] {
-        let records = await WKWebsiteDataStore.default().dataRecords(
-            ofTypes: [WKWebsiteDataTypeIndexedDBDatabases, WKWebsiteDataTypeLocalStorage]
-        )
-        let hosts = records.map { $0.displayName }
-        NSLog("白板外壳：网页存过东西的主机 %@", hosts.joined(separator: "、"))
-        return PageAddress.oldPages(hosts: hosts, saved: ShellSettings.savedMac())
+    private func pages() -> [URL] {
+        let library = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
+        let pages = PageAddress.oldPages(in: library.appendingPathComponent("WebKit"), saved: ShellSettings.savedMac())
+        NSLog("白板外壳：以前用过的地址 %@", pages.map(\.absoluteString).joined(separator: " "))
+        return pages
     }
 
     /// ``keptKey``：旧地址 → 已经接进文件的操作编号

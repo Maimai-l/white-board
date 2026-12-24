@@ -689,7 +689,7 @@ The server checks data before storing it, so an old page cannot damage the data 
 
 The page used to be loaded from the Mac, and what it stored belongs to `http://<host>:<port>`, which the new address cannot see. The first time a shell that carries the page opens, `OldPages.swift` moves it. The Mac is not needed: a blank page opened under the old address can read what was stored there.
 
-The old addresses are the saved host and port, and ports 8848 to 8867 of every host that has stored something (`PageAddress.oldPages`). Each address is moved in this order (the steps are in `move.js`):
+The old addresses are the saved host and port, and every host and port that has stored something in the WebKit folder (`Library/WebKit`, see `PageAddress.oldPages`). The list from `WKWebsiteDataStore` cannot be used: it has no ports and leaves out `.local` hosts. Each address is moved in this order (the steps are in `move.js`):
 
 1. Undelivered operations are appended to the file for this Mac and synced to disk.
 2. Boards and settings are written to the new address. What is already there is not replaced; for the same board, the one used later is kept.

@@ -256,11 +256,39 @@ func pageAddresses() {
     check(move("http://air.local:8848/", false) == .allow, "别的 Mac")
     check(!Page.carries(MacAddress(host: "a.local", port: 1, source: "qb", path: "/")!), "别的服务用它自己的页面")
     check(!Page.passes(header: "Origin") && Page.passes(header: "Content-Type"), "来源不带给 Mac")
+}
 
-    let old = Page.oldPages(hosts: ["studio.local"], saved: MacAddress(host: "Studio.local", port: 9000)!)
-    check(old.first?.absoluteString == "http://studio.local:9000/", "正在用的那个最先搬")
-    check(old.contains(URL(string: "http://studio.local:8849/")!), "端口被占用时挪过的也要找")
-    check(Set(old).count == old.count, "一个地址只搬一次")
+/// 以前用过的每个地址都要找到，连端口。WebKit 自己列的名单里没有 .local 的，所以看它存东西的目录。
+func oldAddresses() {
+    let web = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("web-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: web) }
+    let text = { (value: String) in Data([UInt8(value.utf8.count), 0, 0, 0, 1]) + Data(value.utf8) }
+    let origin = { (scheme: String, host: String, port: UInt16?) -> Data in
+        text(scheme) + text(host) + (port.map { Data([1, UInt8($0 & 255), UInt8($0 >> 8)]) } ?? Data([0]))
+    }
+    do {
+        let make = { (path: String, data: Data?) in
+            let url = web.appendingPathComponent(path)
+            let folder = data == nil ? url : url.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try data?.write(to: url)
+        }
+        // iOS 15：目录名、文件名里就有
+        try make("WebsiteData/IndexedDB/v1/http_studio.local_8850/9B93", nil)
+        try make("WebsiteData/LocalStorage/http_192.168.1.5_8848.localstorage", Data())
+        try make("WebsiteData/IndexedDB/v1/https_example.com_0", nil)
+        // iOS 17 起：目录名是乱码，旁边的 origin 文件里写着
+        try make("WebsiteData/Default/ZQG/ZQG/origin", origin("http", "air.local", 8850) + origin("http", "air.local", 8850))
+        try make("WebsiteData/Default/ABC/ABC/origin", origin("wbapp", "air.local", nil) + origin("wbapp", "air.local", nil))
+        try make("WebsiteData/Default/BAD/BAD/origin", Data([4, 0, 0, 0, 1, 104]))
+    } catch {
+        check(false, "\(error)")
+    }
+    let old = PageAddress.oldPages(in: web, saved: MacAddress(host: "Studio.local", port: 9000)!).map(\.absoluteString)
+    check(old.first == "http://studio.local:9000/", "正在用的那个最先搬")
+    check(Set(old) == [
+        "http://studio.local:9000/", "http://studio.local:8850/", "http://192.168.1.5:8848/", "http://air.local:8850/",
+    ] && old.count == 4, "用过的每个地址，不多不少：\(old)")
 }
 
 func keptFile() {
@@ -297,6 +325,7 @@ func keptFile() {
 macAsleepAtStart()
 portMovedWhileOpen()
 pageAddresses()
+oldAddresses()
 keptFile()
 portMoved()
 staleBonjourRecord()

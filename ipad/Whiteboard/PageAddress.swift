@@ -112,21 +112,53 @@ enum PageAddress {
         !["content-encoding", "content-length", "transfer-encoding", "connection"].contains(header.lowercased())
     }
 
-    /// 升级之前网页在哪些地址下存过东西：每个主机名配上可能用过的端口。系统只说得出主机名，端口从默认的往后数
-    /// （端口被占用时 Mac 应用往后挪，whiteboard/runner.py），再加上存着的那个。
-    static func oldPages(hosts: [String], saved: MacAddress?) -> [URL] {
+    /// 升级之前网页从哪些地址载入过（``http://<主机名>:<端口>/``）：正在用的那个，和 WebKit 的目录 ``web``
+    /// （``Library/WebKit``）里存过东西的每一个。
+    ///
+    /// 不用 ``WKWebsiteDataStore`` 列的名单：里面没有端口，也没有 ``.local`` 的主机，而 iPad 连的正是它们
+    /// （iOS 15.5、18.2 的模拟器里试过）。
+    static func oldPages(in web: URL, saved: MacAddress?) -> [URL] {
         var pages: [URL] = []
         let add = { (host: String, port: Int) in
-            guard let mac = MacAddress(host: host, port: port) else { return }
+            guard let mac = MacAddress(host: host, port: port == 0 ? 80 : port) else { return }
             let page = mac.url("/")
             if !pages.contains(page) { pages.append(page) }
         }
         // 正在用的那个最先：别处也有的设置以它为准
         if let saved = saved { add(library(saved.host), saved.port) }
-        for host in hosts {
-            for port in 8848..<8848 + 20 { add(library(host), port) }
-            if let saved = saved { add(library(host), saved.port) }
+        let inside = FileManager.default.enumerator(at: web, includingPropertiesForKeys: nil)
+        while let item = inside?.nextObject() as? URL {
+            guard let (host, port) = origin(named: item.lastPathComponent)
+                ?? (item.lastPathComponent == "origin" ? origin(in: (try? Data(contentsOf: item)) ?? Data()) : nil)
+            else { continue }
+            add(library(host), port)
         }
         return pages
+    }
+
+    /// iOS 15 的目录名和文件名：``http_studio.local_8848``、``http_studio.local_8848.localstorage``。
+    private static func origin(named name: String) -> (String, Int)? {
+        let parts = name.replacingOccurrences(of: ".localstorage", with: "").components(separatedBy: "_")
+        guard parts.count >= 3, parts[0] == "http", let port = Int(parts[parts.count - 1]) else { return nil }
+        return (parts[1..<(parts.count - 1)].joined(separator: "_"), port)
+    }
+
+    /// iOS 17 起目录名认不出来，里面的 ``origin`` 文件写着：协议、主机名（长度四字节、一字节 1、内容），
+    /// 再一字节有没有端口、两字节端口。
+    private static func origin(in data: Data) -> (String, Int)? {
+        let bytes = [UInt8](data)
+        var at = 0
+        let text = { () -> String? in
+            guard at + 5 <= bytes.count, bytes[at + 1] == 0, bytes[at + 2] == 0, bytes[at + 3] == 0, bytes[at + 4] == 1,
+                  at + 5 + Int(bytes[at]) <= bytes.count
+            else { return nil }
+            let start = at + 5
+            at = start + Int(bytes[start - 5])
+            return String(decoding: bytes[start..<at], as: UTF8.self)
+        }
+        guard text() == "http", let host = text(), at < bytes.count else { return nil }
+        guard bytes[at] == 1 else { return (host, 0) }
+        guard at + 3 <= bytes.count else { return nil }
+        return (host, Int(bytes[at + 1]) | Int(bytes[at + 2]) << 8)
     }
 }
