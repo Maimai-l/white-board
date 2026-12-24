@@ -4,4 +4,4 @@
 
 ### Changed
 
-- Text: Version 1.3.2 and earlier show text on answer lines with their own line spacing, and discard the spacing when they save the board. The text itself is kept.
+- Text: Version 1.3.3 and earlier show text on answer lines with their own line spacing, and discard the spacing when they save the board. The text itself is kept.
