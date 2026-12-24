@@ -1178,10 +1178,8 @@ export class InputController {
     draw.sp = first ? target : smoothPressure(draw.sp, target);
     const step = { target, sp: draw.sp, point: null, waiting: null };
     draw.forces.push(step);
-    if (draw.shape) {
-      this.dragShape(draw); // 已经变成图形：笔接着移动就是拖它，手写的点不再增加
-      return;
-    }
+    // 已经变成图形：笔接着移动就是拖它。手写的点照样记，撤销一次看到的是关着识别时会写出来的那一笔
+    if (draw.shape) this.dragShape(draw);
 
     [draw.sx, draw.sy] = this.inPaper(draw, draw.sx, draw.sy);
 
@@ -1230,10 +1228,8 @@ export class InputController {
       const [wx, wy] = this.inPaper(draw, ...this.snapToRuler(this.toWorld(event)));
       draw.penAt = [wx, wy];
       if (draw.shape) this.dragShape(draw);
-      else {
-        draw.stroke.p.push(wx, wy, draw.sp);
-        this.pendingLive.push(wx, wy, draw.sp);
-      }
+      draw.stroke.p.push(wx, wy, draw.sp);
+      this.pendingLive.push(wx, wy, draw.sp);
       trimSettledTail(draw.stroke, this.viewport.scale);
       clearStrokeCache(draw.stroke);
       // 直线一端补的头，抬笔就合成，不用停住
@@ -1243,6 +1239,7 @@ export class InputController {
     // 换个 id 交给宿主记进撤销历史。手写的点不再发给对端。
     let stroke = draw.stroke;
     let hand = null;
+    this.checkEaten(draw);
     if (draw.shape) {
       hand = stroke;
       stroke = this.shapeStroke(draw);

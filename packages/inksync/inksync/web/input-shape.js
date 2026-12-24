@@ -52,7 +52,7 @@ const methods = {
       pauseWall: performance.now(),
       pauseChecked: null,
       penAt: [x, y], // 笔尖现在在哪（白板坐标，没有平滑过）
-      // 认出来的图形（shape-fit.js），没认出来是 null。认出以后手写的点不再增加，笔只管拖动图形
+      // 认出来的图形（shape-fit.js），没认出来是 null。认出以后笔拖动的是图形，手写的点照旧记在 stroke 里
       shape: null,
       eaten: [], // 合成箭头用掉的那几笔（trail 里的记录）
     };
@@ -101,9 +101,7 @@ const methods = {
   },
 
   takeShape(draw, frame, shape, eaten = []) {
-    // 手写的那一笔到这里为止，停住的地方也算上
-    const { p } = draw.stroke;
-    if (p[p.length - 3] !== draw.penAt[0] || p[p.length - 2] !== draw.penAt[1]) p.push(...draw.penAt, draw.sp);
+    draw.drawn = draw.stroke.p.length; // 图形的粗细只看到这里为止的力度，后面是在拖动
     draw.frame = frame;
     draw.base = draw.shape = this.withinPaper(draw, shape);
     draw.from = frame.into(draw.penAt);
@@ -135,7 +133,7 @@ const methods = {
     const { id, tool, color, w, dev } = draw.stroke;
     if (draw.force === null) {
       const shaft = draw.eaten.find((entry) => entry.shaft);
-      draw.force = usualForce((shaft ? shaft.stroke : draw.stroke).p);
+      draw.force = usualForce(shaft ? shaft.stroke.p : draw.stroke.p.slice(0, draw.drawn));
     }
     const p = outline(draw.shape, { step, flat: tool === "highlighter" }).flatMap((q) => [...draw.frame.out(q), draw.force]);
     return { id, tool, color, w, p, dev };
@@ -150,6 +148,17 @@ const methods = {
       else hidden.add(stroke.id);
     }
     this.renderer.requestFull();
+  },
+
+  /**
+   * 抬笔了，要用掉的那几笔还在原处吗。按着笔的时候别的设备挪过、擦过一截的，箭头已经对不上它，换掉还会
+   * 把人家改过的删掉：不合成，头照手写的留下。整条被擦掉的不算，箭头完整留着。
+   */
+  checkEaten(draw) {
+    if (draw.eaten.every(({ stroke }) => !this.getStroke(stroke.id) || this.untouched(stroke))) return;
+    this.showEaten(draw, true);
+    draw.shape = null;
+    draw.eaten = [];
   },
 
   // ------------------------------------------------------------- 先线后头
@@ -174,6 +183,14 @@ const methods = {
     this.joinHead(draw, frame, pairs(draw.stroke.p).map(frame.into), false);
   },
 
+  /** 这一笔还原样在板上：没擦掉、没擦过一截、没挪过。存盘按 1/8 取整，差这么多还算没挪过。 */
+  untouched(stroke) {
+    const now = this.getStroke(stroke.id);
+    if (!now || now.m || now.cut || now.p.length !== stroke.p.length) return false;
+    const ends = [0, 1, now.p.length - 3, now.p.length - 2];
+    return ends.every((at) => Math.abs(now.p[at] - stroke.p[at]) <= 0.1);
+  },
+
   /**
    * 最近写的、现在还原样在板上的几笔，由新到旧。擦掉的、撤销掉的、挪过的、别的设备擦掉的都不算；
    * 换过笔、颜色或粗细的也不和这一笔合。
@@ -183,10 +200,7 @@ const methods = {
     const out = [];
     for (let i = this.trail.length - 1; i >= 0; i--) {
       const { stroke, shape, ends, half, head } = this.trail[i];
-      const now = this.getStroke(stroke.id);
-      if (!now || now.m || now.cut || now.p.length !== stroke.p.length) continue;
-      // 存盘按 1/8 取整，差这么多还算没挪过
-      if ([0, 1, now.p.length - 3, now.p.length - 2].some((at) => Math.abs(now.p[at] - stroke.p[at]) > 0.1)) continue;
+      if (!this.untouched(stroke)) continue;
       const alike = stroke.tool === tool && stroke.color === color && stroke.w === w;
       const line = shape === "line" || shape === "arrow" ? { a: frame.into(ends[0]), b: frame.into(ends[1]) } : null;
       out.push({
@@ -208,8 +222,9 @@ const methods = {
   /**
    * 这一笔和前面写的能不能合成箭头，能就换成箭头并返回 true。
    *
-   * 直线变直以后，在一端补上 V、小三角或者两撇，抬笔就合成（``held`` 为 false）。只画一撇、线没有变直、
-   * 先画头再画线，这几种和写字容易混，要停住（``held``）才算。
+   * 直线变直以后，在一端补上 V、小三角或者两撇，抬笔就合成（``held`` 为 false）。线没有变直、先画头再
+   * 画线，这两种和写字容易混，要停住（``held``）才算。只画了一撇不算，停住也不算：用直线拼三角形、
+   * 平行四边形，下一条边从上一条的一端斜着出去，和一撇分不开，等第二撇画了再合。
    */
   joinHead(draw, frame, points, held) {
     const near = this.nearby(draw, frame);
@@ -222,7 +237,9 @@ const methods = {
       this.takeShape(draw, frame, arrow, [shaft, ...others].filter(Boolean));
       return true;
     };
-    const facing = (one, two) => !!one && !!two && !!one.half && one.half === -two.half;
+    // 同一端上一左一右的两撇。两头各接一条边的是在拼多边形
+    const facing = (one, two) =>
+      !!one && !!two && !!one.half && one.half === -two.half && Math.hypot(one.a[0] - two.a[0], one.a[1] - two.a[1]) < 1;
     const whole = (arrow) => {
       const { half, ...rest } = arrow;
       return rest;
@@ -238,7 +255,7 @@ const methods = {
       if (one.shape !== "line" || !one.alike) continue;
       const arrow = join(one.line, points, true);
       if (!arrow) continue;
-      if (!arrow.half || (held && one === a)) return take(arrow, one);
+      if (!arrow.half) return take(arrow, one);
       if (one !== a && facing(join(one.line, a.points, true), arrow)) return take(whole(arrow), one, [a]);
     }
     if (!held) return false;
@@ -247,7 +264,7 @@ const methods = {
     const handLine = (one) => (one && one.alike && !one.shape ? shaftOf(one.points) : null);
     const first = handLine(a);
     const arrow = first && join(first, points);
-    if (arrow) return take(arrow, a);
+    if (arrow && !arrow.half) return take(arrow, a);
     const second = handLine(b);
     const barb = second && join(second, points);
     if (barb && facing(join(second, a.points), barb)) return take(whole(barb), b, [a]);

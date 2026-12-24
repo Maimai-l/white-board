@@ -6,4 +6,5 @@
 
 ### Changed
 
+- Ink: Shape recognition straightens a line even when the pen hooks back slightly at either end.
 - Ink: Shape recognition sets nearly horizontal and vertical lines upright and draws them with an even width.

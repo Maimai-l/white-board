@@ -142,6 +142,138 @@ export const SHAPES = {
   },
 };
 
+// ------------------------------------------------------------- 头尾的毛病
+//
+// 真的用手画，起笔、收笔常带一小截不属于图形的。大小和比例参照手画的几笔量出来的，笔画本身是造的。
+
+const pathLength = (path) => path.slice(1).reduce((sum, q, i) => sum + Math.hypot(q[0] - path[i][0], q[1] - path[i][1]), 0);
+
+/** 沿折线每两像素一个点。 */
+function dense(path) {
+  const out = [path[0]];
+  for (let i = 1; i < path.length; i++) {
+    const [p, q] = [path[i - 1], path[i]];
+    const n = Math.max(1, Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / 2));
+    for (let k = 1; k <= n; k++) out.push([p[0] + ((q[0] - p[0]) * k) / n, p[1] + ((q[1] - p[1]) * k) / n]);
+  }
+  return out;
+}
+
+/** 已经画好的 ``points`` 开头加一个钩：先从 ``long`` 像素外沿着差不多的路画回起点，偏开一点点角度。 */
+function hooked(rng, points, long) {
+  const [x0, y0] = points[0];
+  const lean = rng.between(0.02, 0.14) * rng.sign();
+  const hook = [];
+  for (const [x, y] of points.slice(1)) {
+    const [dx, dy] = [x - x0, y - y0];
+    if (Math.hypot(dx, dy) > long) break;
+    hook.unshift([Math.round(x0 + dx - dy * lean), Math.round(y0 + dy + dx * lean)]);
+  }
+  return [...hook, ...points];
+}
+const hookedEnd = (rng, points, long) => hooked(rng, [...points].reverse(), long).reverse();
+
+/** 没有毛病的折线，首尾相接的那几种。 */
+const RINGS = {
+  ellipse(rng) {
+    const a = rng.between(50, 180);
+    const b = a * rng.between(0.5, 1);
+    const [from, way] = [rng.between(0, 7), rng.sign()];
+    return Array.from({ length: 73 }, (_, i) => {
+      const t = from + (way * i * 2 * Math.PI) / 72;
+      return [a * Math.cos(t), b * Math.sin(t)];
+    });
+  },
+  rect(rng) {
+    const w = rng.between(110, 360);
+    const h = w * rng.between(0.45, 1);
+    return spin(rng, [[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]]);
+  },
+  triangle(rng) {
+    const w = rng.between(120, 340);
+    const h = w * rng.between(0.65, 1.1);
+    const x = w * rng.between(-0.35, 0.35);
+    return spin(rng, [[-w / 2, h / 3], [w / 2, h / 3], [x, (-2 * h) / 3]]);
+  },
+};
+
+/** 一圈画完又多画了一段，和开头并排，离开一点。 */
+function overlapped(rng, ring) {
+  const loop = dense(ring);
+  const extra = Math.floor(loop.length * rng.between(0.05, 0.12));
+  const path = [...loop, ...loop.slice(1, extra)];
+  const drift = rng.between(0.04, 0.1) * rng.sign();
+  const from = path.length * 0.85;
+  return path.map(([x, y], i) => {
+    const k = 1 + drift * Math.max(0, (i - from) / (path.length - from));
+    return [x * k, y * k];
+  });
+}
+
+/** 两条边在起笔的角上交叉，头尾都冲出去一截。 */
+function crossed(rng, ring) {
+  const length = pathLength(ring);
+  const beyond = (p, q, d) => {
+    const l = Math.hypot(p[0] - q[0], p[1] - q[1]);
+    return [p[0] + ((p[0] - q[0]) * d) / l, p[1] + ((p[1] - q[1]) * d) / l];
+  };
+  const n = ring.length;
+  const out = [...ring];
+  out[0] = beyond(ring[0], ring[1], length * rng.between(0.02, 0.06));
+  out[n - 1] = beyond(ring[n - 1], ring[n - 2], length * rng.between(0.05, 0.12));
+  return out;
+}
+
+/** 起笔从圈里面钩出来，收笔画过起点再往里钩。 */
+function curled(rng, ring) {
+  const once = dense(ring);
+  const loop = [...once, ...once.slice(1, Math.floor(once.length * rng.between(0.04, 0.1)))];
+  const n = loop.length;
+  const depth = rng.between(0.12, 0.26);
+  const drawn = loop.map(([x, y], i) => {
+    const k = 1 - depth * Math.max(0, 1 - i / (n * 0.12));
+    return [x * k, y * k];
+  });
+  const inward = ([x, y], along, long) => {
+    const r = Math.atan2(-y, -x) + along;
+    return [x + long * Math.cos(r), y + long * Math.sin(r)];
+  };
+  const size = pathLength(ring);
+  const first = inward(drawn[0], rng.between(-0.6, 0.6), size * rng.between(0.01, 0.02));
+  const end = inward(drawn[n - 1], rng.between(-0.6, 0.6), size * rng.between(0.03, 0.05));
+  return [first, ...drawn, end];
+}
+
+/** ``FLAWS[图形][毛病](rng, shaky)``：画一笔带毛病的。 */
+export const FLAWS = Object.fromEntries(
+  Object.entries(RINGS).map(([name, ring]) => {
+    const drawn = (spoil) => (rng, shaky) => {
+      const path = spoil(rng, ring(rng));
+      return draw(rng, turned(path, tilt(rng)), (shaky * pathLength(path)) / 3);
+    };
+    const ways = { 重叠一段: drawn(overlapped), 两头带钩: drawn(curled) };
+    if (name !== "ellipse") ways.交叉冲过头 = drawn(crossed);
+    return [name, ways];
+  }),
+);
+const hookLength = (rng, length) => Math.min(60, length * rng.between(0.05, 0.1));
+const straight = (hooks) => (rng, shaky) => {
+  const length = rng.between(150, 560);
+  let points = draw(rng, turned([[0, 0], [length, 0]], tilt(rng)), length * shaky);
+  if (hooks.includes("起")) points = hooked(rng, points, hookLength(rng, length));
+  if (hooks.includes("收")) points = hookedEnd(rng, points, hookLength(rng, length));
+  return points;
+};
+FLAWS.line = { 起笔小钩: straight("起"), 收笔小钩: straight("收"), 两头小钩: straight("起收") };
+FLAWS.arrow = {
+  起笔小钩(rng, shaky) {
+    const shaft = rng.between(150, 420);
+    const [one, two] = barbs(rng, shaft);
+    const [a, b] = [[0, 0], [shaft, 0]];
+    return hooked(rng, draw(rng, turned([a, b, one, b, two], tilt(rng)), shaft * shaky), hookLength(rng, shaft));
+  },
+};
+
 /** 先画线、再补头。返回 ``{shaft, head: [一笔或两笔]}``，``how`` 是 vee、barbs、triangle。 */
 export function twoStrokes(rng, how, shaky = 0.025) {
   const shaft = rng.between(60, 420);

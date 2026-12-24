@@ -33,9 +33,21 @@ const SQUARE = 0.88;
 
 // 封闭图形要多贴才算，占图形大小（外框对角线）的比例：笔迹到边的平均和最大距离、边到笔迹的最大距离。
 // 造出来的笔画里，故意画的图形平均最多 0.018，圈一段字的圈从 0.022 起（tests/js/shape-samples.mjs）
-const FIT = { mean: 0.022, max: 0.075, gap: 0.09 };
+const FIT = { size: CLOSED_MIN_PX, mean: 0.022, score: Infinity, max: 0.075, gap: 0.09 };
+// 剪掉头尾以后才像的，要更大、更贴：剪一刀，随手圈的圈和写得大的字也会更像图形。四边形怎么放都能贴得紧，
+// 它的分数（见 offer 的 weight）也要在平均距离的门槛以内
+const TRIMMED_FIT = { size: 80, mean: FIT.mean, score: FIT.mean, max: 0.05, gap: 0.05 };
 // 首尾最多隔这么远还算画成了一圈
 const OPENING = 0.22;
+
+// 判之前剪掉头尾多出来的。手画的起笔、收笔常带一小截不属于图形的：起笔先往回钩一下，一圈画完又多画
+// 一段，两条边在角上交叉以后冲过头。最多剪这么多，占整笔长度的比例
+const HEAD = 0.15;
+const TAIL = 0.2;
+// 线两头的钩：最多占整笔的 ``part``，不超过 ``maxPx``；沿着原路折回来，和线的夹角不到 ``turn`` 弧度，
+// 张开的是箭头的倒钩、数字 1 的起笔，不能剪。不到 ``leastPx`` 的不用剪，直线容得下；两头离得比
+// ``minPx`` 近的不剪，那是写字
+const HOOK = { part: 0.12, maxPx: 80, turn: 0.2, leastPx: 8, minPx: 80 };
 
 const SAMPLES = 96;
 const { hypot, PI, abs, max, min, atan2, cos, sin } = Math;
@@ -109,6 +121,17 @@ function boundsOf(points) {
   }
   return { x0, y0, x1, y1, w: x1 - x0, h: y1 - y0 };
 }
+
+function lengthOf(points) {
+  let length = 0;
+  for (let i = 1; i < points.length; i++) length += dist(points[i], points[i - 1]);
+  return length;
+}
+
+const sizeOf = (points) => {
+  const { w, h } = boundsOf(points);
+  return hypot(w, h);
+};
 
 /** 离得最近的正方向（水平、垂直）；差得比 ``degrees`` 多就原样返回。 */
 function upright(angle, degrees) {
@@ -290,20 +313,58 @@ function cornered(quad) {
   });
 }
 
+/** 原样认一次；认不出，剪掉头尾多出来的再认一次。 */
 function closedShape(pts, length) {
-  const box = boundsOf(pts);
-  const size = hypot(box.w, box.h);
-  if (max(box.w, box.h) < CLOSED_MIN_PX) return null;
-  if (dist(pts[0], last(pts)) > size * OPENING) return null;
-  if (length > size * 5) return null; // 来回涂
-  // 收笔时画过头的那一小段不算
-  let loop = pts;
-  for (let i = Math.floor(SAMPLES * 0.73); i < SAMPLES; i++) {
-    if (dist(pts[i], pts[0]) < size * 0.06) {
-      loop = pts.slice(0, i + 1);
-      break;
+  if (length > sizeOf(pts) * 5) return null; // 来回涂
+  // 起笔往圈里钩得深的，钩尖离收笔最近，要先去掉一小截才对得上
+  return closedLoop(pts, FIT) || closedLoop(trimmed(pts), TRIMMED_FIT) || closedLoop(trimmed(pts, HEAD / 2), TRIMMED_FIT);
+}
+
+/** 收笔又画过起点的那一小段不算。 */
+function withoutOverrun(pts) {
+  const near = sizeOf(pts) * 0.06;
+  for (let i = Math.floor(pts.length * 0.73); i < pts.length; i++) {
+    if (dist(pts[i], pts[0]) < near) return pts.slice(0, i + 1);
+  }
+  return pts;
+}
+
+/**
+ * 开头一截和末尾一截交叉的，剪到交叉的地方；没有交叉就剪到两截离得最近的地方（一圈多画了
+ * 一段，两段并排）。``from``：开头这么大比例的先不要。
+ */
+function trimmed(pts, from = 0) {
+  const head = Math.floor(SAMPLES * HEAD);
+  const tail = Math.ceil(SAMPLES * (1 - TAIL));
+  let best = null;
+  for (let i = Math.floor(SAMPLES * from); i < head; i++) {
+    for (let j = pts.length - 2; j >= tail; j--) {
+      const at = crossing(pts[i], pts[i + 1], pts[j], pts[j + 1]);
+      if (at) return [at, ...pts.slice(i + 1, j + 1), at];
+      const d = dist(pts[i], pts[j]);
+      if (!best || d < best.d) best = { d, i, j };
     }
   }
+  return pts.slice(best.i, best.j + 1);
+}
+
+/** 两条线段相交的点，不相交是 null。 */
+function crossing(a, b, c, d) {
+  const [ux, uy, vx, vy] = [b[0] - a[0], b[1] - a[1], d[0] - c[0], d[1] - c[1]];
+  const k = ux * vy - uy * vx;
+  if (!k) return null;
+  const t = ((c[0] - a[0]) * vy - (c[1] - a[1]) * vx) / k;
+  const u = ((c[0] - a[0]) * uy - (c[1] - a[1]) * ux) / k;
+  return t >= 0 && t <= 1 && u >= 0 && u <= 1 ? [a[0] + ux * t, a[1] + uy * t] : null;
+}
+
+/** 首尾差不多接上的一圈像什么。 */
+function closedLoop(pts, limits) {
+  const box = boundsOf(pts);
+  const size = sizeOf(pts);
+  if (max(box.w, box.h) < limits.size) return null;
+  if (dist(pts[0], last(pts)) > size * OPENING) return null;
+  const loop = withoutOverrun(pts);
   const hull = hullOf(loop);
   if (hull.length < 3) return null;
   const found = [];
@@ -327,7 +388,8 @@ function closedShape(pts, length) {
   if (!best) return null;
   const boxy = found.find(({ shape }) => shape.type === "rect");
   if (best.shape.type === "quad" && boxy && boxy.fit.mean < 0.02 && boxy.fit.max < 0.06) best = boxy;
-  if (best.fit.mean > FIT.mean || best.fit.max > FIT.max || best.fit.gap > FIT.gap) return null;
+  if (best.score > limits.score || best.fit.mean > limits.mean) return null;
+  if (best.fit.max > limits.max || best.fit.gap > limits.gap) return null;
   return neaten(best.shape);
 }
 
@@ -510,6 +572,34 @@ export function shaftOf(points) {
   return points.length > 1 && isLine(points.flatMap(([x, y]) => [x, y, 0])) ? { a: points[0], b: last(points) } : null;
 }
 
+/** 线两头沿原路折回来的小钩剪掉。没有钩就原样返回。 */
+function withoutHooks(points) {
+  const once = [...withoutHook(points)].reverse();
+  return [...withoutHook(once)].reverse();
+}
+
+/** 剪掉开头的钩：钩的顶端是这一头伸得最远的点，从起点到它这一截和接下来的线几乎重合。 */
+function withoutHook(points) {
+  const [start, end] = [points[0], last(points)];
+  const chord = dist(start, end);
+  if (chord < HOOK.minPx) return points;
+  const longest = min(HOOK.maxPx, lengthOf(points) * HOOK.part);
+  const ahead = (q) => ((q[0] - start[0]) * (end[0] - start[0]) + (q[1] - start[1]) * (end[1] - start[1])) / chord;
+  let top = 0;
+  for (let i = 1, walked = 0; i < points.length; i++) {
+    walked += dist(points[i], points[i - 1]);
+    if (walked > longest) break;
+    if (ahead(points[i]) < ahead(points[top])) top = i;
+  }
+  const tip = points[top];
+  const back = dist(start, tip);
+  const along = points.find((q, i) => i > top && dist(q, tip) >= back);
+  // 钩自己也是直的一下；来回两下的是箭头的两撇
+  if (back < HOOK.leastPx || !along || lengthOf(points.slice(0, top + 1)) > back * 1.15) return points;
+  const turn = abs(atan2(start[1] - tip[1], start[0] - tip[0]) - atan2(along[1] - tip[1], along[0] - tip[0]));
+  return min(turn, 2 * PI - turn) < HOOK.turn ? points.slice(top) : points;
+}
+
 // ----------------------------------------------------------------- 识别
 
 /** 一笔认成什么，认不出返回 null。``width`` 是线宽（箭头的头跟着它变大）。 */
@@ -523,8 +613,13 @@ export function recognize(points, { width = 0 } = {}) {
   if (length > size * 5) return null; // 来回涂，后面的都不用算
   // 先看箭头：只画了一侧倒钩的也很像直线
   const arrow = arrowOf(pts, width);
-  if (arrow && dist(pts[0], last(pts)) > size * 0.12) return neaten(arrow);
-  const line = shaftOf(points);
+  const pointed = arrow && dist(pts[0], last(pts)) > size * 0.12;
+  if (pointed && !arrow.half) return neaten(arrow);
+  // 一侧倒钩的箭头，倒钩贴着线的其实是收笔的小钩
+  const bare = withoutHooks(path);
+  const unhooked = bare.length < path.length ? shaftOf(bare) : null;
+  if (pointed && !unhooked) return neaten(arrow);
+  const line = (!pointed && shaftOf(points)) || unhooked;
   if (line) return neaten({ type: "line", a: [...line.a], b: [...line.b] });
   return closedShape(pts, length);
 }
@@ -706,7 +801,8 @@ function straightEdges(shape, step) {
   const out = [corners[0]];
   for (let i = 1; i < corners.length; i++) {
     const [p, q] = [corners[i - 1], corners[i]];
-    const n = max(1, Math.ceil(dist(p, q) / step));
+    // 箭头的杆中间至少留一个点：每个点都写了不止一遍的，画的时候会当成封闭图形，换成圆笔尖（stroke.js 的 drawnShape）
+    const n = max(shape.type === "arrow" && i === 1 ? 2 : 1, Math.ceil(dist(p, q) / step));
     for (let k = 1; k < n; k++) out.push([p[0] + ((q[0] - p[0]) * k) / n, p[1] + ((q[1] - p[1]) * k) / n]);
     out.push(q);
     if (i + 1 < corners.length) out.push(q, q);

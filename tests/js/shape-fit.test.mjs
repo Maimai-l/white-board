@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { drag, joinArrow, keepInside, outline, recognize } from "../../packages/inksync/inksync/web/shape-fit.js";
-import { DOODLES, HANZI, LETTERS, SHAPES, draw, glyph, random, twoStrokes } from "./shape-samples.mjs";
+import { DOODLES, FLAWS, HANZI, LETTERS, SHAPES, draw, glyph, random, twoStrokes } from "./shape-samples.mjs";
 
 const kind = (points) => recognize(points, { width: 3 })?.type ?? "none";
 
@@ -55,6 +55,41 @@ for (const how of ["vee", "barbs", "triangle"]) {
     assert.ok(counts.arrow >= n * 0.96, JSON.stringify(counts));
   });
 }
+
+// 真的用手画，头尾常带钩、重叠一段、交叉以后冲过头：剪掉再认
+for (const [name, ways] of Object.entries(FLAWS)) {
+  for (const [flaw, stroke] of Object.entries(ways)) {
+    test(`${name}, ${flaw}: recognized all the same`, (t) => {
+      for (const shaky of [0.02, 0.035]) {
+        const rng = random(21);
+        const n = 400;
+        const counts = tally(n, () => kind(stroke(rng, shaky)));
+        t.diagnostic(`${name} ${flaw} ${shaky}: ${JSON.stringify(counts)}`);
+        assert.ok(counts[name] >= n * 0.94, JSON.stringify(counts));
+      }
+    });
+  }
+}
+
+test("a hook that is trimmed is gone from the line, the rest stays where it was", () => {
+  const line = recognize([[40, 4], [20, 2], [0, 0], [100, -6], [200, -8], [300, -6], [400, 0]]);
+  assert.deepEqual([line.type, line.a], ["line", [0, 0]]);
+  assert.ok(dist(line.b, [400, 0]) < 1);
+});
+
+test("barbs, check marks and the strokes of 1 and 7 are not hooks", () => {
+  const path = (corners) => draw(random(1), corners, 1);
+  const shapes = {
+    "线带一侧倒钩": [[[0, 0], [300, 0], [270, -18]], "arrow"],
+    "对勾": [[[0, 0], [40, 50], [160, -120]], "none"],
+    "大的数字 1": [[[0, 0], [40, -40], [40, 160]], "none"],
+    "大的数字 7": [[[0, 0], [100, 0], [50, 180]], "none"],
+    "长钩": [[[90, 5], [0, 0], [300, 0]], "none"],
+  };
+  for (const [name, [corners, want]] of Object.entries(shapes)) {
+    assert.equal(kind(path(corners.map(([x, y]) => [x + 300, y + 300]))), want, name);
+  }
+});
 
 /* ------------------------------------------------------------- 误认的比例 */
 

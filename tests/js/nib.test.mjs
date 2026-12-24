@@ -15,6 +15,7 @@ import {
   strokeRadius,
   strokeSweep,
 } from "../../packages/inksync/inksync/web/stroke.js";
+import { outline } from "../../packages/inksync/inksync/web/shape-fit.js";
 
 const file = new URL("../fixtures/outlines/samples.json", import.meta.url);
 const { cases } = JSON.parse(readFileSync(file, "utf8"));
@@ -127,6 +128,17 @@ test("荧光笔的橡皮命中看笔尖的形状", () => {
   const down = highlight([0, 0, 0.5, 0, 50, 0.5, 0, 100, 0.5]);
   assert.ok(strokeHit(down, 0, 50, 1));
   assert.ok(!strokeHit(down, 9, 50, 1), "竖线只有 8 宽，旁边 9 个单位的地方没有墨");
+});
+
+test("荧光笔画的规整图形用圆笔尖，橡皮命中也按圆笔尖算", () => {
+  // 40 宽的笔画一个矩形，四条边都是 20 粗：离边 10 以内有墨
+  const box = highlight(outline({ type: "rect", x: 150, y: 100, w: 300, h: 200, r: 0 }, { flat: true }).flatMap((q) => [...q, 0.5]), 40);
+  for (const [x, y, dx, dy] of [[150, 0, 0, -1], [150, 200, 0, 1], [0, 100, -1, 0], [300, 100, 1, 0]]) {
+    assert.ok(strokeHit(box, x + dx * 9, y + dy * 9, 1), `(${x}, ${y}) 边上的墨擦不到`);
+    for (const away of [13, -13]) {
+      assert.ok(!strokeHit(box, x + dx * away, y + dy * away, 1), `(${x}, ${y}) 旁边没有墨的地方也算擦到了`);
+    }
+  }
 });
 
 test("荧光笔深颜色更淡，深色纸上换一种混色", () => {
