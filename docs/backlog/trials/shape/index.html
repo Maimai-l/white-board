@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>形状识别试用</title>
+<meta name="claude:search" content="一个整屏的手写画布，用来试用形状识别。画完一个图形停住不抬笔，手绘的线条会变成规整的直线、箭头、圆、矩形、三角形或四边形，接着拖动可以调整大小。识别有误时可以标出正确的图形。">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<style>
+:root{color-scheme:light;--ink:#1c1c1e;--sub:#636368;--blue:#0068d9;--card:#f8f8f9}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0;overflow:hidden;overscroll-behavior:none}
+body{font:16px/1.4 -apple-system,"PingFang SC","Noto Sans SC",system-ui,sans-serif;color:var(--ink);background:#fff;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair;background:#fff radial-gradient(#d4d4da 1px,transparent 1.2px) 0 0/28px 28px}
+button{font:inherit;color:inherit;border:0;background:none;min-height:44px;padding:0 14px;border-radius:22px;cursor:pointer;white-space:nowrap}
+button:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
+button:disabled{color:#aeaeb2;cursor:default}
+.bar{position:fixed;display:flex;align-items:center;border-radius:22px;background:var(--card);box-shadow:0 0 0 .5px rgba(20,20,30,.12),0 6px 24px rgba(20,20,30,.1)}
+#top{left:16px;top:16px}
+#hold{right:16px;top:16px;padding-left:16px;color:var(--sub)}
+#hold button{padding:0 12px;color:var(--ink)}#hold button[aria-pressed=true]{color:var(--blue);font-weight:600}
+#say{left:0;right:0;bottom:24px;margin:auto;width:fit-content;max-width:calc(100vw - 24px);padding-left:20px;flex-wrap:wrap;justify-content:center}
+#say button{color:var(--blue)}#say[hidden]{display:none}
+#hint{position:fixed;left:0;right:0;top:50%;transform:translateY(-50%);text-align:center;pointer-events:none;padding:0 24px}
+#hint h1{margin:20px 0 6px;font-size:28px;line-height:1.2}#hint p{margin:0 0 4px;font-size:17px;color:var(--sub)}
+#hint[hidden]{display:none}#hint svg{width:min(560px,88vw);height:auto}
+@media(max-width:560px){#hold span{display:none}#hold{padding-left:4px}#hold button{padding:0 8px}#top button{padding:0 11px}}
+</style></head><body>
+<canvas id="c" aria-label="画布"></canvas>
+<div id="hint"><svg viewBox="0 0 560 120" fill="none" stroke="#0068d9" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 62h72m-16-13 16 13-16 13"/><circle cx="160" cy="62" r="34"/><path d="M228 32h88v60h-88zM344 92l38-62 38 62zM492 24l38 38-38 38-38-38z"/></svg>
+<h1>画一个图形，停住不抬笔</h1><p>变规整后继续拖动可调整大小</p><p>在直线一端补画箭头，直线变为箭头</p><p>停顿过的笔画会保存，用于改进识别</p></div>
+<div class="bar" id="top"><button id="undo" disabled>撤销</button><button id="clear" disabled>清空</button></div>
+<div class="bar" id="hold" role="group" aria-label="停顿时长"><span>停顿</span><button data-ms="350">0.35 秒</button><button data-ms="500" aria-pressed="true">0.5 秒</button><button data-ms="700">0.7 秒</button></div>
+<div class="bar" id="say" role="status" hidden></div>
+<script type="module">
+import { recognize, outline, drag, joinArrow, shaftOf, hookOf } from './rec.js';
+const $ = (i) => document.getElementById(i), c = $('c'), g = c.getContext('2d'), say = $('say');
+const NAME = { line: '直线', arrow: '箭头', ellipse: '椭圆', rect: '矩形', triangle: '三角形', quad: '四边形' };
+const name = (s) => s.type === 'ellipse' && s.even ? '圆' : s.type === 'rect' && s.even ? '正方形' : NAME[s.type];
+let done = [], cur = null, pen = false, ms = 500, W = 0, last = null;
+const dbReady = Promise.resolve(); // 存到开着 serve.py 的那台电脑上
+function save(r) {
+  r.busy = (r.busy || Promise.resolve()).then(() => fetch('/save/shape', { method: 'POST', body: JSON.stringify({ id: r.id, at: r.at, got: r.got, want: r.want, pen: r.pen, ms: r.ms, pts: r.pts, shaft: r.shaft }) })).then((x) => { r.ok = x.ok; }, (e) => { console.warn('save', e); });
+}
+function path(p) {
+  g.beginPath(); g.moveTo(...p[0]);
+  if (p.length < 3) g.lineTo(...p[p.length-1]); else { for (let i = 1; i < p.length-1; i++) g.quadraticCurveTo(...p[i], (p[i][0]+p[i+1][0])/2, (p[i][1]+p[i+1][1])/2); g.lineTo(...p[p.length-1]); }
+  g.stroke();
+}
+function one(s) {
+  if (!s.shape) return path(s.pts);
+  g.beginPath(); outline(s.shape).forEach((q, i) => i ? g.lineTo(...q) : g.moveTo(...q)); if (!/line|arrow/.test(s.shape.type)) g.closePath(); g.stroke();
+}
+let asked = 0;
+function draw() { if (asked) return; asked = requestAnimationFrame(() => { asked = 0; g.clearRect(0, 0, W, innerHeight); g.lineWidth = 3.2; g.lineCap = g.lineJoin = 'round'; g.strokeStyle = '#1c1c1e'; done.forEach(one); if (cur) one(cur); }); }
+function size() { const k = devicePixelRatio || 1; W = innerWidth; c.width = W*k; c.height = innerHeight*k; g.setTransform(k, 0, 0, k, 0, 0); draw(); }
+addEventListener('resize', size); size();
+function bar() { $('undo').disabled = $('clear').disabled = !done.length; $('hint').hidden = !!(done.length || cur); }
+function tell(text, ...btns) {
+  say.textContent = ''; const t = document.createElement('span'); t.textContent = text; t.style.paddingRight = btns.length ? '4px' : '20px'; t.style.lineHeight = '44px'; say.append(t);
+  for (const [l, f] of btns) { const b = document.createElement('button'); b.textContent = l; b.onclick = f; say.append(b); } say.hidden = false;
+}
+function result(r) { tell(r.got ? '识别为' + r.label : '未识别', ['识别有误', () => ask(r)]); }
+function ask(r) {
+  const o = [['line', '直线'], ['arrow', '箭头'], ['ellipse', '圆或椭圆'], ['rect', '矩形'], ['triangle', '三角形'], ['quad', '四边形'], ['none', '不应识别'], ['other', '其他图形']].filter(([k]) => k !== (r.got || 'none'));
+  tell('正确的是', ...o.map(([k, l]) => [l, async () => { r.want = k; save(r); await dbReady; await r.busy; if (last === r) tell(r.ok ? '已记录' : '无法记录'); }]));
+}
+// 先线后头：直线画好以后，在它一端补一个 V，或者两撇，合成箭头
+const lineOf = (s, hand) => s && s.shape && s.shape.type === 'line' ? s.shape : hand && s && !s.shape ? shaftOf(s.pts) : null;
+function join(held) {
+  const n = done.length, a = done[n-1], b = done[n-2], use = (w, eat, half) => { cur.eat = eat; cur.shape = w; cur.half = half; };
+  if (a) {
+    const A = a.shape && a.shape.type === 'arrow' ? a.shape : null, mine = held ? shaftOf(cur.pts) : null; let w;
+    if (A && a.half && joinArrow(A, cur.pts)) use(A, [a]); // 一撇已经合成了，再补的另一撇收进去
+    else if (!a.shape && (w = hookOf(a.pts)) && joinArrow(w, cur.pts)) use(w, [a]); // 线带一侧倒钩，没停住，再补另一侧
+    else for (const eat of [[a], [b, a]]) {
+      const l = lineOf(eat[0], held), v = l && joinArrow(l, cur.pts); if (!v) continue;
+      if (eat.length === 1 && !v.vee && !held) break; // 只有一撇又没停住：等另一撇
+      if (eat.length === 2 && !joinArrow(l, a.pts)) continue;
+      use(v, eat, !v.vee && eat.length === 1); break;
+    }
+    // 先画头，再画线：这一笔是杆，前面一个 V 或两撇在它一端
+    if (!cur.eat && mine) for (const eat of [[a], [b, a]]) { if (!eat[0]) continue; const vs = eat.map(s => !s.shape || /line|triangle/.test(s.shape.type) ? joinArrow(mine, s.pts) : null); if (vs.every(Boolean) && (vs.length === 2 || vs[0].vee)) { use(vs[0], eat); break; } }
+  }
+  if (!cur.eat) return false; done = done.filter(s => !cur.eat.includes(s)); cur.base = cur.shape; cur.from = cur.pts[cur.pts.length-1]; draw(); return true;
+}
+const at = (e) => [e.clientX, e.clientY];
+function pause() {
+  if (!cur || cur.shape || cur.tried) return;
+  cur.tried = 1; const s = join(true) ? cur.shape : recognize(cur.pts); log(s);
+  if (s && !cur.eat) { cur.shape = cur.base = s; cur.from = cur.pts[cur.pts.length-1]; draw(); }
+}
+function log(s, miss) {
+  const p = cur.pts, k = Math.max(1, Math.ceil(p.length/300)), r = last = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), at: Date.now(), got: s && s.type, label: s && name(s), want: '', pen: cur.pen, ms, shaft: miss ? [...miss.a, ...miss.b].map(Math.round) : cur.eat && s ? [...s.a, ...s.b].map(Math.round) : null, pts: p.filter((_, i) => i % k === 0 || i === p.length-1).flat().map(v => Math.round(v*10)/10) };
+  if (s || Math.hypot(p[0][0]-p[p.length-1][0], p[0][1]-p[p.length-1][1]) > 40 || p.length > 20) { save(r); if (!miss) result(r); }
+}
+function arm() { clearTimeout(cur.timer); cur.timer = setTimeout(pause, ms); }
+c.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'pen') pen = true; if (cur || (pen && e.pointerType === 'touch') || e.button > 0) return; e.preventDefault();
+  try { c.setPointerCapture(e.pointerId); } catch (x) { console.warn('capture', x); }
+  cur = { id: e.pointerId, pen: e.pointerType, pts: [at(e)], still: at(e) }; say.hidden = true; bar(); arm();
+});
+c.addEventListener('pointermove', (e) => {
+  if (!cur || e.pointerId !== cur.id) return; const q = at(e);
+  if (cur.shape) { if (cur.moved || Math.hypot(q[0]-cur.from[0], q[1]-cur.from[1]) > 6) { cur.moved = 1; cur.shape = drag(cur.base, cur.from, q); draw(); } return; }
+  for (const x of (e.getCoalescedEvents ? e.getCoalescedEvents() : [])) cur.pts.push(at(x)); const l = cur.pts[cur.pts.length-1]; if (l[0] !== q[0] || l[1] !== q[1]) cur.pts.push(q);
+  if (Math.hypot(q[0]-cur.still[0], q[1]-cur.still[1]) > 6) { cur.still = q; cur.tried = 0; arm(); } draw();
+});
+function up(e) { if (!cur || e.pointerId !== cur.id) return; clearTimeout(cur.timer); if (!cur.shape && cur.pts.length > 2) { const l = lineOf(done[done.length-1]); if (join(false)) log(cur.shape); else if (l && !cur.tried) log(null, l); } if (cur.pts.length > 1 || cur.shape) done.push(cur); cur = null; bar(); draw(); }
+c.addEventListener('pointerup', up); c.addEventListener('pointercancel', up);
+for (const t of ['touchstart', 'touchmove']) c.addEventListener(t, (e) => e.preventDefault(), { passive: false });
+$('undo').onclick = () => { const s = done[done.length-1]; if (!s) return; if (s.eat) { done.pop(); done.push(...s.eat); s.eat = s.shape = null; done.push(s); } else if (s.shape) s.shape = null; else done.pop(); say.hidden = true; bar(); draw(); };
+$('clear').onclick = () => { done = []; say.hidden = true; bar(); draw(); };
+$('hold').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; ms = +b.dataset.ms; for (const x of $('hold').querySelectorAll('button')) x.setAttribute('aria-pressed', x === b); };
+</script></body></html>
