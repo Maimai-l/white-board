@@ -132,8 +132,8 @@ def test_mac_editor_with_hard_content(browser, make_server, size_name):
     page.keyboard.press("Escape")
 
     page.evaluate(
-        "([a, b]) => { __t.say(`正在导入 ${a}.pdf…`, 'doc'); __t.say(`打不开 ${b}${b}.pdf`, 'close');"
-        " __t.say(['只能从前 400 页里选', '把 PDF 拆成几份分别导入']); __t.say('无法拷贝'); }",
+        "([a, b]) => { __t.say(`正在导入 ${a}.pdf…`, 'doc'); __t.say(`无法打开 ${b}${b}.pdf`, 'close');"
+        " __t.say(['只能选择前 400 页', '将 PDF 拆分后分别导入']); __t.say('无法拷贝'); }",
         [ZH, EN],
     )
     tour("notices")
@@ -440,7 +440,7 @@ def test_ipad_editor_with_hard_content(browser, make_server, size_name):
     page.tap("#status")
     gone(page, ".panel-status")
     page.evaluate(
-        "([a, b]) => { __t.say(`正在导入 ${a}.pdf…`, 'doc'); __t.say(`打不开 ${b}${b}.pdf`, 'close');"
+        "([a, b]) => { __t.say(`正在导入 ${a}.pdf…`, 'doc'); __t.say(`无法打开 ${b}${b}.pdf`, 'close');"
         " __t.say(['笔迹被随手写打断', '在 iPad 设置的 Apple Pencil 中关闭随手写']); }",
         [ZH, EN],
     )

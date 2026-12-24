@@ -25,6 +25,8 @@ STILL = """() => {
   window.__lastView = now;
   return still && !whiteboard.input.momentum;
 }"""
+# 松手后页上沿停在 Mac 窗口的哪里：顶栏（52）下面 16
+MAC_TOP = 52 + 16
 PAGE_TOP = "(i) => { const l = whiteboard.state.layers.filter((x) => x.sheet)[i]; return l.y * whiteboard.viewport.scale + whiteboard.viewport.y; }"
 
 
@@ -75,7 +77,7 @@ def test_dragging_the_thumb_on_the_mac_turns_to_that_page(browser, server):
     assert mac.evaluate(CURRENT) == shown - 1  # 页面跟着走：屏幕正中就是气泡上那一页
     mac.mouse.up()
     # 松手停在那一页的顶上
-    mac.wait_for_function(f"(i) => Math.abs(({PAGE_TOP})(i) - 16) < 2", arg=shown - 1)
+    mac.wait_for_function(f"(i) => Math.abs(({PAGE_TOP})(i) - {MAC_TOP}) < 2", arg=shown - 1)
     assert mac.locator(".scrubber.dragging").count() == 0
 
 
@@ -86,7 +88,7 @@ def test_clicking_the_track_jumps_to_the_last_page(browser, server):
     mac.mouse.move(1200 - 6, track["y"] + 40)
     wait_state(mac, "active")
     mac.mouse.click(track["x"] + track["width"] / 2, track["y"] + track["height"] - 4)
-    mac.wait_for_function(f"(i) => ({CURRENT})() === i || Math.abs(({PAGE_TOP})(i) - 16) < 2", arg=PAGES - 1)
+    mac.wait_for_function(f"(i) => ({CURRENT})() === i || Math.abs(({PAGE_TOP})(i) - {MAC_TOP}) < 2", arg=PAGES - 1)
 
 
 def test_a_finger_drags_the_scrubber_on_the_ipad_without_writing(browser, server):

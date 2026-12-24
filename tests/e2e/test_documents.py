@@ -76,9 +76,9 @@ def test_a_file_that_cannot_be_opened_says_which_without_details(browser, server
     with mac.expect_response(lambda r: "/api/doc" in r.url) as response:
         chooser.value.set_files(str(bad))
     assert response.value.status == 400
-    notice = mac.locator(".notice", has_text="打不开")
+    notice = mac.locator(".notice", has_text="无法打开")
     notice.wait_for(timeout=5000)
-    assert notice.inner_text() == "打不开 坏的.pdf"
+    assert notice.inner_text() == "无法打开 坏的.pdf"
 
 
 def test_doc_board_created_from_file_and_synced(browser, server, tmp_path):
