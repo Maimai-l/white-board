@@ -56,7 +56,7 @@ iPad 外壳是一个可选的 iPad 原生应用。它用 WKWebView 加载 Mac �
 
 | 部分 | 职责 |
 |---|---|
-| 外壳（Swift，`ipad/`） | 用 WKWebView 加载 Mac 上的白板页面；采集 Pencil 触摸并转发给网页；关闭干扰书写的系统手势；检查并安装外壳自身的更新。 |
+| 外壳（Swift，`ipad/`） | 用 WKWebView 打开自己带着的白板页面，把请求和连接转给 Mac（第 13 节）；采集 Pencil 触摸并转发给网页；关闭干扰书写的系统手势；检查并安装外壳自身的更新。 |
 | 网页 | 把外壳转发的采样点作为 Pencil 输入来源；其余行为不变。 |
 | Mac 端服务 | 注册 Bonjour 服务；提供安装页、外壳版本信息和 IPA 下载。 |
 | GitHub Actions | 构建 IPA，并把它打包进 Mac 应用。 |
@@ -115,7 +115,7 @@ cd ipad && xcodegen generate
 
 页面的加载方式：
 
-- 页面地址为 `http://<主机名>.local:<端口><路径>`，路径取自 TXT 记录的 `path`，默认为 `/?role=ipad`。`role=ipad` 使白板服务端返回 iPad 界面（`whiteboard/routes/pages.py` 的 `detect_role`）。主机名和端口取自 Bonjour 服务的 TXT 记录（8.4 节）。
+- 白板的页面由外壳自己带着（第 13 节）。别的服务的页面地址为 `http://<主机名>.local:<端口><路径>`，路径取自 TXT 记录的 `path`，默认为 `/?role=ipad`。`role=ipad` 使白板服务端返回 iPad 界面（`whiteboard/routes/pages.py` 的 `detect_role`）。主机名和端口取自 Bonjour 服务的 TXT 记录（8.4 节）。
 - 每次加载都忽略本地缓存。时限由外壳自己计：5 秒内没有收到页面的第一个字节，或收到之后 10 秒页面还没有运行起来，就停止加载。后一个时限每超时一次加倍，最长 40 秒，网速很慢时也能加载完。`WKWebView` 自己的时限不可用：页面到了、脚本没有回音时，它要等 60 秒才报告（在 macOS 14.5 上测得）。
 - 页面加载完成，或网页发来握手（5.2 节）时，状态页收起。
 - 加载失败、找不到 Mac 时，外壳显示「找不到 Mac」和「重试」按钮，原因写进日志。后台继续查找，并每隔几秒问一次原来的地址，Mac 回来后自动连接；回到前台时马上再试一次。从未连接过这台 Mac 时，说明文字改为第 3 步的操作方法。
@@ -285,6 +285,8 @@ window.whiteboardShell && window.whiteboardShell.receive(<JSON>)
 | `{"type": "hello", "bridge": [最低版本, 最高版本]}` | 页面启动时（`shell.js` 的 `connectShell`） | 回复握手结果。 |
 | `{"type": "rediscover"}` | 用户在连接状态面板中点「换一台 Mac」 | 重新查找并列出局域网中的 Mac（4.1 节），不回复。 |
 | `{"type": "scribbleOff"}` / `{"type": "scribbleOn"}` | 页面载入时、结束编辑文字框时发 `scribbleOff`；开始编辑文字框时发 `scribbleOn` | 关掉 / 打开随手写：把 WebKit 挂在 WKContentView 上的 `UIIndirectScribbleInteraction` 摘下来或挂回去。平时用 Pencil 写字时左下角就不会出现随手写的「字」，编辑文字框时照样能手写转文字。旧外壳不认这两条，不回复。 |
+| `{"type": "socket", "id", "act": "open" / "send" / "close", "text"}` | 外壳自己带的页面连接 Mac 时（13.2 节） | 代连，用 `whiteboardApp.socket(id, "open" / "message" / "close", 文本)` 回报。只接受来自 `wbapp:` 页面的。 |
+| `{"type": "keep", "text", "whole", "aside"}` | 待发队列变化时（13.3 节） | 追加到文件；`whole` 时整份换掉，`aside` 时旧的另存。写不进时调用 `whiteboardApp.keepFailed(原因)`。只接受来自 `wbapp:` 页面的。 |
 
 外壳对 `hello` 的回复：
 
@@ -465,7 +467,7 @@ iPad 打开安装页的方式与获取描述文件的方式相同：在 Mac 窗�
 - **要不要更新由 Mac 决定。** Mac 跟着 Sparkle 自动更新，外壳要用户手动装；判断规则放在 Mac 上，以后改规则不必先重装外壳。回复里的 `update` 就是结论：附带外壳的 `rev` 和请求里的不同、而且 `build` 更新时为 `true`。外壳有 `update` 时照它办，没有时（旧版 Mac）按下面两条自己比。
 - 2026-11-22 及以前的外壳（构建号不晚于 `20261122.093530`，`ipadshell.LEGACY_LAST_BUILD`）只会比版本号，不带参数。Mac 从 User-Agent（`Whiteboard/<构建号> CFNetwork/…`）认出它们，有更新时把 `version` 写成「版本号.附带外壳的构建号」（例如 `1.3.0.20261213.143131`），它们才会提示。
 - 每种外壳第一次来问、或结论变了时，Mac 的日志记一行 `ipadshell.answer_shell`：外壳的构建号、指纹，Mac 带的构建号、指纹，以及「提示更新」或「已是最新」。
-- 要更新的情况：`ipa` 为 `true` 且 `version` 比外壳自身版本新；或者版本号相同时（alpha 之间都是 `1.3.0`），`rev` 和外壳自己的 `WBShellRevision` 不同、而且 `build` 比自己的 `CFBundleVersion` 新。`rev` 是 `ipad/` 目录的 git tree（`git rev-parse --short=12 HEAD:ipad`，由 `.github/actions/ipad-shell` 写入），只有外壳自己的代码变了才变：只改网页的 alpha 不提示。本地编译的 `rev` 是 `dev`。
+- 要更新的情况：`ipa` 为 `true` 且 `version` 比外壳自身版本新；或者版本号相同时（alpha 之间都是 `1.3.0`），`rev` 和外壳自己的 `WBShellRevision` 不同、而且 `build` 比自己的 `CFBundleVersion` 新。`rev` 由 `.github/actions/ipad-shell` 写入，由 `ipad/`、`whiteboard/web` 和 `packages/inksync/inksync/web` 三个目录的 git tree 算出：外壳带着网页（第 13 节），只改网页的 alpha 也要更新外壳。本地编译的 `rev` 是 `dev`。
 - 要更新时外壳直接打开 `apple-magnifier://install?url=http://<主机名>.local:<端口>/ipad/Whiteboard.ipa`，屏幕切到 TrollStore 下载并安装，装完重新打开外壳。这是 TrollStore 1.3 起提供的 URL 安装接口，需要在 TrollStore 的设置中开启 URL Scheme。只在页面载入完成和回到前台时检查，不会在书写中途切走。
 - 每份构建（回复里的 `build`，旧版 Mac 没有时用 `version`）只自动安装一次，记在 `UserDefaults` 的 `shell_auto_update_tried`。下次检查时还要更新同一份构建，说明上次没有装上：改为弹出提示（标题「可以更新到 X」或版本号相同时「外壳有新版本」，说明上次自动更新没有装上），按钮为「更新」和「稍后」，点「稍后」后本次运行期间不再提示。
 - 打不开安装链接时外壳显示「无法打开 TrollStore」，提示在 TrollStore 的设置中打开 URL Scheme，并清掉自动安装的记录：打开之后回到外壳就再装一次。
@@ -482,7 +484,7 @@ iPad 打开安装页的方式与获取描述文件的方式相同：在 Mac 窗�
 > **注意**
 > 外壳自身的版本号（`CFBundleShortVersionString`）只含数字。忽略预发布版后缀，可以避免预发布版 Mac 应用在每次启动时把同一版本的外壳作为更新提示。
 
-多数改动不需要更新外壳：外壳加载的是 Mac 上的页面，Mac 端更新后，iPad 下次打开外壳时即使用新的网页代码。只有外壳的原生代码或 `bridge` 版本改变时，才需要更新外壳。
+外壳带着网页，因此网页或外壳的原生代码改变时都要更新外壳；没更新之前，两边版本不同也能同步（13.4 节）。
 
 ### 8.4 Mac 端注册 Bonjour 服务
 
@@ -614,7 +616,100 @@ Q2 的结论与措施：
 
   这些批次同样经过 `receiveShell`，因此会写入录像，回放结果一致。新版外壳不会触发这段逻辑；所有 iPad 都更新到新版外壳后，可以将其连同 `input.js` 中的调用点一起删除。
 
-## 13. 第一阶段的实现位置
+## 13. 自己带着页面：Mac 不在时接着写
+
+白板的网页和外壳打在一个包里。Mac 不在时，外壳照样打开上次那块白板，能写，也能换到这台 iPad 上看过的别的白板；没看过的变灰，点一下说明要连接 Mac。Mac 回来后没送到的自动补上。只有白板自己的页面这样做；别的服务（4.1 节「按名字选择服务」）和应用（`/apps/…`）的页面仍然从 Mac 载入。
+
+### 13.1 页面从哪里来
+
+页面的地址是 `wbapp://<主机名>/?role=ipad`，不带端口：Mac 应用换了端口，网页存的东西还是同一份。`PageHost.swift` 处理这个协议：
+
+| 路径 | 怎么答 |
+|---|---|
+| `/`、`/static/…`、`/inksync/…` | 包里的 `pages/`，编译时由 `ipad/pages.sh` 放入。 |
+| `/_app/unsent` | 这台 Mac 没送到的操作（13.3 节）。 |
+| `/_app/index` | 转给 Mac 的 `/?role=ipad&home=1`，网页从中读出权限（`away.js`）。 |
+| 其余 | 用 `URLSession` 转给 Mac。页图和封面（`/api/doc/…`、`/api/thumb/…`）另存在 `Caches/mac-pages`，Mac 不在时用存着的。 |
+
+外壳在 `documentStart` 放入 `window.whiteboardApp = {mac: {host, port, name}}`，网页据此知道自己是外壳带着的（`app-host.js` 的 `appHost`）。
+
+`WKURLSchemeHandler` 收不到 `Blob`、`File`、`FormData` 的内容，网页在外壳里发文件之前先转成 `ArrayBuffer`（`postFile`、`postForm`）；在浏览器里照旧。
+
+### 13.2 连接 Mac
+
+网页的来源是 `wbapp:`，自己连 WebSocket 会被 Mac 当成别的网站拒绝，因此由外壳用 `URLSessionWebSocketTask` 代连，不带 `Origin`，1.3.2 的 Mac 应用也接受。网页那一头是 `AppSocket`，和浏览器的 `WebSocket` 用法相同。
+
+没连过的 Mac 先问 `/ipad/version`，有回音才打开页面，没有就照 4.1 节显示「找不到 Mac」。连过的直接打开，不等 Mac。连不上期间外壳另外用 Bonjour 找同一个主机名，端口变了就改用新的，页面不重新载入。
+
+### 13.3 没送到的操作存在哪里
+
+一项操作从写下到 Mac 确认，同时有两份：
+
+| 副本 | 位置 | 写 | 删 |
+|---|---|---|---|
+| 网页的 | IndexedDB；来不及写时先放 `localStorage` 的 `inksync:left:…` | 操作进待发队列时 | 离开待发队列时 |
+| 外壳的 | `Application Support/Unsent/<主机名>.jsonl`（`KeptFile.swift`） | 同上 | 同上 |
+
+系统清理空间时会删网页存的东西，不删 `Application Support`。
+
+不变量：
+
+1. **什么时候算 Mac 收到了。** 收到这项操作的 `ack`，或者整块快照的 `applied` 列出了它的编号（`cid`）。发出去、连接断开、页面关闭都不算。
+2. **先写后删。** 操作进队列就写两份，确认之后才删。没确认就一直留着，每次打开都再发。
+3. **重发不会多。** 打开时两份合起来，按 `cid` 去重；服务端也按 `cid` 去重，同一项收到几次都只做一次。
+4. **文件只在末尾追加。** 一行一次改动：`{"put": [操作…]}` 或 `{"drop": [cid…]}`，前后都有换行，写完 `fsync`。写到一半断电，坏的只有那一行，读的时候跳过，后来的也不会接在它后面。
+5. **整份重写是换文件。** 删掉的攒到 300 项时重写：先写 `.new` 并落盘，再改名换掉旧的，任何时刻都有一份完整的。有读不出的行时，旧文件另存成 `.bad-<时间>`，不丢。
+6. **没读出来之前不重写。** 读文件失败时只追加。
+
+写文件在外壳的后台队列里做，每一笔一行，不占用书写的主线程。任何一步被结束的结果：
+
+| 结束在 | 结果 |
+|---|---|
+| 写下之后、两份都没写完 | 最后这一笔可能丢，和以前一样 |
+| 有一份写完 | 下次打开补发 |
+| Mac 收到、`ack` 没到 | 下次打开再发一次，服务端认得 `cid`，不重复 |
+| `ack` 到了、还没删 | 同上 |
+
+服务端先回 `ack` 再存盘（自动保存每 3 秒一次，正常退出时存完）。Mac 在这几秒里断电或崩溃，已经确认的操作会丢，这一点和浏览器打开时相同。
+
+### 13.4 页面和 Mac 不是同一个版本
+
+外壳带的页面不随 Mac 更新，要等外壳更新（8.3 节），所以两边的版本可能不同。
+
+| 情况 | 处理 |
+|---|---|
+| 协议版本在服务端支持的范围内（`hello` 协商，docs/protocol.zh-CN.md） | 照常同步。浏览器里版本不同会重新载入页面；外壳里重新载入还是同一份，因此不重新载入。 |
+| Mac 不认识某项操作，答 `invalid` | 版本相同时丢弃；版本不同时留在 iPad 上，不删，等两边版本一样再发。 |
+| 协议版本已经不支持 | 服务端拒绝连接。iPad 照样能写，操作都留着，更新之后再发。 |
+
+数据由服务端检查后才写入，旧页面写不坏新 Mac 上的数据。
+
+### 13.5 搬家
+
+以前页面从 Mac 载入，网页存的东西在 `http://<主机名>:<端口>` 下，换了地址就看不到。第一次打开自己带页面的版本时，`OldPages.swift` 把它们搬过来，不用连接 Mac：用旧地址打开一张空白页，就能读到旧地址下的库。
+
+找哪些旧地址：保存着的主机名和端口，以及网页存过东西的每个主机名的 8848 至 8867 端口（`PageAddress.oldPages`）。每个地址按这个先后搬（每一步在 `move.js`）：
+
+1. 没送到的操作接进这台 Mac 的文件，落盘。
+2. 看过的白板和设置写进新地址。新地址下已经有的不覆盖；同一块白板留用得更晚的。
+3. 记下这台 Mac 打开过。
+4. 删掉旧地址下的白板库。
+
+全部地址都搬完才记「搬过了」。中间任何一步被结束，下次从头再来：操作按 `cid` 去重，已经接过的编号记在 `UserDefaults`，不会再接一次。一步超过 20 秒没有结果就先打开页面，下次启动再搬。
+
+没有搬的：还没提交的反馈（`whiteboard-feedback` 库）。它们留在旧地址下，没有删除。
+
+### 13.6 限制
+
+- 一台 Mac 一份，按主机名分。Mac 改了名字，没送到的要等再用原来的名字连上才发。
+- 从没在这台 iPad 上打开过的白板，Mac 不在时打不开。
+- 新建、改名、删除、导入、导出要连接 Mac。
+
+### 13.7 检查
+
+`tests/e2e/test_ipad_away.py` 用假的外壳查网页这一半。真的协议处理器、代连、文件和搬家用 `tools/ipad_offline/check.sh` 在 iOS 模拟器里查。调试构建有两个只供检查用的开关：启动参数 `-shell_no_browse YES` 不找局域网里的 Mac，环境变量 `WB_JS` 在页面打开后跑一段脚本。
+
+## 14. 第一阶段的实现位置
 
 | 部分 | 位置 |
 |---|---|

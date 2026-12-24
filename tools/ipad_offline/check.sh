@@ -5,6 +5,7 @@
 #
 # 在测试 Mac 上跑。白板服务是自己起的，数据在输出目录里；外壳用调试构建，地址由启动参数写死，不找局域网里的 Mac
 # （shell_no_browse），第一步就验证它真的不找。给了第二个参数（例如 1.3.2 的 worktree），服务用那一份代码跑：新外壳连旧 Mac。
+# SPEED=60 只量快慢，不查别的。
 # 模拟器用 wb-old（iOS 15）和 wb-new（见 tools/ipad_sim/check.sh），用完卸掉外壳。
 set -euo pipefail
 mkdir -p "$1"; out=$(cd "$1" && pwd)
@@ -83,7 +84,22 @@ if [ -z "${APP:-}" ]; then
   codesign -s - -f "$APP" 2>/dev/null
 fi
 
-check() { # <名字>
+# SPEED=<几笔>：只量连着 Mac 时快不快，Mac 的页面（以前的走法）和自己带的页面轮着各量三次
+speed() {
+  ready "$1"; start_mac
+  "$python" -c 'import sys; sys.path.insert(0, "tests"); from fixtures.paper_pdf import paper_pdf
+open(sys.argv[1], "wb").write(paper_pdf(3))' "$out/paper.pdf"
+  local doc; doc=$(curl -sf --data-binary "@$out/paper.pdf" "http://127.0.0.1:$port/api/doc?name=paper.pdf" |
+    "$python" -c 'import json, sys; print(json.load(sys.stdin)["board"]["id"])')
+  [ -n "$doc" ] || { say "没过：导入不了 PDF"; exit 1; }
+  local turn page
+  for turn in 1 2 3; do for page in "Mac 的" 自带; do
+    step "$page" "speed $SPEED /api/doc/$doc/0?w=1600" "第 $turn 次（毫秒，中位/95 分位）"; quit
+  done; done
+  stop_mac; xcrun simctl uninstall "$device" $id; xcrun simctl shutdown "$device"; device=
+}
+
+ready() { # <名字>：干净的模拟器、装好外壳、空的数据目录
   name=$1
   device=$(xcrun simctl list devices | sed -nE "s/^ *$1 \(([0-9A-F-]{36})\).*/\1/p" | head -1)
   [ -n "$device" ] || { echo "没有模拟器 $1，先跑 tools/ipad_sim/check.sh" >&2; exit 1; }
@@ -92,7 +108,10 @@ check() { # <名字>
   xcrun simctl uninstall "$device" $id 2>/dev/null || true
   xcrun simctl install "$device" "$APP"
   say "$name $(xcrun simctl getenv "$device" SIMULATOR_RUNTIME_VERSION)，Mac 端是 $(sed -n 's/^__version__ = //p' "$mac/whiteboard/__init__.py")"
+}
 
+check() { # <名字>
+  ready "$1"
   # 没有 Mac、也没连过：停在找不到 Mac，不去找局域网里别人的
   launch 自带 again; sleep 9
   grep -qa 'shell_no_browse' "$log" || { say "没过：外壳可能在找局域网里的 Mac，不往下跑"; kill_app; exit 1; }
@@ -144,5 +163,5 @@ check() { # <名字>
   stop_mac
   xcrun simctl uninstall "$device" $id; xcrun simctl shutdown "$device"; device=
 }
-for one in ${DEVICES:-wb-old wb-new}; do check "$one"; done
+for one in ${DEVICES:-wb-old wb-new}; do if [ -n "${SPEED:-}" ]; then speed "$one"; else check "$one"; fi; done
 say "都过了"

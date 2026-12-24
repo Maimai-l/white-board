@@ -60,7 +60,7 @@ final class OldPages: NSObject, WKNavigationDelegate {
         Task { @MainActor in
             while !self.over {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
-                if Date().timeIntervalSince(self.steppedAt) > OldPages.patience { finish("超时，下次打开再搬") }
+                if Date().timeIntervalSince(self.steppedAt) > OldPages.patience { finish("超时") }
             }
         }
     }
