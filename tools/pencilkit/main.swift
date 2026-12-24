@@ -83,6 +83,7 @@ final class Main: UIViewController {
             let specs = try! JSONDecoder().decode([Spec].self, from: Data(contentsOf: URL(fileURLWithPath: path)))
             for s in specs { render(s) }
         }
+        if env["PROBE"] != nil { await probe() }
         if env["TOUCH"] != nil { await touches() }
         say("OK")
     }
@@ -116,6 +117,29 @@ final class Main: UIViewController {
             try? await Task.sleep(nanoseconds: UInt64(dt * 1e9))
         }
         try? await Task.sleep(nanoseconds: 300_000_000)
+    }
+    func probe() async {
+        func walk(_ v: UIView, _ d: Int) {
+            say(String(repeating: "  ", count: d) + "\(type(of: v)) \(v.frame) \((v.gestureRecognizers ?? []).map { "\(type(of: $0))" })")
+            for c in v.subviews { walk(c, d + 1) }
+        }
+        walk(canvas, 0)
+        let g = canvas.drawingGestureRecognizer
+        say("手势 \(type(of: g)) enabled \(g.isEnabled) types \(g.allowedTouchTypes) view \(String(describing: g.view.map { type(of: $0) }))")
+        for kind in [UITouch.TouchType.pencil, .direct] {
+            let t = FakeTouch(), e = FakeEvent(); t.host = canvas; e.touch = t; t.kind = kind
+            t.at = CGPoint(x: 100, y: 100); t.was = t.at; t.t = ProcessInfo.processInfo.systemUptime
+            g.touchesBegan([t], with: e); say("began \(g.state.rawValue)")
+            for i in 1...20 {
+                t.was = t.at; t.at.x += 8; t.ph = .moved; t.t += 1.0 / 60
+                g.touchesMoved([t], with: e)
+                try? await Task.sleep(nanoseconds: 16_000_000)
+            }
+            say("moved \(g.state.rawValue)")
+            t.ph = .ended; g.touchesEnded([t], with: e); say("ended \(g.state.rawValue)")
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            say("笔画 \(canvas.drawing.strokes.count)")
+        }
     }
     func touches() async {
         var inks = ["pen", "marker", "pencil"]
