@@ -268,6 +268,37 @@ def test_quitting_before_the_server_thread_runs_stops_it(tmp_path, monkeypatch):
     assert not server._thread.is_alive()
 
 
+def test_quitting_while_the_thread_is_being_started_stops_it(tmp_path, monkeypatch):
+    """换目录的线程正要启动服务端，这时退出：等它启动再停，不能抛错，不然后面的保存都不做了。"""
+    server = ServerThread(make_config(tmp_path, 8561), advertise=False, bonjour=False)
+    starting, go, failed = threading.Event(), threading.Event(), []
+    real = threading.Thread.start
+
+    def start(self):
+        if self.name == "whiteboard-server":
+            starting.set()
+            assert go.wait(10)
+        real(self)
+
+    def stop():
+        try:
+            server.stop()
+        except RuntimeError as exc:
+            failed.append(exc)
+
+    monkeypatch.setattr(threading.Thread, "start", start)
+    beginning, stopping = threading.Thread(target=server.begin), threading.Thread(target=stop)
+    beginning.start()
+    assert starting.wait(10)
+    stopping.start()
+    stopping.join(0.2)  # 以前这时已经抛错；现在在等线程启动
+    go.set()
+    stopping.join(10)
+    beginning.join(10)
+    assert not failed
+    assert not server._thread.is_alive()
+
+
 def test_a_server_that_does_not_stop_in_time_is_logged(tmp_path, caplog):
     """等不及的时候最后写的几笔可能没有存上，日志里要有。"""
     server = ServerThread(make_config(tmp_path, 8533), advertise=False)
