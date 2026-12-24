@@ -64,7 +64,18 @@ A1 到 A3 平时就会碰到，和离线丢字改的是同一批文件，所以�
 | 12 内容种类 | 笔迹和文字登记成表，行为不变（B5） | 核心 `models.py`、`storage.py`、`codec.py`、`stroke.js`、`selection.js`、`boardstate.js`、`inkpdf.py`、`inkraster.py` | 2、4 |
 | 13 文档进程 | B1、C5，读 PDF 和导出放进单独的进程，能取消 | 新的 `docworker.py`、`docs.py`、`export.py`、`routes/docs.py`、`routes/export.py` | 5、031；取消按钮等设计稿 |
 
-第 9 条自己分成几步，每步合一次，步与步之间别人才能碰界面文件。
+第 9 条自己分成几步，每步合一次，步与步之间别人才能碰界面文件：
+
+| 步 | 做什么 | 动的文件 | 算完 |
+| --- | --- | --- | --- |
+| 9.1 样式切开，附属模块隔开（B3） | `app.css` 按原来的顺序切成 14 个文件；附属模块由 `parts.js` 载入，坏了只少那一块 | `css/`、`index.html`、新的 `parts.js`、`app.js`、`ui.js`，`pkpicker.js`、`ui-touch.js`、`text-tool.js` 各几行 | 登记的界面状态切开前后逐像素一样；附属模块回 500 或抛错时，照样能写、同步、刷新后还在；载入不变慢 |
+| 9.2 工具状态收成一份（C1） | 现在四份：`ui.tool`、`pad.tool`、笔具盘自己的 `current` 和 `tools`、存在本机的那份。新的 `tools-state.js` 存唯一一份，改了通知；工具栏、笔具盘、选项条、快捷键、长按编辑文字都只改它、只听它。`toolBroken` 也归它 | 新的 `tools-state.js`、`ui.js`、`pkpicker.js`、`app.js`、`mac-strip.js`；先把 `test_picker` 改成走 `probe.js` | C1 的两种情况有先失败的黑盒测试和重放；随机换工具的测试里，工具栏、笔具盘显示的和写出来的始终一样 |
+| 9.3 叠层收成一份（C2） | 新的 `overlays.js`：谁在最上面、谁收按键、Esc 关哪个、点外面算不算，都由它决定。先换菜单、弹出框、面板、确认框（现在各自在 window 的捕获阶段听，靠 `menuOpen()`、`dialogOpen()` 互相让） | 新的 `overlays.js`、`ui-menu.js`、`ui-dialogs.js`、`ui-settings.js`、`ui.js`、`app.js` 的 `bindKeys` | 现有测试不改就过；两层叠着时按键只归上面那层，每一对都测 |
+| 9.4 对话框和白板库接上叠层 | 导出、导入、调整页框、白板库、只读查看应用白板、笔具盘的弹层也交给 `overlays.js`，删掉 `dialogOpen()`、`menuOpen()` 这些互相问的函数 | `ui-export.js`、`ui-import.js`、`ui-boards.js`、`pkpicker.js`、`app.js` | C2 有先失败的黑盒测试和重放：iPad 外接键盘开着任何一层时，⌘Z、E 都不动白板；window 上只剩一处听按键（单元测试查） |
+
+- 顺序就是上面的顺序。9.3 和 9.4 分开，是因为 `ui-boards.js` 改动大，中间留个空当给别的线。
+- A12（同一浏览器两个标签页）已经在 `claude/refresh-keeps-ink` 修好，页面部分没有剩下的，只确认 `tests/e2e/test_refresh.py` 一直过。
+- 030（反馈和日志）、035（粘贴图片）的界面部分插在 9.2 和 9.3 之间最合适：那时工具状态已经定了，叠层还没动。
 
 ### 第三批：功能和大改
 
@@ -158,3 +169,10 @@ A1 到 A3 平时就会碰到，和离线丢字改的是同一批文件，所以�
 - 2026-12-23：1.3.1 的几条都做完了：`lost-ink`、`refresh-keeps-ink`、`partial-form-export`、`export-many-links`、`byte-names` 合成一个 PR
   进 `dev`（一条接一条叠着做的），`backup-space`、`ui-state-coverage`、`emoji-export` 早一步合了。
   发版后做：存储收尾、剩下的界面用词、第 9 条、B16 到 B18、B20 和 033「进展」里记着没修的，然后第二批。
+- 2026-12-24：第 9.1 步做完（`claude/ui-skeleton-1`）。`app.css` 切成 `css/` 下 14 个文件，顺序写死在 `tests/test_styles.py`。
+  核心和附属的界线写在 `tests/test_parts.py` 的 `CORE`：核心的文件不能 import 附属模块，要用就走 `parts.js` 的 `part()`、`build()`。
+  附属的是白板库、设置、触摸设备的外框、笔具盘、Mac 选项条、套索、文字、描边、页码滑条、尺子、导出、导入、录制。
+  给后面几步：新加的 `tools-state.js`、`overlays.js` 是核心，加进 `CORE`；加附属模块时在 `parts.js` 登记，并加进
+  `tests/e2e/test_broken_parts.py` 的清单。没包住的：附属模块建好之后、点开时才抛的错，只记日志，那一下没有反应。
+  首次打开的请求从 57 个变成 71 个。模拟局域网（每个请求 8 ms、50 Mbit/s）时，界面建好的中位数慢了 10 到 40 ms（原来 360 到 500 ms），
+  多出来的是样式的请求；本机直连量不出变慢。真机上觉得慢的话，把样式并成更少的文件。

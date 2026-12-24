@@ -144,13 +144,13 @@ from inksync.netinfo import advertise, is_local_request
 
 | 方法 | 说明 |
 | --- | --- |
-| `hub.on(event, callback)` | `"created"`、`"saved"`、`"deleted"`：`callback(board_id, meta)`。`"changed"`：`callback(board_id, meta, op)`，每个被接受的操作一次。`"attached"`：`callback(conn)`，握手完成、连接登记之后，第一份快照发出之前。`"detached"`：`callback(conn)`，连接断开时。回调在事件循环线程中调用，不能阻塞。返回取消订阅的函数。 |
+| `hub.on(event, callback)` | `"created"`、`"saved"`、`"deleted"`：`callback(board_id, meta)`。`"kept"`：`callback(board_id, meta)`，白板文件被其他程序改过，那一份已另存为这块新白板；在它的 `"created"` 之后触发。`"changed"`：`callback(board_id, meta, op)`，每个被接受的操作一次。`"attached"`：`callback(conn)`，握手完成、连接登记之后，第一份快照发出之前。`"detached"`：`callback(conn)`，连接断开时。回调在事件循环线程中调用，不能阻塞。返回取消订阅的函数。 |
 | `hub.board_meta(board_id)` | 元数据，不存在时为 None。 |
 | `hub.list_boards(offset=0, limit=100, prefix="", order="updated")` | 元数据列表（取自内存中的索引，不读白板文件）。`order` 为 `updated`、`created`（从新到旧）、`name`（升序），或一个白板 id 的列表（列表中的在前，按列表顺序）。`limit` 为 None 时不限。 |
 | `hub.count(prefix="")` | 白板数。 |
 | `await hub.strokes(board_id)` | 当前全部笔画的副本，按层叠顺序排列，格式见 5.3 节。白板不存在时为 None。 |
 | `await hub.create_board(board_id, spec)` | 由服务端新建白板，`spec` 与前端 `create` 相同。已存在时抛出 `ValueError`。 |
-| `await hub.edit_meta(board_id, patch)` | 由服务端修改元数据，规则见 5.2 节；不受 `Policy` 和 `protected_data_keys` 限制。已连接的前端立即收到新的元数据。 |
+| `await hub.edit_meta(board_id, patch)` | 由服务端修改元数据，规则见 5.2 节；不受 `Policy` 和 `protected_data_keys` 限制。已连接的前端立即收到新的元数据。返回新的元数据；没有改成（不合法、没有变化、白板文件不在）时返回 None。 |
 | `await hub.delete_board(board_id)` | 删除白板，返回是否删除。显示它的前端收到 `deleted` 事件；之后针对它的操作被拒绝（`rejected: "deleted"`），白板不会被重新写回。 |
 | `await hub.import_file(path)` | 把存储目录之外的 `.wbz` 复制成一块新白板，返回 `(meta, 原元数据, 原 id)`。 |
 | `await hub.flush()` | 等待进行中的保存，再保存全部改动。 |

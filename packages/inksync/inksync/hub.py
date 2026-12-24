@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import hashlib
 import hmac
 import logging
@@ -32,7 +33,7 @@ from typing import Any, Awaitable, Callable, Deque, Dict, Iterable, List, Option
 
 from . import models, textmerge
 from .policy import DefaultPolicy, Policy, Principal, RateLimiter
-from .storage import BoardFileError, FileStorage
+from .storage import APART, AWAY, MARK_RE, NEWER, OLDER, BoardFileError, FileStorage, Look
 
 log = logging.getLogger(__name__)
 
@@ -40,6 +41,13 @@ log = logging.getLogger(__name__)
 OPS_HISTORY = 4000
 AUTOSAVE_INTERVAL = 3.0
 IDLE_UNLOAD = 120.0
+# 只读地开着的白板，文件看着能读、读出来还是不行：隔多久再试一次（秒）。读不全的新文件也隔这么久再比
+RETRY_OUTSIDE = 10.0
+# 开着的白板文件被别处换成旧的，内存里的最多写回去几次：同步盘一再放回旧的那份时，不封顶会没完没了地互相换。
+# 到了次数就等下次改动、释放或退出时再写
+WRITE_BACKS = 3
+# 解锁时文件又变了，最多重读几次
+READ_AGAIN = 3
 # 一台设备收得慢时，别的设备最多等它这么久（秒）
 SLOW_SEND = 1.0
 # 书写类操作：换了白板之后才送到的也收（见 Hub._late_ink），清空和改元数据不收
@@ -51,8 +59,9 @@ EPOCH_TTL = 30 * 86400
 EPOCH_RENEW = 86400
 # 记住最近这么多个收下的操作编号，见 Hub._remember
 APPLIED_HISTORY = 20000
-# 操作编号的样子。会存进白板文件，所以只记得住这样的；别的样子照样做，只是重发时认不出来
-CID_RE = re.compile(r"[!-~]{1,128}")
+# 操作编号的样子。会存进白板文件，所以只记得住这样的；别的样子照样做，只是重发时认不出来。和版本编号
+# （storage.MARK_RE）一样的不记：文件里两种放在一起
+CID_RE = re.compile(rf"(?!{MARK_RE.pattern}\Z)[!-~]{{1,128}}")
 # 一条消息的 ``pending`` 里最多认领这么多个，见 Hub.open
 MAX_CLAIMS = 5000
 # 合并一条消息里的文字框最多比多少步（textmerge.Work）：前一个数以内直接合，约 10 毫秒；超过的拿到别的线程里
@@ -110,6 +119,13 @@ class BoardRuntime:
         self.saved_version = 0  # 已写盘的版本
         self.saving: Optional[Future] = None
         self.last_used = time.monotonic()
+        # 文件在别处被换掉，见 Hub._check_files：看过、不用再管的那份；一再换成旧的、先不写回去的那份
+        self.accepted: Optional[Look] = None
+        self.apart: Optional[Look] = None
+        self.write_backs = 0
+        self.retry_at = 0.0
+        # 只读的白板：改元数据、重读、解除只读一次只做一样
+        self.gate = asyncio.Lock()
 
     @property
     def locked(self) -> bool:
@@ -121,6 +137,10 @@ class BoardRuntime:
 
     def touch(self) -> None:
         self.last_used = time.monotonic()
+
+    def unsave(self) -> None:
+        """文件里已经不是存进去的那份了：照没存过处理，下一次保存会写。"""
+        self.saved_version = min(self.saved_version, self.version - 1)
 
     # ------------------------------------------------------------- 操作应用
 
@@ -353,7 +373,9 @@ class Hub:
         self.name = ""
         self.conns: Dict[str, Conn] = {}
         self._runtimes: Dict[str, BoardRuntime] = {}
-        self._retained: Dict[str, Tuple[str, int]] = {}
+        # 释放了的白板：epoch、seq，和那时文件内容的摘要
+        self._retained: Dict[str, Tuple[str, int, Optional[bytes]]] = {}
+        self._check: Optional[asyncio.Task] = None
         self._loading: Dict[str, "asyncio.Future[Optional[BoardRuntime]]"] = {}
         self._deleted: set = set()
         # 临时白板：只在内存中，不写盘、不进索引，见 create_transient
@@ -438,7 +460,8 @@ class Hub:
     # ------------------------------------------------------------ 扩展
 
     def on(self, event: str, callback: Callable[..., Any]) -> Callable[[], None]:
-        """``created``、``saved``、``deleted``：``callback(board_id, meta)``；
+        """``created``、``saved``、``deleted``：``callback(board_id, meta)``；``kept``：
+        ``callback(board_id, meta)``，文件在别处改过，那一份另存成了这块新白板（在 ``created`` 之后）；
         ``changed``：``callback(board_id, meta, op)``；``attached``：``callback(conn)``，握手完成、
         连接登记之后（第一份快照发出之前）；``detached``：``callback(conn)``，连接断开时。
         返回取消订阅的函数。"""
@@ -515,7 +538,10 @@ class Hub:
         indexed = self.storage.get_meta(board_id)
         if indexed is not None and not self.storage.board_path(board_id).exists():
             meta = indexed  # 新建之后还没写过盘
-        epoch, seq = self._retained.pop(board_id, (None, 0))
+        epoch, seq, version = self._retained.pop(board_id, (None, 0, None))
+        if epoch and (version is None or version != self.storage.version_of(board_id)):
+            log.info("hub._install：白板 %s 释放之后文件变了，连着旧内容的设备要整块重取", board_id)
+            epoch, seq = None, 0
         runtime = BoardRuntime(meta, strokes, problem, epoch or self.new_epoch({**meta, "id": board_id}), seq, cids)
         self._runtimes[board_id] = runtime
         return runtime
@@ -637,22 +663,13 @@ class Hub:
         应用改名之后发整份白板列表）。
         返回新的元数据；白板不存在、patch 不合法或没有改动时返回 None。"""
         runtime = await self.load(board_id)
+        while runtime is not None and runtime.locked:
+            async with runtime.gate:
+                if self._runtimes.get(board_id) is runtime and runtime.locked:
+                    return await self._edit_locked(board_id, runtime, patch)
+            runtime = await self.load(board_id)  # 等的这会儿文件读出来了，换了一份
         if runtime is None:
             return None
-        if runtime.locked:
-            # 锁住的白板不接受操作，自动保存也不写它：只改文件里的元数据，笔画原样保留
-            merged = models.apply_meta_patch(runtime.meta, patch, self.policy.allow_src)
-            if merged is None or merged == runtime.meta:
-                return None
-            loop = asyncio.get_running_loop()
-            try:
-                mtime = await loop.run_in_executor(self._io, self.storage.rewrite_meta, merged)
-            except (OSError, ValueError, zlib.error) as exc:
-                log.error("白板 %s 改元数据时写文件失败：%s", board_id, exc)
-                return None
-            runtime.meta = merged
-            self.storage.put_meta(merged, mtime)
-            return _copy_meta(merged)
         if quiet:
             merged = models.apply_meta_patch(runtime.meta, patch, self.policy.allow_src)
             if merged is None or merged == runtime.meta:
@@ -667,6 +684,23 @@ class Hub:
             return None
         await self._after_op(board_id, runtime, op, source=None)
         return _copy_meta(runtime.meta)
+
+    async def _edit_locked(self, board_id: str, runtime: BoardRuntime, patch: Dict[str, Any]) -> Optional[Dict]:
+        """锁住的白板不接受操作，自动保存也不写它：只改文件里的元数据，笔画原样保留。写不进去就是没改成。"""
+        merged = models.apply_meta_patch(runtime.meta, patch, self.policy.allow_src)
+        if merged is None or merged == runtime.meta:
+            return None
+        loop = asyncio.get_running_loop()
+        try:
+            mtime = await loop.run_in_executor(self._io, self.storage.rewrite_meta, merged)
+        except (OSError, ValueError, zlib.error) as exc:
+            log.error("白板 %s 改元数据时写文件失败：%s", board_id, exc)
+            return None
+        if mtime is None:
+            return None  # 文件不在，rewrite_meta 里记过日志
+        runtime.meta = merged
+        self.storage.put_meta(merged, mtime)
+        return _copy_meta(merged)
 
     async def replace_board(
         self, board_id: str, meta: Dict[str, Any], strokes: List[Dict[str, Any]]
@@ -735,6 +769,7 @@ class Hub:
         self.storage.drop(board_id)
         loop = asyncio.get_running_loop()
         await loop.run_in_executor(self._io, self.storage.delete_file, board_id)
+        self._announce_copies()
         log.info("删除白板 %s（空间 %r）", board_id, self.name)
         self._emit("deleted", board_id, meta)
         for conn in self.connections():
@@ -756,25 +791,43 @@ class Hub:
         return meta, raw_meta, old_id
 
     async def unlock(self, board_id: str) -> bool:
-        """解锁一块读不全的白板：先把原文件备份，之后照常编辑、存盘。备份失败就不解锁。"""
-        runtime = await self.load(board_id)
-        if runtime is None or not runtime.locked:
-            return False
-        loop = asyncio.get_running_loop()
-        try:
-            backup = await loop.run_in_executor(self._io, self.storage.backup_file, board_id)
-        except OSError as exc:
-            log.error("白板 %s 解锁前备份失败，保持只读：%s", board_id, exc)
-            return False
-        log.warning("白板 %s 已解锁（%s），原文件备份在 %s", board_id, runtime.problem.get("reason"), backup)
-        runtime.problem = None
-        await self.broadcast_board(board_id, {"t": "locked", "board": board_id, "locked": None})
-        return True
+        """解锁一块读不全的白板：先把原文件备份，之后照常编辑、存盘。备份失败就不解锁。
+
+        文件这会儿变了（多半是下载完了）就先重读：屏幕上还是没读全的那份，照它解锁、存盘，刚回来的内容就被
+        换掉了。重读之后完整了的，不用再解锁。"""
+        for _ in range(READ_AGAIN):
+            runtime = await self.load(board_id)
+            if runtime is None or not runtime.locked:
+                break
+            loop = asyncio.get_running_loop()
+            if await loop.run_in_executor(self._io, self.storage.look, board_id, True) not in (None, AWAY):
+                await self._reread(board_id, runtime)
+                runtime = self._runtimes.get(board_id)
+                if runtime is None or not runtime.locked:
+                    return runtime is not None
+            async with runtime.gate:
+                if self._runtimes.get(board_id) is not runtime or not runtime.locked:
+                    return False  # 等的这会儿文件读出来了，或者别的设备已经解锁
+                try:
+                    backup = await loop.run_in_executor(self._io, self.storage.backup_file, board_id)
+                except OSError as exc:
+                    log.error("白板 %s 解锁前备份失败，保持只读：%s", board_id, exc)
+                    if exc.errno == errno.EBUSY:
+                        continue  # 文件刚刚又变了
+                    return False
+                log.warning("白板 %s 已解锁（%s），原文件备份在 %s", board_id, runtime.problem.get("reason"), backup)
+                runtime.problem = None
+            await self.broadcast_board(board_id, {"t": "locked", "board": board_id, "locked": None})
+            return True
+        return False
 
     def forget(self, board_id: str) -> None:
-        """把一块白板从内存中移除（例如锁住的白板再次打开前重新读取）。有改动时不移除。"""
+        """把一块白板从内存中移除（例如锁住的白板再次打开前重新读取）。有改动、或者文件里已经不是
+        存进去的那份时不移除。"""
         runtime = self._runtimes.get(board_id)
-        if runtime is not None and not runtime.dirty and runtime.saving is None and board_id not in self._transient:
+        if runtime is None or runtime.saving is not None or board_id in self._transient:
+            return
+        if runtime.locked or (not runtime.dirty and self.storage.look(board_id) in (None, runtime.accepted)):
             self._runtimes.pop(board_id, None)
 
     # ------------------------------------------------------------ 连接与快照
@@ -1263,6 +1316,7 @@ class Hub:
             mtime = fut.result()
         except Exception:  # noqa: BLE001 - 失败时已保存版本不变，下一轮重试
             log.exception("白板 %s 保存失败", board_id)
+            self._announce_copies()  # 别处那份可能已经留好了，只是这一份没写成
             return
         if mtime is None or board_id in self._deleted:
             return
@@ -1270,40 +1324,155 @@ class Hub:
         if self._runtimes.get(board_id) is runtime:
             self.storage.put_meta(runtime.meta, mtime)
         self._emit("saved", board_id, _copy_meta(runtime.meta))
+        self._announce_copies()
+
+    def _announce_copies(self) -> None:
+        """文件在别处改过、那一份另存成了新白板：告诉使用者，列表马上就能更新。"""
+        for meta in self.storage.take_copies():
+            self._emit("created", meta["id"], _copy_meta(meta))
+            self._emit("kept", meta["id"], _copy_meta(meta))
+
+    # ------------------------------------------------------------ 文件在别处变了
+
+    async def _check_files(self, boards: Dict[str, BoardRuntime]) -> None:
+        """看看载入着、没有改动的白板，文件是不是还是上次读写的那份（同步盘、恢复备份会换掉它）。
+
+        只读地开着的：现在读得出来了就换上。照常开着的，看谁新谁旧（:meth:`FileStorage.compare`）：接着我们改的
+        不动它；是旧的就把内存里的写回去；认不出先后的也不动它，内存里的另存成一块新白板。"""
+        asked = [(board_id, runtime.locked) for board_id, runtime in boards.items()]
+        loop = asyncio.get_running_loop()
+        found = await loop.run_in_executor(self._io, lambda: [self.storage.look(*one) for one in asked])
+        for (board_id, _), outside in zip(asked, found):
+            runtime = boards[board_id]
+            if outside in (None, AWAY, runtime.accepted) or time.monotonic() < runtime.retry_at:
+                continue
+            try:
+                if runtime.locked:
+                    await self._reread(board_id, runtime)
+                elif outside != runtime.apart or self._unused(board_id, runtime):
+                    await self._settle_outside(board_id, runtime, outside)
+            except Exception:  # noqa: BLE001 - 一块出错不影响其余几块，下一轮再看
+                log.exception("hub._check_files：白板 %s 的文件变了，没有处理成", board_id)
+
+    def _clean(self, board_id: str, runtime: BoardRuntime) -> bool:
+        """内存里的就是存好的那份，没有在存，也没有换成别的一份。"""
+        return (
+            self._runtimes.get(board_id) is runtime
+            and not (runtime.dirty or runtime.locked)
+            and runtime.saving is None
+            and board_id not in self._deleted
+        )
+
+    async def _settle_outside(self, board_id: str, runtime: BoardRuntime, outside: Look) -> None:
+        if not self._clean(board_id, runtime):
+            return  # 有改动的，平常的保存会把别处那份另存
+        version, meta, strokes, cids = self._copy_for_save(runtime)
+        loop = asyncio.get_running_loop()
+        order = await loop.run_in_executor(self._io, self.storage.compare, meta, strokes, cids)
+        if not self._clean(board_id, runtime) or runtime.version != version:
+            return
+        if order is None:
+            runtime.retry_at = time.monotonic() + RETRY_OUTSIDE  # 可能还没下载完
+        elif order == NEWER:
+            log.info("hub._settle_outside：白板 %s 的文件在别处接着改过，这里没有别的内容", board_id)
+            runtime.accepted = outside
+        elif order == APART:
+            log.warning("hub._settle_outside：白板 %s 的文件换成了认不出先后的一份，内存里的另存", board_id)
+            await loop.run_in_executor(self._io, self.storage.keep_ours, meta, strokes)
+            runtime.accepted = outside
+            self._announce_copies()
+        elif runtime.write_backs >= WRITE_BACKS and not self._unused(board_id, runtime):
+            log.warning("hub._settle_outside：白板 %s 的文件一再换成旧的，先不写回去，释放或退出时再写", board_id)
+            runtime.apart = outside
+        else:
+            log.warning("hub._settle_outside：白板 %s 的文件换成了旧的一份，把内存里的写回去", board_id)
+            runtime.write_backs += 1
+            runtime.unsave()
+            self._start_save(board_id, runtime)
+
+    async def _reread(self, board_id: str, runtime: BoardRuntime) -> None:
+        """只读地开着的白板，文件和那时不一样了：重读一遍，读得出来的换上，发给正在看它的设备。"""
+        async with runtime.gate:
+            if self._runtimes.get(board_id) is not runtime or not runtime.locked:
+                return
+            loop = asyncio.get_running_loop()
+            result = await loop.run_in_executor(self._io, self.storage.read_file, board_id)
+            if self._runtimes.get(board_id) is not runtime or board_id in self._deleted:
+                return
+            if result[2] is not None and not result[1] and not runtime.strokes:
+                runtime.problem = result[2]
+                runtime.retry_at = time.monotonic() + RETRY_OUTSIDE  # 还是什么都读不出来，页面不用动
+                return
+            fresh = self._install(board_id, result)
+        log.warning(
+            "hub._reread：白板 %s 的文件变了，重读：%s", board_id, fresh.problem["reason"] if fresh.locked else "读全了"
+        )
+        for conn in self.connections():
+            if conn.board == board_id:
+                await self.open(conn, board_id, reply="switch")
+                if not fresh.locked:  # 只读期间没收下的操作，页面收到这一条会再发一次
+                    await conn.send({"t": "locked", "board": board_id, "locked": None})
+
+    def _unused(self, board_id: str, runtime: BoardRuntime) -> bool:
+        return (
+            time.monotonic() - runtime.last_used >= self.idle_unload
+            and board_id not in self._loading
+            and not any(conn.board == board_id for conn in self.conns.values())
+        )
 
     def tick(self) -> None:
-        """自动保存的一轮：开始保存有改动的白板，释放长期未用的白板。"""
-        stamp = time.monotonic()
+        """自动保存的一轮：开始保存有改动的白板，释放长期未用的白板，看看文件有没有在别处变过。"""
+        self._announce_copies()
+        boards: Dict[str, BoardRuntime] = {}
         for board_id, runtime in list(self._runtimes.items()):
-            if runtime.saving is not None or runtime.locked or board_id in self._transient:
+            if runtime.saving is not None or board_id in self._transient:
+                continue
+            boards[board_id] = runtime
+            if runtime.locked:
                 continue
             if runtime.dirty:
                 try:
                     self._start_save(board_id, runtime)
                 except Exception:  # noqa: BLE001
                     log.exception("白板 %s 开始保存失败", board_id)
+                del boards[board_id]
                 continue
-            if stamp - runtime.last_used < self.idle_unload or board_id in self._loading:
-                continue
-            if any(conn.board == board_id for conn in self.conns.values()):
-                continue
-            self._runtimes.pop(board_id, None)
-            self._retained[board_id] = (runtime.epoch, runtime.seq)
-            log.debug("释放白板 %s", board_id)
+            # 文件被换掉、不在了的先不释放：这份内容可能只剩内存里有
+            if self._unused(board_id, runtime) and self.storage.look(board_id) in (None, runtime.accepted):
+                self._runtimes.pop(board_id, None)
+                self._retained[board_id] = (runtime.epoch, runtime.seq, self.storage.version_of(board_id))
+                log.debug("释放白板 %s", board_id)
+                del boards[board_id]
+        if boards and (self._check is None or self._check.done()):
+            self._check = asyncio.get_running_loop().create_task(self._check_files(boards))
 
     def save_all(self) -> None:
-        """在当前线程同步保存所有有改动的白板（关闭前、测试中使用）。
-        进行中的保存先等它写完。"""
+        """在当前线程同步保存所有有改动的白板（关闭前、测试中使用），文件被别处换掉的也处理好
+        （见 :meth:`_check_files`）。进行中的保存先等它写完。"""
         for board_id, runtime in list(self._runtimes.items()):
             if runtime.saving is not None:
                 try:
                     runtime.saving.result()
                 except Exception:  # noqa: BLE001, S110 - 忽略：失败已在 _save_done 里记过日志，下面会重存
                     pass
-            if not runtime.dirty or runtime.locked or board_id in self._deleted or board_id in self._transient:
+            if runtime.locked or board_id in self._deleted or board_id in self._transient:
+                continue
+            outside = None if runtime.dirty else self.storage.look(board_id)
+            replaced = outside not in (None, AWAY, runtime.accepted)
+            if not runtime.dirty and not replaced:
                 continue
             version, meta, strokes, cids = self._copy_for_save(runtime)
             try:
+                if replaced:
+                    order = self.storage.compare(meta, strokes, cids)
+                    if order != OLDER:
+                        if order != NEWER:  # 读不全的也一样：可能过一会儿才下载完，不拿内存里的换掉它
+                            log.warning("hub.save_all：白板 %s 的文件换成了认不出先后的一份，内存里的另存", board_id)
+                            self.storage.keep_ours(meta, strokes)
+                        runtime.accepted = outside
+                        continue
+                    log.warning("hub.save_all：白板 %s 的文件换成了旧的一份，把内存里的写回去", board_id)
+                    runtime.unsave()
                 mtime = self.storage.write_file(meta, strokes, None, cids)
             except Exception:  # noqa: BLE001 - 任何一块出错都不能挡住其余几块
                 log.exception("白板 %s 保存失败", board_id)
@@ -1311,6 +1480,7 @@ class Hub:
             runtime.saved_version = max(runtime.saved_version, version)
             self.storage.put_meta(runtime.meta, mtime)
             self._emit("saved", board_id, _copy_meta(runtime.meta))
+        self._announce_copies()
 
     async def flush(self) -> None:
         """等待进行中的保存，再保存所有剩余改动。"""
@@ -1351,13 +1521,14 @@ class Hub:
     close_clients = close_connections
 
     async def stop(self) -> None:
-        if self._task is not None:
-            self._task.cancel()
-            try:
-                await self._task
-            except asyncio.CancelledError:  # 忽略：刚刚自己取消的，等它真正停下
-                pass
-            self._task = None
+        for task in (self._task, self._check):
+            if task is not None:
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:  # 忽略：刚刚自己取消的，等它真正停下
+                    pass
+        self._task = self._check = None
         await self.flush()
 
     def idle(self) -> bool:

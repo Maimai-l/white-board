@@ -10,7 +10,7 @@ import { TAU } from "./util.js";
 
 const PAPER = "#ffffff";
 // 纸张之外那一片。原来是 #e6e8ee，偏蓝（蓝比红高 8），和界面上那套 iOS 系统灰
-// 不是一个色系；改成 systemGray5 #e5e5ea，和 app.css 里的 --surface（#f2f2f7，
+// 不是一个色系；改成 systemGray5 #e5e5ea，和 css/base.css 里的 --surface（#f2f2f7，
 // 也就是 systemGray6）同族，只差明度。
 const OUTSIDE = "#e5e5ea";
 // 拖动时画布不重画，只用 CSS 挪（见 followView）。挪动停下这么久、或者离上次补画过了

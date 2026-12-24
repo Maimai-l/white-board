@@ -4,7 +4,6 @@
 不会多出「在别处改过的版本」；重启之后列表和文件一致。失败时把种子加进 ``SEEDS`` 就能重现。
 
 ``STORAGE_ROUNDS=2000 pytest tests/test_storage_random.py`` 跑更多轮。
-已知没修的一条避开了：开着、已经存好的白板被换成**少了几笔**的旧文件（033 的 A5），所以别处的改动只加不减。
 """
 
 from __future__ import annotations
@@ -26,7 +25,7 @@ SEEDS = range(int(os.environ.get("STORAGE_ROUNDS", 15)))
 POINTS = [0.0, 0.0, 0.5, 5.0, 5.0, 0.5]
 OURS = ["draw", "draw", "draw", "flush", "rename", "move", "trash", "restore", "copy", "unload", "restart", "save"]
 OURS += ["open and rename", "touch"]
-THEIRS = ["add", "add", "add to all", "take away", "bring back"]
+THEIRS = ["add", "add", "add to all", "take away", "bring back", "put back an old one"]
 
 
 def read(path):
@@ -38,7 +37,7 @@ class Library:
         self.root, self.random = root, random.Random(seed)
         self.open()
         self.boards = [self.store.create_board(f"n{i}", make_current=False)["id"] for i in range(3)]
-        self.count, self.must, self.log, self.away = 0, set(), [], {}
+        self.count, self.must, self.log, self.away, self.older = 0, set(), [], {}, {}
 
     def open(self):
         self.store = BoardStore(self.root)
@@ -111,6 +110,8 @@ class Library:
             for item in self.boards:
                 self.add(item)
             await loading
+        elif kind == "put back an old one":
+            self.put_back(board)
         elif kind == "take away" and board not in self.away:
             await self.unload(board)
             self.away[board] = self.root / f"away-{board}"
@@ -125,6 +126,25 @@ class Library:
         # 启动时不在的不在列表里，再看列表时才重新出现
         self.store.list_metas()
         self.store.core.flush()
+
+    def put_back(self, board):
+        """像恢复备份那样：文件换成以前的一份。现在文件里的笔画内存里都有，才算得上我们的事。"""
+        runtime, path = self.hub.core.runtime(board), self.path(board)
+        if not path.exists():
+            return
+        with self.store.core._files:
+            now = path.read_bytes()
+            old = self.older.setdefault(board, now)
+            if (
+                runtime is None
+                or runtime.locked
+                or not {s["id"] for s in read(path)["strokes"]} <= set(runtime.strokes)
+            ):
+                return
+            aside = path.with_suffix(".sync")
+            aside.write_bytes(old)
+            os.replace(aside, path)
+            self.older[board] = now
 
     def add(self, board):
         """像同步盘那样：在磁盘上的这份里加一笔，写好再替换。

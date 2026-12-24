@@ -144,13 +144,13 @@ The runtime of one space. All methods are called on the event loop thread.
 
 | Method | Description |
 | --- | --- |
-| `hub.on(event, callback)` | `"created"`, `"saved"`, `"deleted"`: `callback(board_id, meta)`. `"changed"`: `callback(board_id, meta, op)`, once per accepted operation. `"attached"`: `callback(conn)`, after the handshake when the connection is registered, before its first snapshot is sent. `"detached"`: `callback(conn)`, when a connection closes. Callbacks run on the event loop thread and must not block. Returns a function that unsubscribes. |
+| `hub.on(event, callback)` | `"created"`, `"saved"`, `"deleted"`: `callback(board_id, meta)`. `"kept"`: `callback(board_id, meta)`, after `"created"`, when a board file was changed by another program and that version was stored as this new board. `"changed"`: `callback(board_id, meta, op)`, once per accepted operation. `"attached"`: `callback(conn)`, after the handshake when the connection is registered, before its first snapshot is sent. `"detached"`: `callback(conn)`, when a connection closes. Callbacks run on the event loop thread and must not block. Returns a function that unsubscribes. |
 | `hub.board_meta(board_id)` | The metadata, or None when the board does not exist. |
 | `hub.list_boards(offset=0, limit=100, prefix="", order="updated")` | A list of metadata, taken from the in-memory index without reading board files. `order` is `updated`, `created` (newest first), `name` (ascending), or a list of board ids (listed boards first, in list order). `limit=None` means no limit. |
 | `hub.count(prefix="")` | The number of boards. |
 | `await hub.strokes(board_id)` | A copy of all current strokes in stacking order, in the format of section 5.3. None when the board does not exist. |
 | `await hub.create_board(board_id, spec)` | Creates a board from the server; `spec` is the same as the front end's `create`. Raises `ValueError` when the board exists. |
-| `await hub.edit_meta(board_id, patch)` | Edits metadata from the server, by the rules of section 5.2; not subject to `Policy` or `protected_data_keys`. Connected front ends receive the new metadata at once. |
+| `await hub.edit_meta(board_id, patch)` | Edits metadata from the server, by the rules of section 5.2; not subject to `Policy` or `protected_data_keys`. Connected front ends receive the new metadata at once. Returns the new metadata, or None if nothing was changed (invalid, no difference, or the board file is missing). |
 | `await hub.delete_board(board_id)` | Deletes a board and returns whether it was deleted. Front ends showing it receive the `deleted` event; later operations on it are rejected (`rejected: "deleted"`) and the board is never written back. |
 | `await hub.import_file(path)` | Copies a `.wbz` from outside the storage directory into a new board. Returns `(meta, original metadata, original id)`. |
 | `await hub.flush()` | Waits for saves in progress, then saves all changes. |

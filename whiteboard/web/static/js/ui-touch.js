@@ -18,7 +18,7 @@ export function installTouch(proto) {
 }
 
 // 这一条离屏幕边 20，最长 319（窗口窄时两边各留 20）。名字以外的宽度：两个 44 的按钮加图标前面的 9；
-// 没有返回按钮时左边是 16 的空当（app.css 的 #topleft）
+// 没有返回按钮时左边是 16 的空当（frame.css 的 #topleft）
 const EDGE = 20;
 const CORNER_MAX = 319;
 const CORNER_SIDES = 97;
@@ -258,7 +258,8 @@ const methods = {
     const board = actions.length ? [el("div", { class: "more-group" }, actions)] : [];
     if (this.may("settings")) {
       // 文档板的底是原件本身，背景只铺在用户加的空白页上；加页之前就能选好
-      board.push(el("h2", { class: "more-title", text: doc ? "空白页的背景" : "背景" }), this.backgroundOptions());
+      const backgrounds = this.backgroundOptions(); // 设置没载入时没有这一段
+      if (backgrounds) board.push(el("h2", { class: "more-title", text: doc ? "空白页的背景" : "背景" }), backgrounds);
     }
     if (board.length) groups.push(board);
 

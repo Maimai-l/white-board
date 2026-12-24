@@ -159,7 +159,7 @@ export function showMenu(items, at, { root = document.body, label = "", classNam
     // 菜单开着时按钮保持按下的样子（.open），也不出悬停提示
     at.classList.add("open");
     anchor = at;
-    // 进场动画从按钮那一角长出来（app.css 的 menu-in）；居中的菜单从按钮正中的下面长出来
+    // 进场动画从按钮那一角长出来（motion.css 的 menu-in）；居中的菜单从按钮正中的下面长出来
     if (align === "center") {
       const origin = box.left + box.width / 2 - parseFloat(panel.style.left);
       panel.style.transformOrigin = `${origin}px ${fitsBelow ? "top" : "bottom"}`;

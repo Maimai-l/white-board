@@ -1345,6 +1345,10 @@ export class TextTool {
   clipboardAction(action, stroke) {
     const lasso = this.app.lasso;
     if (!lasso) return;
+    if (lasso.missing) {
+      this.ui.message("无法拷贝", "close", 3000); // 剪贴板在套索那里：剪切也不做，不然字就没了
+      return;
+    }
     if (action === "copy" || action === "cut") lasso.copyStrokes([stroke]);
     if (action === "cut") {
       if (this.lockedBy(stroke.id)) return;

@@ -54,10 +54,26 @@ A storage directory is open in one process at a time. The process holds an exclu
 
 A board file can change while the application runs, for example when a sync service replaces it or a backup is restored. Before replacing a file, `FileStorage` compares it with the version it last read or wrote. Only the content counts; a changed modification time alone is ignored.
 
-- Saving a board: the outside version is first stored as a new board named `<name> 在别处改过的版本 <MM-DD HH:MM>` (“version changed elsewhere”, with the modification time of that file). If it cannot be stored, nothing is written and the save is retried. A version that cannot be parsed is stored byte for byte. If the file changes again within 10 minutes, the new version is merged into the same board: the strokes of both are kept, and a stroke present in both takes the later form. A separate board is stored instead when that board has been opened or edited, when the metadata differs, or when text would be lost.
-- Renaming or filing a board that is not open: only the changed fields are applied to the metadata now in the file.
+- Saving a board: the outside version is first stored as a new board named `<name> 在别处改过的版本 <MM-DD HH:MM>` (“version changed elsewhere”, with the modification time of that file). If it cannot be stored, nothing is written and the save is retried. A version that cannot be parsed is stored byte for byte. Nothing is stored if the outside version is one that the current content continues from and every stroke and image in it is still present. If the file changes again within 10 minutes, the new version is merged into the same board: the strokes of both are kept, and a stroke present in both takes the later form. A separate board is stored instead when that board has been opened or edited, when the metadata differs, or when text would be lost.
+- Renaming or filing a board that is not open: only the changed fields are applied to the metadata now in the file. If the file is missing, nothing is changed.
 - Deleting a board permanently: the outside version is stored as a new board first. A file that cannot be read is moved to `backups/locked/`. For boards in the trash, the metadata is read again whenever the board list is built, so a board restored on another computer is not deleted when its time is up.
+- A board is open without unsaved changes and its file is replaced: this is noticed within seconds, and also checked before the board leaves memory and before the application quits. [Version numbers](#version-numbers), not times, decide which one is newer.
+  - The file continues from the content in memory: it is left alone. So is a file whose order cannot be determined but which has every stroke in memory, the same canvas and the same image layers.
+  - The file is an older version that the content in memory continues from: the content in memory is written back. If the older version has strokes that are no longer present, it is stored as a new board. This happens at most 3 times while the board stays open, then again at the next change, release or quit.
+  - The order cannot be determined: the file is left alone and the content in memory is stored as a new board, named as above. The same applies if the file still cannot be parsed when the application quits.
+  - When the file is left alone, devices showing the board keep showing the previous content until it is opened again. If someone writes on it before that, the save follows the first rule.
+  - A missing file is not written again; the content stays in memory until the file returns or the application quits.
+- A board is open read-only and its file returns or becomes readable: it is read again within seconds, and the devices showing it receive the new content.
+- An entry named like a board that is not a regular file, such as a pipe, is skipped and never read.
 - `space.json`: the file is read again, and only the key being set is changed. A file that cannot be read (for example, not downloaded yet) is left alone: changes stay in memory and are merged into the file once it can be read; if that never happens before the application quits, they are lost and the log names the keys. A file whose content is damaged is renamed to `space.unreadable-<time>.json` before a new one is written.
+
+### Version numbers
+
+Every write of a board file creates a version number, including changes without an operation ID such as renaming, filing or inserting pages. It consists of `@`, a digest of the content (8 characters) and 4 random characters, all from `A–Z a–z 0–9 - _`. The digest is the BLAKE2b hash (6 bytes, base64url) of the JSON text without `cids`.
+
+Version numbers are stored in `cids` after the operation IDs, oldest first, at most 1000. They name the versions this content continues from; the last one belongs to the file itself. If the last number does not match the digest (version 1.3.1 changed the file; it keeps these numbers as they are), or the file has none, the number of the file is the digest alone, and a file written after it records that number.
+
+When a version from another program or computer has been stored separately, its numbers are added to the newly written file, which marks those versions as handled. If neither file has version numbers, operation IDs decide: a file whose operation IDs are the beginning of the other's, and whose `updated` is not later, is the older version.
 
 ## Index (`index.sqlite`)
 
@@ -141,7 +157,7 @@ A `.wbz` file contains the result of `zlib.compress(json_utf8, 6)` applied to th
 | `v` | integer | File format version: 3 when the board has text boxes, otherwise 2. See [File version and incomplete reads](#file-version-and-incomplete-reads). |
 | `meta` | object | Board metadata. See [meta fields](#meta-fields). |
 | `strokes` | array | Strokes. See [Stroke fields](#stroke-fields). |
-| `cids` | array of strings | Optional. IDs of the operations most recently accepted on this board, at most 5000, newest last. They identify an operation that is sent again; see [protocol.md](protocol.md#operation-rules). Saved in the same write as `strokes`. Not written for a board that has accepted no operation, and removed when a board is duplicated, imported or exported as `.wbz`. Version 1.3 and earlier ignore it and leave it out when they save changed content. |
+| `cids` | array of strings | Optional. IDs of the operations most recently accepted on this board, at most 5000, newest last, followed by version numbers (see [Version numbers](#version-numbers)). The operation IDs identify an operation that is sent again; see [protocol.md](protocol.md#operation-rules). Saved in the same write as `strokes`. Not written for a new board that has accepted no operation, and removed when a board is duplicated, imported or exported as `.wbz`. Version 1.3 and earlier ignore it and leave it out when they save changed content. |
 
 ### meta fields
 
