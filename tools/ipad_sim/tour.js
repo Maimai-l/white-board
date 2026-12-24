@@ -37,7 +37,14 @@ await until(() => whiteboard.net.joined && q("#topleft").textContent.includes("i
 await nap(1500);
 await step("editor", () => {});
 await step("more", async () => { q('#pk-host button[data-act="more"]').click(); await node("#pk-host .pk-pop[data-open] .more"); });
-await step("export", async () => { (await named(".more-row", "导出")).click(); await node(".export-card"); });
+await step("feedback", async () => { (await named(".more-row", "提交反馈")).click(); await node(".feedback-dialog"); });
+await step("export", async () => {
+  (await named(".feedback-dialog button", "取消")).click();
+  await nap(600);
+  q('#pk-host button[data-act="more"]').click();
+  (await named(".more-row", "导出")).click(); 
+  await node(".export-card");
+});
 await step("status", async () => { (await named(".export-footer button", "取消")).click(); await nap(600); q("#status").click(); });
 await step("library", async () => { escape(); q('#topleft button[aria-label="白板库"]').click(); await node(".gallery.library .board-item[data-board]"); });
 await step("board-menu", async () => {
