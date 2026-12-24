@@ -69,10 +69,8 @@ test("a_pointer_without_pressure_keeps_the_width_it_had：没有压感的输入�
 });
 
 test("the_start_of_a_stroke_is_not_swallowed：起笔那一小截立刻出墨，不等笔走够一个笔宽", () => {
-  // perfect-freehand 的 getStroke 把同一个 size 同时当成「起笔处先丢掉多长一段」
-  // 和「笔有多粗」。那一段是用来挡落笔抖动的，按笔宽算就太大了：13 宽的笔要走满
-  // 13 个单位才开始留下点，写小字时每个笔画的头都被吞掉一截。所以 getStrokePoints
-  // 和 getStrokeOutlinePoints 分开调，前者传一个小得多的阈值。
+  // perfect-freehand 的 getStrokePoints 会丢掉起笔处一小段（size 那么长），用来挡落笔抖动。
+  // 按笔宽传就太大了：13 宽的笔要走满 13 个单位才开始留下点，写小字时每个笔画的头都被吞掉一截。
   //
   // 判据：一条总长 24 个单位的小笔画（写小字时一笔就这么长），墨迹必须从起点附近
   // 就开始。起点在 x=0，笔半径约 3，圆头会往左伸出一点，所以最左应当是负的。

@@ -9,7 +9,6 @@
 // 形状在世界坐标里生成并缓存成 Path2D，缩放和平移时直接复用。
 
 import { drawText, isText, textBBox } from "./text.js";
-import { getStrokePoints } from "./vendor/perfect-freehand.js";
 import { TAU, clamp } from "./util.js";
 
 export const TOOLS = {
@@ -98,21 +97,52 @@ export function pressureForFactor(factor) {
 // 起笔处先丢掉多长一段（世界单位），挡落笔时一两个像素的抖动。不能按笔宽算：13 宽的笔要走满
 // 13 个单位才开始出墨，写小字时每个笔画的头都被吞掉一截。
 const START_NOISE = 1;
-// 对输入位置的平滑（perfect-freehand 的 streamline，用它的默认值），转弯处会把路径往内侧拉一点
-const OUTLINE_STREAMLINE = 0.5;
-// 路径上的点挨得比笔宽的这么多倍还近就去掉：改变不了形状，方向却乱跳
-const MIN_SPACING = 0.1;
+// 平滑时一个点最多挪这么远（世界单位）。手抖和读数的误差比这小；快写时采样点隔得很远，不拦着的话
+// 弯会被削掉一大截
+const MAX_NUDGE = 0.5;
+// 路径上的点挨得比这还近（世界单位；很细的笔按笔宽的一成）就去掉：改变不了形状，方向却乱跳。
+// 粗笔不能放宽，不然往回折的那个尖端会被丢掉，折点缺一块
+const MIN_SPACING = 0.2;
 // 转角超过这么多（弧度）就画出笔尖转过去的圆弧；圆弧上的点最多隔这么远
 const TURN_STEP = Math.PI / 12;
 const TURN_COS = Math.cos(TURN_STEP);
 
 /**
+ * 笔走过的路径（``[x, y, 第三个值]``）：起笔的抖动去掉，每个点和前后两个点取加权平均（1:2:1）。
+ *
+ * 前后对称地取，路径才不会往弯的内侧偏。以前用 perfect-freehand 的 streamline，只看前面的点：同样
+ * 一批 iPad 上写的字，它离笔尖实际经过的地方远一倍，抖动反而更大。
+ */
+function pathOf(flat, third) {
+  const raw = [];
+  for (let i = 0; i + 2 < flat.length; i += 3) {
+    const x = flat[i];
+    const y = flat[i + 1];
+    if (raw.length === 1 && i + 5 < flat.length) {
+      const dx = x - raw[0][0];
+      const dy = y - raw[0][1];
+      if (dx * dx + dy * dy < START_NOISE * START_NOISE) continue;
+    }
+    raw.push([x, y, third(flat[i + 2])]);
+  }
+  return raw.map((b, i) => {
+    if (i === 0 || i + 1 === raw.length) return b;
+    const a = raw[i - 1];
+    const c = raw[i + 1];
+    const dx = (a[0] - 2 * b[0] + c[0]) / 4;
+    const dy = (a[1] - 2 * b[1] + c[1]) / 4;
+    const k = Math.min(1, MAX_NUDGE / (Math.sqrt(dx * dx + dy * dy) || 1));
+    return [b[0] + dx * k, b[1] + dy * k, (a[2] + 2 * b[2] + c[2]) / 4];
+  });
+}
+
+/**
  * 笔画的轮廓点列（钢笔和马克笔），结果缓存在 ``stroke._pts`` 上。
  *
  * 就是圆笔尖沿路径扫过的地方：每一段往两侧各撑开一个半径，转弯的外侧补一段圆弧，两头是半圆。
- * ``cut`` 的两位是像素橡皮切出来的平口。输入位置先由 perfect-freehand 的 getStrokePoints 平滑。
+ * ``cut`` 的两位是像素橡皮切出来的平口。
  *
- * 轮廓以前也交给 perfect-freehand。它在转弯处往两侧撑开的距离是前后两个方向插值出来的，没有归一：
+ * 轮廓以前由 perfect-freehand 算。它在转弯处往两侧撑开的距离是前后两个方向插值出来的，没有归一：
  * 弯越急撑得越短，超过 90° 时补的那个圆就从旁边凸出来，看上去是一个疙瘩（用户 2026-12-24 说的
  * 「毛刺」）。
  *
@@ -122,15 +152,10 @@ const TURN_COS = Math.cos(TURN_STEP);
  */
 export function strokeOutline(stroke) {
   if (stroke._pts) return stroke._pts;
-  const flat = stroke.p;
-  const input = [];
-  for (let i = 0; i + 2 < flat.length; i += 3) {
-    input.push([flat[i], flat[i + 1], strokeRadius(stroke.tool, stroke.w, flat[i + 2])]);
-  }
-  const near = Math.max(stroke.w, 0.6) * MIN_SPACING;
+  const near = Math.min(Math.max(stroke.w, 0.6) / 10, MIN_SPACING);
   const path = [];
-  const smooth = getStrokePoints(input, { size: START_NOISE, streamline: OUTLINE_STREAMLINE, last: true });
-  smooth.forEach(({ point: [x, y], pressure: r }, i) => {
+  const smooth = pathOf(stroke.p, (pressure) => strokeRadius(stroke.tool, stroke.w, pressure));
+  smooth.forEach(([x, y, r], i) => {
     while (path.length) {
       const [px, py, pr] = path[path.length - 1];
       const d = Math.sqrt((x - px) * (x - px) + (y - py) * (y - py));
@@ -329,6 +354,31 @@ function clipHalf(poly, at, dir) {
   return out;
 }
 
+/** 折线换成穿过相邻两点中点的曲线（和钢笔的轮廓一样），再切成看不出来的短直线。采样点隔得远时才看得出差别。 */
+function bend(pts, tol) {
+  if (pts.length < 3) return pts;
+  const out = [pts[0]];
+  let [fx, fy] = pts[0];
+  for (let i = 1; i + 1 < pts.length; i++) {
+    const [cx, cy] = pts[i];
+    const tx = (cx + pts[i + 1][0]) / 2;
+    const ty = (cy + pts[i + 1][1]) / 2;
+    const ex = fx - 2 * cx + tx;
+    const ey = fy - 2 * cy + ty;
+    let steps = 1;
+    while (steps < 32 && Math.sqrt(ex * ex + ey * ey) > 4 * tol * steps * steps) steps += 1;
+    for (let k = 1; k <= steps; k++) {
+      const t = k / steps;
+      const u = 1 - t;
+      out.push([u * u * fx + 2 * u * t * cx + t * t * tx, u * u * fy + 2 * u * t * cy + t * t * ty]);
+    }
+    fx = tx;
+    fy = ty;
+  }
+  out.push(pts[pts.length - 1]);
+  return out;
+}
+
 /** 按 Ramer–Douglas–Peucker 抽稀，容差 tol。不开方：要和 inkpdf.py 算得一位不差。 */
 function thinPath(pts, tol) {
   const keep = new Uint8Array(pts.length);
@@ -349,7 +399,8 @@ function thinPath(pts, tol) {
       const ex = px - dx * t;
       const ey = py - dy * t;
       const d = ex * ex + ey * ey;
-      if (d > best) {
+      // 一段匀称的弯上常有两个点离弦一样远：不加这一点点余量，留哪个全看浮点误差，两种语言会选得不一样
+      if (d > best * (1 + 1e-6)) {
         best = d;
         far = i;
       }
@@ -404,16 +455,9 @@ function foldRuns(pts, slack) {
  */
 export function strokeSweep(stroke) {
   if (stroke._pts) return stroke._pts;
-  const flat = stroke.p;
-  const input = [];
-  for (let i = 0; i + 2 < flat.length; i += 3) input.push([flat[i], flat[i + 1]]);
   const w = Math.max(stroke.w, 0.6);
   const nib = nibOf(stroke.w);
-  let pts = input.slice(0, 1);
-  if (input.length > 1) {
-    pts = getStrokePoints(input, { size: START_NOISE, streamline: OUTLINE_STREAMLINE, last: true }).map((p) => p.point);
-  }
-  pts = thinPath(pts, w * SWEEP_TOLERANCE);
+  const pts = thinPath(bend(pathOf(stroke.p, () => 0), w * SWEEP_TOLERANCE), w * SWEEP_TOLERANCE);
   let runs;
   if (pts.length < 2) runs = [[nib.map(([x, y]) => [pts[0][0] + x, pts[0][1] + y])]];
   else {

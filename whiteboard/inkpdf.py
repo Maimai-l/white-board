@@ -25,7 +25,6 @@ import math
 import zlib
 from typing import Any, Dict, Iterable, List, NamedTuple, Sequence, Set, Tuple
 
-from whiteboard import freehand
 
 # 与前端 stroke.js 的 TOOLS 保持一致。这里只取透明度：笔宽在落笔时就已经
 # 乘过工具倍数了（input.js 里 `w: tool.width * scale`），再乘一次就会粗一大圈。
@@ -38,8 +37,8 @@ QUANT = 4  # 坐标网格：1/4 pt
 
 # 轮廓的几个常数，必须和 stroke.js 的同名常数一致，为什么这么取写在那边。
 START_NOISE = 1.0
-OUTLINE_STREAMLINE = 0.5
-MIN_SPACING = 0.1
+MAX_NUDGE = 0.5
+MIN_SPACING = 0.2
 TURN_STEP = math.pi / 12
 TURN_COS = math.cos(TURN_STEP)
 
@@ -121,16 +120,36 @@ def simplify(points: Sequence[Tuple[float, float, float]], eps: float):
     return [p for p, k in zip(points, keep) if k]
 
 
+def _path_of(points: Sequence[Tuple[float, float, float]]) -> List[Tuple[float, float, float]]:
+    """笔走过的路径：起笔的抖动去掉，每个点和前后两个点取加权平均。和 stroke.js 的 pathOf 相同。"""
+    raw: List[Tuple[float, float, float]] = []
+    for i, (x, y, third) in enumerate(points):
+        if len(raw) == 1 and i + 1 < len(points):
+            dx, dy = x - raw[0][0], y - raw[0][1]
+            if dx * dx + dy * dy < START_NOISE * START_NOISE:
+                continue
+        raw.append((x, y, third))
+    out = []
+    for i, b in enumerate(raw):
+        if i == 0 or i + 1 == len(raw):
+            out.append(b)
+            continue
+        a, c = raw[i - 1], raw[i + 1]
+        dx = (a[0] - 2 * b[0] + c[0]) / 4
+        dy = (a[1] - 2 * b[1] + c[1]) / 4
+        k = min(1.0, MAX_NUDGE / (math.sqrt(dx * dx + dy * dy) or 1.0))
+        out.append((b[0] + dx * k, b[1] + dy * k, (a[2] + 2 * b[2] + c[2]) / 4))
+    return out
+
+
 def outline_points(
     points: Sequence[Tuple[float, float, float]], tool: str, width: float, cut: int = 0
 ) -> List[Tuple[float, float]]:
     """笔画的轮廓点列，和 stroke.js 的 strokeOutline 一样；两边都对着 tests/fixtures/outlines/ 的标准样例测。"""
-    near = max(width, 0.6) * MIN_SPACING
-    raw = [(x, y, radius(tool, width, pr)) for x, y, pr in points]
-    smooth = freehand.get_stroke_points(raw, size=START_NOISE, streamline=OUTLINE_STREAMLINE, last=True)
+    near = min(max(width, 0.6) / 10, MIN_SPACING)
+    smooth = _path_of([(x, y, radius(tool, width, pr)) for x, y, pr in points])
     path: List[Tuple[float, float, float]] = []
-    for i, p in enumerate(smooth):
-        (x, y), r = p.point, p.pressure
+    for i, (x, y, r) in enumerate(smooth):
         last = i + 1 == len(smooth)
         keep = True
         while path:
@@ -284,6 +303,26 @@ def _clip_half(poly: Poly, at: Tuple[float, float], direction: Tuple[float, floa
     return out
 
 
+def _bend(pts: Poly, tol: float) -> Poly:
+    if len(pts) < 3:
+        return pts
+    out = [pts[0]]
+    fx, fy = pts[0]
+    for (cx, cy), (nx, ny) in zip(pts[1:-1], pts[2:]):
+        tx, ty = (cx + nx) / 2, (cy + ny) / 2
+        ex, ey = fx - 2 * cx + tx, fy - 2 * cy + ty
+        steps = 1
+        while steps < 32 and math.sqrt(ex * ex + ey * ey) > 4 * tol * steps * steps:
+            steps += 1
+        for k in range(1, steps + 1):
+            t = k / steps
+            u = 1 - t
+            out.append((u * u * fx + 2 * u * t * cx + t * t * tx, u * u * fy + 2 * u * t * cy + t * t * ty))
+        fx, fy = tx, ty
+    out.append(pts[-1])
+    return out
+
+
 def _thin_path(pts: Poly, tol: float) -> Poly:
     keep = [False] * len(pts)
     keep[0] = keep[-1] = True
@@ -299,7 +338,7 @@ def _thin_path(pts: Poly, tol: float) -> Poly:
             t = min(1.0, max(0.0, (px * dx + py * dy) / span)) if span > 0 else 0.0
             ex, ey = px - dx * t, py - dy * t
             d = ex * ex + ey * ey
-            if d > best:
+            if d > best * (1 + 1e-6):  # 余量的用处见 stroke.js
                 best, far = d, i
         if far < 0:
             continue
@@ -349,11 +388,8 @@ def sweep(points: Sequence[Tuple[float, float, float]], width: float, cut: int =
     """荧光笔的一笔：几层，每层是一串凸多边形。和 stroke.js 的 strokeSweep 一样。"""
     w = max(width, 0.6)
     nib = _nib(width)
-    pts: Poly = [(x, y) for x, y, _ in points]
-    if len(pts) > 1:
-        smooth = freehand.get_stroke_points(pts, size=START_NOISE, streamline=OUTLINE_STREAMLINE, last=True)
-        pts = [p.point for p in smooth]
-    pts = _thin_path(pts, w * SWEEP_TOLERANCE)
+    pts: Poly = [(x, y) for x, y, _ in _path_of([(x, y, 0.0) for x, y, _ in points])]
+    pts = _thin_path(_bend(pts, w * SWEEP_TOLERANCE), w * SWEEP_TOLERANCE)
     if len(pts) < 2:
         return [[[(pts[0][0] + x, pts[0][1] + y) for x, y in nib]]]
     runs = [[_sweep_nib(nib, a, b) for a, b in zip(run, run[1:])] for run in _fold_runs(pts, w * NIB_THICKNESS)]
@@ -387,17 +423,10 @@ def outline_path(points: Sequence[Tuple[float, float, float]], tool: str, width:
     返回一串路径指令：``('m', x, y)`` / ``('l', x, y)`` /
     ``('c', x1, y1, x2, y2, x, y)``，按 nonzero 填充。
 
-    轮廓点由 perfect-freehand 生成（``whiteboard/freehand.py`` 是它的移植，屏幕那边
-    用的是原版），再按 README 里那条 ``Q`` + ``T`` 画成闭合回路：二次贝塞尔穿过相邻
-    两点的中点，顶点当控制点。PDF 没有二次贝塞尔，按 ``C1 = P0 + 2/3(Q-P0)``、
+    轮廓点来自 ``outline_points``，连成闭合回路：二次贝塞尔穿过相邻两点的中点，顶点当控制点。PDF 没有二次贝塞尔，按 ``C1 = P0 + 2/3(Q-P0)``、
     ``C2 = P2 + 2/3(Q-P2)`` 精确升成三次。
 
-    ``cut`` 的两位是像素橡皮切出来的平口，对应 perfect-freehand 的 ``start.cap`` /
-    ``end.cap``——不画圆帽，留下直边。
-
-    自己写过的两版已经删掉了：先是两侧各算一条斜接偏移线接成闭合回路（采样比笔粗密
-    的时候内侧偏移点折回去自交，nonzero 下破白洞），后来改成相邻两点的两圆凸包逐段
-    求并（白洞没有了，但中心线还是折线，笔走得快时一眼能看出是直线拼的）。
+    ``cut`` 的两位是像素橡皮切出来的平口：不画圆帽，留下直边。
     """
     if not points:
         return []

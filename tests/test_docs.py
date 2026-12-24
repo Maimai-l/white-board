@@ -1,9 +1,12 @@
 """文档板（beta）：读原件、排版、归页与导出。"""
 
 import io
+import json
 import math
 import pathlib
 import re
+import shutil
+import subprocess
 
 import pytest
 
@@ -173,7 +176,7 @@ def test_page_matrix_reports_rotated_size():
 
 def test_content_stream_is_integer_coordinates():
     raw, alphas = inkpdf.content_stream([wave(20, 20)])
-    assert alphas == {100}
+    assert alphas == {"WBa100"}
     assert raw.startswith(b"q ") and raw.endswith(b"Q\n")
     points = [line for line in raw.split(b"\n") if line.endswith((b" m", b" l"))]
     assert points
@@ -181,11 +184,49 @@ def test_content_stream_is_integer_coordinates():
         assert all(part.lstrip(b"-").isdigit() for part in line.split()[:2])
 
 
-def test_highlighter_is_filled_once():
-    raw, alphas = inkpdf.content_stream([wave(20, 20, stroke_id="h") | {"tool": "highlighter"}])
-    assert alphas == {30}
-    assert raw.count(b"f\n") == 1
-    assert b"S\n" not in raw
+def test_highlighter_is_filled_once_per_pass():
+    """往一个方向画只填一次，自己和自己重叠的地方不变深；折回来再填一次，两层叠着的地方变深。"""
+    line = [v for i in range(20) for v in (20 + i * 8, 40, 0.5)]
+    back = [v for i in range(20) for v in (172 - i * 8, 46, 0.5)]
+    stroke = {"id": "h", "tool": "highlighter", "color": "#fed031", "w": 30}
+    for points, fills in ((line, 1), (line + back, 2)):
+        raw, states = inkpdf.content_stream([stroke | {"p": points}])
+        assert states == {"WBd80"}
+        assert raw.count(b"f\n") == fills
+        assert b"S\n" not in raw
+
+
+def test_the_highlighter_leaves_dark_ink_dark():
+    """荧光笔盖过的黑字还是黑的，白底变成笔的颜色；深色纸上反过来，白字还是白的。"""
+    Image = pytest.importorskip("PIL.Image")
+    from whiteboard import inkraster
+
+    mark = {"id": "h", "tool": "highlighter", "color": "#fed031", "w": 30}
+    mark["p"] = [v for i in range(20) for v in (10 + i * 4, 30, 0.5)]
+    for dark, paper, ink in ((False, "white", "black"), (True, "black", "white")):
+        canvas = Image.new("RGBA", (100, 60), paper)
+        canvas.paste(Image.new("RGBA", (10, 60), ink), (45, 0))
+        inkraster.paint_strokes(canvas, [mark], dark=dark)
+        assert canvas.getpixel((50, 30))[:3] == Image.new("RGB", (1, 1), ink).getpixel((0, 0))
+        assert canvas.getpixel((25, 30))[:3] == pytest.approx((203, 166, 39) if dark else (254, 217, 90), abs=3)
+
+
+def test_dark_highlighter_colours_are_lighter():
+    """深颜色的荧光笔更淡，不然字和涂的颜色分不开。和 stroke.js 的 inkAlpha 对照。"""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("没有 node")
+    colors = ["#000000", "#1b1b1f", "#0000ff", "#147efb", "#fc3142", "#53d769", "#fed031", "#ffffff"]
+    script = """const { inkAlpha } = await import(process.argv[1]);
+    const one = (color) => inkAlpha({ tool: "highlighter", color });
+    process.stdout.write(JSON.stringify(process.argv.slice(2).map(one)));"""
+    src = pathlib.Path(__file__).resolve().parents[1] / "packages/inksync/inksync/web/stroke.js"
+    done = subprocess.run(
+        [node, "--input-type=module", "-e", script, src.as_uri(), *colors], capture_output=True, text=True, check=True
+    )
+    ours = [inkpdf.ink_alpha("highlighter", color) for color in colors]
+    assert ours == json.loads(done.stdout)
+    assert ours[0] == 0.3 and ours[-2] == 0.8 and ours == sorted(ours)
 
 
 # -------------------------------------------------------------------- 导出
@@ -553,6 +594,8 @@ def test_the_pressure_curve_is_the_same_on_both_sides():
     assert constant("PEN_KNEE") == inkpdf.PEN_KNEE
     assert constant("PEN_FLOOR") == inkpdf.PEN_FLOOR
     assert constant("PEN_GAMMA") == inkpdf.PEN_GAMMA
+    for name in ("START_NOISE", "MAX_NUDGE", "MIN_SPACING", "NIB_THICKNESS", "NIB_CORNER"):
+        assert constant(name) == getattr(inkpdf, name), name
     # 曲线的两个端点：压感为 0 剩 PEN_FLOOR，用满力正好是设定的线宽
     assert inkpdf.radius("pen", 2.0, 0.0) == pytest.approx(inkpdf.PEN_FLOOR)
     assert inkpdf.radius("pen", 2.0, 1.0) == pytest.approx(1.0)

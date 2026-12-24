@@ -738,7 +738,7 @@ export class UI {
             }
           },
         },
-        [el("i", { style: { height: `${size}px`, background: this.tools.ink.color, opacity: !this.touchDevice && tool === "highlighter" ? ".45" : "" } })]
+        [el("i", { style: { height: `${size}px`, background: this.tools.ink.color, opacity: !this.touchDevice && tool === "highlighter" ? ".8" : "" } })]
       );
       widths.append(button);
     });

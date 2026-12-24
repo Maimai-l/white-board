@@ -1,8 +1,8 @@
 """笔迹轮廓的标准样例：导出（Python）画的必须和屏幕（JS）一模一样。
 
-屏幕用的是原版 perfect-freehand（``packages/inksync/inksync/web/vendor/perfect-freehand.js``），
-导出用的是 ``whiteboard/freehand.py``——因为导出在服务端跑，碰不到浏览器。两份实现一旦
-漂开，导出的 PDF 和屏幕就不是一个形状，而这种偏差只有把 PDF 打开才看得见。
+屏幕由 ``packages/inksync/inksync/web/stroke.js`` 画，导出由 ``whiteboard/inkpdf.py`` 画——因为导出在
+服务端跑，碰不到浏览器。两份实现一旦漂开，导出的 PDF 和屏幕就不是一个形状，而这种偏差只有把 PDF
+打开才看得见。
 
 标准只有一份：tests/fixtures/outlines/samples.json。这里拿它测 Python 那边，
 tests/js/outline-samples.test.mjs 拿它测 stroke.js，以后的原生实现也对着它测。哪一边改了常数或者
@@ -29,14 +29,15 @@ CASES = SAMPLES["cases"]
 
 # samples.json 的校验值。只有添了新样例才改它；代码画得不一样了不要改这里，也不要重新生成样例，
 # 见 tests/fixtures/outlines/make.py 开头
-SAMPLES_SHA256 = "8a89b50b4dda5e921baf48f2aa7fd6740c42a4e3af8378936508d28b99df5a6e"
+SAMPLES_SHA256 = "8544c4162e4f5430720132b48c8c6f1407d973ed54fdd87a19a1162946b56322"
 
-# 从标准输入读一组笔画，逐条算 strokeOutline，结果写到标准输出
+# 从标准输入读一组笔画，逐条算出形状，结果写到标准输出
 OUTLINE_SCRIPT = """
-const { strokeOutline } = await import(process.argv[1]);
+const { strokeOutline, strokeSweep } = await import(process.argv[1]);
 let input = "";
 for await (const chunk of process.stdin) input += chunk;
-const out = JSON.parse(input).map((stroke) => strokeOutline({ id: "x", color: "#000", ...stroke }));
+const shape = (stroke) => (stroke.tool === "highlighter" ? strokeSweep(stroke) : strokeOutline(stroke));
+const out = JSON.parse(input).map((stroke) => shape({ id: "x", color: "#000", ...stroke }));
 process.stdout.write(JSON.stringify(out));
 """
 
@@ -57,11 +58,18 @@ def js_outlines(cases):
 
 
 def py_outline(case):
-    """导出用的那一段代码算出来的轮廓。"""
+    """导出用的那一段代码算出来的形状。"""
+    if case["tool"] == "highlighter":
+        return inkpdf.sweep(inkpdf.points_of(case), case["w"], case["cut"])
     return inkpdf.outline_points(inkpdf.points_of(case), case["tool"], case["w"], case["cut"])
 
 
 def assert_same_points(got, want, tolerance, what):
+    if want and isinstance(want[0][0], (list, tuple)):  # 荧光笔：几层，每层几个多边形
+        assert len(got) == len(want), f"{what}：{len(got)} 个，应该是 {len(want)} 个"
+        for i, (a, b) in enumerate(zip(got, want)):
+            assert_same_points(a, b, tolerance, f"{what} 第 {i} 个")
+        return
     assert len(got) == len(want), f"{what}：{len(got)} 个点，应该是 {len(want)} 个"
     for i, (a, b) in enumerate(zip(got, want)):
         assert a == pytest.approx(b, abs=tolerance), f"{what}：第 {i} 个点"
@@ -76,7 +84,7 @@ def test_the_samples_are_the_agreed_ones():
 
 @pytest.mark.parametrize("case", CASES, ids=[case["name"] for case in CASES])
 def test_the_export_draws_the_sample_outline(case):
-    assert_same_points(py_outline(case), case["outline"], SAMPLES["tolerance"], case["name"])
+    assert_same_points(py_outline(case), case.get("outline") or case["sweep"], SAMPLES["tolerance"], case["name"])
 
 
 def test_the_export_joins_the_outline_like_the_samples():
@@ -111,7 +119,7 @@ def test_the_export_uses_the_opacity_of_the_samples():
     assert inkpdf.ALPHA == {tool: style["alpha"] for tool, style in SAMPLES["tools"].items()}
 
 
-def test_python_outline_matches_perfect_freehand():
-    """两边直接比，容差比标准样例更小（1e-9）：升级 vendor 里那个文件之后第一个要跑的就是这条。"""
+def test_the_export_and_the_screen_agree_to_the_last_digit():
+    """两边直接比，容差比标准样例更小（1e-9）：改了笔迹的算法，第一个要跑的就是这条。"""
     for case, js in zip(CASES, js_outlines(CASES)):
         assert_same_points(py_outline(case), js, 1e-9, case["name"])

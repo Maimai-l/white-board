@@ -91,7 +91,7 @@ def test_the_tail_of_a_stroke_thins_out_instead_of_swelling(browser, server):
 def test_the_outline_is_drawn_as_curves_not_chords(browser, server):
     """轮廓点之间要画二次贝塞尔，不能直接连直线。
 
-    perfect-freehand 的 getStroke 返回的是一串轮廓点，配套的渲染是「二次贝塞尔穿过
+    strokeOutline 返回的是一串轮廓点，配套的渲染是「二次贝塞尔穿过
     相邻两点的中点、顶点当控制点」。直接 lineTo 连那串点也能出形状，但笔走得快、
     轮廓点隔得开的时候边上就是一段段直线——正是当初那个「直线拼出来的曲线」。
 
