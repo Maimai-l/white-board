@@ -44,6 +44,7 @@ import { MacHover } from "./mac-hover.js";
 import { TextTool } from "./text-tool.js";
 import { shellCommand } from "/inksync/shell.js";
 import { EDIT_REPORT_MS, VIEW_REPORT_MS, deviceName, devicePlace, viewForRect } from "./devices.js";
+import { contentBounds } from "/inksync/exporter.js";
 import { MAX_SCALE, MIN_SCALE } from "/inksync/viewport.js";
 
 export { reportError };
@@ -587,8 +588,47 @@ class App extends InkPad {
     else setTimeout(this.reportViewSoon, 1000); // 没发出去（连接正在重连）：过一会儿再报
   }
 
+  // ------------------------------------------------------------ 摆视野时让出顶栏
+
+  /** Mac 的顶栏盖住画布顶上多高（屏幕像素）。触摸设备没有顶栏，是 0。 */
+  barHeight() {
+    const bar = document.getElementById("topbar");
+    return bar ? bar.offsetHeight : 0;
+  }
+
   /**
-   * 跳到另一台设备正在看的地方：它看到的整块都放进自己的屏幕，居中。它在看别的白板时先打开那块，
+   * 打开一块白板时视野摆在哪。inksync 只知道画布有多大，不知道顶上盖着顶栏，所以摆好之后在这里让出来
+   * （docs/backlog/033-silent-data-loss.md 的 C10）。这台设备上看过的回到上次的地方，不动。
+   */
+  restoreView(boardId) {
+    super.restoreView(boardId);
+    if (this.views.get(boardId)) return;
+    if (this.state.limits || this.state.layers.length) this.viewport.y += this.barHeight(); // 停在页首
+    else if (this.role !== "ipad") this.fitBelowBar(contentBounds(this.state));
+  }
+
+  /** 回到内容。 */
+  fit(options = {}) {
+    super.fit(options);
+    const limits = this.state.limits;
+    if (!limits) this.fitBelowBar(contentBounds(this.state));
+    else if (limits.y1 !== undefined) this.fitBelowBar(limits); // 整份文档放进来
+    else {
+      this.viewport.y += this.barHeight(); // 停在页首
+      this.clampView();
+    }
+  }
+
+  /** 把一块地方整个放进顶栏下面那一截画布里。 */
+  fitBelowBar(bounds) {
+    const bar = this.barHeight();
+    if (!bar || !bounds) return;
+    this.viewport.fit(bounds, this.renderer.viewW, this.renderer.viewH - bar);
+    this.viewport.y += bar;
+  }
+
+  /**
+   * 跳到另一台设备正在看的地方：它看到的整块都放进自己的屏幕（Mac 上是顶栏下面那一截），居中。它在看别的白板时先打开那块，
    * 到了再跳；开着白板库（例如在设置里点的）时先关掉白板库。用户 2026-12-17：在设置里点「前往」没反应、
    * 浏览器在看别的白板时只显示「没有在看」，跳不过去。
    */
@@ -605,7 +645,9 @@ class App extends InkPad {
       this.jumpQueued = false;
       const latest = (this.devices.find((one) => one.id === id) || device).view || view;
       if (latest.board !== this.state.id) return;
-      this.animateView(viewForRect(latest, this.renderer.viewW, this.renderer.viewH, MIN_SCALE, MAX_SCALE));
+      const bar = this.barHeight();
+      const target = viewForRect(latest, this.renderer.viewW, this.renderer.viewH - bar, MIN_SCALE, MAX_SCALE);
+      this.animateView({ ...target, y: target.y + bar });
     };
     if (!this.ui.gallery && !this.justArrived) {
       go();
@@ -826,8 +868,7 @@ class App extends InkPad {
   showExportArea(bounds) {
     const saved = { scale: this.viewport.scale, x: this.viewport.x, y: this.viewport.y };
     // 上面有按钮条（Mac 上还有顶栏），四周多留一些，页框不会钻到它们底下
-    const bar = document.getElementById("topbar");
-    this.viewport.fit(bounds, this.renderer.viewW, this.renderer.viewH, 80 + (bar ? bar.offsetHeight : 0));
+    this.viewport.fit(bounds, this.renderer.viewW, this.renderer.viewH, 80 + this.barHeight());
     this.clampView();
     this.renderer.requestFull();
     return saved;
