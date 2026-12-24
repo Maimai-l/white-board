@@ -242,8 +242,9 @@ def test_mac_import_and_page_states(browser, server, size_name):
     before = page.evaluate("() => __t.board().id")
     drop_pdf(page, "高等数学 上册.pdf", 12)
     page.wait_for_function(
-        "() => [...document.querySelectorAll('.import-dialog .export-thumb-image')].slice(0, 4)"
-        ".every((i) => i.complete && i.naturalWidth > 0)",
+        # 数着有 4 张画好的：对话框还没出来时一张都没有，「都画好了」也成立
+        "() => [...document.querySelectorAll('.import-dialog .export-thumb-image')]"
+        ".filter((i) => i.complete && i.naturalWidth > 0).length >= 4",
         timeout=20000,
     )
     problems += check(page, f"{size_name}-import")

@@ -501,16 +501,16 @@ def test_login_without_a_network(browser, start, github):
 # ------------------------------------------------------------------- 没有存下
 
 
+REFUSALS = [
+    (507, "full", "Mac 存储空间不足"),
+    (500, "unwritable", "无法存储反馈"),
+    (429, "too-many", "待提交的反馈已达 50 份"),
+]
+
+
 @pytest.mark.webkit
 @pytest.mark.parametrize("device", [mac, ipad])
-@pytest.mark.parametrize(
-    ("status", "reason", "says"),
-    [
-        (507, "full", "Mac 存储空间不足"),
-        (500, "unwritable", "无法存储反馈"),
-        (429, "too-many", "待提交的反馈已达 50 份"),
-    ],
-)
+@pytest.mark.parametrize(("status", "reason", "says"), REFUSALS)
 def test_when_the_mac_cannot_save_it_the_window_stays(browser, start, github, device, status, reason, says):
     page = device(browser, start().port)
     page.route("**/api/feedback?*", lambda route: route.fulfill(status=status, json={"error": reason}))

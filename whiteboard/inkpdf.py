@@ -586,7 +586,7 @@ def page_box(page) -> Tuple[Tuple[float, float, float, float], bool]:
     /UserUnit 不看，pdfium 也不看。``tests/test_export_odd_pages.py`` 拿随机写坏的页面和 pdfium 逐个对。
 
     按这个规则什么都看不到的页（CropBox 整个在 MediaBox 外面），或者大得没法放的页，和别的阅读器一样
-    改成显示整个 MediaBox，再不行就是 Letter。屏幕那边在 ``docs.open_page`` 里做同样的事。
+    改成显示整个 MediaBox，再不行就是 Letter。屏幕那边在 ``docworker.open_page`` 里做同样的事。
     """
     media = _box(page, "/MediaBox") or DEFAULT_BOX
     crop = _box(page, "/CropBox") or media
