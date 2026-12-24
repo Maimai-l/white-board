@@ -17,6 +17,13 @@ const finished = (tx) => new Promise((resolve, reject) => {
   tx.onerror = tx.onabort = () => reject(tx.error || new Error("没有存下"));
 });
 
+/**
+ * 文字里有半个表情（落单的代理项）时，``JSON.stringify`` 把它写成 ``\ud83d`` 这样的转义，App 的 JSONSerialization
+ * 不认，整段都读不了，同一个地址下别的笔迹也搬不成。换成 U+FFFD，Mac 收到了也是这样换（inksync 的 models.py）。
+ * 成对的不写成转义，不会碰到。和 util.js 的 ``whole`` 一样，这里是空白页，不能 import。
+ */
+const whole = (json) => json.replace(/\\(?:u[dD][89a-fA-F][0-9a-fA-F]{2}|[^])/g, (one) => (one.length > 2 ? "\\ufffd" : one));
+
 const has = async (database) => (await indexedDB.databases()).some(({ name }) => name === database);
 
 async function open(create) {
@@ -132,4 +139,4 @@ const steps = {
   },
 };
 
-return JSON.stringify(await steps[step](JSON.parse(input)));
+return whole(JSON.stringify(await steps[step](JSON.parse(input))));

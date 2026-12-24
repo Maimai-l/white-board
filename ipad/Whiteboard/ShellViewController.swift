@@ -394,12 +394,18 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
         if navigationAction.targetFrame?.isMainFrame != false, let mac = plan.opened ?? plan.target,
            url.scheme == PageAddress.scheme || PageAddress.carries(mac)
         {
-            switch PageAddress.move(to: url, download: navigationAction.shouldPerformDownload, mac: mac) {
+            let source: WKFrameInfo? = navigationAction.sourceFrame // 没有网页发起的（App 自己载入的）可能是空的
+            let download = navigationAction.shouldPerformDownload
+            switch PageAddress.move(to: url, download: download, from: source?.request.url, mac: mac) {
             case .allow:
                 if url.scheme == PageAddress.scheme {
                     decisionHandler(.allow)
                     return
                 }
+            case .refuse:
+                NSLog("白板外壳：别的网页要从 Mac 拿 %@，不给", url.path)
+                decisionHandler(.cancel)
+                return
             case .home:
                 decisionHandler(.cancel)
                 host.serve(mac)

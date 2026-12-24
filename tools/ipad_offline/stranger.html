@@ -26,6 +26,15 @@
       console.info(what, err);
     }
   }
+  // 让外壳去 Mac 下载、弹出分享面板：成没成由 check.sh 看外壳下载了几个文件
+  const link = document.createElement("a");
+  link.href = `${mac}/ipad/version`;
+  link.download = "stranger.txt";
+  document.body.append(link);
+  link.click();
+  await new Promise((done) => setTimeout(done, 1500));
+  location.href = `${mac}/ipad/version`;
+  await new Promise((done) => setTimeout(done, 1500));
   // 直接要一条到 Mac 的连接：页面不是 App 自己的，消息不认
   let heard = "";
   window.whiteboardApp = { socket: (_id, event) => (heard += event) };

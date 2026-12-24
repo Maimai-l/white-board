@@ -73,8 +73,7 @@ async function macAnswers() {
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), 3000);
   try {
-    // App 自己带的页面：别的文件都在 App 里，这一个要问到 Mac
-    return (await fetch(appHost() ? "/ipad/version" : "/inksync/version.js", { cache: "no-store", signal: abort.signal })).ok;
+    return (await fetch("/inksync/version.js", { cache: "no-store", signal: abort.signal })).ok;
   } catch (err) {
     console.warn("macAnswers Mac 没有回音", err);
     return false;
@@ -256,10 +255,18 @@ class App extends InkPad {
 
   /** 要 Mac 来做的事（换白板、新建、删除）发给它；没连着就说出来，不让点了没有反应。 */
   askMac(msg) {
-    if (this.net.send(msg)) return true;
+    if (this.net.send(msg)) {
+      if (this.away) this.away.asks(msg);
+      return true;
+    }
     this.sayMacIsLost();
     this.net.connect();
     return false;
+  }
+
+  /** iPad App 离线时换过白板：Mac 换过来之前停在正写着的这块（away.js）。 */
+  staysHere(msg) {
+    return !!this.away && this.away.stays(msg);
   }
 
   /** 白板应用的扩展消息：白板列表（也随快照一起来）和权限。 */
@@ -1204,8 +1211,8 @@ async function start() {
   const boot = window.whiteboardBoot;
   boot.waiting = true;
   if (!(await partsSettled)) forgetReload();
-  else if (!(await macAnswers())) {
-    // 不是模块坏了，是 Mac 在这中间没了：和核心的文件取不到一样处理
+  else if (!appHost() && !(await macAnswers())) {
+    // 不是模块坏了，是 Mac 在这中间没了：和核心的文件取不到一样处理。App 自己带的页面不从 Mac 来，和它没关系
     boot.failed();
     return;
   } else if (reloadOnce()) return;

@@ -16,7 +16,7 @@
 // 每个库最多保留 MAX_BOARDS 块白板的内容，超出时删掉最久没用的；待发队列里还有
 // 它的操作的白板不删。
 
-import { uid } from "./util.js";
+import { retried, uid } from "./util.js";
 
 const STORE = "kv";
 const OP = "op:";
@@ -233,8 +233,11 @@ export class Cache {
     const before = (await this.get("pending")) || [];
     let items = [];
     try {
-      const store = await this._tx("readonly");
-      if (store) items = await idbRequest(store.getAll(IDBKeyRange.bound(OP, `${OP}\uffff`)));
+      const read = async () => {
+        const store = await this._tx("readonly");
+        return store ? idbRequest(store.getAll(IDBKeyRange.bound(OP, `${OP}\uffff`))) : [];
+      };
+      items = await retried(read, () => this._forget()); // iPad 上连着库的那条连接会坏：重新打开
     } catch (err) {
       console.warn("cache.loadOps 读不出没送到的操作", err);
     }

@@ -641,7 +641,17 @@ The origin of the page is `wbapp:`, so the Mac would refuse its own WebSocket as
 
 A Mac that was never connected is first asked for `/ipad/version`; the page opens only if it answers, otherwise "Mac not found" appears as in section 4.1. A Mac that was connected before opens at once, without waiting. While there is no connection, the shell looks for the same host name with Bonjour and uses the new port if it changed; the page is not reloaded. When the Mac is asleep, a connection neither fails nor closes, so the shell cannot tell. The page gives up after its own time limits (`net.js`) and tells the shell, which then treats the Mac as away and answers the page images and covers it was waiting for from the stored ones and fails the other pending `GET` requests, so the page does not wait for them.
 
-The shell also opens pages of other services and apps. Requests are forwarded to the Mac without an `Origin`, so the Mac cannot tell who sent them, and the shell checks instead (`PageAddress.trusts`): the open page must be `wbapp://<host>/` for the current Mac, and the `Origin` must be missing or the same. Only then is a request forwarded, or the undelivered operations given out. Messages that ask for a WebSocket are checked in the same way, so while switching to another Mac the previous page cannot connect to the new one.
+The shell also opens pages of other services and apps. Requests are forwarded to the Mac without an `Origin`, so the Mac cannot tell who sent them, and the shell checks instead (`PageAddress.trusts`): the open page must be `wbapp://<host>/` for the current Mac, and the `Origin` must be missing or the same. Only then is a request forwarded, or the undelivered operations given out. Messages that ask for a WebSocket are checked in the same way, so while switching to another Mac the previous page cannot connect to the new one. Only the bundled page can make the shell download a file (`PageAddress.move`). From any other page, a `wbapp:` address leads back to the bundled page and nowhere else.
+
+If the board was switched while the Mac was away, the Mac first sends its own current board after connecting. The page does not show it. It stays on the board being written on and asks the Mac to switch (`staysHere` in `pad.js`, `away.js`). Everything written meanwhile goes to this board. The switch is remembered in `localStorage`, so it still counts after the app is reopened.
+
+| While waiting for the Mac to switch | What happens |
+|---|---|
+| The board was deleted on the Mac, or this device may not switch boards | No waiting. The Mac's current board is shown. Undelivered operations are sent as usual. |
+| The connection is lost again | The page stays on the board and asks again after the next connection. |
+| The user picks another board or creates one | That board is shown when it arrives. |
+| Another device switches boards too | Not followed. The Mac switches to this board next, and both end up the same. |
+| No switch after 8 seconds | This is logged and the Mac's current board is shown. |
 
 ### 13.3 Where undelivered operations are kept
 
@@ -659,9 +669,9 @@ Invariants:
 1. **When the Mac has it.** An `ack` for the operation arrived, or the `applied` list of a full snapshot contains its id (`cid`). Having been sent, a closed connection or a closed page does not count.
 2. **Written first, removed last.** Both copies are written when the operation enters the outbox and removed only after confirmation. An unconfirmed operation stays and is sent again each time the page opens.
 3. **Sending again adds nothing.** On opening, the two copies are merged by `cid`. The server also applies each `cid` once, however often it arrives.
-4. **The file only grows at the end.** One line per change, `{"put": [operation…]}` or `{"drop": [cid…]}`, with a newline before and after, followed by `fsync`. If the power fails halfway, only that line is damaged. It is skipped when reading, and later lines are not joined to it.
+4. **The file only grows at the end.** One line per change, `{"put": [operation…]}` or `{"drop": [cid…]}`, with a newline before and after, followed by `fsync`. Half of an emoji in a text (a lone surrogate) is replaced with U+FFFD, because Swift's `JSONSerialization` cannot read a line that contains one. The Mac replaces it in the same way. If the power fails halfway, only that line is damaged. It is skipped when reading, and later lines are not joined to it.
 5. **A rewrite replaces the file.** After 300 removed operations the file is rewritten: `.new` is written and synced, then renamed over the old one, so a complete file exists at every moment. If some lines could not be read, the old file is kept as `.bad-<time>`; until that has succeeded, every later rewrite asks for it again.
-6. **No rewrite and no removal before a read.** While the file has not been read, it is only appended to. While what was left from last time is not back in the outbox, nothing is removed from the file for being absent from the outbox.
+6. **No rewrite and no removal before a read.** A failed read is tried again after 0.1 and 0.4 seconds. While the file has not been read, it is only appended to. While what was left from last time is not back in the outbox, nothing is removed from the file for being absent from the outbox.
 7. **A failed write is made up for.** If the file cannot be written, for example because the disk is full, this is logged and the next write rewrites the whole file. The page's copy is not affected.
 8. **Copies from different moments do not conflict.** When steps are merged into one, the merged ids are listed in `covers`. If one copy has the merged step and the other still has the separate ones, the merged step is used and the old ones do not return to the outbox.
 9. **Removal is stated.** Whenever the page removes operations from the file, it lists them in `drop` in the message. An operation that is not in the file and was never listed is treated as lost during the move and is appended again (section 13.5).

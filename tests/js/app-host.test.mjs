@@ -112,6 +112,25 @@ test("文件读不出来时只往后加，不拿不全的盖掉它", async () =>
   assert.deepEqual(await reopen(), ["old"]);
 });
 
+test("文件一时读不出来：过一会儿再读，不当成没有", async () => {
+  file = `${JSON.stringify({ put: [item("old")] })}\n`;
+  const { fetch } = globalThis;
+  let broken = 2;
+  globalThis.fetch = async (...args) => (broken-- > 0 ? new Response("", { status: 500 }) : fetch(...args));
+  assert.deepEqual(await reopen(), ["old"]);
+  assert.equal(failures.length, 0);
+});
+
+test("文字里有半个表情：文件里换成 U+FFFD，App 的 JSON 才读得了", async () => {
+  const keeper = fresh();
+  await keeper.load();
+  const text = "半\ud83d 整😀 \\ud83d \udc00";
+  keeper.write([{ ...item("1"), op: { op: "add", strokes: [{ x: text }] } }], []);
+  assert.doesNotMatch(file, /[^\\](\\\\)*\\ud[89a-f]/i);
+  const [kept] = await fresh().load();
+  assert.equal(kept.op.strokes[0].x, "半\ufffd 整😀 \\ud83d \ufffd");
+});
+
 test("读的时候写的几笔不会被读出来的盖掉", async () => {
   file = `${JSON.stringify({ put: [item("old")] })}\n`;
   const keeper = fresh();

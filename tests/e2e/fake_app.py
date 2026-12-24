@@ -74,6 +74,9 @@ class FakeApp:
         self.posts = []  # 页面 POST 过来、转给 Mac 的：(路径, 类型, 内容)
         self.asked = []  # 转给 Mac 的 GET
         self.port = 0
+        self.lines = []  # 现在的每条连接：(页面那头, Mac 那头)
+        self.sent = []  # 页面发给 Mac 的每条消息是哪一种，按先后
+        self.withheld = None  # 压着不转给 Mac 的消息：(哪一种, [(Mac 那头, 内容)…])
         self._ready = threading.Event()
         self._loop = asyncio.new_event_loop()
         self._thread = threading.Thread(target=self._run, name="fake-app", daemon=True)
@@ -103,6 +106,40 @@ class FakeApp:
             for cid in change.get("drop", []):
                 found.pop(cid, None)
         return list(found.values())
+
+    def withhold(self, kind):
+        """从现在起，页面发给 Mac 的 ``kind`` 消息压着不转：Mac 答得慢，或者一直没有回应。"""
+        self.withheld = (kind, [])
+
+    def lose_mac(self):
+        """Mac 还开着，但这台 iPad 找不到它了（离开了家里的 Wi-Fi）。返回让它回来的函数。"""
+        port, self.mac_port = self.mac_port, 1  # 没有服务用 1 号端口
+        self.cut()
+
+        def back():
+            self.mac_port = port
+
+        return back
+
+    def let_go(self):
+        """压着的现在都转给 Mac。"""
+        _, held = self.withheld
+        self.withheld = None
+
+        async def send():
+            for mac, text in held:
+                await mac.send_str(text)
+
+        asyncio.run_coroutine_threadsafe(send(), self._loop).result(10)
+
+    def cut(self):
+        """现在的连接都断开，页面会再连。"""
+
+        async def close():
+            for page, _ in list(self.lines):
+                await page.close()
+
+        asyncio.run_coroutine_threadsafe(close(), self._loop).result(10)
 
     def stop(self):
         self._loop.call_soon_threadsafe(self._loop.stop)
@@ -200,16 +237,26 @@ class FakeApp:
         page = web.WebSocketResponse(max_msg_size=0)
         await page.prepare(request)
 
+        self.lines.append((page, mac))
+
         async def pump(source, target):
             async for message in source:
-                if message.type == aiohttp.WSMsgType.TEXT:
-                    await target.send_str(message.data)
+                if message.type != aiohttp.WSMsgType.TEXT:
+                    continue
+                if target is mac:
+                    kind = json.loads(message.data).get("t")
+                    self.sent.append(kind)
+                    if self.withheld and kind == self.withheld[0]:
+                        self.withheld[1].append((mac, message.data))
+                        continue
+                await target.send_str(message.data)
 
         ways = [asyncio.ensure_future(pump(page, mac)), asyncio.ensure_future(pump(mac, page))]
         await asyncio.wait(ways, return_when=asyncio.FIRST_COMPLETED)
         for way in ways:
             way.cancel()
         await asyncio.gather(*ways, return_exceptions=True)
+        self.lines.remove((page, mac))
         await mac.close()
         await page.close()
         return page

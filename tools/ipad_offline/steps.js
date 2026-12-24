@@ -55,6 +55,7 @@ async function write(n, x) {
   for (let i = 0; i < n; i += 1) await stroke(x, 120 + (i % 20) * 28);
   await until(`写上 ${n} 笔`, () => count() === before + n);
 }
+const say = (text) => webkit.messageHandlers.whiteboard.postMessage({ type: "say", text });
 const kind = () => (window.whiteboardApp ? "自己带的页面" : "Mac 的页面");
 const saved = async () => {
   pad.persist();
@@ -136,9 +137,16 @@ const steps = {
    */
   async covers() {
     await sent();
-    return steps.asleep();
+    return steps.library();
   },
+  /** 睡着时发出去的一张封面，断了线也不能不管它：Mac 醒来要收到，外壳要说收到了（check.sh 等 POST 200）。 */
   async asleep() {
+    const { postFile } = await import("/inksync/app-host.js");
+    const blob = await new Promise((done) => document.querySelector("#base").toBlob(done));
+    postFile(`/api/thumb/${a}`, blob).then((answer) => say(`POST ${answer.status}`), (err) => say(`POST 没送到 ${err}`));
+    return steps.library();
+  },
+  async library() {
     await until("看过的白板", () => count() > 0, 5000);
     await pad.ui.openBoards();
     for (const id of [a, b]) {
@@ -187,7 +195,7 @@ const steps = {
     return `${pad.state.id} ${count()}`;
   },
 
-  /** 在 Mac 的页面里（和升级之前一样）：连着写两笔，等 Mac 没了再写五笔。 */
+  /** 在 Mac 的页面里（和升级之前一样）：连着写两笔，等 Mac 没了再写五笔，加一个文字里有半个表情的文字框。 */
   async before() {
     if (window.whiteboardApp) throw new Error("这应该是 Mac 的页面");
     await until("连上 Mac", () => pad.net.joined);
@@ -195,9 +203,11 @@ const steps = {
     await write(2, 80);
     await sent();
     await saved();
-    webkit.messageHandlers.whiteboard.postMessage({ type: "say", text: `BOARD ${board}` });
+    say(`BOARD ${board}`);
     await until("Mac 关了", () => !pad.net.joined, 40000);
     await write(5, 300);
+    const text = { id: `half-${Date.now()}`, tool: "text", x: "半\ud83d", p: [500, 100, 0, 640, 140, 0], color: "#000000", w: 3, fs: 18 };
+    pad.insertStrokes([text]);
     await saved();
     return "写了";
   },

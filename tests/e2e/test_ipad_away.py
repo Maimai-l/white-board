@@ -13,13 +13,17 @@ import time
 
 import pytest
 from PIL import Image
+from playwright.sync_api import Error
 
 from e2e.fake_app import ROOT, FakeApp
 from e2e.support import (
     IPAD_UA,
     LIBRARY,
+    board_menu,
     draw,
+    fire,
     gone,
+    menu_pick,
     new_board,
     new_page,
     open_gallery,
@@ -119,6 +123,27 @@ def leave(page, killed=False):
     return context
 
 
+def store(context, app, code, value=None):
+    """没有打开白板的时候看、改 App 网页的库：``code`` 里 ``kv()`` 是那张表，``wait`` 等一个请求。"""
+    page = context.new_page()
+    page.goto(app.url.replace("/?role=ipad", "/inksync/version.js"))  # 同一个来源、不跑页面
+    found = page.evaluate(
+        """async ([code, value]) => {
+          const wait = (r) => new Promise((ok, bad) => { r.onsuccess = () => ok(r.result); r.onerror = () => bad(r.error); });
+          const db = await wait(indexedDB.open("inksync:"));
+          const kv = () => db.transaction("kv", "readwrite").objectStore("kv");
+          const run = new (async () => {}).constructor("kv", "wait", "value", code);
+          const found = await run(kv, wait, value);
+          await wait(kv().count()); // 前面写的都落下了才轮到它
+          db.close();
+          return found ?? null;
+        }""",
+        [code, value],
+    )
+    page.close()
+    return found
+
+
 @pytest.fixture
 def away(browser, make_server, make_app):
     """iPad 连着 Mac 看过两块白板、各写了两笔，然后 Mac 关了。返回 (App, iPad 的页面, 两块白板的编号, Mac 的端口)。"""
@@ -177,18 +202,7 @@ def test_a_crash_right_after_switching_boards_still_opens_something(browser, awa
     """刚换到一块、内容还没存下就没了：再打开时是再前面那块，不是一片空白。"""
     app, page, (first, second), _ = away
     context = leave(page)
-    page = context.new_page()
-    page.goto(app.url.replace("/?role=ipad", "/_app/unsent"))  # 同一个来源、不跑页面
-    page.evaluate(
-        """async (id) => {
-          const wait = (r) => new Promise((ok, bad) => { r.onsuccess = () => ok(r.result); r.onerror = () => bad(r.error); });
-          const db = await wait(indexedDB.open("inksync:"));
-          await wait(db.transaction("kv", "readwrite").objectStore("kv").delete(`board:${id}`));
-          db.close();
-        }""",
-        second,
-    )
-    page.close()
+    store(context, app, "await wait(kv().delete(value))", f"board:{second}")
     page = open_app(browser, app, context=context, online=False)
     page.wait_for_function("(id) => __t.board() && __t.board().id === id", arg=first)
     lines(page, 1, x=500)
@@ -210,6 +224,308 @@ def test_ink_on_two_boards_reaches_both(browser, away, make_server):
     pick_and_wait(page, second)
     wait_strokes(page, 5)
     wait_strokes(mac, 5)
+
+
+def test_ink_finished_while_another_device_switches_can_be_seen_away_from_the_mac(browser, make_server, make_app):
+    """正写着一笔，别的设备换了白板；写完跟着换过去。之后 Mac 不在：换回来，那一笔看得到。"""
+    server = make_server()
+    app = make_app(server.port)
+    page = open_app(browser, app)
+    mac = open_mac(browser, server.port)
+    first = new_board(mac, "大白板")
+    page.wait_for_function("(id) => __t.board().id === id", arg=first)
+    fire(page, "down", 200, 200)
+    fire(page, "move", 260, 210)
+    second = new_board(mac, "大白板")
+    page.wait_for_function("() => __t.messagesHeld() > 0")
+    fire(page, "move", 320, 200)
+    fire(page, "up", 320, 200, pressure=0)
+    page.wait_for_function("(id) => __t.board().id === id", arg=second)
+    wait_delivered(page)
+    server.stop()
+    page.wait_for_function("() => __t.offline()")
+    pick_and_wait(page, first)
+    wait_strokes(page, 1)
+
+
+def test_ink_another_device_erased_meanwhile_does_not_come_back(browser, make_server, make_app):
+    """这台还记着没送到的一笔其实送到过，后来在 Mac 上删了。离线时换到那块又贴了出来：连上以后没有它。"""
+    server = make_server()
+    app = make_app(server.port)
+    page = open_app(browser, app)
+    first = new_board(page, "大白板")
+    lines(page, 2)
+    wait_delivered(page)
+    back = app.lose_mac()
+    page.wait_for_function("() => __t.offline()")
+    lines(page, 1, x=500)
+    left = app.unsent()
+    back()
+    wait_online(page)
+    wait_delivered(page)
+    mac = open_mac(browser, server.port)
+    wait_strokes(mac, 3)
+    mac.evaluate("(ids) => __t.removeStrokes(ids)", [left[0]["op"]["strokes"][0]["id"]])
+    wait_strokes(page, 2)
+    new_board(page, "大白板")
+    lines(page, 1)
+    wait_delivered(page)
+    all_confirmed(app)
+
+    back = app.lose_mac()
+    page.wait_for_function("() => __t.offline()")
+    context = leave(page)
+    with app.kept.open("a", encoding="utf-8") as kept:  # 回执到了、还没来得及从文件里删就没了
+        kept.write("\n" + json.dumps({"put": left}) + "\n")
+    page = open_app(browser, app, context=context, online=False)
+    pick_and_wait(page, first)
+    wait_strokes(page, 3)
+    mac.evaluate("(id) => __t.chooseBoard(id)", first)
+    mac.wait_for_function("(id) => __t.board().id === id", arg=first)
+    back()
+    wait_online(page)
+    wait_strokes(page, 2)
+    assert mac.evaluate("() => __t.strokeCount()") == 2
+
+
+def test_ink_not_yet_saved_with_its_board_shows_when_switching_to_it(browser, away):
+    """写完就没了，白板的内容没来得及存，只记下了没送到的那几笔。之后离线换到那块：那几笔也在。"""
+    app, page, (first, second), _ = away
+    pick_and_wait(page, first)
+    before = page.evaluate("() => __t.strokeCount()")
+    context = leave(page)
+    old = store(context, app, "return wait(kv().get(value))", f"board:{first}")
+    page = open_app(browser, app, context=context, online=False)
+    lines(page, 2, x=500)
+    pick_and_wait(page, second)
+    context = leave(page)
+    store(context, app, "await wait(kv().put(value[1], value[0]))", [f"board:{first}", old])
+    page = open_app(browser, app, context=context, online=False)
+    assert page.evaluate(BOARD) == second
+    pick_and_wait(page, first)
+    wait_strokes(page, before + 2)
+
+
+def test_a_broken_part_does_not_stop_the_app_away_from_the_mac(browser, away):
+    """自己带的页面里有一部分载入不了：不说成找不到 Mac，白板照样打得开、写得了。"""
+    app, page, (_, second), _ = away
+    context = leave(page)
+    context.route("**/static/js/ruler-view.js", lambda route: route.abort())
+    page = open_app(browser, app, context=context, online=False)
+    assert page.evaluate(BOARD) == second
+    assert not page.locator("#mac-lost").count()
+    lines(page, 1, x=500)
+
+
+def test_unsent_ink_is_read_again_when_the_store_fails_once(browser, make_server, make_app):
+    """打开时网页的库一时读不出来：过一会儿再读，没送到的照样送到，不等到下次打开。"""
+    server = make_server()
+    page = new_page(browser, user_agent=IPAD_UA, touch=True)
+    prepare(page)
+    page.goto(f"http://127.0.0.1:{server.port}/?role=ipad&home=1")
+    wait_online(page)
+    new_board(page, "大白板")
+    wait_delivered(page)
+    server.stop()
+    page.wait_for_function("() => __t.offline()")
+    lines(page, 3)
+    context = leave(page)
+    make_server(port=server.port)
+    context.add_init_script(
+        """(() => {
+          const { getAll } = IDBObjectStore.prototype;
+          let broken = 1;
+          IDBObjectStore.prototype.getAll = function (range) {
+            if (range && range.lower === "op:" && broken-- > 0) throw new DOMException("Connection to Indexed Database server lost", "UnknownError");
+            return getAll.apply(this, arguments);
+          };
+        })();"""
+    )
+    page = context.new_page()
+    prepare(page)
+    page.goto(f"http://127.0.0.1:{server.port}/?role=ipad&home=1")
+    wait_online(page)
+    wait_delivered(page)
+    wait_strokes(open_mac(browser, server.port), 3)
+
+
+@pytest.fixture
+def switched(browser, away, make_server):
+    """离线时换到了第一块、写了一笔，Mac 上开着的还是第二块。返回 (App, iPad 的页面, 两块白板, 让 Mac 回来)。
+
+    两块上原来各有两笔。
+    """
+    app, page, boards, port = away
+    pick_and_wait(page, boards[0])
+    lines(page, 1, x=500)
+
+    def back(withhold=True):
+        if withhold:
+            app.withhold("sel")
+        make_server(port=port)
+        page.wait_for_function("() => __t.joined()", timeout=15_000)
+        return open_mac(browser, port)
+
+    return app, page, boards, back
+
+
+def counts(page, boards):
+    """在 Mac 上依次打开这几块，各有几笔（都不能重复）。"""
+    found = []
+    for board in boards:
+        if page.evaluate(BOARD) != board:
+            page.evaluate("(id) => __t.chooseBoard(id)", board)
+            page.wait_for_function("(id) => __t.board().id === id", arg=board)
+        assert len(set(ids(page))) == len(ids(page))
+        found.append(len(ids(page)))
+    return found
+
+
+def shown(page):
+    """从现在起记下画面上换过哪几块，``page.evaluate("window.shown")`` 取。"""
+    page.evaluate(
+        """() => {
+          window.shown = [__t.board().id];
+          const look = () => {
+            if (shown.at(-1) !== __t.board().id) shown.push(__t.board().id);
+            requestAnimationFrame(look);
+          };
+          look();
+        }"""
+    )
+
+
+def test_ink_written_while_the_mac_catches_up_stays_on_the_board_in_view(switched):
+    """离线时换过白板，Mac 回来时先给它自己那块：不显示，写的都留在正看着的这块上，Mac 换过来。"""
+    app, page, (first, second), back = switched
+    shown(page)
+    mac = back()
+    assert mac.evaluate(BOARD) == second
+    app.sent.clear()
+    lines(page, 3, x=700)
+    # 别人在 Mac 那块上写的不画到这块上，这里正写着的也不画到那块上
+    mac.evaluate("() => { __t.fire('pointerdown', 300, 300); __t.fire('pointermove', 340, 320); }")
+    mac.wait_for_function("() => __t.writing()")
+    lines(page, 1, x=850)
+    assert "live" not in app.sent and page.evaluate("() => __t.othersWriting()") == 0
+    mac.evaluate("() => __t.fire('pointerup', 340, 320)")
+    app.let_go()
+    mac.wait_for_function("(id) => __t.board().id === id", arg=first)
+    lines(page, 2, x=300)
+    wait_delivered(page)
+    assert page.evaluate("window.shown") == [first]
+    wait_strokes(mac, 9)
+    assert counts(mac, (first, second)) == [9, 3]
+
+
+def test_reopening_the_app_keeps_the_board_picked_away_from_the_mac(browser, switched, make_server):
+    """离线时换过白板，App 又重新打开过，Mac 才回来：还是那一块。"""
+    app, page, (first, second), back = switched
+    page = open_app(browser, app, context=leave(page), online=False)
+    assert page.evaluate(BOARD) == first
+    shown(page)
+    make_server(port=app.mac_port)
+    page.wait_for_function("() => __t.joined()", timeout=15_000)
+    mac = open_mac(browser, app.mac_port)
+    mac.wait_for_function("(id) => __t.board().id === id", arg=first)
+    lines(page, 1, x=700)
+    wait_delivered(page)
+    assert page.evaluate("window.shown") == [first]
+    assert counts(mac, (first, second)) == [4, 2]
+    # 换好了就不再算数：Mac 之后换到哪块，这里再打开就是哪块
+    context = leave(page)
+    mac.wait_for_function("(id) => __t.board().id === id", arg=second)
+    page = open_app(browser, app, context=context)
+    page.wait_for_function("(id) => __t.board().id === id", arg=second)
+
+
+def test_losing_the_mac_again_while_it_catches_up(switched):
+    app, page, (first, second), back = switched
+    shown(page)
+    mac = back()
+    lines(page, 1, x=700)
+    app.withheld = None  # 压着的那条跟着旧的连接没了
+    app.cut()
+    lines(page, 1, x=850)
+    mac.wait_for_function("(id) => __t.board().id === id", arg=first)
+    wait_delivered(page)
+    assert page.evaluate("window.shown") == [first]
+    assert counts(mac, (first, second)) == [5, 2]
+
+
+def test_another_device_switches_while_the_mac_catches_up(switched):
+    app, page, (first, second), back = switched
+    shown(page)
+    mac = back()
+    third = new_board(mac, "大白板")
+    lines(page, 1, x=700)
+    app.let_go()
+    mac.wait_for_function("(id) => __t.board().id === id", arg=first)
+    lines(page, 1, x=850)
+    wait_delivered(page)
+    assert page.evaluate("window.shown") == [first]
+    assert counts(mac, (first, second, third)) == [5, 2, 0]
+
+
+def test_picking_another_board_while_the_mac_catches_up(switched):
+    """等的时候自己又换了一块：那块来了就换过去，中间写的留在原来看着的那块。"""
+    app, page, (first, second), back = switched
+    shown(page)
+    mac = back()
+    third = new_board(mac, "大白板")
+    lines(page, 1, x=700)
+    pick(page, second)
+    end = time.monotonic() + 5
+    while app.sent.count("sel") < 2 and time.monotonic() < end:  # 停下来时已经请过一次，这是自己点的
+        page.wait_for_timeout(20)
+    assert app.sent.count("sel") == 2
+    app.let_go()
+    gone(page, ".gallery")
+    assert page.evaluate("window.shown") == [first, second]
+    lines(page, 1, x=850)
+    wait_delivered(page)
+    mac.wait_for_function("(id) => __t.board().id === id", arg=second)
+    assert counts(mac, (first, second, third)) == [4, 3, 0]
+
+
+def test_a_mac_that_never_switches_is_followed_in_the_end(switched):
+    """请 Mac 换白板一直没有回应：过一会儿显示 Mac 上那块，之前写的留在原来那块。"""
+    app, page, (first, second), back = switched
+    mac = back()
+    lines(page, 1, x=700)
+    page.wait_for_function("(id) => __t.board().id === id", arg=second, timeout=15_000)
+    wait_online(page)
+    lines(page, 1, x=850)
+    wait_delivered(page)
+    assert app.sent.count("sel") == 1
+    app.withheld = None
+    assert counts(mac, (first, second)) == [4, 3]
+
+
+def test_a_board_deleted_on_the_mac_meanwhile_is_not_waited_for(browser, switched, make_server):
+    """离线时换到的那块在 Mac 上已经移到回收站：马上显示 Mac 上那块，不停在这里等。"""
+    app, page, (first, second), back = switched
+    port, app.mac_port = app.mac_port, 1  # 这台 iPad 还不在同一个网络里
+    make_server(port=port)
+    mac = open_mac(browser, port)
+    open_gallery(mac)
+    board_menu(mac, first)
+    menu_pick(mac, "移到回收站")
+    gone(mac, f'.board-item[data-board="{first}"]')
+    app.mac_port = port
+    page.wait_for_function("(id) => __t.board().id === id", arg=second, timeout=8000)
+    wait_online(page)
+    assert "sel" not in app.sent
+
+
+def test_a_device_that_may_not_switch_boards_follows_the_mac(switched, monkeypatch):
+    """这台设备没有「管理白板」的权限（期间在 Mac 上关掉了）：显示 Mac 上那块。"""
+    app, page, (first, second), back = switched
+    monkeypatch.setattr("whiteboard.routes.access.granted", lambda request: ["export"])
+    back(withhold=False)
+    page.wait_for_function("(id) => __t.board().id === id", arg=second, timeout=5000)
+    assert "sel" not in app.sent
+    wait_delivered(page)
 
 
 def test_unsent_ink_survives_losing_the_web_storage(browser, away, make_server):
@@ -292,6 +608,49 @@ def test_ink_from_before_the_update_moves_over_once(browser, make_server, make_a
     wait_strokes(mac, 7)
     assert len(set(ids(mac))) == 7
     all_confirmed(app)
+
+
+def test_half_an_emoji_does_not_stop_the_move(browser, make_server):
+    """旧地址下的文字框里有半个表情（落单的代理项）：搬出来的换成 U+FFFD，整段 App 的 JSON 都读得了。"""
+    server = make_server()
+    page = browser.new_context().new_page()
+    page.goto(f"http://127.0.0.1:{server.port}/ipad/version")
+    page.evaluate(
+        r"""async () => {
+          const wait = (r) => new Promise((done) => { r.onsuccess = () => done(r.result); });
+          const open = indexedDB.open("inksync:", 1);
+          open.onupgradeneeded = () => open.result.createObjectStore("kv");
+          const store = (await wait(open)).transaction("kv", "readwrite").objectStore("kv");
+          const op = (x) => ({ op: "add", strokes: [{ id: "t", tool: "text", x }] });
+          store.put({ cid: "a", n: 1, board: "b", op: op("半\ud83d 整😀 \\ud83d") }, "op:a");
+          store.put({ meta: { id: "b", name: "\udc00" }, strokes: [] }, "board:b");
+          await wait(store.put("b", "last"));
+          localStorage.setItem("inksync:\ud83d", "\ud83d");
+        }"""
+    )
+    # Python 的 json 认落单的，App 的不认：看原文
+    code = (ROOT / "ipad/Whiteboard/move.js").read_text("utf-8")
+    run = "([code, step, input]) => new (async () => {}).constructor('step', 'input', code)(step, input)"
+    found = page.evaluate(run, [code, "look", "{}"])
+    json.dumps(json.loads(found), ensure_ascii=False).encode("utf-8")  # 有落单的就编不了
+    assert json.loads(found)["unsent"][0]["op"]["strokes"][0]["x"] == "半\ufffd 整😀 \\ud83d"
+    assert json.loads(found)["settings"] == {"inksync:\ufffd": "\ufffd"}
+    assert step(page, "read", {"key": "board:b"})["value"]["meta"]["name"] == "\ufffd"
+
+
+def test_ink_that_cannot_be_read_is_not_taken_for_none(browser, make_server):
+    """旧地址下页面关掉时留下的那几笔读不出来：说出来、不接着搬，不然删旧的时候就一起删了。"""
+    server = make_server()
+    page = browser.new_context().new_page()
+    page.goto(f"http://127.0.0.1:{server.port}/ipad/version")
+    page.evaluate(
+        """() => {
+          localStorage.setItem("whiteboard.tool", "pen");
+          localStorage.setItem("inksync:left:x", '[{"cid":"a"');
+        }"""
+    )
+    with pytest.raises(Error, match="inksync:left:x"):
+        step(page, "look")
 
 
 def blank(context, port):

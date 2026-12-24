@@ -247,15 +247,22 @@ func pageAddresses() {
     check(target("wbapp://studio.local/api/doc?name=%E5%9B%BE%2B1.png&folder=") == .mac("/api/doc?name=%E5%9B%BE%2B1.png&folder="), "转给 Mac 的原样带着参数")
 
     let at = MacAddress(host: "studio.local", port: 8848)!
-    let move = { (text: String, download: Bool) in Page.move(to: URL(string: text)!, download: download, mac: at) }
+    let own = URL(string: "wbapp://studio.local/?role=ipad")!
+    let move = { (text: String, download: Bool) in Page.move(to: URL(string: text)!, download: download, from: own, mac: at) }
     check(move("wbapp://studio.local/?role=ipad", false) == .allow, "自己的页面")
     check(move("wbapp://studio.local/apps/qb/", false) == .mac("/apps/qb/"), "应用的页面从 Mac 来")
     check(move("wbapp://studio.local/profile.mobileconfig", false) == .download("/profile.mobileconfig"), "描述文件")
     check(move("http://studio.local:8848/?home=1", false) == .home, "从应用回白板")
     check(move("http://studio.local:8848/apps/qb/", false) == .allow, "应用里面")
     check(move("http://air.local:8848/", false) == .allow, "别的 Mac")
+    for from in ["http://studio.local:8900/", "wbapp://air.local/", nil] { // 别的网页让外壳弹出下载
+        let stray = { (path: String, download: Bool) in
+            Page.move(to: URL(string: "wbapp://studio.local\(path)")!, download: download, from: from.flatMap(URL.init(string:)), mac: at)
+        }
+        check(stray("/api/export/1?format=pdf", true) == .refuse && stray("/api/export/1", false) == .refuse, "\(from ?? "不知道哪个")网页要下载")
+        check(stray("/apps/qb/", false) == .refuse && stray("/?role=ipad", false) == .allow, "别的网页只能回自带的页面")
+    }
     check(!Page.carries(MacAddress(host: "a.local", port: 1, source: "qb", path: "/")!), "别的服务用它自己的页面")
-    let own = URL(string: "wbapp://studio.local/?role=ipad")!
     let trusts = { (document: String?, origin: String?) in
         Page.trusts(document: document.flatMap(URL.init(string:)), origin: origin, library: "studio.local")
     }

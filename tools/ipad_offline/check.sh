@@ -88,6 +88,7 @@ arrived() { # <白板> <几笔>
   [ "$got" = "$2 $2" ] || { say "没过：Mac 上的 $1 应该有 $2 笔、不重复，实际（总数、不重复的）是 $got"; exit 1; }
   say "  Mac 上 $1 有 $2 笔，没有重复"
 }
+downloads() { (cd "$(container)/tmp" && find . -path '*export-*' -type f -exec stat -f '%z' {} \; | sort -n | tr '\n' ' '); } # 每个多大
 container() { xcrun simctl get_app_container "$device" $id data; }
 
 if [ -z "${APP:-}" ]; then
@@ -142,7 +143,7 @@ check() { # <名字>
   start_mac
   local doc; doc=$(import_pdf)
   step 自带 "files $doc" "导出"
-  local got; got=$(cd "$(container)/tmp" && find . -path '*export-*' -type f -exec stat -f '%z' {} \; | sort -n | tr '\n' ' ')
+  local got; got=$(downloads)
   [ "$(wc -w <<<"$got")" -eq 2 ] && [ "${got%% *}" -eq 9 ] || { say "没过：应该下载到两个文件，实际大小是 $got"; exit 1; }
   say "  下载到两个文件，${got}字节"; quit
   step 自带 online "连着 Mac 写"; read -r first second <<<"$answer"; quit
@@ -155,14 +156,16 @@ check() { # <名字>
   heard STRANGER; stop_other
   grep -qa '^@@ STRANGER 成了 0 样' "$log" || { say "没过：$(grep -a '^@@ STRANGER' "$log")"; exit 1; }
   ! grep -rqa stranger "$data" || { say "没过：别的网页往 Mac 上导入了东西"; exit 1; }
-  say "  别的网页找不到 Mac"; quit
+  [ "$(downloads)" = "$got" ] || { say "没过：别的网页让外壳下载了东西，现在有 $(downloads)"; exit 1; }
+  grep -qa '别的网页要从 Mac 拿' "$log" || { say "没过：别的网页没有要过下载，这一步没有意义"; exit 1; }
+  say "  别的网页找不到 Mac，也不能让外壳下载"; quit
 
   # Mac 睡着：连得上，什么都不答
   step 自带 "covers $first $second" "白板库"; quit
   kill -STOP "$server"
   step 自带 "asleep $first $second" "Mac 睡着，没有回音"
   grep -qa '没有回音' "$log" || { say "没过：外壳不知道 Mac 没有回音"; exit 1; }
-  kill -CONT "$server"; quit
+  kill -CONT "$server"; heard 'POST 200'; say "  睡着时发的封面，醒来收到了"; quit
 
   stop_mac
   step 自带 "away $second $first" "Mac 不在，写 20 笔，换一块再写 3 笔"; quit
@@ -192,7 +195,7 @@ check() { # <名字>
   launch "Mac 的" before
   for _ in $(seq 1 120); do grep -qa '^@@ BOARD' "$log" && break; sleep .25; done
   local moved; moved=$(sed -nE 's/^@@ BOARD ([0-9a-z-]+).*/\1/p' "$log" | head -1); [ -n "$moved" ] || { tail -20 "$log"; exit 1; }
-  stop_mac; result "升级之前，Mac 不在时写 5 笔"; quit; port=$after
+  stop_mac; result "升级之前，Mac 不在时写 5 笔，和一个有半个表情的文字框"; quit; port=$after
 
   # 以前也用外壳打开过别的手写服务，那边也有没送到的：不搬、不删
   start_service; launch 刷题 "service 3 3"; heard SERVICE; stop_other; result "刷题页，服务不在时写 3 笔"; quit
@@ -210,12 +213,12 @@ check() { # <名字>
     grep -qa "^@@ STOPPED $point" "$log" || { say "没过：搬家没走到 $point"; tail -20 "$log"; exit 1; }
     kill_app
   done
-  step 自带 "again $moved 19" "升级之后，搬家搬到一半被结束过三次"; quit
+  step 自带 "again $moved 20" "升级之后，搬家搬到一半被结束过三次"; quit
   start_mac
   step 自带 back "搬过来的送到 Mac"; quit
-  arrived "$moved" 19
+  arrived "$moved" 20
   step 自带 back "再打开一次"; quit
-  arrived "$moved" 19
+  arrived "$moved" 20
   stop_mac; start_service
   step 刷题 "service 0 3" "刷题服务回来，那边写的还在、送到了"; quit; stop_other
   host=127.0.0.1

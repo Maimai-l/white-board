@@ -79,12 +79,16 @@ enum PageAddress {
         case mac(String)
         /// 从 Mac 下载，交给分享面板
         case download(String)
+        /// 别的网页要的，不做
+        case refuse
     }
 
-    /// 主页面要去 ``url``：放行，还是换一条路。
-    static func move(to url: URL, download: Bool, mac: MacAddress) -> Move {
+    /// 主页面要去 ``url``：放行，还是换一条路。``from`` 是要去的那个网页：外壳里也打开别的网页，只有自带的页面能借
+    /// 这个协议从 Mac 拿东西（见 ``trusts``），不然别的网页能让外壳弹出一次下载。
+    static func move(to url: URL, download: Bool, from: URL?, mac: MacAddress) -> Move {
         if url.scheme == scheme {
             guard case let .mac(path) = target(of: url), url.path != "/_app/index" else { return .allow }
+            guard trusts(document: from, origin: nil, library: library(mac.host)) else { return .refuse }
             return !download && path.hasPrefix("/apps/") ? .mac(path) : .download(path)
         }
         // 应用的页面里点「回到白板」：去的是 Mac 上的首页

@@ -8,7 +8,7 @@
 // App 在页面最前面放好 ``window.whiteboardApp = {mac: {host, port, name}}``。普通浏览器、旧外壳里没有它，
 // 这里的东西就都用不上，行为和以前一样。
 
-import { uid } from "./util.js";
+import { retried, uid, whole } from "./util.js";
 
 /** 页面是 App 自己带的时候是那个对象，否则是 null。 */
 export function appHost() {
@@ -147,13 +147,15 @@ export class Keeper {
     };
   }
 
-  /** 文件里没送到的。读不出来时是空的，之后只往后加，留着下次再读。 */
+  /** 文件里没送到的。读几次都不成时是空的，之后只往后加，留着下次再读。 */
   async load() {
     let text = "";
     try {
-      const response = await fetch("/_app/unsent", { cache: "no-store" });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      text = await response.text();
+      text = await retried(async () => {
+        const response = await fetch("/_app/unsent", { cache: "no-store" });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        return response.text();
+      });
     } catch (err) {
       console.error("app-host.Keeper.load 读不出 App 存的没送到的操作", err);
       this.onFail(String(err));
@@ -206,7 +208,7 @@ export class Keeper {
 
   _post(text, more) {
     try {
-      post({ type: "keep", text, ...more });
+      post({ type: "keep", text: whole(text), ...more }); // 有半个表情的话，App 搬家时整行都读不出来
     } catch (err) {
       console.error("app-host.Keeper 交不给 App", err);
       this.onFail(String(err));

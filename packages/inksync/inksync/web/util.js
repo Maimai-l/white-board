@@ -1,6 +1,7 @@
 // 通用小工具。
 
 export const TAU = Math.PI * 2;
+const RETRY_MS = [100, 400];
 
 export const clamp = (value, low, high) => (value < low ? low : value > high ? high : value);
 
@@ -34,6 +35,29 @@ export function debounce(fn, ms) {
     clearTimeout(timer);
     timer = setTimeout(() => fn(...args), ms);
   };
+}
+
+/**
+ * ``JSON.stringify`` 写出来的 ``json`` 里，落单的代理项（文字里有半个表情）换成 U+FFFD。它们是 ``\ud83d`` 这样的
+ * 转义，iPad App 的 JSONSerialization 不认，整段都读不了；Mac 收到了也是这样换（models.py）。
+ */
+export const whole = (json) =>
+  json.replace(/\\(?:u[dD][89a-fA-F][0-9a-fA-F]{2}|[^])/g, (one) => (one.length > 2 ? "\\ufffd" : one));
+
+/**
+ * 读存着的东西，读不成过一会儿再读：多半是一时的。都不成时抛最后一次的错。``again`` 每次重来之前调。
+ */
+export async function retried(read, again = () => {}) {
+  for (const wait of RETRY_MS) {
+    try {
+      return await read();
+    } catch (err) {
+      console.warn(`util.retried 没读出来，${wait} 毫秒后再读`, err);
+      await new Promise((done) => setTimeout(done, wait));
+      again();
+    }
+  }
+  return read();
 }
 
 /** 供 JSON / IndexedDB 使用：去掉缓存字段（Path2D 不可序列化）。 */

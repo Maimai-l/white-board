@@ -3,14 +3,21 @@
 //
 // 连着 Mac 时记下白板库的名单和这台设备的权限；连不上时用记着的画白板库，看过的白板（本机存着内容）
 // 照样换、照样写，没看过的变灰。
+//
+// 离线时换过白板的，连上之后请 Mac 也换过来。Mac 先给的是它自己那块：不画它，停在正写着的这块上，等 Mac 换好
+// （pad.js 的 staysHere）；不然这一会儿落的笔就写到另一块上去了。
 
 import { boardView } from "./boards.js";
 import { reportError } from "/inksync/report.js";
 
 const PERMS = "whiteboard.mac.perms";
 const LIST = "library"; // 在 inksync 的缓存库里：{boards, folders}，和服务端发来的一样
+// 离线时换过白板、Mac 还没换过来。App 重新打开之后还要算数，所以存着
+const PICKED = "whiteboard.mac.picked";
 // 刚断开、刚打开页面时先等一下再变灰：多半一两秒就连上了
 const SETTLE_MS = 1000;
+// 请 Mac 换白板，等这么久没换就不等了，显示 Mac 上那块
+const STAY_MS = 8000;
 
 /**
  * 上次连着 Mac 时的权限清单，空格隔开。真正的拦截在服务端，这里只决定画不画那个入口。还没连过（刚从旧版升级
@@ -25,11 +32,22 @@ export function rememberedPerms() {
   }
 }
 
+function rememberedPick() {
+  try {
+    return localStorage.getItem(PICKED) !== null;
+  } catch (err) {
+    console.warn("away.rememberedPick 用不了 localStorage", err);
+    return false;
+  }
+}
+
 export class Away {
   constructor(app) {
     this.app = app;
     this.connected = false;
-    this.picked = null; // 连不上的时候换到了哪一块：连上之后请 Mac 也换过去
+    this.staying = rememberedPick(); // 连不上的时候换过白板：连上之后停在正显示的这块，请 Mac 换过来
+    this.asked = null; // 停着的时候又请 Mac 换到了哪一块：那块来了就换过去
+    this.stayTimer = 0;
     this.listed = false; // 这次打开已经收到过 Mac 的名单
     // 连着时哪块是当前的由 Mac 的名单说
     app.on("meta", () => {
@@ -61,6 +79,11 @@ export class Away {
     this.connected = connected;
     clearTimeout(this.timer);
     this.timer = 0;
+    if (!connected) {
+      // 等的时候又断了：还停在这块上，下次连上再请一次
+      clearTimeout(this.stayTimer);
+      this.asked = null;
+    }
     if (connected) this.back();
     else this.timer = setTimeout(() => this.dim(), SETTLE_MS);
   }
@@ -115,18 +138,63 @@ export class Away {
       this.listed = true;
       this.app.cache.set(LIST, { boards: msg.boards, folders: msg.folders || this.app.ui.folders || [] });
     }
-    if (msg.t !== "init" && msg.t !== "sync") return;
-    // 刚连上：Mac 给的是它现在的那块。连不上时在这里换过，就请它换到那一块
-    const { picked } = this;
-    this.picked = null;
-    if (!picked || picked === msg.board.id || !this.app.ui.may("manage")) return;
-    this.app.net.send({ t: "sel", board: picked });
+    if ((msg.t === "init" || msg.t === "sync" || msg.t === "switch") && !msg.passed) {
+      clearTimeout(this.stayTimer);
+      this.stay(null); // 显示的和 Mac 上是同一块了
+    }
+  }
+
+  /**
+   * Mac 给了另一块（``msg``），要不要停在正显示的这块上。刚连上时请 Mac 换过来；等的时候别的设备又换了一块也
+   * 不跟，Mac 接着就会换到这一块。这块在 Mac 上没了、或者这台设备不能换白板时（名单里只有 Mac 现在那块），不停。
+   */
+  stays(msg) {
+    if (!this.staying) return false;
+    const { net, state } = this.app;
+    const here = (msg.boards || []).map(boardView).some((board) => board.id === state.id && !board.trashed);
+    if (msg.board.id === this.asked || !here) {
+      this.stay(null);
+      return false;
+    }
+    if (msg.t === "switch") return true;
+    clearTimeout(this.stayTimer);
+    this.stayTimer = setTimeout(() => this.giveUp(), STAY_MS);
+    net.send({ t: "sel", board: state.id });
+    return true;
+  }
+
+  /** Mac 一直没有换过来：不等了，重新取它现在那块。 */
+  giveUp() {
+    if (!this.app.passing || !this.app.net.joined) return;
+    reportError("away.giveUp 请 Mac 换白板没有回应", { board: this.app.state.id });
+    this.stay(null);
+    this.app.resync();
+  }
+
+  /** 发给 Mac 的：停着的时候又要换白板、新建，那块来了要显示。 */
+  asks(msg) {
+    if (!this.staying) return;
+    if (msg.t === "sel") this.asked = msg.board;
+    if (msg.t === "newboard") this.stay(null);
+  }
+
+  /** 记下离线时换到了 ``board``；null 是不用再停着了。 */
+  stay(board) {
+    this.asked = null;
+    if (!board && !this.staying) return;
+    this.staying = !!board;
+    try {
+      if (board) localStorage.setItem(PICKED, board);
+      else localStorage.removeItem(PICKED);
+    } catch (err) {
+      console.warn("away.stay 记不下离线时换过白板", err);
+    }
   }
 
   /** 换到本机存着的一块。没存着返回 false。 */
   async open(id) {
     if (!(await this.app.openCached(id))) return false;
-    this.picked = id;
+    this.stay(id);
     return true;
   }
 }

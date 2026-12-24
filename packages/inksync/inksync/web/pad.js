@@ -222,6 +222,7 @@ export class InkPad {
     // iPad 外壳：在外壳里时 Pencil 的采样由外壳提供，见 shell.js
     if (options.shell !== false) connectShell(this);
 
+    this.passing = false; // 服务端给的是另一块，这里还停在原来那块上，见 staysHere
     this.unsaved = false; // 内容变了、还没存进缓存
     const saveSoon = debounce(() => this.persistWhenIdle(), SAVE_DEBOUNCE);
     this.saveCache = () => {
@@ -335,7 +336,7 @@ export class InkPad {
 
   /** 实时笔迹。已经被带到下一块白板了就不发：服务端会把它转给看着那一块的设备。 */
   sendLive(msg) {
-    if (!this.waiting) this.net.sendLive(msg);
+    if (!this.waiting && !this.passing) this.net.sendLive(msg);
   }
 
   /** 内容变了：写、擦、撤销、清空之后调用。 */
@@ -874,11 +875,31 @@ export class InkPad {
   receive(msg) {
     const snapshot = msg.t === "switch" || msg.t === "init" || msg.t === "sync";
     const next = snapshot && msg.board ? msg.board.id : null;
-    if (!this.waiting && next && this.state.id && next !== this.state.id && this.input.busy()) {
+    const other = !this.waiting && next && this.state.id && next !== this.state.id;
+    if (other && this.staysHere(msg)) {
+      this.passing = msg.passed = true;
+    } else if (other && this.input.busy()) {
       this.waiting = { queue: [], timer: setInterval(() => this.release(), 500) };
     }
     if (this.waiting) this.waiting.queue.push(msg);
     else this.onMessage(msg);
+  }
+
+  /**
+   * 服务端给了另一块白板（``msg``），这里要不要还停在正显示的这块上。宿主覆盖它：离线时换过白板的，先请服务端
+   * 也换过来（whiteboard 的 away.js）。返回 true 时那一块不画、不存，写的照样送到正显示的这块；宿主要保证
+   * 之后有结果：要么这块的内容来了，要么 ``resync``。
+   */
+  staysHere() {
+    return false;
+  }
+
+  /** 停在原来那块上：那条消息里只取和白板无关的。下次握手照正显示的这块问，取整块。 */
+  passOver(msg) {
+    this.takeServer(msg);
+    this.net.boardId = this.state.id;
+    this.net.epoch = null;
+    this.net.lastSeq = 0;
   }
 
   /** 笔抬起来了就处理记下的消息。每帧看一次；页面不画帧时由计时器看。 */
@@ -914,10 +935,13 @@ export class InkPad {
     switch (msg.t) {
       case "init":
       case "switch":
-        this.onSnapshot(msg);
-        break;
       case "sync":
-        this.onSync(msg);
+        if (msg.passed) this.passOver(msg);
+        else {
+          this.passing = false;
+          if (msg.t === "sync") this.onSync(msg);
+          else this.onSnapshot(msg);
+        }
         break;
       case "op":
         if (msg.board && msg.board !== this.state.id) break; // 切走之前那块白板的回执
@@ -929,7 +953,7 @@ export class InkPad {
         this.emit("change", { board: this.state.id });
         break;
       case "live":
-        this.onRemoteLive(msg);
+        if (!this.passing) this.onRemoteLive(msg); // 那是写在另一块上的
         break;
       case "caps":
         this.setCaps(msg.caps);
@@ -1021,14 +1045,18 @@ export class InkPad {
     this.emit("outdated", { sdk: BUILD, server: server.build });
   }
 
-  onSnapshot(msg) {
-    const switched = this.state.id !== msg.board.id;
-    if (switched) this.leaveBoard();
+  takeServer(msg) {
     if (msg.info) {
       this.info = msg.info;
       this.emit("info", msg.info);
     }
     this.checkVersion(msg.server);
+  }
+
+  onSnapshot(msg) {
+    const switched = this.state.id !== msg.board.id;
+    if (switched) this.leaveBoard();
+    this.takeServer(msg);
     if (msg.readonly !== undefined) this.admitted = !!msg.readonly;
     else this.admitted = !!this.target.readonly;
     if (msg.caps) this.setCaps(msg.caps, this.admitted);
@@ -1061,11 +1089,7 @@ export class InkPad {
   }
 
   onSync(msg) {
-    if (msg.info) {
-      this.info = msg.info;
-      this.emit("info", msg.info);
-    }
-    this.checkVersion(msg.server);
+    this.takeServer(msg);
     if (msg.epoch) this.boardEpoch = msg.epoch;
     if (msg.readonly !== undefined) this.admitted = !!msg.readonly;
     else this.admitted = !!this.target.readonly;

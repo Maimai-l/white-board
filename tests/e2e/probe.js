@@ -104,6 +104,9 @@
     written: whiteboard.input.draw.stroke.p.length / 3,
   });
 
+  /** 这块上画着别的设备正在写的几笔。 */
+  const othersWriting = () => [...whiteboard.renderer.liveStrokes.keys()].filter((key) => key !== "local").length;
+
   /** 白板现在认得几根按着的手指。 */
   const fingersDown = () => whiteboard.input.pointers.size;
 
@@ -657,7 +660,7 @@
   const replay = (data) => whiteboard.recorder.replay(data, { wait: false });
 
   window.__t = {
-    ...{ fire, stroke, sample, feed, drive, penAlong, writing, palmGuarded, liveStroke, fingersDown, dropCapture },
+    ...{ fire, stroke, sample, feed, drive, penAlong, writing, palmGuarded, liveStroke, othersWriting, fingersDown, dropCapture },
     ...{ online, offline, joined, allSent, unsentTexts, savedHeld, savedUnsent, closeStore, viewerStatus, received, stayLocal, delayAcks },
     ...{ loseConnection, cutOff, reconnect, askAgain, loseReceipts, holdReceipts, deliverHeld, receiptsHeld, watchLive, liveBoards, breakNext, breakHeld, messagesHeld },
     ...{ board, setPaper, pageCount, inkPages, toldBoard, openBoard, chooseBoard, purgeBoard, boards, folders },
