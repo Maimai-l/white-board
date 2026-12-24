@@ -337,20 +337,21 @@ def test_the_move_leaves_another_service_alone(browser, make_server, make_app, m
     assert page.evaluate(count) == 4
 
 
-# 各版本打开一次就留下的（2026-12-24 逐个版本跑起来看的，1.0.0 到 1.3.2）：localStorage 的键，库 → 键
+# 各版本打开一次就留下的（2026-12-24 逐个版本跑起来看的，1.0.0 到 1.3.2）：localStorage 的键（没有冒号的，前面都是
+# "whiteboard."），库 → 键
 LEFT_BY = {
-    "1.0": (["whiteboard.client", "whiteboard.tool"], {"whiteboard": ["last", "warmup", "pending"]}),
-    "1.1 到 1.3.0": (["inksync:client", "whiteboard.tool"], {"inksync:": ["last", "warmup", "pending"]}),
-    "1.3.1 起": (["inksync:client", "whiteboard.tool"], {"inksync:": ["last", "warmup", "op:1"]}),
+    "1.0": (["client", "tool"], {"whiteboard": ["last", "warmup", "pending"]}),
+    "1.1 到 1.3.0": (["inksync:client", "tool"], {"inksync:": ["last", "warmup", "pending"]}),
+    "1.3.1 起": (["inksync:client", "tool"], {"inksync:": ["last", "warmup", "op:1"]}),
     "只剩库": ([], {"inksync:": ["last", "op:1"]}),
-    "只剩设置": (["whiteboard.tool"], {"inksync:": ["op:1"]}),
+    "只剩设置": (["tool"], {"inksync:": ["op:1"]}),
 }
 SERVICE = (["inksync:client", "inksync:views"], {"inksync:": ["board:u1-q1", "used", "warmup", "op:1", "pending"]})
 FILL = """async ([settings, databases]) => {
   const wait = (r) => new Promise((ok, bad) => { r.onsuccess = () => ok(r.result); r.onerror = () => bad(r.error); });
   localStorage.clear();
   for (const { name } of await indexedDB.databases()) await wait(indexedDB.deleteDatabase(name));
-  for (const key of settings) localStorage.setItem(key, "x");
+  for (const key of settings) localStorage.setItem(key.includes(":") ? key : `whiteboard.${key}`, "x");
   const item = { cid: "1", n: 1, board: "a", op: { op: "add", strokes: [] } };
   for (const [name, keys] of Object.entries(databases)) {
     const request = indexedDB.open(name, 1);
