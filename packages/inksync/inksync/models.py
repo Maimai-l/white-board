@@ -105,7 +105,12 @@ def clamp(value: float, low: float, high: float) -> float:
 def is_number(value: Any) -> bool:
     """有限的数。布尔值在 Python 里是 int 的子类，要单独排除；NaN 和无穷大
     存盘编码时会出错（codec 要把它们转成整数），发给浏览器时 JSON.parse 也读不了。"""
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:  # 忽略：当成不合格的数丢掉；JSON 里能写几百位的整数，放不进浮点数
+        return False
 
 
 def well_formed(text: str) -> str:

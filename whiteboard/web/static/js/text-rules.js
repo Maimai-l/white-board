@@ -1,14 +1,17 @@
 // 答题横线（docs/backlog/024-form-field-detection.md「答题横线」）：点的地方有没有横线、字坐在哪一条上，
 // 坐在一排横线上的文字框占着哪几条。只做计算，不碰界面；横线由服务端从 PDF 里找（whiteboard/pagerules.py）。
 //
-// 一排横线上的字是一个文字框：lh 是横线的间隔，框的左右两端就是横线的两端。存下来的框头尾没有空行，
-// 中间空着的横线是空行。
-import { PAD_X, PAD_Y, baselineAt, textLayout } from "/inksync/text.js";
+// 一排横线上的字是一个文字框：lh 是横线的间隔，框的左右两端就是横线的两端。
+//
+// 同一个框有两种样子：存下来的头尾没有空行，中间空着的横线是空行；编辑器里的从这一排的第一条线排到最后一条，
+// 头尾的空行补齐（withBlankEnds）。所以编辑时框的位置从头到尾不变，字在哪条线上只看它前面有几个换行，
+// 浏览器的撤销怎么退都不会错位；要发出去、要和白板上的比，都先换回存下来的样子（withoutBlankEnds）。
+import { PAD_X, PAD_Y, baselineAt, rowHeight, textLayout } from "/inksync/text.js";
 
 // 基线在横线上面多少个字号：汉字的底边比基线低一点，正好不压线
 const ABOVE = 0.15;
 // 间隔是这么多个字号的才一行字一条线：再密字放不下，再稀就各写各的
-const TIGHT = 1;
+const TIGHT = 1; // 和 rowHeight 用不用 lh 的界线一样
 const LOOSE = 5;
 // 横线短于这么多个字的（「1. ____」竖着排了几个）：各是各的空，不连着写
 const SHORT = 8;
@@ -59,7 +62,7 @@ export function frameOn(rule, fs) {
 
 /** 文字框的第一行坐在 ``rule`` 这一排的第几条线上（框的头几行在横线上面时是负的）；不在这一排是 null。 */
 export function firstLine(stroke, { left, right, ys, gap }) {
-  if (!gap || !stroke.lh || Math.abs(stroke.lh - gap) > 0.05) return null;
+  if (!gap || !stroke.lh || rowHeight(stroke) !== stroke.lh || Math.abs(stroke.lh - gap) > 0.05) return null;
   const pad = stroke.fs * PAD_X;
   if (Math.abs(stroke.p[0] + pad - left) > 1 || Math.abs(stroke.p[3] - pad - right) > 1) return null;
   const at = (stroke.p[1] + baselineAt(stroke) + ABOVE * stroke.fs - ys[0]) / gap;
@@ -72,13 +75,23 @@ export const rowsOf = (stroke) => textLayout({ ...stroke, _layout: null }).lines
 /** 整个框（字和换行的位置之外）往下挪 ``rows`` 行。 */
 function down(stroke, rows) {
   const [x0, y0, , x1, y1] = stroke.p;
-  return [x0, round(y0 + rows * stroke.lh), 0, x1, round(y1 + rows * stroke.lh), 0];
+  const by = rows * rowHeight(stroke);
+  return [x0, round(y0 + by), 0, x1, round(y1 + by), 0];
 }
 
-/** 存下来的样子：去掉头尾的空行，字还在原来那条线上。 */
-export function withoutBlankEnds(stroke) {
-  const to = stroke.x.replace(/\n+$/, "").length;
-  const from = Math.min(/^\n*/.exec(stroke.x)[0].length, to);
+/**
+ * 头尾的空行之间是哪一段 ``[从, 到]``。全是空行时没有这一段，用光标 ``caret`` 所在的那一行：字还没写，
+ * 但写在哪条线上已经定了。
+ */
+export function written(x, caret = 0) {
+  const to = x.replace(/\n+$/, "").length;
+  if (!to) return [Math.min(caret, x.length), Math.min(caret, x.length)];
+  return [/^\n*/.exec(x)[0].length, to];
+}
+
+/** 编辑器里的样子 → 存下来的样子：去掉头尾的空行，字还在原来那条线上。 */
+export function withoutBlankEnds(stroke, caret = 0) {
+  const [from, to] = written(stroke.x, caret);
   if (!from && to === stroke.x.length) return stroke;
   const next = { ...stroke, x: stroke.x.slice(from, to), p: down(stroke, from) };
   const inside = (list) => (list || []).map((at) => Math.min(Math.max(at, from), to) - from);
@@ -90,22 +103,16 @@ export function withoutBlankEnds(stroke) {
   return next;
 }
 
-/** 接着 ``stroke`` 写到它的第 ``row`` 行（从 0 数，负的在它上面）：补上空行，返回新的框和光标的位置。 */
-export function reachRow(stroke, row) {
-  if (row < 0) {
-    const next = { ...stroke, x: "\n".repeat(-row) + stroke.x, p: down(stroke, row) };
-    for (const key of ["b", "br"]) if (stroke[key]) next[key] = stroke[key].map((at) => at - row);
-    return { stroke: next, caret: 0 };
-  }
-  const more = Math.max(0, row - rowsOf(stroke) + 1);
-  const next = { ...stroke, x: stroke.x + "\n".repeat(more) };
-  return { stroke: next, caret: next.x.length };
+/** 存下来的样子 → 编辑器里的样子：上面补 ``above`` 个空行，下面补 ``below`` 个，字不动。 */
+export function withBlankEnds(stroke, above, below) {
+  const next = { ...stroke, x: "\n".repeat(above) + stroke.x + "\n".repeat(below), p: down(stroke, -above) };
+  for (const key of ["b", "br"]) if (stroke[key]) next[key] = stroke[key].map((at) => at + above);
+  return next;
 }
 
-/** 换字号：第一行还坐在那条线上，字的左右两端不动，行距也不动。字比行距还大时行会压在一起，不再照横线的间隔。 */
+/** 换字号：第一行还坐在那条线上，字的左右两端不动。行距留着，字比它还大时先不用（rowHeight），缩回来又照横线的间隔。 */
 export function resizedOnLine(stroke, fs) {
   const next = { ...stroke, fs };
-  if (next.lh && next.lh < TIGHT * fs) delete next.lh;
   const side = (stroke.fs - fs) * PAD_X;
   const lower = baselineAt(stroke) - baselineAt(next) + ABOVE * (stroke.fs - fs);
   const [x0, y0, , x1, y1] = stroke.p;

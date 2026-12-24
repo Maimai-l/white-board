@@ -3,9 +3,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
+import { rowHeight } from "../../packages/inksync/inksync/web/text.js";
+
 const web = new URL("../../packages/inksync/inksync/web/", import.meta.url).href;
 const source = readFileSync(new URL("../../whiteboard/web/static/js/text-rules.js", import.meta.url), "utf8");
-const { firstLine, frameOn, reachRow, resizedOnLine, ruleAt, withoutBlankEnds } = await import(
+const { firstLine, frameOn, resizedOnLine, ruleAt, withBlankEnds, withoutBlankEnds } = await import(
   `data:text/javascript,${encodeURIComponent(source.replaceAll('"/inksync/', `"${web}`))}`
 );
 
@@ -45,25 +47,38 @@ test("框认得出自己在这一排的第几条，挪开了就不认", () => {
   assert.equal(firstLine({ ...one, p: [90, ...one.p.slice(1)] }, rule), null);
 });
 
-test("往下、往上接着写补上空行，存的时候去掉头尾的空行，字一直在原来的线上", () => {
+test("进编辑器补上头尾的空行，存的时候去掉，字一直在原来的线上", () => {
   const rule = at([ROW], 300, 245);
   const one = box(rule, "一二", { b: [0, 1] });
-  assert.deepEqual(reachRow(one, 2), { stroke: { ...one, x: "一二\n\n" }, caret: 4 });
-  const up = reachRow(one, -2);
-  assert.equal(up.caret, 0);
-  assert.equal(up.stroke.x, "\n\n一二");
-  assert.deepEqual(up.stroke.b, [2, 3]);
-  assert.equal(firstLine(up.stroke, rule), 0);
-  assert.deepEqual(withoutBlankEnds({ ...up.stroke, x: "\n\n一二\n\n", b: [1, 3] }), one);
+  const open = withBlankEnds(one, 2, 1);
+  assert.equal(open.x, "\n\n一二\n");
+  assert.deepEqual(open.b, [2, 3]);
+  assert.equal(firstLine(open, rule), 0);
+  assert.deepEqual(withoutBlankEnds(open), one);
+  assert.deepEqual(withoutBlankEnds({ ...open, b: [1, 3] }), one);
   assert.equal(withoutBlankEnds(one), one);
-  assert.equal(withoutBlankEnds({ ...one, x: "\n\n", b: [0, 2] }).x, "");
   assert.equal(withoutBlankEnds({ ...one, x: "一\n\n二" }).x, "一\n\n二"); // 中间的空行是空着的横线
 });
 
-test("换字号后第一行还在线上，字比行距大时不再照横线的间隔", () => {
+test("还没写字的框，在光标那一行；全是空行等于没写", () => {
   const rule = at([ROW], 300, 245);
-  const bigger = resizedOnLine(box(rule, "字"), 22);
-  assert.equal(bigger.lh, 25.5);
+  const open = withBlankEnds(box(rule, ""), 2, 1);
+  const kept = withoutBlankEnds({ ...open, b: [0, 2] }, 2);
+  assert.equal(kept.x, "");
+  assert.equal("b" in kept, false);
+  assert.equal(firstLine(kept, rule), 2);
+  assert.equal(firstLine(withoutBlankEnds(open, 3), rule), 3);
+});
+
+test("字比行距还大时先照字号排，行距留着，缩回来就复原", () => {
+  const rule = at([ROW], 300, 245);
+  const one = box(rule, "字");
+  const bigger = resizedOnLine(one, 22);
   assert.equal(firstLine(bigger, rule), 2);
-  assert.equal("lh" in resizedOnLine(box(rule, "字"), 30), false);
+  const huge = resizedOnLine(bigger, 30);
+  assert.equal(huge.lh, 25.5);
+  assert.equal(firstLine(huge, rule), null);
+  assert.equal(rowHeight(huge), 42);
+  const back = resizedOnLine(huge, 11);
+  back.p.forEach((value, i) => assert.ok(Math.abs(value - one.p[i]) < 1e-9));
 });

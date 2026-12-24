@@ -393,8 +393,10 @@ def _strokes(page, seen: pagerules.Matrix) -> pagerules.Drawn:
     """页面上画出来的横线、竖线的每一小段。``seen``：页面坐标到看到的页面的变换。"""
     import pypdfium2.raw as raw  # noqa: WPS433
 
-    out = pagerules.Drawn([], [])
+    out = pagerules.nothing(page.get_size())
     left = pagerules.MAX_SEGMENTS
+    if raw.FPDFPage_CountObjects(page) > left:
+        return out
     waiting = [(raw.FPDFPage_GetObject(page, i), seen, 0) for i in range(raw.FPDFPage_CountObjects(page))]
     while waiting:
         item, outer, depth = waiting.pop()
@@ -402,13 +404,17 @@ def _strokes(page, seen: pagerules.Matrix) -> pagerules.Drawn:
         if kind == raw.FPDF_PAGEOBJ_FORM and depth < pagerules.MAX_DEPTH:
             inner = pagerules.times(_matrix_of(item), outer)
             count = raw.FPDFFormObj_CountObjects(item)
+            if count > left:
+                return pagerules.nothing(page.get_size())
             waiting += [(raw.FPDFFormObj_GetObject(item, i), inner, depth + 1) for i in range(count)]
         elif kind == raw.FPDF_PAGEOBJ_PATH:
             left -= raw.FPDFPath_CountSegments(item)
+            if left < 0:  # 先数再读：一条路径就可能有几百万个点
+                return pagerules.nothing(page.get_size())
             _read_path(item, pagerules.times(_matrix_of(item), outer), out)
         left -= 1
         if left < 0:
-            return pagerules.Drawn([], [])
+            return pagerules.nothing(page.get_size())
     return out
 
 
@@ -482,17 +488,25 @@ def page_marks(task: Task, path: str, page: int) -> Dict[str, List[List[float]]]
         opened = open_page(pdf, page)
         try:
             chars = _chars(opened)
-            strokes = _strokes(opened, _seen_from(opened))
-            size = opened.get_size()
+            rules = _rules(opened, chars, Path(path).name, page)
         finally:
             opened.close()
     finally:
         pdf.close()
     lines = [[round(value, 1) for value in line[:4]] for line in _lines(chars)[:MAX_LINES]]
-    chars = _with_dotted_lines(chars)
-    blanks = [(char.left, char.right, char.ink, char.size) for char in chars if char.upright and char.ink is not None]
-    words = _lines([char for char in chars if char.ink is None])
-    return {"lines": lines, "rules": pagerules.find(strokes, blanks, words, size)}
+    return {"lines": lines, "rules": rules}
+
+
+def _rules(opened, chars: Sequence[Char], name: str, page: int) -> List[List[float]]:
+    """这一页的答题横线。找线出错不连累字的位置：当这一页没有横线。"""
+    try:
+        marked = _with_dotted_lines(chars)
+        blanks = [(one.left, one.right, one.ink, one.size) for one in marked if one.upright and one.ink is not None]
+        words = _lines([char for char in marked if char.ink is None])
+        return pagerules.find(_strokes(opened, _seen_from(opened)), blanks, words)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("docs.page_marks：%s 第 %d 页找不了横线：%r", name, page + 1, exc)
+        return []
 
 
 def _lines(chars: Sequence[Char]) -> List[List[float]]:

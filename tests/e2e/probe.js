@@ -309,9 +309,12 @@
 
   /** 板上的每一笔（字段见 docs/format.md），从下到上。 */
   const strokes = () =>
-    whiteboard.state.strokes.map(({ id, tool, color, w, p, m, cut, x, fs, b, br }) =>
-      copy({ id, tool, color, w, p, m: m || [], cut: cut || 0, x, fs, b, br }),
+    whiteboard.state.strokes.map(({ id, tool, color, w, p, m, cut, x, fs, lh, b, br }) =>
+      copy({ id, tool, color, w, p, m: m || [], cut: cut || 0, x, fs, lh, b, br }),
     );
+
+  /** 文档板每一页的位置：``{ x, y }``，从上到下。 */
+  const sheets = () => whiteboard.state.layers.filter((layer) => layer.sheet).map(({ x, y }) => ({ x, y }));
 
   const strokeCount = () => whiteboard.state.strokes.length;
 
@@ -661,7 +664,7 @@
     ...{ online, offline, joined, allSent, unsentTexts, savedHeld, savedUnsent, closeStore, viewerStatus, received, stayLocal, delayAcks },
     ...{ loseConnection, cutOff, reconnect, askAgain, loseReceipts, holdReceipts, deliverHeld, receiptsHeld, watchLive, liveBoards, breakNext, breakHeld, messagesHeld },
     ...{ board, setPaper, pageCount, inkPages, toldBoard, openBoard, chooseBoard, purgeBoard, boards, folders },
-    ...{ strokes, strokeCount, strokePlaces, strokeStart, putStrokes, addStrokes, removeStrokes, undo, redo, clearBoard },
+    ...{ strokes, sheets, strokeCount, strokePlaces, strokeStart, putStrokes, addStrokes, removeStrokes, undo, redo, clearBoard },
     ...{ band, mask, maskChains, maskSizes, raster, render },
     ...{ textBoxes, changeTexts, holdTyping, watchSync, textsOnSync },
     ...{ texts, textRows, textOnScreen, watchTexts, textsSeen, bodySizesKnown, nearbyTextKnown, hideTexts, missingTexts },

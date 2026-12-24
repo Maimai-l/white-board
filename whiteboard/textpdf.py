@@ -65,9 +65,9 @@ def font_size(stroke: Dict[str, Any]) -> float:
 
 
 def row_height(stroke: Dict[str, Any]) -> float:
-    """一行占多高：框自己的行距，没有就按字号（和 text.js 的 rowHeight 一样）。"""
-    spacing = stroke.get("lh")
-    return float(spacing) if spacing else font_size(stroke) * LINE_HEIGHT
+    """一行占多高：框自己的行距；没有，或者比字号还小，就按字号（和 text.js 的 rowHeight 一样）。"""
+    spacing, size = float(stroke.get("lh") or 0), font_size(stroke)
+    return spacing if spacing >= size else size * LINE_HEIGHT
 
 
 def frame(stroke: Dict[str, Any]) -> Tuple[float, float, float, float]:

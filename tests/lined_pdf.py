@@ -1,4 +1,6 @@
-"""造一页有横线的 PDF（答题纸）。tests/test_pagerules.py 和 tests/e2e/test_text_on_lines.py 用。"""
+"""造一页有横线的 PDF（答题纸）。tests/test_pagerules.py 和 tests/e2e/test_text_on_lines.py 用。
+
+线画成浅灰：页的图片压过以后灰度会上下差几格，深一点就被截图上量字的 ``is_letter`` 当成字。"""
 
 from __future__ import annotations
 
@@ -41,24 +43,24 @@ def words(x, y, text, size=FS, gray=0):
 
 
 def solid(ys, left=LEFT, right=RIGHT):
-    return " ".join(f"0.7 G 0.6 w {left} {HIGH - y} m {right} {HIGH - y} l S" for y in ys)
+    return " ".join(f"0.8 G 0.6 w {left} {HIGH - y} m {right} {HIGH - y} l S" for y in ys)
 
 
 def dotted(ys, left=LEFT, right=RIGHT):
     """用户的卷子上那样：整排是一条路径，每个点是很短的一段。"""
     dots = (f"{x} {HIGH - y} m {x + 1} {HIGH - y} l" for y in ys for x in range(int(left), int(right), 3))
-    return f"0.7 G 0.6 w {' '.join(dots)} S"
+    return f"0.8 G 0.6 w {' '.join(dots)} S"
 
 
 def underscores(ys, left=LEFT, right=RIGHT):
     """一串下划线符号：Helvetica 的「_」宽 0.556 个字，线在基线下面 0.1 个字上下。"""
     count = round((right - left) / (0.556 * FS))
-    return " ".join(f"0.7 g BT /F1 {FS} Tf {left} {HIGH - y + 0.1 * FS} Td ({'_' * count}) Tj ET" for y in ys)
+    return " ".join(f"0.8 g BT /F1 {FS} Tf {left} {HIGH - y + 0.1 * FS} Td ({'_' * count}) Tj ET" for y in ys)
 
 
 def full_stops(ys, left=LEFT, right=RIGHT):
     """一长串句点（剑桥的卷子就是这样）：Helvetica 的「.」宽 0.278 个字。"""
-    return " ".join(words(left, y, "." * round((right - left) / (0.278 * FS)), gray=0.7) for y in ys)
+    return " ".join(words(left, y, "." * round((right - left) / (0.278 * FS)), gray=0.8) for y in ys)
 
 
 ASKED = words(LEFT, 180, QUESTION)

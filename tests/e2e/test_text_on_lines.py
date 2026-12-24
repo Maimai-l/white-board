@@ -3,17 +3,18 @@
 用户的作业卷子一题下面是一排间隔相同的横线，行距比字号的 1.4 倍宽得多：以前从第二行起字就压在线上。
 
 黑盒：导入一页有横线的 PDF，拿「文字」点一条线、打字、按回车，在截图和导出的文件上量每一行字的底边
-离横线多远。横线是灰的，字是黑的，量的时候分得开。
+离横线多远。横线是浅灰的，字是黑的，用 ``is_letter`` 分得开。只比大写字母。
 """
 
 from __future__ import annotations
 
 import io
+import json
 
 import pytest
 
-from e2e.screen import is_dark, shot
-from e2e.support import draw, go_offline, go_online, open_mac, open_pages, wait_delivered, wait_page_ms
+from e2e.screen import is_letter, shot
+from e2e.support import draw, go_offline, go_online, open_mac, open_pages, reload, wait_delivered, wait_page_ms
 from e2e.test_export_dialog import EXPORT, download
 from e2e.test_text import EDITOR, SELECTION, TEXT_MAC, drop, texts, wait_text
 from lined_pdf import (
@@ -78,7 +79,7 @@ def bands(image):
     found, last = [], None
     for y in range(height):
         row = range(y * width * 3, (y + 1) * width * 3, 3)
-        dark = [i // 3 % width for i in row if is_dark(data[i], data[i + 1], data[i + 2])]
+        dark = [i // 3 % width for i in row if is_letter(data[i], data[i + 1], data[i + 2])]
         if not dark:
             last = None
         elif last is None:
@@ -91,8 +92,10 @@ def bands(image):
 
 def written(page, top=195, bottom=480):
     """屏幕上题目下面的每一行字：``(底边的 y, 左边的 x, 右边的 x)``，白板坐标。"""
-    x0, y0 = window(page, 20, top)
-    x1, y1 = window(page, 590, bottom)
+    # 翻过页以后右边的滑块过一会儿才淡出，是深灰的，会被数成一行字
+    page.wait_for_function("() => getComputedStyle(document.querySelector('.scrubber-thumb')).opacity === '0'")
+    x0, y0 = window(page, 0, top)
+    x1, y1 = window(page, WIDE, bottom)
     area = (max(0, round(x0)), round(y0), round(x1), round(y1))
     scale = page.evaluate("() => __t.scale()")
     left, up = page.evaluate("([x, y]) => __t.toBoard(x, y)", [area[0], area[1]])
@@ -127,6 +130,7 @@ def test_each_line_typed_sits_on_the_next_rule(browser, server, draw_lines):
     assert_on_lines(written(other), ROWS[1:4])
     [box] = texts(other)
     assert box["fs"] == FS  # 字号照旧和题目一样
+    assert box["lh"] == pytest.approx(GAP, abs=0.05)
 
 
 def exported_lines(body):
@@ -438,3 +442,337 @@ def test_written_on_two_devices_while_one_is_offline(browser, server):
     for page in (mac, tablet):
         wait_text(page, "FIRST\nSECOND\nTHIRD")
         assert_on_lines(written(page), ROWS[:3])
+
+
+# ----------------------------------------------------------------- 改到一半，别处也在变
+
+
+UNDO, REDO = "ControlOrMeta+z", "ControlOrMeta+Shift+z"
+
+
+def insert_page_before(page):
+    """右键第一页，在前面插入空白页。"""
+    page.bring_to_front()
+    page.mouse.click(*window(page, 560, 150), button="right")
+    page.click('.menu-layer:not(.leaving) .menu-item:has-text("在前面插入空白页")')
+
+
+def second_page(page):
+    """插入一页以后，原来那一页往下挪了多少；视野跟过去。"""
+    page.wait_for_function("() => __t.sheets().length === 2")
+    down = page.evaluate("() => Math.max(...__t.sheets().map(({ y }) => y))")
+    page.evaluate("(y) => __t.lookAt(297, y, 2)", down + 310)
+    return down
+
+
+@pytest.mark.parametrize("typed", ["", "typed", "composed"])
+@pytest.mark.parametrize("row", [1, 6])
+def test_a_page_inserted_while_the_caret_waits(browser, server, row, typed):
+    """点了一条空线，在想写什么；别人在前面插入一页：答案跟着自己那一页走，新写的也在点的那条线上。"""
+    mac, other = open_pages(browser, server.port)
+    ops = []
+    mac.on("websocket", lambda socket: socket.on("framesent", lambda frame: ops.append(json.loads(frame))))
+    reload(mac)
+    open_paper(mac)
+    click_line(mac, ROWS[3])
+    mac.keyboard.type("OLD")
+    close(mac)
+    wait_text(other, "OLD")
+    wait_delivered(mac)
+    click_line(mac, ROWS[row])
+    if typed == "composed":
+        ime = mac.context.new_cdp_session(mac)
+        ime.send("Input.imeSetComposition", {"text": "NEW", "selectionStart": 3, "selectionEnd": 3})
+    ops.clear()
+    third = open_mac(browser, server.port)
+    look(third)
+    insert_page_before(third)
+    down = second_page(mac)
+    if typed == "typed":
+        mac.keyboard.type("NEW")
+    if typed == "composed":
+        ime.send("Input.insertText", {"text": "NEW"})
+    close(mac)
+    wait_delivered(mac)
+    second_page(other)
+    want = sorted([ROWS[3], *([ROWS[row]] if typed else [])])
+    for page in (mac, other):
+        page.wait_for_function("(n) => __t.texts()[0].x.replace(/\\n/g, '').length === n", arg=6 if typed else 3)
+        assert_on_lines(written(page, 195 + down, 480 + down), [y + down for y in want])
+    if not typed:
+        assert not [one for one in ops if one["t"] == "op"]  # 什么都没写，就什么都不发
+        return
+    mac.bring_to_front()
+    mac.keyboard.press(UNDO)  # 退掉刚写的，原来的答案还在自己那一页
+    wait_text(other, "OLD")
+    assert_on_lines(written(mac, 195 + down, 480 + down), [ROWS[3] + down])
+
+
+@pytest.mark.parametrize("how", ["方向键", "点一下"])
+def test_undo_after_going_up_leaves_the_answer_alone(browser, server, how):
+    """挪到上面的空线、什么都没写，再撤销：已有的答案一直在原来的线上，结束以后也是。"""
+    mac, other = open_pages(browser, server.port)
+    open_paper(mac)
+    click_line(mac, ROWS[4])
+    mac.keyboard.type("OLD")
+    if how == "点一下":
+        mac.mouse.click(*window(mac, 300, ROWS[2] - 6))
+    else:
+        mac.keyboard.press("ArrowUp")
+        mac.keyboard.press("ArrowUp")
+    mac.keyboard.type("N")
+    assert_on_lines(written(mac), [ROWS[2], ROWS[4]])
+    mac.keyboard.press("Backspace")
+    for _ in range(3):
+        mac.keyboard.press(UNDO)
+        for bottom, *_ in written(mac):  # 退到哪一步都没有字离开自己的线
+            assert any(0 <= y - bottom <= 4 for y in (ROWS[2], ROWS[4])), bottom
+    mac.keyboard.press(REDO)
+    close(mac)
+    wait_delivered(mac)
+    look(other)
+    for page in (mac, other):
+        for bottom, *_ in written(page):
+            assert any(0 <= y - bottom <= 4 for y in (ROWS[2], ROWS[4])), bottom
+
+
+def test_undo_after_going_up_in_a_finished_answer(browser, server):
+    mac = open_mac(browser, server.port)
+    open_paper(mac)
+    click_line(mac, ROWS[4])
+    mac.keyboard.type("OLD")
+    close(mac)
+    wait_page_ms(mac, 500)
+    mac.mouse.dblclick(*window(mac, LEFT + 6, ROWS[4] - 5))
+    mac.wait_for_selector(EDITOR, state="visible")
+    mac.keyboard.press("ArrowUp")
+    mac.keyboard.press("ArrowUp")
+    for _ in range(3):
+        mac.keyboard.press(UNDO)
+        assert_on_lines(written(mac), [ROWS[4]])
+    close(mac)
+    assert_on_lines(written(mac), [ROWS[4]])
+
+
+def test_one_undo_takes_back_one_return(browser, server):
+    """回车让掉了下面的空行：撤销一次就回到按之前，重做一次又回来，下面的答案一直不动。"""
+    mac = open_mac(browser, server.port)
+    open_paper(mac)
+    click_line(mac, ROWS[4])
+    mac.keyboard.type("LAST")
+    mac.mouse.click(*window(mac, 300, ROWS[0] - 6))
+    mac.keyboard.type("ONE TWO")
+    for _ in range(3):
+        mac.keyboard.press("ArrowLeft")
+    mac.keyboard.press("Enter")
+    assert_on_lines(written(mac), [ROWS[0], ROWS[1], ROWS[4]])
+    mac.keyboard.press(UNDO)
+    assert_on_lines(written(mac), [ROWS[0], ROWS[4]])
+    mac.keyboard.press(REDO)
+    assert_on_lines(written(mac), [ROWS[0], ROWS[1], ROWS[4]])
+    mac.keyboard.press(UNDO)
+    mac.keyboard.press("End")
+    mac.keyboard.press("Enter")
+    mac.keyboard.type("B")
+    assert_on_lines(written(mac), [ROWS[0], ROWS[1], ROWS[4]])
+    close(mac)
+    assert [t["x"] for t in texts(mac)] == ["ONE TWO\nB\n\n\nLAST"]
+
+
+def test_undo_after_a_line_filled_up(browser, server):
+    """写满换行让掉的空行：撤销到哪一步，下面的答案都在自己的线上。"""
+    mac = open_mac(browser, server.port)
+    open_paper(mac)
+    click_line(mac, ROWS[3])
+    mac.keyboard.type("LAST")
+    mac.mouse.click(*window(mac, 300, ROWS[0] - 6))
+    mac.keyboard.type(LONG[:86].strip())
+    assert_on_lines(written(mac), [ROWS[0], ROWS[1], ROWS[3]])
+    for _ in range(4):
+        mac.keyboard.press(UNDO)
+        rows = written(mac)
+        assert 0 <= ROWS[3] - rows[-1][0] <= 4 or len(rows) < 2, rows
+
+
+def paste(page, text):
+    page.evaluate(
+        """(text) => {
+      const data = new DataTransfer();
+      data.setData('text/plain', text);
+      document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    }""",
+        text,
+    )
+
+
+def test_pasted_rows_take_the_empty_rules(browser, server):
+    """粘贴几行：和回车、写满一样，先占下面的空线，下面的答案不动；撤销一次全退回去。"""
+    mac = open_mac(browser, server.port)
+    open_paper(mac)
+    click_line(mac, ROWS[5])
+    mac.keyboard.type("LAST")
+    mac.mouse.click(*window(mac, 300, ROWS[1] - 6))
+    paste(mac, "ONE\nTWO\nTHREE")
+    assert_on_lines(written(mac), [ROWS[1], ROWS[2], ROWS[3], ROWS[5]])
+    mac.keyboard.press(UNDO)
+    assert_on_lines(written(mac), [ROWS[5]])
+    mac.keyboard.press(REDO)
+    paste(mac, "\nFOUR\nFIVE")  # 空线不够了：占完再往下推
+    assert_on_lines(written(mac), ROWS[1:7])
+
+
+def test_a_box_deleted_elsewhere_stays_deleted(browser, server):
+    """点了一条空线、还没打字，别的设备把这个框删了：不会又冒出来。打了字才留下。"""
+    mac, other = open_pages(browser, server.port)
+    open_paper(mac)
+    click_line(mac, ROWS[3])
+    mac.keyboard.type("OLD")
+    close(mac)
+    wait_text(other, "OLD")
+    wait_delivered(mac)
+    go_offline(other)  # 断线时看不到这边正在编辑，才删得掉
+    click_line(mac, ROWS[1])
+    other.bring_to_front()
+    other.click(TEXT_MAC)
+    look(other)
+    draw(other, [window(other, 70, ROWS[3] - 5)])
+    other.wait_for_selector(SELECTION, state="visible")
+    other.keyboard.press("Delete")
+    other.wait_for_function("() => __t.texts().length === 0")
+    go_online(other)
+    wait_delivered(other)
+    mac.wait_for_function("() => __t.texts().length === 0")
+    mac.bring_to_front()
+    if mac.is_visible(EDITOR):
+        close(mac)
+    wait_delivered(mac)
+    wait_page_ms(mac, 400)
+    for page in (mac, other):
+        assert texts(page) == []
+
+
+def test_a_row_someone_is_writing_on(browser, server):
+    """别的设备正在写这一排：点它的空线只提示，不进去，也不另建一个框，正在写的那台不受打扰。
+
+    两台都抢到同一个框时，编号小的那台留下（onPeers），所以两个方向都要试。"""
+    mac, other = open_pages(browser, server.port)
+    open_paper(mac)
+    other.wait_for_function("() => __t.board().kind === 'doc'")
+    other.click(TEXT_MAC)
+    look(other)
+    other.wait_for_function("() => __t.nearbyTextKnown()")
+    click_line(mac, ROWS[3])
+    mac.keyboard.type("A")
+    close(mac)
+    wait_text(other, "A")
+
+    def tap(page, y):
+        if page is mac:
+            page.mouse.click(*window(page, 300, y - 6))
+        else:
+            draw(page, [window(page, 300, y - 6)])
+
+    want = "A"
+    for writer, visitor, y in ((mac, other, ROWS[4]), (other, mac, ROWS[5])):
+        writer.bring_to_front()
+        tap(writer, y)
+        writer.wait_for_selector(EDITOR, state="visible")
+        writer.keyboard.type("B")
+        want += "\nB"
+        wait_text(visitor, want)
+        visitor.wait_for_selector("#ui .text-lock:has-text('正在编辑')")
+        visitor.bring_to_front()
+        tap(visitor, ROWS[1])
+        visitor.wait_for_selector("#ui :text('正在编辑这个文字框')")
+        assert visitor.is_hidden(EDITOR)
+        writer.bring_to_front()
+        writer.keyboard.type("C")
+        want += "C"
+        wait_text(visitor, want)
+        assert writer.is_visible(EDITOR) and len(texts(visitor)) == 1
+        close(writer)
+        visitor.wait_for_selector("#ui .text-lock", state="hidden")
+
+
+# ----------------------------------------------------------------- 认得对不对
+
+
+@pytest.mark.parametrize("left, right", [(-20, WIDE + 20), (0, WIDE)], ids=["伸到页外", "通到纸边"])
+def test_rules_as_wide_as_the_paper(browser, server, left, right):
+    """横线通到纸边、伸出纸外：字离纸边留一点，写满了在纸边之前换行，导出一个字不少。"""
+    mac = open_mac(browser, server.port)
+    open_paper(mac, page_pdf(f"{ASKED} {solid(ROWS, left, right)}"))
+    click_line(mac, ROWS[1])
+    mac.keyboard.type(LONG[:150].strip())
+    rows = written(mac)
+    assert_on_lines(rows, ROWS[1 : 1 + len(rows)])
+    assert len(rows) >= 2
+    assert min(start for _, start, _ in rows) >= 15 and max(end for *_, end in rows) <= WIDE - 15
+    assert max(end for *_, end in rows) > WIDE - 80
+
+
+def chart(labels=True, bars=True):
+    """只有横向网格线的柱状图，没有竖轴。"""
+    ys = [300 + 30 * i for i in range(6)]
+    marks = " ".join(words(75, y + 3, str(100 - 20 * i), 8) for i, y in enumerate(ys)) if labels else ""
+    tops = (410, 390, 370, 350, 330)
+    fill = " ".join(f"0.8 0.85 1 rg {120 + 70 * i} {HIGH - 450} 30 {450 - top} re f" for i, top in enumerate(tops))
+    return f"{marks} {solid(ys, 95, 480)} {fill if bars else ''}"
+
+
+@pytest.mark.parametrize("labels, bars", [(True, False), (False, True)], ids=["有刻度", "有柱子"])
+def test_a_chart_is_not_an_answer_sheet(browser, server, labels, bars):
+    mac = open_mac(browser, server.port)
+    open_paper(mac, page_pdf(f"{ASKED} {chart(labels, bars)}"))
+    plain = middle_of(mac, 300, 230) - 230
+    for x, y in ((300, 324), (380, 312)):
+        assert middle_of(mac, x, y) - y == pytest.approx(plain, abs=0.6), (x, y)
+
+
+def test_a_server_that_does_not_send_rules(browser, server):
+    """服务端比网页旧，只给了字的位置：点一下照样出光标，和点空白处一样。"""
+    mac = open_mac(browser, server.port)
+    mac.route("**/api/doc/*/*/text", lambda route: route.fulfill(json={"lines": []}))
+    open_paper(mac)
+    click_line(mac, ROWS[1])
+    mac.keyboard.type("ONE")
+    assert len(written(mac)) == 1
+
+
+def test_much_bigger_and_back_again(browser, server):
+    """字放大到比横线的间隔还大，再缩回来：行距、对齐都回到原来的样子。编辑中、选中时都一样。"""
+    mac = open_mac(browser, server.port)
+    open_paper(mac)
+    click_line(mac, ROWS[1])
+    mac.keyboard.type("ONE")
+    mac.keyboard.press("Enter")
+    mac.keyboard.type("TWO")
+    for editing in (True, False):
+        # 放大时菜单里的四档用完了再按 1.25 倍走，缩小时直接回到档上，所以少按一次
+        for key in ["ControlOrMeta+="] * 4 + ["ControlOrMeta+-"] * 3:
+            mac.keyboard.press(key)
+            assert 0 <= ROWS[1] - written(mac)[0][0] <= 8  # 离线 0.15 个字，字最大四十多
+        assert_on_lines(written(mac), ROWS[1:3])
+        if editing:
+            mac.keyboard.press("Escape")
+            mac.wait_for_selector(EDITOR, state="hidden")
+    mac.keyboard.press("Escape")
+    assert texts(mac)[0]["fs"] == FS
+
+
+def test_the_view_stays_put_when_the_rules_go_on_below(browser, server):
+    """一排横线比屏幕还长：点上面的一条不会把白板推上去；写到屏幕底下才推。"""
+    mac = open_mac(browser, server.port)
+    long_page = [220 + GAP * i for i in range(20)]
+    open_paper(mac, page_pdf(f"{ASKED} {solid(long_page)}"))
+    at = window(mac, 0, 0)
+    click_line(mac, long_page[1])
+    mac.keyboard.type("ONE")
+    assert window(mac, 0, 0) == at
+    assert_on_lines(written(mac), [long_page[1]])
+    for _ in range(12):
+        mac.keyboard.press("Enter")
+    mac.keyboard.type("LAST")
+    assert window(mac, 0, 0)[1] < at[1]
+    assert window(mac, 0, long_page[13])[1] < 800
+    assert_on_lines(written(mac, long_page[12] + 2, long_page[13] + 3), [long_page[13]])

@@ -104,6 +104,7 @@ def test_line_spacing_sets_the_rows_apart():
     plain, ruled = rows(), rows(lh=25.5)
     assert [b - a for a, b in zip(plain, plain[1:])] == pytest.approx([14, 14])
     assert [b - a for a, b in zip(ruled, ruled[1:])] == pytest.approx([25.5, 25.5])
+    assert rows(lh=9) == pytest.approx(plain)  # 比字号还小：放不下一行，照字号
     assert ruled[0] - plain[0] == pytest.approx((25.5 - 14) / 2)
     assert textpdf.bottom(text_box(0, "A\nB\nC", fs=10, lh=25.5)) == pytest.approx(40 + 3 * 25.5 + 6)
 

@@ -29,9 +29,10 @@ export function fontFor(size, bold) {
   return `${bold ? BOLD_WEIGHT : 400} ${size}px ${TEXT_FONT}`;
 }
 
-/** 一行占多高（世界单位）：框自己的行距，没有就按字号。 */
+/** 一行占多高（世界单位）：框自己的行距；没有，或者比字号还小（放不下一行字），就按字号。 */
 export function rowHeight(stroke) {
-  return stroke.lh > 0 ? stroke.lh : (stroke.fs || 18) * LINE_HEIGHT;
+  const fs = stroke.fs || 18;
+  return stroke.lh >= fs ? stroke.lh : fs * LINE_HEIGHT;
 }
 
 /** 第 row 行（从 0 数）的基线离框的上边多远。行高多出来的部分上下平分，和 CSS 的 line-height 一样。 */

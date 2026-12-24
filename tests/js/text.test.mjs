@@ -86,6 +86,7 @@ test("a box with its own line spacing uses it for its rows, its size and its fir
   // 多出来的上下平分
   assert.ok(Math.abs(baselineAt(ruled) - baselineAt(box()) - (50 - 20 * LINE_HEIGHT) / 2) < 1e-9);
   assert.equal(transformStroke(ruled, { scale: 0.5 }).lh, 25);
+  assert.equal(textLayout(box({ lh: 19 })).lineHeight, 20 * LINE_HEIGHT); // 比字号还小：放不下一行，照字号
   assert.equal("lh" in transformStroke(box(), { scale: 0.5 }), false);
 });
 
