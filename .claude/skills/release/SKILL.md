@@ -23,3 +23,12 @@ description: 发正式版（stable）：冻结、重放、审校、在测试机�
    `sparkle:channel` 的这个版本。在测试 Mac 上从上一个正式版实际更新一次。
 8. `dev` 上把 `whiteboard/__init__.py` 改成下一个版本号，CHANGELOG 加新的 `(unreleased)` 一节。
 9. 需求池和 backlog 里这一版的条目改成「完成」。
+
+## 热修复
+
+正式版里有必须马上修的问题，`dev` 上又有没准备好发的改动时：
+
+1. 从 `origin/stable` 拉 `claude/hotfix-X.Y.Z`（X.Y.Z 是新版本号），只放这一处修复、它的测试、版本号和写好日期的更新日志。
+   提交说明写 `[ci: all]`。修复照 `/fix-bug` 做，在用户用的那种系统上试过。
+2. CI 全绿后把 `stable` 快进到它（上面第 6 步的规则一样），按第 7 步确认发出去了。
+3. 开 PR 把这个分支合进 `dev`：不合的话，下一次 `stable` 就快进不了。`dev` 的版本号改成再下一个。
