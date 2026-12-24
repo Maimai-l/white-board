@@ -65,6 +65,7 @@ final class FakeEvent: UIEvent {
 
 final class Main: UIViewController {
     let canvas = PKCanvasView()
+    var kind = UITouch.TouchType.pencil
     override func viewDidLoad() {
         super.viewDidLoad()
         overrideUserInterfaceStyle = .light
@@ -106,8 +107,9 @@ final class Main: UIViewController {
 
     /// 走一条直线，力度、倾角、方向按 f 给。
     func draw(_ steps: Int, _ dt: Double, _ at: (Double) -> (CGPoint, CGFloat, CGFloat, CGFloat)) async {
+        try? await Task.sleep(nanoseconds: 400_000_000) // 刚清空、刚换笔，等它换好
         let g = canvas.drawingGestureRecognizer
-        let t = FakeTouch(), e = FakeEvent(); t.host = canvas; e.touch = t
+        let t = FakeTouch(), e = FakeEvent(); t.host = canvas; e.touch = t; t.kind = kind
         let start = ProcessInfo.processInfo.systemUptime
         for i in 0...steps {
             let (p, f, az, alt) = at(Double(i) / Double(steps))
@@ -116,7 +118,7 @@ final class Main: UIViewController {
             if i == 0 { g.touchesBegan([t], with: e) } else if i == steps { g.touchesEnded([t], with: e) } else { g.touchesMoved([t], with: e) }
             try? await Task.sleep(nanoseconds: UInt64(dt * 1e9))
         }
-        try? await Task.sleep(nanoseconds: 300_000_000)
+        try? await Task.sleep(nanoseconds: 700_000_000)
     }
     func probe() async {
         func walk(_ v: UIView, _ d: Int) {
@@ -160,6 +162,14 @@ final class Main: UIViewController {
             canvas.drawing = PKDrawing()
             await draw(80, 1.0 / 120) { u in (CGPoint(x: 100 + 500 * u * u * u, y: 300), 1, 0.8, 1.0) }
             report("speed \(name)")
+            canvas.drawing = PKDrawing()
+            await draw(90, 1.0 / 120) { u in (CGPoint(x: 100 + 400 * u, y: 300), 1, CGFloat(2 * .pi * u), 0.7) }
+            report("azimuth \(name)")
+            kind = .direct
+            canvas.drawing = PKDrawing()
+            await draw(80, 1.0 / 120) { u in (CGPoint(x: 100 + 500 * u * u, y: 300), 0, 0, .pi / 2) }
+            report("finger \(name)")
+            kind = .pencil
         }
     }
     func report(_ title: String) {
