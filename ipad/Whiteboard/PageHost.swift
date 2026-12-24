@@ -397,15 +397,19 @@ final class PageHost: NSObject, WKURLSchemeHandler, URLSessionDataDelegate, URLS
         unanswered(error.map { ($0 as NSError).localizedDescription } ?? "对方关了")
     }
 
-    /// Mac 没了。正等着它给的页图和封面，存过的就用存着的，不接着等。
+    /// Mac 没了。正等着它给的都不接着等：页图和封面存过的就用存着的，别的说拿不到，让网页往下走。例如白板库打开前
+    /// 要问有哪些应用，等着的话整个白板库都出不来。发东西的（POST）不动：Mac 可能已经收到了。
     private func unanswered(_ why: String) {
         NSLog("白板外壳：和 Mac 的连接断了 %@", why)
         reachable = false
-        for (id, exchange) in exchanges where exchange.body != nil && exchange.response == nil {
-            guard let saved = saved(exchange.path) else { continue }
+        for (id, exchange) in exchanges where exchange.task.request.httpMethod == "GET" && exchange.response == nil {
             exchanges[id] = nil
             exchange.work.cancel()
-            send(saved.response, saved.data, to: exchange.task)
+            if let saved = saved(exchange.path) {
+                send(saved.response, saved.data, to: exchange.task)
+            } else {
+                fail(exchange.task, URLError(.timedOut))
+            }
         }
         onSocket?(false)
     }

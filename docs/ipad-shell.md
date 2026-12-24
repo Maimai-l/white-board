@@ -639,7 +639,9 @@ At `documentStart` the shell adds `window.whiteboardApp = {mac: {host, port, nam
 
 The origin of the page is `wbapp:`, so the Mac would refuse its own WebSocket as coming from another site. The shell connects for it with `URLSessionWebSocketTask`, without an `Origin`, which the 1.3.2 Mac app also accepts. On the page's side, `AppSocket` is used in the same way as the browser's `WebSocket`.
 
-A Mac that was never connected is first asked for `/ipad/version`; the page opens only if it answers, otherwise "Mac not found" appears as in section 4.1. A Mac that was connected before opens at once, without waiting. While there is no connection, the shell looks for the same host name with Bonjour and uses the new port if it changed; the page is not reloaded.
+A Mac that was never connected is first asked for `/ipad/version`; the page opens only if it answers, otherwise "Mac not found" appears as in section 4.1. A Mac that was connected before opens at once, without waiting. While there is no connection, the shell looks for the same host name with Bonjour and uses the new port if it changed; the page is not reloaded. When the Mac is asleep, a connection neither fails nor closes, so the shell cannot tell. The page gives up after its own time limits (`net.js`) and tells the shell, which then treats the Mac as away and answers the page images and covers it was waiting for from the stored ones and fails the other pending `GET` requests, so the page does not wait for them.
+
+The shell also opens pages of other services and apps. Requests are forwarded to the Mac without an `Origin`, so the Mac cannot tell who sent them, and the shell checks instead (`PageAddress.trusts`): the open page must be `wbapp://<host>/` for the current Mac, and the `Origin` must be missing or the same. Only then is a request forwarded, or the undelivered operations given out. Messages that ask for a WebSocket are checked in the same way, so while switching to another Mac the previous page cannot connect to the new one.
 
 ### 13.3 Where undelivered operations are kept
 
@@ -658,9 +660,11 @@ Invariants:
 2. **Written first, removed last.** Both copies are written when the operation enters the outbox and removed only after confirmation. An unconfirmed operation stays and is sent again each time the page opens.
 3. **Sending again adds nothing.** On opening, the two copies are merged by `cid`. The server also applies each `cid` once, however often it arrives.
 4. **The file only grows at the end.** One line per change, `{"put": [operation…]}` or `{"drop": [cid…]}`, with a newline before and after, followed by `fsync`. If the power fails halfway, only that line is damaged. It is skipped when reading, and later lines are not joined to it.
-5. **A rewrite replaces the file.** After 300 removed operations the file is rewritten: `.new` is written and synced, then renamed over the old one, so a complete file exists at every moment. If some lines could not be read, the old file is kept as `.bad-<time>`.
-6. **No rewrite before a read.** While the file has not been read, it is only appended to.
+5. **A rewrite replaces the file.** After 300 removed operations the file is rewritten: `.new` is written and synced, then renamed over the old one, so a complete file exists at every moment. If some lines could not be read, the old file is kept as `.bad-<time>`; until that has succeeded, every later rewrite asks for it again.
+6. **No rewrite and no removal before a read.** While the file has not been read, it is only appended to. While what was left from last time is not back in the outbox, nothing is removed from the file for being absent from the outbox.
 7. **A failed write is made up for.** If the file cannot be written, for example because the disk is full, this is logged and the next write rewrites the whole file. The page's copy is not affected.
+8. **Copies from different moments do not conflict.** When steps are merged into one, the merged ids are listed in `covers`. If one copy has the merged step and the other still has the separate ones, the merged step is used and the old ones do not return to the outbox.
+9. **Removal is stated.** Whenever the page removes operations from the file, it lists them in `drop` in the message. An operation that is not in the file and was never listed is treated as lost during the move and is appended again (section 13.5).
 
 The shell writes on a background queue, one line per stroke, and does not block writing. What happens if the app is ended at any step:
 
@@ -689,16 +693,28 @@ The server checks data before storing it, so an old page cannot damage the data 
 
 The page used to be loaded from the Mac, and what it stored belongs to `http://<host>:<port>`, which the new address cannot see. The first time a shell that carries the page opens, `OldPages.swift` moves it. The Mac is not needed: a blank page opened under the old address can read what was stored there.
 
-The old addresses are the saved host and port, and every host and port that has stored something in the WebKit folder (`Library/WebKit`, see `PageAddress.oldPages`). The list from `WKWebsiteDataStore` cannot be used: it has no ports and leaves out `.local` hosts. Each address is moved in this order (the steps are in `move.js`):
+The old addresses are the saved host and port, and every host and port that has stored something in the WebKit folder (`Library/WebKit`, see `PageAddress.oldPages`). The list from `WKWebsiteDataStore` cannot be used: it has no ports and leaves out `.local` hosts. The shell can also open other ink services, whose database has the same name as the whiteboard's (`inksync:`), so an address is moved only if a whiteboard left it (`whose` in `move.js`). Every version from 1.0.0 to 1.3.2 leaves two things after the page has been opened once, and either is enough:
 
-1. Undelivered operations are appended to the file for this Mac and synced to disk.
+| Left behind | Versions |
+|---|---|
+| Keys in `localStorage` that start with `whiteboard.`: `whiteboard.tool`, and in 1.0.x also `whiteboard.client` | 1.0.0 to 1.3.2 |
+| `last` in the database (the board that was open, written only when the whiteboard app follows the Mac) | 1.0.x in the database `whiteboard`, from 1.1.0 in `inksync:` |
+
+An address that is not recognized is neither moved nor deleted, and one line is logged. A recognized one is moved in this order (the steps are in `move.js`):
+
+1. Undelivered operations are appended to the file for this Mac and synced to disk. The file is then read again to confirm that every one is there.
 2. Boards and settings are written to the new address. What is already there is not replaced; for the same board, the one used later is kept.
 3. The Mac is marked as opened.
 4. The board database under the old address is deleted.
 
-The move is marked as done only when every address is finished. If the app is ended at any step, the next launch starts again: operations are merged by `cid`, and the ids already appended are recorded in `UserDefaults` so that they are not appended again. If a step takes more than 20 seconds, the page opens first and the move is tried again at the next launch.
+The move is marked as done only when every address is finished. If the app is ended at any step, the next launch starts again: each operation is looked up in the file. If it is not there, but the page has listed it as removed (the moved ids and the removed ones among them are recorded in `UserDefaults`), the Mac has it and it is not appended again. If neither is true it was lost, and it is appended again.
 
-Not moved: feedback that was not submitted (the `whiteboard-feedback` database). It stays under the old address and is not deleted.
+If a step takes more than 20 seconds, the page opens first and the move is tried again at the next launch. The seconds are counted, so time during which the system has suspended the app is not included. Results that arrive after that are ignored, and neither the file nor the old database is touched: the open page does not know about operations appended later and would lose them at its next rewrite.
+
+Not moved, and left under the old address without being deleted:
+
+- Feedback that was not submitted (the `whiteboard-feedback` database).
+- The 1.0.x database (`whiteboard`). Pages from 1.1.0 on migrate it into `inksync:` when they first open, so it exists only if no whiteboard of version 1.1.0 or later was ever opened on this iPad.
 
 ### 13.6 Limits
 
@@ -708,7 +724,7 @@ Not moved: feedback that was not submitted (the `whiteboard-feedback` database).
 
 ### 13.7 Checks
 
-`tests/e2e/test_ipad_away.py` checks the page's half with a fake shell. `tools/ipad_offline/check.sh` checks the real scheme handler, connection, file and move in the iOS simulator. The debug build has two switches for this only: the launch argument `-shell_no_browse YES` does not look for Macs on the local network, and the environment variable `WB_JS` runs a script after the page opens.
+`tests/e2e/test_ipad_away.py` checks the page's half with a fake shell. `tools/ipad_offline/check.sh` checks the real scheme handler, connection, file and move in the iOS simulator. The debug build has two switches for this only: the launch argument `-shell_no_browse YES` does not look for Macs on the local network, and the environment variable `WB_JS` runs a script after the page opens. Two more environment variables are for the move: `WB_STOP_MOVE` ends the app after a step, and `WB_SLOW_MOVE` makes a step return late.
 
 ## 14. Phase 1 implementation map
 
