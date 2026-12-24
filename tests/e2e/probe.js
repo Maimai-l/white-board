@@ -124,7 +124,7 @@
   const allSent = () => whiteboard.net.outbox.length === 0;
 
   /** 页面知道自己断线了。 */
-  const offline = () => whiteboard.net.status === "offline";
+  const offline = () => !!window.whiteboard && whiteboard.net.status === "offline";
 
   /** 连上了，而且这块白板的内容已经到齐：可以照常收发。 */
   const joined = () => whiteboard.net.joined;
