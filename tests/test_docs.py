@@ -897,7 +897,7 @@ def test_lines_of_text_say_where_they_are_and_how_big(tmp_path):
         (1, "7 0 0 7 200 700 Tm", "a small note"),
     ]
     path = placed_pdf(tmp_path / "a.pdf", [(size, matrix.removesuffix(" Tm"), text) for size, matrix, text in marks])
-    lines = docs.text_lines(path, 0)
+    lines = docs.page_marks(path, 0)["lines"]
     assert [line[3] for line in lines] == [24, 11, 7]
     assert [line[2] for line in lines] == pytest.approx([72, 142, 142], abs=0.1)  # 从页面上边量的基线
     assert [line[0] for line in lines] == pytest.approx([72, 72, 200], abs=2)
@@ -911,7 +911,7 @@ def test_a_superscript_belongs_to_the_line_it_sits_on(tmp_path):
         (6, "1 0 0 1 152 705", "12"),
         (12, "1 0 0 1 162 700", "goes on"),
     ]
-    lines = docs.text_lines(placed_pdf(tmp_path / "a.pdf", marks), 0)
+    lines = docs.page_marks(placed_pdf(tmp_path / "a.pdf", marks), 0)["lines"]
     assert {line[3] for line in lines} == {12}
 
 
@@ -920,7 +920,7 @@ def test_lines_on_a_turned_page_are_where_they_are_seen(tmp_path, turn):
     """页面转了以后看着正的字，按看到的位置报；这时竖着的字不算。"""
     upright = {90: "0 1 -1 0 142 72", 180: "-1 0 0 -1 523 142", 270: "0 -1 1 0 453 770"}[turn]
     marks = [(14, upright, "Reads normally"), (14, "0.7 0.7 -0.7 0.7 300 400", "Slanted")]
-    [line] = docs.text_lines(placed_pdf(tmp_path / "a.pdf", marks, f"/Rotate {turn}"), 0)
+    [line] = docs.page_marks(placed_pdf(tmp_path / "a.pdf", marks, f"/Rotate {turn}"), 0)["lines"]
     assert line[3] == 14
     assert (line[0], line[2]) == pytest.approx((73, 142), abs=1.5)
 
@@ -929,7 +929,12 @@ def test_scans_and_pictures_have_no_lines(tmp_path):
     scan = make_pdf(tmp_path / "blank.pdf", sizes=((595, 842),))
     picture = tmp_path / "a.png"
     Image.new("RGB", (60, 40), "white").save(picture)
-    assert docs.text_lines(scan, 0) == docs.text_lines(scan, 9) == docs.text_lines(picture, 0) == []
+    assert (
+        docs.page_marks(scan, 0)["lines"]
+        == docs.page_marks(scan, 9)["lines"]
+        == docs.page_marks(picture, 0)["lines"]
+        == []
+    )
 
 
 def test_a_few_short_lines_are_not_a_body_to_align_with(tmp_path):

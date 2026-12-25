@@ -381,7 +381,7 @@ An `update` carries a whole text box. While devices are connected, the editing l
 | --- | --- |
 | Text | Merged by character. Edits in different places are all kept. Insertions in the same place stand next to each other, the earlier arrival first. If both sides wrote the same, or one insertion begins with the other, it counts once and the longer one stays. Characters deleted by one side and untouched by the other are deleted |
 | Bold | Follows its characters, each merged on its own |
-| Position (`x0` and `y0` together), width, height, font size, colour, automatic width | Each merged on its own; if both sides changed one, the later arrival counts |
+| Position (`x0` and `y0` together), width, height, font size, line spacing (`lh`), colour, automatic width | Each merged on its own; if both sides changed one, the later arrival counts |
 | `br` | Kept when the layout equals one of the two versions; otherwise left out, and the editing device measures the text and sends it again |
 
 | On the board now | `update` | `remove` |

@@ -210,6 +210,7 @@ A text box is stored as a stroke with `tool` set to `text`, so stacking order, a
 | `p` | points | Exactly two points: the box's top-left and bottom-right corners `[x0, y0, 0, x1, y1, 0]`. Corners are put in order, and the box is at least 1 unit wide and high. The text never gets clipped: when it needs more room the box is drawn taller than `y1`. |
 | `x` | string | The text, at most 200000 characters (counted as Unicode code points). Typing in one box stops at 20000; text merged from several devices can be longer. `\n` is a line break; `\r\n` and `\r` become `\n`. An unpaired surrogate (half an emoji) becomes `U+FFFD`. |
 | `fs` | number | Font size in world units, clamped to 1–4000. Default 18. |
+| `lh` | number | Optional. Line spacing: the distance between the baselines of two rows, in world units, 1–20000. Without it, or when it is smaller than `fs`, the spacing is 1.4 times `fs`; a value smaller than `fs` stays stored and applies again once the font size is reduced. Text typed on a row of answer lines of a PDF uses the spacing of those lines. What a row has beyond 1.4 times `fs` is split evenly above and below. A value that is not a number or out of range is dropped, not clamped. |
 | `b` | integer array | Optional. Bold ranges `[start, end, ...]` as [offsets](#text-offsets) into `x`, increasing and not overlapping. An invalid list is dropped as a whole. |
 | `br` | integer array | Optional. Where lines wrap automatically, as increasing [offsets](#text-offsets) into `x`, computed by the last device that laid the text out. Export follows these breaks so the page matches the screen. An invalid list is dropped. |
 | `aw` | 1 | Optional. Auto width: text started with a click. It wraps only at `\n`, the box is as wide as the longest line, and `br` is not stored. Dragging a side handle turns it into a fixed-width box. So does the web app when the text reaches the right edge of a page: it is stored without `aw`, with that width and `br`, and gets `aw` back once it fits on one line again. |
@@ -468,6 +469,15 @@ A stroke of 500 points is usually under 2 KB. The code is in `packages/inksync/i
 ## File version and incomplete reads
 
 `v` is the file format version. The highest version this release reads is 3 (`inksync.storage.FILE_VERSION`). A board with at least one text box is written as 3; any other board is still written as 2 (`BASE_FILE_VERSION`), so older releases keep opening it normally. Older releases open a version 3 board read-only instead of saving its text boxes as ink. It changes only when the file format changes, not when the application version changes. A file without `v` is read as version 1.
+
+`lh` (line spacing) of text boxes is a later, optional field; `v` stays 3. Measured with the code of 1.3.2:
+
+| Case | Result |
+| --- | --- |
+| 1.3.2 opens a board with `lh` | It opens normally and can be edited. No text is missing, but rows are 1.4 times the font size apart, so on answer lines they are off from the second row on |
+| Only viewed in 1.3.2, then opened in the new version | `lh` is still there |
+| 1.3.2 changes the board and saves it | Every `lh` on that board is lost and all text stays; the new version then also uses 1.4 times |
+| A 1.3.2 page connected to a server of the new version | The page shows 1.4 times. After it edits a box, the server still has its `lh`, and new pages show it as before |
 
 `FileStorage.read_file` reports a board as not fully readable in the following cases:
 

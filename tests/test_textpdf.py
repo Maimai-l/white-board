@@ -93,6 +93,22 @@ def test_lines_follow_the_stored_breaks_and_newlines(stroke, want):
     assert [text[a:b] for a, b in textpdf.lines(stroke)] == want
 
 
+def test_line_spacing_sets_the_rows_apart():
+    """有自己的行距：行按它分开，多出来的上下平分（和 text.js 的 baselineAt 一样）；没有时是字号的 1.4 倍。"""
+    needs_font()
+    chain = textpdf.font_chain()
+
+    def rows(**extra):
+        return [piece.y for piece in textpdf.layout([text_box(0, "A\nB\nC", fs=10, **extra)], chain)]
+
+    plain, ruled = rows(), rows(lh=25.5)
+    assert [b - a for a, b in zip(plain, plain[1:])] == pytest.approx([14, 14])
+    assert [b - a for a, b in zip(ruled, ruled[1:])] == pytest.approx([25.5, 25.5])
+    assert rows(lh=9) == pytest.approx(plain)  # 比字号还小：放不下一行，照字号
+    assert ruled[0] - plain[0] == pytest.approx((25.5 - 14) / 2)
+    assert textpdf.bottom(text_box(0, "A\nB\nC", fs=10, lh=25.5)) == pytest.approx(40 + 3 * 25.5 + 6)
+
+
 def test_bold_ranges_split_a_line_into_runs():
     stroke = {"x": "牛顿第二定律", "b": [2, 4]}
     assert textpdf.runs(stroke, 0, 6) == [(0, 2, False), (2, 4, True), (4, 6, False)]

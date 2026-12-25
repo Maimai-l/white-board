@@ -11,6 +11,9 @@ export const MAX_WIDTH = 96;
 // 和 models.py 的 MIN_FONT_SIZE、MAX_FONT_SIZE 一致
 export const MIN_FONT_SIZE = 1;
 export const MAX_FONT_SIZE = 4000;
+// 和 models.py 的 MIN_LINE_SPACING、MAX_LINE_SPACING 一致
+const MIN_LINE_SPACING = 1;
+const MAX_LINE_SPACING = 20000;
 // 一笔有多少比例的点落在圈里才算选中
 export const PICK_FRACTION = 0.5;
 
@@ -104,6 +107,7 @@ export function transformStroke(stroke, { dx = 0, dy = 0, scale = 1, ox = 0, oy 
     // 文字框整体缩放：框和字一起变，分行不变（br 原样保留）。字号夹在服务端认的范围里
     next.w = stroke.w;
     next.fs = Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, (stroke.fs || 18) * scale));
+    if (stroke.lh) next.lh = Math.min(MAX_LINE_SPACING, Math.max(MIN_LINE_SPACING, stroke.lh * scale));
   }
   dropCache(next);
   if (stroke.m) {

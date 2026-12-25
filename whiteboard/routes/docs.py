@@ -304,9 +304,9 @@ async def handle_doc_text_sizes(request: web.Request) -> web.Response:
 
 
 async def handle_doc_text_lines(request: web.Request) -> web.Response:
-    """``GET /api/doc/<id>/<原件的页>/text``：这一页上哪里有多大的字，新文字框照点的地方旁边的字定字号。
+    """``GET /api/doc/<id>/<原件的页>/text``：这一页上的字和答题横线在哪里，新文字框照点的地方旁边的字定字号、坐在线上。
 
-    回复 ``{"lines": [[左, 右, 基线, 字号], ...]}``，单位和 ``text-sizes`` 一样，从页面左上角量。一页一页地要：
+    回复 ``{"lines": [[左, 右, 基线, 字号], ...], "rules": [[左, 右, y, y, ...], ...]}``（docs.page_marks），单位和 ``text-sizes`` 一样，从页面左上角量。一页一页地要：
     几百页的文档一次全给有几 MB，量完要十几秒。一页几十毫秒，页面自己记着，这里不缓存。"""
     from .. import docs
 
@@ -326,11 +326,11 @@ async def handle_doc_text_lines(request: web.Request) -> web.Response:
         raise web.HTTPBadRequest(text="页码不对") from exc
     try:
         async with request.app[RENDER_KEY].of(path, index):
-            lines = await asyncio.to_thread(docs.text_lines, path, index)
-    except Exception:  # noqa: BLE001 - 读不出来不影响写字：照整页的字号
+            marks = await asyncio.to_thread(docs.page_marks, path, index)
+    except Exception:  # noqa: BLE001 - 读不出来不影响写字：照整页的字号，不对齐横线
         log.exception("server.handle_doc_text_lines：白板 %s 第 %s 页读字的位置失败", board_id, index + 1)
-        lines = []
-    return web.json_response({"lines": lines})
+        marks = {"lines": [], "rules": []}
+    return web.json_response(marks)
 
 
 async def handle_doc_page(request: web.Request) -> web.StreamResponse:

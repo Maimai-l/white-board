@@ -65,6 +65,7 @@
  "test_text.py": 26.2,
  "test_text_emoji.py": 8.1,
  "test_text_export.py": 10.4,
+ "test_text_on_lines.py": 130.4,
  "test_text_on_screen.py": 21.4,
  "test_text_size_nearby.py": 13.0,
  "test_text_wrap.py": 20.9,
