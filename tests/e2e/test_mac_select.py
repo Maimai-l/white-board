@@ -355,6 +355,12 @@ def test_text_the_pixel_eraser_passed_over_leaves_no_hole_in_ink_moved_under_it(
     y = (y0 + y1) / 2
     pick_pixel_eraser(mac)
     mouse_path(mac, [(x0 - 20, y), (x1 + 20, y)], steps=20)
+    # 什么也没擦掉，不算一步：撤销的是前面打的字
+    mac.keyboard.press("Meta+z")
+    wait_strokes(other, 1)
+    mac.keyboard.press("Meta+Shift+z")
+    wait_strokes(other, 2)
+    mouse_path(mac, [(x0 - 20, y), (x1 + 20, y)], steps=20)
     full = red(590)
     assert full > 1000
     before = strokes(other)[0]["p"][1]
