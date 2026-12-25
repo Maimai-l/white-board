@@ -65,6 +65,7 @@ def app_constant(path, name):
 
 # 笔具盘：松手前多少毫秒内的移动算进速度（pkpicker.js 的 TUNING）
 VELOCITY_WINDOW_MS = app_constant("whiteboard/web/static/js/pkpicker.js", "VELOCITY_WINDOW_MS")
+FLING_WINDOW = app_constant("packages/inksync/inksync/web/input-gesture.js", "FLING_WINDOW")
 
 
 # ----------------------------------------------------------------- 环境
@@ -625,11 +626,11 @@ def drag(page, x0, y0, x1, y1, steps=12):
 
 
 def hold_still(page):
-    """拖着不动，停过 VELOCITY_WINDOW_MS：松手时速度归零，算慢放。
+    """拖着不动，停过算速度的那段时间（工具盘的和白板的，取长的）：松手时速度归零，算慢放。
 
     「手停住了」本身就是一段时间，只能按时间等（按页面的时钟，见 :func:`wait_page_ms`）。
     """
-    wait_page_ms(page, VELOCITY_WINDOW_MS)
+    wait_page_ms(page, max(VELOCITY_WINDOW_MS, FLING_WINDOW))
 
 
 def fling(page, x0, y0, x1, y1, steps=5):
