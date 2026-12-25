@@ -61,9 +61,8 @@ final class RenderTests: XCTestCase {
         }
         try check("细笔", Stroke(points: wave, tool: .pen, color: 0x1b1b1f, width: 1.5), most: 20, far: 0)
         try check("粗笔", Stroke(points: wave, tool: .pen, color: 0x1b1b1f, width: 13), most: 20, far: 0)
-        try check("荧光笔", Stroke(points: wave, tool: .highlighter, color: 0xffd43b, width: 18), most: 20, far: 0)
-        // 收笔和急转弯处的圆弧只走一遍（Outline.contours），取的点和标准轮廓不同，边上最多差 0.3 个像素
-        try check("一个点", Stroke(points: [InkPoint(60, 50, 0.6)], tool: .pen, color: 0xe03131, width: 13), most: 60, far: 15)
+        try check("荧光笔", Stroke(points: wave, tool: .highlighter, color: 0xfed031, width: 18), most: 20, far: 0)
+        try check("一个点", Stroke(points: [InkPoint(60, 50, 0.6)], tool: .pen, color: 0xe03131, width: 13), most: 20, far: 0)
         let turns = (0..<61).map { i -> InkPoint in
             let across = Double(i % 20 < 10 ? i % 20 : 20 - i % 20)
             return InkPoint(30 + across * 20, 30 + Double(i) * 1.2, 0.5)
@@ -75,6 +74,56 @@ final class RenderTests: XCTestCase {
     func testAStrokeCrossingItselfIsOffOnlyAtTheCrossings() throws {
         try check("交叉的细笔", scribble(Box(10, 10, 390, 270), width: 1.5), most: 125, far: 220)
         try check("交叉的荧光笔", scribble(Box(10, 10, 390, 270), tool: .highlighter, color: 0xffd43b, width: 30, turns: 3), most: 30, far: 2)
+    }
+
+    #if os(macOS)
+    /// 共用的标准样例（tests/fixtures/outlines）一条条画出来，和 CoreGraphics 按网页的画法画的比。
+    func testTheAgreedSamplesLookAsThePageDrawsThem() throws {
+        struct Samples: Decodable {
+            struct Case: Decodable { let name: String, tool: String, w: Double, cut: Int, p: [Double] }
+            let cases: [Case]
+        }
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../tests/fixtures/outlines/samples.json")
+        for one in try JSONDecoder().decode(Samples.self, from: Data(contentsOf: file)).cases {
+            let points = stride(from: 0, to: one.p.count, by: 3).map { InkPoint(one.p[$0], one.p[$0 + 1], one.p[$0 + 2]) }
+            var stroke = Stroke(points: points, tool: Tool(rawValue: one.tool)!, color: one.tool == "highlighter" ? 0xfed031 : 0x1b1b1f, width: one.w)
+            stroke.cut = one.cut
+            let box = try XCTUnwrap(stroke.shape()).box.grown(2)
+            // 挪到画面里来，太大的缩到放得下
+            let fit = min(1, size.x / box.width, size.y / box.height)
+            let canvas = try canvas([stroke])
+            canvas.view = Viewport(scale: fit, offset: (-box.min * fit).rounded(.toNearestOrAwayFromZero))
+            let ours = try picture(canvas)
+            let fine = Reference.draw([stroke], width: ours.width, height: ours.height, pixels: fit * 2, origin: canvas.view.offset * 2, fine: 8)
+            let off = ours.difference(fine)
+            XCTAssertLessThan(off.mean, 0.1, "\(one.name)：\(off)")
+            XCTAssertLessThan(off.far, 60, "\(one.name)：\(off)")
+        }
+    }
+    #endif
+
+    /// 荧光笔涂过的黑字还是黑的，涂在钢笔上面、下面都是；往回折的地方深一层；黄色叠黄色不会变橙。
+    func testTheHighlighterDoesNotWashOutWhatIsUnderIt() throws {
+        let line = { (y: Double) in [InkPoint(20, y, 1), InkPoint(380, y, 1)] }
+        let yellow = { (points: [InkPoint]) in Stroke(points: points, tool: .highlighter, color: 0xfed031, width: 40) }
+        let black = Stroke(points: [InkPoint(100, 20, 1), InkPoint(100, 280, 1)], tool: .pen, color: 0x000000, width: 8)
+        let red = Stroke(points: [InkPoint(200, 20, 1), InkPoint(200, 280, 1)], tool: .pen, color: 0xff3b30, width: 8)
+        let there = (0...36).map { InkPoint(20 + Double($0) * 10, 220, 1) }
+        let strokes = [black, red, yellow(line(60)), yellow(line(60)), yellow(there + there.reversed()), yellow(there)]
+        let shown = try picture(canvas(strokes))
+        XCTAssertEqual(shown.at(200, 120), [0, 0, 0])
+        // 一层、两层、三层：蓝色那个通道从 255 往 0x31 走，每层剩两成；红色那个通道不变
+        for (y, layers) in [(120, 2), (440, 3)] {
+            let blue = 0x31 + (255 - 0x31) * pow(0.2, Double(layers))
+            let got = shown.at(600, y)
+            XCTAssertEqual(got[0], 0xfe, accuracy: 1)
+            XCTAssertEqual(Double(got[2]), blue, accuracy: 2, "\(layers) 层")
+        }
+        // 红笔迹里比黄色深的通道不动
+        XCTAssertEqual(shown.at(400, 120), [0xfe, 0x3b, 0x30])
+        let off = shown.difference(Reference.draw(strokes, width: shown.width, height: shown.height, pixels: 2, origin: Point(0, 0)))
+        XCTAssertLessThan(off.mean, 0.1, "\(off)")
+        XCTAssertEqual(off.far, 0, "\(off)")
     }
 
     func testStrokesOnTopOfEachOtherKeepTheirOrder() throws {
@@ -93,12 +142,19 @@ final class RenderTests: XCTestCase {
     }
 
     func testTheStrokeBeingWrittenLooksTheSameOnceItIsDone() throws {
-        let stroke = scribble(Box(30, 30, 300, 220), tool: .marker, color: 0x1971c2, width: 13)
-        let done = try canvas([stroke]), writing = try canvas()
-        writing.writing = stroke
-        for canvas in [done, writing] { canvas.view = Viewport(scale: 1.7, offset: Point(-40.3, 12.6)) }
-        let off = try picture(done).difference(picture(writing))
-        XCTAssertLessThanOrEqual(off.most, 2, "抬笔时画面不能变：\(off)")
+        // 底下有字、有涂过的荧光笔，还有格线
+        let below = [scribble(Box(0, 0, 400, 280), width: 4), scribble(Box(60, 40, 200, 200), tool: .highlighter, color: 0x34c759, width: 30, turns: 1)]
+        for (tool, color, most) in [(Tool.marker, UInt32(0x1971c2), 2), (.highlighter, 0xfed031, 4)] {
+            let stroke = scribble(Box(30, 30, 300, 220), tool: tool, color: color, width: 26)
+            let done = try canvas(below + [stroke]), writing = try canvas(below)
+            writing.writing = stroke
+            for canvas in [done, writing] {
+                canvas.showsGrid = true
+                canvas.view = Viewport(scale: 1.7, offset: Point(-40.3, 12.6))
+            }
+            let off = try picture(done).difference(picture(writing))
+            XCTAssertLessThanOrEqual(off.most, most, "\(tool) 抬笔时画面不能变：\(off)")
+        }
     }
 
     func testDraggingMovesThePictureWithoutRepaintingIt() throws {

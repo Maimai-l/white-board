@@ -5,10 +5,10 @@ import UniformTypeIdentifiers
 
 /// 顶上一条工具，下面全是画布。工具条不盖在画布上：盖住就不能直接送到屏幕了。
 final class ViewController: UIViewController, UIDocumentPickerDelegate {
-    // 颜色、粗细和每支笔的默认值同网页（whiteboard/web/static/js/ui.js）
+    // 颜色、粗细和每支笔的默认值同网页（whiteboard/web/static/js/tools-state.js；马克笔和荧光笔照笔具盘的）
     static let colors: [(name: String, value: UInt32)] = [
-        ("黑色", 0x1c1c1e), ("灰色", 0x8e8e93), ("蓝色", 0x007aff), ("红色", 0xff3b30),
-        ("绿色", 0x34c759), ("橙色", 0xff9500), ("黄色", 0xffcc00), ("紫色", 0xaf52de),
+        ("黑色", 0x1c1c1e), ("灰色", 0x8e8e93), ("蓝色", 0x157efa), ("红色", 0xff3b30),
+        ("绿色", 0x34c759), ("橙色", 0xff9500), ("黄色", 0xfed031), ("紫色", 0xaf52de),
     ]
     static let widths: [(name: String, value: Double)] = [("极细", 1.5), ("细", 3), ("中", 5), ("粗", 8), ("极粗", 13)]
     static let tools: [(name: String, value: Tool)] = [("钢笔", .pen), ("马克笔", .marker), ("荧光笔", .highlighter)]
@@ -16,8 +16,8 @@ final class ViewController: UIViewController, UIDocumentPickerDelegate {
 
     private var inks = [
         CanvasView.Ink(tool: .pen, color: 0x1c1c1e, width: 3),
-        CanvasView.Ink(tool: .marker, color: 0xff3b30, width: 5),
-        CanvasView.Ink(tool: .highlighter, color: 0xffcc00, width: 8),
+        CanvasView.Ink(tool: .marker, color: 0x157efa, width: 1.5),
+        CanvasView.Ink(tool: .highlighter, color: 0xfed031, width: 5),
     ]
     private var canvasView: CanvasView?
     private var replay: Replay?

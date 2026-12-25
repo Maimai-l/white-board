@@ -10,7 +10,7 @@ using namespace metal;
 // ---------------------------------------------------------------- 笔迹：先累加覆盖率
 
 struct Edge { float2 from; float2 control; float2 to; float right; float straight; };
-struct StrokeArgs { float2 shift; float scale; float segments; float2 size; float2 pad; float4 channel; };
+struct StrokeArgs { float2 shift; float scale; float segments; float2 size; float first; float pad; float4 channel; };
 struct EdgeOut {
   float4 position [[position]];
   float2 a [[flat]];
@@ -31,7 +31,7 @@ static float2 on(device const Edge &e, float t) {
 // 一个实例是一段曲线，分成 segments 段直线，每段一个长方形：从这一段往右，到所在小块的最右边
 vertex EdgeOut edgeVertex(uint vertexIndex [[vertex_id]], uint index [[instance_id]],
                           device const Edge *edges [[buffer(0)]], constant StrokeArgs &s [[buffer(1)]]) {
-  device const Edge &e = edges[index];
+  device const Edge &e = edges[index + uint(s.first)];
   float segment = float(vertexIndex / 6);
   float2 a = segment == 0 ? e.from : on(e, segment / s.segments);
   float2 b = segment + 1 >= s.segments ? e.to : on(e, (segment + 1) / s.segments);
@@ -80,11 +80,64 @@ vertex QuadOut quadVertex(uint vertexIndex [[vertex_id]], constant QuadArgs &q [
   return out;
 }
 
-// 覆盖率超过 1 是自己叠着自己，按 1 算（nonzero），荧光笔叠着的地方不会更深
+// 覆盖率超过 1 是自己叠着自己，按 1 算（nonzero）
 fragment float4 coverFragment(QuadOut in [[stage_in]], constant QuadArgs &q [[buffer(0)]],
                               texture2d<float, access::read> coverage [[texture(0)]]) {
   float sum = dot(coverage.read(uint2(in.position.xy - q.origin)), q.channel);
   return q.color * min(abs(sum), 1.0);
+}
+
+// ---------------------------------------------------------------- 荧光笔：取自己和底下两者里深的那个
+//
+// 网页画布的 darken：底下的颜色 C 变成 C - a·max(C - S, 0)，S 是笔的颜色，a 是浓度乘覆盖率。黑字还是黑的，
+// 同一种颜色叠几层越来越接近笔的本色。要读底下的颜色，所以底下的先画完、拷一份，再从那一份里读。
+//
+// 笔迹缓存的块是透明的，不知道纸和页图是什么颜色，所以另记一张 shine：在白底上涂出来的颜色，和
+// 几层叠起来之后底下的颜色还剩多少（放在透明度里）。贴到屏幕上时再和真正的底色合起来。
+
+// 一支笔的几层各有各的覆盖率，叠起来一共涂了多浓
+static float inked(float4 coverage, float4 layers, float alpha) {
+  float4 left = 1 - min(abs(coverage), 1.0) * layers * alpha;
+  return 1 - left.x * left.y * left.z * left.w;
+}
+
+static float4 darker(float4 under, float3 ink, float a) {
+  return float4(under.rgb - a * max(under.rgb - ink * under.a, 0.0), under.a);
+}
+
+struct TileOut { float4 ink [[color(0)]]; float4 shine [[color(1)]]; };
+
+fragment TileOut highlightFragment(QuadOut in [[stage_in]], constant QuadArgs &q [[buffer(0)]],
+                                   texture2d<float, access::read> coverage [[texture(0)]],
+                                   texture2d<float, access::read> ink [[texture(1)]],
+                                   texture2d<float, access::read> shine [[texture(2)]]) {
+  uint2 at = uint2(in.position.xy);
+  float a = inked(coverage.read(at), q.channel, q.color.a);
+  float4 before = shine.read(at);
+  TileOut out;
+  out.ink = darker(ink.read(at), q.color.rgb, a);
+  out.shine = float4(before.rgb - a * max(before.rgb - q.color.rgb, 0.0), before.a * (1 - a));
+  return out;
+}
+
+fragment float4 shineFragment(QuadOut in [[stage_in]], texture2d<float> tile [[texture(0)]],
+                              texture2d<float, access::read> under [[texture(1)]], sampler how [[sampler(0)]]) {
+  float3 below = under.read(uint2(in.position.xy)).rgb;
+  float4 shine = tile.sample(how, in.uv);
+  return float4(min(below, shine.rgb - shine.a * (1 - below)), 1);
+}
+
+// 正在写的荧光笔：几层的「还剩多少」乘起来，最后一起上色
+fragment float4 leftFragment(QuadOut in [[stage_in]], constant QuadArgs &q [[buffer(0)]],
+                             texture2d<float, access::read> coverage [[texture(0)]]) {
+  return float4(1 - inked(coverage.read(uint2(in.position.xy)), q.channel, q.color.a));
+}
+
+fragment float4 darkenFragment(QuadOut in [[stage_in]], constant QuadArgs &q [[buffer(0)]],
+                               texture2d<float, access::read> left [[texture(0)]],
+                               texture2d<float, access::read> under [[texture(1)]]) {
+  float a = 1 - left.read(uint2(in.position.xy - q.origin)).r;
+  return darker(under.read(uint2(in.position.xy)), q.color.rgb, a);
 }
 
 // ---------------------------------------------------------------- 底色、页、图片、格线

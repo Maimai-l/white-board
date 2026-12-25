@@ -7,7 +7,9 @@ struct StrokeArgs {
     var scale: Float
     var segments: Float
     var size: SIMD2<Float>
-    var pad = SIMD2<Float>(0, 0)
+    /// 从第几段边画起。不用 baseInstance：A8 上没有
+    var first: Float
+    var pad: Float = 0
     var channel: SIMD4<Float>
 }
 
@@ -34,6 +36,12 @@ public final class GPU {
     let edges: MTLRenderPipelineState
     let edgesAlone: MTLRenderPipelineState
     let cover: MTLRenderPipelineState
+    /// 和荧光笔同一遍里的钢笔：只画笔迹那张，不动 shine
+    let coverBeside: MTLRenderPipelineState
+    let highlight: MTLRenderPipelineState
+    let shine: MTLRenderPipelineState
+    let left: MTLRenderPipelineState
+    let darken: MTLRenderPipelineState
     let fill: MTLRenderPipelineState
     let image: MTLRenderPipelineState
     let grid: MTLRenderPipelineState
@@ -49,23 +57,35 @@ public final class GPU {
         options.languageVersion = .version2_3
         let library = try device.makeLibrary(source: shaderSource, options: options)
 
-        func pipeline(_ vertex: String, _ fragment: String, _ format: MTLPixelFormat, adding: Bool = false) throws -> MTLRenderPipelineState {
+        enum Blend { case over, add, multiply, replace }
+        func pipeline(_ vertex: String, _ fragment: String, _ format: MTLPixelFormat, _ blend: Blend = .over, beside: MTLColorWriteMask? = nil) throws -> MTLRenderPipelineState {
             let made = MTLRenderPipelineDescriptor()
             made.label = fragment
             made.vertexFunction = library.makeFunction(name: vertex)
             made.fragmentFunction = library.makeFunction(name: fragment)
             let target = made.colorAttachments[0]!
             target.pixelFormat = format
-            target.isBlendingEnabled = true
-            target.sourceRGBBlendFactor = .one
-            target.sourceAlphaBlendFactor = .one
-            target.destinationRGBBlendFactor = adding ? .one : .oneMinusSourceAlpha
-            target.destinationAlphaBlendFactor = adding ? .one : .oneMinusSourceAlpha
+            target.isBlendingEnabled = blend != .replace
+            let source: MTLBlendFactor = blend == .multiply ? .zero : .one
+            let destination: MTLBlendFactor = blend == .over ? .oneMinusSourceAlpha : blend == .add ? .one : .sourceColor
+            target.sourceRGBBlendFactor = source
+            target.sourceAlphaBlendFactor = source
+            target.destinationRGBBlendFactor = destination
+            target.destinationAlphaBlendFactor = destination
+            if let mask = beside {
+                made.colorAttachments[1].pixelFormat = format
+                made.colorAttachments[1].writeMask = mask
+            }
             return try device.makeRenderPipelineState(descriptor: made)
         }
-        edges = try pipeline("edgeVertex", "edgeFragment", .rgba16Float, adding: true)
-        edgesAlone = try pipeline("edgeVertex", "edgeFragment", .r16Float, adding: true)
+        edges = try pipeline("edgeVertex", "edgeFragment", .rgba16Float, .add)
+        edgesAlone = try pipeline("edgeVertex", "edgeFragment", .r16Float, .add)
         cover = try pipeline("quadVertex", "coverFragment", GPU.format)
+        coverBeside = try pipeline("quadVertex", "coverFragment", GPU.format, beside: [])
+        highlight = try pipeline("quadVertex", "highlightFragment", GPU.format, .replace, beside: .all)
+        shine = try pipeline("quadVertex", "shineFragment", GPU.format, .replace)
+        left = try pipeline("quadVertex", "leftFragment", .r16Float, .multiply)
+        darken = try pipeline("quadVertex", "darkenFragment", GPU.format, .replace)
         fill = try pipeline("quadVertex", "fillFragment", GPU.format)
         image = try pipeline("quadVertex", "imageFragment", GPU.format)
         grid = try pipeline("quadVertex", "gridFragment", GPU.format)
@@ -92,12 +112,17 @@ public final class GPU {
         return texture
     }
 
-    func pass(_ target: MTLTexture, clear: MTLClearColor?) -> MTLRenderPassDescriptor {
+    func pass(_ target: MTLTexture, clear: MTLClearColor?, beside: MTLTexture? = nil) -> MTLRenderPassDescriptor {
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = target
         pass.colorAttachments[0].loadAction = clear == nil ? .load : .clear
         pass.colorAttachments[0].storeAction = .store
         if let clear = clear { pass.colorAttachments[0].clearColor = clear }
+        if let beside = beside {
+            pass.colorAttachments[1].texture = beside
+            pass.colorAttachments[1].loadAction = .load
+            pass.colorAttachments[1].storeAction = .store
+        }
         return pass
     }
 }
@@ -115,12 +140,19 @@ extension MTLStorageMode {
 
 extension MTLClearColor {
     static let none = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+    static let white = MTLClearColor(red: 1, green: 1, blue: 1, alpha: 1)
 }
 
 /// 0xRRGGBB 加不透明度，换成预乘的颜色。
 func premultiplied(_ color: UInt32, _ alpha: Double) -> SIMD4<Float> {
-    let rgb = SIMD3<Double>(Double(color >> 16 & 255), Double(color >> 8 & 255), Double(color & 255)) / 255 * alpha
-    return SIMD4<Float>(Float(rgb.x), Float(rgb.y), Float(rgb.z), Float(alpha))
+    var out = plain(color, 1) * Float(alpha)
+    out.w = Float(alpha)
+    return out
+}
+
+/// 颜色和不透明度分开放，不乘。
+func plain(_ color: UInt32, _ alpha: Double) -> SIMD4<Float> {
+    SIMD4<Float>(Float(color >> 16 & 255) / 255, Float(color >> 8 & 255) / 255, Float(color & 255) / 255, Float(alpha))
 }
 
 extension Box {
@@ -133,12 +165,12 @@ struct Quads {
     let encoder: MTLRenderCommandEncoder
     let size: SIMD2<Float>
 
-    func draw(_ pipeline: MTLRenderPipelineState, _ args: QuadArgs, _ texture: MTLTexture? = nil, sampler: MTLSamplerState? = nil) {
+    func draw(_ pipeline: MTLRenderPipelineState, _ args: QuadArgs, _ textures: MTLTexture..., sampler: MTLSamplerState? = nil) {
         var args = args
         encoder.setRenderPipelineState(pipeline)
         encoder.setVertexBytes(&args, length: MemoryLayout<QuadArgs>.stride, index: 0)
         encoder.setFragmentBytes(&args, length: MemoryLayout<QuadArgs>.stride, index: 0)
-        if let texture = texture { encoder.setFragmentTexture(texture, index: 0) }
+        for (i, texture) in textures.enumerated() { encoder.setFragmentTexture(texture, index: i) }
         if let sampler = sampler { encoder.setFragmentSamplerState(sampler, index: 0) }
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
     }

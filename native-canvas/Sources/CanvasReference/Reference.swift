@@ -53,19 +53,26 @@ public enum Reference {
                   bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
     }
 
-    /// 网页画一笔用的路径（stroke.js 的 quadPath）。
-    static func path(_ stroke: Stroke) -> CGPath {
-        let path = CGMutablePath()
-        let p = Outline.points(stroke.points, tool: stroke.tool, width: stroke.width)
-        guard p.count >= 4 else { return path }
+    /// 网页画一笔用的路径，每一层一条（stroke.js 的 strokePaths）。
+    static func paths(_ stroke: Stroke) -> [CGPath] {
         func cg(_ q: Point) -> CGPoint { CGPoint(x: q.x, y: q.y) }
-        path.move(to: cg(p[0]))
-        for i in 1..<(p.count - 1) { path.addQuadCurve(to: cg((p[i] + p[i + 1]) / 2), control: cg(p[i])) }
-        path.closeSubpath()
-        return path
+        return stroke.outlines().map { layer in
+            let path = CGMutablePath()
+            for p in layer where stroke.tool == .highlighter {
+                path.addLines(between: p.map(cg))
+                path.closeSubpath()
+            }
+            for p in layer where stroke.tool != .highlighter && p.count >= 4 {
+                path.move(to: cg(p[0]))
+                for i in 1..<(p.count - 1) { path.addQuadCurve(to: cg((p[i] + p[i + 1]) / 2), control: cg(p[i])) }
+                path.closeSubpath()
+            }
+            return path
+        }
     }
 
     /// 用 CoreGraphics 在白底上画，每个像素先按 fine × fine 个小格画再平均。
+    /// 荧光笔用网页画布上同名的混色 darken。
     public static func draw(_ strokes: [Stroke], width: Int, height: Int, pixels: Double, origin: Point, fine: Int = 1) -> Bitmap {
         var big = [UInt8](repeating: 255, count: width * height * fine * fine * 4)
         big.withUnsafeMutableBytes { raw in
@@ -75,10 +82,13 @@ public enum Reference {
             c.translateBy(x: CGFloat(origin.x), y: CGFloat(origin.y))
             c.scaleBy(x: CGFloat(pixels), y: CGFloat(pixels))
             for stroke in strokes {
-                c.addPath(path(stroke))
+                c.setBlendMode(stroke.tool == .highlighter ? .darken : .normal)
                 c.setFillColor(CGColor(srgbRed: CGFloat(stroke.color >> 16 & 255) / 255, green: CGFloat(stroke.color >> 8 & 255) / 255,
-                                       blue: CGFloat(stroke.color & 255) / 255, alpha: CGFloat(stroke.tool.alpha)))
-                c.fillPath(using: .winding)
+                                       blue: CGFloat(stroke.color & 255) / 255, alpha: CGFloat(stroke.alpha)))
+                for path in paths(stroke) {
+                    c.addPath(path)
+                    c.fillPath(using: .winding)
+                }
             }
         }
         if fine == 1 { return Bitmap(width: width, height: height, bytes: big) }

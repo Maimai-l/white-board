@@ -17,6 +17,8 @@ public final class Canvas {
     public var writing: Stroke?
     public var document: Document?
     public var showsGrid = true
+    /// 荧光笔要读底下的颜色时，底下的先画在这两张里，再贴到屏幕上。没有荧光笔就直接画到屏幕上
+    private var below: [MTLTexture] = []
     private var lastTop = 0.0
     private var down = true
 
@@ -46,21 +48,48 @@ public final class Canvas {
         let more = try ink.prepare(visible, pixels: pixels, zooming: motion == .zooming, commands)
         try live.prepare(writing, pixels: pixels, origin: origin, size: whole, commands)
 
-        let backdrop = premultiplied(document == nil ? Canvas.paper : Canvas.outside, 1)
-        let clear = MTLClearColor(red: Double(backdrop.x), green: Double(backdrop.y), blue: Double(backdrop.z), alpha: 1)
-        guard let encoder = commands.makeRenderCommandEncoder(descriptor: gpu.pass(target, clear: clear)) else {
-            throw GPUError(description: "开不了绘制")
+        let color = premultiplied(document == nil ? Canvas.paper : Canvas.outside, 1)
+        let clear = MTLClearColor(red: Double(color.x), green: Double(color.y), blue: Double(color.z), alpha: 1)
+        var used = 0
+        /// 画一遍；last 是直接画到目标上，不是的话画到别处，返回它给下一遍读
+        func step(last: Bool, _ body: (Quads) -> Void) throws -> MTLTexture? {
+            let into = last ? target : try room(used, like: target)
+            used += 1
+            guard let encoder = commands.makeRenderCommandEncoder(descriptor: gpu.pass(into, clear: clear)) else {
+                throw GPUError(description: "开不了绘制")
+            }
+            body(Quads(gpu: gpu, encoder: encoder, size: SIMD2<Float>(whole)))
+            encoder.endEncoding()
+            return last ? nil : into
         }
-        defer { encoder.endEncoding() }
-        let quads = Quads(gpu: gpu, encoder: encoder, size: SIMD2<Float>(whole))
-        if let document = document {
-            drawPages(document, quads, visible, pixels: pixels, origin: origin, density: density)
-        } else if showsGrid {
-            drawGrid(quads, whole, origin: origin, density: density)
+        let all = Box(min: Point(0, 0), max: whole)
+        func backdrop(_ quads: Quads) {
+            if let document = document {
+                drawPages(document, quads, visible, pixels: pixels, origin: origin, density: density)
+            } else if showsGrid {
+                drawGrid(quads, whole, origin: origin, density: density)
+            }
         }
-        ink.draw(quads, visible, pixels: pixels, origin: origin)
-        live.draw(quads)
+        let paper = ink.highlights(visible) ? try step(last: false, backdrop) : nil
+        let written = try step(last: !live.highlights) { quads in
+            if let paper = paper { quads.image(paper, all, exact: true) } else { backdrop(quads) }
+            ink.draw(quads, visible, pixels: pixels, origin: origin, under: paper)
+            if !live.highlights { live.draw(quads, under: nil) }
+        }
+        if let written = written {
+            _ = try step(last: true) { quads in
+                quads.image(written, all, exact: true)
+                live.draw(quads, under: written)
+            }
+        }
         return more
+    }
+
+    private func room(_ index: Int, like target: MTLTexture) throws -> MTLTexture {
+        if index < below.count, below[index].width == target.width, below[index].height == target.height { return below[index] }
+        let made = try gpu.texture(target.width, target.height)
+        if index < below.count { below[index] = made } else { below.append(made) }
+        return made
     }
 
     private func drawGrid(_ quads: Quads, _ whole: Point, origin: Point, density: Double) {

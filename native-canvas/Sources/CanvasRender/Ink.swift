@@ -5,14 +5,16 @@ import Metal
 struct Placed {
     let buffer: MTLBuffer
     let offset: Int
-    let count: Int
     let shape: Shape
+    /// 荧光笔要读底下的颜色，颜色不预乘
+    let highlights: Bool
     let color: SIMD4<Float>
 
     init?(_ stroke: Stroke, _ shape: Shape, in store: EdgeStore) {
         guard let (buffer, offset) = store.add(shape.edges) else { return nil }
-        (self.buffer, self.offset, count) = (buffer, offset, shape.edges.count)
-        color = premultiplied(stroke.color, stroke.tool.alpha)
+        (self.buffer, self.offset) = (buffer, offset)
+        highlights = stroke.tool == .highlighter
+        color = highlights ? plain(stroke.color, stroke.alpha) : premultiplied(stroke.color, stroke.alpha)
         var bare = shape
         bare.edges = [] // 已经在显存里了，内存里不留第二份
         self.shape = bare
@@ -24,23 +26,36 @@ struct Placed {
         return Box(min: box.min.rounded(.down), max: box.max.rounded(.up))
     }
 
-    /// 把覆盖率加进当前目标。
-    func accumulate(_ encoder: MTLRenderCommandEncoder, scale: Double, origin: Point, size: SIMD2<Float>, channel: Int) {
-        let shift = shape.box.min * scale + origin
-        let segments = shape.segments(scale: scale)
-        var mask = SIMD4<Float>(0, 0, 0, 0)
-        mask[channel] = 1
-        var args = StrokeArgs(shift: SIMD2<Float>(shift), scale: Float(scale), segments: Float(segments), size: size, channel: mask)
-        encoder.setVertexBuffer(buffer, offset: offset, index: 0)
-        encoder.setVertexBytes(&args, length: MemoryLayout<StrokeArgs>.stride, index: 1)
-        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: segments * 6, instanceCount: count)
+    /// 一遍最多画四层，层数多的分几份。
+    var parts: [Range<Int>] {
+        stride(from: 0, to: shape.layers.count, by: Passes.channels).map { $0..<min($0 + Passes.channels, shape.layers.count) }
     }
 
-    func cover(_ quads: Quads, _ box: Box, coverage: MTLTexture, at origin: Point, channel: Int) {
-        var mask = SIMD4<Float>(0, 0, 0, 0)
-        mask[channel] = 1
-        quads.draw(quads.gpu.cover, QuadArgs(box: box.floats, size: quads.size, origin: SIMD2<Float>(origin), color: color, channel: mask), coverage)
+    /// 把几层的覆盖率加进当前目标，一层一个通道。
+    func accumulate(_ encoder: MTLRenderCommandEncoder, _ part: Range<Int>, _ channels: [Int], scale: Double, origin: Point, size: SIMD2<Float>) {
+        let shift = shape.box.min * scale + origin
+        let segments = shape.segments(scale: scale)
+        encoder.setVertexBuffer(buffer, offset: offset, index: 0)
+        for (layer, channel) in zip(part, channels) {
+            let edges = shape.layers[layer]
+            var args = StrokeArgs(shift: SIMD2<Float>(shift), scale: Float(scale), segments: Float(segments), size: size,
+                                  first: Float(edges.lowerBound), channel: mask([channel]))
+            encoder.setVertexBytes(&args, length: MemoryLayout<StrokeArgs>.stride, index: 1)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: segments * 6, instanceCount: edges.count)
+        }
     }
+
+    /// 上色要的参数。at 是覆盖率图的左上角在目标里的位置。
+    func paint(_ box: Box, _ channels: [Int], size: SIMD2<Float>, at origin: Point = Point(0, 0)) -> QuadArgs {
+        QuadArgs(box: box.floats, size: size, origin: SIMD2<Float>(origin), color: color, channel: mask(channels))
+    }
+}
+
+/// 用到的通道是 1，其余是 0。
+private func mask(_ channels: [Int]) -> SIMD4<Float> {
+    var out = SIMD4<Float>(0, 0, 0, 0)
+    for channel in channels { out[channel] = 1 }
+    return out
 }
 
 /// 笔迹的边放在几个大块显存里，不一笔开一块。
@@ -74,14 +89,18 @@ final class EdgeStore {
 public final class InkLayer {
     struct Tile {
         let texture: MTLTexture
+        /// 荧光笔对底下做了什么，见 Shaders.swift。没有荧光笔的块不建
+        var shine: MTLTexture?
         /// 前多少笔已经画进来了
         var drawn: Int
+        var textures: [MTLTexture] { [texture, shine].compactMap { $0 } }
     }
 
     /// 按某个比例画的一套。
     struct Level {
         let pixels: Double
         var tiles: [TileKey: Tile] = [:]
+        var textures: [MTLTexture] { tiles.values.flatMap(\.textures) }
     }
 
     let gpu: GPU
@@ -92,12 +111,14 @@ public final class InkLayer {
     private var before: Level?
     private var spare: [MTLTexture] = []
     private var coverage: MTLTexture?
+    /// 画荧光笔时，块里原来的样子拷到这里读
+    private var under: (ink: MTLTexture, shine: MTLTexture)?
 
     /// 画过几块，给测试和角上的数字用
     public private(set) var painted = 0
     public var count: Int { strokes.count }
     public var bytes: Int { store.bytes + tileCount * TileKey.size * TileKey.size * 4 }
-    var tileCount: Int { (level?.tiles.count ?? 0) + (before?.tiles.count ?? 0) + spare.count }
+    var tileCount: Int { (level?.textures.count ?? 0) + (before?.textures.count ?? 0) + spare.count }
 
     /// 缩放还在动时，旧的一套放大缩小到这个范围里都不重画
     static let stretch = 0.6...1.7
@@ -117,7 +138,7 @@ public final class InkLayer {
     public func clear() {
         strokes = []
         store = EdgeStore(gpu.device)
-        for old in [level, before] { spare += old?.tiles.values.map(\.texture) ?? [] }
+        for old in [level, before] { spare += old?.textures ?? [] }
         level = nil
         before = nil
     }
@@ -127,10 +148,10 @@ public final class InkLayer {
         if let now = level, now.pixels != pixels, !(zooming && InkLayer.stretch.contains(pixels / now.pixels)) {
             // 旧的那套还没补完，就还留着更早、更完整的那套
             if before == nil || isComplete(now, visible) {
-                spare += before?.tiles.values.map(\.texture) ?? []
+                spare += before?.textures ?? []
                 before = now
             } else {
-                spare += now.tiles.values.map(\.texture)
+                spare += now.textures
             }
             level = nil
         }
@@ -148,7 +169,7 @@ public final class InkLayer {
         }
         let missing = wanted.contains { now.tiles[$0] == nil }
         if !missing {
-            spare += before?.tiles.values.map(\.texture) ?? []
+            spare += before?.textures ?? []
             before = nil
         }
 
@@ -162,7 +183,7 @@ public final class InkLayer {
         }
         let keep = Set(TileKey.covering(visible.grown(side * 2), pixels: now.pixels))
         for (key, tile) in now.tiles where !keep.contains(key) {
-            spare.append(tile.texture)
+            spare += tile.textures
             now.tiles[key] = nil
         }
         if spare.count > wanted.count { spare.removeLast(spare.count - wanted.count) }
@@ -182,43 +203,79 @@ public final class InkLayer {
         let texture = try old?.texture ?? spare.popLast() ?? gpu.texture(TileKey.size, TileKey.size)
         // 多留一个像素：边缘的抗锯齿会超出包围盒
         let fresh = strokes[(old?.drawn ?? 0)...].filter { $0.shape.box.grown(1 / level.pixels).meets(area) }
-        level.tiles[key] = Tile(texture: texture, drawn: strokes.count)
+        var tile = Tile(texture: texture, shine: old?.shine, drawn: strokes.count)
+        defer { level.tiles[key] = tile }
         if old != nil && fresh.isEmpty { return }
         painted += 1
 
-        let boxes = fresh.map { stroke -> Box in
-            let box = stroke.pixels(scale: level.pixels, origin: origin)
-            return Box(min: pointwiseMax(box.min, Point(0, 0)), max: pointwiseMin(box.max, Point(side, side)))
+        // 荧光笔往回折得多，层数超过四就分几份，一份接一份地画
+        var parts: [(stroke: Placed, layers: Range<Int>, box: Box)] = []
+        for stroke in fresh {
+            let whole = stroke.pixels(scale: level.pixels, origin: origin)
+            let box = Box(min: pointwiseMax(whole.min, Point(0, 0)), max: pointwiseMin(whole.max, Point(side, side)))
+            guard box.width > 0, box.height > 0 else { continue }
+            for part in stroke.parts { parts.append((stroke, part, box)) }
         }
-        let slots = Passes.plan(boxes.map { Cells($0, in: Point(side, side)) })
+        let slots = Passes.plan(parts.map { Item(Cells($0.box, in: Point(side, side)), channels: $0.layers.count, reads: $0.stroke.highlights) })
         let coverage = try self.coverage ?? gpu.texture(TileKey.size, TileKey.size, .rgba16Float)
         self.coverage = coverage
         var clear: MTLClearColor? = old == nil ? .some(.none) : nil
-        let passes = (slots.map(\.pass).max() ?? -1) + 1
-        if passes == 0 {
-            commands.makeRenderCommandEncoder(descriptor: gpu.pass(texture, clear: clear))?.endEncoding()
+        func wipe(_ texture: MTLTexture, _ color: MTLClearColor) {
+            commands.makeRenderCommandEncoder(descriptor: gpu.pass(texture, clear: color))?.endEncoding()
         }
-        for pass in 0..<passes {
+        if slots.isEmpty, let color = clear { wipe(texture, color) }
+        for pass in 0..<((slots.map(\.pass).max() ?? -1) + 1) {
+            let mine = slots.indices.filter { slots[$0].pass == pass }
             guard let adding = commands.makeRenderCommandEncoder(descriptor: gpu.pass(coverage, clear: .some(.none))) else { return }
             adding.setRenderPipelineState(gpu.edges)
-            for (i, slot) in slots.enumerated() where slot.pass == pass {
-                fresh[i].accumulate(adding, scale: level.pixels, origin: origin, size: size, channel: slot.channel)
+            for i in mine {
+                parts[i].stroke.accumulate(adding, parts[i].layers, slots[i].channels, scale: level.pixels, origin: origin, size: size)
             }
             adding.endEncoding()
-            guard let colouring = commands.makeRenderCommandEncoder(descriptor: gpu.pass(texture, clear: clear)) else { return }
+
+            let marks = mine.filter { parts[$0].stroke.highlights }.map { parts[$0].box }
+            if let first = marks.first {
+                if let color = clear { wipe(texture, color) }
+                clear = nil
+                if tile.shine == nil {
+                    let made = try spare.popLast() ?? gpu.texture(TileKey.size, TileKey.size)
+                    wipe(made, .white)
+                    tile.shine = made
+                }
+                let under = try self.under ?? (gpu.texture(TileKey.size, TileKey.size), gpu.texture(TileKey.size, TileKey.size))
+                self.under = under
+                guard let copying = commands.makeBlitCommandEncoder() else { return }
+                let part = marks.dropFirst().reduce(first) { $0.joined($1) }
+                for (from, to) in [(texture, under.ink), (tile.shine!, under.shine)] { copying.copy(from, to, part) }
+                copying.endEncoding()
+            }
+            let beside = marks.isEmpty ? nil : tile.shine
+            guard let colouring = commands.makeRenderCommandEncoder(descriptor: gpu.pass(texture, clear: clear, beside: beside)) else { return }
             clear = nil
             let quads = Quads(gpu: gpu, encoder: colouring, size: size)
-            for (i, slot) in slots.enumerated() where slot.pass == pass && boxes[i].width > 0 && boxes[i].height > 0 {
-                fresh[i].cover(quads, boxes[i], coverage: coverage, at: Point(0, 0), channel: slot.channel)
+            for i in mine {
+                let args = parts[i].stroke.paint(parts[i].box, slots[i].channels, size: size)
+                if parts[i].stroke.highlights, let under = under {
+                    quads.draw(gpu.highlight, args, coverage, under.ink, under.shine)
+                } else {
+                    quads.draw(beside == nil ? gpu.cover : gpu.coverBeside, args, coverage)
+                }
             }
             colouring.endEncoding()
         }
     }
 
+    /// 看得见的地方有没有荧光笔：有的话，贴之前要先把底色画好。
+    func highlights(_ visible: Box) -> Bool {
+        var found = false
+        eachTile(visible) { tile, _, _, _ in found = found || tile.shine != nil }
+        return found
+    }
+
     /// 贴到目标上。origin 是世界原点在目标里的像素位置，pixels 是现在的比例。
-    func draw(_ quads: Quads, _ visible: Box, pixels: Double, origin: Point) {
-        guard let level = level else { return }
-        func put(_ tile: Tile, _ key: TileKey, of level: Level, within part: Box?) {
+    /// under 是已经画好的底色：先按荧光笔改它，再贴笔迹。
+    func draw(_ quads: Quads, _ visible: Box, pixels: Double, origin: Point, under: MTLTexture?) {
+        eachTile(visible) { tile, key, level, part in
             let whole = key.box(pixels: level.pixels)
             var shown = whole
             if let part = part {
@@ -227,18 +284,37 @@ public final class InkLayer {
             }
             let place = Box(min: shown.min * pixels + origin, max: shown.max * pixels + origin)
             let cut = Box(min: (shown.min - whole.min) / whole.width, max: (shown.max - whole.min) / whole.width)
-            quads.image(tile.texture, place, part: cut, exact: level.pixels == pixels)
+            let exact = level.pixels == pixels
+            if let shine = tile.shine, let under = under {
+                quads.draw(gpu.shine, QuadArgs(box: place.floats, from: cut.floats, size: quads.size), shine, under, sampler: exact ? gpu.nearest : gpu.linear)
+            }
+            quads.image(tile.texture, place, part: cut, exact: exact)
         }
+    }
+
+    /// 现在这套里有的块；还没画的，用旧的那套里盖着它的几块顶上，只贴缺的那一片（最后一个参数）。
+    private func eachTile(_ visible: Box, _ body: (Tile, TileKey, Level, Box?) -> Void) {
+        guard let level = level else { return }
         for key in TileKey.covering(visible, pixels: level.pixels) {
             if let tile = level.tiles[key] {
-                put(tile, key, of: level, within: nil)
+                body(tile, key, level, nil)
             } else if let before = before {
                 let hole = key.box(pixels: level.pixels)
                 for old in TileKey.covering(hole, pixels: before.pixels) {
-                    if let tile = before.tiles[old] { put(tile, old, of: before, within: hole) }
+                    if let tile = before.tiles[old] { body(tile, old, before, hole) }
                 }
             }
         }
+    }
+}
+
+extension MTLBlitCommandEncoder {
+    /// 两张一样大的贴图，拷同一个位置的一块。
+    func copy(_ from: MTLTexture, _ to: MTLTexture, _ part: Box) {
+        let origin = MTLOrigin(x: Int(part.min.x), y: Int(part.min.y), z: 0)
+        copy(from: from, sourceSlice: 0, sourceLevel: 0, sourceOrigin: origin,
+             sourceSize: MTLSize(width: Int(part.width), height: Int(part.height), depth: 1),
+             to: to, destinationSlice: 0, destinationLevel: 0, destinationOrigin: origin)
     }
 }
 
@@ -246,10 +322,15 @@ public final class InkLayer {
 final class LiveInk {
     let gpu: GPU
     private var coverage: MTLTexture?
+    /// 荧光笔几层乘起来，底下的颜色还剩多少
+    private var left: MTLTexture?
     private var placed: Placed?
     private var box = Box(0, 0, 0, 0)
 
     init(_ gpu: GPU) { self.gpu = gpu }
+
+    /// 要读底下的颜色：底下的得先画到别的地方。
+    var highlights: Bool { placed?.highlights == true }
 
     /// 先画覆盖率。origin、size 同上。
     func prepare(_ stroke: Stroke?, pixels: Double, origin: Point, size: Point, _ commands: MTLCommandBuffer) throws {
@@ -261,18 +342,39 @@ final class LiveInk {
         guard box.width > 0, box.height > 0 else { return }
         // 贴图按 256 一档，不跟着笔迹一点点长
         let width = (Int(box.width) + 255) & ~255, height = (Int(box.height) + 255) & ~255
-        if coverage == nil || coverage!.width != width || coverage!.height != height {
-            coverage = try gpu.texture(width, height, .r16Float)
+        let area = SIMD2<Float>(Float(width), Float(height))
+        func fit(_ texture: MTLTexture?, _ format: MTLPixelFormat) throws -> MTLTexture {
+            if let texture = texture, texture.width == width, texture.height == height, texture.pixelFormat == format { return texture }
+            return try gpu.texture(width, height, format)
         }
-        guard let encoder = commands.makeRenderCommandEncoder(descriptor: gpu.pass(coverage!, clear: .some(.none))) else { return }
-        encoder.setRenderPipelineState(gpu.edgesAlone)
-        made.accumulate(encoder, scale: pixels, origin: origin - box.min, size: SIMD2<Float>(Float(width), Float(height)), channel: 0)
-        encoder.endEncoding()
+        let coverage = try fit(self.coverage, made.highlights ? .rgba16Float : .r16Float)
+        self.coverage = coverage
+        let left = made.highlights ? try fit(self.left, .r16Float) : nil
+        self.left = left
+        for (i, part) in made.parts.enumerated() {
+            let channels = Array(0..<part.count)
+            guard let adding = commands.makeRenderCommandEncoder(descriptor: gpu.pass(coverage, clear: .some(.none))) else { return }
+            adding.setRenderPipelineState(made.highlights ? gpu.edges : gpu.edgesAlone)
+            made.accumulate(adding, part, channels, scale: pixels, origin: origin - box.min, size: area)
+            adding.endEncoding()
+            guard let left = left else { continue }
+            guard let multiplying = commands.makeRenderCommandEncoder(descriptor: gpu.pass(left, clear: i == 0 ? .some(.white) : nil)) else { return }
+            Quads(gpu: gpu, encoder: multiplying, size: area)
+                .draw(gpu.left, made.paint(Box(0, 0, box.width, box.height), channels, size: area), coverage)
+            multiplying.endEncoding()
+        }
         placed = made
     }
 
-    func draw(_ quads: Quads) {
+    /// under 是画好的底下，只有荧光笔要。
+    func draw(_ quads: Quads, under: MTLTexture?) {
         guard let placed = placed, let coverage = coverage else { return }
-        placed.cover(quads, box, coverage: coverage, at: box.min, channel: 0)
+        let args = placed.paint(box, [0], size: quads.size, at: box.min)
+        if placed.highlights {
+            guard let left = left, let under = under else { return }
+            quads.draw(gpu.darken, args, left, under)
+        } else {
+            quads.draw(gpu.cover, args, coverage)
+        }
     }
 }

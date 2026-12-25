@@ -70,7 +70,7 @@ def handwriting(count=STROKES, seed=32):
                 y = top + 16
                 x1 = left + rng.uniform(300, 1200)
                 strokes.append(
-                    ("highlighter", "#ffd43b", 18.0, curve(rng, (left, y), (x1, y + rng.uniform(-4, 4)), 0.004, 18))
+                    ("highlighter", "#fed031", 30.0, curve(rng, (left, y), (x1, y + rng.uniform(-4, 4)), 0.004, 30))
                 )
         for _ in range(rng.randint(3, 8)):
             across = rng.random() < 0.45
