@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -155,6 +156,14 @@ def test_a_test_that_already_fails_proves_nothing(tmp_path, monkeypatch, capsys)
     (tmp_path / "product.py").write_text("value = 1\n", "utf-8")
     (tmp_path / "test_red.py").write_text("def test_it():\n    assert False\n", "utf-8")
     (tmp_path / "test_good.py").write_text("import product\ndef test_it():\n    assert product.value == 1\n", "utf-8")
+    os.utime(tmp_path / "product.py", (1_000_000_000, 1_000_000_000))
+    write = Path.write_text
+
+    def in_the_same_second(path, *args, **kwargs):  # 修改时间没变：不能因此用上没改坏时的字节码
+        write(path, *args, **kwargs)
+        os.utime(path, (1_000_000_000, 1_000_000_000))
+
+    monkeypatch.setattr(Path, "write_text", in_the_same_second)
     replays = [
         bug_replay.Replay(name, "it broke", "product.py", "value = 1", "value = 2", [f"test_{name}.py::test_it"])
         for name in ("good", "red")

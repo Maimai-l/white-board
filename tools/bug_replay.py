@@ -30,6 +30,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import runpy
 import subprocess
@@ -93,10 +94,12 @@ def explain(replay: Replay, reason: str, output: str) -> None:
 
 
 def pytest_on(tests: Sequence[str], timeout: Optional[float] = None) -> subprocess.CompletedProcess:
-    # 不加 -x：写了几个测试文件时，加了它收集出错也会以 1 退出，和测试失败分不开
+    # 不加 -x：写了几个测试文件时，加了它收集出错也会以 1 退出，和测试失败分不开。
+    # 不写字节码：Python 只按修改时间（精确到秒）和长度认缓存，同一秒里改坏、长度又没变的代码会照旧用没改坏的缓存
     return subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "-rfEs", "-p", "no:cacheprovider", *tests],
         cwd=ROOT,
+        env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
         capture_output=True,
         text=True,
         timeout=timeout or TIMEOUT,
