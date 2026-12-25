@@ -35,6 +35,14 @@ export function iconButton(name, title, onClick, extraClass = "") {
   });
 }
 
+// 浮在白板上面、一直都在的几样：角上的按钮、工具栏、笔具盘
+const CHROME = "#topleft, #topright, #toolbar, #pk-host .pk-picker";
+
+/** 它们现在占着哪几块（窗口坐标）。跟着选中的东西走的条不能压在上面，也不能被盖住。``root`` 是 #ui。 */
+export function chromeBoxes(root) {
+  return [...root.querySelectorAll(CHROME)].map((node) => node.getBoundingClientRect()).filter((box) => box.width && box.height);
+}
+
 /**
  * 吞掉松手时浏览器补的那个 click，免得它落到刚打开的菜单、刚露出来的按钮上。只吞这一下的：
  * 补的 click 前面没有新的按下，有了新的按下就是用户又点了一次，要算数。

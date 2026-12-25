@@ -29,7 +29,6 @@ DRAWN = re.compile(r"<(?:svg|path|rect|circle|ellipse|line|polyline|polygon)\b|d
 ELSEWHERE = {
     "whiteboard/web/static/js/pkpicker.js": (5, "笔具盘里橡皮的立体图，和笔的照片是一套，当图片交给笔具盘"),
     "whiteboard/web/static/css/feedback.css": (1, "勾选框里放不进元素，勾只能写成背景图"),
-    "whiteboard/web/static/js/text-format.js": (7, "文字格式条的三个图标，等 042 第 4 步换操作条时一起挪进来"),
 }
 
 
