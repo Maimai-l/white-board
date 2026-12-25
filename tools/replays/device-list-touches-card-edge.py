@@ -4,5 +4,5 @@ OLD = ':root[data-chrome="bar"] .settings-card > .device-list { margin: 0 0 0 12
 NEW = ""
 TESTS = [
     "tests/e2e/test_library_settings.py::test_other_devices_keep_their_distance_from_the_edge_of_the_card",
-    "tests/e2e/test_ui_states.py::test_browser_on_a_computer_library_settings[mac]",
+    "tests/e2e/test_ui_states.py::test_browser_on_a_computer_library_settings",
 ]
