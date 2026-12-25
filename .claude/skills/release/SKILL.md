@@ -10,6 +10,8 @@ description: 发正式版（stable）：冻结、重放、审校、在测试机�
    审出来的当 bug 修。
 3. **发一个 alpha 当候选**（`/ship`），在测试 Mac 上装打包好的应用，过一遍 `docs/release-checklist.zh-CN.md`：
    能测的都自己测，每条记下结果和证据。包括从上一个正式版升级、旧数据打开。
+   **先像人一样操作一遍**：`python3 tools/mac_app_walk.py <Whiteboard.app> <输出目录>`，并把每张截图看一遍；
+   这一版改过的界面逐个用 `agent-desktop` 点开看，iPad 的用 `axe` 在模拟器里点（`docs/agent/pitfalls/devices.zh-CN.md`）。没做这一步不发。
    再拿这个安装包跑一遍浏览器测试：`python tools/packaged_tests.py <Whiteboard.app> --shard 1/3`，三份可以同时跑，约 10 分钟；
    先对源代码跑一次同样的文件，两边都失败的不是安装包的问题。
    需要真 iPad 的，列成一张短清单给用户，说明哪些没有验证；他没空测也说清楚风险，由他决定发不发。

@@ -132,6 +132,17 @@ runs:
         test "${doc_ok:-1}" = "1" || { echo "打包后的文档板不可用"; exit 1; }
         test "${ipad_ok:-1}" = "1" || { echo "打包后的应用没带上 iPad 外壳"; exit 1; }
 
+    - name: 冒烟测试：真正的窗口里该有的都在
+      shell: bash
+      run: bash packaging/check_window.sh window-check dist/Whiteboard.app/Contents/MacOS/Whiteboard
+
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: window-check-packaged
+        path: window-check/
+        if-no-files-found: ignore
+
     - name: 冒烟测试：Sparkle 能加载，配置齐全
       env:
         FEED_URL: ${{ inputs.site }}/appcast.xml
