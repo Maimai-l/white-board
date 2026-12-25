@@ -31,7 +31,7 @@ from e2e.support import (
     wait_strokes,
 )
 from e2e.test_doc_pages import drop_pdf, pdf_base64
-from e2e.ui_check import MAC_SIZES, TOUCH_SIZES, Tour, mac_window
+from e2e.ui_check import MAC_SIZES, TOUCH_SIZES, Tour, mac_window, still
 from whiteboard import app as mac_app
 from whiteboard.store import BoardStore
 
@@ -68,7 +68,9 @@ def crowded(config):
         folder = {0: FOLDER_EN, 1: EMOJI, len(names) - 1: FOLDER_ZH}.get(index, "")
         data = {"folder": folder} if folder else {}
         meta = store.create_board(name, kind="note" if index % 2 else "board", data=data)
-        meta["updated"] = now - (len(names) - 1 - index) * DAY / 3
+        # 差整天数：差几个小时的话，「今天」「昨天」里各有几块要看测试在几点跑
+        back = len(names) - 1 - index
+        meta["updated"] = now - (back + 2) // 3 * DAY - back / 1000
         store.save_board(meta, [])
     for name in (ZH, EN, EMOJI, "旧的"):
         meta = store.create_board(name, make_current=False, data={"trashed": now - DAY})
@@ -216,6 +218,7 @@ def test_mac_library_with_hard_content(browser, make_server, size_name):
 
     nav(page, "recent")
     board_menu(page)
+    still(page)
     page.hover('.menu .menu-item:has-text("移到文件夹")')
     page.wait_for_selector('.menu[data-depth="1"]')
     tour("submenu")
@@ -535,6 +538,7 @@ def test_ipad_library_with_hard_content(browser, make_server, size_name):
     finger_hold(page, board["x"] + 60, board["y"] + 60, 700)
     page.wait_for_selector(".menu")
     tour("menu")
+    still(page)
     page.tap('.menu .menu-item:has-text("移到文件夹")')
     page.wait_for_selector('.menu[data-depth="1"]')
     tour("submenu")

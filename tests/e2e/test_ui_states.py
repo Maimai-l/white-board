@@ -28,7 +28,7 @@ from e2e.support import (
     wait_strokes,
 )
 from e2e.test_text_on_lines import follow, open_paper, window
-from e2e.ui_check import MAC_SIZES, TOUCH_SIZES, check, closes, mac_window
+from e2e.ui_check import MAC_SIZES, TOUCH_SIZES, check, closes, mac_window, still
 from lined_pdf import ROWS
 from whiteboard.store import BoardStore
 
@@ -59,6 +59,7 @@ def test_mac_editor_states(browser, make_server, size_name):
     problems += check(page, f"{size_name}-lasso")
     page.click('#toolbar button[aria-label="钢笔"]')
 
+    still(page)
     page.click("#zoombar .zoom-val")
     problems += check(page, f"{size_name}-zoom-menu")
     page.keyboard.press("Escape")
