@@ -52,7 +52,6 @@ pdfium = pytest.importorskip("pypdfium2")
 LINES = {"虚点线": dotted, "实线": solid, "下划线符号": underscores, "句点": full_stops}
 
 
-# Mac 上整排是一个输入框，触摸设备上每条线一个（text-lines.js）：用起来照一整段来，哪边都一样
 def open_paper(page, data=LINED, wait=True, zoom=2.0):
     drop(page, "作业.pdf", "application/pdf", data)
     page.click(TEXT_MAC)
@@ -420,7 +419,7 @@ def test_a_click_before_the_rules_are_known(browser, server):
 
 
 def test_a_tablet_writes_on_the_rules(browser, server):
-    """触摸设备上用笔点一条线：随手写送进来的整句坐在线上，换行也是；编辑中点另一条线过去接着写。"""
+    """触摸设备上用笔点一条线：随手写送进来的整句坐在线上，停笔后换行也是；编辑中点另一条线过去接着写。"""
     mac, other = open_pages(browser, server.port)
     open_paper(mac)
     other.wait_for_function("() => __t.board().kind === 'doc'")
@@ -431,6 +430,8 @@ def test_a_tablet_writes_on_the_rules(browser, server):
     draw(other, [window(other, 300, ROWS[0] - 6)])
     other.wait_for_selector(EDITOR, state="visible")
     other.keyboard.insert_text(LONG[:86].strip())
+    # 写着的那个输入框先不动，停笔以后放不下的词才挪到下一条线
+    other.wait_for_function("() => document.querySelectorAll('.text-line')[1].textContent")
     assert_on_lines(written(other), ROWS[:2])
     assert other.is_hidden("#ui .text-frame")
     draw(other, [window(other, 300, ROWS[4] - 6)])
