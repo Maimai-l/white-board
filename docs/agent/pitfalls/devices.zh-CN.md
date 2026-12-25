@@ -27,6 +27,10 @@
 - **在测试 Mac 上试 1.2.0 自带的更新**：配置里 `auto_update` 设成 true，启动后它自己下载，日志出现「更新包已就绪」。对话框里的按钮点不到，
   就取 `v1.2.0:whiteboard/updater.py` 里的 `SWAP_SCRIPT`，参数照应用给的（进程号、解出来的包、现在的包、0）运行，再停掉应用。
   最后一个参数不要给 1：重新打开的应用不带独立的 `HOME`，会用这台机器自己的配置。
+- **测试 Mac 有时连不上 github.com 的 git**（2026-12-23，`git fetch` 75 秒超时，`api.github.com` 正常）：
+  源码改从 `https://codeload.github.com/Maimai-l/white-board/tar.gz/refs/heads/<分支>` 下载，解到 `.wt/` 里。
+- **命令行程序里 `MTLCreateSystemDefaultDevice()` 返回 nil**：没有连上 CoreGraphics，调一次 `CGMainDisplayID()` 就有了。
+- **往 `ipad/` 里加任何文件都会让用户的外壳更新一次**：指纹是整个目录的 git tree。和外壳无关的东西放在别处。
 - **pywebview 的 `loaded` 不等于页面能用**：Mac 上它到的时候 `whiteboard` 可能还不存在（ReferenceError），也可能是上一个页面的。
   从 Python 往主窗口的页面里说话、问话都走 `whiteboard/page.py`（`Page.say`、`Page.ask`），它等页面准备好、有上限、消息不丢。
 - **主窗口重新载入时地址不能变**：加了个参数，WKWebView 就把旧页面留在后退缓存里，新页面的 WebSocket 一直连不上，
