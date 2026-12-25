@@ -217,7 +217,7 @@ function settle(item, card, anchor, point, into, onDone) {
  *   ``onReorder(ids)``  顺序变了，参数是格子里现在的先后
  *   ``onRefresh()``     拖动被系统取消，重铺一遍退回原样
  *   ``reorder``         false 时别的卡片不让位，只能拖进文件夹（白板库按时间或名字排着）
- *   ``onStill()``       手指按住拎起来、没挪就松开了：iPad 上这一下是长按，弹菜单
+ *   ``onStill(box)``    手指按住拎起来、没挪就松开了：iPad 上这一下是长按，弹菜单
  *
  * 落点是带 ``data-folder`` 的元素。默认只认它中间那一块（格子里的文件夹卡片），
  * 带 ``data-drop-row`` 的整行都算（边栏里那一行行文件夹），也不放大。
@@ -489,18 +489,19 @@ function drag(ctx, at, pointerId, startScale) {
     for (const anim of slot.getAnimations()) anim.finish();
 
     let point = null;
+    let rest = null; // 卡片停下以后在哪里
     if (moved && landing) {
       const box = landing.getBoundingClientRect();
       point = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
     } else if (slot.isConnected) {
-      const box = slot.querySelector(".board-card").getBoundingClientRect();
-      point = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+      rest = slot.querySelector(".board-card").getBoundingClientRect();
+      point = { x: rest.left + rest.width / 2, y: rest.top + rest.height / 2 };
     }
     settle(item, card, anchor, point, moved, restore);
 
     swallowNextClick(item);
     const still = !ctx.mouse && !moved && travelled < TUNING.HOLD_SLOP && event && event.type === "pointerup";
-    if (still && ctx.onStill) ctx.onStill();
+    if (still && rest && ctx.onStill) ctx.onStill(rest);
     if (moved) ctx.onFile(id, folder);
     else if (folder === null && sorted) ctx.onReorder(orderOf(grid, slot, id));
   };

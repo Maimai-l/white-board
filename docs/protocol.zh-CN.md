@@ -276,6 +276,7 @@ WebSocket 握手请求先检查来源，不符合的返回 403、不建立连接
 | `perms` | `perms` | 权限变化后的权限名单，见[权限](#权限)。 |
 | `devices` | `devices` | 设备名单变了（有设备连上、断开，或报来新的视野）。见[连接的设备](#连接的设备)。 |
 | `feedback` | `id`、`state`；这台 Mac 上的页面另有 `title`、`source`、`submitted_at` | 一份反馈的状态变了，见[反馈](#反馈)。 |
+| `picture` | `src` | 一张图片的文件存好了：先收到内容、还在画灰框的页面马上重新取。只发给所看的白板上有这张图的连接。见 [format.zh-CN.md](format.zh-CN.md#图片文件)。 |
 | `feedback-login` | `ok` | 在这台 Mac 上发起的 GitHub 登录结束了。只发给这台 Mac 上的页面。 |
 
 没有 `manage` 权限的连接在 `boards` 中只看得到自己所在的那一块，`folders` 为空。
@@ -577,6 +578,8 @@ inksync 的每条连接有一个身份（`Principal`：`id`、`local`、`address
 | DELETE | `/api/doc/stage/{stage}` | `manage` | 丢掉暂存的 PDF（取消导入） |
 | POST | `/api/board/{board}/pages` | `manage` | 在文档板上插入或删除空白页 |
 | GET | `/api/doc/{board}/{页码}?w=<宽度>` | 当前白板不需要，其他白板需要 `manage` | 渲染后的页面图像 |
+| POST | `/api/pictures?client=<客户端编号>&src=<名字>` | 连着的设备 | 上传贴在白板上的图片。请求体为图片文件，最大 64 MB |
+| GET | `/api/pictures/{src}?w=<长边>` | — | 图片给屏幕用的缩小版；名字就是钥匙，见下 |
 | GET | `/api/apps` | — | `apps`（已安装的应用名称）、`ipad_home` |
 | GET | `/api/spaces/{应用}/boards?offset=&limit=` | `manage` | 某个应用空间里的白板：`boards`（元数据，按 `updated` 从新到旧）、`total`。`limit` 为 1～500，默认 100。应用不存在时返回 `404`。 |
 | GET | `/apps/{应用}/{路径}` | — | 已安装应用的静态文件；目录返回其中的 `index.html`。见 [embed.zh-CN.md](embed.zh-CN.md)。 |
@@ -608,8 +611,11 @@ inksync 的每条连接有一个身份（`Principal`：`id`、`local`、`address
 | `POST /api/board/{board}/pages` | 请求体为 `{"action": "insert-after" \| "insert-before" \| "delete", "page": <白板上的页码>}`。空白页和插入位置旁边那一页一样大；`delete` 只删空白页，连同上面的笔迹。后面的笔画移动一页高度加页间距。白板的元数据和笔画整体替换并换一个新的 `epoch`，这块白板上的每个连接都收到 `reply` 为 `switch` 的 `open`，并清空撤销记录。动作或页码不对、已到 400 页、不是文档板时返回 `400`。响应为 `{"board": <meta>}`。 |
 | `GET /api/doc/{board}/{页码}` | `w` 默认为 1200，限制在 160～2600 之间。PDF 页面和不透明图片返回 JPEG（质量 82），带透明度的图片返回 PNG。`v` 是画法的版本（`whiteboard/models.py` 的 `DOC_RENDER`），服务端不看。`ETag` 为 `"<board>-<页码>-<宽度>-<版本>"`，`If-None-Match` 匹配时返回 `304`。`Cache-Control: private, max-age=31536000, immutable`，因为原件不会改变，画法变了地址也变。白板不是文档板、原件丢失或页码超出范围时返回 `404`。 |
 | `GET /api/export/{board}` | 不带 `format` 时仅限文档板（否则返回 `404`）。`Content-Type: application/octet-stream`，`Content-Disposition: attachment; filename*=UTF-8''<文件名>`，`Cache-Control: no-store`。文件名为 `<原文件名>-批注<扩展名>`。 |
+| `POST /api/pictures` | 请求体是图片文件。`src` 可省略，是页面算好的名字，和收到的内容对不上时返回 `400`（没有传完整）。用不了的图片（格式不支持、损坏、超过 1.2 亿像素）返回 `422`，正文是能给用户看的原因；超过 64 MB 返回 `413`。存不下、或者收下以后磁盘剩余不到 200 MB 返回 `507`。传到一半停了 60 秒返回 `408`，应用忙不过来、正要退出时返回 `503`。轮到了才读请求体：同一台设备一次一张，一共两张。响应为 `{"src", "width", "height"}`，宽高以它为准。随后服务端向看着这张图的连接发送 `picture`。 |
+| `GET /api/pictures/{src}` | `w` 是长边的像素数，默认 4096，限制在 64～4096 之间；比原图大时按原图的大小。比 4:3 更长的图，总像素和长边为 `w` 的 4:3 图一样多，长边最多 16384 像素，长截图上的字才看得清。已经转正，动图是第一帧。有透明部分的返回 PNG，其他返回 PNG 或 JPEG。`Cache-Control: private, max-age=31536000, immutable`。文件不在时返回 `404`，读不出来时返回 `422`，都不缓存。不另外查权限：`src` 是内容的摘要，猜不出来，只跟着白板内容、导出的白板文件和 `picture` 消息发给看得到那块白板的设备，日志里只留前 8 位。 |
 | `POST /api/recording` | 保存为 `recordings/<YYYYmmdd-HHMMSS>[-<名称>].json`；`name` 只保留字母、数字、`-` 和 `_`，最长 40 个字符。响应为 `{"ok": true, "path": ..., "events": <条数>}`。 |
 
+- 图片：页面先把图片放到白板上（`add` 操作）、再传文件，两样都先记在本机，断线、关掉页面都不丢，重新连上后补传。页面量不准大小的相反，先传：HEIC，和方向写在 XMP 里、写在 PNG 或 WebP 里的（浏览器认的不一样），用响应里的 `src`、`width`、`height`。上传时只有 `422` 和 `413` 表示这张图不收，其他失败都隔一会儿再传；重复上传没有影响。响应里的宽高和放上去时用的不一样时，页面用 `update` 改成响应里的。
 - 页面图片层的 `src` 带 `{w}`，前端只按 640、1024、1600、2400 这几个宽度请求（见 [format.zh-CN.md](format.zh-CN.md#meta-字段)），浏览器缓存因此可以长期有效。
 - 发给页面的消息（`board`、`meta` 操作）里，PDF 文档板的页图地址由服务端加上 `&v=<版本>`：应用更新后画法变了，每台设备都会取新图。白板文件、`boards` 列表和 HTTP 接口的回复里没有这个版本；客户端发来的 `layers` 里带着的，服务端去掉。1.0.x 页面自己拼地址，没有 `v`。
 - 每份原件同一时间最多渲染 2 页（`RENDER_LIMIT`），全部原件合计最多 4 页（`RENDER_TOTAL`，均在 `whiteboard/routes/docs.py`）。
@@ -712,6 +718,8 @@ inksync 的每条连接有一个身份（`Principal`：`id`、`local`、`address
 #### 白板文件
 
 `"format": "wbz"`（或 `GET ?format=wbz`）原样返回白板的 `.wbz` 文件，例如把白板发给开发者。服务端先把这块白板尚未存盘的改动存盘（与自动保存、退出时相同），所以文件就是此刻的白板。读不全而以只读方式打开的白板不会被存盘覆盖，下载到的是磁盘上的原文件。速写板不存盘，没有文件（`404`）。
+
+贴在白板上的图片放在文件的 `pictures` 里，一起带走，见 [format.zh-CN.md](format.zh-CN.md#图片文件)；没有图片的文件和磁盘上的一样。
 
 文档板的文件里不含原件。在别处打开时，只有原件位于文件旁边或上一级的 `docs/` 中、名为 `<原白板 id>.<扩展名>`，才会导入为新白板（见 README「从访达打开文件」）。
 

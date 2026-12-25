@@ -47,6 +47,8 @@ ROUTES = [
     ("GET", "/api/doc/{board_id}/text-sizes", "handle_doc_text_sizes", "manage"),
     ("GET", "/api/doc/{board_id}/{index}", "handle_doc_page", "manage"),
     ("GET", "/api/doc/{board_id}/{index}/text", "handle_doc_text_lines", "manage"),
+    ("POST", "/api/pictures", "handle_picture_upload", "connected"),
+    ("GET", "/api/pictures/{src}", "handle_picture", None),
     ("GET", "/api/export/{board_id}", "handle_doc_export", "export"),
     ("POST", "/api/export/{board_id}", "handle_page_export", "export"),
     ("GET", "/api/export/{board_id}/pages", "handle_export_pages", "export"),
@@ -119,7 +121,9 @@ def test_each_route_asks_for_its_own_permission(app, monkeypatch, granted):
     async def main():
         async with TestClient(TestServer(app)) as client:
             for method, path, _handler, needs in ROUTES:
-                url = path.format(board_id="other", stage_id="gone", index="0", name="demo", tail="x", id="1")
+                url = path.format(
+                    board_id="other", stage_id="gone", index="0", name="demo", tail="x", id="1", src="0" * 40
+                )
                 response = await client.request(method, url, data=b"{}", allow_redirects=False)
                 refused = response.status == 403 and await response.text() == "这台设备没有这个权限"
                 assert refused == (needs is not None and needs != granted), (method, path, response.status)
@@ -146,6 +150,7 @@ def test_route_modules_depend_on_each_other_in_one_direction():
         "docs": {".common", ".access"},
         "export": {".common", ".access"},
         "feedback": {".common", ".access"},
+        "pictures": {".common", ".access"},
         "pages": {".common", ".access", ".apps", ".diagnostics", ".docs"},
     }
     found = {path.stem: set(imports_of(path)) for path in ROUTE_FILES if path.stem != "__init__"}

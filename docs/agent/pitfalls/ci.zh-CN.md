@@ -14,6 +14,8 @@
   改了这两样的不能这样代替）。
 - **CI 的浏览器测试在容器里跑**：环境变量只有列出来的才进得去，给 pytest 的设置用命令行参数。
 - **提交说明只能写英文**，推之前跑 `make checks`（含 ruff format --check）；不能 force push。
+  中途推送的提交也查，标题里的 `[skip ci]` 和「(work in progress)」都算进 72 个字符：`[skip ci]` 写在正文里。
+  035 第 3 步有三个标题超了，推上去就改不了，只能另开一条分支。
 - **e2e 的分片按 `tests/e2e/durations.json` 分**：新加测试文件要补进去，缺三个以上 `make fast` 会失败。
   重算用 CI 的数据，不用本机跑：从 `dev` 最近一次运行下载 `e2e-report-1` 到 `-3`，解压到 `reports/`，再 `make e2e-durations`。
 - **云端会话推不了标签**：`git push origin vX.Y.Z` 得到 403，git 最后还打印「Everything up-to-date」，看着像成功。
@@ -21,3 +23,8 @@
 - **不要在 GitHub 网页上建 Release 来打标签**：CI 的 `gh release create` 会因为 Release 已经存在而失败。
 - **工作流里不写 `命令 | head`**：GitHub 的 `shell: bash` 带 `pipefail`，head 先退出时前面的命令收到 SIGPIPE，整步以 141 失败，
   而且只在输出多的时候才出现。1.3.1 的第一个候选就停在这里（一批 192 个提交）。用命令自己的 `-n`。
+- **界面截图每次要画得一样**（合并前和 `dev` 逐张比，`tools/compare_screens.py`）。时间、端口、二维码、诊断数字在
+  `tests/e2e/ui_check.py` 的 `STEADY` 里换成固定的；新加会变的东西也加在那里。同一份代码画两遍有差别时先查是什么在动，
+  别先放宽比较的规则：第一次画两遍有 156 处差别，都是画面没停稳或者内容每次不同。
+  本机画两遍一样还不够，要拿两次 CI 的图再比一次：容器的主机名每次随机（现在固定成 `whiteboard-ci`）；
+  行高乘出来是半个像素时（13px × 1.5），叠着的几条消息在不同机器上会差一个像素，行高写成整数像素。

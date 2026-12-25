@@ -65,7 +65,7 @@ export class SelectionBar {
   }
 
   /**
-   * ``label`` 给读屏；``items`` 从左到右：``{ icon, label, onPress }``，或者 "-"（隔开）。同一个数组不重建按钮，
+   * ``label`` 给读屏；``items`` 从左到右：``{ icon, label, onPress(event) }``，或者 "-"（隔开）。同一个数组不重建按钮，
    * 所以调用的人把它存着。``frame``、``dots`` 是窗口坐标，和 SelectionFrame.show 的一样。
    */
   show(label, items, frame, dots) {
@@ -91,7 +91,7 @@ export class SelectionBar {
       html: icon(name, 23, { weight: 1.7 }),
       onclick: (event) => {
         event.stopPropagation();
-        onPress();
+        onPress(event);
       },
     }, [el("span", { text: label })]);
   }

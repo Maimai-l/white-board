@@ -9,6 +9,7 @@ import json
 
 import pytest
 
+from e2e.test_doc_pages import pdf_base64
 from e2e.support import (
     DROP_TARGET_LIT,
     SLOT_IS_LAST,
@@ -428,9 +429,10 @@ def test_files_dropped_on_the_library_land_in_the_right_folder(browser, server):
         mac.keyboard.press("Escape")
         mac.keyboard.press("Escape")
     mac.wait_for_function("() => !document.querySelector('.gallery')")
-    mac.evaluate(DROP_FILE, ["第三课.png", "image/png", png, ""])
+    # 图片拖到打开着的白板上是放在页上（035），新建白板的是 PDF
+    mac.evaluate(DROP_FILE, ["第三课.pdf", "application/pdf", pdf_base64(1), ""])
     wait_board_count(mac, before + 3)
-    third = mac.evaluate("() => __t.boards().find(b => b.file === '第三课.png').folder")
+    third = mac.evaluate("() => __t.boards().find(b => b.file === '第三课.pdf').folder")
     assert third == current
 
 

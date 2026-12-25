@@ -16,6 +16,7 @@ const PARTS = {
   picker: { load: () => import("./pkpicker.js") }, // 提示由 ui.js 的 mountPicker 给：退回普通工具栏
   strip: { name: "文字选项", on: "bar", load: () => import("./mac-strip.js") },
   lasso: { name: "选择和套索", load: () => import("./lasso.js") },
+  pictures: { name: "图片", load: () => import("./picture-tool.js") },
   text: { name: "文字工具", load: () => import("./text-tool.js") },
   hover: { load: () => import("./mac-hover.js") },
   scrubber: { name: "页码滑条", load: () => import("./page-scrubber.js") },
@@ -107,6 +108,39 @@ export const NO_LASSO = {
   setActive: nothing,
 };
 
+export const NO_PICTURES = {
+  missing: true,
+  crop: null,
+  drag: null,
+  selected: null,
+  accepts: no,
+  act: nothing,
+  at: none,
+  awaitPaste: nothing,
+  cancelCrop: no,
+  cancelDrag: nothing,
+  canEdit: no,
+  claimOver: (inner) => inner,
+  contextItems: none,
+  copied: nothing,
+  cursorAt: () => "",
+  finishCrop: nothing,
+  hits: no,
+  kept: (stroke) => stroke,
+  onEnd: nothing,
+  onKey: no,
+  onMove: nothing,
+  onPaste: nothing,
+  place: nothing,
+  placeItems: () => [],
+  press: none,
+  sees: () => true,
+  select: nothing,
+  show: nothing,
+  spotFor: (_stroke, at) => at,
+  systemIsNewer: no,
+};
+
 export const NO_TEXT = {
   missing: true,
   active: false,
@@ -131,6 +165,7 @@ export const NO_TEXT = {
   setActive: nothing,
   setEnabled: nothing,
   tap: nothing,
+  textAt: none,
 };
 
 export const NO_SCRUBBER = {

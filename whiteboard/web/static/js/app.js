@@ -7,7 +7,7 @@ import { InkPad, deviceClientId } from "/inksync/pad.js";
 import { penAltitude } from "/inksync/input.js";
 import { Renderer } from "/inksync/renderer.js";
 import { Ruler } from "/inksync/ruler.js";
-import { NO_FEEDBACK, NO_LASSO, NO_SCRUBBER, NO_TEXT, brokenParts, build, onBrokenPart, partsSettled } from "./parts.js";
+import { NO_FEEDBACK, NO_LASSO, NO_PICTURES, NO_SCRUBBER, NO_TEXT, brokenParts, build, onBrokenPart, partsSettled } from "./parts.js";
 import { TOOL_KEYS, UI, installParts } from "./ui.js";
 import {
   strokePaths,
@@ -102,6 +102,7 @@ class App extends InkPad {
       target: { space: "", follow: true },
       fingerDraw: loadFingerDraw(),
       shapeLines: loadShapeLines(),
+      pictures: "/api/pictures/",
       stage: document.getElementById("stage"),
       base: document.getElementById("base"),
       live: document.getElementById("live"),
@@ -122,6 +123,8 @@ class App extends InkPad {
     // 文字：对角拖出文字框、打字，见 text-tool.js
     this.text = build("text", ({ TextTool }) => new TextTool(this)) || NO_TEXT;
     this.text.setEnabled(this.ui.tools.textOn);
+    // 图片：放进来、选中一张之后挪动、裁剪，见 picture-tool.js（this.pictures 是 inksync 收图片文件的）
+    this.pictureTool = build("pictures", ({ PictureTool }) => new PictureTool(this)) || NO_PICTURES;
     this.ui.tools.onChange((changed) => this.followTools(changed));
     if (this.lasso.missing) this.ui.tools.setBroken("lasso", this.ui.touchDevice ? "套索" : "选择工具");
     if (this.text.missing) this.ui.tools.setBroken("text", "文字工具");
@@ -130,6 +133,7 @@ class App extends InkPad {
       this.hover = build("hover", ({ MacHover }) => new MacHover(this, this.lasso, this.text));
     }
     this.followTools({ tool: true });
+    this.input.setClaim(this.toolClaim());
     // 提交反馈、拷贝日志（ui-feedback.js）
     this.feedback = build("feedback", ({ Feedback }) => new Feedback(this)) || NO_FEEDBACK;
 
@@ -302,12 +306,16 @@ class App extends InkPad {
       this.text.finish();
       this.text.select(null);
     }
+    if (desk && !lasso) this.pictureTool.select(null);
     if (!this.exportAdjusting) this.input.setClaim(this.toolClaim());
   }
 
-  /** 当前工具要接管的单指输入：套索、文字，或者没有（笔和橡皮由 input.js 自己处理）。 */
+  /**
+   * 当前工具要接管的单指输入：套索、文字，或者没有（笔和橡皮由 input.js 自己处理）。选中着图片时先问它：手指拿着什么
+   * 工具都能挪选中的图片。
+   */
   toolClaim() {
-    return this.lasso.claim() || this.text.claim();
+    return this.pictureTool.claimOver(this.lasso.claim() || this.text.claim());
   }
 
   reloadWhenIdle(build) {
@@ -340,6 +348,8 @@ class App extends InkPad {
       if (event.defaultPrevented || overlayOpen()) return;
       // 在输入框里打字时这些键归输入框：⌘Z 撤销的是打的字，⌘+ ⌘- 也不该缩放白板
       if (isTextField(event.target)) return;
+      // 选中图片时：⌘X ⌘C ⌘D ⌫ Esc；裁剪时回车是完成、Esc 是取消
+      if (this.pictureTool.onKey(event)) return;
       // 套索的选区在：⌘X ⌘C ⌘D ⌫ Esc 归它；拷贝过东西时 ⌘V 也归它
       if (this.lasso && this.lasso.onKey(event)) return;
       // 选中文字框时：⌫ 删除、回车改字、⌘B、⌘+ ⌘− 归它
@@ -371,6 +381,15 @@ class App extends InkPad {
       if (this.role === "mac") uploadThumb(this.state, this.state.id);
     });
     this.on("suspend", () => this.text.flush());
+    // ⌘V：系统剪贴板里的图片。在输入框、文字框里粘贴归它们自己
+    const pasting = (event) => !event.defaultPrevented && !overlayOpen() && !isTextField(event.target) && !this.text.session;
+    document.addEventListener("paste", (event) => {
+      if (pasting(event)) this.pictureTool.onPaste(event);
+    });
+    // Safari 在不能打字的地方要这样答一声，才会给上面那个事件
+    document.addEventListener("beforepaste", (event) => {
+      if (pasting(event)) event.preventDefault();
+    });
     if (this.role === "mac") this.bindDrop();
     this.bindPageMenu();
     // 文档白板右边的页码滑条（多于一页时才有）
@@ -465,19 +484,29 @@ class App extends InkPad {
         this.ui.contextMenu(lasso, at, "套索");
         return true;
       }
+      if (this.pictureTool.crop) return true; // 正在裁剪：没有菜单
       // 文字框：编辑、剪切、拷贝、复制、删除。Mac 上右键，触摸设备上长按；文档板上排在页面菜单前面
       const text = this.text ? this.text.contextItems(clientX, clientY) : null;
       if (text) {
         this.ui.contextMenu(text, at, "文字");
         return true;
       }
-      const page = this.ui.may("manage") && !this.locked ? this.docPageAt(clientX, clientY) : null;
-      if (page) {
-        this.ui.pageMenu(page, at, (action) => this.changePages(action, page.index), lasso);
+      // 触摸设备上没有 ⌘V、不能拖文件：菜单里有粘贴、插入图片…，它的粘贴也贴页面里拷的
+      const touch = this.ui.touchDevice;
+      const place = touch ? this.pictureTool.placeItems(clientX, clientY) : [];
+      const extra = place.length ? place : lasso;
+      const picture = this.pictureTool.contextItems(clientX, clientY);
+      if (picture) {
+        this.ui.contextMenu(extra ? [...picture, "-", ...extra] : picture, at, "图片");
         return true;
       }
-      if (!lasso) return false;
-      this.ui.contextMenu(lasso, at, "套索");
+      const page = this.ui.may("manage") && !this.locked ? this.docPageAt(clientX, clientY) : null;
+      if (page) {
+        this.ui.pageMenu(page, at, (action) => this.changePages(action, page.index), extra);
+        return true;
+      }
+      if (!extra) return false;
+      this.ui.contextMenu(extra, at, touch ? "白板" : "套索");
       return true;
     };
     this.input.stage.addEventListener("contextmenu", (event) => {
@@ -496,6 +525,8 @@ class App extends InkPad {
         if (event.pointerType !== "touch" || this.input.fingerDraw || !this.input.stage.contains(event.target)) return;
         // 手指按在套索的选区里是要拖它，按住不动也不弹页面菜单
         if (this.lasso.hits(event.clientX, event.clientY, "touch")) return;
+        // 选中的图片也一样；裁剪时到处都是在裁剪
+        if (this.pictureTool.hits(event.clientX, event.clientY, "touch")) return;
         if (hold) {
           cancel(); // 第二根手指：是捏合缩放，不是长按
           return;
@@ -745,8 +776,8 @@ class App extends InkPad {
   }
 
   /**
-   * 把 PDF / 图片拖进窗口：每个文件新建一块文档板。拖着经过时界面上盖一层提示
-   * （ui-boards.js 的 showDrop），白板库开着时可以直接放到边栏的文件夹上。
+   * 把文件拖进窗口：图片拖到白板上就放在那一页上（picture-tool.js）；PDF，和拖到白板库里的，每个文件新建一块
+   * 文档板。拖着经过时界面上盖一层提示（ui-boards.js 的 showDrop），白板库开着时可以直接放到边栏的文件夹上。
    */
   bindDrop() {
     const accept = (event) => {
@@ -757,7 +788,10 @@ class App extends InkPad {
       if (!accept(event)) return;
       event.preventDefault();
       event.dataTransfer.dropEffect = "copy";
-      this.ui.showDrop(event);
+      const dragged = [...(event.dataTransfer.items || [])];
+      // 没有类型的：这时还看不到文件名。PDF 总有类型，没有的是 HEIC，和放下时一样算图片
+      const images = dragged.length > 0 && dragged.every((item) => !item.type || item.type.startsWith("image/"));
+      this.ui.showDrop(event, images && this.takesPictures());
     });
     addEventListener("dragleave", (event) => {
       if (event.relatedTarget === null) this.ui.showDrop(null);
@@ -767,8 +801,16 @@ class App extends InkPad {
       event.preventDefault();
       this.ui.showDrop(null);
       const files = [...((event.dataTransfer && event.dataTransfer.files) || [])];
-      if (files.length) this.importDocs(files, this.ui.dropFolder(this.state.id, event));
+      const placed = this.takesPictures() ? files.filter(this.pictureTool.accepts) : [];
+      const rest = files.filter((file) => !placed.includes(file));
+      if (placed.length) this.pictureTool.place(placed, this.toWorld(event.clientX, event.clientY));
+      if (rest.length) this.importDocs(rest, this.ui.dropFolder(this.state.id, event));
     });
+  }
+
+  /** 拖进来的图片是放到这一页上，还是新建白板：上面开着白板库、面板、对话框，白板不能写的时候是新建。 */
+  takesPictures() {
+    return !this.ui.gallery && !overlayOpen() && !this.pictureTool.missing && this.pictureTool.canEdit();
   }
 
   /** 一个一个上传；服务端每建好一块就广播切换，最后停在最后那一块上。 */
@@ -886,6 +928,7 @@ class App extends InkPad {
   /** 导出：打开导出对话框（分页、选页、格式都在里面，见 ui-export.js）。 */
   openExport() {
     if (!this.state.id) return;
+    this.pictureTool.finishCrop(); // 导出的是服务端存的：屏幕上裁成什么样就是什么样
     if (this.ui.exportDialog) this.ui.exportDialog.close();
     const dialog = build("export", ({ ExportDialog }) => new ExportDialog(this));
     if (!dialog) {
@@ -958,6 +1001,7 @@ class App extends InkPad {
     if (this.exportAdjusting) {
       this.lasso.cancelDrag();
       this.lasso.clear();
+      this.pictureTool.select(null);
       this.text.cancelDrag();
       this.text.finish();
       this.text.select(null);
@@ -1061,6 +1105,7 @@ class App extends InkPad {
       },
       onFingerDraw: (enabled) => {
         this.input.setFingerDraw(enabled);
+        if (enabled) this.pictureTool.select(null); // 手指归写字了，选着也挪不了
         saveFingerDraw(enabled);
       },
       onScrubber: (enabled) => {
@@ -1073,12 +1118,17 @@ class App extends InkPad {
         saveShapeLines(enabled);
       },
       onRuler: (shown) => this.showRuler(shown),
-      onUndo: () => this.undo(),
+      // 正在裁剪时撤销是不裁了
+      onUndo: () => this.pictureTool.cancelCrop() || this.undo(),
       // Mac 选项条上「已选几项」旁边的复制、删除
       onDuplicate: () => this.lasso.run("duplicate"),
       onRemove: () => this.lasso.run("delete"),
+      onPicture: (action) => this.pictureTool.act(action),
       onRedo: () => this.redo(),
-      onClear: () => this.clearBoard(),
+      onClear: () => {
+        this.pictureTool.finishCrop();
+        this.clearBoard();
+      },
       onZoom: (factor) => {
         this.zoom(factor);
         this.syncZoom();

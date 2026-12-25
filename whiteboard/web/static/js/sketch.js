@@ -122,7 +122,7 @@ async function main() {
     notice(err.fatal ? err.message : NOT_RUNNING, "error");
     return;
   }
-  pad = createInkPad($("pad"), { board: SKETCH, storage: "inksync:sketch:" });
+  pad = createInkPad($("pad"), { board: SKETCH, storage: "inksync:sketch:", pictures: "/api/pictures/" });
   pad.on("status", setStatus);
   for (const event of ["change", "op", "meta"]) pad.on(event, refresh);
   for (const event of ["change", "meta"]) pad.on(event, scheduleFit);

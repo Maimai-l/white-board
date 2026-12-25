@@ -764,7 +764,7 @@ def page_ink(
     quant: int = QUANT,
     dark: bool = False,
 ) -> Ink:
-    """一页上的内容按先后叠着编成内容流：后写的字压在先画的笔迹上，反过来也一样。
+    """一页上的内容按先后叠着编成内容流：后写的字压在先画的笔迹上，反过来也一样；图片总在它们下面。
 
     连着的同一种编成一段，每种怎么编在 ``contentkinds`` 里登记。
     """
@@ -774,7 +774,7 @@ def page_ink(
     alphas: Set[str] = set()
     fonts: List[Any] = []
     objects: List[Resource] = []
-    for export, group in groupby(strokes, key=contentkinds.export_of):
+    for export, group in groupby(contentkinds.layered(strokes), key=contentkinds.export_of):
         done = export.draw(list(group), origin=origin, matrix=matrix, quant=quant, dark=dark)
         parts.append(done.content)
         alphas |= done.alphas

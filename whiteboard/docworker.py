@@ -29,7 +29,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
-from . import inkpdf, pagerules
+from . import inkpdf, pagerules, pictureworker
 
 log = logging.getLogger(__name__)
 
@@ -638,7 +638,8 @@ def _page_view(pdf, index: int) -> Tuple[float, ...]:
 
 
 OPS: Dict[str, Callable[..., Any]] = {
-    operation.__name__: operation for operation in (probe, view, picture, ink, text_sizes, page_marks, redraw, compare)
+    operation.__name__: operation
+    for operation in (probe, view, picture, ink, text_sizes, page_marks, redraw, compare, *pictureworker.OPS)
 }
 
 

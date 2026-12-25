@@ -39,7 +39,8 @@ from inksync.hub import Hub as CoreHub
 from inksync.policy import Policy, Principal
 from inksync.storage import BoardFileError
 
-from . import doc_pages, models
+from . import doc_pages, models, pictures
+from .picturekeep import Keeper
 from .store import BoardStore
 
 log = logging.getLogger(__name__)
@@ -156,6 +157,9 @@ class Hub:
         # 导入前暂存的原件（导入对话框还开着）：id → (暂存时间, prepare 的结果)
         self.staged: Dict[str, Tuple[float, Dict[str, Any]]] = {}
         store.clear_staging()
+        self.keeper = Keeper(store.data_dir, store.pictures)
+        # 哪些白板开着：清理图片时要看。应用空间里的由 server.create_app 加上
+        self.open_cores = lambda: [self.core]
         self.core = CoreHub(store.core, policy=WhiteboardPolicy(self), autosave=autosave, accept_v1=True)
         self.core.name = ""
         self.core.closable = False
@@ -690,7 +694,22 @@ class Hub:
                     await self.announce(previous)
             except Exception:  # noqa: BLE001 - 一次清理失败不能让后台任务停掉，下次再试
                 log.exception("hub._maintain：清理回收站出错")
+            try:
+                await self.sweep_pictures()
+            except Exception:  # noqa: BLE001 - 同上
+                log.exception("hub._maintain：清理没人用的图片出错")
             await asyncio.sleep(self.purge_interval)
+
+    async def sweep_pictures(self, now: Optional[float] = None) -> List[str]:
+        """删掉早就没有白板用着的图片文件，规则见 ``picturekeep``。"""
+        live, files = set(), []
+        for core in self.open_cores():
+            for board_id in core.loaded():
+                runtime = core.runtime(board_id)
+                strokes = [*runtime.strokes.values(), *runtime.gone.values()]
+                live.update(stroke["src"] for stroke in strokes if stroke.get("tool") == pictures.TOOL)
+            files += [core.storage.board_path(meta["id"]) for meta in core.storage.list(limit=None)]
+        return await asyncio.to_thread(self.keeper.sweep, live, files, now)
 
     async def unlock(self, board_id: Optional[str] = None) -> bool:
         return await self.core.unlock(board_id or self.current_id)
@@ -798,6 +817,11 @@ class Hub:
         """把存储目录之外的 ``.wbz``（例如备份）复制成新白板并设为当前白板（不广播）。
 
         文档板连同原件一起导入；找不到原件时不导入，抛 :class:`BoardFileError`。"""
+        try:
+            await asyncio.to_thread(self.store.pictures.bring, path)
+        except OSError as exc:
+            log.error("hub.import_board_file：%s 的图片存不下，不导入：%s", path.name, exc)
+            raise BoardFileError("图片存不下") from exc
         meta, _raw, old_id = await self.core.import_file(path)
         board_id = meta["id"]
         try:

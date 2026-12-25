@@ -217,6 +217,7 @@ class Principal:
 | `fingerDraw` | 布尔值 | 手指是否书写，默认 false（只有 Apple Pencil 和鼠标书写，手指平移缩放）。 |
 | `transport` | 见 4.4 节 | 默认连接提供页面的服务端的 `/ws`。 |
 | `storage` | 字符串 | 本地存储名称前缀，默认 `inksync:<space>`。同一来源下的不同项目应使用不同的前缀。 |
+| `pictures` | 字符串 | 图片文件的地址，以 `/` 结尾：上传到这里，也从这里取（白板应用是 `/api/pictures/`）。同一个页面的手写板共用一个。不给时不能放图片，已有的画成灰框。 |
 | `report` | 字符串 | 页面报错的上报地址（POST JSON）。默认不上报。 |
 | `undoLimit` | 数字 | 撤销步数，默认 200。 |
 | `initial` | 对象 | `transport` 为 `"local"` 时的初始内容 `{meta, strokes}`。 |
@@ -272,6 +273,7 @@ class Principal:
 | `rejected` | `{board, op, reason, held, again}` | 本机的操作被服务端拒绝（`denied`、`locked`、`deleted`、`invalid`、`error`）。`held` 为真时内容还留在待发队列里，之后会再发（`deleted` 的不再发）；`again` 为真时这个操作以前已经被拒绝过。`held` 为假时手写板重新载入服务端的内容。 |
 | `interrupted` | `{count}` | 笔画连续被系统打断。 |
 | `outdated` | `{sdk, server}` | 服务端已升级，页面仍在使用旧的前端文件。宿主决定何时重新载入页面。 |
+| `picture` | `{src, state: "refused", reason}` | 服务端不收用 `pad.pictures.add` 放的图片；`reason` 可以直接给用户看。见 `pictures` 选项。 |
 | `shell` | `shell` 属性 | 外壳握手完成。 |
 | `message` | 消息对象 | 服务端发来的扩展消息。 |
 

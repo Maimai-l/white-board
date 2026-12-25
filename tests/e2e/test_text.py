@@ -19,7 +19,9 @@ from e2e.support import (
     draw,
     enable_pk_picker,
     finger_hold,
+    gone,
     new_page,
+    open_gallery,
     open_mac,
     open_pages,
     open_touch,
@@ -458,8 +460,14 @@ def text_pdf(font_size=11, size=(595, 842), body="Body line {}"):
 
 def drop(page, name, kind, data):
     before = page.evaluate("() => __t.board().id")
+    if kind.startswith("image/"):
+        open_gallery(page)  # 图片拖到打开着的白板上是放在页上（035），拖到白板库里才新建
     page.evaluate(DROP_FILE, [name, kind, base64.b64encode(data).decode()])
     page.wait_for_function("(was) => __t.board().id !== was && __t.board().kind === 'doc'", arg=before, timeout=20000)
+    if page.locator(".gallery").count():
+        page.keyboard.press("Escape")  # 新建的那块选着：先取消选中，再关白板库
+        page.keyboard.press("Escape")
+        gone(page, ".gallery")
 
 
 def page_middle(page):

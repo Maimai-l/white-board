@@ -31,6 +31,13 @@ def test_ordinary_text_is_left_alone(plain):
     assert recentlog.redact(plain) == plain
 
 
+def test_names_of_pictures_are_cut_short():
+    """看过日志的设备不能凭图片的名字把图取走：名字就是钥匙（docs/protocol.zh-CN.md）。"""
+    name = "0123456789abcdef" * 2 + "01234567"
+    out = recentlog.redact(f"图片 {name} 不在，docs/picture-{name}.png")
+    assert name not in out and out == "图片 01234567… 不在，docs/picture-01234567….png"
+
+
 def test_rotated_files_are_joined_in_order(tmp_path):
     root = logging.getLogger()
     handler = logging.handlers.RotatingFileHandler(tmp_path / "w.log", maxBytes=1200, backupCount=2, encoding="utf-8")

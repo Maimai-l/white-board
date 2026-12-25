@@ -522,6 +522,7 @@ export class ExportDialog {
     const k = width / page.paper[0];
     const { scale, left, top } = placement(page);
     const images = this.isDoc ? await this.docImages(page) : null;
+    await Renderer.picturesReady(this.host.state, { scale: scale * k });
     const area = { x0: page.x, y0: page.y, x1: page.x + page.w, y1: page.y + page.h };
     const content = Renderer.renderToCanvas(this.host.state, { scale: scale * k, bounds: area, images });
     ctx.drawImage(content, left * k, top * k, page.w * scale * k, page.h * scale * k);

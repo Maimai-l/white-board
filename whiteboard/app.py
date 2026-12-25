@@ -459,7 +459,9 @@ class FileOpener:
 
     def _open_in(self, server: ServerThread, path: str, folder: str) -> None:
         if Path(path).suffix.lower() != ".pdf" or not self._choose_pages(server, path, folder):
-            server.open_file(path, folder)
+            missing = (server.open_file(path, folder) or {}).get("missing_pictures")
+            if missing:
+                self.page.say(f"导入的白板缺少 {missing} 张图片")
 
     def _where(self) -> tuple:
         """现在的服务端，和网页当前所在的文件夹。正在换存储目录时等它换完、新页面准备好。"""
