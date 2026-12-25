@@ -1,6 +1,6 @@
 """perfect-freehand 1.2.3 的 Python 移植，只为导出用。
 
-屏幕那边用的是库本身，改过四处（``packages/inksync/inksync/web/vendor/perfect-freehand.js`` 开头写着是哪四处，
+屏幕那边用的是库本身，改过六处（``packages/inksync/inksync/web/vendor/perfect-freehand.js`` 开头写着是哪六处，
 这里用「白板改动」标着）。导出走的是另一条路：
 ``/api/export/{board_id}`` 在服务端从存下来的白板生成 PDF，用不上浏览器，
 所以这一份是照着它的 ``getStrokePoints`` / ``getStrokeOutlinePoints`` 一行一行搬过来的。
@@ -70,7 +70,7 @@ def _dist2(a: Vec2, b: Vec2) -> float:
 
 
 def _uni(a: Vec2) -> Vec2:
-    n = math.hypot(a[0], a[1])
+    n = math.hypot(a[0], a[1]) or 1.0  # 白板改动 6
     return (a[0] / n, a[1] / n)
 
 
@@ -283,7 +283,8 @@ def get_stroke_outline_points(
 
         if is_sharp or next_is_sharp:
             # 急转弯：在这个点上画一个圆帽，然后跳到下一个点
-            offset = _mul(_per(prev_vector), radius)
+            # 白板改动 5：前一个点也是急弯时 prev_vector 还停在两个弯之前，两侧会对调
+            offset = _mul(_per(vector if prev_is_sharp else prev_vector), radius)
             step = 1 / CORNER_CAP_SEGMENTS
             t = 0.0
             while t <= 1:

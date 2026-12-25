@@ -15,6 +15,8 @@ This version restores the smooth ink of 1.3.2 for the pen and the marker.
 - Ink: Letters and tick marks written quickly in Safari on the iPad consisted of straight pieces instead of curves (since 1.3.3).
 - Ink: The outer side of tight bends was thinner than the rest of the stroke (1.3.2 and earlier).
 - Ink: A light, short stroke of only two points was drawn at full width (1.3.2 and earlier).
+- Ink: Very fast back-and-forth strokes could twist and break at the turns (1.3.2 and earlier).
+- Eraser: Tapping the ink of a quickly written curve could fail to erase it (1.3.2 and earlier).
 
 ## 1.3.4 (2026-12-25)
 

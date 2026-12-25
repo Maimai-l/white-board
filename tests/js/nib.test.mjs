@@ -50,7 +50,7 @@ function curveOf(pts) {
   return out;
 }
 
-const ROUND = ["turn-back", "sharp-corners", "loop-smaller-than-the-nib", "tap", "recorded-fast", "recorded-hook"];
+const ROUND = ["turn-back", "sharp-corners", "one-point-each-way", "loop-smaller-than-the-nib", "tap", "recorded-fast", "recorded-hook"];
 
 for (const name of ROUND) {
   test(`圆笔尖经过的地方都有墨，中间没有洞：${name}`, () => {

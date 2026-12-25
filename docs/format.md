@@ -242,7 +242,7 @@ Each stroke is a filled shape computed from its points, width and pressure. The 
 
 | Target | Implementation |
 | --- | --- |
-| Screen | `packages/inksync/inksync/web/stroke.js`, which calls `web/vendor/perfect-freehand.js` (1.2.3 with four changes, listed at the top of the file) |
+| Screen | `packages/inksync/inksync/web/stroke.js`, which calls `web/vendor/perfect-freehand.js` (1.2.3 with six changes, listed at the top of the file) |
 | Export | `whiteboard/inkpdf.py`, which calls `whiteboard/freehand.py`, a Python port of the same code; used by `/api/export/{board_id}` on the server |
 
 Both implementations must produce identical points. `tests/test_outline_parity.py` compares them with each other and with the samples in `tests/fixtures/outlines/samples.json`.
