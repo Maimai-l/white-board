@@ -126,7 +126,7 @@ public final class InkLayer {
     /// 缩放还在动时，旧的一套放大缩小到这个范围里都不重画
     static let stretch = 0.6...1.7
     /// 有旧的那套顶着时，一帧最多往新的块里画多少笔，别把一帧拖长
-    static let perFrame = 600
+    static let perFrame = 300
 
     public init(_ gpu: GPU) {
         self.gpu = gpu
