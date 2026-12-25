@@ -53,6 +53,7 @@
  "test_picker.py": 32.5,
  "test_reconnect.py": 35.0,
  "test_refresh.py": 118.2,
+ "test_repaint_order.py": 4.0,
  "test_resize_guards.py": 3.2,
  "test_ruler.py": 5.6,
  "test_shape_kinds.py": 52.7,
