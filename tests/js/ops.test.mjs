@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { splitOp } from "../../packages/inksync/inksync/web/ops.js";
+import { fitted, splitOp } from "../../packages/inksync/inksync/web/ops.js";
 
 const ids = (count) => [...Array(count)].map((_, i) => `s${i}`);
 const strokes = (count, points = 2) => ids(count).map((id) => ({ id, tool: "pen", p: Array(points * 3).fill(0.12345678901234) }));
@@ -56,5 +56,30 @@ test("删掉、改掉很多大文字框：跟着发的原来的样子也算进�
       assert.ok(Buffer.byteLength(JSON.stringify(message)) < 8 * 1024 * 1024);
     }
     assert.deepEqual(parts.flatMap((part) => part.ids || part.strokes.map(({ id }) => id)), ids(200));
+  }
+});
+
+const LIMIT = 8 * 1024 * 1024; // 服务端一条消息的上限
+const photo = (id, src) => ({ id, tool: "photo", color: "#000000", w: 1, p: [0, 0, 0, 9, 9, 0], n: 1, dev: "", src });
+
+test("不认识的内容自己的字段也算进大小，不管套在哪一层", () => {
+  const big = "图".repeat(300_000);
+  for (const field of [big, [big], { one: { two: big } }, Array(60_000).fill(123.45678901234), { [big]: null }]) {
+    const items = ids(20).map((id) => photo(id, field));
+    const parts = splitOp({ op: "restore", strokes: items });
+    assert.ok(parts.every((part) => Buffer.byteLength(JSON.stringify(part)) < LIMIT));
+    assert.deepEqual(parts.flatMap((part) => part.strokes), items);
+  }
+});
+
+test("一样东西自己就太大：发送时不带它自己的字段，由服务端照它记得的补上", () => {
+  const [small, large] = [photo("small", "x".repeat(2_000_000)), { ...photo("large", "x".repeat(9_000_000)), m: "kept" }];
+  assert.equal(fitted({ op: "restore", strokes: [small] }).strokes[0], small, "放得下的原样发");
+  const op = { op: "restore", strokes: [large] };
+  const { src, m, ...bare } = large;
+  assert.deepEqual(fitted(op), { op: "restore", strokes: [bare] });
+  assert.equal(op.strokes[0], large, "队列里的那份不变");
+  for (const plain of [{ op: "clear" }, { op: "remove", ids: ["a"] }, { op: "add", strokes: strokes(3) }]) {
+    assert.equal(fitted(plain), plain);
   }
 });

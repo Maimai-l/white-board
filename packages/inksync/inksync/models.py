@@ -498,10 +498,26 @@ def _too_far(values: Any) -> bool:
     return any(abs(value) > MAX_COORD for value in values)
 
 
+def _too_large(stroke: Dict[str, Any]) -> bool:
+    """不认识的种类，自己的字段太大：收下了，页面撤销清空时就发不回来（一条消息最多 8 MB）。认识的种类各有各的
+    上限。只管收到的：文件里已经有的照样读、照样存。"""
+    if not is_unknown(stroke):
+        return False
+    own = {key: value for key, value in stroke.items() if key not in _BASIC_FIELDS}
+    if len(json.dumps(own, ensure_ascii=False, separators=(",", ":")).encode()) <= MAX_OWN_BYTES:
+        return False
+    log.warning(
+        "models.incoming_stroke：%s %s 自己的字段超过 %d 字节，不收", stroke["tool"], stroke["id"], MAX_OWN_BYTES
+    )
+    return True
+
+
 def incoming_stroke(raw: Any) -> Optional[Dict[str, Any]]:
     """收到的操作里的一笔：:func:`sanitize_stroke`，再加上坐标不能大得离谱。"""
     stroke = sanitize_stroke(raw)
-    if stroke is None or _too_far(stroke["p"]) or any(_too_far(chain) for chain in stroke.get("m", ())):
+    if stroke is None or _too_large(stroke):
+        return None
+    if _too_far(stroke["p"]) or any(_too_far(chain) for chain in stroke.get("m", ())):
         return None
     return stroke
 
@@ -621,6 +637,8 @@ def sanitize_text(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 
 # 不认识的种类里，一个字段最多套这么多层：套得太深的，存盘时 Python 会报错，整块白板都存不了
 MAX_DEPTH = 32
+# 收到的一样，自己的字段写成 JSON 最多这么多字节。页面超过 3 MB 就不带着发（ops.js 的 fitted）
+MAX_OWN_BYTES = 4_000_000
 
 
 def _storable(value: Any, depth: int = 0) -> Any:
@@ -658,8 +676,9 @@ def sanitize_unknown(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     return stroke
 
 
-# 笔迹也有的字段；不认识的种类多出来的才是它自己的
-_INK_FIELDS = frozenset(("id", "tool", "color", "w", "p", "dev", "m", "cut"))
+# 每一种都有的字段，和笔迹也有的字段；不认识的种类多出来的才是它自己的
+_BASIC_FIELDS = frozenset(("id", "tool", "color", "w", "p", "dev", "n"))
+_INK_FIELDS = _BASIC_FIELDS | {"m", "cut"}
 INK = kinds.Kind("ink", TOOLS, sanitize_ink, fields=("cut", "m"), file_version=2)
 TEXT = kinds.Kind("text", (TEXT_TOOL,), sanitize_text, fields=("x", "fs", "lh", "b", "br", "aw"), file_version=3)
 kinds.register(INK)

@@ -164,8 +164,8 @@ PHOTO = {
 }
 
 
-def newer_board(config):
-    """当前白板的文件换成更新的版本写的：两笔笔迹中间夹着一样这一版不认识的内容。"""
+def newer_board(config, *more):
+    """当前白板的文件换成更新的版本写的：两笔笔迹中间夹着一样这一版不认识的内容。``more`` 接在后面。"""
     store = BoardStore(config.data_dir)
     path = store.boards_dir / f"{store.current_id}.wbz"
     payload = json.loads(zlib.decompress(path.read_bytes()))
@@ -173,9 +173,15 @@ def newer_board(config):
         {"id": name, "tool": "pen", "color": "#000000", "w": 4, "n": n, "p": [-100, y, 0.5, 0, y, 0.5, 100, y, 0.5]}
         for name, n, y in (("one", 0, -100), ("two", 2, 100))
     ]
-    strokes = [lines[0], PHOTO, lines[1]]
+    strokes = [lines[0], PHOTO, lines[1], *more]
     payload |= {"v": FILE_VERSION + 1, "strokes": [{**s, "p": codec.encode_points_b64(s["p"])} for s in strokes]}
     path.write_bytes(zlib.compress(json.dumps(payload).encode()))
+
+
+def clear_board(page):
+    page.click('#topright button[aria-label="白板设置"]')
+    page.click('.panel-settings button:has-text("清空白板…")')
+    page.click('.dialog button[title="清空"]')
 
 
 @pytest.mark.webkit
@@ -210,9 +216,7 @@ def test_content_from_a_newer_version_survives_editing_the_board(browser, make_s
     mac.click(TOOL.format("钢笔"))
     mouse_path(mac, [(300, 600), (400, 620)])
     wait_strokes(other, 4)
-    mac.click('#topright button[aria-label="白板设置"]')
-    mac.click('.panel-settings button:has-text("清空白板…")')
-    mac.click('.dialog button[title="清空"]')
+    clear_board(mac)
     wait_strokes(other, 0)
     mac.keyboard.press("Escape")
     mac.keyboard.press("Meta+z")
@@ -276,3 +280,30 @@ def test_a_page_of_the_old_version_left_its_copy_behind(browser, make_server, un
     ipad.wait_for_function("() => __t.strokeFields('photo').src === 'assets/1.png'")
     assert ipad.evaluate("() => __t.strokeFields('photo')") == mac.evaluate("() => __t.strokeFields('photo')")
     assert stroke_count(ipad) == count
+
+
+def test_undoing_a_clear_brings_back_large_content_from_a_newer_version(browser, make_server):
+    """几样加起来超过一条消息的上限，还有一样自己就超过：撤销清空以前送不到，断开重连之后还是同一条。"""
+    sizes = {"a": 3_000_000, "b": 3_000_000, "c": 3_000_000, "d": 9_000_000}
+    large = [
+        {**PHOTO, "id": f"photo-{name}", "n": 10 + n, "src": name * size}
+        for n, (name, size) in enumerate(sizes.items())
+    ]
+    server = make_server(prepare=lambda config: newer_board(config, *large))
+    mac, other = open_pages(browser, server.port)
+    mac.wait_for_selector(".dialog.locked")
+    mac.locator(".dialog.locked button.danger").click()
+    for page in (mac, other):
+        gone(page, ".dialog.locked")
+    clear_board(mac)
+    wait_strokes(other, 0)
+    mac.keyboard.press("Escape")
+    mac.keyboard.press("Meta+z")
+    wait_strokes(other, 7)
+    mac.wait_for_function("() => __t.allSent()")
+    for page in (mac, other):
+        for stroke in large:
+            fields = page.evaluate(
+                "(id) => { const s = __t.strokeFields(id); return [s.tool, s.src.length, s.edit]; }", stroke["id"]
+            )
+            assert fields == ["photo", len(stroke["src"]), stroke["edit"]]

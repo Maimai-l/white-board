@@ -191,3 +191,30 @@ def test_the_fields_come_back_after_the_board_left_memory(tmp_path):
             await ipad.close()
 
     asyncio.run(main())
+
+
+# ------------------------------------------------- 太大的
+
+
+def test_one_thing_that_would_not_fit_in_a_message_is_refused(tmp_path):
+    """收下了就再也发不回来：页面撤销清空时那一条超过一条消息的上限，连接断开，之后的改动都送不到。"""
+
+    async def main():
+        async with serve(tmp_path) as (client, _):
+            ws, _ = await hello(client, "b1")
+            for own in ({"src": "x" * 4_100_000}, {"edit": {"字" * 1_345_000: 1}}, {"crop": [0.5] * 1_050_000}):
+                ack = await send_op(ws, "c1", {"op": "add", "strokes": [{**PHOTO, "id": "big", **own}]})
+                assert ack["rejected"] == "invalid", own.keys()
+            ack = await send_op(ws, "c2", {"op": "add", "strokes": [{**PHOTO, "src": "x" * 3_500_000}]})
+            assert len(ack["op"]["strokes"][0]["src"]) == 3_500_000
+            await ws.close()
+
+    asyncio.run(main())
+
+
+def test_a_file_may_hold_more_than_a_message(tmp_path):
+    """文件里已经有的不看大小：打开时丢掉的话，存盘就真的没了。"""
+    store = FileStorage(tmp_path)
+    large = {**PHOTO, "src": "x" * 9_000_000}
+    newer_file(store, "b1", INK, large)
+    assert store.read_file("b1").strokes == [INK, large]

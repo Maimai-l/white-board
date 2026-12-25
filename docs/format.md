@@ -266,6 +266,8 @@ Content that is kept:
 - PDF and PNG exports leave it out, and the log says how many were left out.
 - A board that has it is written with `v` one above the highest version this release reads. Versions 1.3.3 and earlier therefore open it read-only instead of saving it as pen ink. This release also opens it read-only again, and keeps it again if the user chooses to edit anyway.
 - It is refused like an invalid stroke if `id` or `p` is invalid, or if a field of its own cannot be saved (NaN, infinity, an integer too large for a double, more than 32 levels of nesting).
+- When it is received, its own fields may take at most 4000000 bytes as JSON (`models.MAX_OWN_BYTES`); otherwise the message that brings it back could exceed the 8 MB limit. One already in a file is read and saved at any size. A page sends one whose fields take more than 3000000 bytes without them, and the server fills them in from the copy it has.
+- An `update` or `restore` that arrives without any of its own fields does not remove them: the server keeps `tool`, `w` and those fields, and takes only `p`, `color` and `dev`. Pages of 1.3.3 and earlier send it like that. For `restore` it remembers what was removed or cleared until the app quits or the file is changed elsewhere.
 
 Extra fields of a registered kind (such as `lh` of a text box read by 1.3.3) are not kept.
 
