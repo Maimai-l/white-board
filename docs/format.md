@@ -188,6 +188,8 @@ A stroke is one continuous pen, marker or highlighter line; memory, WebSocket an
 | `color` | string | `#rrggbb`. Invalid values become `#1b1b1f`. |
 | `w` | number | Width in world units, clamped to 0.5–96. Default 3. |
 | `n` | integer | Stacking order, 0 ≤ `n` < 2^40. Strokes are drawn in ascending `n`. Assigned by the server. If missing in a file, the stroke's array index is used. |
+| `grp` | string | Optional. Identifier of the group; content with the same value forms one group. Same format as `id`. A group with a single member does not count. When ink joins a picture on its own, the value is the `id` of the picture. Versions from before groups were added do not know the field and drop it when they save the board; the content itself is unaffected, so the file version stays the same. |
+| `lock` | integer | Optional. 1 means locked: it cannot be selected or erased. Older versions as above. |
 | `dev` | string | Device that drew the stroke, at most 16 characters. |
 | `cut` | integer | Optional. Cut ends, 1–3. Omitted when 0. See [Cut ends](#cut-ends-cut). |
 | `m` | array | Optional. Eraser mask. Omitted when empty. See [Masks](#masks-m). |
@@ -250,7 +252,7 @@ When adding a kind:
 
 - Use a new `tool`, at least one field that ink does not have, and a `v` higher than every existing one.
 - `p` is required, as `[x, y, pressure, ...]` like ink. Moving, resizing and inserting pages change only the coordinates in `p`, so position and size must follow from `p`.
-- An optional field that any kind may carry (for example a group or a lock later on) is registered in `COMMON` on both sides, not once per kind. Older content without the field behaves as before; an invalid value drops only that field. `n` is such a field.
+- An optional field that any kind may carry (the group `grp` and the lock `lock`) is registered in `COMMON` on both sides, not once per kind. Older content without the field behaves as before; an invalid value drops only that field. `n` is such a field.
 - An optional field of a single kind (such as `lh` of text boxes) belongs to the fields of that kind.
 - A kind that is always drawn below the ink registers `under` on both sides.
 - Fields a kind cannot do without (such as `src` of pictures) are registered on the server as `needs`: when an older page that does not know the kind leaves them out, the server fills them in from what it has, and refuses the stroke if it has nothing.

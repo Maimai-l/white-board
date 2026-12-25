@@ -43,7 +43,7 @@ import { Renderer } from "./renderer.js";
 import { Viewport } from "./viewport.js";
 import { clearStrokeCache, splitLongStroke, strokeHit } from "./stroke.js";
 import { isText } from "./text.js";
-import { kindOf, sameExtras } from "./kinds.js";
+import { COMMON, kindOf, marksOf, sameExtras, sameMarks, setMarks } from "./kinds.js";
 import { applyStep, mergeBox, sameBox } from "./textmerge.js";
 import { debounce, plainStroke, uid } from "./util.js";
 import { contentBounds } from "./exporter.js";
@@ -62,6 +62,9 @@ const REMOTE_LIVE_TTL = 5000;
 // 笔还按着时别的设备换了白板：等这一笔写完再换。这么久没有新的采样就当抬笔的信号丢了，见 receive
 const LIFT_LOST = 3000;
 
+/** 对象橡皮碰没碰到。锁定的像印在页上，擦不掉。 */
+const erasable = (stroke, x, y, radius) => !stroke.lock && strokeHit(stroke, x, y, radius);
+
 /** 一笔画到板上用的一份：和待发队列、和别的消息不共用遮罩（橡皮会原地改它）。 */
 function shownStroke(stroke) {
   const out = { ...stroke };
@@ -77,6 +80,12 @@ const sameList = (a, b) => a === b || (!!a && !!b && a.length === b.length && a.
 function sameStroke(a, b) {
   if (["tool", "color", "w"].some((key) => a[key] !== b[key])) return false;
   return sameList(a.p, b.p) && sameExtras(a, b);
+}
+
+/** 撤销记录里的几笔（原地改）：分组和锁定照刚拿走的 ``removed``，放回来时不会带着更早的。 */
+function keepMarks(strokes, removed) {
+  const gone = new Map(removed.map((stroke) => [stroke.id, stroke]));
+  for (const stroke of strokes || []) if (gone.has(stroke.id)) setMarks(stroke, marksOf(gone.get(stroke.id)));
 }
 
 /** 画布和各层（文档的每一页）摆得一样。 */
@@ -536,7 +545,8 @@ export class InkPad {
         });
       },
       onStrokeEnd: (stroke, hand, eaten) => {
-        this.emit("strokeend", stroke);
+        this.emit("strokeend", stroke); // 应用可以在这里给它分组
+        if (hand) setMarks(hand, marksOf(stroke));
         this.sendLive({ t: "live", id: stroke.id, phase: "e" });
         this.commitStroke(stroke, hand, eaten);
       },
@@ -546,11 +556,11 @@ export class InkPad {
       },
       onErase: (x, y, radius, from) => {
         if (this.tool.eraserMode === "pixel") return this.erasePixels(x, y, radius, from);
-        let ids = this.state.hitTest(x, y, radius, strokeHit);
+        let ids = this.state.hitTest(x, y, radius, erasable);
         if (!ids.length) return [];
         // 碰到被像素橡皮啃断过的笔画，先按缺口切成独立的几条，再只删碰到的那一条
         if (this.splitBitten(ids)) {
-          ids = this.state.hitTest(x, y, radius, strokeHit);
+          ids = this.state.hitTest(x, y, radius, erasable);
           if (!ids.length) return [];
         }
         const removed = this.state.remove(ids);
@@ -686,7 +696,7 @@ export class InkPad {
       const old = this.state.byId.get(stroke.id);
       if (!old) continue;
       before.push(plainStroke(old));
-      after.push(plainStroke({ ...stroke, n: old.n }));
+      after.push(setMarks(plainStroke({ ...stroke, n: old.n }), marksOf(old)));
     }
     if (!after.length) return;
     this.state.update(after.map((s) => ({ ...s })));
@@ -707,7 +717,7 @@ export class InkPad {
     for (const stroke of strokes) {
       const old = this.state.byId.get(stroke.id);
       if (old) before.push(old);
-      if (old) changed.push(plainStroke({ ...stroke, n: old.n }));
+      if (old) changed.push(setMarks(plainStroke({ ...stroke, n: old.n }), marksOf(old)));
       else added.push(plainStroke({ ...stroke, n: undefined }));
     }
     if (added.length) {
@@ -755,6 +765,31 @@ export class InkPad {
     this.afterLocalChange();
   }
 
+  /**
+   * 改分组和锁定：``tags`` 是 ``[{id, grp?, lock?}]``，没给的不动，null 是去掉。只发改了的那几项，和别的设备同时挪它
+   * 不冲突。``quiet``：不记撤销（写完一笔自动进组，撤销的是那一笔）。
+   */
+  tagStrokes(tags, { quiet = false } = {}) {
+    if (this.locked || !this.caps.write) return;
+    const before = [];
+    const after = [];
+    for (const tag of tags) {
+      const stroke = this.state.byId.get(tag.id);
+      if (!stroke) continue;
+      const changed = COMMON.filter((key) => key in tag && (stroke[key] || null) !== (tag[key] || null));
+      if (!changed.length) continue;
+      const pick = (from) => Object.fromEntries([["id", tag.id], ...changed.map((key) => [key, from[key] || null])]);
+      before.push(pick(stroke));
+      after.push(pick(tag));
+    }
+    if (!after.length) return;
+    this.state.mark(after);
+    if (!quiet) this.pushUndo({ type: "tagged", before, after });
+    this.sendOp({ op: "tag", tags: after });
+    this.saveCache();
+    this.pushThumb(); // 画出来的没变，不用重画
+  }
+
   /** 放上去时量错了大小的图片（picture-upload.js 的 sizes）改过来，不记撤销。 */
   correctPictures() {
     const { sizes } = this.pictures;
@@ -772,6 +807,15 @@ export class InkPad {
   }
 
   applyHistory(action, undoing) {
+    if (action.type === "tagged") {
+      const tags = (undoing ? action.before : action.after).filter(({ id }) => this.state.byId.has(id));
+      if (!tags.length) return;
+      this.state.mark(tags);
+      this.sendOp({ op: "tag", tags });
+      this.saveCache();
+      this.pushThumb();
+      return;
+    }
     if (action.type === "updated") {
       const from = undoing ? action.after : action.before;
       const before = from.map((s) => this.state.byId.get(s.id));
@@ -793,7 +837,7 @@ export class InkPad {
 
       const ids = gone.map((s) => s.id);
       if (ids.length) {
-        this.state.remove(ids);
+        keepMarks(gone, this.state.remove(ids));
         this.sendOp({ op: "remove", ids });
       }
       if (back.length) {
@@ -819,7 +863,9 @@ export class InkPad {
     const removing = undoing ? action.type === "added" : action.type === "removed";
     const ids = action.ids || action.strokes.map((s) => s.id);
     if (removing) {
-      this.sendOp({ op: "remove", ids }, this.state.remove(ids));
+      const removed = this.state.remove(ids);
+      keepMarks(action.strokes, removed);
+      this.sendOp({ op: "remove", ids }, removed);
     } else {
       this.state.add(action.strokes.map((s) => ({ ...s })));
       this.sendOp({ op: "restore", strokes: action.strokes });
@@ -1244,6 +1290,7 @@ export class InkPad {
     } else if (!now) {
       this.state.add([{ ...box }]);
     } else {
+      this.state.mark([{ id, ...marksOf(box) }]);
       if (sameBox(now, box)) return;
       this.state.update([{ ...box }]);
     }
@@ -1302,6 +1349,9 @@ export class InkPad {
       case "mask":
         for (const entry of op.masks || []) this.setMask(entry);
         break;
+      case "tag":
+        this.state.mark(op.tags || []);
+        break;
       case "meta":
         // 待发的只有改了的那几项，不是整份信息：当成整份用，页面就认不出自己是哪块白板了
         this.showMeta(patchMeta(this.state.meta, op.meta));
@@ -1328,7 +1378,10 @@ export class InkPad {
         break;
       case "add":
         for (const stroke of op.strokes) this.dropRemoteLive(stroke.id);
-        if (mine) this.renumber(op.strokes);
+        if (mine) {
+          this.renumber(op.strokes);
+          this.remark(op.strokes);
+        }
         else this.settle(op.strokes.map((stroke) => [stroke.id, stroke]));
         break;
       // 这台自己的回执不动画面：改动早就显示了，这一步从「没回执的」变成「服务端上的」，加起来不变。写完一笔、
@@ -1352,12 +1405,27 @@ export class InkPad {
           return [id, shown ? { ...shown, m } : null];
         }));
         break;
+      case "tag":
+        if (!mine) this.remark((op.tags || []).filter(({ id }) => this.state.byId.has(id)).map((tag) => (
+          setMarks({ id: tag.id, ...marksOf(this.state.byId.get(tag.id)) }, tag)
+        )));
+        return this.saveCache();
       default:
         return;
     }
     // 自己的回执也要：删掉、撤销回来、再改字，前两步的回执到时要在撤销出来的那份上接着算
     this.settleBoxes(op, own || mine);
     this.saveCache();
+  }
+
+  /**
+   * 服务端上这几笔的分组和锁定是 ``served``：再算上这台没收到回执的 tag，换成那个样子。撤销放回来的那几笔，服务端
+   * 照删掉那一刻的放，可能和这台发的不一样。
+   */
+  remark(served) {
+    const now = new Map(served.map((stroke) => [stroke.id, { id: stroke.id, ...marksOf(stroke) }]));
+    replaySteps(now, this.pendingHere().map((item) => item.op).filter(({ op }) => op === "tag"));
+    this.state.mark([...now].map(([id, stroke]) => ({ id, ...marksOf(stroke) })));
   }
 
   /** 这台写的几笔有了正式的层叠序号。已经不在板上的（写完又擦了）不管。 */
@@ -1392,6 +1460,7 @@ export class InkPad {
         added.push(shownStroke(stroke));
       } else {
         if (typeof stroke.n === "number" && stroke.n !== shown.n) numbered.push({ ...shown, n: stroke.n });
+        if (!sameMarks(shown, stroke)) this.state.mark([{ id, ...marksOf(stroke) }]);
         if (!sameStroke(shown, stroke)) changed.push(shownStroke(stroke));
       }
     }

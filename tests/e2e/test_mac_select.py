@@ -258,7 +258,7 @@ def test_the_count_follows_when_another_device_erases_some(browser, server):
 def test_a_right_click_selects_what_is_under_the_pointer(browser, server):
     mac, other = two_strokes(browser, server)
     mac.mouse.click(*ON_FIRST, button="right")
-    assert mac.locator(MENU_LABELS).all_inner_texts() == ["剪切", "拷贝", "复制", "删除"]
+    assert mac.locator(MENU_LABELS).all_inner_texts() == ["剪切", "拷贝", "复制", "锁定", "删除"]
     assert note(mac) == "已选 1 项"
     mac.click(MENU_ITEM.format("删除"))
     wait_strokes(other, 1)

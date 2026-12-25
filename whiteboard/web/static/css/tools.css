@@ -134,6 +134,23 @@
 .crop-hold-edge { stroke: #ffffff; }
 .crop-hold { stroke: #1c1c1e; }
 
+/* 刚锁定：中间闪一下锁（groups.js） */
+#ui > .lock-flash {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  margin: -24px 0 0 -24px;
+  border-radius: 50%;
+  background: rgba(28, 28, 30, .72);
+  color: #ffffff;
+  pointer-events: none;
+  animation: lock-flash 1s ease-in-out both;
+}
+@keyframes lock-flash { 0%, 100% { opacity: 0; } 15%, 70% { opacity: 1; } }
+
 /* 操作条（剪切、拷贝、复制，隔开，删除）和空白处的「粘贴」：和左上角一条一样，是浮着的一块实色，深色模式跟着变深 */
 .selection-bar, .lasso-menu {
   --bar: #f8f8fa;
@@ -172,6 +189,8 @@
 }
 .selection-bar button svg { flex: none; }
 .selection-bar button:active { opacity: .4; }
+/* 三分之一分屏只有 320 宽，五个 60 宽的放不下 */
+@media (max-width: 360px) { .selection-bar button { width: 52px; } }
 .selection-bar i { align-self: center; width: 1px; height: 32px; margin: 0 5px; background: var(--bar-line); }
 
 .lasso-menu { height: 44px; border-radius: 10px; }

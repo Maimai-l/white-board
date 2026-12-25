@@ -2,7 +2,7 @@
 //
 // showMenu(items, at) 在 at 处弹出一张菜单。items 的每一项：
 //   { label, onSelect, shortcut, danger, disabled, checked, submenu: [...] }
-//   icon 是右边的图标（icons.js 的名字），只有手指长按出来的菜单（held）画
+//   icon 是右边的图标（icons.js 的名字），只有手指长按出来的菜单（held）画，别的菜单里要画的加 iconic: true
 //   radio: true 时 checked 是几选一（字号）；node 代替文字画在那一项里（label 仍给读屏）
 //   { caption } 是一行灰色的小标题，不能点；"-" 是分隔线
 // at 可以是 {x, y}（窗口坐标）或者一个元素（菜单贴着它开）。
@@ -70,7 +70,7 @@ function buildPanel(items, layer, depth, close, held = false) {
     if (item.disabled) row.disabled = true;
     if (marked) row.append(el("span", { class: "menu-check", html: item.checked ? icon("check", 12, { weight: 2.7 }) : "" }));
     row.append(el("span", { class: "menu-label", text: item.node ? "" : item.label }, item.node ? [item.node] : []));
-    if (held && item.icon) row.append(el("span", { class: "menu-icon", html: icon(item.icon, 20, { weight: 1.6 }) }));
+    if ((held || item.iconic) && item.icon) row.append(el("span", { class: "menu-icon", html: icon(item.icon, 20, { weight: 1.6 }) }));
     if (item.shortcut) row.append(el("span", { class: "menu-shortcut", text: item.shortcut }));
     if (item.submenu) {
       row.setAttribute("aria-haspopup", "menu");

@@ -88,15 +88,14 @@ def test_a_new_kind_is_exported_in_drawing_order(fmt, stamp_kind):
     assert share(lambda r, g, b: b > 200 and r < 80) > 0.03, "后写的那一笔应该在上面"
 
 
-def test_a_field_every_kind_may_carry_is_checked_and_saved_for_all_of_them(tmp_path, stamp_kind, monkeypatch):
-    """「属于哪个组」「是否锁定」以后这样加：在 COMMON 里加一项，各种内容都认、都存；不合格的只丢这一项。"""
-    monkeypatch.setitem(models.COMMON, "grp", lambda value: value if isinstance(value, str) and value else None)
+def test_a_field_every_kind_may_carry_is_checked_and_saved_for_all_of_them(tmp_path, stamp_kind):
+    """属于哪个组、是否锁定写在 models.COMMON 里，各种内容都认、都存；不合格的只丢这一项。"""
     store = FileStorage(tmp_path)
-    strokes = cleaned(*({**stroke, "grp": "g1"} for stroke in (INK, a_stamp(), TEXT)))
+    strokes = cleaned(*({**stroke, "grp": "g1", "lock": 1} for stroke in (INK, a_stamp(), TEXT)))
     store.write_file(models.new_board_meta("b1", {}), strokes)
     _, back, _ = store.read_file("b1")
-    assert [stroke["grp"] for stroke in back] == ["g1"] * 3
-    bad = cleaned(*({**stroke, "grp": 5} for stroke in (INK, a_stamp(), TEXT)))
+    assert [(stroke["grp"], stroke["lock"]) for stroke in back] == [("g1", 1)] * 3
+    bad = cleaned(*({**stroke, "grp": 5, "lock": 2} for stroke in (INK, a_stamp(), TEXT)))
     assert bad == cleaned(INK, a_stamp(), TEXT)
 
 

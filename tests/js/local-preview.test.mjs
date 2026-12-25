@@ -54,6 +54,7 @@ test("a change made in place counts: the eraser on another device sets the mask 
   assert.deepEqual(changed.map(([, now]) => now.m), [[[1, 2, 3]]]);
   held.restore();
   assert.ok(state.byId.get("a").m, "擦掉的又回来了");
+  assert.equal(at(state, "a"), 0, "别的设备擦了一块，拖到一半的位置留在了板上");
 });
 
 test("the same board fetched again is no change, and the gesture can go on", () => {
@@ -89,4 +90,14 @@ test("a board with other content, or without the item", () => {
   held.restore();
   assert.deepEqual([...state.byId.keys()], ["b"]);
   assert.equal(at(state, "b"), 300);
+});
+
+test("grouping, ungrouping or locking on another device does not interrupt the gesture, and is not undone by it", () => {
+  const { state, held } = dragging("a", "b");
+  state.mark([{ id: "a", grp: "g" }, { id: "b", lock: 1 }]);
+  assert.deepEqual(held.disturbed(), { gone: [], changed: [], again: [] });
+  held.show(held.bases().map((one) => ({ ...one, p: one.p.map((v, i) => (i % 3 === 0 ? v + 80 : v)) })));
+  assert.deepEqual([at(state, "a"), state.byId.get("a").grp, state.byId.get("b").lock], [80, "g", 1]);
+  held.restore();
+  assert.deepEqual([at(state, "a"), state.byId.get("a").grp, state.byId.get("b").lock], [0, "g", 1]);
 });

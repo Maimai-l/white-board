@@ -25,20 +25,45 @@ Message = Dict[str, Any]
 Stroke = Dict[str, Any]
 
 
-def apply(strokes: Dict[str, Stroke], op: Message) -> None:
-    """把一个操作做在本地内容上（编号 → 笔画）。"""
+MARKS = ("grp", "lock")
+
+
+def _mark(stroke: Stroke, marks: Dict[str, Any]) -> None:
+    for key in MARKS:
+        if key in marks:
+            stroke.pop(key, None)
+            if marks[key]:
+                stroke[key] = marks[key]
+
+
+def marks_of(stroke: Stroke) -> Dict[str, Any]:
+    return {key: stroke.get(key) for key in MARKS}
+
+
+def apply(strokes: Dict[str, Stroke], op: Message, gone: Optional[Dict[str, Any]] = None) -> None:
+    """把一个操作做在本地内容上（编号 → 笔画）。``gone``：删掉的那几样当时的分组和锁定，放回来时照它的。"""
     op, kind = copy.deepcopy(op), op["op"]
     if kind in ("add", "restore"):
         for stroke in op["strokes"]:
             stroke.setdefault("n", max((one["n"] for one in strokes.values()), default=-1) + 1)
+            if gone and stroke["id"] in gone and stroke["id"] not in strokes:
+                _mark(stroke, gone.pop(stroke["id"]))
             strokes.setdefault(stroke["id"], stroke)
     elif kind == "update":
         for stroke in op["strokes"]:
             if stroke["id"] in strokes:
-                strokes[stroke["id"]] = {**stroke, "n": strokes[stroke["id"]]["n"]}
+                old = strokes[stroke["id"]]
+                strokes[stroke["id"]] = {**stroke, "n": old["n"]}
+                _mark(strokes[stroke["id"]], marks_of(old))
+    elif kind == "tag":
+        for entry in op["tags"]:
+            if entry["id"] in strokes:
+                _mark(strokes[entry["id"]], entry)
     elif kind == "remove":
         for stroke_id in op["ids"]:
-            strokes.pop(stroke_id, None)
+            old = strokes.pop(stroke_id, None)
+            if gone is not None and old is not None:
+                gone[stroke_id] = marks_of(old)
     elif kind == "mask":
         for entry in op["masks"]:
             if entry["id"] in strokes:
@@ -46,6 +71,8 @@ def apply(strokes: Dict[str, Stroke], op: Message) -> None:
                 if entry["m"]:
                     strokes[entry["id"]]["m"] = entry["m"]
     elif kind == "clear":
+        if gone is not None:
+            gone.update({key: marks_of(one) for key, one in strokes.items()})
         strokes.clear()
 
 
@@ -103,6 +130,11 @@ class Device:
 
     def mask(self, stroke_id: str, chains: List[List[float]]) -> None:
         self._act(ink.mask(stroke_id, *chains))
+
+    def tag(self, tags: List[Dict[str, Any]]) -> None:
+        shown = ink.by_id(self.strokes())
+        back = [{"id": one["id"], **{key: shown[one["id"]].get(key) for key in MARKS if key in one}} for one in tags]
+        self._act(ink.tag(*tags), ink.tag(*back))
 
     def clear(self) -> None:
         self._act(ink.CLEAR, ink.restore(*self.strokes()))
@@ -231,6 +263,9 @@ class PageDevice:
 
     def mask(self, stroke_id: str, chains: List[List[float]]) -> None:
         self._ask("mask", stroke_id, chains)
+
+    def tag(self, tags: List[Dict[str, Any]]) -> None:
+        self._ask("tag", tags)
 
     def clear(self) -> None:
         self._ask("clear")

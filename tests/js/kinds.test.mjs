@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { COMMON, kindOf, register, sameExtras } from "../../packages/inksync/inksync/web/kinds.js";
+import { kindOf, register, sameExtras } from "../../packages/inksync/inksync/web/kinds.js";
 import { carry } from "../../packages/inksync/inksync/web/moves.js";
 import { lassoPick, selectionBounds, transformStroke } from "../../packages/inksync/inksync/web/selection.js";
 import { drawStroke, eraseKind, strokeBBox, strokeHit } from "../../packages/inksync/inksync/web/stroke.js";
@@ -45,17 +45,14 @@ test("both erasers leave a kind that has no eraser of its own", () => {
 });
 
 test("a field every kind may carry is sent, compared and kept when the thing is resized", () => {
-  COMMON.push("grp");
-  try {
-    for (const stroke of [INK, STAMP, TEXT]) {
-      const grouped = { ...stroke, grp: "g1" };
-      assert.equal(plainStroke(grouped).grp, "g1");
-      assert.equal("grp" in plainStroke(stroke), false);
-      assert.equal(sameExtras(stroke, grouped), false);
-      assert.equal(transformStroke(grouped, { scale: 2, ox: 0, oy: 0 }).grp, "g1");
+  for (const stroke of [INK, STAMP, TEXT, PHOTO]) {
+    for (const [key, value] of [["grp", "g1"], ["lock", 1]]) {
+      const marked = { ...stroke, [key]: value };
+      assert.equal(plainStroke(marked)[key], value);
+      assert.equal(key in plainStroke(stroke), false);
+      assert.equal(sameExtras(stroke, marked), false);
+      assert.equal(transformStroke(marked, { scale: 2, ox: 0, oy: 0 })[key], value);
     }
-  } finally {
-    COMMON.pop();
   }
 });
 

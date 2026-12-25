@@ -21,8 +21,9 @@
 import { isPicture } from "/inksync/pictures.js";
 import { isText } from "/inksync/text.js";
 import { lassoPick, selectionBounds, transformStroke } from "/inksync/selection.js";
-import { el, plainStroke } from "/inksync/util.js";
+import { el, plainStroke, uid } from "/inksync/util.js";
 import { reportError } from "/inksync/report.js";
+import { regrouped } from "./group-rules.js";
 import { LocalPreview } from "./local-preview.js";
 import { pickAt } from "./mac-hover.js";
 import { SelectionBar } from "./selection-bar.js";
@@ -128,6 +129,13 @@ export class Lasso {
       { icon: "dup", label: LABELS.duplicate, onPress: () => this.run("duplicate") },
       "-",
       { icon: "trash", label: LABELS.delete, onPress: () => this.run("delete") },
+      { icon: "more", label: "更多", onPress: (event) => this.moreMenu(event.currentTarget) },
+    ];
+    // 选中整组时：和图片的一样，常用的锁定、删除在外面，别的在更多里
+    this.groupActions = [
+      { icon: "lock", label: "锁定", onPress: () => this.app.groups.act("lock") },
+      { icon: "trash", label: LABELS.delete, onPress: () => this.run("delete") },
+      { icon: "more", label: "更多", onPress: (event) => this.moreMenu(event.currentTarget) },
     ];
     this.pasteButton = el("button", {
       type: "button",
@@ -197,7 +205,7 @@ export class Lasso {
       this.clear();
       return;
     }
-    if (this.desk && this.app.text.selected) this.app.text.select(null);
+    if (this.app.text.selected) this.app.text.select(null);
     this.app.pictureTool.select(null);
     this.selection = { ids, bounds: null, bubble: !!bubble, menu: !!bubble };
     this.measure(this.strokes());
@@ -216,19 +224,21 @@ export class Lasso {
     this.render();
   }
 
-  /** 选中的都有哪些：选区里的，或者文字工具、图片工具那边选中的那一个（Mac）。 */
+  /** 选中的都有哪些：选区里的，或者文字工具、图片工具那边选中的（Mac）。 */
   chosen() {
     if (this.selection) return this.selection.ids;
-    const one = this.app.text.selected || this.app.pictureTool.selected;
-    return this.desk && one ? [one] : [];
+    if (!this.desk) return [];
+    return this.app.text.selected ? [this.app.text.selected] : this.app.pictureTool.ids();
   }
 
-  /** 选中的只有一张图片：交给图片工具（四边能裁剪，选项里有旋转），返回 true。 */
+  /** 选中的只有一张图片，或者它和写在上面的一组：交给图片工具（四边能裁剪，选项里有旋转），返回 true。 */
   handOver(ids) {
+    if (this.app.pictureTool.missing) return false;
     const only = ids.length === 1 ? this.app.state.byId.get(ids[0]) : null;
-    if (!only || !isPicture(only) || this.app.pictureTool.missing) return false;
+    const lead = only ? isPicture(only) && only.id : this.app.groups.lead(ids);
+    if (!lead) return false;
     this.clear();
-    this.app.pictureTool.select(only.id);
+    this.app.pictureTool.select(lead, !only);
     return true;
   }
 
@@ -330,7 +340,8 @@ export class Lasso {
 
   /** 这一下会不会被套索接走（落在选区或圆点上）：app.js 的长按页面菜单要让开。 */
   hits(clientX, clientY, pointerType = "touch") {
-    return this.active && this.hitTest(clientX, clientY, pointerType) !== null;
+    // 手指拿着别的工具也能选中整组（groups.js）
+    return (this.active || !!this.selection) && this.hitTest(clientX, clientY, pointerType) !== null;
   }
 
   // ------------------------------------------------------------------ 画
@@ -344,11 +355,16 @@ export class Lasso {
       this.look.hide();
     }
     // 操作条：拖动时藏起来；要粘贴时也不出，免得两条叠着
-    if (box && this.selection.menu && !this.drag && !this.pasteSpot) this.bar.show("选中的笔迹", this.actions, box, cornersOf(box));
+    if (box && this.selection.menu && !this.drag && !this.pasteSpot) {
+      const whole = this.app.groups.grouping(this.selection.ids) === "ungroup";
+      this.bar.show(whole ? "选中的组" : "选中的笔迹", whole ? this.groupActions : this.actions, box, cornersOf(box));
+    }
     else this.bar.hide();
     this.renderPaste();
-    // 选项条：已选几项、复制、删除
-    if (this.desk) this.ui.setSelectionCount(this.selection ? this.selection.ids.length : 0);
+    // 选项条：分组、已选几项、锁定、复制、删除
+    if (!this.desk) return;
+    const ids = this.selection ? this.selection.ids : [];
+    this.ui.setSelectionCount(ids.length, ids.length ? this.app.groups.grouping(ids) : "");
   }
 
   renderTrail() {
@@ -454,16 +470,18 @@ export class Lasso {
   /**
    * Mac 上按下：圆点和文字框的边是改大小；按在已经选中的东西上是拖它们；按在没选中的东西上，选中它，
    * 接着就能拖；按在空白处取消选中，拖出去是圈选。按住 Shift 时已经选中的都留着：点一下加进来或拿掉
-   * 一个，拖是再圈一些进来。
+   * 一个，拖是再圈一些进来。按在一组里的哪一样上都是整组，很快点两下才进去只选那一样（groups.js）。
    */
   deskDown(event) {
     const text = this.app.text;
     const at = [event.clientX, event.clientY];
+    const inside = this.app.groups.inside();
     // 正在打字，点了编辑器外面：写完的框不再选中，这一下照常算
     text.finish();
     const under = this.under(...at);
+    const group = this.app.groups.whole(under, inside);
     if (event.shiftKey) {
-      this.startLoop(event, { keep: this.chosen().slice(), toggle: under ? under.id : null });
+      this.startLoop(event, { keep: this.chosen().slice(), toggle: group || (under ? [under.id] : []) });
       return true;
     }
     const hit = this.hitTest(at[0], at[1], event.pointerType);
@@ -473,25 +491,31 @@ export class Lasso {
     }
     if (hit === "inside" || (under && this.selection && this.selection.ids.includes(under.id))) {
       this.grab(event, "inside");
-      this.drag.under = under;
+      Object.assign(this.drag, { under, group });
       return true;
     }
-    const tool = [text, this.app.pictureTool].find((one) => one.press(event, under));
+    const { pictureTool } = this.app;
+    let tool = [text, pictureTool].find((one) => one.press(event, group ? null : under));
+    if (!tool && under) {
+      this.choose(group || [under.id]);
+      if (this.selection) {
+        this.grab(event, "inside");
+        Object.assign(this.drag, { under, group });
+        return true;
+      }
+      if (group && pictureTool.selected) tool = pictureTool;
+      if (tool) tool.grabWhole(event);
+    }
     if (tool) {
       this.clear();
-      this.drag = { mode: "lent", tool, from: at, under };
+      this.drag = { mode: "lent", tool, from: at, under, group };
       return true;
     }
-    if (under) {
-      this.choose([under.id]);
-      this.grab(event, "inside");
-      this.drag.under = under;
-      return true;
-    }
+    if (under) return true; // 别的设备正在改它，选不中
     text.select(null);
     this.app.pictureTool.select(null);
     this.selection = null;
-    this.startLoop(event, { keep: [], toggle: null });
+    this.startLoop(event, { keep: [], toggle: [] });
     return true;
   }
 
@@ -507,9 +531,9 @@ export class Lasso {
     if (drag.moved) {
       const picked = lassoPick(this.app.state.strokes, drag.trail).map((stroke) => stroke.id);
       this.choose([...new Set([...drag.keep, ...picked])]);
-    } else if (drag.toggle) {
-      const rest = drag.keep.filter((id) => id !== drag.toggle);
-      this.choose(rest.length < drag.keep.length ? rest : [...rest, drag.toggle]);
+    } else if (drag.toggle.length) {
+      const rest = drag.keep.filter((id) => !drag.toggle.includes(id));
+      this.choose(rest.length < drag.keep.length ? rest : [...rest, ...drag.toggle]);
     } else {
       this.render();
     }
@@ -519,6 +543,7 @@ export class Lasso {
   deskClick(drag) {
     const under = drag.under && this.app.state.byId.get(drag.under.id);
     if (!under) this.clear();
+    else if (drag.group) this.app.groups.tap(under, drag.group, drag.from, false);
     else if (isText(under) && this.app.text.enabled !== false) {
       this.clear();
       this.app.text.tap(drag.from[0], drag.from[1]); // 记着这一下，很快再点一下就是改字
@@ -528,10 +553,11 @@ export class Lasso {
   /** 右键之前：指着没选中的东西就先选中它，指着空白处就取消选中（Mac）。 */
   aim(clientX, clientY) {
     if (!this.desk || !this.active || !this.canEdit()) return;
+    const inside = this.app.groups.inside();
     this.app.text.finish();
     const under = this.under(clientX, clientY);
     if (under ? this.chosen().includes(under.id) : this.hits(clientX, clientY, "mouse")) return;
-    if (under) this.choose([under.id]);
+    if (under) this.choose(this.app.groups.whole(under, inside) || [under.id]);
     else {
       this.app.text.select(null);
       this.app.pictureTool.select(null);
@@ -653,7 +679,10 @@ export class Lasso {
       this.drag = null;
       const still = !event || Math.hypot(event.clientX - drag.from[0], event.clientY - drag.from[1]) < TAP_PX;
       const own = drag.tool === this.app.text ? isText : isPicture;
-      if (still && drag.under && !own(drag.under)) {
+      if (still && drag.under && drag.group && !this.app.pictureTool.crop) {
+        drag.tool.cancelDrag();
+        this.app.groups.tap(drag.under, drag.group, drag.from, false);
+      } else if (still && drag.under && !own(drag.under)) {
         // 选中的文字框、图片上面压着一笔，点的是那一笔：换成选中它
         drag.tool.cancelDrag();
         this.choose([drag.under.id]);
@@ -807,9 +836,17 @@ export class Lasso {
     this.pasteAt(this.mouseAt ? this.toWorld(...this.mouseAt) : this.app.viewCenter(), false);
   }
 
-  /** 挪开一点、换上新的 id。图片的中心留在页里。 */
+  /** 挪开一点、换上新的 id，自成新的组。图片的中心留在页里，和它一组的跟着它。 */
   fresh(strokes, move) {
-    return strokes.map((stroke) => ({ ...this.app.pictureTool.kept(transformStroke(stroke, move)), id: this.input.newStrokeId() }));
+    const moved = strokes.map((stroke) => transformStroke(stroke, move));
+    const shifts = new Map(); // 组 → 图片为了留在页里又挪了多少
+    const next = moved.map((stroke) => {
+      const kept = this.app.pictureTool.kept(stroke);
+      if (stroke.grp && isPicture(stroke) && !shifts.has(stroke.grp)) shifts.set(stroke.grp, { dx: kept.p[0] - stroke.p[0], dy: kept.p[1] - stroke.p[1] });
+      return kept;
+    });
+    const placed = next.map((stroke, i) => (shifts.has(stroke.grp) ? transformStroke(moved[i], shifts.get(stroke.grp)) : stroke));
+    return regrouped(placed.map((stroke) => ({ ...stroke, id: this.input.newStrokeId() })), () => uid(12));
   }
 
   /** 加进白板（新 id，记一步撤销）；选着套索时选中新加的这些，只有一张图片时总是选中它。 */
@@ -817,7 +854,8 @@ export class Lasso {
     const next = this.fresh(strokes, move);
     this.app.insertStrokes(next);
     const ids = next.map((stroke) => stroke.id);
-    if (next.length === 1 && isPicture(next[0]) && !this.app.pictureTool.missing) this.app.pictureTool.show(ids[0]);
+    const alone = next.length === 1 && isPicture(next[0]);
+    if ((alone || this.app.groups.lead(ids)) && !this.app.pictureTool.missing) this.app.pictureTool.show(ids.find((_, i) => isPicture(next[i])), !alone);
     else if (!this.active) this.render();
     else if (this.desk) this.choose(ids);
     else this.select(ids, bubble);
@@ -832,19 +870,40 @@ export class Lasso {
   contextItems(clientX, clientY) {
     if (!this.active) return null;
     if (this.selection && this.hitTest(clientX, clientY, "mouse") !== null) {
-      return [
-        { label: LABELS.cut, shortcut: "⌘X", onSelect: () => this.run("cut") },
-        { label: LABELS.copy, shortcut: "⌘C", onSelect: () => this.run("copy") },
-        { label: LABELS.duplicate, shortcut: "⌘D", onSelect: () => this.run("duplicate") },
-        "-",
-        { label: LABELS.delete, shortcut: "⌫", onSelect: () => this.run("delete") },
-      ];
+      return this.menuItems(this.selection.ids);
     }
     if (this.clipboard && this.canEdit()) {
       const at = this.toWorld(clientX, clientY);
       return [{ label: LABELS.paste, shortcut: "⌘V", onSelect: () => this.pasteAt(at, false) }];
     }
     return null;
+  }
+
+  /** 选中 ``ids`` 时的菜单；``before`` 是做之前先选中它们。 */
+  menuItems(ids, before = () => {}) {
+    const item = (action, icon, shortcut) => ({
+      label: LABELS[action],
+      icon,
+      ...(this.desk ? { shortcut } : {}),
+      onSelect: () => (before(), this.run(action)),
+    });
+    return [
+      item("cut", "cut", "⌘X"),
+      item("copy", "copy", "⌘C"),
+      item("duplicate", "dup", "⌘D"),
+      "-",
+      ...this.app.groups.menuItems(ids, before),
+      "-",
+      item("delete", "trash", "⌫"),
+    ];
+  }
+
+  /** 操作条上的更多：外面没有的那几项。 */
+  moreMenu(button) {
+    const whole = this.app.groups.grouping(this.selection.ids) === "ungroup";
+    const items = this.app.groups.menuItems().map((item) => ({ ...item, iconic: true }));
+    const clips = ["cut", "copy", "duplicate"].map((action) => ({ label: LABELS[action], onSelect: () => this.run(action) }));
+    this.ui.contextMenu(whole ? [...clips, "-", items[0]] : items, button, whole ? "组" : "笔迹");
   }
 
   /** 键盘：处理了就返回 true（调用方不再往下看）。 */

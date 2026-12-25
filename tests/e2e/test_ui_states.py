@@ -389,11 +389,34 @@ def lecture_picture(width=640, height=400):
     return encoded(image)
 
 
+# 闪一下的锁一直留着，好截下来看
+HOLD_FLASH = "#ui > .lock-flash { animation: none !important; }"
+
+
+def write_on(page, picture):
+    """图上圈一笔、画一道，图片下面写一行说明（直接放上去：怎么写的由 test_picture_groups.py 测）。"""
+    page.evaluate(
+        """(id) => {
+          const { p: [x0, y0, , x1, y1], grp } = __t.strokeFields(id);
+          const at = (u, v) => [x0 + (x1 - x0) * u, y0 + (y1 - y0) * v, 0.5];
+          const ring = Array.from({ length: 41 }, (_, i) => at(0.72 + 0.17 * Math.cos(i / 6.2), 0.3 + 0.16 * Math.sin(i / 6.2))).flat();
+          const ink = { tool: "pen", color: "#ff3b30", w: 2.4, grp: grp || id };
+          __t.addStrokes([
+            { id: "ring", ...ink, p: ring },
+            { id: "arrow", ...ink, p: [...at(0.64, 0.48), ...at(0.5, 0.62), ...at(0.4, 0.72)] },
+            { id: "caption", tool: "text", color: "#1c1c1e", w: 1, fs: 14, aw: 1, x: "图 1：两个特征方向", p: [x0, y1 + 12, 0, x0 + 150, y1 + 40, 0] },
+          ]);
+          __t.tag([{ id, grp: grp || id }]);
+        }""",
+        picture,
+    )
+
+
 @pytest.mark.webkit
 @pytest.mark.parametrize("size_name", list(MAC_SIZES))
 def test_mac_picture_states(browser, server, size_name):
     """讲义上的图片（docs/backlog/035-paste-image.md）：选中、右键、拖着对齐、拖边、裁剪，和拖文件进来的提示。"""
-    from e2e.test_place_pictures import CROP, GUIDES, ITEM, doc, drop, middle, placed, where
+    from e2e.test_place_pictures import CROP, GUIDES, ITEM, STRIP, doc, drop, middle, placed, where
 
     page = doc(browser, server)
     w, h = MAC_SIZES[size_name]
@@ -432,6 +455,36 @@ def test_mac_picture_states(browser, server, size_name):
     page.wait_for_selector(CROP, state="attached")
     tour("picture-crop")
     page.keyboard.press("Escape")
+    page.keyboard.press("Escape")
+    write_on(page, picture)
+    x0, y0, x1, y1 = where(page, picture)
+    page.mouse.click(x0 + 30, y0 + 30)
+    page.wait_for_selector(f'{STRIP} button[aria-label="取消分组"]')
+    settle(page)
+    tour("group")
+    page.keyboard.down("Shift")
+    page.mouse.click(x0 + 30, y1 + 24)
+    page.keyboard.up("Shift")
+    page.wait_for_selector(f'{STRIP} button[aria-label="分组"]')
+    settle(page)
+    tour("group-loose")
+    page.keyboard.press("Control+g")
+    page.wait_for_selector(f'{STRIP} button[aria-label="取消分组"]')
+    settle(page)
+    tour("group-caption")
+    page.mouse.click(x0 + 30, y0 + 30, button="right")
+    page.wait_for_selector(ITEM.format("取消分组"))
+    tour("group-menu")
+    page.keyboard.press("Escape")
+    page.add_style_tag(content=HOLD_FLASH)
+    page.click(f'{STRIP} button[aria-label="锁定"]')
+    page.wait_for_selector(".lock-flash")
+    settle(page)
+    tour("lock-flash")
+    page.mouse.click(x0 + 30, y0 + 30, button="right")
+    page.wait_for_selector(ITEM.format("解锁"))
+    tour("unlock-menu")
+    page.keyboard.press("Escape")
     page.evaluate(
         """() => {
           const data = new DataTransfer();
@@ -448,6 +501,7 @@ def test_mac_picture_states(browser, server, size_name):
 @pytest.mark.parametrize("size_name", list(TOUCH_SIZES))
 def test_ipad_picture_states(browser, server, tmp_path, size_name):
     """iPad 上：长按页面的菜单、选中图片的操作条、更多、裁剪、长按图片。"""
+    from e2e.test_picture_groups import GROUP_BAR
     from e2e.test_place_pictures import BAR, CROP, ITEM, doc, middle, placed, where
 
     doc(browser, server)
@@ -488,6 +542,25 @@ def test_ipad_picture_states(browser, server, tmp_path, size_name):
     finger_hold(page, *middle((x0, y0, x1, y1)), 900)
     page.wait_for_selector(ITEM.format("裁剪"))
     tour("picture-hold-menu")
+    page.keyboard.press("Escape")
+    write_on(page, picture)
+    finger_hold(page, x0 + 30, y0 + 30, 80)
+    page.wait_for_selector(BAR, state="visible")
+    settle(page)
+    tour("group")
+    page.tap(f'{BAR} button:has-text("更多")')
+    page.wait_for_selector(ITEM.format("取消分组"))
+    tour("group-more")
+    page.keyboard.press("Escape")
+    page.evaluate("(id) => __t.tag([id, 'ring', 'arrow', 'caption'].map((one) => ({ id: one, grp: 'g' })))", picture)
+    page.wait_for_selector(GROUP_BAR, state="visible")
+    settle(page)
+    tour("group-caption")
+    page.tap(f'{GROUP_BAR} button:has-text("锁定")')
+    page.wait_for_selector(".lock-flash", state="detached")
+    finger_hold(page, x0 + 30, y0 + 30, 900)
+    page.wait_for_selector(ITEM.format("解锁"))
+    tour("unlock-hold-menu")
     tour.done()
 
 

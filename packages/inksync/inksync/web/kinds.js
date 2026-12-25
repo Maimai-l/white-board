@@ -20,9 +20,24 @@ import { drawInk, inkBox, inkHit } from "./stroke.js";
 import { PICTURE_TOOL, drawPicture, pictureBox, resizePicture } from "./pictures.js";
 import { TEXT_TOOL, drawText, textBBox } from "./text.js";
 
-// 每种内容都能有的可选字段。以后「属于哪个组」「是否锁定」加在这里（服务端是 models.py 的 COMMON），
-// 发送、存本机、比较都带上；文字框两边都改过时怎么合另外写在 textmerge.js、textmerge.py。
-export const COMMON = [];
+// 每种内容都能有的可选字段（服务端是 models.py 的 MARKS）：grp 是组的编号，编号一样的是一组；lock 是 1 表示锁定。
+// 发送、存本机、比较都带上。只有 tag 操作改它们，update 不改：一台挪、另一台同时取消分组，谁先到结果都一样。
+export const COMMON = ["grp", "lock"];
+
+/** 这一笔的分组和锁定，没有的是 null。 */
+export const marksOf = (stroke) => Object.fromEntries(COMMON.map((key) => [key, stroke[key] || null]));
+
+/** 照 ``tag`` 改一笔的分组和锁定（直接改在 ``stroke`` 上）：没给的不动，null 是去掉。 */
+export function setMarks(stroke, tag) {
+  for (const key of COMMON) {
+    if (!(key in tag)) continue;
+    if (tag[key]) stroke[key] = tag[key];
+    else delete stroke[key];
+  }
+  return stroke;
+}
+
+export const sameMarks = (a, b) => COMMON.every((key) => (a[key] || null) === (b[key] || null));
 
 // 和服务端 models.py 的同名常数一致：缩放之后的笔宽、字号、行距要落在服务端认的范围里
 const MIN_WIDTH = 0.5;
@@ -65,7 +80,7 @@ export function copyExtras(out, stroke) {
   } else {
     copyFields(out, stroke, kind.fields);
   }
-  if (COMMON.length) copyFields(out, stroke, COMMON);
+  copyFields(out, stroke, COMMON);
   return out;
 }
 

@@ -128,7 +128,7 @@ def test_mac_right_click_offers_cut_copy_duplicate_delete_with_shortcuts(browser
     mac.wait_for_selector(MENU)
     labels = mac.locator(f"{MENU} .menu-label").all_inner_texts()
     shortcuts = mac.locator(f"{MENU} .menu-shortcut").all_inner_texts()
-    assert labels == ["剪切", "拷贝", "复制", "删除"]
+    assert labels == ["剪切", "拷贝", "复制", "锁定", "删除"]
     assert shortcuts == ["⌘X", "⌘C", "⌘D", "⌫"]
     mac.locator(f"{MENU} .menu-item", has_text="复制").click()
     wait_strokes(other, 2)
@@ -201,7 +201,7 @@ def test_the_ipad_picker_has_the_lasso_between_eraser_and_ruler(browser, server)
 def test_ipad_pencil_lasso_shows_the_bar_and_duplicates(browser, server):
     mac, ipad = ipad_with_selection(browser, server)
     ipad.wait_for_selector(BUBBLE, state="visible")
-    assert ipad.locator(f"{BUBBLE} button").all_inner_texts() == ["剪切", "拷贝", "复制", "删除"]
+    assert ipad.locator(f"{BUBBLE} button").all_inner_texts() == ["剪切", "拷贝", "复制", "删除", "更多"]
     finger_tap(ipad, f'{BUBBLE} button:has-text("复制")', hold_ms=80)
     wait_strokes(mac, 2)
 

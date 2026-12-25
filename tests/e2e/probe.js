@@ -403,6 +403,9 @@
   /** 往板上加这几笔，照常发给别的设备：造出界面上写不出来的笔画（旧数据、别的程序写的）。 */
   const addStrokes = (list) => whiteboard.insertStrokes(copy(list));
 
+  /** 改分组、锁定，和界面上的一样发出去。 */
+  const tag = (tags) => whiteboard.tagStrokes(tags);
+
   /**
    * 放一张图片（``data`` 是文件的 base64），和界面上粘贴走同一条路：先收下文件，再放到白板上。中间在窗口坐标
    * (x, y)，宽最多 ``width`` 个屏幕像素。返回它的编号。
@@ -773,7 +776,7 @@
     ...{ online, offline, joined, allSent, unsentTexts, savedHeld, savedUnsent, savedStrokes, closeStore, viewerStatus, received, stayLocal, delayAcks },
     ...{ loseConnection, cutOff, reconnect, askAgain, loseReceipts, holdReceipts, deliverHeld, receiptsHeld, watchLive, liveBoards, breakNext, breakHeld, messagesHeld },
     ...{ board, setPaper, pageCount, inkPages, toldBoard, openBoard, lockBoard, chooseBoard, purgeBoard, boards, folders },
-    ...{ strokes, strokeFields, sheets, pageOnScreen, pagesDrawn, betweenPages, strokeCount, pictures, strokePlaces, strokeStart, putStrokes, addStrokes, putPicture, putPictureFile, giveUpUploadsAfter, editPicture, removeStrokes, shiftStrokes, recolor, undo, redo, clearBoard },
+    ...{ strokes, strokeFields, sheets, pageOnScreen, pagesDrawn, betweenPages, strokeCount, pictures, strokePlaces, strokeStart, putStrokes, addStrokes, putPicture, putPictureFile, tag, giveUpUploadsAfter, editPicture, removeStrokes, shiftStrokes, recolor, undo, redo, clearBoard },
     ...{ band, mask, maskChains, maskSizes, raster, render },
     ...{ textBoxes, changeTexts, holdTyping, watchSync, textsOnSync },
     ...{ texts, textRows, textOnScreen, watchTexts, textsSeen, bodySizesKnown, nearbyTextKnown, hideTexts, missingTexts },

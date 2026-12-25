@@ -38,7 +38,7 @@ const WATCH_INTERVAL = 1000;
 // 最后一档也是 Mac 回来之后最多要等的时间
 const BACKOFF = [400, 800, 1500, 3000];
 // 服务端不收时留在队列里的操作：写上去的和擦掉的一起留，先写后擦的东西才不会只留下写的
-const INK_OPS = new Set(["add", "restore", "update", "remove", "mask"]);
+const INK_OPS = new Set(["add", "restore", "update", "remove", "mask", "tag"]);
 const CONTENT_OPS = new Set(["add", "restore", "update"]);
 const HOLD_REASONS = new Set(["denied", "locked", "deleted", "error"]);
 
@@ -574,7 +574,7 @@ export class Net {
     console.warn(`net._sendApart 操作 ${item.cid}（${item.op.op} ${ops.length} 笔）有不合法的，拆开再发`);
     const { covers, base, ...rest } = item;
     const parts = ops.map((op, i) => {
-      const id = (op.strokes || op.masks)[0].id;
+      const id = (op.strokes || op.masks || op.tags)[0].id;
       const part = { ...rest, cid: `${item.cid}.${i}`, n: item.n + i / ops.length, op };
       if (base && base[id]) part.base = { [id]: base[id] };
       return part;

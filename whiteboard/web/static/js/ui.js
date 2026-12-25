@@ -498,9 +498,9 @@ export class UI {
     for (const node of this.root.querySelectorAll("#props, #tool-hint")) node.remove();
     this.props = el("div", { id: "props", class: "strip", role: "toolbar", "aria-label": "选项", hidden: "" });
     this.root.append(this.props);
-    const selected = { duplicate: () => this.actions.onDuplicate(), remove: () => this.actions.onRemove() };
+    const selected = { duplicate: () => this.actions.onDuplicate(), remove: () => this.actions.onRemove(), group: (action) => this.actions.onGroup(action) };
     this.selectionStrip = build("strip", ({ SelectionStrip }) => new SelectionStrip(selected));
-    if (this.selectionCount && this.selectionStrip) this.selectionStrip.update(this.selectionCount);
+    if (this.selectionCount && this.selectionStrip) this.selectionStrip.update(this.selectionCount, this.grouping);
     const act = (action) => this.actions.onPicture(action);
     this.pictureStrips = {
       picture: build("strip", ({ PictureStrip }) => new PictureStrip(act)),
@@ -514,7 +514,7 @@ export class UI {
 
   /**
    * 选项条：手里的工具有什么可改都在这一条上，浮在工具下面、和工具居中对齐（原型的 .strip）。
-   * 选中了东西先管选中的：文字是字号、粗体、颜色，图片是裁剪、旋转、复制、删除，笔迹是已选几项和复制、删除
+   * 选中了东西先管选中的：文字是字号、粗体、颜色，图片是裁剪、旋转、锁定、复制、删除，笔迹是分组、已选几项和锁定、复制、删除
    * （mac-strip.js）。
    * 没选中时，笔是八种颜色和五档粗细，橡皮是两种擦法，文字是下一个新框的样子，选择什么都没有。
    */
@@ -578,18 +578,21 @@ export class UI {
     else if (changed) this.placeStrip();
   }
 
-  /** 选择工具选中了几件东西（只有一个文字框时是 0，那时是文字的选项）。 */
-  setSelectionCount(count) {
-    if (count === (this.selectionCount || 0)) return;
+  /** 选择工具选中了几件东西（只有一个文字框时是 0，那时是文字的选项），能分组还是取消分组（"group"、"ungroup"、""）。 */
+  setSelectionCount(count, grouping = "") {
+    if (count === (this.selectionCount || 0) && (!count || grouping === this.grouping)) return;
     this.selectionCount = count;
-    if (count && this.selectionStrip) this.selectionStrip.update(count);
+    this.grouping = grouping;
+    if (count && this.selectionStrip) this.selectionStrip.update(count, grouping);
     this.renderProps();
   }
 
-  /** 选中了一张图片（"picture"）、正在裁剪它（"crop"），或者都没有（""）。 */
-  setPicture(shown) {
-    if (shown === (this.pictureShown || "")) return;
+  /** 选中了一张图片（"picture"）、正在裁剪它（"crop"），或者都没有（""）。``whole``：连着写在上面的一组。 */
+  setPicture(shown, whole = false) {
+    if (shown === (this.pictureShown || "") && whole === !!this.pictureWhole) return;
     this.pictureShown = shown;
+    this.pictureWhole = whole;
+    if (this.pictureStrips && this.pictureStrips.picture) this.pictureStrips.picture.update(whole);
     this.renderProps();
   }
 

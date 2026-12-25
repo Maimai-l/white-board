@@ -320,7 +320,7 @@ If the operation's board is not the connection's current board, the policy's `ca
 When `can_open` refuses, ink that was written offline, or that was on its way when the board changed, is still accepted if all of these hold:
 
 - the policy's `can_deliver_late` allows it (off by default; the whiteboard app allows it);
-- the operation is `add`, `restore`, `update`, `remove` or `mask`, and `can_write` allows it. `clear` and `meta` are never accepted this way;
+- the operation is `add`, `restore`, `update`, `remove`, `mask` or `tag`, and `can_write` allows it. `clear` and `meta` are never accepted this way;
 - the device has opened the board: this connection showed it, or the `op`, or the `hello` naming that `board`, carries an `epoch` the server issued for the board within the last 30 days (`EPOCH_TTL`). The id of a temporary board is reused, so its `epoch` must be the current one.
 
 The client id is chosen by the client and is not used as evidence. An `epoch` is sent only in snapshots to connections that opened the board, and its second half is a signature by the server, so holding one shows that the board was opened. It stays valid after a server restart. After it expires, the ink stays on the device, and `rejected` has `held` true. See [Sequence numbers, epochs and reconnection](#sequence-numbers-epochs-and-reconnection).
@@ -332,12 +332,13 @@ The client id is chosen by the client and is not used as evidence. An `epoch` is
 | `update` | `strokes` | `can_write` | Text boxes are merged first; see [Merging text boxes](#merging-text-boxes). Replaces existing strokes with the given full strokes (same `id`), keeping each stroke's `n`. Unknown IDs and unchanged strokes are ignored. The operation carries the result, not a change, so applying it twice changes nothing; senders keep their local copy when their own `update` comes back. Used by the lasso to move and resize ink. | `update`, changed strokes only |
 | `remove` | `ids` | `can_write` | Removes the listed strokes; unknown IDs are ignored. | `remove` |
 | `mask` | `masks`: `[{id, m}]` | `can_write` | Replaces each stroke's mask with `m`; an empty `m` removes the mask. Unknown IDs, unchanged masks and content the eraser cannot erase (text boxes, kinds this version does not know) are ignored. | `mask`, changed entries only |
+| `tag` | `tags`: `[{id, grp?, lock?}]` | `can_write` | Changes the group and the lock: only the fields given change, `null` removes one, the others stay. Unknown IDs and unchanged entries are ignored. Nothing else changes these fields: an `update` keeps the ones on the board, so ungrouping on one device while another moves the group takes effect on both counts, and `restore` puts deleted content back with the fields it had when it was deleted. Servers of earlier versions do not know the operation and answer `invalid`. | `tag`, changed entries only |
 | `clear` | — | `can_write` and `can_clear` | Removes all strokes. Ignored on an empty board. | `clear` |
 | `meta` | `meta` | `can_edit_meta` | May change `name`, `background`, `layers` and `data`. `data` is merged by key (a key set to null is deleted); the others are replaced. `canvas` cannot change. If `data` contains a key in `protected_data_keys`, the whole operation is rejected. | `meta` with the full resulting `meta` |
 
 An operation that is invalid, rejected by the policy, or changes nothing is not recorded and gets an `ack` without `op`.
 
-An operation is accepted or rejected as a whole. If one stroke of an `add`, `restore` or `update`, or one entry of a `mask`, is invalid, the answer is `invalid` and nothing is applied (servers of version 1.3 and earlier silently skip the invalid strokes and accept the others). A coordinate or mask value above 10^15 in magnitude (`models.MAX_COORD`) is also invalid: beyond it, the page cannot tell neighboring cells apart and the file cannot store the position exactly. The limit is not checked when a file is read. When an operation with several strokes is rejected with `invalid`, the client sends it again as one operation per stroke (`_sendApart` in `net.js`): the valid strokes arrive, and only the invalid one is rejected and removed from this device.
+An operation is accepted or rejected as a whole. If one stroke of an `add`, `restore` or `update`, or one entry of a `mask` or `tag`, is invalid, the answer is `invalid` and nothing is applied (servers of version 1.3 and earlier silently skip the invalid strokes and accept the others). A coordinate or mask value above 10^15 in magnitude (`models.MAX_COORD`) is also invalid: beyond it, the page cannot tell neighboring cells apart and the file cannot store the position exactly. The limit is not checked when a file is read. When an operation with several strokes is rejected with `invalid`, the client sends it again as one operation per stroke (`_sendApart` in `net.js`): the valid strokes arrive, and only the invalid one is rejected and removed from this device.
 
 The server applies every stroke and id in an operation; only the 8 MB message limit applies. The front end sends at most 1000 strokes or 2000 ids and about 4 MB per operation (`splitOp` in `ops.js`). A larger step (undoing a clear, moving, pasting or deleting many strokes) is sent as several operations in order and is still undone as one step. Servers up to 1.3 take only the first 2000 strokes and 5000 ids of an operation, so splitting also protects content there.
 
@@ -348,6 +349,7 @@ The server applies every stroke and id in an operation; only the 8 MB message li
                             "p":[...],"n":42,"dev":"ipad"}]}
 {"op":"remove","ids":["c3f1-17"]}
 {"op":"mask","masks":[{"id":"c3f1-17","m":[[5,120,40,180,40]]}]}
+{"op":"tag","tags":[{"id":"c3f1-17","grp":"k2v9x0q4m1zt","lock":null}]}
 {"op":"clear"}
 {"op":"meta","meta":{"background":{"pattern":"grid"},"name":"Linear algebra","data":{"done":true}}}
 ```
@@ -357,7 +359,7 @@ Stroke fields and limits: [format.md](format.md#stroke-fields). Mask format: [fo
 ### Operation rules
 
 - **Stacking order.** The server assigns `n` in increasing order; clients draw in ascending `n`. `restore` keeps the original `n`, so undoing an erase restores the previous stacking.
-- **Undo.** Undo and redo run on the client. The client applies the change locally at once and sends the equivalent `remove`, `restore` or `mask`. Undo therefore works offline. Undoing `clear` sends `restore`.
+- **Undo.** Undo and redo run on the client. The client applies the change locally at once and sends the equivalent `remove`, `restore`, `mask` or `tag`. Undo therefore works offline. Undoing `clear` sends `restore`.
 - **Shape recognition.** A recognized shape is committed as an ordinary `add` with the same `id` as its live ink; its points follow the outline of the shape and all carry the same pressure, the median of the handwritten stroke. The handwritten stroke is never sent unless the user undoes: the client records two undo steps, "added the handwritten stroke" and "replaced it with the shape". The first undo sends `remove` for the shape and `restore` for the handwritten stroke (new `id`, the shape's `n`); the second sends `remove`. An arrow joined from earlier strokes (a line and its head) sends `add` for the arrow and then `remove` for those strokes, so a connection lost in between leaves an extra stroke instead of a missing one. If another device erases the line meanwhile, the arrow stays, because it is a stroke of its own. The first undo removes the arrow and restores the strokes that it replaced along with the last handwritten one. No new operation is needed, so older clients follow along.
 - **Order.** Each connection receives `ack` and `op` messages in increasing `seq` order. When an operation from another device arrives, local changes that have no `ack` yet are therefore later in the order: the client applies the received operation and then its own changes again, in order (`settle` in `pad.js`), so that all devices end up equal. The client does not apply its own operations again when they return in an `ack`: the display already contains them, and only the stacking number `n` is taken from an `add`.
 - **Duplicates.** Each `cid` is applied once, also across a restart of the server; when it arrives again it is only acknowledged. Resending an `add` therefore does not bring back content deleted in the meantime, resending a `clear` does not clear what others wrote afterwards, and text that was typed and deleted does not appear twice. The last 5000 accepted on each board (`storage.MAX_CIDS`) are saved in the board file in the same write as the content (see `cids` in [format.md](format.md)), so after a power cut the file has both or neither. An operation that changed nothing counts as accepted; one rejected as `invalid`, `denied` and so on does not. The server also keeps the last 20000 (`APPLIED_HISTORY`) in memory, to answer `pending` for boards that are not loaded or are deleted. The `cid`s in `covers` count as accepted too, but only those made by this client (they start with its client ID) or listed in `pending` on this connection. Exception: on a connection that never sent `pending` (pages up to 1.3), a `cid` that arrives again on the same connection is applied again, because only their second pass is in order.
@@ -502,7 +504,7 @@ Every inksync connection has an identity (`Principal`: `id`, `local`, `address`,
 | --- | --- |
 | `can_open`, `can_create`, `create_limit` | Opening and creating boards (`hello`, `open`, and an `op` for a board other than the current one) |
 | `can_deliver_late` | Late ink for a board that `can_open` refuses, asked only if the device opened it within 30 days (see [Operations](#operations)) |
-| `can_write` | `add`, `restore`, `remove`, `mask`, `live` |
+| `can_write` | `add`, `restore`, `remove`, `mask`, `tag`, `live` |
 | `can_clear` | `clear` |
 | `can_edit_meta`, `protected_data_keys` | `meta` |
 | `can_unlock` | `unlock` |

@@ -102,6 +102,7 @@ class Reference:
     def __init__(self) -> None:
         self.name = ""
         self.strokes: Dict[str, Dict[str, Any]] = {}
+        self.gone: Dict[str, Any] = {}  # 删掉的那几样当时的分组和锁定；服务端重开之后不记得了
         self.done: Set[str] = set()
 
     def apply(self, cid: str, op: Dict[str, Any]) -> None:
@@ -111,7 +112,7 @@ class Reference:
         if op["op"] == "meta":
             self.name = op["meta"]["name"]
         else:
-            apply(self.strokes, op)
+            apply(self.strokes, op, self.gone)
 
     def view(self) -> Dict[str, Any]:
         return {"name": self.name, "strokes": copy.deepcopy(self.strokes)}
@@ -288,6 +289,7 @@ class World:
         await self.server.start()
         if crash:
             await self._what_is_left()
+        self.reference.gone = {}
 
     async def _what_is_left(self) -> None:
         """断电重开之后：说存好了的都要在，之后的可能随内存一起没了（033 的 A13）。改名会马上存一次，连着在它之前的，
@@ -339,6 +341,10 @@ class World:
         elif kind == "bite" and chosen and chosen[0]["tool"] != "text":
             chains = [*chosen[0].get("m", []), [5.0, 0.0, 0.0, float(size % 9 + 1), 0.0]]
             device.mask(chosen[0]["id"], chains[-3:])
+        elif kind == "group" and chosen:
+            device.tag([{"id": one["id"], "grp": f"g{pick % 3}" if pick % 4 else None} for one in chosen])
+        elif kind == "lock" and chosen:
+            device.tag([{"id": one["id"], "lock": 1 if pick % 2 else None} for one in chosen])
         elif kind == "erase" and chosen:
             device.remove([one["id"] for one in chosen])
         elif kind == "undo":
@@ -441,6 +447,8 @@ EVERYDAY = {
     "type": 4,
     "move": 9,
     "bite": 6,
+    "group": 5,
+    "lock": 3,
     "erase": 5,
     "undo": 5,
     "clear": 1,

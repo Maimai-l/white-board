@@ -4,6 +4,8 @@
 // 编辑器开着时并进别人改的字、撤销一步文字而别人后来又改过。两份实现的结果必须一个字不差，
 // packages/inksync/tests/fixtures/textmerge.json 同时检查两边。改这里就要改那里。
 
+import { marksOf, setMarks } from "./kinds.js";
+
 const EPS = 0.07; // 坐标差不到这么多算没动：存盘时坐标有取整
 const SIZE_EPS = 0.001; // 字号
 const MAX_EDITS = 1000; // 差了这么多处以上就不细比，中间那一截当成整个换过
@@ -212,7 +214,11 @@ export function applyStep(box, { op, base }, id, merges = true) {
       const mine = op.strokes.find((stroke) => stroke.id === id);
       if (!mine) return box;
       if (!box) return before && !sameBox(before, mine) ? mine : null;
-      return before ? mergeBox(before, box, mine) : mine;
+      return before ? mergeBox(before, box, mine) : setMarks({ ...mine }, marksOf(box));
+    }
+    case "tag": {
+      const tag = op.tags.find((one) => one.id === id);
+      return box && tag ? setMarks({ ...box }, tag) : box;
     }
     default:
       return box;

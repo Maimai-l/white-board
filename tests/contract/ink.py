@@ -54,6 +54,11 @@ def mask(stroke_id: str, *chains: List[float]) -> Dict[str, Any]:
     return {"op": "mask", "masks": [{"id": stroke_id, "m": [list(chain) for chain in chains]}]}
 
 
+def tag(*tags: Dict[str, Any]) -> Dict[str, Any]:
+    """``{"id", "grp"?, "lock"?}``：只改给了的，None 是去掉。"""
+    return {"op": "tag", "tags": list(tags)}
+
+
 def rename(name: str) -> Dict[str, Any]:
     return {"op": "meta", "meta": {"name": name}}
 

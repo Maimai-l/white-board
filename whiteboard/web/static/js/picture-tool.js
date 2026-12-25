@@ -13,6 +13,9 @@
 //
 // 拖动中只改本机的（每帧一次，只重画挪过的那一块），松手时发一次 update，撤销一步回去。
 //
+// 选中的也可以是图片和写在上面的笔迹一整组（groups.js 的 lead）：框还是图片的边，笔迹各描一圈，挪动、缩放、旋转时
+// 笔迹跟着图片一起变；拖边和裁剪只动图片。
+//
 // 图片露在外面的部分（伸出页边的、裁掉的）平时不画；拖动和裁剪时用一层淡影显示，看得出原图有多大（picture-look.js）。
 
 import { PictureError } from "/inksync/picture-upload.js";
@@ -28,6 +31,8 @@ import {
   wholePicture,
 } from "/inksync/pictures.js";
 import { reportError } from "/inksync/report.js";
+import { selectionBounds, transformStroke, turnStroke } from "/inksync/selection.js";
+import { isText } from "/inksync/text.js";
 import { el, plainStroke } from "/inksync/util.js";
 import { LocalPreview, sameStroke } from "./local-preview.js";
 import {
@@ -79,9 +84,12 @@ export class PictureTool {
     this.ui = app.ui;
     this.desk = !app.ui.touchDevice;
     this.selected = null;
+    this.whole = false; // 连着和它一组的笔迹
+    this.mates = []; // 它们的编号
+    this.outlined = false; // 笔迹描过边了
     this.drag = null;
     this.crop = null; // 裁剪中：{now}，now 是裁成了什么样
-    this.held = new LocalPreview(app); // 挪着、裁着的这张原来的样子
+    this.held = new LocalPreview(app); // 挪着、裁着的原来的样子
     this.lastTap = null;
     this.frame = 0;
     this.adding = 0; // 正在放的有几张
@@ -118,10 +126,10 @@ export class PictureTool {
     this.look = new PictureLook(this.layer, this.desk);
     this.box = new SelectionFrame(this.layer, this.desk);
     this.bar = new SelectionBar(this.layer, this.ui.root);
-    // 锁定、取消分组在第 4 步加：锁定排在旋转后面，取消分组在更多里
     this.actions = [
       { icon: "crop", label: "裁剪", onPress: () => this.run("startCrop") },
       { icon: "turn", label: "旋转", onPress: () => this.run("turn") },
+      { icon: "lock", label: "锁定", onPress: () => this.act("lock") },
       { icon: "trash", label: "删除", onPress: () => this.run("remove") },
       { icon: "more", label: "更多", onPress: (event) => this.moreMenu(event.currentTarget) },
     ];
@@ -174,12 +182,12 @@ export class PictureTool {
     return !!box && x >= box.x0 && x <= box.x1 && y >= box.y0 && y <= box.y1;
   }
 
-  /** 窗口坐标 (x, y) 指着哪张图片，几张叠着时是最上面那张。 */
+  /** 窗口坐标 (x, y) 指着哪张图片，几张叠着时是最上面那张。锁定的不算。 */
   at(clientX, clientY) {
     const [x, y] = this.toWorld(clientX, clientY);
     let best = null;
     for (const stroke of this.app.state.near(x, y, x, y, 0)) {
-      if (isPicture(stroke) && (!best || (stroke.n || 0) > (best.n || 0)) && this.sees(stroke, x, y)) best = stroke;
+      if (isPicture(stroke) && !stroke.lock && (!best || (stroke.n || 0) > (best.n || 0)) && this.sees(stroke, x, y)) best = stroke;
     }
     return best;
   }
@@ -242,11 +250,11 @@ export class PictureTool {
     return freeSpot({ at, size: [x1 - x0, y1 - y0], page: pageAt(this.pages(), at[1]), taken, step: stepAt(this.app.viewport.scale) });
   }
 
-  /** 刚放好的一张选中。Mac 上只有选择工具能挪它，所以换成选择工具。 */
-  show(id) {
+  /** 刚放好的一张选中。Mac 上只有选择工具能挪它，所以换成选择工具。``whole`` 见 select。 */
+  show(id, whole = false) {
     const { tools } = this.ui;
     if (this.desk && !this.app.lasso.missing && tools.current !== "lasso") tools.select("lasso");
-    this.select(id);
+    this.select(id, whole);
   }
 
   /** 触摸设备上的插入图片…：系统的菜单里有照片、拍照、文件。 */
@@ -387,10 +395,26 @@ export class PictureTool {
     return this.selected ? this.app.state.byId.get(this.selected) || null : null;
   }
 
-  select(id) {
+  /** 选中的都有哪些的编号：图片在最前面，后面是和它一组的笔迹。 */
+  ids() {
+    return this.selected ? [this.selected, ...this.mates] : [];
+  }
+
+  /** 和图片一组的笔迹重新数一遍、重新描边：写了新的、别的设备取消了分组。 */
+  gather() {
+    const ids = (this.whole && this.app.groups.whole(this.stroke(), null)) || [];
+    this.mates = ids.filter((id) => id !== this.selected);
+    this.whole = !!this.mates.length;
+    this.outlined = false;
+  }
+
+  /** 选中图片 ``id``；``whole``：连着和它一组的笔迹。 */
+  select(id, whole = false) {
     if (!id && !this.selected) return;
     if (id !== this.selected) this.finishCrop();
     this.selected = id || null;
+    this.whole = whole;
+    this.gather();
     if (this.selected) {
       // 同一时间只有一处选中
       this.app.text.finish();
@@ -426,14 +450,20 @@ export class PictureTool {
       return;
     }
     const { changed, again } = this.held.disturbed();
-    if (changed.length) this.takeOver(...changed[0]);
+    if (changed.length) this.takeOver(...(changed.find(([was]) => was.id === id) || changed[0]));
     else if (again.length && this.crop) this.preview(this.crop.now);
+    else if (again.length) this.step();
+    this.gather();
+    if (this.whole && !this.drag && !this.crop && !this.app.groups.lead(this.ids())) {
+      this.app.groups.choose(this.ids()); // 组里来了文字、别的图片：归套索管
+      return;
+    }
     this.render();
   }
 
   /**
-   * 正挪着、裁着的这张在外面从 ``was`` 变成了 ``now``：以 ``now`` 为准，手上这一下不算。只是整个挪了位置
-   * （前面插了、删了一页）的话，裁剪跟着挪过去接着做；别的改动，裁剪就收起来。
+   * 正挪着、裁着的在外面从 ``was`` 变成了 ``now``：以 ``now`` 为准，手上这一下不算，一起挪着的别的退回原处。只是整个
+   * 挪了位置（前面插了、删了一页）的话，裁剪跟着挪过去接着做；别的改动，裁剪就收起来。
    */
   takeOver(was, now) {
     this.letGo();
@@ -445,6 +475,8 @@ export class PictureTool {
       return;
     }
     this.crop = null;
+    this.held.restore();
+    this.app.renderer.requestFull();
     this.look.dropShade();
   }
 
@@ -476,7 +508,9 @@ export class PictureTool {
       (event) => {
         if (event.pointerType !== "touch") {
           // 用笔或者别的工具写上去：选中到此为止，这一下照常写
-          if (this.selected && !this.crop && !this.app.lasso.active) this.select(null);
+          if (this.app.lasso.active) return;
+          if (this.selected && !this.crop) this.select(null);
+          if (this.app.lasso.selection) this.app.lasso.clear();
           return;
         }
         if (this.input.fingerDraw || this.input.penActive()) return;
@@ -509,17 +543,42 @@ export class PictureTool {
 
   /**
    * 点了一下。``finger``：点已经选中的那张是取消选中。图片占满屏幕时没有「别处」可点，不这样就一直选着，
-   * 手指翻不了页；接着很快再点一下还是裁剪。
+   * 手指翻不了页；接着很快再点一下还是裁剪。点在一组上先选中整组，再点一下进去只选那一样。
    */
   tap(clientX, clientY, finger = false) {
     const last = this.lastTap;
     this.lastTap = null;
-    const text = this.app.text;
+    const { text, groups, lasso } = this.app;
+    const member = groups.hit(clientX, clientY);
+    if (member) {
+      this.tapMember(member, clientX, clientY, finger, last);
+      return;
+    }
+    if (!lasso.active && lasso.selection) lasso.clear();
     const hit = text.enabled !== false && text.textAt(...this.toWorld(clientX, clientY)) ? null : this.at(clientX, clientY);
     if (!hit) {
       if (this.selected) this.select(null);
       return;
     }
+    this.tapPicture(hit, clientX, clientY, finger, last);
+  }
+
+  /** 点了组里的一样：整组没选中就选中它，选中了就进去；已经在里面，点到谁选谁。 */
+  tapMember(hit, x, y, finger, last) {
+    const { text, groups, lasso } = this.app;
+    const ids = groups.whole(hit);
+    if (ids) {
+      if (!groups.tap(hit, ids, [x, y], finger)) return;
+      const tapped = { id: hit.id, at: performance.now(), x, y };
+      if (isPicture(hit)) this.lastTap = tapped; // 很快再点一下是裁剪、改字
+      else if (isText(hit)) text.lastTap = tapped;
+    } else if (isPicture(hit)) this.tapPicture(hit, x, y, finger, last);
+    else if (isText(hit) && text.enabled !== false) return; // text-tool.js 的 watchTaps 已经选中它
+    else if (lasso.selection && lasso.selection.ids.includes(hit.id)) lasso.clear();
+    else lasso.select([hit.id], true);
+  }
+
+  tapPicture(hit, clientX, clientY, finger, last) {
     const now = performance.now();
     if (last && last.id === hit.id && now - last.at < DOUBLE_TAP_MS && Math.hypot(clientX - last.x, clientY - last.y) < DOUBLE_TAP_PX) {
       this.select(hit.id);
@@ -541,10 +600,14 @@ export class PictureTool {
       end: (event) => this.onEnd(event),
       cancel: () => this.cancelDrag(),
     };
+    const { lasso } = this.app;
     return {
       down: (event) => {
-        owner = this.wants(event) && this.begin(event) ? mine : inner;
-        return owner === mine || (inner ? inner.down(event) : false);
+        const { clientX, clientY, pointerType } = event;
+        // 手指拿着别的工具选中了一组：按在上面归套索，放不放大、捏合都一样
+        const grouped = !lasso.active && pointerType === "touch" && !this.input.fingerDraw && lasso.hits(clientX, clientY, "touch");
+        owner = this.wants(event) && this.begin(event) ? mine : grouped ? lasso.handler : inner;
+        return owner === mine || (owner ? owner.down(event) : false);
       },
       move: pass("move"),
       end: pass("end"),
@@ -585,6 +648,11 @@ export class PictureTool {
     return true;
   }
 
+  /** Mac：刚选中的整组，按在图片外面的笔迹上也接着能拖。 */
+  grabWhole(event) {
+    this.grab(event, { inside: true });
+  }
+
   /** 按在选中的图片上：开始拖。不在它上面返回 false。 */
   begin(event) {
     const stroke = this.stroke();
@@ -612,7 +680,7 @@ export class PictureTool {
 
   grab(event, hit) {
     const original = plainStroke(this.stroke());
-    if (!this.crop) this.held.hold([original.id]); // 裁剪时开始裁的那一刻已经记下了
+    if (!this.crop) this.held.hold("side" in hit ? [original.id] : this.ids()); // 裁剪时开始裁的那一刻已经记下了
     this.drag = {
       mode: this.crop ? "crop" : "corner" in hit ? "corner" : "side" in hit ? "side" : "move",
       hit,
@@ -680,13 +748,22 @@ export class PictureTool {
     return placed;
   }
 
-  /** 只改本机的：换上去，重画它挪过的地方。 */
+  /** 图片从手势开始时变成了 ``next``，一起拿着的笔迹跟着变成什么样。 */
+  followers(next) {
+    const [base, ...mates] = this.held.bases();
+    if (!base || base.id !== next.id || !mates.length) return [];
+    const move = movedBy(base, next);
+    return mates.map((stroke) => transformStroke(stroke, move));
+  }
+
+  /** 只改本机的：换上去，重画它们挪过的地方。 */
   preview(stroke) {
     const { state, renderer } = this.app;
-    const before = state.byId.get(stroke.id);
-    if (!before) return;
-    this.held.show([stroke]);
-    for (const box of [pictureBox(before), pictureBox(stroke)]) renderer.requestRect(box.x0, box.y0, box.x1, box.y1);
+    if (!state.byId.has(stroke.id)) return;
+    const next = [stroke, ...this.followers(stroke)];
+    const boxes = [next.map(({ id }) => state.byId.get(id)).filter(Boolean), next].map(selectionBounds);
+    this.held.show(next);
+    for (const { x0, y0, x1, y1 } of boxes) renderer.requestRect(x0, y0, x1, y1);
     this.render();
   }
 
@@ -719,9 +796,10 @@ export class PictureTool {
 
   /** 先把本机的放回原样，再整个换成新的：发一次 update、记一步撤销。没变就不发。 */
   commit(next) {
+    const mates = this.followers(next);
     this.held.restore();
     const stroke = this.app.state.byId.get(next.id);
-    if (stroke && !sameLook(stroke, next)) this.app.updateStrokes([next]);
+    if (stroke && !sameLook(stroke, next)) this.app.updateStrokes([next, ...mates]);
     else this.app.renderer.requestFull();
     this.render();
   }
@@ -788,35 +866,41 @@ export class PictureTool {
   /** Mac 选项条上的按钮。 */
   act(action) {
     if (action === "duplicate") this.clip("duplicate");
+    else if (action === "lock" || action === "ungroup") this.app.groups.act(action);
     else this.run(action);
   }
 
   turn() {
     const stroke = this.stroke();
     if (!stroke || !this.canEdit()) return;
-    this.app.updateStrokes([keptOnPage(turnPicture(plainStroke(stroke)), this.pages())]);
+    const turned = turnPicture(plainStroke(stroke));
+    const next = keptOnPage(turned, this.pages());
+    const { x0, y0, x1, y1 } = pictureBox(stroke);
+    const mates = this.mates.map((id) => this.app.state.byId.get(id)).filter(Boolean);
+    const move = movedBy(turned, next);
+    this.app.updateStrokes([next, ...mates.map((one) => transformStroke(turnStroke(plainStroke(one), (x0 + x1) / 2, (y0 + y1) / 2), move))]);
     this.render();
   }
 
   remove() {
-    const id = this.selected;
-    if (!id || !this.canEdit()) return;
+    const ids = this.ids();
+    if (!ids.length || !this.canEdit()) return;
     this.select(null);
-    this.app.deleteStrokes([id]);
+    this.app.deleteStrokes(ids);
   }
 
   /** 剪切、拷贝、复制和套索共用一个剪贴板，笔迹、文字、图片贴起来都一样。 */
   clip(action) {
     const { lasso } = this.app;
-    const stroke = this.stroke();
-    if (!stroke) return;
+    const strokes = this.ids().map((id) => this.app.state.byId.get(id)).filter(Boolean);
+    if (!strokes.length) return;
     if (lasso.missing) {
       this.ui.message("无法拷贝", "close", 3000); // 剪贴板在套索那里：剪切也不做，不然图片就没了
       return;
     }
-    if (action !== "duplicate") lasso.copyStrokes([stroke]);
+    if (action !== "duplicate") lasso.copyStrokes(strokes);
     if (action === "cut") this.remove();
-    if (action === "duplicate" && this.canEdit()) this.select(lasso.duplicateStrokes([stroke])[0]);
+    if (action === "duplicate" && this.canEdit()) this.select(lasso.duplicateStrokes(strokes)[0], strokes.length > 1);
   }
 
   moreMenu(button) {
@@ -825,22 +909,29 @@ export class PictureTool {
         { label: "剪切", onSelect: () => this.clip("cut") },
         { label: "拷贝", onSelect: () => this.clip("copy") },
         { label: "复制", onSelect: () => this.clip("duplicate") },
+        ...(this.whole ? ["-", { label: "取消分组", icon: "ungroup", iconic: true, onSelect: () => this.act("ungroup") }] : []),
       ],
       button,
       "图片"
     );
   }
 
-  /** 右键（触摸设备上长按）点一张图片的菜单，没有图片返回 null。 */
+  /** 右键（触摸设备上长按）点一张图片、写在它上面的笔迹的菜单，没有图片返回 null。 */
   contextItems(clientX, clientY) {
     if (!this.canEdit() || this.crop) return null;
-    const hit = this.at(clientX, clientY);
+    const { groups } = this.app;
+    const member = groups.hit(clientX, clientY);
+    const whole = member && groups.whole(member);
+    if (whole && !groups.lead(whole)) return null;
+    const hit = whole ? this.app.state.byId.get(groups.lead(whole)) : this.at(clientX, clientY);
     if (!hit) return null;
-    const pick = (run) => () => (this.show(hit.id), run());
+    const show = () => this.show(hit.id, !!whole);
+    const pick = (run) => () => (show(), run());
     const keys = (shortcut) => (this.desk ? { shortcut } : {});
     return [
       { label: "裁剪", icon: "crop", onSelect: pick(() => this.run("startCrop")) },
       { label: "向右旋转", icon: "turn", onSelect: pick(() => this.run("turn")) },
+      ...groups.menuItems(whole || [hit.id], show),
       "-",
       { label: "剪切", icon: "cut", ...keys("⌘X"), onSelect: pick(() => this.clip("cut")) },
       { label: "拷贝", icon: "copy", ...keys("⌘C"), onSelect: pick(() => this.clip("copy")) },
@@ -878,7 +969,7 @@ export class PictureTool {
     const dragging = !!drag && drag.moved;
     const idle = !!stroke && !dragging;
     // 拖着的时候只留框和对齐的线，选项条也收起来
-    if (this.desk) this.ui.setPicture(!stroke ? "" : crop ? "crop" : dragging ? "" : "picture");
+    if (this.desk) this.ui.setPicture(!stroke ? "" : crop ? "crop" : dragging ? "" : "picture", this.whole);
     if (!stroke) {
       this.look.showCrop(null);
       this.look.showGuides([], pageBox({ x: 0, y: 0, w: 0, h: 0 }));
@@ -890,13 +981,31 @@ export class PictureTool {
     if (!this.layer.isConnected) this.ui.root.prepend(this.layer);
     const box = this.onScreen(pictureBox(stroke));
     this.look.showCrop(crop ? box : null);
-    if (crop) this.box.hide();
-    else this.box.show(box, dragging ? [] : cornersOf(box), dragging ? [] : barsOf(box));
+    if (crop) {
+      this.box.hide();
+      this.outlined = false;
+    } else {
+      this.box.show(box, dragging ? [] : cornersOf(box), dragging ? [] : barsOf(box));
+      this.outline(stroke);
+    }
     if (crop || dragging) this.renderShade(stroke, box);
     this.renderGuides(dragging ? drag : null);
     if (this.desk) return;
     if (idle) this.bar.show(crop ? "裁剪" : "选中的图片", crop ? this.cropActions : this.actions, box, cornersOf(box));
     else this.bar.hide();
+  }
+
+  /** 和图片一组的笔迹各描一圈；拖着时整层跟着图片走。 */
+  outline(stroke) {
+    const { left, top } = this.input.rect();
+    const { scale, x, y } = this.app.viewport;
+    const follows = this.drag && this.drag.moved && this.drag.mode !== "side";
+    if (!this.outlined) {
+      this.box.mark(follows ? this.held.bases().slice(1) : this.mates.map((id) => this.app.state.byId.get(id)).filter(Boolean));
+      this.outlined = true;
+    }
+    const { ox, oy, dx, dy, scale: k } = follows ? movedBy(this.drag.original, stroke) : { ox: 0, oy: 0, dx: 0, dy: 0, scale: 1 };
+    this.box.moveTo({ x: (ox + dx - ox * k) * scale + x + left, y: (oy + dy - oy * k) * scale + y + top, scale: scale * k });
   }
 
   /** 淡影：裁剪和拖边时是整张图（连裁掉的），挪动和拖角时只有伸出页边的那一截。 */
@@ -917,6 +1026,11 @@ export class PictureTool {
       span
     );
   }
+}
+
+/** 图片从 ``from`` 挪动、按比例缩放成 ``to``：同样的变换（selection.js 的 transformStroke）。 */
+function movedBy({ p: from }, { p: to }) {
+  return { ox: from[0], oy: from[1], dx: to[0] - from[0], dy: to[1] - from[1], scale: (to[3] - to[0]) / (from[3] - from[0]) };
 }
 
 /** 两份图片摆得一样吗：位置、裁剪、方向。 */
