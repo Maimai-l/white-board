@@ -344,20 +344,22 @@ const methods = {
         try {
           await navigator.clipboard.writeText(url);
           this.copied = { url, until: performance.now() + COPIED_MS };
-          sayCopied();
+          this.sayCopied();
         } catch (err) {
           reportError("ui-settings.connectParts 拷贝地址失败", { message: String(err) });
           this.message("无法拷贝", "close", 3000);
         }
       },
     });
-    // 名单变了这几样会重画：刚拷贝过的还写着「已拷贝」
+    // 名单变了这几样会重画：刚拷贝过的还写着「已拷贝」。写剪贴板的那一会儿里也可能重画，所以写完了叫的是
+    // 现在摆着的那个按钮，不一定是点下去的那个
     const sayCopied = () => {
       const left = this.copied && this.copied.url === url ? this.copied.until - performance.now() : 0;
       copy.textContent = left > 0 ? "已拷贝" : "拷贝";
       if (left > 0) setTimeout(sayCopied, left);
     };
     sayCopied();
+    this.sayCopied = sayCopied;
     const rows = this.devices.map((device) => this.deviceRow(device, deviceIcon));
     const devices = rows.length ? rows : [el("p", { class: "panel-note", text: "没有连接的设备" })];
     // 说明的两半：有地方就连成一行，二维码旁边窄，分成两行

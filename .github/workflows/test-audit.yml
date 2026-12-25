@@ -14,8 +14,14 @@ defaults:
     shell: bash
 
 jobs:
+  # 一条要跑两次测试（改坏之前、之后），一台机器跑不完，分四份
   replay:
+    name: replay (${{ matrix.shard }})
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["1/4", "2/4", "3/4", "4/4"]
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -23,12 +29,12 @@ jobs:
           ref: dev
       - uses: ./.github/actions/playwright
         id: pw
-      - run: make replay PY="${{ steps.pw.outputs.py }}" | tee replay.txt
+      - run: make replay SHARD=${{ matrix.shard }} PY="${{ steps.pw.outputs.py }}" | tee replay.txt
       - name: 摘要
         if: always()
         run: |
           {
-            echo "## bug 重放"
+            echo "## bug 重放 ${{ matrix.shard }}"
             echo
             echo '```'
             cat replay.txt 2>/dev/null || echo "没有输出"
