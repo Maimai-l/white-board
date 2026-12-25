@@ -46,10 +46,11 @@ public enum Outline {
     static let least = 0.55
     static let gain = 1.1
     static let most = 1.3
-    static let shellPressure = 0.2
 
-    /// Stroke.tip 的三位：起笔收尖、收笔收尖、粗细用新曲线。新写的钢笔三样都有。
+    /// Stroke.tip 的四位：起笔收尖、收笔收尖、粗细用新曲线、采样稀（只有网页写的会有）。
     public static let penTip = 7
+    static let sparseTip = 8
+    static let sparseGap = 1.8
 
     /// 单点半径：钢笔跟随压感，马克笔等宽。tip 不是 0 就用新曲线，见 stroke.js 的 strokeRadius。
     public static func radius(_ tool: Tool, _ width: Double, _ pressure: Double, tip: Int = 0) -> Double {
@@ -78,7 +79,17 @@ public enum Outline {
         guard tool == .pen else { return 0 }
         if tip != 0 { return tip }
         if cut & 1 != 0 || stroke.count < 2 || stored(stroke[0].pressure) == 255 || isEven(stroke, 0) { return 0 }
-        return stroke.contains { stored($0.pressure) >= shellPressure * 255 } ? penTip : 0
+        return penTip
+    }
+
+    /// 采样点是不是隔得很远，见 stroke.js 的 isSparse。
+    static func isSparse(_ stroke: [InkPoint], _ tip: Int) -> Bool {
+        if tip != 0 { return tip & sparseTip != 0 }
+        let far = zip(stroke, stroke.dropFirst()).filter { a, b in
+            let d = b.at - a.at
+            return d.x * d.x + d.y * d.y > sparseGap * sparseGap
+        }
+        return far.count * 2 > stroke.count - 1
     }
 
     /// 路径上的一点和那里的笔尖半径。
@@ -96,7 +107,14 @@ public enum Outline {
         let raw = samples(stroke) { radius(tool, width, $0, tip: tip) }
         let start = tip & 1 != 0 && cut & 1 == 0, end = tip & 2 != 0 && cut & 2 == 0 && !open
         let dense = tip == 0 ? nil : (start: start ? startTaper * w : 0, end: end ? endTaper * w : 0, step: taperStep * w)
-        var smooth = isEven(stroke, tip) ? evenPath(raw) : inkPath(raw, dense)
+        var smooth: [Knot]
+        if isEven(stroke, given) {
+            smooth = evenPath(raw)
+        } else if isSparse(stroke, given) {
+            smooth = sparsePath(raw, w, dense, start: cut & 1 == 0, end: cut & 2 == 0 && !open)
+        } else {
+            smooth = inkPath(raw, dense)
+        }
         if start || end { smooth = taper(smooth, w, start: start, end: end, whole: cut == 0) }
         var kept = [Knot]()
         kept.reserveCapacity(smooth.count)

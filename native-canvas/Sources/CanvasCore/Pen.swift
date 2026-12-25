@@ -46,7 +46,7 @@ public struct Pen {
 
     public init(_ sample: PenSample, view: Viewport, tool: Tool, color: UInt32, width: Double, limits: Box?) {
         stroke = Stroke(points: [], tool: tool, color: color, width: width * tool.widthScale)
-        if tool == .pen { stroke.tip = Outline.penTip }
+        stroke.tip = tool == .pen ? Outline.penTip : 4
         stroke.open = true
         self.limits = limits
         lastPressure = max(0, sample.pressure)

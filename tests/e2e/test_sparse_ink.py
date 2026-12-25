@@ -128,7 +128,7 @@ def test_rubbing_out_a_part_does_not_move_the_rest(page):
     after = darkness(page)
     gone = across(after, CX + R * math.cos(1.2), CY + R * math.sin(1.2), math.cos(1.2), math.sin(1.2))
     assert gone is None
-    for i in range(380, 560, 5):
+    for i in range(330, 560, 5):  # 从断口边上开始
         ray = (math.cos(i / 100), math.sin(i / 100))
         was, now = (across(dark, CX + R * ray[0], CY + R * ray[1], *ray) for dark in (before, after))
         assert now and abs(was[0] - now[0]) < 0.35 and abs(was[1] - now[1]) < 0.5, (i, was, now)

@@ -22,14 +22,21 @@ enum Sweep {
         var cuts: [(at: Point, keep: Point)]
     }
 
-    static func plan(_ stroke: [InkPoint], width: Double, cut: Int) -> Plan? {
+    static func plan(_ stroke: [InkPoint], width: Double, cut: Int, tip: Int = 0, open: Bool = false) -> Plan? {
         guard !stroke.isEmpty else { return nil }
         let w = max(width, 0.6)
         let (one, even) = drawn(stroke)
         let nib = self.nib(w, even: even)
         let tolerance = w * (even ? 1.0 / 1000 : 1.0 / 250)
         let raw = Outline.samples(stroke) { _ in 0 }
-        let walked = Outline.isEven(stroke, 0) ? bend(Outline.evenPath(raw).map(\.at), tolerance) : Outline.inkPath(raw).map(\.at)
+        let walked: [Point]
+        if Outline.isEven(stroke, tip) {
+            walked = bend(Outline.evenPath(raw).map(\.at), tolerance)
+        } else if Outline.isSparse(stroke, tip) {
+            walked = Outline.sparsePath(raw, w, nil, start: cut & 1 == 0, end: cut & 2 == 0 && !open).map(\.at)
+        } else {
+            walked = Outline.inkPath(raw).map(\.at)
+        }
         let pts = thin(walked, tolerance)
         if pts.count < 2 { return Plan(nib: nib, runs: [Run(path: pts, clip: [])], cuts: []) }
         var runs = (one ? [pts] : folds(pts, w * thickness)).map { Run(path: $0, clip: Array(repeating: 0, count: $0.count - 1)) }
@@ -51,8 +58,8 @@ enum Sweep {
     }
 
     /// 和 stroke.js 一样的几层凸多边形：标准样例和 CoreGraphics 的标准答案用它。
-    static func layers(_ stroke: [InkPoint], width: Double, cut: Int = 0) -> [[[Point]]] {
-        guard let plan = plan(stroke, width: width, cut: cut) else { return [] }
+    static func layers(_ stroke: [InkPoint], width: Double, cut: Int = 0, tip: Int = 0, open: Bool = false) -> [[[Point]]] {
+        guard let plan = plan(stroke, width: width, cut: cut, tip: tip, open: open) else { return [] }
         return plan.runs.map { run in
             if run.path.count == 1 { return [plan.nib.map { run.path[0] + $0 }] }
             return run.clip.indices.compactMap { i in
@@ -64,8 +71,8 @@ enum Sweep {
     }
 
     /// 每一层绕着边走一圈的闭合折线。裁过和没裁的几段分开，各走各的。
-    static func contours(_ stroke: [InkPoint], width: Double, cut: Int = 0) -> [[[Point]]] {
-        guard let plan = plan(stroke, width: width, cut: cut) else { return [] }
+    static func contours(_ stroke: [InkPoint], width: Double, cut: Int = 0, tip: Int = 0, open: Bool = false) -> [[[Point]]] {
+        guard let plan = plan(stroke, width: width, cut: cut, tip: tip, open: open) else { return [] }
         return plan.runs.map { run in
             if run.path.count == 1 { return [plan.nib.map { run.path[0] + $0 }] }
             var out = [[Point]](), start = 0
