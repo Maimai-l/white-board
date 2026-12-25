@@ -4,6 +4,7 @@
 // 跟随当前白板的设备（iPad、Mac 窗口）一起切过去。这个页面关闭几秒后速写板被丢弃，
 // 那些设备回到原来的当前白板。Edge 插件（extensions/sketch）的弹出页嵌的就是这个页面。
 
+import { icon } from "./icons.js";
 import { createInkPad } from "/inksync/inkpad.js";
 
 const SKETCH = "sketch";
@@ -14,6 +15,8 @@ const STATUS_NAMES = { online: "已连接", syncing: "同步中", offline: "未�
 const NOT_RUNNING = ["无法连接白板应用", "请在 Mac 上打开白板应用"];
 
 const $ = (id) => document.getElementById(id);
+
+$("status").insertAdjacentHTML("afterbegin", icon("connectMac", 17, { weight: 1.8 }));
 
 let pad = null;
 let restarting = null;

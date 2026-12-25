@@ -22,7 +22,7 @@
 // 服务器，内容由宿主通过手写板的事件自行保存。
 
 import { carry, layoutIn, movesSince } from "./moves.js";
-import { eachStroke, mergeOutbox, withoutStrokes } from "./ops.js";
+import { eachStroke, fitted, mergeOutbox, withoutStrokes } from "./ops.js";
 import { reportError } from "./report.js";
 
 export const PROTOCOL = 2;
@@ -515,7 +515,7 @@ export class Net {
   /** 发一项，带上写它的时候收到的 epoch：证明这台设备打开过那块白板，也说明是哪一块（删掉重建的不是同一块）。 */
   _sendItem(item) {
     const board = item.board || this.boardId;
-    const msg = { t: "op", cid: item.cid, board, op: item.op };
+    const msg = { t: "op", cid: item.cid, board, op: fitted(item.op) };
     if (item.epoch) msg.epoch = item.epoch;
     if (item.base) msg.base = item.base;
     if (item.covers) msg.covers = item.covers;

@@ -8,6 +8,9 @@ import { leave } from "./motion.js";
 import { openOverlay } from "./overlays.js";
 import { el } from "/inksync/util.js";
 
+// 只读的原因里，一点内容都还没读到的：文件不在、文件打不开（docs/format.zh-CN.md）
+const NOT_READ = new Set(["missing", "unreadable"]);
+
 /** 对话框里的文字按钮。title 和文字一样，按钮靠文字认，不靠图标。 */
 function textButton(text, onclick, kind = "") {
   return el("button", { class: `lib-btn${kind ? ` ${kind}` : ""}`, type: "button", title: text, text, onclick });
@@ -69,12 +72,14 @@ const methods = {
   /**
    * 白板以只读方式打开时的提示。``locked.reason`` 见服务端 store.open_board。
    * 两句话：出了什么事，能怎么办（docs/ui-text.md）。有管理权限的设备多一个
-   * 「仍然编辑」：是用户自己的选择，服务端会先备份原文件。
+   * 「仍然编辑」：是用户自己的选择，服务端会先备份原文件。内容还没读到的（NOT_READ）没有这个按钮，
+   * 服务端也不会解除：文件回来几秒内会自己打开，提示跟着收起来。
    */
   showLocked(locked, onUnlock) {
     const newer = locked.reason === "newer";
     const text = newer ? "这块白板由更新版本保存" : "无法完整读取这块白板";
-    const canUnlock = this.may("manage");
+    const read = !NOT_READ.has(locked.reason);
+    const canUnlock = read && this.may("manage");
     this.hideLocked();
     const scrim = el("div", { class: "scrim" });
     let dismiss = null;
@@ -95,10 +100,7 @@ const methods = {
     const dialog = el("div", { class: "dialog ask locked" }, [
       this.touchDevice ? el("div", { class: "ask-icon", html: icon("info", 28) }) : null,
       el("p", { class: "ask-text", text }),
-      el("p", {
-        class: "ask-note",
-        text: canUnlock ? "仍然编辑会先备份原文件" : "可以在 Mac 上选择仍然编辑",
-      }),
+      read ? el("p", { class: "ask-note", text: canUnlock ? "仍然编辑会先备份原文件" : "可以在 Mac 上选择仍然编辑" }) : null,
       el("div", { class: "ask-actions" }, actions),
     ]);
     scrim.append(dialog);

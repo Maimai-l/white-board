@@ -1,5 +1,6 @@
 // 正式操作（docs/protocol.md「操作」）里和网络、界面都无关的部分。
 
+import { copyExtras, kindOf } from "./kinds.js";
 import { sameBox } from "./textmerge.js";
 
 // 一条操作最多带这么多笔、这么多个编号。1.3 和更早的服务端一条只收前 2000 笔、前 5000 个编号，
@@ -9,15 +10,46 @@ const MAX_IDS = 2000;
 // 服务端一条消息最多 8 MB，超过就断开连接。大小按坐标的个数估计，每个最多 20 个字符
 const MAX_BYTES = 4_000_000;
 const NUMBER_BYTES = 20;
+// 一样不认识的内容，自己的字段最多这么多才发。服务端一样最多收 5 MB（models.py 的 MAX_OWN_BYTES），
+// 两边写成 JSON 的长短差一点，留了余地
+const MAX_OWN_BYTES = 3_900_000;
+// 每一笔都有的几项，算在固定的 200 里；点列另算
+const BASIC = new Set(["id", "tool", "color", "w", "p", "n", "dev"]);
 
 const LISTS = { add: "strokes", restore: "strokes", update: "strokes", mask: "masks", remove: "ids" };
 
 function bytesOf(item, base) {
   if (typeof item === "string") return base && base.has(item) ? bytesOf(base.get(item)) : 0;
   const before = base && base.has(item.id) ? bytesOf(base.get(item.id)) : 0;
-  let numbers = item.p ? item.p.length : 0;
-  for (const chain of item.m || []) numbers += chain.length;
-  return before + 200 + numbers * NUMBER_BYTES + (item.x ? item.x.length * 6 : 0);
+  let size = before + 200 + (item.p ? item.p.length : 0) * NUMBER_BYTES;
+  for (const key of Object.keys(item)) if (!BASIC.has(key) && !key.startsWith("_")) size += weigh(item[key]);
+  return size;
+}
+
+/** 一个字段写成 JSON 最多多少字节：一个字最多 6 个（控制字符写成 \\u001f）。 */
+function weigh(value) {
+  if (typeof value === "string") return value.length * 6;
+  if (!value || typeof value !== "object") return NUMBER_BYTES;
+  let size = 0;
+  if (Array.isArray(value)) for (const item of value) size += weigh(item);
+  else for (const key of Object.keys(value)) size += key.length * 6 + weigh(value[key]);
+  return size;
+}
+
+/**
+ * 真正发出去的样子。更新的版本写的内容自己就比一条消息还大时，不带它自己的字段：服务端有这一样（刚清空、删掉的
+ * 也记着），照它的补上（models.py 的 with_own_fields）。带着发会断开连接，重连后又是同一条，后面的都送不到。
+ * 服务端重启过、补不出来时不收，这一项完整地留在队列里。
+ */
+export function fitted(op) {
+  if (!op.strokes || !op.strokes.some(tooLarge)) return op;
+  const bare = ({ id, tool, color, w, p, n, dev }) => ({ id, tool, color, w, p, n, dev });
+  return { ...op, strokes: op.strokes.map((stroke) => (tooLarge(stroke) ? bare(stroke) : stroke)) };
+}
+
+function tooLarge(stroke) {
+  if (!kindOf(stroke).unknown || bytesOf(stroke) <= MAX_OWN_BYTES) return false;
+  return new TextEncoder().encode(JSON.stringify(copyExtras({}, stroke))).length > MAX_OWN_BYTES;
 }
 
 /**

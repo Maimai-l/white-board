@@ -29,9 +29,9 @@ import zlib
 from collections import OrderedDict, deque
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Deque, Dict, Iterable, List, Optional, Set, Tuple
+from typing import Any, Awaitable, Callable, Deque, Dict, Iterable, List, NamedTuple, Optional, Set, Tuple
 
-from . import models, moves, textmerge
+from . import kinds, models, moves, textmerge
 from .policy import DefaultPolicy, Policy, Principal, RateLimiter
 from .storage import APART, AWAY, MARK_RE, NEWER, OLDER, BoardFileError, FileStorage, Look
 
@@ -86,6 +86,16 @@ def _copy_meta(meta: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+class Released(NamedTuple):
+    """从内存里释放了的白板。再载入时文件还是那时的样子（``version`` 是内容的摘要）才接着用。"""
+
+    epoch: str
+    seq: int
+    version: Optional[bytes]
+    gone: Dict[str, Dict[str, Any]]
+    unlocked: bool
+
+
 class BoardRuntime:
     """一块白板在内存中的状态。
 
@@ -115,6 +125,9 @@ class BoardRuntime:
         self.cids: "OrderedDict[str, None]" = OrderedDict.fromkeys(cids)
         self.ops: Deque[Dict[str, Any]] = deque(maxlen=OPS_HISTORY)
         self.next_n = max((s.get("n", 0) for s in strokes), default=-1) + 1
+        # 删掉、清空的里面，这一版不认识的那些：撤销时发来的可能缺字段，见 models.with_own_fields
+        self.gone: Dict[str, Dict[str, Any]] = {}
+        self.unlocked = False  # 选过「仍然编辑」
         self.version = 0  # 每次改动加一
         self.saved_version = 0  # 已写盘的版本
         self.saving: Optional[Future] = None
@@ -155,7 +168,12 @@ class BoardRuntime:
         self.touch()
         return op
 
+    def _forget_stroke(self, stroke: Dict[str, Any]) -> None:
+        if models.is_unknown(stroke):
+            self.gone[stroke["id"]] = stroke
+
     def _insert(self, stroke: Dict[str, Any], keep_order: bool) -> Dict[str, Any]:
+        stroke = models.with_own_fields(stroke, self.gone.pop(stroke["id"], None))
         if keep_order and "n" in stroke:
             self.next_n = max(self.next_n, stroke["n"] + 1)
         else:
@@ -175,7 +193,7 @@ class BoardRuntime:
         以前只取前 2000 笔，多出来的不声不响就没了；有几笔不合法时也是，发来的设备一直显示着别人看不到的内容。
 
         返回 ``(规范化并带 seq 的操作, None)``；
-        没有产生改动时返回 ``(None, None)``；不合法时返回 ``(None, "invalid")``。"""
+        没有产生改动时返回 ``(None, None)``；不收时返回 ``(None, 原因)``，不合法是 ``"invalid"``。"""
         if not isinstance(raw, dict):
             return None, "invalid"
         if self.locked:
@@ -186,6 +204,16 @@ class BoardRuntime:
             strokes = models.incoming_strokes(raw.get("strokes"))
             if not strokes:
                 return None, "invalid"
+            for one, stroke in zip(raw["strokes"], strokes):
+                if stroke["id"] in self.strokes or stroke["id"] in self.gone:
+                    continue
+                if models.lost_own_fields(one, stroke):
+                    # 应用重启过，不记得原来的了。存成钢笔就再也找不回来；页面留着完整的那份（error 是「留着，
+                    # 以后再试」）。和别的一起发来的先回 invalid，页面会拆成一笔一条再发
+                    log.warning(
+                        "BoardRuntime.apply：%s %s 没有自己的字段，也没有原来的可补，不收", one["tool"], stroke["id"]
+                    )
+                    return None, "invalid" if len(strokes) > 1 else "error"
             keep_order = kind == "restore"
             accepted: List[Dict[str, Any]] = []
             for stroke in strokes:
@@ -208,7 +236,7 @@ class BoardRuntime:
                 old = self.strokes.get(stroke["id"])
                 if old is None:
                     continue
-                stroke["n"] = old["n"]
+                stroke = models.with_own_fields({**stroke, "n": old["n"]}, old)
                 if stroke == old:
                     continue
                 self.strokes[stroke["id"]] = stroke
@@ -222,7 +250,8 @@ class BoardRuntime:
             if not ids:
                 return None, None
             for stroke_id in ids:
-                self.strokes.pop(stroke_id, None)
+                if stroke_id in self.strokes:  # 同一个编号可能写了两遍
+                    self._forget_stroke(self.strokes.pop(stroke_id))
             return self._record({"op": "remove", "ids": ids}), None
 
         if kind == "mask":
@@ -235,8 +264,8 @@ class BoardRuntime:
             changed: List[Dict[str, Any]] = []
             for stroke_id, mask in masks:
                 stroke = self.strokes.get(stroke_id)
-                if stroke is None:
-                    continue
+                if stroke is None or not kinds.of(stroke).erasable:
+                    continue  # 文字框、不认识的内容擦不掉：1.3.3 的页面还会发
                 if mask == stroke.get("m", []):
                     continue
                 if mask:
@@ -251,6 +280,8 @@ class BoardRuntime:
         if kind == "clear":
             if not self.strokes:
                 return None, None
+            for stroke in self.strokes.values():
+                self._forget_stroke(stroke)
             self.strokes.clear()
             return self._record({"op": "clear"}), None
 
@@ -366,8 +397,7 @@ class Hub:
         self.name = ""
         self.conns: Dict[str, Conn] = {}
         self._runtimes: Dict[str, BoardRuntime] = {}
-        # 释放了的白板：epoch、seq，和那时文件内容的摘要
-        self._retained: Dict[str, Tuple[str, int, Optional[bytes]]] = {}
+        self._retained: Dict[str, Released] = {}
         self._check: Optional[asyncio.Task] = None
         self._loading: Dict[str, "asyncio.Future[Optional[BoardRuntime]]"] = {}
         self._deleted: set = set()
@@ -535,11 +565,17 @@ class Hub:
         indexed = self.storage.get_meta(board_id)
         if indexed is not None and not self.storage.board_path(board_id).exists():
             meta = indexed  # 新建之后还没写过盘
-        epoch, seq, version = self._retained.pop(board_id, (None, 0, None))
-        if epoch and (version is None or version != self.storage.version_of(board_id)):
+        before = self._retained.pop(board_id, None)
+        if before and before.unlocked and problem and self.storage.still_unlocked(board_id, before.version):
+            log.info("hub._install：白板 %s 解除过只读，文件没有在别处改过，接着能写", board_id)
+            problem = None
+        if before and (before.version is None or before.version != self.storage.version_of(board_id)):
             log.info("hub._install：白板 %s 释放之后文件变了，连着旧内容的设备要整块重取", board_id)
-            epoch, seq = None, 0
-        runtime = BoardRuntime(meta, strokes, problem, epoch or self.new_epoch({**meta, "id": board_id}), seq, cids)
+            before = None
+        epoch, seq = (before.epoch, before.seq) if before else (self.new_epoch({**meta, "id": board_id}), 0)
+        runtime = BoardRuntime(meta, strokes, problem, epoch, seq, cids)
+        if before:
+            runtime.gone, runtime.unlocked = before.gone, before.unlocked
         self._runtimes[board_id] = runtime
         return runtime
 
@@ -825,6 +861,7 @@ class Hub:
                     return False
                 log.warning("白板 %s 已解锁（%s），原文件备份在 %s", board_id, runtime.problem.get("reason"), backup)
                 runtime.problem = None
+                runtime.unlocked = True
             await self.broadcast_board(board_id, {"t": "locked", "board": board_id, "locked": None})
             return True
         return False
@@ -1470,7 +1507,8 @@ class Hub:
             # 文件被换掉、不在了的先不释放：这份内容可能只剩内存里有
             if self._unused(board_id, runtime) and self.storage.look(board_id) in (None, runtime.accepted):
                 self._runtimes.pop(board_id, None)
-                self._retained[board_id] = (runtime.epoch, runtime.seq, self.storage.version_of(board_id))
+                version = self.storage.version_of(board_id)
+                self._retained[board_id] = Released(runtime.epoch, runtime.seq, version, runtime.gone, runtime.unlocked)
                 log.debug("释放白板 %s", board_id)
                 del boards[board_id]
         if boards and (self._check is None or self._check.done()):

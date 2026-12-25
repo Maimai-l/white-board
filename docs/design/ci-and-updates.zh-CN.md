@@ -96,6 +96,7 @@ checks 总是跑。package 需要 iPad 外壳，所以 package 跑时 ipad 也�
 | extension | 打包浏览器插件 | ubuntu |
 | updates | 只在 dev 和 tag 上，等其他 job 都过了：在同一台机器上打包（同一个 `.github/actions/package`），再生成 appcast 和增量包，发布到 GitHub Pages | macos-26 |
 | release | 发 GitHub Release（只有 tag） | ubuntu |
+| live | 发布之后等线上能更新到这个构建 | ubuntu |
 | completed | 显示为 `checks completed`：该跑的 job 是不是都跑了、都通过了 | ubuntu |
 
 ### 2.3 触发、并发和缓存
@@ -104,7 +105,7 @@ checks 总是跑。package 需要 iPad 外壳，所以 package 跑时 ipad 也�
 - 正式版（2026-12-23 起）：`stable` 一更新，`.github/workflows/release-tag.yml` 就运行 `tools/release_tag.py`：核对版本号、更新日志和这个提交在 dev 上的 CI，打 `vX.Y.Z` 标签，再用 `workflow_dispatch` 在标签上启动 `ci.yml`，由它跑完整门禁并发布。之前标签要人推，而云端会话推不了标签，每次发版都卡在这一步。
   - 不直接在 `stable` 的推送上发布：`github-pages` 环境只允许 `dev` 和 `v*` 标签（第 4 节）。
   - 要手动启动 `ci.yml`：GitHub 规定用 `GITHUB_TOKEN` 推的标签不触发别的工作流，`workflow_dispatch` 除外。
-  - 版本号忘了改、更新日志没收完、dev 上不是全绿时失败，不打标签。失败后可以直接重跑，不会重复发布。
+  - 版本号忘了改、更新日志没收完、dev 上不是全绿、这个提交发过 alpha（第 3.3 节）时失败，不打标签。失败后可以直接重跑，不会重复发布。
   - 预发布 `vX.Y.Z-rc.N` 仍然靠推标签。
   - 热修复（2026-12-24 起）：正式版里有必须马上修的问题，而 `dev` 上还有没准备好发的改动时，从 `stable` 拉 `claude/hotfix-X.Y.Z`，只放这一处修复。`release_tag.py` 也认这个分支上全绿的那次运行（提交说明写 `[ci: all]`）；标签上照样再跑一遍完整门禁。发完把这个分支合进 `dev`，下次 `stable` 仍然可以快进。
 - 并发：工作分支上新的推送会取消正在跑的那次（`cancel-in-progress`）。tag 和 `dev` 不取消，`dev` 上每个提交各跑各的：
@@ -157,7 +158,7 @@ checks 总是跑。package 需要 iPad 外壳，所以 package 跑时 ipad 也�
 | `CFBundleShortVersionString`（显示用） | `1.3.0-alpha.20261119.153012` | `1.3.0` |
 | `whiteboard.__version__` | 同显示版本 | 同显示版本 |
 
-- 用构建时间而不是 workflow 的运行编号：workflow 改名或重建时编号会从 1 开始，而时间只会增长。同一个提交先出 alpha 再打 tag，正式版的时间更晚，会被当作更新。
+- 用构建时间而不是 workflow 的运行编号：workflow 改名或重建时编号会从 1 开始，而时间只会增长。同样的代码先出 alpha 再发正式版，正式版的时间更晚，会被当作更新。
 - 显示版本里带着构建时间，Sparkle 的对话框和「关于」面板里一眼能看出是哪一次构建，不需要另写版本显示器。
 - `whiteboard/__init__.py` 里的版本号是下一个要发布的版本。发版后在 dev 上改成下一个版本号，并在 CHANGELOG 里加上 `(unreleased)` 那一节。平时的条目写在 `changelog.d/`，打 tag 之前用 `make changelog` 收进去，没收干净 tag 的 checks 会失败。
 
@@ -175,6 +176,17 @@ checks 总是跑。package 需要 iPad 外壳，所以 package 跑时 ipad 也�
    会因为「找到两个」失败，按尝试命名之后重跑也能过。部署前等不过滤的包列表（`deploy-pages` 查的就是它）连着三次
    列出这个包，最多等 2 分钟；部署还查不到就隔 30 秒、90 秒再试，最多三次。2026-11-25 两次发布因为刚上传的包
    列表里还没有而失败：第二次时按名字过滤的查询已经看得到，不过滤的列表还看不到，所以只等过滤的查询不够。
+7. 部署后由单独的 `live` job 等线上真的能更新到这次的构建（appcast 里有它，包能下载、长度对），等 12 分钟还没有就失败，
+   整次运行是红的。Release 不等它：安装包本身没问题，更新用下面的办法补。Pages 的 CDN 不看地址里的时间戳，
+   最多给 10 分钟前的内容；部署一般会清掉缓存，所以多数时候马上就能看到。
+
+**同一个提交只能部署一次。** `deploy-pages` 用提交号当版本，同一个提交第二次部署时 Pages 报成功，网站却不换。
+2026-12-25 的 1.3.3 和候选 alpha 是同一个提交，运行全绿、Release 也发了，更新却没有上线。所以：
+
+- 正式版的提交不能是发过 alpha 的那个，`release_tag.py` 会拒绝；在它后面加上写好日期的更新日志，就是新的提交。
+- 已经碰上了：在 `dev` 的一个没部署过的提交上手动运行 `ci.yml`，`republish` 填原来那次运行的编号。它取回那次签好名的
+  整个站点（只保留 1 天），核对比线上新、不会丢掉线上已有的版本、签名都对，再部署；不重新打包。
+  补之前不要发别的 alpha：线上更新了就不让换。
 
 增量包：每个新版本对前 3 个版本各生成一个，Python 运行时和依赖基本不变，所以增量包通常只有几 MB 甚至更小。
 没有增量包可用时（跳了很多版本）Sparkle 下载完整包。

@@ -4,4 +4,4 @@
 
 ### Fixed
 
-- Text: Saved text can be edited again on iPadOS 15, and an answer starts on the tapped line instead of the last one.
+- Text: Editing a saved answer on an iPad starts on the tapped line instead of the last one.

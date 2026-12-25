@@ -1,6 +1,7 @@
 """packaging/appcast.py：发布 Sparkle 更新前后的整理（docs/design/ci-and-updates.zh-CN.md 第 3.3 节）。"""
 
 import base64
+import http.client
 import importlib.util
 import os
 import re
@@ -263,3 +264,82 @@ def test_a_large_batch_of_commits_still_gets_update_notes(tmp_path):
     lines = (tmp_path / "site" / "Whiteboard-1.md").read_text("utf-8").splitlines()
     assert len(lines) == 60
     assert lines[0].startswith("- Change 1499 ") and lines[-1].startswith("- Change 1440 ")
+
+
+# ---------------------------------------------------------------- 部署前后和线上核对
+
+OLD_FEED = FEED[: FEED.index("    <item>")] + FEED[FEED.rindex("    <item>") :]
+
+
+def online(monkeypatch, *feeds, archive=b"zip"):
+    """线上每被问一次 appcast 就换到下一份，停在最后一份；None 是 404。"""
+    left = list(feeds)
+
+    def fake_get(url, timeout=60.0):
+        if "/appcast.xml" not in url:
+            return archive
+        feed = left.pop(0) if len(left) > 1 else left[0]
+        return feed.encode() if feed else None
+
+    monkeypatch.setattr(appcast, "_get", fake_get)
+
+
+BUILD = "20261120.090000"
+
+
+def test_a_deployment_counts_only_when_the_live_feed_has_it(monkeypatch, capsys):
+    """1.3.3：Pages 报部署成功，线上还是旧的 appcast，那次运行却是绿的。"""
+    waits = []
+    online(monkeypatch, OLD_FEED, OLD_FEED, FEED)
+    assert appcast.live(SITE, BUILD, sleep=waits.append) == 0
+    assert len(waits) == 2
+    online(monkeypatch, OLD_FEED)
+    assert appcast.live(SITE, BUILD, sleep=waits.append) == 1
+    assert "::error::" in capsys.readouterr().out and sum(waits) > 600
+
+
+def test_a_newer_build_of_another_run_does_not_count(monkeypatch):
+    """排队久了，后开始的 alpha 会先发出去：线上最新的不是这次的。"""
+    online(monkeypatch, FEED)
+    assert appcast.live(SITE, "20261120.080000", sleep=lambda _: None) == 1
+
+
+@pytest.mark.parametrize("archive", [None, b"half of it"])
+def test_a_feed_whose_archive_cannot_be_downloaded_is_not_live(monkeypatch, archive):
+    online(monkeypatch, FEED, archive=archive)
+    assert appcast.live(SITE, BUILD, sleep=lambda _: None) == 1
+
+
+def test_a_download_that_breaks_off_is_tried_again(monkeypatch):
+    answers = [FEED.encode(), http.client.IncompleteRead(b"z", 2), FEED.encode(), b"zip"]
+
+    def fake_get(url, timeout=60.0):
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(appcast, "_get", fake_get)
+    assert appcast.live(SITE, BUILD, sleep=lambda _: None) == 0
+
+
+@pytest.mark.parametrize("theirs, code", [(OLD_FEED, 0), (None, 0), (FEED, 1)])
+def test_an_older_or_equal_build_never_replaces_the_live_one(tmp_path, monkeypatch, theirs, code):
+    (tmp_path / "appcast.xml").write_text(FEED, "utf-8")
+    online(monkeypatch, theirs)
+    assert appcast.main(["appcast.py", "ahead", SITE, str(tmp_path)]) == code
+    (tmp_path / "appcast.xml").write_text(OLD_FEED, "utf-8")
+    assert theirs is None or appcast.main(["appcast.py", "ahead", SITE, str(tmp_path)]) == 1
+
+
+def test_a_release_that_only_the_live_feed_has_is_not_dropped(tmp_path, monkeypatch, capsys):
+    (tmp_path / "appcast.xml").write_text(FEED, "utf-8")
+    online(monkeypatch, OLD_FEED.replace("20261119.153012", "20261119.200000"))
+    assert appcast.main(["appcast.py", "ahead", SITE, str(tmp_path)]) == 1
+    assert "stable 的 1.2.0" in capsys.readouterr().out
+
+
+def test_the_newest_build_of_a_folder_is_printed(tmp_path, capsys):
+    (tmp_path / "appcast.xml").write_text(FEED, "utf-8")
+    assert appcast.main(["appcast.py", "newest", str(tmp_path)]) == 0
+    assert capsys.readouterr().out == BUILD + "\n"

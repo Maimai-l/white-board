@@ -28,6 +28,8 @@
   消息条在它下面（`--strip-bottom`）；导出调范围时和工具一起藏起来。
 - **`:is()` 的优先级取里面最高的那个**：往 `:is(.panel, .export-dialog)` 里加 `.dialog.ask`，整条规则压过了后面的
   `.export-footer .lib-btn`，导出的按钮矮了 4 点。只往里加单类。
+- **Mac 的 `:root[data-chrome="bar"] .xxx` 压得过 `motion.css` 里的退场**：给新的弹层写进场动画没关系，新的退场规则要带 `!important`。
+- **对话框自己接回车时，焦点在按钮上的要放过去**（`ui-import.js` 的 `keys`）：不然走到「取消」按回车，做的是主按钮的事。
 - **白板库别处一变就整个重画**（`renderBoards`）：挂在某个按钮上的弹层，重画后要重新认按钮；
   Mac 上侧栏、顶栏、右边是分开更新的，加东西时看 `syncNav`、`updateHead`、`renderMain` 各管哪块。
 - **Mac 顶栏左边 x < 80 的地方归窗口按钮**：绿灯画到 78，网页的按钮放进去就压着它、点不到。标题栏那一层虽然宽到 90，
@@ -60,3 +62,6 @@
   整个页面都是空的（`tests/test_parts.py` 会红）。给套索、文字加了别处要用的方法，`parts.js` 里的替身也要加。
 - **手里的工具、颜色、粗细只有 `tools-state.js` 一份**：换工具调 `ui.tools.select()`，要跟着变的用 `onChange` 听，不另记一份、
   不直接写 `app.tool`（`tests/test_tools_state.py` 会红）。笔具盘那份实现自己的 `current`、`tools` 已经换成直接读写它的。
+- **图标的名字会当数据传**（`ui-feedback.js` 的 `SAYS`、`message(文字, 图标名)`、对话框的 `iconName`）：只搜 `icon("名字"` 会以为没人用，
+  删掉以后提示条左边是空的，字也变小（样式按 `svg.tabler` 选）。`icon()` 遇到没有的名字记一行错误，`tests/test_icons.py` 和
+  `ui_check.js` 的「图标是空的」会红。

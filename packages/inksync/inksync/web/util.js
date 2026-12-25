@@ -1,5 +1,7 @@
 // 通用小工具。
 
+import { copyExtras } from "./kinds.js";
+
 export const TAU = Math.PI * 2;
 
 export const clamp = (value, low, high) => (value < low ? low : value > high ? high : value);
@@ -47,17 +49,8 @@ export function plainStroke(stroke) {
     n: stroke.n,
     dev: stroke.dev,
   };
-  // 没被橡皮动过的笔画不带这两个字段，省得每一笔都多一个 0 和一个空数组
-  if (stroke.cut) plain.cut = stroke.cut;
-  if (stroke.m && stroke.m.length) plain.m = stroke.m.map((chain) => chain.slice());
-  // 文字框的字段（docs/format.md「文字框」）
-  if (stroke.x !== undefined) plain.x = stroke.x;
-  if (stroke.fs !== undefined) plain.fs = stroke.fs;
-  if (stroke.lh) plain.lh = stroke.lh;
-  if (stroke.b && stroke.b.length) plain.b = stroke.b.slice();
-  if (stroke.br && stroke.br.length) plain.br = stroke.br.slice();
-  if (stroke.aw) plain.aw = 1;
-  return plain;
+  // 空的不带：没被橡皮动过的笔画，省得每一笔都多一个 0 和一个空数组
+  return copyExtras(plain, stroke);
 }
 
 /**

@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import pytest
 
-from e2e.support import LIBRARY, open_gallery, open_mac, open_pages, open_touch, wait_strokes
+from e2e.support import LIBRARY, gone, open_gallery, open_mac, open_pages, open_touch, wait_strokes
+from e2e.test_doc_pages import SOURCES, drop_pdf, wait_doc
+from e2e.test_feedback_ui import DIALOG as FEEDBACK
+from e2e.test_feedback_ui import open_dialog
 from e2e.test_mac_library import PANEL, card, go, library, open_at, row, seeded
 from e2e.test_mac_select import EDITOR, FIRST, ON_FIRST, OUTLINE, STRIP, TOOL, mouse_path, note, text_box, two_strokes
 
@@ -100,13 +103,10 @@ def test_escape_closes_the_question_and_not_the_library(browser, make_server):
 
 
 def test_return_does_not_press_a_button_behind_the_question(browser, make_server):
-    """用 Tab 走过了确认框的两个按钮，焦点到了后面：按回车、空格都按不到后面的东西。"""
+    """焦点落在后面的按钮上（Tab 走不过去，读屏软件和页面自己的代码还能放过去）：回车、空格都按不到它。"""
     mac = library(browser, make_server(prepare=seeded()), nav="全部白板")
     ask_to_delete_folder(mac)
-    for _ in range(80):
-        mac.keyboard.press("Tab")
-        if mac.evaluate("() => !!document.activeElement.closest('.library')"):
-            break
+    mac.focus(f'{LIBRARY} main button:has-text("新建白板")')
     assert mac.evaluate("() => !!document.activeElement.closest('.library')"), "焦点没走到白板库里，测不出来"
     mac.keyboard.press("Enter")
     mac.keyboard.press("Space")
@@ -124,6 +124,126 @@ def test_the_buttons_of_a_question_work_from_the_keyboard(browser, make_server):
     mac.keyboard.press("Enter")
     mac.wait_for_selector(ASK, state="detached")
     mac.wait_for_selector(card("苯的硝化"), state="detached")
+
+
+def tab_to(page, label):
+    """按 Tab 一直走到写着 ``label`` 的按钮上。"""
+    for _ in range(40):
+        page.keyboard.press("Tab")
+        if page.evaluate("() => document.activeElement.textContent.trim()") == label:
+            return
+    raise AssertionError(f"按 Tab 走不到「{label}」")
+
+
+IMPORT = ".import-dialog"
+EXPORT = '.export-dialog[aria-label="导出"]'
+
+
+def show_dialog(mac, dialog):
+    if dialog == IMPORT:
+        drop_pdf(mac, "教材.pdf", 3)
+        mac.fill(f"{IMPORT} .export-range-field", "1-2")
+    elif dialog == EXPORT:
+        mac.click('#topbar button[aria-label="导出"]')
+    else:
+        open_dialog(mac)
+        mac.keyboard.type("写不上字")
+    mac.wait_for_selector(dialog)
+
+
+@pytest.mark.parametrize("dialog", [IMPORT, EXPORT, FEEDBACK], ids=["import", "export", "feedback"])
+def test_return_on_cancel_cancels(browser, server, dialog):
+    """用 Tab 走到「取消」再按回车：取消，不是做对话框要做的那件事。"""
+    mac = open_mac(browser, server.port)
+    show_dialog(mac, dialog)
+    sent = []
+    mac.on("request", lambda r: sent.append(r.method) if r.method != "GET" and "/api/" in r.url else None)
+    tab_to(mac, "取消")
+    if dialog == IMPORT:  # 取消时把暂存在 Mac 上的原件删掉，导入是 POST
+        with mac.expect_request(lambda r: r.method != "GET" and "/api/doc/stage/" in r.url):
+            mac.keyboard.press("Enter")
+    else:
+        mac.keyboard.press("Enter")
+    gone(mac, dialog)
+    mac.wait_for_function(SETTLED)
+    assert sent == (["DELETE"] if dialog == IMPORT else [])
+
+
+@pytest.mark.parametrize("dialog", [IMPORT, EXPORT, FEEDBACK], ids=["import", "export", "feedback"])
+def test_tab_stays_inside_the_dialog(browser, server, dialog):
+    """对话框开着时按 Tab（或 Shift-Tab）转一圈又一圈，焦点一直在对话框里，不会走到后面盖住的按钮上。"""
+    mac = open_mac(browser, server.port)
+    show_dialog(mac, dialog)
+    for key in ("Tab", "Shift+Tab"):
+        seen = set()
+        for _ in range(45):
+            mac.keyboard.press(key)
+            where = mac.evaluate(
+                """(dialog) => {
+                  const at = document.activeElement;
+                  return at.closest(dialog) ? (at.getAttribute('aria-label') || at.textContent).trim() : null;
+                }""",
+                dialog,
+            )
+            assert where is not None, f"{key} 走到了对话框外面"
+            seen.add(where)
+        assert "取消" in seen
+
+
+def test_return_presses_the_other_buttons_of_the_import_dialog_too(browser, server):
+    """导入对话框：焦点在「取消全选」、某一页上时回车就是按它；不在按钮上时回车是「导入」。"""
+    mac = open_mac(browser, server.port)
+    board = mac.evaluate("() => __t.board().id")
+    drop_pdf(mac, "教材.pdf", 3)
+    mac.wait_for_selector(IMPORT)
+    count = mac.locator(f"{IMPORT} .export-count")
+    for button, chosen in [(".text-btn", 0), ('[aria-label="第 2 页"]', 1)]:
+        mac.focus(f"{IMPORT} {button}")
+        mac.keyboard.press("Enter")
+        assert count.inner_text() == f"已选 {chosen} / 3 页"
+    mac.focus(f'{IMPORT} .export-radio:has-text("每页后面加一页空白") input')
+    mac.keyboard.press("Enter")
+    wait_doc(mac, board)
+    assert mac.evaluate(SOURCES) == [1]
+
+
+def test_return_imports_after_clicking_a_page(browser, server):
+    """用鼠标点掉一页再按回车：导入剩下的，不是把那一页又选上。"""
+    mac = open_mac(browser, server.port)
+    board = mac.evaluate("() => __t.board().id")
+    drop_pdf(mac, "教材.pdf", 3)
+    mac.click(f'{IMPORT} [aria-label="第 2 页"]')
+    mac.keyboard.press("Enter")
+    wait_doc(mac, board)
+    assert mac.evaluate(SOURCES) == [0, 2]
+
+
+def test_passing_the_page_field_keeps_the_chosen_pages(browser, server):
+    """导入对话框：用 Tab 经过页码框，选好的页不变；点进去直接打字，换成打的那几页。"""
+    mac = open_mac(browser, server.port)
+    drop_pdf(mac, "教材.pdf", 3)
+    count = mac.locator(f"{IMPORT} .export-count")
+    field = f"{IMPORT} .export-range-field"
+
+    def tab_past_the_field():
+        for _ in range(20):
+            mac.keyboard.press("Tab")
+            if mac.evaluate("(field) => document.activeElement.matches(field)", field):
+                return mac.keyboard.press("Tab")
+        raise AssertionError("按 Tab 走不到页码框")
+
+    mac.wait_for_selector(IMPORT)
+    assert count.inner_text() == "已选 3 / 3 页"
+    tab_past_the_field()
+    assert count.inner_text() == "已选 3 / 3 页", "刚打开、全部选着的时候经过"
+    mac.click(f'{IMPORT} [aria-label="第 2 页"]')
+    tab_past_the_field()
+    assert count.inner_text() == "已选 2 / 3 页", "选了几页之后经过"
+    mac.click(f'{IMPORT} [aria-label="第 1 页"]')
+    mac.click(field)
+    mac.keyboard.type("2-3")
+    assert count.inner_text() == "已选 2 / 3 页"
+    assert mac.input_value(field) == "2-3"
 
 
 def test_undo_does_nothing_while_the_question_to_clear_the_board_is_open(browser, server):

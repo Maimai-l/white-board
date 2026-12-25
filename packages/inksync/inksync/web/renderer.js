@@ -5,7 +5,7 @@
 
 import { ImageLayers, layerBox } from "./layers.js";
 import { addMaskPath, drawStroke, inkBlend, maskBounds, strokeBBox } from "./stroke.js";
-import { isText } from "./text.js";
+import { kindOf } from "./kinds.js";
 import { TAU } from "./util.js";
 
 const PAPER = "#ffffff";
@@ -141,7 +141,7 @@ function overlaps(a, b) {
  * 一起擦到了，盖住是对的；它上面的笔画是擦完之后才画的，不能盖。所以遇到一条压在
  * 待补区域上、自己又没有遮罩的笔画时，先把背景补上再画它。
  *
- * 文字框例外：橡皮不擦文字，压在下面的字没有一起被擦到，补完背景要在同一块里再画一遍，
+ * 橡皮擦不掉的（文字框）例外：压在下面的字没有一起被擦到，补完背景要在同一块里再画一遍，
  * 不然擦掉写在字上的批注，屏幕上的字也跟着没了（数据和导出里都还在）。
  *
  * 同一下橡皮擦到的那些笔画在层叠顺序上通常是连着的，所以这里攒成一批补一次，
@@ -150,7 +150,7 @@ function overlaps(a, b) {
 function paintStrokes(ctx, strokes, repaintBackground, isDark) {
   let path = null;
   let box = null;
-  const texts = []; // 已经画过的文字框
+  const kept = []; // 已经画过的、橡皮擦不掉的
   const flush = () => {
     if (!path) return;
     ctx.save();
@@ -158,16 +158,17 @@ function paintStrokes(ctx, strokes, repaintBackground, isDark) {
     ctx.save();
     repaintBackground(ctx);
     ctx.restore();
-    for (const text of texts) if (overlaps(strokeBBox(text), box)) drawStroke(ctx, text);
+    for (const stroke of kept) if (overlaps(strokeBBox(stroke), box)) drawStroke(ctx, stroke);
     ctx.restore();
     path = null;
     box = null;
   };
   for (const stroke of strokes) {
-    const masked = stroke.m && stroke.m.length;
+    const { erase } = kindOf(stroke);
+    const masked = erase && stroke.m && stroke.m.length; // 擦不掉的带着遮罩：不是挖下面这些的
     if (box && !masked && overlaps(strokeBBox(stroke), box)) flush();
     drawStroke(ctx, stroke, inkBlend(stroke, isDark(stroke)));
-    if (isText(stroke)) texts.push(stroke);
+    if (!erase) kept.push(stroke);
     if (!masked) continue;
     if (!path) path = new Path2D();
     addMaskPath(path, stroke);
@@ -657,6 +658,8 @@ export class Renderer {
       const bbox = strokeBBox(stroke);
       return overlaps(bbox, box);
     });
+    // near() 按格子一格格找，出来的先后和层叠无关；后写的要画在上面
+    inside.sort((a, b) => a.n - b.n);
     paintStrokes(ctx, inside, (target) => this.drawBackground(target), paperUnder(this.state));
     if (clipped) ctx.restore();
     this.drawForeground(ctx);

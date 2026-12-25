@@ -6,7 +6,7 @@
 // 每个存储前缀（createInkPad 的 ``storage`` 选项，默认 ``inksync:<空间>``）一个库，
 // 同一来源下的不同项目互不影响。库里的键：
 //
-//   board:<id>   {meta, strokes, seq, epoch}：一块白板的内容
+//   board:<id>   {meta, strokes, seq, epoch, opened, build}：一块白板的内容，build 是存它的那个版本的页面
 //   used         {<id>: 最后使用时间}：清理时按它挑最久没用的
 //   op:<cid>     {cid, n, board, op, …}：待发队列里的一项（net.js 的 outbox），n 是先后。写一笔记一条，
 //                见 Journal

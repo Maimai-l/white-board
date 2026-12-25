@@ -116,7 +116,7 @@
   .tb:hover { background: var(--mac-fill); }
   .tb:active, .tb.open:hover { background: var(--mac-fill-2); }
 }
-.mic { display: block; flex: none; fill: none; stroke: currentColor; stroke-width: 1.45; stroke-linecap: round; stroke-linejoin: round; }
+.mic { display: block; flex: none; }
 
 /* 工具：一组互斥的选择，分段控件 */
 :root[data-chrome="bar"] #toolbar.tools {
@@ -272,7 +272,7 @@
 #props .strip-part .swatches { gap: 1px; }
 #props .size-btn { gap: 4px; padding: 0 5px 0 6px; }
 #props .size-num { min-width: 16px; text-align: center; font-size: 13px; font-variant-numeric: tabular-nums; }
-#props .size-btn .mic:last-child { color: var(--mac-text-3); stroke-width: 2.2; }
+#props .size-btn .mic:last-child { color: var(--mac-text-3); stroke-width: 2.64; }
 #props .bold-btn { width: 30px; font-size: 14px; font-weight: 700; }
 #props .bold-btn[aria-pressed="true"] { background: var(--mac-fill-2); }
 #props .swatch[aria-label="白色"] { --ring: var(--mac-text-3); }

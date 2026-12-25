@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """stable 更新之后打 vX.Y.Z 标签，并在标签上启动 ci.yml（.github/workflows/release-tag.yml 调用）。
 
-打标签之前核对四件事，有一件不对就失败，什么都不改：
+打标签之前核对五件事，有一件不对就失败，什么都不改：
 
 - 版本号是正式版的写法（X.Y.Z）；
 - CHANGELOG.md 里这个版本的一节写了日期，changelog.d/ 里没有没收的条目；
 - 这个提交在 dev 上的那次 ci.yml 是全绿的；热修复直接从 stable 拉分支，认 claude/hotfix-X.Y.Z 上的那次；
-- 这个版本的标签还没有指向别的提交（也就是忘了改版本号）。
+- 这个版本的标签还没有指向别的提交（也就是忘了改版本号）；
+- 这个提交没有部署过更新（发过 alpha）：GitHub Pages 对同一个提交的第二次部署报成功却不换内容，1.3.3 因此没发出去。
 
 标签已经指向这个提交时不再打；它的 ci.yml 没启动过才补启动，所以失败后可以直接重跑。
 """
@@ -70,6 +71,14 @@ def release(version: str, sha: str, repo: str, call: Callable[..., str] = gh) ->
         if "success" not in states.values():
             seen = "，".join(f"{branch}：{state}" for branch, state in states.items())
             raise RuntimeError(f"{sha[:7]} 的 {WORKFLOW} 不是全绿（{seen}）：等它通过再重跑这一步")
+        deployments = f"repos/{repo}/deployments"
+        for deployment in json.loads(call("api", f"{deployments}?environment=github-pages&sha={sha}&per_page=100")):
+            statuses = json.loads(call("api", f"{deployments}/{deployment['id']}/statuses?per_page=100"))
+            if any(status["state"] in ("success", "inactive") for status in statuses):
+                raise RuntimeError(
+                    f"{sha[:7]} 已经部署过更新（{deployment['ref']}），再部署一次 Pages 不会换内容："
+                    "在它后面加一个提交（例如写好日期的更新日志）再发"
+                )
         call("api", "-X", "POST", f"repos/{repo}/git/refs", "-f", f"ref=refs/tags/{tag}", "-f", f"sha={sha}")
     call("api", "-X", "POST", f"repos/{repo}/actions/workflows/{WORKFLOW}/dispatches", "-f", f"ref={tag}")
     return f"{tag} → {sha[:7]}，已在标签上启动 {WORKFLOW}"

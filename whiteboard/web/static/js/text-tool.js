@@ -28,6 +28,7 @@ import {
   textLayout,
   textFrame,
 } from "/inksync/text.js";
+import { kindOf } from "/inksync/kinds.js";
 import { reportError, reportNote } from "/inksync/report.js";
 import { transformStroke } from "/inksync/selection.js";
 import { strokeBBox } from "/inksync/stroke.js";
@@ -1041,7 +1042,7 @@ export class TextTool {
     const [x, y] = point;
     const heights = [];
     for (const stroke of this.app.state.near(x - 12 * unit, y - 3 * unit, x + 12 * unit, y + 3 * unit, 0)) {
-      if (isText(stroke) || stroke.tool === "highlighter") continue;
+      if (!kindOf(stroke).traced || stroke.tool === "highlighter") continue;
       const b = strokeBBox(stroke);
       const w = b.x1 - b.x0;
       const h = b.y1 - b.y0;

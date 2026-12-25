@@ -23,7 +23,8 @@ from __future__ import annotations
 
 import math
 import zlib
-from typing import Any, Dict, Iterable, List, NamedTuple, Sequence, Set, Tuple
+from itertools import groupby
+from typing import Any, Callable, Dict, Iterable, List, NamedTuple, Sequence, Set, Tuple
 
 
 # 与前端 stroke.js 的 TOOLS 保持一致。这里只取透明度：笔宽在落笔时就已经
@@ -750,7 +751,7 @@ def content_stream(
     quant: int = QUANT,
     dark: bool = False,
 ) -> Tuple[bytes, Set[str]]:
-    """把若干笔画编成一段 PDF 内容流，返回 ``(未压缩字节, 用到的图形状态名)``，名字见 ``_state``。
+    """把若干笔迹编成一段 PDF 内容流，返回 ``(未压缩字节, 用到的图形状态名)``，名字见 ``_state``。
 
     笔迹用的是世界坐标，``origin`` 是这一页左上角在世界里的位置；
     ``matrix`` 则把页面显示坐标（左上原点、y 向下）换算成 PDF 用户坐标，
@@ -759,8 +760,6 @@ def content_stream(
     ox, oy = origin
     writer = _Writer(quant)
     for stroke in strokes:
-        if stroke.get("tool") == "text":
-            continue  # 文字框另外写成文字（textpdf），不是笔迹轮廓
         points = points_of(stroke)
         if not points:
             continue
@@ -795,12 +794,40 @@ def content_stream(
     return head + body + b"Q\n", writer.alphas
 
 
+def ink_bounds(stroke: Dict) -> Tuple[float, float, float, float]:
+    """一笔笔迹最多画到哪里：中心线的包围盒往外放一个笔宽，圆头和压感都框得住。"""
+    pad = float(stroke.get("w", 3.0))
+    points = points_of(stroke)
+    xs, ys = [p[0] for p in points], [p[1] for p in points]
+    return min(xs) - pad, min(ys) - pad, max(xs) + pad, max(ys) + pad
+
+
+def ink_box(stroke: Dict) -> Tuple[float, float, float, float]:
+    """比 ``ink_bounds`` 准：按笔尖的形状算。每边多算一个单位，边缘的半透明像素也不会碰到。"""
+    points = points_of(stroke)
+    half = float(stroke.get("w", 3.0)) / 2
+    across = half
+    if stroke.get("tool") == "highlighter" and not drawn_shape(points)[1]:
+        across = half * NIB_THICKNESS  # 荧光笔的笔尖是竖的
+    xs, ys = [p[0] for p in points], [p[1] for p in points]
+    return min(xs) - across - 1, min(ys) - half - 1, max(xs) + across + 1, max(ys) + half + 1
+
+
+class Resource(NamedTuple):
+    """内容流里用到的一个 PDF 对象（例如图片）：登记在页面 /Resources 的 ``group``（``/XObject``）里，叫 ``name``。"""
+
+    group: str
+    name: str  # 同名的只写一次，名字要带内容的摘要：导出的文件会再导入、再导出，上次的名字还在
+    build: Callable[[Any], Any]  # build(writer) 写出这个对象
+
+
 class Ink(NamedTuple):
-    """一页上的笔迹和文字：未压缩的内容流、用到的图形状态名（``_state``）、要嵌入的字体。"""
+    """一页上的内容：未压缩的内容流、用到的图形状态名（``_state``）、要嵌入的字体、别的要登记的对象。"""
 
     content: bytes
     alphas: Set[str]
     fonts: List[Any]
+    objects: Sequence[Resource] = ()
 
 
 def page_ink(
@@ -810,36 +837,27 @@ def page_ink(
     quant: int = QUANT,
     dark: bool = False,
 ) -> Ink:
-    """笔迹和文字框一起编成内容流，按笔画的先后叠：后写的字压在先画的笔迹上，反过来也一样。
+    """一页上的内容按先后叠着编成内容流：后写的字压在先画的笔迹上，反过来也一样。
 
-    笔迹走 ``content_stream``，文字走 ``textpdf.text_content``；连着的同一类笔画编成一段。
+    连着的同一种编成一段，每种怎么编在 ``contentkinds`` 里登记。
     """
-    from whiteboard import textpdf  # noqa: WPS433 - textpdf 用到本模块的 flate
+    from whiteboard import contentkinds  # noqa: WPS433 - contentkinds 用到本模块
 
-    groups: List[Tuple[bool, List[Dict]]] = []
-    for stroke in strokes:
-        text = stroke.get("tool") == "text"
-        if groups and groups[-1][0] == text:
-            groups[-1][1].append(stroke)
-        else:
-            groups.append((text, [stroke]))
     parts: List[bytes] = []
     alphas: Set[str] = set()
     fonts: List[Any] = []
-    for text, group in groups:
-        if text:
-            result = textpdf.text_content(group, origin=origin, matrix=matrix)
-            parts.append(result.content)
-            fonts.extend(result.fonts)
-        else:
-            raw, used = content_stream(group, origin=origin, matrix=matrix, quant=quant, dark=dark)
-            parts.append(raw)
-            alphas |= used
-    return Ink(b"".join(parts), alphas, fonts)
+    objects: List[Resource] = []
+    for export, group in groupby(strokes, key=contentkinds.export_of):
+        done = export.draw(list(group), origin=origin, matrix=matrix, quant=quant, dark=dark)
+        parts.append(done.content)
+        alphas |= done.alphas
+        fonts.extend(done.fonts)
+        objects.extend(done.objects)
+    return Ink(b"".join(parts), alphas, fonts, objects)
 
 
 def add_resources(writer, resources, ink: Ink) -> None:
-    """把 ``ink`` 用到的透明度和字体登记进页面的 /Resources（pypdf 对象），已有的同名项不动。"""
+    """把 ``ink`` 用到的透明度、字体和别的对象登记进页面的 /Resources（pypdf 对象），已有的同名项不动。"""
     from pypdf.generic import DictionaryObject, FloatObject, NameObject  # noqa: WPS433
 
     from whiteboard import textpdf  # noqa: WPS433
@@ -868,6 +886,10 @@ def add_resources(writer, resources, ink: Ink) -> None:
         for font in ink.fonts:
             if NameObject(font.name) not in fonts:  # 同名就是同一份子集
                 fonts[NameObject(font.name)] = textpdf.font_object(writer, font)
+    for item in ink.objects:
+        group = sub(item.group)
+        if NameObject(item.name) not in group:
+            group[NameObject(item.name)] = item.build(writer)
 
 
 def inherited(page, key: str, depth: int = 32):

@@ -163,6 +163,11 @@
     if (!empty(seen)) shapes.push({ el, block, raw, seen, control: /BUTTON|INPUT|SELECT|^A$/.test(el.tagName) });
   }
 
+  // 11. 图标里要有东西：名字写错了，或者图标表里删掉了，画出来是一块空的
+  for (const svg of document.querySelectorAll("svg")) {
+    if (visible(svg) && svg.closest(blocks) && !svg.childElementCount) say(`图标是空的：${name(svg.parentElement)}`);
+  }
+
   // 10. 图标多大要写明：图标是外框的百分之几、外框又由图标撑开时，各个浏览器算得不一样
   //     （新的用图标自己的 20 点，iPadOS 15 撑满整个菜单）。在新浏览器里看着是对的，只能从写法上查
   const written = (el, side) => (el.computedStyleMap ? String(el.computedStyleMap().get(side)) : "");
