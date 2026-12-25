@@ -86,3 +86,13 @@ test("a kind only a later version has keeps every field and cannot be picked or 
 test("an unknown tool with no fields of its own is still a pen", () => {
   assert.equal(kindOf({ ...INK, tool: "crayon", _bbox: {} }), kindOf(INK));
 });
+
+test("a copy that lost its own fields is not the same as the whole one, whichever comes first", () => {
+  const { src, crop, alt, flip, turn, edit, ...bare } = PHOTO;
+  assert.equal(sameExtras(PHOTO, bare), false);
+  assert.equal(sameExtras(bare, PHOTO), false);
+  // 登记过的种类也一样：另一份的字段按它自己那一种算
+  assert.equal(sameExtras({ ...INK }, { ...TEXT }), false);
+  assert.equal(sameExtras({ ...TEXT }, { ...INK }), false);
+  assert.equal(sameExtras({ ...PHOTO }, { ...PHOTO, edit: { steps: [], light: 0.5 } }), true);
+});

@@ -29,7 +29,7 @@ import math
 import re
 import time
 import uuid
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 from . import kinds
 from .moves import sanitize_moves
@@ -666,6 +666,22 @@ kinds.register(INK)
 kinds.register(TEXT)
 UNKNOWN = kinds.Kind("unknown", (kinds.ANY,), sanitize_unknown, fields=None, file_version=None)
 kinds.register(UNKNOWN)
+
+
+def is_unknown(stroke: Mapping[str, Any]) -> bool:
+    """这一版不认识的种类，字段都原样留着。"""
+    return kinds.of(stroke) is UNKNOWN
+
+
+def with_own_fields(stroke: Dict[str, Any], known: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """收到的一笔要换掉（或者撤销清空时放回）``known``。
+
+    ``known`` 是这一版不认识的种类，发来的却没有那样的字段：发它的是 1.3.3 和更早的页面，或者读了那种页面
+    存的缓存，它只记得 ``p`` 和颜色，校验完就成了钢笔。位置照发来的，别的照 ``known``。"""
+    if known is None or not is_unknown(known) or is_unknown(stroke):
+        return stroke
+    log.warning("models.with_own_fields：%s %s 发来时没有自己的字段，照原来的留着", known["tool"], known["id"])
+    return {**known, **{key: stroke[key] for key in ("p", "color", "dev", *COMMON) if key in stroke}}
 
 
 def sanitize_mask(raw: Any) -> List[List[float]]:

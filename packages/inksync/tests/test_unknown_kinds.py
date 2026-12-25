@@ -125,3 +125,69 @@ def test_an_unknown_tool_with_nothing_of_its_own_is_still_a_pen():
     """没有自己的字段就没有要留的东西：和以前一样当成钢笔，画得出来。"""
     clean = models.sanitize_stroke({**INK, "tool": "crayon"})
     assert clean == INK
+
+
+# ------------------------------------------------- 1.3.3 的页面只记得外框，自己的字段早就丢了
+
+OWN = ("src", "crop", "alt", "flip", "turn", "edit")
+
+
+def lossy(stroke, **changes):
+    return {**{key: value for key, value in stroke.items() if key not in OWN}, **changes}
+
+
+@pytest.mark.parametrize("tool", ["photo", "pen"])
+def test_a_page_that_lost_the_fields_cannot_erase_them(tmp_path, tool):
+    """Mac 升级了，iPad 上还是 1.3.3 的页面（或者新页面读了它存的缓存）：挪一下，发来的就没有自己的字段。"""
+
+    async def main():
+        async with serve(tmp_path) as (client, _):
+            mac, _ = await hello(client, "b1", client_id="mac-one")
+            ipad, _ = await hello(client, "b1", client_id="ipad-one")
+            await send_op(mac, "c1", {"op": "add", "strokes": [PHOTO]})
+            [kept] = (await receive(ipad, "op"))["op"]["strokes"]
+            moved = [110, 100, 0, 310, 200, 0]
+            await send_op(ipad, "c2", {"op": "update", "strokes": [lossy(kept, tool=tool, p=moved)]})
+            assert (await receive(mac, "op"))["op"]["strokes"] == [{**kept, "p": moved}]
+            await mac.close()
+            await ipad.close()
+
+    asyncio.run(main())
+
+
+@pytest.mark.parametrize("gone", [{"op": "clear"}, {"op": "remove", "ids": ["photo"]}])
+def test_undoing_a_clear_on_such_a_page_brings_the_fields_back(tmp_path, gone):
+    async def main():
+        async with serve(tmp_path) as (client, _):
+            mac, _ = await hello(client, "b1", client_id="mac-one")
+            ipad, _ = await hello(client, "b1", client_id="ipad-one")
+            await send_op(mac, "c1", {"op": "add", "strokes": [INK, PHOTO]})
+            _, kept = (await receive(ipad, "op"))["op"]["strokes"]
+            await send_op(ipad, "c2", gone)
+            await receive(mac, "op")
+            await send_op(ipad, "c3", {"op": "restore", "strokes": [lossy(kept)]})
+            assert (await receive(mac, "op"))["op"]["strokes"] == [kept]
+            await mac.close()
+            await ipad.close()
+
+    asyncio.run(main())
+
+
+def test_the_fields_come_back_after_the_board_left_memory(tmp_path):
+    """清空之后 iPad 睡了一觉，白板已经从内存里释放；醒来撤销清空。"""
+
+    async def main():
+        async with serve(tmp_path, idle_unload=0.0) as (client, hub):
+            ipad, _ = await hello(client, "b1", client_id="ipad-one")
+            [kept] = (await send_op(ipad, "c1", {"op": "add", "strokes": [PHOTO]}))["op"]["strokes"]
+            await send_op(ipad, "c2", {"op": "clear"})
+            await ipad.close()
+            while "b1" in hub.loaded():
+                hub.tick()
+                await asyncio.sleep(0.01)
+            ipad, _ = await hello(client, "b1", client_id="ipad-one")
+            ack = await send_op(ipad, "c3", {"op": "restore", "strokes": [lossy(kept)]})
+            assert ack["op"]["strokes"] == [kept]
+            await ipad.close()
+
+    asyncio.run(main())

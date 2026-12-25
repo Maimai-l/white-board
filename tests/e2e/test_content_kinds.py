@@ -17,7 +17,17 @@ pytest.importorskip("pypdfium2")
 from PIL import Image  # noqa: E402
 
 from e2e.screen import count, shot  # noqa: E402
-from e2e.support import gone, new_page, open_pages, pick_pixel_eraser, stroke_count, wait_online, wait_strokes  # noqa: E402
+from e2e.support import (  # noqa: E402
+    draw,
+    gone,
+    new_page,
+    open_pages,
+    pick_pixel_eraser,
+    poll_page,
+    stroke_count,
+    wait_online,
+    wait_strokes,
+)
 from e2e.test_export_dialog import EXPORT, download  # noqa: E402
 from e2e.test_mac_select import DOTS, OUTLINE, TOOL, mouse_path, note  # noqa: E402
 from inksync import codec, models  # noqa: E402
@@ -214,3 +224,55 @@ def test_content_from_a_newer_version_survives_editing_the_board(browser, make_s
     [photo] = [s for s in payload["strokes"] if s["id"] == "photo"]
     assert {**photo, "p": codec.decode_points_b64(photo["p"])} == PHOTO
     assert models.sanitize_stroke(PHOTO) == PHOTO
+
+
+# 把浏览器里存的白板内容改成 1.3.3 的页面存的样子：不认识的内容只剩笔迹也有的几项，也没有记是哪个版本存的
+SAVED_BY_1_3_3 = """async () => {
+  const [{ name }] = (await indexedDB.databases()).filter((db) => db.name.startsWith('inksync'));
+  const wait = (r) => new Promise((ok, bad) => { r.onsuccess = () => ok(r.result); r.onerror = () => bad(r.error); });
+  const db = await wait(indexedDB.open(name));
+  const store = db.transaction('kv', 'readwrite').objectStore('kv');
+  const [key] = (await wait(store.getAllKeys())).filter((one) => String(one).startsWith('board:'));
+  const saved = await wait(store.get(key));
+  delete saved.build;
+  const bare = ({ id, tool, color, w, p, n, dev }) => ({ id, tool, color, w, p, n, dev });
+  saved.strokes = saved.strokes.map(bare);
+  await wait(store.put(saved, key));
+  db.close();
+  return { seq: saved.seq, epoch: saved.epoch, photo: saved.strokes.find(({ id }) => id === 'photo') };
+}"""
+
+
+@pytest.mark.webkit
+@pytest.mark.parametrize("unsent", [False, True])
+def test_a_page_of_the_old_version_left_its_copy_behind(browser, make_server, unsent):
+    """Mac 升级时 iPad 还开着 1.3.3 的页面：它存在本机的那份里，不认识的内容已经没了自己的字段。新页面不能照着
+    那份接着用，要向 Mac 取整块；断线时写了还没送到的一笔照样送到。"""
+    server = make_server(prepare=newer_board)
+    mac, ipad = open_pages(browser, server.port)
+    mac.wait_for_selector(".dialog.locked")
+    mac.locator(".dialog.locked button.danger").click()
+    for page in (mac, ipad):
+        gone(page, ".dialog.locked")
+    draw(ipad, [(300, 300), (360, 340), (430, 300)])
+    wait_strokes(mac, 4)
+    ipad.wait_for_function("() => __t.allSent()")
+    count = 4
+    if unsent:
+        ipad.evaluate("() => __t.cutOff()")
+        draw(ipad, [(300, 400), (360, 440), (430, 400)])
+        count = 5
+    # 等它把内容存进本机：不等的话，离开页面时才开始写，下一个地址读到的可能还没有
+    assert poll_page(ipad, f"async () => (await __t.savedStrokes()) === {count}", timeout=15_000)
+    address = ipad.url
+    ipad.goto(f"http://127.0.0.1:{server.port}/inksync/kinds.js")
+    saved = ipad.evaluate(SAVED_BY_1_3_3)
+    assert "src" not in saved["photo"], "没有改成旧页面存的样子，这个测试什么也没测"
+    assert saved["epoch"], "旧页面存的那份本来可以按序号接着用"
+
+    ipad.goto(address)
+    wait_online(ipad)
+    wait_strokes(mac, count)
+    ipad.wait_for_function("() => __t.strokeFields('photo').src === 'assets/1.png'")
+    assert ipad.evaluate("() => __t.strokeFields('photo')") == mac.evaluate("() => __t.strokeFields('photo')")
+    assert stroke_count(ipad) == count

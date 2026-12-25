@@ -152,6 +152,12 @@
   /** 浏览器缓存里存着几步没送到、留在这台设备上的操作：刷新之后靠它。 */
   const savedHeld = async () => ((await whiteboard.cache.loadPending()) || []).filter((one) => one.held).length;
 
+  /** 浏览器缓存里存着的这块白板有几笔；还没存过时是 null。 */
+  const savedStrokes = async () => {
+    const saved = await whiteboard.cache.loadBoard(whiteboard.state.id);
+    return saved ? saved.strokes.length : null;
+  };
+
   /** 浏览器缓存里还记着几步没有回执的操作。 */
   const savedUnsent = async () => ((await whiteboard.cache.loadPending()) || []).length;
 
@@ -702,7 +708,7 @@
 
   window.__t = {
     ...{ fire, stroke, timedPen, sample, feed, drive, penAlong, writing, palmGuarded, liveStroke, fingersDown, dropCapture },
-    ...{ online, offline, joined, allSent, unsentTexts, savedHeld, savedUnsent, closeStore, viewerStatus, received, stayLocal, delayAcks },
+    ...{ online, offline, joined, allSent, unsentTexts, savedHeld, savedUnsent, savedStrokes, closeStore, viewerStatus, received, stayLocal, delayAcks },
     ...{ loseConnection, cutOff, reconnect, askAgain, loseReceipts, holdReceipts, deliverHeld, receiptsHeld, watchLive, liveBoards, breakNext, breakHeld, messagesHeld },
     ...{ board, setPaper, pageCount, inkPages, toldBoard, openBoard, chooseBoard, purgeBoard, boards, folders },
     ...{ strokes, strokeFields, sheets, strokeCount, strokePlaces, strokeStart, putStrokes, addStrokes, removeStrokes, shiftStrokes, recolor, undo, redo, clearBoard },

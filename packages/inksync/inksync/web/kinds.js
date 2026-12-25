@@ -79,9 +79,18 @@ function same(a, b) {
   return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((value, i) => same(value, b[i]));
 }
 
-/** 两份的可选字段是不是一样。两份是同一种。 */
+/** 逐项一样；空的几种写法（null、false、[]）算不同，字段的先后不算。 */
+function identical(a, b) {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object" || Array.isArray(a) !== Array.isArray(b)) return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((key) => key in b && identical(a[key], b[key]));
+}
+
+/** 两份的可选字段是不是一样。一份丢了自己的字段（1.3.3 存的缓存）就成了另一种，不算一样。 */
 export function sameExtras(a, b) {
-  if (kindOf(a).unknown) return JSON.stringify(copyExtras({}, a)) === JSON.stringify(copyExtras({}, b));
+  if (kindOf(a) !== kindOf(b)) return false;
+  if (kindOf(a).unknown) return identical(copyExtras({}, a), copyExtras({}, b));
   return kindOf(a).fields.every((key) => same(a[key], b[key])) && COMMON.every((key) => same(a[key], b[key]));
 }
 
