@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import secrets
 import time
 from collections import OrderedDict
@@ -155,9 +156,9 @@ class Watch:
         setup = json.dumps({"key": key, "build": self.files.build, "kind": kind}).replace("<", "\\u003c")
         script = f"<script>{SCRIPT.replace('SETUP', setup)}</script>"
         # 放在最前面：后面的写坏了也不耽误它
-        if "<head>" in html:
-            return html.replace("<head>", f"<head>{script}", 1)
-        return f"<!DOCTYPE html>{script}{html}"
+        head = re.search(r"<head\b[^>]*>", html)
+        at = head.end() if head else 0
+        return html[:at] + script + html[at:]
 
     def _remember(self, key: str) -> float:
         opened = self._opened.setdefault(key, time.monotonic())

@@ -116,7 +116,7 @@ def desktop(monkeypatch):
 
     module.create_window, module.start = create_window, start
     menu = types.ModuleType("webview.menu")
-    menu.Menu = menu.MenuAction = lambda *args: args
+    menu.Menu = menu.MenuAction = menu.MenuSeparator = lambda *args: args
     monkeypatch.setattr(app.titlebar, "install", lambda window: None)  # 红绿灯只有真窗口才有
     monkeypatch.setitem(sys.modules, "webview", module)
     monkeypatch.setitem(sys.modules, "webview.menu", menu)

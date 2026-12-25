@@ -98,7 +98,7 @@ def window(tmp_path, monkeypatch):
     server.on_interface = api._interface_switched
     yield api
     api._close()
-    server.stop()
+    api.server.stop()
 
 
 def test_a_hung_window_goes_back_and_loads_again(window, tmp_path):
@@ -122,3 +122,17 @@ def test_nothing_is_watched_without_a_bundle(window):
     window._watch_interface()
     assert not window.view.asked.is_set()
     assert not [thread for thread in threading.enumerate() if thread.name == "watch-interface"]
+
+
+def test_the_window_is_still_watched_after_changing_the_folder(window, tmp_path, monkeypatch):
+    """新界面还没打开过就换了存储目录：换上来的服务端也要接着看。"""
+    monkeypatch.setattr(webhang, "STUCK", 10**9)
+    window.view.hangs = True
+    install(window.server, make(tmp_path / "one", 1))
+    before = window.server
+    assert window._change_data_dir(str(tmp_path / "moved"))
+    assert window.server is not before and window.server.unopened_interface == 1
+    window.loaded.clear()
+    monkeypatch.setattr(webhang, "STUCK", 0.05)
+    assert window.loaded.wait(20)
+    assert not window.server.can_restore_interface

@@ -354,6 +354,7 @@ class NativeApi:
             self._start_server(server)
             self.server = server
             self._page.load(server.port)
+            self._watch_interface()
             for text in messages + server.notices:
                 self._page.say(text)
 
