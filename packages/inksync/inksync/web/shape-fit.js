@@ -6,14 +6,27 @@
 // 原则（docs/backlog/037-shape-recognition-v2.md）：变错比没变糟，拿不准就返回 null，笔迹保持原样。
 // 每种封闭图形各算一个最合适的，比笔迹到边的距离，也比边到笔迹的距离，选最贴的；都不够贴就不认。
 
-import { LINE_MIN_PX, isLine } from "./shape.js";
+import { LINE_DETOUR, LINE_MIN_PX, isLine } from "./shape.js";
 
+const DEGREE = Math.PI / 180;
 // 封闭图形的长边至少这么长（约 1 厘米）：再小的多半是字母、数字里的圈，0 和椭圆分不出来
 export const CLOSED_MIN_PX = 56;
 // 一笔画完的箭头，杆子至少这么长：汉字的钩、数字 1 和 7 也是一条线带一个小折
 export const ARROW_MIN_PX = 60;
 // 只画了一侧倒钩的更像竖钩、斜钩，杆子要更长、更直
 const HALF_ARROW_MIN_PX = 90;
+// 一笔画完的箭头，杆子最多弯多少（占杆子长度）
+const BOWED = 0.15;
+// 一笔画完的两撇：和杆子的夹角、最长占杆子多少、短的至少是长的多少、最多弯多少
+const BARBS = { closed: 10 * DEGREE, open: 80 * DEGREE, longest: 0.8, even: 0.2, triangle: 0.5, bent: 0.3, loose: 0.55, back: 0.2 };
+// 杆子只画到头的底边的箭头：从哪里起找底边，在底边拐多急，杆子最多弯多少，尖上拐多急；两条边和杆子的夹角、短的至少是长的多少、
+// 最长占杆子多少、最多弯多少；尖最多偏开杆子多少，两个角离底边多远，画完另一侧还能画多长（占边长）
+const CAP = {
+  from: 0.35, turn: 40 * DEGREE, bow: 0.1, sharp: 50 * DEGREE, closed: 12 * DEGREE, open: 65 * DEGREE, even: 0.4,
+  longest: 0.6, bent: 0.25, aside: 0.4, base: 0.6, after: 1.6,
+};
+// 一侧倒钩停住就算箭头：杆子至少多长、最多弯多少，倒钩张开多少
+const CLEAR_HOOK = { shaft: 150, bow: 0.03, closed: 20 * DEGREE, open: 50 * DEGREE };
 // 先画线、再补头：线至少这么长
 export const SHAFT_MIN_PX = 40;
 // 箭头两撇和杆子的夹角（弧度），两撇的长短：像素上下限和占杆子的比例
@@ -25,18 +38,46 @@ const HEAD_OF_SHAFT = 0.4;
 const HEAD_OF_WIDTH = 2.4;
 const WIDE_HEAD_OF_SHAFT = 0.6;
 // 接近正的就摆正：直线和箭头、圆的长轴、矩形的边、三角形的底边各差多少度以内
-const DEGREE = Math.PI / 180;
 const UPRIGHT = { line: 3, ellipse: 10, rect: 8, triangle: 6, quad: 8 };
+// 角两边各看 ``reach`` 个点（一共 SAMPLES 个），笔迹转过的角度要占多边形这个角的这么多倍。真人画的九成八以上
+// 每个角都在 0.6 以上，写得大的 D、j 不到 0.6
+const CORNER = { reach: 6, least: 0.6, most: 1.5 };
+// 边挪到笔迹中间时，角最多跟着挪这么远，占图形大小的比例
+const SETTLE = 0.12;
+// 四边形的角歪到什么程度就不是画歪了的矩形：对角一起歪（平行四边形、菱形）平均 ``lean``，或者有一个角歪了 ``most``。
+// 真人画的矩形九成五以上歪得比这少，平行四边形和菱形九成五以上比这多
+const SKEW = { lean: 12 * DEGREE, most: 22 * DEGREE };
+// 摆正以后平均离笔迹最多这么远，占图形大小的比例
+const RECT_SHIFT = 0.035;
 // 长短轴、长宽差不到这么多就是正圆、正方形
 const ROUND = 0.85;
 const SQUARE = 0.88;
 
 // 封闭图形要多贴才算，占图形大小（外框对角线）的比例：笔迹到边的平均和最大距离、边到笔迹的最大距离。
-// 造出来的笔画里，故意画的图形平均最多 0.018，圈一段字的圈从 0.022 起（tests/js/shape-samples.mjs）
-const FIT = { size: CLOSED_MIN_PX, mean: 0.022, score: Infinity, max: 0.075, gap: 0.09 };
-// 剪掉头尾以后才像的，要更大、更贴：剪一刀，随手圈的圈和写得大的字也会更像图形。四边形怎么放都能贴得紧，
-// 它的分数（见 offer 的 weight）也要在平均距离的门槛以内
-const TRIMMED_FIT = { size: 80, mean: FIT.mean, score: FIT.mean, max: 0.05, gap: 0.05 };
+// 用公开的真人笔画校准过（tests/js/shape-real.test.mjs）。三角形的角画得圆、圆画得不够圆的多一点，各自放宽；
+// 椭圆再放宽，圈一段字的不规则的圈就会变
+const TIGHT = { mean: 0.009, max: 0.075, gap: 0.09 };
+const FIT = {
+  size: CLOSED_MIN_PX,
+  score: Infinity,
+  rect: TIGHT,
+  quad: TIGHT,
+  triangle: { mean: 0.017, max: 0.09, gap: 0.11 },
+  ellipse: { mean: 0.026, max: 0.09, gap: 0.09 },
+};
+// 剪掉头尾以后才像的，要更大、更贴：剪一刀，随手圈的圈和写得大的 0、O 也会更像图形。四边形怎么放都能贴得紧，
+// 它的分数（见 offer 的 weight）也不能超过 score
+const TRIMMED = { mean: 0.009, max: 0.06, gap: 0.06 };
+const TRIMMED_FIT = {
+  size: 70,
+  score: 0.022,
+  rect: TRIMMED,
+  quad: TRIMMED,
+  triangle: { ...TRIMMED, mean: 0.017 },
+  ellipse: { ...TRIMMED, mean: 0.022 },
+};
+// 四边形的平均距离不到椭圆的这么多倍，就不是椭圆。真人画的圆很少低于它
+const STRAIGHT_SIDED = 0.6;
 // 首尾最多隔这么远还算画成了一圈
 const OPENING = 0.22;
 
@@ -47,6 +88,9 @@ const TAIL = 0.2;
 // 从椭圆上剪下来的一截最多离它这么远，占图形大小的比例。造的笔画里多画一截的
 // 最多 0.145，字母 a 的尾巴从 0.167 起
 const STRAY = 0.155;
+// 剪下来的两截，短的、长的最多多长，占留下那一圈大小的比例。真人画的三角形、方形，两头都冲出去时
+// 短的九成九不到 0.14；一笔写的 x、删除号从 0.28 起
+const OVERSHOOT = { short: 0.2, long: 0.4 };
 // 线两头的钩：最多占整笔的 ``part``，不超过 ``maxPx``；沿着原路折回来，和线的夹角不到 ``turn`` 弧度，
 // 张开的是箭头的倒钩、数字 1 的起笔，不能剪。不到 ``leastPx`` 的不用剪，直线容得下；两头离得比
 // ``minPx`` 近的不剪，那是写字
@@ -158,7 +202,8 @@ function closeness(points, polygon, size) {
   for (const q of resample([...polygon, polygon[0]], 48).pts) {
     let d = Infinity;
     for (let i = 1; i < points.length; i++) d = min(d, toSegment(q, points[i - 1], points[i]));
-    gap = max(gap, d);
+    // 首尾之间没接上的那一段不算少画，能差多远由 OPENING 管
+    gap = max(gap, min(d, toSegment(q, points[0], last(points))));
   }
   return { mean: sum / points.length / size, max: far / size, gap: gap / size };
 }
@@ -305,15 +350,87 @@ function quadOf(hull) {
   return best;
 }
 
-/** 四个角都要像角：接近平角的那个其实在一条边上，是三角形。 */
-function cornered(quad) {
-  return quad.every((b, i) => {
-    const a = quad[(i + 3) % 4];
-    const c = quad[(i + 1) % 4];
-    const turn = abs(atan2(a[1] - b[1], a[0] - b[0]) - atan2(c[1] - b[1], c[0] - b[0]));
-    const angle = min(turn, 2 * PI - turn);
-    return angle > PI / 9 && angle < PI * 0.83;
+/**
+ * 多边形的每条边挪到那一段笔迹的正中间，再求相邻两边的交点。手画的边是弯的、角是圆的，顶点取在笔迹上时，
+ * 整条边都在笔迹的一侧，量出来比眼睛看到的歪。挪了以后角跑得太远的（两条边快平行了）不挪。
+ */
+function settled(polygon, points, size) {
+  const n = polygon.length;
+  const sides = polygon.map(() => []);
+  for (const q of points) {
+    let best = 0;
+    let near = Infinity;
+    for (let i = 0; i < n; i++) {
+      const d = toSegment(q, polygon[i], polygon[(i + 1) % n]);
+      if (d < near) [near, best] = [d, i];
+    }
+    sides[best].push(q);
+  }
+  const lines = sides.map((list, i) => (list.length < 4 ? { at: polygon[i], r: angleOf(polygon[i], polygon[(i + 1) % n]) } : middleLine(list)));
+  return polygon.map((corner, i) => {
+    const [one, two] = [lines[(i + n - 1) % n], lines[i]];
+    const k = sin(two.r - one.r);
+    if (abs(k) < 0.15) return corner;
+    const t = ((two.at[0] - one.at[0]) * sin(two.r) - (two.at[1] - one.at[1]) * cos(two.r)) / k;
+    const moved = [one.at[0] + t * cos(one.r), one.at[1] + t * sin(one.r)];
+    return dist(moved, corner) < size * SETTLE ? moved : corner;
   });
+}
+
+const angleOf = (a, b) => atan2(b[1] - a[1], b[0] - a[0]);
+
+/** 从 ab 拐到 cd 转过多少，不分左右。 */
+function between(a, b, c, d) {
+  const turn = abs(angleOf(a, b) - angleOf(c, d));
+  return min(turn, 2 * PI - turn);
+}
+
+/** 离一串点最近的直线（垂直距离的平方和最小）：经过 ``at``，方向 ``r``。 */
+function middleLine(points) {
+  const at = [0, 1].map((k) => points.reduce((sum, q) => sum + q[k], 0) / points.length);
+  let [xx, yy, xy] = [0, 0, 0];
+  for (const [x, y] of points) {
+    xx += (x - at[0]) ** 2;
+    yy += (y - at[1]) ** 2;
+    xy += (x - at[0]) * (y - at[1]);
+  }
+  return { at, r: atan2(2 * xy, xx - yy) / 2 };
+}
+
+const anglesOf = (quad) =>
+  quad.map((b, i) => {
+    const turn = abs(angleOf(b, quad[(i + 3) % 4]) - angleOf(b, quad[(i + 1) % 4]));
+    return min(turn, 2 * PI - turn);
+  });
+
+/**
+ * 笔迹在多边形的每个角上真的急转了没有。圆弧也能用几个角凑得很贴（字母 D、画得有点方的圆），但它是慢慢转的；
+ * 在角上打了个圈的（字母 l、t 的连笔）转得又太多。
+ */
+function crisp(polygon, loop) {
+  const n = polygon.length;
+  const ink = (k) => loop[(k + 2 * loop.length) % loop.length];
+  return polygon.every((corner, i) => {
+    let nearest = 0;
+    loop.forEach((q, k) => {
+      if (dist(q, corner) < dist(loop[nearest], corner)) nearest = k;
+    });
+    const want = between(polygon[(i + n - 1) % n], corner, corner, polygon[(i + 1) % n]);
+    const turned = [-2, 0, 2].map((shift) => {
+      const k = nearest + shift;
+      return between(ink(k - CORNER.reach), ink(k - 1), ink(k + 1), ink(k + CORNER.reach));
+    });
+    return max(...turned) > want * CORNER.least && max(...turned) < want * CORNER.most;
+  });
+}
+
+/** 四个角都要像角：接近平角的那个其实在一条边上，是三角形。 */
+const cornered = (quad) => anglesOf(quad).every((angle) => angle > PI / 9 && angle < PI * 0.83);
+
+/** 是故意画斜的，不是画歪了的矩形。 */
+function skewed(quad) {
+  const off = anglesOf(quad).map((angle) => angle - PI / 2);
+  return abs(off[0] - off[1] + off[2] - off[3]) / 4 > SKEW.lean || max(...off.map(abs)) > SKEW.most;
 }
 
 /** 原样认一次；认不出，剪掉头尾多出来的再认一次。 */
@@ -323,12 +440,17 @@ function closedShape(pts, length) {
   return closedLoop(pts, FIT) || trimmedLoop(pts) || trimmedLoop(pts, HEAD / 2);
 }
 
-/** 剪掉头尾再认。剪下来的一截离椭圆远的不认：那是字母 a、σ 的尾巴，不是多画的一段。多边形的边冲过头可以冲得远。 */
+/**
+ * 剪掉头尾再认。剪下来的一截离椭圆远的不认：那是字母 a、σ 的尾巴，不是多画的一段。多边形的边冲过头可以冲得远，
+ * 但不能两头都长：那是一笔写的 x、删除号，剪掉两头剩一个三角形。
+ */
 function trimmedLoop(pts, from = 0) {
-  const { loop, rest } = trimmed(pts, from);
+  const { loop, ends } = trimmed(pts, from);
   const shape = closedLoop(loop, TRIMMED_FIT);
-  if (!shape || shape.type !== "ellipse" || !rest.length) return shape;
-  return closeness(rest, ellipsePoints(shape, 48), sizeOf(loop)).max > STRAY ? null : shape;
+  if (!shape) return null;
+  if (shape.type === "ellipse") return closeness(ends.flat(), ellipsePoints(shape, 48), sizeOf(loop)).max > STRAY ? null : shape;
+  const [short, long] = ends.map((end) => lengthOf(end) / sizeOf(loop)).sort((a, b) => a - b);
+  return short > OVERSHOOT.short || long > OVERSHOOT.long ? null : shape;
 }
 
 /** 收笔又画过起点的那一小段不算。 */
@@ -342,7 +464,7 @@ function withoutOverrun(pts) {
 
 /**
  * 开头一截和末尾一截交叉的，剪到交叉的地方；没有交叉就剪到两截离得最近的地方（一圈多画了
- * 一段，两段并排）。``from``：开头这么大比例的先不要。``loop`` 是留下的一圈，``rest`` 是剪下来的点。
+ * 一段，两段并排）。``from``：开头这么大比例的先不要。``loop`` 是留下的一圈，``ends`` 是剪下来的头和尾。
  */
 function trimmed(pts, from = 0) {
   const head = Math.floor(SAMPLES * HEAD);
@@ -351,12 +473,12 @@ function trimmed(pts, from = 0) {
   for (let i = Math.floor(SAMPLES * from); i < head; i++) {
     for (let j = pts.length - 2; j >= tail; j--) {
       const at = crossing(pts[i], pts[i + 1], pts[j], pts[j + 1]);
-      if (at) return { loop: [at, ...pts.slice(i + 1, j + 1), at], rest: [...pts.slice(0, i + 1), ...pts.slice(j + 1)] };
+      if (at) return { loop: [at, ...pts.slice(i + 1, j + 1), at], ends: [[...pts.slice(0, i + 1), at], [at, ...pts.slice(j + 1)]] };
       const d = dist(pts[i], pts[j]);
       if (!best || d < best.d) best = { d, i, j };
     }
   }
-  return { loop: pts.slice(best.i, best.j + 1), rest: [...pts.slice(0, best.i), ...pts.slice(best.j + 1)] };
+  return { loop: pts.slice(best.i, best.j + 1), ends: [pts.slice(0, best.i + 1), pts.slice(best.j)] };
 }
 
 /** 两条线段相交的点，不相交是 null。 */
@@ -385,22 +507,29 @@ function closedLoop(pts, limits) {
   };
   const ellipse = ellipseOf(hull);
   if (ellipse.b > size * 0.08) offer(ellipse, ellipsePoints(ellipse, 48));
-  const rect = rectOf(loop, hull);
-  if (min(rect.w, rect.h) > size * 0.12) offer(rect, rectPoints(rect));
   const triangle = triangleOf(hull);
-  if (areaOf(triangle) > size * size * 0.05) offer({ type: "triangle", pts: triangle }, triangle);
-  const quad = quadOf(hull);
-  if (quad && areaOf(quad) > max(size * size * 0.08, areaOf(triangle) * 1.3) && cornered(quad)) {
-    // 四个角随便放总能贴得更紧，要明显更好才算
-    offer({ type: "quad", pts: quad }, quad, 1.45);
+  if (areaOf(triangle) > size * size * 0.05) {
+    const sides = settled(triangle, loop, size);
+    if (crisp(sides, loop)) offer({ type: "triangle", pts: sides }, sides);
+  }
+  // 角都差不多是直角的，画的是矩形
+  const drawn = quadOf(hull);
+  const quad = drawn && settled(drawn, loop, size);
+  const rect = rectOf(loop, hull);
+  const slanted = quad && areaOf(quad) > max(size * size * 0.08, areaOf(triangle) * 1.3) && cornered(quad) && skewed(quad);
+  // 四个角随便放总能贴得更紧，要明显更好才算。矩形像不像也拿手画的四条边比：画得有点梯形的，摆正了会离笔迹远一些
+  if (slanted && crisp(quad, loop)) offer({ type: "quad", pts: quad }, quad, 1.45);
+  else if (!(quad && skewed(quad)) && min(rect.w, rect.h) > size * 0.12) {
+    const sides = quad && closeness(loop, rectPoints(rect), size).mean < RECT_SHIFT ? quad : rectPoints(rect);
+    if (crisp(sides, loop)) offer(rect, sides);
   }
   found.sort((a, b) => a.score - b.score);
-  let [best] = found;
+  const [best] = found;
   if (!best) return null;
-  const boxy = found.find(({ shape }) => shape.type === "rect");
-  if (best.shape.type === "quad" && boxy && boxy.fit.mean < 0.02 && boxy.fit.max < 0.06) best = boxy;
-  if (best.score > limits.score || best.fit.mean > limits.mean) return null;
-  if (best.fit.max > limits.max || best.fit.gap > limits.gap) return null;
+  // 四条直边比椭圆贴得多，只是有个角画圆了，没算成四边形：是个方框或菱形，不能变成椭圆
+  if (best.shape === ellipse && quad && closeness(loop, quad, size).mean < best.fit.mean * STRAIGHT_SIDED) return null;
+  const most = limits[best.shape.type];
+  if (best.score > limits.score || best.fit.mean > most.mean || best.fit.max > most.max || best.fit.gap > most.gap) return null;
   return neaten(best.shape);
 }
 
@@ -430,69 +559,135 @@ function arrowOf(pts, width) {
   }
   let tip = far.findIndex((d) => d > top * 0.96);
   while (tip < SAMPLES - 1 && far[tip + 1] >= far[tip]) tip++; // 画完又回到尖上的，算第一次到
-  return arrowAt(pts, tip, 0, width);
+  return arrowAt(pts, tip, 0, width) || cappedArrow(pts, width);
+}
+
+/** 杆子只画到头的底边：拐到一侧的角，再到尖，再画另一侧，最后可能收回底边。 */
+function cappedArrow(pts, width) {
+  for (let base = Math.floor(SAMPLES * CAP.from); base < SAMPLES - 12; base++) {
+    const [from, end] = [pts[0], pts[base]];
+    const shaft = dist(from, end);
+    if (shaft < ARROW_MIN_PX) continue;
+    if (between(pts[base - 4], end, end, pts[base + 3]) < CAP.turn || bulge(pts, 0, base, from, end) > shaft * CAP.bow) continue;
+    const at = against(from, end);
+    const head = pts.slice(base);
+    const placed = head.map(at);
+    let tip = 0;
+    placed.forEach(([back], k) => {
+      if (back < placed[tip][0]) tip = k;
+    });
+    // 尖两边各自离杆子最远的一点
+    const side = placed[1 + Math.floor(tip / 2)][1] < 0 ? -1 : 1;
+    let [one, two] = [0, tip];
+    placed.forEach(([, off], k) => {
+      if (k <= tip && off * side > placed[one][1] * side) one = k;
+      if (k >= tip && off * side < placed[two][1] * side) two = k;
+    });
+    const point = placed[tip];
+    const wide = [(placed[one][1] - point[1]) * side, (point[1] - placed[two][1]) * side];
+    const deep = [placed[one][0] - point[0], placed[two][0] - point[0]];
+    const arms = [dist(head[one], head[tip]), dist(head[tip], head[two])];
+    const size = (arms[0] + arms[1]) / 2;
+    // 尖要急转，字母 b 的肚子是圆着过去的
+    if (between(head[max(0, tip - 4)], head[tip], head[tip], head[min(head.length - 1, tip + 4)]) < CAP.sharp) continue;
+    if (min(...arms) < max(8, max(...arms) * CAP.even) || max(...arms) > shaft * CAP.longest) continue;
+    if (abs(point[1]) > size * CAP.aside) continue;
+    if ([0, 1].some((k) => atan2(wide[k], deep[k]) < CAP.closed || atan2(wide[k], deep[k]) > CAP.open)) continue;
+    if (abs(placed[one][0]) > size * CAP.base || abs(placed[two][0]) > size * CAP.base) continue;
+    if (bulge(head, one, tip, head[one], head[tip]) > max(arms[0] * CAP.bent, 3)) continue;
+    if (bulge(head, tip, two, head[tip], head[two]) > max(arms[1] * CAP.bent, 3)) continue;
+    // 画完另一侧，最多再收回底边
+    if (lengthOf(head.slice(two)) > size * CAP.after) continue;
+    return { type: "arrow", a: from, b: head[tip], head: headLength(dist(from, head[tip]), size, width) };
+  }
+  return null;
 }
 
 /** 尖在第 ``tip`` 个点的话像不像箭头。``over``：倒钩最多冲过尖多远（占杆子的比例），0 是不查。 */
 function arrowAt(pts, tip, over, width) {
   if (tip < 6 || tip > SAMPLES - 5) return null;
-  const from = pts[0];
-  const to = pts[tip];
+  const [from, to] = [pts[0], pts[tip]];
   const shaft = dist(from, to);
   if (shaft < ARROW_MIN_PX) return null;
-  const ux = (to[0] - from[0]) / shaft;
-  const uy = (to[1] - from[1]) / shaft;
-  const side = (q) => (q[0] - to[0]) * uy - (q[1] - to[1]) * ux;
-  const back = (q) => (to[0] - q[0]) * ux + (to[1] - q[1]) * uy;
+  const straight = against(from, to);
   // 杆子差不多直就行；靠近尖的四成不看，有人先画一侧倒钩再过尖
+  let bow = 0;
   for (let i = 0; i < tip; i++) {
-    if (back(pts[i]) > shaft * 0.4 && abs(side(pts[i])) > shaft * 0.1) return null;
+    const [back, side] = straight(pts[i]);
+    if (back > shaft * 0.4) bow = max(bow, abs(side));
   }
-  // 尖以后要折回来，折得不远也不太近
-  const bit = max(min(shaft * 0.06, 14), 8);
-  let [left, right, reach, walked, trips, open] = [0, 0, 0, 0, 0, 0];
-  let away = false;
-  for (let i = tip; i < pts.length; i++) {
-    const a = back(pts[i]);
-    const s = side(pts[i]);
-    const d = hypot(a, s);
-    if (over && a < -shaft * over) return null;
-    reach = max(reach, a);
-    left = min(left, s);
-    right = max(right, s);
-    if (i > tip) walked += dist(pts[i], pts[i - 1]);
-    if (!away && d > bit) {
-      away = true;
-      trips++;
-    } else if (away && d < bit * 0.6) away = false;
-    if (d > bit) open = max(open, abs(s) / max(a, 1e-6));
+  if (bow > shaft * BOWED || lengthOf(pts.slice(0, tip + 1)) > shaft * LINE_DETOUR) return null;
+  const head = pts.slice(tip);
+  if (over && head.some((q) => straight(q)[0] < -shaft * over)) return null;
+  const arrow = (size, half) => ({ type: "arrow", a: from, b: to, head: headLength(shaft, size, width), ...(half && { half }) });
+  // 杆子弯的，倒钩张开多少要按靠近尖的那一截的方向算
+  const size = barbsOf(head, shaft, straight) || barbsOf(head, shaft, against(pts[Math.floor(tip * 0.6)], to));
+  if (size) return arrow(size);
+  const hook = bow <= shaft * 0.1 && hookSide(pts, tip, shaft, straight);
+  return hook ? arrow(hook.size, hook.half) : null;
+}
+
+/** 站在尖 ``to`` 上往 ``from`` 看：``[往回多远, 往旁边多远]``，旁边的正负是哪一侧。 */
+function against(from, to) {
+  const shaft = dist(from, to);
+  const [ux, uy] = [(to[0] - from[0]) / shaft, (to[1] - from[1]) / shaft];
+  return ([x, y]) => [(to[0] - x) * ux + (to[1] - y) * uy, (x - to[0]) * uy - (y - to[1]) * ux];
+}
+
+/**
+ * 尖以后画的 ``head`` 是不是左右两撇：画一撇、回到尖上、画另一撇，或者从一撇的末端直接连到另一撇的末端（小三角）。
+ * 是就返回两撇有多长，不是返回 0。``at`` 见 against。
+ */
+function barbsOf(head, shaft, at) {
+  const placed = head.map(at);
+  let [i, j] = [0, 0];
+  placed.forEach(([, side], k) => {
+    if (side < placed[i][1]) i = k;
+    if (side > placed[j][1]) j = k;
+  });
+  if (i > j) [i, j] = [j, i];
+  const tip = head[0];
+  const reach = max(dist(tip, head[i]), dist(tip, head[j]));
+  // 两撇之间最往前的一点：画完一撇又回到了尖上
+  let again = i;
+  for (let k = i; k <= j; k++) if (placed[k][0] < placed[again][0]) again = k;
+  const forth = (k) => placed[k][0] - placed[again][0] > dist(head[k], head[again]) * BARBS.back;
+  const returned = forth(i) && forth(j) && abs(placed[again][1]) < reach * 0.5;
+  // 回来常常对不准尖，第二撇从回来的地方量
+  const starts = [0, returned ? again : 0];
+  const long = [i, j].map((k, n) => dist(head[starts[n]], head[k]));
+  if (max(...long) > shaft * BARBS.longest || min(...long) < max(...long) * BARBS.even) return 0;
+  const least = max(3, min(shaft * 0.03, 8));
+  for (const [n, k] of [i, j].entries()) {
+    const back = placed[k][0] - placed[starts[n]][0];
+    const side = abs(placed[k][1] - placed[starts[n]][1]);
+    const open = atan2(side, back);
+    if (side < least || open < BARBS.closed || open > BARBS.open) return 0;
   }
-  for (let i = Math.floor(tip / 2); i < tip; i++) {
-    if (back(pts[i]) >= shaft * 0.55) continue;
-    left = min(left, side(pts[i]));
-    right = max(right, side(pts[i]));
-  }
-  const spread = max(-left, right);
-  if (reach < bit || reach > shaft * 0.55 || spread > shaft * 0.5 || walked > shaft * 1.8 || trips > 3) return null;
+  const bent = (from, to, most) => bulge(head, from, to, head[from], head[to]) > max(dist(head[from], head[to]) * most, 3);
   // 第一撇要直着出去：字母 b、p 的肚子是弯的
-  let end = tip;
-  for (let i = tip; i < pts.length && dist(pts[i], to) > dist(pts[end], to) - bit * 0.4; i++) {
-    if (dist(pts[i], to) > dist(pts[end], to)) end = i;
-  }
-  if (bulge(pts, tip, end, to, pts[end]) > max(dist(pts[end], to) * 0.15, 3)) return null;
-  const both = min(-left, right) > max(5, min(shaft * 0.05, 8));
-  if (!both && trips < 2) {
-    // 只有一侧：要张开，要直，回来也要沿原路
-    if (shaft < HALF_ARROW_MIN_PX || bulge(pts, 0, tip, from, to) > shaft * 0.07) return null;
-    if (reach < 14 || open < 0.25 || open > 3.5 || walked > shaft * 1.2) return null;
-    let out = tip;
-    for (let i = tip; i < pts.length; i++) if (dist(pts[i], to) > dist(pts[out], to)) out = i;
-    if (bulge(pts, tip, out, to, pts[out]) > dist(pts[out], to) * 0.12) return null;
-    if (bulge(pts, out, pts.length - 1, to, pts[out]) > shaft * 0.05) return null;
-  }
-  const arrow = { type: "arrow", a: from, b: to, head: headLength(shaft, hypot(reach, spread), width) };
-  if (!both) arrow.half = right > -left ? 1 : -1; // 只画了哪一侧，补另一侧时要知道
-  return arrow;
+  if (bent(0, i, BARBS.bent)) return 0;
+  if (returned) return bent(again, j, BARBS.loose) ? 0 : (long[0] + long[1]) / 2;
+  // 没回到尖上就画另一侧的，是一笔画的小三角，最后要收回尖上；不收回来的是 x、删除号、连笔的 t 和 j
+  // 字母 b、D 的肚子也收回来，但只鼓在一侧，边是弯的
+  if (dist(last(head), tip) > reach * 0.6 || min(...long) < max(...long) * BARBS.triangle) return 0;
+  return bent(i, j, BARBS.bent) || bent(j, head.length - 1, BARBS.bent) ? 0 : (long[0] + long[1]) / 2;
+}
+
+/** 尖以后只往一侧折回来一小截，像画了一侧的倒钩：返回在哪一侧、多长。不像返回 null。 */
+function hookSide(pts, tip, shaft, at) {
+  if (shaft < HALF_ARROW_MIN_PX || bulge(pts, 0, tip, pts[0], pts[tip]) > shaft * 0.07) return null;
+  const to = pts[tip];
+  let out = tip;
+  for (let i = tip; i < pts.length; i++) if (dist(pts[i], to) > dist(pts[out], to)) out = i;
+  const [back, side] = at(pts[out]);
+  const open = abs(side) / max(back, 1e-6);
+  const long = dist(pts[out], to);
+  // 要张开，要直，回来也要沿原路
+  if (back < 14 || long > shaft * 0.55 || open < 0.25 || open > 3.5 || lengthOf(pts.slice(tip)) > shaft * 1.2) return null;
+  if (bulge(pts, tip, out, to, pts[out]) > long * 0.12) return null;
+  if (bulge(pts, out, pts.length - 1, to, pts[out]) > shaft * 0.05) return null;
+  return { half: side > 0 ? 1 : -1, size: long };
 }
 
 /**
@@ -521,8 +716,10 @@ function headAt(pts, drawn, from, tip, length) {
   const uy = (tip[1] - from[1]) / length;
   const back = (q) => (tip[0] - q[0]) * ux + (tip[1] - q[1]) * uy;
   const side = (q) => (q[0] - tip[0]) * uy - (q[1] - tip[1]) * ux;
-  // 尖落在线端附近：顺着线可以差得多一点，往旁边偏不行，不然线旁边写的字母 v 也会算上
-  const atTip = (q, arm) => abs(back(q)) <= max(16, min(length * 0.2, arm * 0.7)) && abs(side(q)) <= max(8, arm * 0.4);
+  // 尖落在线端附近：顺着线可以差得多一点，画到线端前面的只要线端还在两撇中间就行；往旁边偏不行，
+  // 不然线旁边写的字母 v 也会算上
+  const atTip = (q, arm) =>
+    back(q) <= max(16, min(length * 0.2, arm * 0.7)) && -back(q) <= max(16, arm * 1.1) && abs(side(q)) <= max(8, arm * 0.4);
   // 从 o 到 q 往回张开多少度，带正负：正的在一侧，负的在另一侧
   const opening = (q, o) => atan2(side(q) - side(o), back(q) - back(o));
   const opens = (angle) => abs(angle) > PI / 18 && abs(angle) < PI * 0.42;
@@ -530,11 +727,11 @@ function headAt(pts, drawn, from, tip, length) {
   const chord = dist(start, end);
 
   // 小三角：首尾接上，有一个角朝外。太大的是单独画的三角形
-  if (chord < drawn * 0.25 && drawn < length * 1.05) {
-    const corners = triangleOf(hullOf(pts));
-    const box = boundsOf(pts);
-    const size = hypot(box.w, box.h);
-    if (!corners || size > max(28, length * 0.45) || closeness(pts, corners, size).mean > 0.05) return null;
+  if (chord < drawn * 0.25) {
+    const size = sizeOf(pts);
+    const inner = triangleOf(hullOf(pts));
+    const corners = inner && settled(inner, pts, size);
+    if (!corners || size > max(28, length * 0.55) || closeness(pts, corners, size).mean > 0.035) return null;
     const [front, ...others] = [...corners].sort((p, q) => back(p) - back(q));
     const [one, two] = others.map((q) => opening(q, front));
     const base = mean(...others);
@@ -568,6 +765,21 @@ function headAt(pts, drawn, from, tip, length) {
   const [o, q] = dist(start, tip) <= dist(end, tip) ? [start, end] : [end, start];
   const angle = opening(q, o);
   return atTip(o, drawn) && opens(angle) ? { size: drawn, half: angle > 0 ? 1 : -1 } : null;
+}
+
+/**
+ * 只有一侧倒钩就停住的，够不够清楚。字母 L、E、t 和两笔写的 x、T，收笔也是往一侧带一个小钩：写字的大小、杆子不够直、
+ * 钩张得太开或者太贴的都不算，留着原样。没停住的不受这个限制，等另一侧画了再合（hookOf）。
+ */
+function clearHook(pts, { a, b }) {
+  const shaft = dist(a, b);
+  if (shaft < CLEAR_HOOK.shaft) return false;
+  const at = against(a, b);
+  const tip = pts.indexOf(b);
+  if (bulge(pts, 0, tip, a, b) > shaft * CLEAR_HOOK.bow) return false;
+  const [back, side] = at(pts.slice(tip).reduce((far, q) => (dist(q, b) > dist(far, b) ? q : far)));
+  const open = atan2(abs(side), back);
+  return open > CLEAR_HOOK.closed && open < CLEAR_HOOK.open;
 }
 
 /** 一笔里带了一侧倒钩的箭头，没有停住：后面再补另一侧时用。 */
@@ -624,7 +836,7 @@ export function recognize(points, { width = 0 } = {}) {
   if (length > size * 5) return null; // 来回涂，后面的都不用算
   // 先看箭头：只画了一侧倒钩的也很像直线
   const arrow = arrowOf(pts, width);
-  const pointed = arrow && dist(pts[0], last(pts)) > size * 0.12;
+  const pointed = arrow && dist(pts[0], last(pts)) > size * 0.12 && (!arrow.half || clearHook(pts, arrow));
   if (pointed && !arrow.half) return neaten(arrow);
   // 一侧倒钩的箭头，倒钩贴着线的其实是收笔的小钩
   const bare = withoutHooks(path);

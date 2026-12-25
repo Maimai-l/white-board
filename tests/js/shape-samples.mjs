@@ -406,6 +406,25 @@ export function glyph(rng, points, height, shaky = 0.03) {
 
 /** 波浪线、潦草的圈，和别的随手画的。 */
 export const DOODLES = {
+  // 一笔写的 x、划掉用的叉：两条对角线，中间沿着一边折回去，方向随便。比例参照公开的真人笔画：高是宽的一倍多，
+  // 第一笔的起头短一截
+  一笔的叉(rng) {
+    const w = rng.between(60, 230);
+    const h = w * rng.between(1.05, 1.6);
+    const near = () => rng.between(0, 0.1);
+    const path = [[near(), rng.between(0.08, 0.28)], [1 - near(), 1 - near()], [1 - near(), 0], [near(), 1 - near()]].map(([x, y]) => [x * w, y * h]);
+    const flip = rng.pick([([x, y]) => [x, y], ([x, y]) => [-x, y], ([x, y]) => [y, x], ([x, y]) => [y, -x]]);
+    return draw(rng, turned(path.map(flip), rng.between(-0.2, 0.2)), w * 0.03);
+  },
+  // 圈了一段字，留了口子：还不到一圈的八成
+  开口的圈(rng) {
+    const a = rng.between(50, 200);
+    const b = a * rng.between(0.35, 0.9);
+    const from = rng.between(0, 7);
+    const span = rng.sign() * rng.between(0.5, 0.78) * 2 * Math.PI;
+    const path = Array.from({ length: 80 }, (_, i) => [a * Math.cos(from + (span * i) / 79), b * Math.sin(from + (span * i) / 79)]);
+    return draw(rng, turned(path, rng.between(-0.2, 0.2)), a * 0.06);
+  },
   波浪线(rng) {
     const length = rng.between(100, 500);
     const humps = rng.between(5, 14);
