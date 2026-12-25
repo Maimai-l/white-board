@@ -5,7 +5,7 @@
 // 几百笔重画一次要十几毫秒，每一帧都画的话拖动会卡（和画布的 followView 是同一个办法）。
 
 import { kindOf } from "/inksync/kinds.js";
-import { maskCovers, strokeBBox } from "/inksync/stroke.js";
+import { maskCovers, strokeBBox, strokeSweep } from "/inksync/stroke.js";
 import { el } from "/inksync/util.js";
 
 const SVG = "http://www.w3.org/2000/svg";
@@ -44,6 +44,17 @@ export function centreLine(stroke) {
     open = true;
   }
   return d;
+}
+
+const at = ([x, y]) => `${x.toFixed(2)} ${y.toFixed(2)}`;
+
+/** 荧光笔扫过的那一片（世界坐标的 SVG 路径）。 */
+function nibArea(stroke) {
+  return strokeSweep(stroke).flat().map((poly) => `M${poly.map(at).join("L")}Z`).join("");
+}
+
+function boxLine({ x0, y0, x1, y1 }) {
+  return `M${x0} ${y0}H${x1}V${y1}H${x0}Z`;
 }
 
 /** 四个角（窗口坐标），左上、右上、左下、右下：第 n 个的对角是第 3 - n 个。 */
@@ -113,25 +124,32 @@ export class SelectionFrame {
   }
 
   hide() {
+    if (this.halo.hidden && !this.frame.isConnected) return;
     this.frame.remove();
     this.mark([]);
   }
 
-  /** 描哪几样（白板坐标的笔画）。笔迹沿着中心线描，文字框这样按外框算的描外框。画在哪里由 moveTo 说。 */
+  /**
+   * 描哪几样（白板坐标的笔画），画在哪里由 moveTo 说。笔迹沿着中心线描；荧光笔是扁笔尖，横竖不一样粗、两头是平的，
+   * 描它的轮廓；文字框这样按外框算的描外框。
+   */
   mark(strokes) {
     clearTimeout(this.timer);
     this.drawn = null;
     this.halo.hidden = !strokes.length;
-    const lines = new Map(); // 笔迹有多宽 → 路径
+    const lines = new Map(); // 一样宽的接成一条路径
+    let areas = "";
     for (const stroke of strokes) {
+      if (stroke.tool === "highlighter" && !(stroke.m && stroke.m.length)) {
+        areas += nibArea(stroke);
+        continue;
+      }
       const traced = kindOf(stroke).traced;
       const width = traced ? stroke.w || 3 : 0;
-      const b = traced ? null : strokeBBox(stroke);
-      const line = traced ? centreLine(stroke) : `M${b.x0} ${b.y0}H${b.x1}V${b.y1}H${b.x0}Z`;
-      lines.set(width, (lines.get(width) || "") + line);
+      lines.set(width, (lines.get(width) || "") + (traced ? centreLine(stroke) : boxLine(strokeBBox(stroke))));
     }
-    this.widths = [...lines.keys()];
-    this.marks.replaceChildren(...[...lines.values()].map((d) => svgNode("path", { d })));
+    this.widths = [0, ...lines.keys()];
+    this.marks.replaceChildren(svgNode("path", { class: "area", d: areas }), ...[...lines.values()].map((d) => svgNode("path", { d })));
   }
 
   /**

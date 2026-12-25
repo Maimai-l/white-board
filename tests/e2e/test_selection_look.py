@@ -15,8 +15,8 @@ from e2e.support import (
     enable_pk_picker,
     fire,
     minimize_picker,
+    new_page,
     open_mac,
-    prepare,
     wait_online,
     wait_still,
     wait_strokes,
@@ -55,9 +55,8 @@ def loop(x0, y0, x1, y1):
     return [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0 + 2)]
 
 
-def open_ipad(browser, server, size=(1180, 820), **options):
-    view = {"width": size[0], "height": size[1]}
-    page = prepare(browser.new_context(viewport=view, has_touch=True, user_agent=IPAD_UA, **options).new_page())
+def open_ipad(browser, server, size=(1180, 820)):
+    page = new_page(browser, viewport=size, user_agent=IPAD_UA, touch=True)
     page.goto(f"http://127.0.0.1:{server.port}/?role=ipad")
     wait_online(page)
     enable_pk_picker(page)
@@ -379,10 +378,12 @@ def brightness(page, selector):
 
 
 def test_the_paste_bubble_and_the_bar_follow_the_appearance(browser, server):
+    page = open_ipad(browser, server)
+    pen(page, FIRST)
     seen = {}
     for scheme in ("light", "dark"):
-        page = open_ipad(browser, server, color_scheme=scheme)
-        select(page, [FIRST]) if scheme == "light" else choose(page, (395, 175, 725, 225))
+        page.emulate_media(color_scheme=scheme)
+        choose(page, (395, 175, 725, 225))
         on_bar = brightness(page, BAR)
         assert halo(page, (440, 190, 680, 210)) > 240 * 3  # 纸总是白的，描边两种外观都看得见
         page.locator(f"{BAR} button", has_text="拷贝").click()
@@ -390,5 +391,4 @@ def test_the_paste_bubble_and_the_bar_follow_the_appearance(browser, server):
         page.wait_for_selector(PASTE)
         assert page.locator("#ui .lasso-menu button").all_inner_texts() == ["粘贴"]
         seen[scheme] = (on_bar, brightness(page, "#ui .lasso-menu"))
-        page.context.close()
     assert min(seen["light"]) > 720 and max(seen["dark"]) < 200, seen

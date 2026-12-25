@@ -115,7 +115,9 @@
 /* 选中的每一笔描一层淡蓝。自己一个图层：拖动、平移时只挪它，不重画 */
 .selection-halo { position: absolute; inset: 0; overflow: hidden; transform-origin: 0 0; will-change: transform; }
 .selection-halo[hidden] { display: none; }
-.selection-halo g { fill: none; stroke: var(--primary); stroke-opacity: .22; stroke-linecap: round; stroke-linejoin: round; }
+/* 整组一起变淡：两笔交叉的地方不会更深 */
+.selection-halo g { fill: none; stroke: var(--primary); stroke-linecap: round; stroke-linejoin: round; opacity: .22; }
+.selection-halo .area { fill: var(--primary); }
 
 /* 操作条（剪切、拷贝、复制，隔开，删除）和空白处的「粘贴」：和左上角一条一样，是浮着的一块实色，深色模式跟着变深 */
 .selection-bar, .lasso-menu {
