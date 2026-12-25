@@ -30,6 +30,7 @@ import time
 import uuid
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from . import kinds
 from .moves import sanitize_moves
 
 CANVAS_MODES = ("infinite", "column", "fixed")
@@ -408,52 +409,77 @@ def convert_v1_meta(raw: Dict[str, Any]) -> Dict[str, Any]:
 # ------------------------------------------------------------------ 笔画
 
 
+def _layer_number(value: Any) -> Optional[int]:
+    return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value < 1 << 40 else None
+
+
+# 每种内容都能有的可选字段：名字 → 校验，返回要存的值，不要这一项时返回 None。以后「属于哪个组」「是否锁定」
+# 加在这里（页面那边是 web/kinds.js 的 COMMON），各种内容的校验和存盘都不用改；只有某一种才有的写在那一种里。
+COMMON: Dict[str, Callable[[Any], Any]] = {"n": _layer_number}
+
+
 def sanitize_stroke(raw: Any) -> Optional[Dict[str, Any]]:
-    """校验单个笔画，非法数据返回 ``None`` 而不是抛错（一条坏数据不该断开连接）。"""
+    """校验一笔（一样内容），非法数据返回 ``None`` 而不是抛错（一条坏数据不该断开连接）。"""
     if not isinstance(raw, dict):
         return None
     stroke_id = raw.get("id")
     if not isinstance(stroke_id, str) or not _ID_RE.match(stroke_id):
         return None
-
-    if raw.get("tool") == TEXT_TOOL:
-        return sanitize_text(raw)
-
-    points_raw = raw.get("p")
-    if not isinstance(points_raw, list) or len(points_raw) < 3:
+    stroke = kinds.of(raw).clean(raw)
+    if stroke is None:
         return None
-    if len(points_raw) % 3 != 0 or len(points_raw) > MAX_POINTS_PER_STROKE * 3:
+    for key, check in COMMON.items():
+        value = check(raw.get(key))
+        if value is not None:
+            stroke[key] = value
+    return stroke
+
+
+def _color(raw: Dict[str, Any]) -> str:
+    color = raw.get("color", "#1b1b1f")
+    return color if isinstance(color, str) and _COLOR_RE.match(color) else "#1b1b1f"
+
+
+def _device(raw: Dict[str, Any]) -> str:
+    device = raw.get("dev", "")
+    return well_formed(device[:16]) if isinstance(device, str) else ""
+
+
+def _points(raw: Any) -> Optional[List[float]]:
+    """点列 ``[x, y, 压感, ...]``；有一个数不合法就整个不要，返回 None。"""
+    if not isinstance(raw, list) or len(raw) < 3:
+        return None
+    if len(raw) % 3 != 0 or len(raw) > MAX_POINTS_PER_STROKE * 3:
         return None
     points: List[float] = []
-    for value in points_raw:
+    for value in raw:
         if not is_number(value):
             return None
         points.append(float(value))
+    return points
 
+
+def sanitize_ink(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """校验一笔笔迹（钢笔、马克笔、荧光笔）。"""
+    points = _points(raw.get("p"))
+    if points is None:
+        return None
     tool = raw.get("tool", "pen")
     if tool not in TOOLS:
         tool = "pen"
-    color = raw.get("color", "#1b1b1f")
-    if not isinstance(color, str) or not _COLOR_RE.match(color):
-        color = "#1b1b1f"
     try:
         width = float(raw.get("w", 3.0))
     except (TypeError, ValueError):  # 忽略：笔画里坏了的笔宽换成默认值，笔画照样保留
         width = 3.0
     if math.isnan(width):
         width = 3.0  # NaN 比较全是 False，clamp 会原样放行
-    width = clamp(width, MIN_WIDTH, MAX_WIDTH)
-    device = raw.get("dev", "")
-    if not isinstance(device, str):
-        device = ""
-
     stroke = {
-        "id": stroke_id,
+        "id": raw["id"],
         "tool": tool,
-        "color": color,
-        "w": width,
+        "color": _color(raw),
+        "w": clamp(width, MIN_WIDTH, MAX_WIDTH),
         "p": points,
-        "dev": well_formed(device[:16]),
+        "dev": _device(raw),
     }
     mask = sanitize_mask(raw.get("m"))
     if mask:
@@ -462,9 +488,6 @@ def sanitize_stroke(raw: Any) -> Optional[Dict[str, Any]]:
     cut = raw.get("cut")
     if isinstance(cut, int) and not isinstance(cut, bool) and 1 <= cut <= 3:
         stroke["cut"] = cut
-    n = raw.get("n")
-    if isinstance(n, int) and not isinstance(n, bool) and 0 <= n < 1 << 40:
-        stroke["n"] = n
     return stroke
 
 
@@ -551,9 +574,6 @@ def sanitize_text(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     没有就按字号；``b`` 是粗体的区间
     ``[起, 止, ...]``；``br`` 是最后排版的设备算出的自动换行位置，导出照它分行。
     ``b`` 和 ``br`` 按 UTF-16 数，不是 Python 的下标：要切 ``x`` 先换算（whiteboard/textpdf.py）。"""
-    stroke_id = raw.get("id")
-    if not isinstance(stroke_id, str) or not _ID_RE.match(stroke_id):
-        return None
     points = raw.get("p")
     if not isinstance(points, list) or len(points) != 6 or not all(is_number(v) for v in points):
         return None
@@ -567,22 +587,16 @@ def sanitize_text(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         return None
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     text = well_formed(text)
-    color = raw.get("color", "#1b1b1f")
-    if not isinstance(color, str) or not _COLOR_RE.match(color):
-        color = "#1b1b1f"
     size = raw.get("fs", 18.0)
     if not is_number(size):
         size = 18.0
-    device = raw.get("dev", "")
-    if not isinstance(device, str):
-        device = ""
     stroke: Dict[str, Any] = {
-        "id": stroke_id,
+        "id": raw["id"],
         "tool": TEXT_TOOL,
-        "color": color,
+        "color": _color(raw),
         "w": 1.0,
         "p": [left, top, 0.0, right, bottom, 0.0],
-        "dev": well_formed(device[:16]),
+        "dev": _device(raw),
         "x": text,
         "fs": clamp(float(size), MIN_FONT_SIZE, MAX_FONT_SIZE),
     }
@@ -599,14 +613,13 @@ def sanitize_text(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         breaks = _offsets(raw.get("br"), length, pairs=False)
         if breaks:
             stroke["br"] = breaks
-    n = raw.get("n")
-    if isinstance(n, int) and not isinstance(n, bool) and 0 <= n < 1 << 40:
-        stroke["n"] = n
     return stroke
 
 
-def has_text(strokes: Any) -> bool:
-    return any(stroke.get("tool") == TEXT_TOOL for stroke in strokes)
+INK = kinds.Kind("ink", TOOLS, sanitize_ink, fields=("cut", "m"), file_version=2)
+TEXT = kinds.Kind("text", (TEXT_TOOL,), sanitize_text, fields=("x", "fs", "lh", "b", "br", "aw"), file_version=3)
+kinds.register(INK)
+kinds.register(TEXT)
 
 
 def sanitize_mask(raw: Any) -> List[List[float]]:

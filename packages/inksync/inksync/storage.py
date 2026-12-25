@@ -42,12 +42,12 @@ from pathlib import Path
 from stat import S_ISREG
 from typing import Any, Callable, Deque, Dict, Iterable, List, NamedTuple, Optional, Sequence, Set, Tuple
 
-from . import codec, dirlock, models, reconcile, tempfiles
+from . import codec, dirlock, kinds, models, reconcile, tempfiles
 
 log = logging.getLogger(__name__)
 
-# 能读的最高版本。没有文字框的白板仍然写成 2，旧版应用照常打开；有文字框的写成 3，
-# 旧版应用把它当成「更新的版本写的」只读打开，不会把文字框当成笔画存坏。
+# inksync 自己能读的最高版本。每种内容登记了有它的白板写成几版（kinds.py 的 file_version）：只有笔迹的写成 2，
+# 旧版应用照常打开；有文字框的写成 3，旧版应用把它当成「更新的版本写的」只读打开，不会把文字框当成笔画存坏。
 FILE_VERSION = 3
 BASE_FILE_VERSION = 2
 BOARD_SUFFIX = ".wbz"
@@ -279,9 +279,31 @@ def _safe_id(board_id: str) -> str:
     return safe
 
 
+def _newest() -> int:
+    """能读的最高版本，算上另外登记的内容种类。"""
+    return max(FILE_VERSION, *(kind.file_version for kind in kinds.registered()))
+
+
 def _is_newer(version: Any) -> bool:
     """文件是更新版本的程序写的，里面可能有这一版不认识的字段。"""
-    return not isinstance(version, int) or version > FILE_VERSION
+    return not isinstance(version, int) or version > _newest()
+
+
+def _packed(stroke: Dict[str, Any], index: int) -> Dict[str, Any]:
+    """一笔存进文件的样子：每一种都有的几项，加上它那一种自己的（空的不写）。"""
+    packed = {
+        "id": stroke["id"],
+        "tool": stroke["tool"],
+        "color": stroke["color"],
+        "w": stroke["w"],
+        "n": stroke.get("n", index),
+        "dev": stroke.get("dev", ""),
+        "p": codec.encode_points_b64(stroke["p"]),
+    }
+    for key in (*kinds.of(stroke).fields, *models.COMMON):
+        if key not in packed and stroke.get(key) not in (None, 0, []):
+            packed[key] = stroke[key]
+    return packed
 
 
 def outside_name(name: str, changed: float) -> str:
@@ -1076,8 +1098,8 @@ class FileStorage:
     def _decode(self, board_id: str, payload: Dict[str, Any]) -> Loaded:
         problem: Optional[Dict[str, Any]] = None
         version = payload.get("v", 1)
-        if not isinstance(version, int) or isinstance(version, bool) or version > FILE_VERSION:
-            log.warning("白板 %s 由更新的版本写入（v=%r，本版 %d）", board_id, version, FILE_VERSION)
+        if _is_newer(version) or isinstance(version, bool):
+            log.warning("白板 %s 由更新的版本写入（v=%r，本版 %d）", board_id, version, _newest())
             problem = {"reason": "newer", "version": version}
 
         raw_meta = payload.get("meta") if isinstance(payload.get("meta"), dict) else {}
@@ -1209,23 +1231,9 @@ class FileStorage:
     @staticmethod
     def _payload(meta: Dict[str, Any], strokes: List[Dict[str, Any]]) -> Dict[str, Any]:
         return {
-            "v": FILE_VERSION if models.has_text(strokes) else BASE_FILE_VERSION,
+            "v": max((kinds.of(s).file_version for s in strokes), default=BASE_FILE_VERSION),
             "meta": meta,
-            "strokes": [
-                {
-                    "id": s["id"],
-                    "tool": s["tool"],
-                    "color": s["color"],
-                    "w": s["w"],
-                    "n": s.get("n", i),
-                    "dev": s.get("dev", ""),
-                    "p": codec.encode_points_b64(s["p"]),
-                    **({"cut": s["cut"]} if s.get("cut") else {}),
-                    **({"m": s["m"]} if s.get("m") else {}),
-                    **({key: s[key] for key in ("x", "fs", "lh", "b", "br", "aw") if key in s}),
-                }
-                for i, s in enumerate(strokes)
-            ],
+            "strokes": [_packed(s, i) for i, s in enumerate(strokes)],
         }
 
     def write_file(
@@ -1376,7 +1384,7 @@ class FileStorage:
         raw_meta, versions = payload.get("meta"), (old.get("v"), payload.get("v"))
         if not isinstance(raw_meta, dict) or {**raw_meta, "updated": None} != kept.source:
             return False
-        if not all(isinstance(v, int) and BASE_FILE_VERSION <= v <= FILE_VERSION for v in versions):
+        if not all(isinstance(v, int) and BASE_FILE_VERSION <= v <= _newest() for v in versions):
             return False
         strokes = reconcile.merge_strokes(old.get("strokes"), payload.get("strokes"))
         if strokes is None or ((ours or kept.ours) and not _has_all({**old, "strokes": strokes}, old)):
