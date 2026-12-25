@@ -61,7 +61,8 @@ final class RenderTests: XCTestCase {
         }
         // 拐弯的内侧，网页的轮廓自己和自己交叉：那几个像素里两条边各盖住的部分直接相加，会深一点
         try check("细笔", Stroke(points: wave, tool: .pen, color: 0x1b1b1f, width: 1.5), most: 60, far: 10)
-        try check("粗笔", Stroke(points: wave, tool: .pen, color: 0x1b1b1f, width: 13), most: 60, far: 10)
+        // 宽 10：钢笔用力时比线宽粗，再宽的话笔的半径就赶上弯的半径（8），内侧的边整段贴在一起
+        try check("粗笔", Stroke(points: wave, tool: .pen, color: 0x1b1b1f, width: 10), most: 60, far: 10)
         try check("荧光笔", Stroke(points: wave, tool: .highlighter, color: 0xfed031, width: 18), most: 60, far: 10)
         try check("一个点", Stroke(points: [InkPoint(60, 50, 0.6)], tool: .pen, color: 0xe03131, width: 13), most: 20, far: 0)
         let turns = (0..<61).map { i -> InkPoint in
@@ -81,7 +82,7 @@ final class RenderTests: XCTestCase {
     /// 共用的标准样例（tests/fixtures/outlines）一条条画出来，和 CoreGraphics 按网页的画法画的比。
     func testTheAgreedSamplesLookAsThePageDrawsThem() throws {
         struct Samples: Decodable {
-            struct Case: Decodable { let name: String, tool: String, w: Double, cut: Int, p: [Double] }
+            struct Case: Decodable { let name: String, tool: String, w: Double, cut: Int, tip: Int?, p: [Double] }
             let cases: [Case]
         }
         let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../tests/fixtures/outlines/samples.json")
@@ -89,6 +90,7 @@ final class RenderTests: XCTestCase {
             let points = stride(from: 0, to: one.p.count, by: 3).map { InkPoint(one.p[$0], one.p[$0 + 1], one.p[$0 + 2]) }
             var stroke = Stroke(points: points, tool: Tool(rawValue: one.tool)!, color: one.tool == "highlighter" ? 0xfed031 : 0x1b1b1f, width: one.w)
             stroke.cut = one.cut
+            stroke.tip = one.tip ?? 0
             let box = try XCTUnwrap(stroke.shape()).box.grown(2)
             // 挪到画面里来，太大的缩到放得下
             let fit = min(1, size.x / box.width, size.y / box.height)
