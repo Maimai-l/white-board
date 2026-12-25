@@ -8,7 +8,7 @@ description: >-
 outputs:
   py:
     description: 传给 make 的 PY：在容器里运行的 python
-    value: docker exec -e WB_BROWSER -e WB_SCREENSHOTS playwright /venv/bin/python
+    value: docker exec -e WB_BROWSER -e WB_SCREENSHOTS -e WB_DARK_SHOTS playwright /venv/bin/python
 
 runs:
   using: composite
@@ -23,7 +23,8 @@ runs:
         fi
         image="mcr.microsoft.com/playwright/python:v${version}-noble"
         echo "镜像：$image"
-        docker run -d --name playwright --ipc=host -v "$PWD:$PWD" -w "$PWD" "$image" sleep infinity
+        # 主机名会显示在设置和「…」菜单里（<主机名>.local:8848）：默认每次随机，两次运行的截图就对不上
+        docker run -d --name playwright --hostname whiteboard-ci --ipc=host -v "$PWD:$PWD" -w "$PWD" "$image" sleep infinity
     - name: 在容器里装测试依赖
       shell: bash
       run: |

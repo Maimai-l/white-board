@@ -55,7 +55,8 @@
 /* iPad 上的长按菜单：行高 44 点，字大一号 */
 :root[data-role="ipad"] .menu { min-width: 250px; padding: 0; border-radius: 14px; }
 :root[data-role="ipad"] .menu-item { min-height: 44px; padding: 0 16px; border-radius: 0; font-size: 17px; }
-:root[data-role="ipad"] .menu-item:active { background: var(--fill); }
+:root[data-role="ipad"] .menu-item:active,
+:root[data-role="ipad"] .menu-item.open { background: var(--fill); }
 :root[data-role="ipad"] .menu-sep { height: 7px; margin: 0; background: var(--fill-soft); }
 
 /* ------------------------------------------------------------- 拖文件进来 */
@@ -197,7 +198,7 @@
   color: var(--on-surface);
   box-shadow: var(--shadow-3);
   font-size: 13px;
-  line-height: 1.5;
+  line-height: 20px; /* 整数：1.5 倍是 19.5，几条叠着时每条的高度和字的位置会差一个像素 */
   cursor: pointer;
   animation: pop var(--motion);
 }
