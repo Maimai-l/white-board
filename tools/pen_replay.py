@@ -5,7 +5,7 @@
     python3 tools/pen_replay.py ~/Desktop/数学.wbz --few 60 # 白板文件，只写前 60 笔
 
 tests/e2e/test_pen_look.py 里的笔压是编的，这里拿真的再查一遍。每一笔写两次：一次是整个量程的笔压，一次按
-iPad 的 Safari 那样报成十分之一左右的小读数。笔画放大三倍写，相当于平常写字，量得准一些；一屏排满不相碰的几十笔，截一次图。
+iPad 的 Safari 那样报得小一些。笔画放大三倍写，相当于平常写字，量得准一些；一屏排满不相碰的几十笔，截一次图。
 
 量的是什么：沿写的路径取点，垂直于路径往两边数墨，得到那里的粗细。自己的另一截就在旁边、弯得太急、离两头不到两个
 线宽的地方不量（量出来的不是线的粗细，或者那里本来就收尖）。报告相距 2 像素、12 像素的两处粗细最多差多少，
@@ -35,7 +35,7 @@ from e2e.test_pen_look import WRITE, open_page  # noqa: E402
 from tools.ink_check import strokes_of  # noqa: E402
 
 GROW = 3
-KNEE = 0.05  # Safari 的小读数和整个量程怎么换算，见 docs/ipad-shell.zh-CN.md 7.2 节
+KNEE = 0.52  # Safari 的读数和外壳的怎么换算，见 docs/ipad-shell.zh-CN.md 7.2 节
 LEFT, TOP, WIDE, HIGH = 70, 150, 1050, 560  # 写得下的地方
 GAP = 24  # 两笔之间空多少
 PEN = 5  # 中间那一档的钢笔，窗口像素
@@ -139,7 +139,7 @@ def main():
         path = {"executable_path": chromium_path()} if args.browser == "chromium" else {}
         browser = getattr(play, args.browser).launch(**path)
         server = start_server(Path(folder))
-        for name, ipad in (("Safari 的小读数", True), ("整个量程", False)):
+        for name, ipad in (("iPad 的 Safari", True), ("整个量程", False)):
             page = open_page(browser, server, ipad)
             page.locator('#props [role="radiogroup"][aria-label="粗细"] [role="radio"]').nth(-3).click()
             near, far = [], []

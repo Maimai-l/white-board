@@ -167,7 +167,7 @@ Other messages are registered by server extensions (the whiteboard app's: [The w
 
 | `phase` | Fields | Meaning |
 | --- | --- | --- |
-| `b` | `tool`, `color`, `w`, `tip` (pen), `p` (optional) | Stroke begins. Receivers do not taper the end before `e` or `add`. A `b` for an `id` that is already shown replaces that live stroke with `p`; shape recognition uses this when it replaces a stroke with a clean shape before the pen lifts. |
+| `b` | `tool`, `color`, `w`, `tip`, `p` (optional) | Stroke begins. Receivers do not taper the end before `e` or `add`. A `b` for an `id` that is already shown replaces that live stroke with `p`; shape recognition uses this when it replaces a stroke with a clean shape before the pen lifts. |
 | `m` | `p`: `[x, y, pressure, ...]` | New sample points, appended |
 | `e` | `p` (optional) | Stroke ends. Receivers keep the live stroke for 5 s or until the matching `add` arrives. |
 | `x` | — | Stroke cancelled; receivers remove it |

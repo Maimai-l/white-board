@@ -188,7 +188,7 @@ A stroke is one continuous pen, marker or highlighter line; memory, WebSocket an
 | `n` | integer | Stacking order, 0 ≤ `n` < 2^40. Strokes are drawn in ascending `n`. Assigned by the server. If missing in a file, the stroke's array index is used. |
 | `dev` | string | Device that drew the stroke, at most 16 characters. |
 | `cut` | integer | Optional. Cut ends, 1–3. Omitted when 0. See [Cut ends](#cut-ends-cut). |
-| `tip` | integer | Optional, pen only. Tapered ends and width curve, 4–7. See [Look of the pen](#look-of-the-pen-tip). |
+| `tip` | integer | Optional. Tapered ends, width curve and sparse sampling, 4–15. See [Look of the pen](#look-of-the-pen-tip). |
 | `m` | array | Optional. Eraser mask. Omitted when empty. See [Masks](#masks-m). |
 | `p` | string | Points. In the file: base64 of the [point encoding](#point-encoding-p). In memory and on the WebSocket: flat array `[x, y, pressure, ...]`. |
 
@@ -336,24 +336,26 @@ Mouse and finger input have no pressure reading; the input layer converts speed 
 
 ### Look of the pen (`tip`)
 
-`tip` says how a pen stroke is drawn. Its three bits are:
+`tip` says how a stroke is drawn. Its four bits are (the first three matter to the pen only):
 
 | Bit | Value | Meaning |
 | --- | --- | --- |
 | 0 | 1 | The start tapers |
 | 1 | 2 | The end tapers |
 | 2 | 4 | The new width curve is used. Always set when `tip` is present |
+| 3 | 8 | The sample points are sparse; the path is a [smoothing spline](#sparse-sample-points) |
 
-New pen strokes have 7. When `splitLongStroke` splits an oversized stroke, it clears the bits at the seams. An end marked by `cut` never tapers, whatever `tip` says.
+New pen strokes have 7, marker and highlighter strokes 4. 8 is added when the browser has no coalesced events (`getCoalescedEvents`), as in Safari on iPadOS 15 and in the window of the Mac app. When `splitLongStroke` splits an oversized stroke, it clears the bits at the seams. An end marked by `cut` never tapers, whatever `tip` says.
 
 Strokes written earlier have no `tip`. Drawing decides from the points (`strokeTip`, `stroke_tip`) and the stored data stays as it is. A stroke uses the old curve without tapered ends if any of these is true, and is drawn like `tip` = 7 otherwise:
 
 - the pressure of the first point, stored as one byte, is 255: written with a mouse or a finger, whose pressure is derived from the width;
 - all points have the same pressure: a shape drawn by shape recognition, or a pen without pressure;
-- every pressure is below `SHELL_PRESSURE` (0.2): written in iPad Safari;
 - the start is a cut, or there is only one point: not enough to decide. The converted pressures of a stroke drawn with a mouse are between 0.086 and 1, and the readings of the iPad app are in the same range, so without the first point the two look alike.
 
-The remaining strokes were written in the iPad shell. When the eraser splits a stroke, the whole stroke is classified first and the result is stored in the `tip` of each piece (`keepLook`). A very short stroke tapers less, depending on its whole length (see [Ends of a stroke](#stroke-ends)), which the pieces no longer show. If it tapers less than half, each piece gets `tip` 4 (no taper) and pressures no lower than the value for the smallest diameter of a dot. Otherwise the pieces taper like a long stroke.
+The remaining strokes were written with an Apple Pencil. A stroke without `tip` counts as sparse if more than half of its neighbouring points are more than `SPARSE_GAP` (1.8 world units) apart (`isSparse`, `_is_sparse`).
+
+When the eraser splits a stroke, the whole stroke is classified first and the result is stored in the `tip` of each piece (`keepLook`). A very short stroke tapers less, depending on its whole length (see [Ends of a stroke](#stroke-ends)), which the pieces no longer show. If it tapers less than half, each piece gets `tip` 4 (no taper) and pressures no lower than the value for the smallest diameter of a dot. Otherwise the pieces taper like a long stroke. A sparse stroke is first replaced by points of its drawn curve, at most 1 world unit apart, so what remains does not move.
 
 Versions up to 1.3.4 do not know `tip` and drop it when they save. A newer version then applies the rules above, and nearly all strokes keep their look.
 
@@ -367,6 +369,24 @@ Both nibs move along the same path, built from the stored points (`inkPath`, `_i
 4. Each segment is split into 1 to `MOST_STEPS` parts according to its curvature: the curve deviates from the polyline by about `BEND` / 8 at most, and neighbouring parts turn by at most `VEER`.
 
 Shapes drawn by shape recognition (no `tip`, equal pressure at all points) stay exact: only the 1:2:1 average with the two neighbours applies (`evenPath`, `_even_path`), without curves.
+
+#### Sparse sample points
+
+A stroke with sparse sample points (`sparsePath`, `_sparse_path`) does not pass through every point. A smoothing spline replaces steps 2 to 4 above:
+
+1. Small hooks at the start and the end are removed: shorter than `HOOK` times the line width and than `MOST_HOOK`, with a change of direction of more than `HOOK_TURN`.
+2. The radius is averaged over 2 points on each side only.
+3. The stroke is divided where the direction changes by more than `SPARSE_CORNER`, so reversals stay sharp. Within each part the ends stay in place and the other points may move, so that the weighted sum of the total bending and the distances moved is smallest (Reinsch smoothing spline, `relax`, `_relax`). The parameter is the chord length to the power of 0.75.
+4. Each segment is split into 1 to `SPARSE_STEPS` parts, with the same limits as in step 4 above.
+
+| Constant | Value | Description |
+| --- | --- | --- |
+| `SPARSE_LOOSE` | 0.03 | Amount of smoothing. Larger is smoother and farther from the sample points. |
+| `SPARSE_NUDGE` | 0.2 | Farthest a point moves, as a multiple of the distance to its nearer neighbour. |
+| `SPARSE_CORNER` | 115° | A cosine in the code. |
+| `HOOK`, `MOST_HOOK` | 0.6, 2 | Multiple of the line width; world units. |
+| `HOOK_TURN` | 70° | A cosine in the code. |
+| `SPARSE_STEPS` | 100 | Most parts between two sample points. |
 
 The calculation uses only addition, subtraction, multiplication, division and square roots, so the screen and the exports agree to about 10⁻¹³.
 

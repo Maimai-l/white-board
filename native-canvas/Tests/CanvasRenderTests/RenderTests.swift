@@ -38,7 +38,9 @@ final class RenderTests: XCTestCase {
             let pressure: Double = 0.2 + 0.6 * abs(sin(t * 9))
             return InkPoint(box.min.x + box.width * across, box.min.y + box.height * down, pressure)
         }
-        return Stroke(points: points, tool: tool, color: color, width: width)
+        var stroke = Stroke(points: points, tool: tool, color: color, width: width)
+        stroke.tip = tool == .pen ? Outline.penTip : 4  // 和 Pen 写的一样
+        return stroke
     }
 
     func check(_ name: String, _ stroke: Stroke, most: Int, far: Int) throws {

@@ -349,16 +349,16 @@ Rules:
 
 Shell pressure is `f / fmax`, without conversion.
 
-Safari's pressure is a different quantity. On 2026-12-24 one page of normal writing was recorded in the user's shell (233 strokes, 7573 samples): the median of `f / fmax` is 0.35, the 5th to 95th percentile is 0.12 to 0.59 and the highest value is about 0.96. Safari recordings, also of normal writing, have a median of only 0.028 and a maximum of 0.125.
+Safari reports lower pressure. On 2026-12-24 one page of normal writing was recorded in the user's shell (233 strokes, 7573 samples): the median of `f / fmax` is 0.35, the 5th to 95th percentile is 0.12 to 0.59 and the highest value is about 0.96. In 564 strokes that the user wrote in Safari on the iPad on 2026-12-25 the median is 0.153, the 5th to 95th percentile is 0.004 to 0.48 and the highest value is 0.92. Three earlier Safari recordings have a median of only 0.028 and a maximum of 0.125; they were written very lightly.
 
-The input layer therefore converts Safari's readings to the full range of the Pencil before storing them (`input.js` `penPressure`):
+The input layer therefore converts Safari's readings before storing them (`input.js` `penPressure`, `webForce`). The conversion is fixed and does not depend on how hard the user writes:
 
 | Source | Handling |
 |---|---|
 | Shell | No conversion. |
-| Browser on the iPad | Expanded with `force = p · 1.05 / (p + 0.05)`; the median 0.028 becomes 0.38. The handling does not change within a stroke. |
+| Browser on the iPad | `force = p · 1.52 / (p + 0.52)`; the median 0.153 becomes 0.35 and the maximum stays the same. |
 | Safari samples that the page uses while the shell is silent | As above. |
-| Browser in which most readings of a stroke are above 0.15 | Assumed to report the full range: no conversion from the next stroke on, until most readings of a stroke are below 0.15 again. |
+| Browser on another device | No conversion. |
 
 Pressure is smoothed by 0.35 per sample (`PRESSURE_SMOOTH`), and once more, symmetrically, when it is drawn ([format.md](format.md#path)).
 
