@@ -50,7 +50,7 @@ export class PictureUploads {
    */
   constructor({ cache, clientId, online, local = false, tell = () => {}, resized = () => {}, files = pictureFiles, send = fetch.bind(globalThis) }) {
     Object.assign(this, { cache, clientId, online, local, tell, resized, files, send });
-    this.waiting = new Map(); // 名字 → {src, blob, size, tries}：还没传上去的，按放的先后
+    this.waiting = new Map(); // 名字 → {src, blob, size, tries, sent}：还没传上去的，按放的先后。sent 是服务端的答复
     this.sizes = new Map(); // 名字 → [宽, 高]：这台量错了的，服务端说的
     this.busy = false;
     this.timer = 0;
@@ -111,6 +111,10 @@ export class PictureUploads {
       const item = { src, blob, size: null, tries: 0 };
       this.waiting.set(src, item);
       item.size = await this.files.keepLocal(src, blob);
+      if (!item.sent) continue;
+      // 还没打开就已经传到了：现在才量出大小，手上这份也不用留
+      this._compare(item);
+      this.files.releaseLocal(src, LEVELS[1]);
     }
     this.pump();
   }
@@ -145,7 +149,8 @@ export class PictureUploads {
   }
 
   /** 传一张。返回 true 表示有了结果（收下了，或者说了不收），本机那份删掉。 */
-  async _upload({ src, blob, size, tries }) {
+  async _upload(item) {
+    const { src, blob, tries } = item;
     let answer = null;
     let reason = "";
     try {
@@ -156,7 +161,8 @@ export class PictureUploads {
       return false;
     }
     if (answer.ok) {
-      await this._compare(src, size, answer);
+      item.sent = await this._measured(answer);
+      this._compare(item);
       await this.cache.remove(KEY + src);
       this.files.releaseLocal(src, LEVELS[1]);
       return true;
@@ -172,17 +178,21 @@ export class PictureUploads {
     return true;
   }
 
-  /** 服务端量的大小和放上去时用的一样吗；不一样以服务端的为准，它给的图、导出的都是那样。 */
-  async _compare(src, size, answer) {
-    let found = null;
+  async _measured(answer) {
     try {
-      found = await answer.json();
+      return await answer.json();
     } catch (err) {
-      console.warn("picture-upload._compare 答复读不出来，大小没有核对", err);
+      console.warn("picture-upload._measured 答复读不出来，大小没有核对", err);
+      return {};
     }
-    if (!size || !found || !found.width || (found.width === size.width && found.height === size.height)) return;
-    reportError("picture-upload 这台量的图片大小不对，改用服务端的", { src, here: size, there: [found.width, found.height] });
-    this.sizes.set(src, [found.width, found.height]);
+  }
+
+  /** 服务端量的大小和放上去时用的一样吗；不一样以服务端的为准，它给的图、导出的都是那样。 */
+  _compare({ src, size, sent }) {
+    const { width, height } = sent;
+    if (!size || !width || !height || (width === size.width && height === size.height)) return;
+    reportError("picture-upload 这台量的图片大小不对，改用服务端的", { src, here: size, there: [width, height] });
+    this.sizes.set(src, [width, height]);
     this.resized(src);
   }
 

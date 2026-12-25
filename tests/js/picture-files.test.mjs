@@ -285,6 +285,27 @@ test("a picture put down offline is sent after the connection returns, even by t
   assert.equal(one.saved.size, 0);
 }));
 
+test("a picture sent while it is still being opened is measured and handed over all the same", quietly(async () => {
+  const one = device([], { online: false, found: { width: 20, height: 40 } });
+  const { src } = await one.uploads.add(new Blob([PNG]));
+  one.uploads.close();
+  const next = one.make();
+  let open = null;
+  next.files = { ...next.files, keepLocal: () => new Promise((resolve) => (open = resolve)) };
+  const restored = next.restore();
+  await settle();
+  one.state.online = true;
+  next.link(true); // 图还没打开就连上了
+  await settle();
+  assert.equal(one.saved.size, 0);
+  const before = one.log.filter((line) => line === "use server copy").length;
+  open({ width: 40, height: 20 });
+  await restored;
+  await settle();
+  assert.equal(one.log.filter((line) => line === "use server copy").length, before + 1, "手上那份换成服务端的");
+  assert.deepEqual(next.sizes.get(src), [20, 40]);
+}));
+
 test("whatever goes wrong on the way is tried again and the copy stays", quietly(async () => {
   const wrong = ["lost", 400, 403, 404, 500, 507];
   const one = device([...wrong]);
