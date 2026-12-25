@@ -838,7 +838,7 @@ export class UI {
     }
     this.devicesSeen = true;
     if (this.panel && (this.panel.kind === "connect" || this.panel.kind === "status")) this.refreshPanel();
-    if (this.gallery && this.libNav === "settings") this.renderMain();
+    this.refreshSettings();
   }
 
   /**
@@ -875,6 +875,18 @@ export class UI {
     if (name) this.status.append(el("span", { class: "lbl", text: name }));
     const label = others.length ? `${name} 已连接` : "连接其他设备";
     this.status.setAttribute("aria-label", label);
+  }
+
+  /** 是 Mac 应用的窗口（见 app.js 的 joinWindow）：顶栏和开着的设置照本机的样子重画。 */
+  setNative() {
+    this.native = true;
+    this.closePanel();
+    this.buildChrome();
+    this.refreshSettings();
+  }
+
+  refreshSettings() {
+    if (this.gallery && this.libNav === "settings") this.renderMain();
   }
 
   setMeta(meta) {

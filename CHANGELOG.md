@@ -4,10 +4,12 @@ This file lists the notable changes to the board app and to inksync. The section
 
 ## 1.3.4 (2026-12-25)
 
-This version fixes the editing of saved text on iPadOS 15.
+This version restores the device, permission and storage settings of the Mac app and fixes the editing of saved text on iPadOS 15.
 
 ### Fixed
 
+- Mac: The app window could lack the button for connecting other devices, and its settings could lack the QR code, the permissions and the storage location.
+- Library: In the settings, the list of other devices touched the edges of its card.
 - Text: On iPadOS 15, text that had been saved could be opened again but not edited: typing had no effect.
 
 ## 1.3.3 (2026-12-24)

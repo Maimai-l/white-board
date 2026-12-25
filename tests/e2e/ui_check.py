@@ -22,7 +22,7 @@ import json
 import os
 from pathlib import Path
 
-from e2e.support import new_page, wait_online
+from e2e.support import arriving_late, new_page, wait_online
 
 SHOTS = Path(__file__).resolve().parents[2] / "test-results" / "ui-states"
 # 每个菜单、面板摆在哪个状态里（tools/ui_surfaces.py），那时屏幕上该看得见什么
@@ -178,7 +178,9 @@ def mac_window(browser, port, size, joined=True, **info):
         **info,
     }
     page.add_init_script(
-        f"window.pywebview = {{ api: {{ info: async () => ({json.dumps(known)}), set_remote_permission: async () => ({{}}) }} }};"
+        arriving_late(
+            f"window.pywebview = {{ api: {{ info: async () => ({json.dumps(known)}), set_remote_permission: async () => ({{}}) }} }};"
+        )
     )
     page.goto(f"http://127.0.0.1:{port}/?role=mac&window=inset")
     if joined:

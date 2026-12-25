@@ -698,9 +698,24 @@ def serve_with_perms(page, perms):
     assert page.evaluate("() => document.documentElement.dataset.perms") == perms
 
 
+def arriving_late(script):
+    """``script`` 放好 ``window.pywebview``。真应用里 pywebview 等整页载入完才给接口，比界面建好还晚；
+    测试里提前放好的话，页面只在启动时看一眼接口在不在也照样通过（1.3.3 的 Mac 窗口就这样少了半个设置页）。
+
+    服务端也发地址和存储目录，真应用里两边一样；测试里给的是假的，所以等服务端的先到，免得被盖掉。"""
+    return (
+        "(() => { let ready = 0; const timer = setInterval(() => {"
+        " if (document.readyState !== 'complete' || !window.whiteboard) return;"
+        " ready = ready || Date.now();"
+        " if (!whiteboard.ui.info && Date.now() - ready < 8000) return;"
+        f" clearInterval(timer); {script}"
+        " dispatchEvent(new CustomEvent('pywebviewready')); }, 5); })();"
+    )
+
+
 # 「关于」「连接其他设备」「存储目录」这几段只有本地进程里才有意义，界面按
-# window.pywebview 在不在来决定给不给，所以要在页面加载之前就把它放好。
-NATIVE_STUB = """
+# window.pywebview 在不在来决定给不给。
+NATIVE_STUB = arriving_late("""
   window.__perms = { manage: false, settings: false, clear: false, export: false };
   window.pywebview = { api: {
     info: async () => ({ native: true, version: '0.9.4', packaged: true,
@@ -712,7 +727,7 @@ NATIVE_STUB = """
       return Object.assign({}, window.__perms);
     },
   }};
-"""
+""")
 
 
 def as_native(page):
