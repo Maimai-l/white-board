@@ -391,8 +391,9 @@ keep = TIP + (1 − TIP) · x · (2 − x)        x < 1
 | `START_TAPER`, `END_TAPER` | 1.5, 2.4 | Length of the taper at the start and the end, in line widths. |
 | `START_TIP`, `END_TIP` | 0.65, 0.5 | Width left at the very end. |
 | `TAPER_STEP` | 0.4 | Largest gap between points inside the taper, in line widths. |
-| `SHORT` | 2 | Strokes shorter than this many line widths taper less, in proportion to their length. |
-| `DOT` | 0.85 | Smallest diameter of a tap, in line widths. |
+| `TAP` | 1.5 | Strokes no longer than this many line widths count as a dot and do not taper. |
+| `SHORT` | 4 | From `TAP` to this length, in line widths, the taper grows from none to full in proportion to the length. |
+| `DOT` | 0.9 | Smallest diameter of a dot, in line widths. From `TAP` to `SHORT` this minimum falls to 0 in proportion to the length. |
 
 While a stroke is being written, its end keeps the actual width and tapers only when the pen lifts. Lifting changes nothing farther than `END_TAPER` line widths from the end.
 

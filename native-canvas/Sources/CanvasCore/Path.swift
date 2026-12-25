@@ -20,8 +20,9 @@ extension Outline {
     static let startTip = 0.65
     static let endTip = 0.5
     static let taperStep = 0.4
-    static let short = 2.0
-    static let dot = 0.85
+    static let tap = 1.5
+    static let short = 4.0
+    static let dot = 0.9
 
     static func length(_ v: Point) -> Double { (v.x * v.x + v.y * v.y).squareRoot() }
 
@@ -117,7 +118,7 @@ extension Outline {
     static func taper(_ path: [Knot], _ w: Double, start: Bool, end: Bool, whole: Bool) -> [Knot] {
         var along = [0.0]
         for i in 1..<max(1, path.count) { along.append(along[i - 1] + length(path[i].at - path[i - 1].at)) }
-        let total = along[along.count - 1], full = whole ? min(1, total / (short * w)) : 1
+        let total = along[along.count - 1], full = whole ? max(0, min(1, (total / w - tap) / (short - tap))) : 1
         let least = w / 2 * dot * (1 - full)
         func ease(_ from: Double, _ x: Double) -> Double { x >= 1 ? 1 : from + (1 - from) * x * (2 - x) }
         return path.indices.map { i in

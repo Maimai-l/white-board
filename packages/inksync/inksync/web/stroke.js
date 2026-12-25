@@ -191,9 +191,11 @@ const START_TIP = 0.65;
 const END_TIP = 0.5;
 // 收尖的地方每隔这么远（线宽的几倍）至少有一个点，不然走得快时画不出尖
 const TAPER_STEP = 0.4;
-// 比这短（线宽的几倍）的笔画收得少，短到只是一个点时完全不收，而且至少 DOT 倍线宽粗：不然句号、i 上的点会变小
-const SHORT = 2;
-const DOT = 0.85;
+// 不到 TAP 倍线宽长的算一个点：完全不收尖，至少 DOT 倍线宽粗，不然句号、i 上的点会变小（真写的句号要走出
+// 0.3 到 1.3 倍线宽）。再长就慢慢收，到 SHORT 倍线宽和长笔画一样
+const TAP = 1.5;
+const SHORT = 4;
+const DOT = 0.9;
 
 /** 采样点换成 ``[x, y, 第三个值]``，起笔的抖动去掉。 */
 function samplesOf(flat, third) {
@@ -362,7 +364,8 @@ function taper(path, w, start, end, whole) {
     along.push(along[i - 1] + Math.sqrt(dx * dx + dy * dy));
   }
   const total = along[along.length - 1];
-  const full = whole ? Math.min(1, total / (SHORT * w)) : 1; // 收多少：短笔画少收，切出来的不算短
+  // 收多少：短笔画少收，切出来的不算短
+  const full = whole ? Math.max(0, Math.min(1, (total / w - TAP) / (SHORT - TAP))) : 1;
   const dot = (w / 2) * DOT * (1 - full);
   const ease = (from, x) => (x >= 1 ? 1 : from + (1 - from) * x * (2 - x));
   return path.map((point, i) => {

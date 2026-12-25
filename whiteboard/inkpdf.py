@@ -194,8 +194,9 @@ END_TAPER = 2.4
 START_TIP = 0.65
 END_TIP = 0.5
 TAPER_STEP = 0.4
-SHORT = 2
-DOT = 0.85
+TAP = 1.5
+SHORT = 4
+DOT = 0.9
 
 Path = List[Tuple[float, float, float]]
 
@@ -312,7 +313,7 @@ def _taper(path: Path, w: float, start: bool, end: bool, whole: bool) -> Path:
         dx, dy = b[0] - a[0], b[1] - a[1]
         along.append(along[-1] + math.sqrt(dx * dx + dy * dy))
     total = along[-1]
-    full = min(1.0, total / (SHORT * w)) if whole else 1.0
+    full = max(0.0, min(1.0, (total / w - TAP) / (SHORT - TAP))) if whole else 1.0
     dot = (w / 2) * DOT * (1 - full)
 
     def ease(tip: float, x: float) -> float:

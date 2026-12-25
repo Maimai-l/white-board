@@ -235,6 +235,21 @@ def test_a_dot_is_as_big_as_the_pen(browser, server):
 
 
 @pytest.mark.webkit
+def test_a_light_full_stop_does_not_shrink(browser, server):
+    """真写的句号会带着笔走出一点点，下笔也轻：同样不能比字细一圈，两头也不收成尖。"""
+    page = open_page(browser, server)
+    page.evaluate(WRITE, [[[400 + 2 * i, Y, 0.12] for i in range(8)], False])
+    wait_strokes(page, 1)
+    dot = thickness(page, 370, 445)
+    end = write(page, [FULL] * 100, y=600)
+    wait_strokes(page, 2)
+    line = statistics.median(thickness(page, 200, end - 60, y=600))
+    assert max(dot) > 0.85 * line, (max(dot), line)
+    # 有墨的宽度：走过的 14 像素，加上两头各半个点
+    assert sum(width > 0.5 for width in dot) / 2 > 14 + 0.75 * line, (dot, line)
+
+
+@pytest.mark.webkit
 def test_a_gap_rubbed_into_a_stroke_is_not_a_point(browser, server):
     """像素橡皮擦断的地方不是收笔：断口两边和别处一样粗。"""
     page = open_page(browser, server)
