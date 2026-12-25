@@ -64,7 +64,7 @@ def test_the_ui_only_draws_the_entries_it_is_allowed(browser, server):
     assert mac.locator('#topbar button[aria-label="更多"]').count() == 0  # 关于白板在菜单栏的应用菜单里
 
     # 装成局域网里的别的设备：把服务端发下来的那份清单改成只有 export
-    mac.add_init_script("delete window.pywebview;")  # 别的设备不是本地进程
+    mac = open_mac(browser, server.port)  # 新开一页：别的设备不是本地进程
     serve_with_perms(mac, "export")
     assert mac.evaluate(ENTRIES) == ["导出"]
 

@@ -11,7 +11,9 @@
 7. 竖着滚的地方横向滚不动；
 8. 滚动条浮在内容上面，右边让开 6 点；
 9. 上下排着的同一类字、左右排着的按钮对得齐（差 1 到 4 点算没对齐，差得更多是有意缩进）；
-10. 图标的大小写明了，不靠浏览器猜（旧的 iPadOS 猜得和新浏览器不一样）。
+10. 图标的大小写明了，不靠浏览器猜（旧的 iPadOS 猜得和新浏览器不一样）；
+11. 图标里画着东西，不是一块空的；
+12. 卡片里的字和图标离左右两边至少 6 点。
 
 截图在 test-results/ui-states/，深色的名字后面加 -dark（平时只存有问题的，见 ``check``）。
 """
@@ -22,7 +24,7 @@ import json
 import os
 from pathlib import Path
 
-from e2e.support import new_page, wait_online
+from e2e.support import arriving_late, new_page, wait_online
 
 SHOTS = Path(__file__).resolve().parents[2] / "test-results" / "ui-states"
 # 每个菜单、面板摆在哪个状态里（tools/ui_surfaces.py），那时屏幕上该看得见什么
@@ -179,7 +181,9 @@ def mac_window(browser, port, size, joined=True, **info):
         **info,
     }
     page.add_init_script(
-        f"window.pywebview = {{ api: {{ info: async () => ({json.dumps(known)}), set_remote_permission: async () => ({{}}) }} }};"
+        arriving_late(
+            f"window.pywebview = {{ api: {{ info: async () => ({json.dumps(known)}), set_remote_permission: async () => ({{}}) }} }};"
+        )
     )
     page.goto(f"http://127.0.0.1:{port}/?role=mac&window=inset")
     if joined:

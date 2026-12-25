@@ -208,6 +208,8 @@
   cursor: text;
 }
 .text-editor b { font-weight: 600; }
+/* 里面的 <span>、<b> 也要开回来（base.css 里界面默认不让选字）：iPadOS 15 的光标进不去，字也打不进去 */
+.text-editor * { user-select: text; -webkit-user-select: text; }
 .text-frame {
   position: absolute;
   box-sizing: border-box;

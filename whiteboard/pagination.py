@@ -181,6 +181,30 @@ def free_gaps(boxes: Sequence[Box]) -> List[Tuple[float, float]]:
     return gaps
 
 
+def _cut_between(gaps: Sequence[Tuple[float, float]], lowest: float, end: float) -> Optional[float]:
+    """在 ``[lowest, end]`` 里最靠下的那处空白里切；没有空白是 None。"""
+    best = None
+    for start, stop in gaps:
+        lo, hi = max(start, lowest), min(stop, end)
+        if hi < lo or start >= end:
+            continue
+        candidate = max(lo, min(hi, (start + stop) / 2)) if stop != math.inf else hi
+        best = candidate if best is None else max(best, candidate)
+    return best
+
+
+def _cut(boxes: Sequence[Box], gaps: Sequence[Tuple[float, float]], lowest: float, end: float) -> Optional[float]:
+    """一页在哪里切：``gaps`` 是 ``boxes`` 之间的空白（:func:`free_gaps`）。没有地方可切是 None。"""
+    best = _cut_between(gaps, lowest, end)
+    if best is not None:
+        return best
+    # 整段都被贯穿的东西（边线、大括号）占着，它反正要切开：看别的东西之间有没有空白
+    others = [b for b in boxes if b[3] > lowest and b[1] < end and not (b[1] < lowest and b[3] > end)]
+    if not others:
+        return None
+    return _cut_between([(lowest, min(b[1] for b in others)), *free_gaps(others)], lowest, end)
+
+
 def column_pages(
     width: float,
     boxes: Sequence[Box],
@@ -210,15 +234,7 @@ def column_pages(
             return pages
         lowest = y + full * (1 - NOTE_CUT_SEARCH)
         cut = end
-        best = None
-        for start, stop in gaps:
-            lo, hi = max(start, lowest), min(stop, end)
-            if hi < lo or start >= end:
-                continue
-            candidate = min(hi, (start + stop) / 2) if stop != math.inf else hi
-            candidate = max(lo, candidate)
-            if best is None or candidate > best:
-                best = candidate
+        best = _cut(boxes, gaps, lowest, end)
         if best is not None and best > y + _EPS:
             cut = best
         pages.append(_page(0.0, y, width, cut - y, sheet))
@@ -277,17 +293,12 @@ def flow_pages(boxes: Sequence[Box], paper: Any = CONTENT_PAPER, margin: float =
                 break
             width = grown
         end = y + width * ratio
-        if end >= bottom or len(pages) == MAX_PAGES - 1:
+        # 只剩一丝就并进这一页，不为它多出几乎空白的一页
+        if end + FLOW_PAD >= bottom or len(pages) == MAX_PAGES - 1:
             cut = bottom + FLOW_PAD
         else:
             lowest = y + width * ratio * (1 - FLOW_CUT_SEARCH)
-            best = None
-            for start, stop in gaps:
-                lo, hi = max(start, lowest), min(stop, end)
-                if hi < lo or start >= end:
-                    continue
-                candidate = max(lo, min(hi, (start + stop) / 2)) if stop != math.inf else hi
-                best = candidate if best is None else max(best, candidate)
+            best = _cut(boxes, gaps, lowest, end)
             cut = best if best is not None and best > y + _EPS else end
         span = _ink_range(boxes, y, cut)
         left, right = span if span else (0.0, 0.0)
@@ -299,9 +310,9 @@ def flow_pages(boxes: Sequence[Box], paper: Any = CONTENT_PAPER, margin: float =
             pages.append(_page(x, y, w, h, size, margin=round(edge, 3)))
         else:
             pages.append(_page(x, y, w, h, sheet))
-        below = [box[1] for box in boxes if box[1] >= cut]
-        # 下一页从下一段墨迹的顶上开始，但不往回盖住这一页
-        after = max(cut, min(below) - FLOW_PAD) if below else bottom
+        # 下一页从下一段墨迹的顶上开始，但不往回盖住这一页；有东西跨过切口就紧接着往下画
+        rest = [box[1] for box in boxes if box[3] > cut]
+        after = max(cut, min(rest) - FLOW_PAD) if rest else bottom
         if not after > y:
             break  # 数大得加不动了，或者是无穷大：再切也往下走不了
         y = after
