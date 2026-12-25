@@ -123,7 +123,7 @@ impl Writer {
                 self.out.push(ink.tool.value);
                 self.stamp(ink.shape.at);
                 self.float(ink.shape.value.width);
-                self.out.push(ink.shape.value.cut);
+                self.out.push(ink.shape.value.cut | ink.shape.value.tip << 2);
                 self.bytes(&ink.shape.value.points);
                 if let Some(mask) = &ink.mask {
                     self.stamp(mask.at);
@@ -329,9 +329,10 @@ impl<'a> Reader<'a> {
     fn ink(&mut self, masked: bool) -> Option<Ink> {
         let tool = Reg::new(self.stamp()?, self.byte()?);
         let at = self.stamp()?;
-        let (width, cut, points) = (self.float()?, self.byte()?, self.bytes()?);
+        // 一个字节：低两位是 cut，上面三位是 tip
+        let (width, ends, points) = (self.float()?, self.byte()?, self.bytes()?);
         decode(points)?;
-        let shape = Reg::new(at, Shape { points: points.into(), width, cut });
+        let shape = Reg::new(at, Shape { points: points.into(), width, cut: ends & 3, tip: ends >> 2 });
         let mut ink = Ink { tool, shape, mask: None };
         if masked {
             let (at, on) = (self.stamp()?, self.stamp()?);

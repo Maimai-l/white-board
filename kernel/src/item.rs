@@ -33,6 +33,8 @@ pub struct Shape {
     /// 缩放时和点一起变，所以不单独合
     pub width: Num,
     pub cut: u8,
+    /// 钢笔的样子，见 docs/format.zh-CN.md：0 或 4～7
+    pub tip: u8,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -215,12 +217,15 @@ impl Draft {
         } else {
             let width = raw.get("w").and_then(Value::as_f64).unwrap_or(3.0).clamp(0.5, 96.0);
             let cut = raw.get("cut").and_then(Value::as_u64).filter(|cut| (1..=3).contains(cut)).unwrap_or(0) as u8;
+            // 只有钢笔有
+            let tip = raw.get("tip").and_then(Value::as_u64).filter(|tip| tool == TOOLS[0] && (4..=7).contains(tip));
+            let tip = tip.unwrap_or(0) as u8;
             let chains = match mask(raw.get("m"), lenient) {
                 None if lenient => Vec::new(), // 整个 m 都不是列表
                 chains => chains?,
             };
             let tool = TOOLS.iter().position(|one| *one == tool).unwrap_or(0) as u8;
-            DraftBody::Ink { tool, shape: Shape { points: encoded, width: Num(width), cut }, chains }
+            DraftBody::Ink { tool, shape: Shape { points: encoded, width: Num(width), cut, tip }, chains }
         };
         Some(Draft { id, n, dev: dev.into(), color: color(raw.get("color")), body })
     }
@@ -571,6 +576,9 @@ fn show<M: SerializeMap>(item: &Item, map: &mut M, filed: bool) -> Result<(), M:
             points(map, &ink.shape.value.points)?;
             if ink.shape.value.cut > 0 {
                 map.serialize_entry("cut", &ink.shape.value.cut)?;
+            }
+            if ink.shape.value.tip > 0 {
+                map.serialize_entry("tip", &ink.shape.value.tip)?;
             }
             if !ink.chains().is_empty() {
                 map.serialize_entry("m", &Numbers(ink.chains()))?;

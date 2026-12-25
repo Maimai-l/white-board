@@ -28,7 +28,9 @@ enum Sweep {
         let (one, even) = drawn(stroke)
         let nib = self.nib(w, even: even)
         let tolerance = w * (even ? 1.0 / 1000 : 1.0 / 250)
-        let pts = thin(bend(Outline.path(stroke) { _ in 0 }.map(\.at), tolerance), tolerance)
+        let raw = Outline.samples(stroke) { _ in 0 }
+        let walked = Outline.isEven(stroke, 0) ? bend(Outline.evenPath(raw).map(\.at), tolerance) : Outline.inkPath(raw).map(\.at)
+        let pts = thin(walked, tolerance)
         if pts.count < 2 { return Plan(nib: nib, runs: [Run(path: pts, clip: [])], cuts: []) }
         var runs = (one ? [pts] : folds(pts, w * thickness)).map { Run(path: $0, clip: Array(repeating: 0, count: $0.count - 1)) }
         // 离切口超过一个笔宽的笔尖够不到切口，不用裁

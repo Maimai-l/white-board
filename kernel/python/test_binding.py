@@ -122,6 +122,8 @@ def test_random_boards_written_by_the_app_survive_the_round_trip(tmp_path):
                 one["m"] = [[rng.randint(1, 50) / 7, *(rng.randint(0, 999) / 7 for _ in range(rng.choice([4, 6])))]]
             if i % 7 == 0:
                 one["cut"] = rng.randint(1, 3)
+            if one["tool"] == "pen":
+                one["tip"] = rng.randint(4, 7)
         strokes.append(one)
     meta = {"id": "b", "name": "随机", "created": 1700000000.25, "updated": 1700000100.125, "data": {"folder": "数学"}}
     store = FileStorage(tmp_path / "app")

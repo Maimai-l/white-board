@@ -25,7 +25,7 @@ public struct Pen {
     static let minStepPixels = 1.2
     static let settle = 0.3
     static let settlePixels = 1.5
-    static let smooth = 0.25
+    static let smooth = 0.35
     static let noPressure = 0.75
 
     public private(set) var stroke: Stroke
@@ -46,6 +46,8 @@ public struct Pen {
 
     public init(_ sample: PenSample, view: Viewport, tool: Tool, color: UInt32, width: Double, limits: Box?) {
         stroke = Stroke(points: [], tool: tool, color: color, width: width * tool.widthScale)
+        if tool == .pen { stroke.tip = Outline.penTip }
+        stroke.open = true
         self.limits = limits
         lastPressure = max(0, sample.pressure)
         smoothed = 0
@@ -126,6 +128,7 @@ public struct Pen {
             }
             if keep < count - 1 { stroke.points.removeLast(count - keep - 1) }
         }
+        stroke.open = false
         return stroke
     }
 

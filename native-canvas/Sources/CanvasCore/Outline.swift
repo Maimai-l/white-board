@@ -43,20 +43,42 @@ public enum Outline {
     static let floor = 0.2
     static let gamma = 1.2
 
-    /// 单点半径：钢笔跟随压感，马克笔等宽。
-    public static func radius(_ tool: Tool, _ width: Double, _ pressure: Double) -> Double {
+    static let least = 0.55
+    static let gain = 1.1
+    static let most = 1.3
+    static let shellPressure = 0.2
+
+    /// Stroke.tip 的三位：起笔收尖、收笔收尖、粗细用新曲线。新写的钢笔三样都有。
+    public static let penTip = 7
+
+    /// 单点半径：钢笔跟随压感，马克笔等宽。tip 不是 0 就用新曲线，见 stroke.js 的 strokeRadius。
+    public static func radius(_ tool: Tool, _ width: Double, _ pressure: Double, tip: Int = 0) -> Double {
         let half = max(0.3, width / 2)
         guard tool == .pen else { return half }
         let p = min(1, max(0, pressure))
+        if tip != 0 { return half * min(most, least + gain * p) }
         let force = (p * (1 + knee)) / (p + knee)
         return half * (floor + (1 - floor) * pow(force, gamma))
     }
 
     /// 反解：想让笔迹粗到设定线宽的 factor 倍，压感该存什么值。
     public static func pressure(forFactor factor: Double) -> Double {
-        let f = min(1, max(floor, factor))
-        let force = pow((f - floor) / (1 - floor), 1 / gamma)
-        return min(1, max(0, (force * knee) / (1 + knee - force)))
+        min(1, max(0, (factor - least) / gain))
+    }
+
+    static func stored(_ pressure: Double) -> Double { (min(1, max(0, pressure)) * 255 + 0.5).rounded(.down) }
+
+    /// 力度处处一样、又没有 tip：形状识别画的图形。
+    static func isEven(_ stroke: [InkPoint], _ tip: Int) -> Bool {
+        tip == 0 && stroke.allSatisfy { stored($0.pressure) == stored(stroke[0].pressure) }
+    }
+
+    /// 这一笔哪几头收尖、用哪条粗细曲线。以前写的没有记，从点上认，规则写在 stroke.js 的 strokeTip。
+    static func tip(_ stroke: [InkPoint], _ tool: Tool, _ cut: Int, _ tip: Int) -> Int {
+        guard tool == .pen else { return 0 }
+        if tip != 0 { return tip }
+        if cut & 1 != 0 || stroke.count < 2 || stored(stroke[0].pressure) == 255 || isEven(stroke, 0) { return 0 }
+        return stroke.contains { stored($0.pressure) >= shellPressure * 255 } ? penTip : 0
     }
 
     /// 路径上的一点和那里的笔尖半径。
@@ -65,36 +87,17 @@ public enum Outline {
         var radius: Double
     }
 
-    /// 笔走过的路径：起笔的抖动去掉，每个点和前后两个点按 1:2:1 平均，最多挪 maxNudge。
-    static func path(_ stroke: [InkPoint], radius: (Double) -> Double) -> [Knot] {
-        var raw = [Knot]()
-        raw.reserveCapacity(stroke.count)
-        for (i, p) in stroke.enumerated() {
-            let r = radius(p.pressure)
-            if raw.count == 1 && i + 1 < stroke.count {
-                let d = p.at - raw[0].at
-                if d.x * d.x + d.y * d.y < startNoise * startNoise {
-                    raw[0].radius = max(raw[0].radius, r)
-                    continue
-                }
-            }
-            raw.append(Knot(at: p.at, radius: r))
-        }
-        return raw.indices.map { i in
-            guard i > 0, i + 1 < raw.count else { return raw[i] }
-            let a = raw[i - 1], b = raw[i], c = raw[i + 1]
-            let d = (a.at - b.at * 2 + c.at) / 4
-            let length = (d.x * d.x + d.y * d.y).squareRoot()
-            let k = min(1, maxNudge / (length == 0 ? 1 : length))
-            return Knot(at: b.at + d * k, radius: (a.radius + 2 * b.radius + c.radius) / 4)
-        }
-    }
-
-    /// 轮廓点列。cut 的第 0、1 位：起笔、收笔是平口。
-    public static func points(_ stroke: [InkPoint], tool: Tool, width: Double, cut: Int = 0) -> [Point] {
+    /// 轮廓点列。cut 的第 0、1 位：起笔、收笔是平口。open：还在写，末尾先不收尖。
+    public static func points(
+        _ stroke: [InkPoint], tool: Tool, width: Double, cut: Int = 0, tip given: Int = 0, open: Bool = false
+    ) -> [Point] {
         guard !stroke.isEmpty else { return [] }
-        let near = min(max(width, 0.6) / 10, minSpacing)
-        let smooth = path(stroke) { radius(tool, width, $0) }
+        let w = max(width, 0.6), near = min(w / 10, minSpacing), tip = self.tip(stroke, tool, cut, given)
+        let raw = samples(stroke) { radius(tool, width, $0, tip: tip) }
+        let start = tip & 1 != 0 && cut & 1 == 0, end = tip & 2 != 0 && cut & 2 == 0 && !open
+        let dense = tip == 0 ? nil : (start: start ? startTaper * w : 0, end: end ? endTaper * w : 0, step: taperStep * w)
+        var smooth = isEven(stroke, tip) ? evenPath(raw) : inkPath(raw, dense)
+        if start || end { smooth = taper(smooth, w, start: start, end: end, whole: cut == 0) }
         var kept = [Knot]()
         kept.reserveCapacity(smooth.count)
         next: for (i, knot) in smooth.enumerated() {

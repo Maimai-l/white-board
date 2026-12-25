@@ -143,6 +143,10 @@ public struct Stroke {
     public var width: Double
     /// 橡皮切出来的平口：第 0 位是起笔，第 1 位是收笔
     public var cut = 0
+    /// 钢笔的样子，见 Outline.tip；0 是没有记（以前写的）
+    public var tip = 0
+    /// 还在写，末尾先不收尖
+    public var open = false
 
     public init(points: [InkPoint], tool: Tool, color: UInt32, width: Double) {
         self.points = points
@@ -155,12 +159,12 @@ public struct Stroke {
 
     public func shape() -> Shape? {
         if tool == .highlighter { return Shape(layers: Sweep.contours(points, width: width, cut: cut), straight: true) }
-        return Shape(layers: [[Outline.points(points, tool: tool, width: width, cut: cut)]], straight: false)
+        return Shape(layers: [[Outline.points(points, tool: tool, width: width, cut: cut, tip: tip, open: open)]], straight: false)
     }
 
     /// 墨迹的标准形状，每一层是几个闭合图形，按 nonzero 填。荧光笔的图形是折线，其余是 Shape 说的曲线。
     public func outlines() -> [[[Point]]] {
         if tool == .highlighter { return Sweep.layers(points, width: width, cut: cut) }
-        return [[Outline.points(points, tool: tool, width: width, cut: cut)]]
+        return [[Outline.points(points, tool: tool, width: width, cut: cut, tip: tip, open: open)]]
     }
 }

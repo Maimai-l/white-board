@@ -7,12 +7,13 @@ final class OutlineTests: XCTestCase {
     struct Samples: Decodable {
         struct Style: Decodable { let alpha: Double }
         struct Case: Decodable {
-            let name: String, tool: String, w: Double, cut: Int, p: [Double]
+            let name: String, tool: String, w: Double, cut: Int, tip: Int?, p: [Double]
             let outline: [[Double]]?, sweep: [[[[Double]]]]?
 
             var stroke: Stroke {
                 var made = Stroke(points: OutlineTests.points(p), tool: Tool(rawValue: tool)!, color: 0xfed031, width: w)
                 made.cut = cut
+                made.tip = tip ?? 0
                 return made
             }
         }
