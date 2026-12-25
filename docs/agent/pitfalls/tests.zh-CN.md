@@ -103,6 +103,8 @@
 - **造的样例按自己想的样子错，不按真人的样子错。** 形状识别的门槛按造的笔画定，造的几乎全对，拿公开的真人笔画一量，三角、圆只有八成，
   一笔写的 x 一半变成三角形（037，2026-12-25）。先找许可证允许的真实数据，分成调的和验收的两份；造新的样例时先量真人的比例
   （起头短多少、边鼓多少），在旧代码上确认造出来的和真人的一样会错。
+- **到行首、行尾用 `support.py` 的 `LINE_START`、`LINE_END`**，不写 `Home`、`End`：macOS 的浏览器里这两个键不移动光标，
+  CI 在 Linux 上看不出来，在测试 Mac 上跑才失败。
 - **在 Linux 的 Chromium 里真的粘贴要按 `Control+v`**，`Meta+v` 只有页面自己的 keydown 收得到，不会有 `paste` 事件。往系统剪贴板里放图片：
   `grant_permissions(["clipboard-read", "clipboard-write"])` 之后 `navigator.clipboard.write`（`test_place_pictures.py` 的 `copy_outside`）。
   WebKit 不让，那几条只在 Chromium 上跑，别的用例用 `paste_event`。

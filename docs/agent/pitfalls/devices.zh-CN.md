@@ -81,6 +81,8 @@
   自带一个放大镜，和我们画的重复，比大小比不出来，看图才发现。
 - **拿打包好的应用跑浏览器测试**用 `tools/packaged_tests.py`：每条测试启动一次应用。后台任务里起的进程默认不理 SIGINT，
   应用收不到退出，每条要多等 20 秒，所以启动前要把它恢复。带 `X-Forwarded-For` 头的请求当成局域网来的，没有「管理白板」权限。
+  用 `~/projects/whiteboard/.venv` 的 python 跑（`.wt/venv` 没有 Playwright，会全部跳过，看着像通过），
+  并设 `PLAYWRIGHT_BROWSERS_PATH=~/Library/Caches/ms-playwright`。
 - **外壳用自定义协议加载页面**（041，用 `tools/ipad_probe` 试过）：请求体是 Blob 时协议处理那边收不到内容，要先转成 ArrayBuffer；
   iOS 15.5 上页面没写明 UTF-8 时，`import` 的脚本里中文会读坏；15.5 上 `didFinish` 可能早于模块脚本跑完，不能当成页面已就绪；
   `isPurgeable` 对 Caches 目录里的文件也回答「否」，不能用来判断会不会被系统清掉。

@@ -1,6 +1,6 @@
 # 在 PDF、图片页上粘贴图片
 
-状态：进行中（四步都做完，等合并和真机看过）　　优先：4　　来源：用户对话
+状态：已随 1.3.6 发布，等真机验证　　优先：4　　来源：用户对话
 
 设计稿：https://claude.ai/artifact/JBpemy4JGo1Pq75PfPSDFU
 
@@ -139,7 +139,7 @@
     - 没有改：系统剪贴板里是旧图时的判断、服务端不收时按文件删、上传慢时会换成选择工具。
   - 第 4 步接着做：操作条里 锁定 排在 旋转 后面，取消分组 在 更多 里（`picture-tool.js` 的 `actions`、`moreMenu`）；
     Mac 选项条里 锁定 在 向右旋转 后面，取消分组 在最前面（`mac-strip.js` 的 `PictureStrip`）。
-- 2026-12-25：第 4 步（分组和锁定）做完，分支 `claude/picture-groups`。规则在 `group-rules.js`，界面在 `groups.js`；
+- 2026-12-25：第 4 步（分组和锁定）做完，分支 `claude/group-and-lock`。规则在 `group-rules.js`，界面在 `groups.js`；
   图片加笔迹的组由 `picture-tool.js` 管，带文字或几张图片的由 `lasso.js` 管。字段和 `tag` 操作写在 docs/format.zh-CN.md、
   docs/protocol.zh-CN.md。测试是 `tests/e2e/test_picture_groups.py`。自己定的几处：
   - 「有一半以上」按笔迹的长度算，不按采样点数（写得慢的地方点挤在一起）。「挨在一起」是屏幕上不到 32 点；几笔加起来
