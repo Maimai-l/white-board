@@ -7,7 +7,14 @@ final class OutlineTests: XCTestCase {
     struct Samples: Decodable {
         struct Style: Decodable { let alpha: Double }
         struct Case: Decodable {
-            let name: String, tool: String, w: Double, cut: Int, p: [Double], outline: [[Double]]
+            let name: String, tool: String, w: Double, cut: Int, p: [Double]
+            let outline: [[Double]]?, sweep: [[[[Double]]]]?
+
+            var stroke: Stroke {
+                var made = Stroke(points: OutlineTests.points(p), tool: Tool(rawValue: tool)!, color: 0xfed031, width: w)
+                made.cut = cut
+                return made
+            }
         }
         let tolerance: Double
         let tools: [String: Style]
@@ -26,11 +33,12 @@ final class OutlineTests: XCTestCase {
 
     func testTheOutlinesAreTheAgreedOnes() throws {
         let samples = try Self.samples()
-        XCTAssertGreaterThan(samples.cases.count, 20)
+        XCTAssertGreaterThan(samples.cases.count, 40)
         for one in samples.cases {
-            let got = Outline.points(Self.points(one.p), tool: Tool(rawValue: one.tool)!, width: one.w, cut: one.cut)
-            XCTAssertEqual(got.count, one.outline.count, one.name)
-            for (i, (a, b)) in zip(got, one.outline).enumerated() where abs(a.x - b[0]) > samples.tolerance || abs(a.y - b[1]) > samples.tolerance {
+            let got = one.stroke.outlines(), want = one.sweep ?? [[one.outline!]]
+            XCTAssertEqual(got.map { $0.map(\.count) }, want.map { $0.map(\.count) }, one.name)
+            for (i, (a, b)) in zip(got.joined().joined(), want.joined().joined()).enumerated()
+            where abs(a.x - b[0]) > samples.tolerance || abs(a.y - b[1]) > samples.tolerance {
                 XCTFail("\(one.name)：第 \(i) 个点 \(a)，应该是 \(b)")
                 break
             }
@@ -41,61 +49,54 @@ final class OutlineTests: XCTestCase {
         let tools = try Self.samples().tools
         XCTAssertEqual(tools.count, Tool.allCases.count)
         for tool in Tool.allCases { XCTAssertEqual(tools[tool.rawValue]?.alpha, tool.alpha) }
+        // 浅颜色 0.8，黑色 0.3，中间的跟着深浅走
+        XCTAssertEqual([0xfed031, 0x000000, 0x4040ff].map { Tool.highlighter.alpha($0) }, [0.8, 0.3, 0.61], "和 stroke.js 的 inkAlpha 算的一样")
+        XCTAssertEqual(Tool.marker.alpha(0), 1)
     }
 
-    /// 切成小块之后，每个地方绕了几圈和不切时一样。
-    func testCuttingTheOutlineIntoBlocksChangesNothing() throws {
+    /// 交给显卡的边：每一层绕着每个地方走的圈数，盖住的大于 0，没盖住的是 0。钢笔的圈数和轮廓一样多。
+    func testTheEdgesGoAroundTheSamePlaces() throws {
         for one in try Self.samples().cases {
-            let outline = Outline.points(Self.points(one.p), tool: Tool(rawValue: one.tool)!, width: one.w, cut: one.cut)
-            let shape = try XCTUnwrap(Shape(contours: [outline]), one.name)
-            var whole = [outline[0]]
-            for i in 1..<(outline.count - 1) { whole.append((outline[i] + outline[i + 1]) / 2) }
-            for step in 0..<400 {
-                let at = shape.box.min + Point(Double(step % 20) + 0.37, Double(step / 20) + 0.41) / 20
-                    * Point(shape.box.width, shape.box.height)
-                // 每段曲线拿弦代替，两边的比法相同
-                let want = Self.winding(whole.indices.map { (whole[$0], whole[($0 + 1) % whole.count]) }, at)
-                let got = Self.winding(shape.edges.map { edge in
-                    XCTAssertLessThanOrEqual(max(edge.from.x, edge.to.x), edge.right)
-                    return (Point(edge.from) + shape.box.min, Point(edge.to) + shape.box.min)
-                }, at)
-                XCTAssertEqual(got, want, "\(one.name) \(at)")
+            let shape = try XCTUnwrap(one.stroke.shape(), one.name), layers = one.stroke.outlines()
+            XCTAssertEqual(shape.layers.count, layers.count, one.name)
+            for edge in shape.edges { XCTAssertLessThanOrEqual(max(edge.from.x, edge.to.x), edge.right) }
+            for (range, layer) in zip(shape.layers, layers) {
+                let lines = shape.edges[range].map { (Point($0.from) + shape.box.min, Point($0.to) + shape.box.min) }
+                let wanted = layer.map { Self.sides(one.sweep != nil ? $0 : Self.chords($0)) }
+                for step in 0..<900 {
+                    let at = shape.box.min + Point(Double(step % 30) + 0.37, Double(step / 30) + 0.41) / 30
+                        * Point(shape.box.width, shape.box.height)
+                    let got = Self.winding(lines, at)
+                    if one.sweep == nil {
+                        // 每段曲线拿弦代替，两边的比法相同
+                        XCTAssertEqual(got, Self.winding(wanted[0], at), "\(one.name) \(at)")
+                    } else {
+                        let covered = wanted.contains { Self.winding($0, at) != 0 }
+                        XCTAssertEqual(abs(got) > 0, covered, "\(one.name) \(at) 绕了 \(got) 圈")
+                    }
+                }
             }
         }
     }
 
-    /// 边界只走一遍的那份，盖住的地方和标准轮廓一样。
-    func testGoingAroundOnceCoversTheSamePlaces() throws {
-        for one in try Self.samples().cases where one.cut == 0 {
-            let points = Self.points(one.p), tool = Tool(rawValue: one.tool)!
-            let whole = Outline.points(points, tool: tool, width: one.w)
-            let once = Outline.contours(points, tool: tool, width: one.w)
-            let box = Box.around(whole)!, before = Self.curve(whole), after = once.map(Self.curve)
-            var random = SystemRandomNumberGenerator()
-            var off = 0
-            for _ in 0..<500 {
-                let at = Point(.random(in: box.min.x...box.max.x, using: &random), .random(in: box.min.y...box.max.y, using: &random))
-                let covered = after.contains { Outline.surrounds($0, at) }
-                if Outline.surrounds(before, at) != covered { off += 1 }
-            }
-            // 圆弧取的点不同，边上差一线
-            XCTAssertLessThan(off, 6, one.name)
-        }
+    /// 荧光笔的边只走一遍：一笔直线，边上一小段里没有第二条边。走两遍的话那里的抗锯齿会算重，变成锯齿。
+    func testAHighlighterLineHasEachSideOnce() throws {
+        let line = Stroke(points: (0..<60).map { InkPoint(Double($0) * 3, Double($0) * 0.6, 0.5) }, tool: .highlighter, color: 0xfed031, width: 18)
+        let shape = try XCTUnwrap(line.shape())
+        XCTAssertEqual(shape.layers.count, 1)
+        // 竖着切一刀：只碰到上下两条边，不是每个凸多边形两条
+        let across = shape.edges.filter { ($0.from.x <= 90) != ($0.to.x <= 90) }
+        XCTAssertEqual(across.count, 2)
     }
 
-    /// 画出来的曲线，每段取四个点。
-    static func curve(_ p: [Point]) -> [Point] {
+    /// 每段曲线的两头。
+    static func chords(_ p: [Point]) -> [Point] {
         var out = [p[0]]
-        for i in 1..<(p.count - 1) {
-            let from = out[out.count - 1], to = (p[i] + p[i + 1]) / 2
-            for k in 1...4 {
-                let t = Double(k) / 4
-                let ab = from + (p[i] - from) * t, bc = p[i] + (to - p[i]) * t
-                out.append(ab + (bc - ab) * t)
-            }
-        }
+        for i in 1..<(p.count - 1) { out.append((p[i] + p[i + 1]) / 2) }
         return out
     }
+
+    static func sides(_ p: [Point]) -> [(Point, Point)] { p.indices.map { (p[$0], p[($0 + 1) % p.count]) } }
 
     static func winding(_ lines: [(Point, Point)], _ at: Point) -> Int {
         lines.reduce(0) { sum, line in

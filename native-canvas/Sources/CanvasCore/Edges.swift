@@ -50,32 +50,40 @@ public struct Edge: Equatable {
 /// 一笔算好的几何。
 public struct Shape {
     public var edges: [Edge]
+    /// 每一层是 edges 里的哪一截。钢笔和马克笔只有一层，荧光笔往回折几次就多几层
+    public var layers: [Range<Int>]
     /// 墨迹的包围盒，世界坐标；edges 相对于它的 min
     public var box: Box
     /// 弯得最厉害的一段离弦多远，世界单位：放得越大要分得越细
     public var bend: Double
 
-    /// 把轮廓连成闭合路径（二次贝塞尔穿过相邻两点的中点，和 stroke.js 的 quadPath 一样），再切成小块。
+    /// 一层是几条闭合路径。straight 是折线；不是的话，点是二次贝塞尔的控制点，曲线穿过相邻两点的中点，
+    /// 和 stroke.js 的 quadPath 一样。
     ///
     /// 显卡按「每条边右边的面积」累加覆盖率，一条边要画到它所在的闭合路径的最右边。整笔算一条路径的话，
     /// 画满屏的一笔每条边都要画到屏幕那头。所以沿着笔迹每隔一段横着切一刀，切成一个个小的闭合块：
     /// 切口在相邻两块里方向相反，加起来正好抵消，结果和不切完全一样。
-    public init?(contours: [[Point]]) {
-        let contours = contours.filter { $0.count >= 4 }
-        guard let box = Box.around(contours.flatMap { $0 }) else { return nil }
+    public init?(layers paths: [[[Point]]], straight: Bool) {
+        let paths = paths.map { $0.filter { $0.count >= (straight ? 3 : 4) } }.filter { !$0.isEmpty }
+        guard let box = Box.around(paths.flatMap { $0.flatMap { $0 } }) else { return nil }
         self.box = box
         bend = 0
         edges = []
-        for contour in contours { add(contour) }
+        layers = []
+        for contours in paths {
+            let start = edges.count
+            for contour in contours { add(contour, straight) }
+            layers.append(start..<edges.count)
+        }
     }
 
-    private mutating func add(_ p: [Point]) {
-        let curves = p.count - 2
+    private mutating func add(_ p: [Point], _ straight: Bool) {
+        let curves = straight ? p.count - 1 : p.count - 2
         edges.reserveCapacity(edges.count + curves + curves / 5 + 4)
         let origin = box.min
         func near(_ q: Point) -> SIMD2<Float> { SIMD2<Float>(q - origin) }
-        // node(i) 是第 i 段曲线的终点，node(0) 是起点
-        func node(_ i: Int) -> Point { i == 0 ? p[0] : (p[i] + p[i + 1]) / 2 }
+        // node(i) 是第 i 段的终点，node(0) 是起点
+        func node(_ i: Int) -> Point { i == 0 || straight ? p[i] : (p[i] + p[i + 1]) / 2 }
 
         var a = 0, b = curves
         while a < b {
@@ -94,6 +102,7 @@ public struct Shape {
             let start = edges.count
             var right = -Float.infinity
             func add(curve i: Int) {
+                if straight { return add(lineFrom: node(i - 1), to: node(i)) }
                 let from = node(i - 1), control = p[i], to = node(i)
                 let off = from - control * 2 + to
                 bend = Swift.max(bend, hypot(off.x, off.y) / 4)
@@ -132,6 +141,8 @@ public struct Stroke {
     /// 0xRRGGBB
     public var color: UInt32
     public var width: Double
+    /// 橡皮切出来的平口：第 0 位是起笔，第 1 位是收笔
+    public var cut = 0
 
     public init(points: [InkPoint], tool: Tool, color: UInt32, width: Double) {
         self.points = points
@@ -140,5 +151,16 @@ public struct Stroke {
         self.width = width
     }
 
-    public func shape() -> Shape? { Shape(contours: Outline.contours(points, tool: tool, width: width)) }
+    public var alpha: Double { tool.alpha(color) }
+
+    public func shape() -> Shape? {
+        if tool == .highlighter { return Shape(layers: Sweep.contours(points, width: width, cut: cut), straight: true) }
+        return Shape(layers: [[Outline.points(points, tool: tool, width: width, cut: cut)]], straight: false)
+    }
+
+    /// 墨迹的标准形状，每一层是几个闭合图形，按 nonzero 填。荧光笔的图形是折线，其余是 Shape 说的曲线。
+    public func outlines() -> [[[Point]]] {
+        if tool == .highlighter { return Sweep.layers(points, width: width, cut: cut) }
+        return [[Outline.points(points, tool: tool, width: width, cut: cut)]]
+    }
 }

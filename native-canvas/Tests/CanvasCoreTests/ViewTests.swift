@@ -92,20 +92,28 @@ final class PassesTests: XCTestCase {
                 Box(.random(in: -40...500, using: &random), .random(in: -40...500, using: &random),
                     .random(in: 1...150, using: &random), .random(in: 1...150, using: &random))
             }
-            let slots = Passes.plan(boxes.map { Cells($0, in: Point(512, 512)) })
+            // 三分之一是荧光笔：要几个通道，还要读底下的颜色
+            let items = boxes.enumerated().map { i, box in
+                Item(Cells(box, in: Point(512, 512)), channels: i % 3 == 0 ? 1 + i % 4 : 1, reads: i % 3 == 0)
+            }
+            let slots = Passes.plan(items)
+            for (item, slot) in zip(items, slots) { XCTAssertEqual(Set(slot.channels).count, item.channels) }
             for i in boxes.indices {
                 for j in 0..<i where boxes[i].meets(boxes[j]) && boxes[i].joined(boxes[j]).meets(Box(0, 0, 512, 512)) {
                     XCTAssertGreaterThanOrEqual(slots[i].pass, slots[j].pass)
-                    if slots[i].pass == slots[j].pass { XCTAssertNotEqual(slots[i].channel, slots[j].channel) }
+                    if slots[i].pass == slots[j].pass {
+                        XCTAssertFalse(items[i].reads, "要读的颜色还没画完")
+                        XCTAssertTrue(Set(slots[i].channels).isDisjoint(with: slots[j].channels))
+                    }
                 }
             }
         }
     }
 
     func testStrokesApartGoInOnePass() {
-        let apart = (0..<64).map { Cells(Box(Double($0 % 8) * 64 + 2, Double($0 / 8) * 64 + 2, 20, 20), in: Point(512, 512)) }
+        let apart = (0..<64).map { Item(Cells(Box(Double($0 % 8) * 64 + 2, Double($0 / 8) * 64 + 2, 20, 20), in: Point(512, 512)), reads: true) }
         XCTAssertEqual(Set(Passes.plan(apart).map(\.pass)), [0])
-        let stacked = Array(repeating: Cells(Box(0, 0, 9, 9), in: Point(512, 512)), count: 9)
+        let stacked = Array(repeating: Item(Cells(Box(0, 0, 9, 9), in: Point(512, 512))), count: 9)
         XCTAssertEqual(Passes.plan(stacked).map(\.pass), [0, 0, 0, 0, 1, 1, 1, 1, 2])
     }
 

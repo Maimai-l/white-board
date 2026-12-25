@@ -17,27 +17,33 @@ public enum Tool: String, CaseIterable {
     case pen, marker, highlighter
 
     /// 和 stroke.js 的 TOOLS 一样：不透明度，和线宽放大几倍。
-    public var alpha: Double { self == .highlighter ? 0.3 : 1 }
+    public var alpha: Double { self == .highlighter ? 0.8 : 1 }
     public var widthScale: Double { self == .pen ? 1 : self == .marker ? 2.6 : 6 }
+
+    /// 荧光笔的颜色越深涂得越淡，黑色降到 0.3：深颜色涂在字上，字和涂的颜色就分不开了（stroke.js 的 inkAlpha）。
+    public func alpha(_ color: UInt32) -> Double {
+        guard self == .highlighter else { return alpha }
+        func channel(_ shift: UInt32) -> Double { Double(color >> shift & 255) }
+        let luma = (0.299 * channel(16) + 0.587 * channel(8) + 0.114 * channel(0)) / 255
+        let light = min(1, max(0, (luma - 0.15) / 0.3))
+        return ((0.3 + (alpha - 0.3) * light) * 100 + 0.5).rounded(.down) / 100
+    }
 }
 
-/// 从采样点到轮廓：stroke.js 和 perfect-freehand 1.2.3 的移植，写法照 whiteboard/freehand.py。
+/// 从采样点到墨迹的形状：stroke.js 的移植。钢笔和马克笔是一条轮廓（points），荧光笔的扁笔尖在 Sweep.swift。
 ///
-/// 标准是 tests/fixtures/outlines/samples.json，每个坐标最多差 1e-6。常数、循环里浮点累加的次数、
-/// 跳过的条件都不能改写，改了点数就不一样。
+/// 标准是 tests/fixtures/outlines/samples.json，每个坐标最多差 1e-6。为什么这样算，写在 stroke.js 里。
 public enum Outline {
-    static let inkScale = 10.0
     static let startNoise = 1.0
-    static let endNoise = 3.0
-    static let smoothing = 0.5
-    static let follow = 0.15 + (1 - 0.5) * 0.85
-    static let pi = Double.pi + 0.0001
+    static let maxNudge = 0.5
+    static let minSpacing = 0.2
+    static let turnStep = Double.pi / 12
 
     static let knee = 0.05
     static let floor = 0.2
     static let gamma = 1.2
 
-    /// 单点半径：钢笔跟随压感，马克笔和荧光笔等宽。
+    /// 单点半径：钢笔跟随压感，马克笔等宽。
     public static func radius(_ tool: Tool, _ width: Double, _ pressure: Double) -> Double {
         let half = max(0.3, width / 2)
         guard tool == .pen else { return half }
@@ -53,202 +59,140 @@ public enum Outline {
         return min(1, max(0, (force * knee) / (1 + knee - force)))
     }
 
+    /// 路径上的一点和那里的笔尖半径。
+    struct Knot {
+        var at: Point
+        var radius: Double
+    }
+
+    /// 笔走过的路径：起笔的抖动去掉，每个点和前后两个点按 1:2:1 平均，最多挪 maxNudge。
+    static func path(_ stroke: [InkPoint], radius: (Double) -> Double) -> [Knot] {
+        var raw = [Knot]()
+        raw.reserveCapacity(stroke.count)
+        for (i, p) in stroke.enumerated() {
+            let r = radius(p.pressure)
+            if raw.count == 1 && i + 1 < stroke.count {
+                let d = p.at - raw[0].at
+                if d.x * d.x + d.y * d.y < startNoise * startNoise {
+                    raw[0].radius = max(raw[0].radius, r)
+                    continue
+                }
+            }
+            raw.append(Knot(at: p.at, radius: r))
+        }
+        return raw.indices.map { i in
+            guard i > 0, i + 1 < raw.count else { return raw[i] }
+            let a = raw[i - 1], b = raw[i], c = raw[i + 1]
+            let d = (a.at - b.at * 2 + c.at) / 4
+            let length = (d.x * d.x + d.y * d.y).squareRoot()
+            let k = min(1, maxNudge / (length == 0 ? 1 : length))
+            return Knot(at: b.at + d * k, radius: (a.radius + 2 * b.radius + c.radius) / 4)
+        }
+    }
+
     /// 轮廓点列。cut 的第 0、1 位：起笔、收笔是平口。
     public static func points(_ stroke: [InkPoint], tool: Tool, width: Double, cut: Int = 0) -> [Point] {
-        var out = trace(stroke, tool: tool, width: width, cut: cut, once: false).points
-        for i in out.indices { out[i] /= inkScale }
-        return out
-    }
-
-    /// 给显卡累加覆盖率用的轮廓：盖住的地方和 points 一样，但每一段边界只走一遍。
-    ///
-    /// points 在收笔处绕一圈半、在急转弯处同一段弧走两遍。画路径时没有关系（绕几圈都算盖住），累加时
-    /// 边上半透明的像素会加两次，笔尖和拐角就有锯齿。收笔只走外面那半圈；那一圈有露在笔身外面的，再单独加一圈。
-    public static func contours(_ stroke: [InkPoint], tool: Tool, width: Double) -> [[Point]] {
-        var (body, end) = trace(stroke, tool: tool, width: width, cut: 0, once: true)
-        for i in body.indices { body[i] /= inkScale }
-        guard let (center, radius) = end.map({ ($0.center / inkScale, $0.radius / inkScale) }) else { return [body] }
-        let circle = (0..<24).map { center + Point(cos(Double($0) / 12 * .pi), sin(Double($0) / 12 * .pi)) * radius }
-        let shows = circle.contains { !surrounds(body, center + ($0 - center) * 0.97) }
-        return shows ? [body, circle] : [body]
-    }
-
-    /// 闭合折线绕没绕住一点。
-    static func surrounds(_ line: [Point], _ at: Point) -> Bool {
-        var turns = 0
-        var a = line[line.count - 1]
-        for b in line {
-            if (a.y <= at.y) != (b.y <= at.y), a.x + (b.x - a.x) * (at.y - a.y) / (b.y - a.y) < at.x { turns += a.y < b.y ? 1 : -1 }
-            a = b
-        }
-        return turns != 0
-    }
-
-    private static func trace(_ stroke: [InkPoint], tool: Tool, width: Double, cut: Int,
-                              once: Bool) -> (points: [Point], end: (center: Point, radius: Double)?) {
-        let unit = max(width, 1e-6)
-        var input = [InkPoint]()
-        input.reserveCapacity(stroke.count + 4)
-        for p in stroke {
-            input.append(InkPoint(p.at.x * inkScale, p.at.y * inkScale, radius(tool, width, p.pressure) / unit))
-        }
-        let spine = Self.spine(input, startNoise: startNoise * inkScale)
-        return outline(spine, size: max(width, 0.6) * inkScale, capStart: cut & 1 == 0, capEnd: cut & 2 == 0, once: once)
-    }
-
-    struct SpinePoint {
-        var at: Point
-        var pressure: Double
-        var vector: Point
-        var running: Double
-    }
-
-    static func spine(_ input: [InkPoint], startNoise: Double) -> [SpinePoint] {
-        guard let head = input.first else { return [] }
-        var pts = input
-        if pts.count == 2 {
-            // 原版补的四个点不带压感，按没有压感算（0.5）
-            let a = head.at, b = pts[1].at
-            pts.removeLast()
-            for i in 1..<5 {
-                let p = a + (b - a) * (Double(i) / 4)
-                pts.append(InkPoint(p.x, p.y, -1))
-            }
-        }
-        if pts.count == 1 { pts.append(InkPoint(head.at.x + 1, head.at.y + 1, head.pressure)) }
-
-        var out = [SpinePoint(at: head.at, pressure: head.pressure >= 0 ? head.pressure : 0.25, vector: Point(1, 1), running: 0)]
-        out.reserveCapacity(pts.count)
-        var reached = false
-        var running = 0.0
-        var prev = head.at
-        let top = pts.count - 1
-        for i in 1...top {
-            let at = i == top ? pts[i].at : prev + (pts[i].at - prev) * follow
-            if at == prev { continue }
-            let step = at - prev
-            running += hypot(step.y, step.x)
-            if i < top && !reached {
-                if running < startNoise { continue }
-                reached = true
-            }
-            let back = prev - at
-            out.append(SpinePoint(at: at, pressure: pts[i].pressure >= 0 ? pts[i].pressure : 0.5,
-                                  vector: back / hypot(back.x, back.y), running: running))
-            prev = at
-        }
-        out[0].vector = out.count > 1 ? out[1].vector : Point(0, 0)
-        return out
-    }
-
-    static func turn(_ a: Point, around c: Point, by r: Double) -> Point {
-        let s = sin(r), k = cos(r)
-        let p = a - c
-        return Point(p.x * k - p.y * s + c.x, p.x * s + p.y * k + c.y)
-    }
-
-    static func across(_ a: Point) -> Point { Point(a.y, -a.x) }
-    static func dot(_ a: Point, _ b: Point) -> Double { a.x * b.x + a.y * b.y }
-
-    static func outline(_ pts: [SpinePoint], size: Double, capStart: Bool, capEnd: Bool,
-                        once: Bool) -> (points: [Point], end: (center: Point, radius: Double)?) {
-        guard let first = pts.first, let last = pts.last, size > 0 else { return ([], nil) }
-        let gap = (size * smoothing) * (size * smoothing)
-        var left = [Point](), right = [Point]()
-        left.reserveCapacity(pts.count * 2 + 64)
-        right.reserveCapacity(pts.count)
-        // 粗细全由 pressure 决定：thinning 取 1，半径就是 size * pressure
-        var radius = size * (0.5 - (0.5 - last.pressure))
-        var firstRadius: Double?
-        var prevVector = first.vector
-        var prevLeft = first.at, prevRight = first.at
-        var sharpBefore = false
-
-        for (i, p) in pts.enumerated() {
-            let isLast = i == pts.count - 1
-            if !isLast && last.running - p.running < endNoise { continue }
-            radius = size * (0.5 - (0.5 - p.pressure))
-            if firstRadius == nil { firstRadius = radius }
-            radius = max(0.01, radius)
-            let next = isLast ? p.vector : pts[i + 1].vector
-            let ahead = isLast ? 1 : dot(p.vector, next)
-            let sharp = dot(p.vector, prevVector) < 0 && !sharpBefore
-            let sharpNext = ahead < 0
-
-            if sharp || sharpNext {
-                let offset = across(prevVector) * radius
-                var a = prevLeft, b = prevRight
-                var t = 0.0
-                while t <= 1 {
-                    a = turn(p.at - offset, around: p.at, by: pi * t)
-                    left.append(a)
-                    b = turn(p.at + offset, around: p.at, by: pi * -t)
-                    if !once { right.append(b) }
-                    t += 1.0 / 13
+        guard !stroke.isEmpty else { return [] }
+        let near = min(max(width, 0.6) / 10, minSpacing)
+        let smooth = path(stroke) { radius(tool, width, $0) }
+        var kept = [Knot]()
+        kept.reserveCapacity(smooth.count)
+        next: for (i, knot) in smooth.enumerated() {
+            while let last = kept.last {
+                let off = knot.at - last.at
+                let d = (off.x * off.x + off.y * off.y).squareRoot()
+                if d <= last.radius - knot.radius { continue next }
+                if d > knot.radius - last.radius {
+                    if d < near && i + 1 < smooth.count { continue next }
+                    if d >= near || kept.count == 1 { break }
                 }
-                // 右侧的弧和左侧的是同一段，换成直接穿过去；点重复一次，曲线才在那里拐成尖角
-                if once { right += [p.at + offset, p.at + offset, b, b] }
-                prevLeft = a
-                prevRight = b
-                if sharpNext { sharpBefore = true }
-                continue
+                kept.removeLast()
             }
-            sharpBefore = false
-            if isLast {
-                let offset = across(p.vector) * radius
-                left.append(p.at - offset)
-                right.append(p.at + offset)
-                continue
+            kept.append(knot)
+        }
+        return round(kept, cut)
+    }
+
+    /// 从 knot 往 normal 方向撑开，再转过 sweep 弧度，一路上的点（含两头）。
+    static func arc(_ out: inout [Point], _ knot: Knot, _ normal: Point, _ sweep: Double) {
+        let steps = max(1, Int((abs(sweep) / turnStep - 1e-9).rounded(.up)))
+        for k in 0...steps {
+            let c = cos(sweep * Double(k) / Double(steps)), s = sin(sweep * Double(k) / Double(steps))
+            let to = Point(normal.x * c - normal.y * s, normal.x * s + normal.y * c)
+            out.append(knot.at + to * knot.radius)
+        }
+    }
+
+    /// 圆笔尖沿 path 扫过的轮廓。
+    static func round(_ path: [Knot], _ cut: Int) -> [Point] {
+        let n = path.count
+        var left = [Point]()
+        if n == 1 {
+            arc(&left, path[0], Point(1, 0), .pi * 2)
+            return left
+        }
+        var length = [Double](), side = [Point]() // 每一段往左撑开的方向
+        for i in 0..<(n - 1) {
+            let d = path[i + 1].at - path[i].at
+            length.append((d.x * d.x + d.y * d.y).squareRoot())
+            side.append(Point(-d.y / length[i], d.x / length[i]))
+        }
+        let turnCos = cos(turnStep)
+        var mean = [side[0]], split = [false]
+        for i in 1..<max(1, n - 1) {
+            let a = side[i - 1], b = side[i], sum = a + b
+            split.append(a.x * b.x + a.y * b.y < turnCos)
+            let m = (sum.x * sum.x + sum.y * sum.y).squareRoot()
+            mean.append(sum / (m == 0 ? 1 : m))
+        }
+        mean.append(side[n - 2])
+        split.append(false)
+        // 撑出去的点往回走的那几段，两头都改成各撑各的
+        var again = true
+        while again {
+            again = false
+            for i in 0..<(n - 1) {
+                func along(_ at: Int) -> Double {
+                    split[at] ? 0 : (mean[at].x * side[i].y - mean[at].y * side[i].x) * path[at].radius
+                }
+                let slip = along(i + 1) - along(i)
+                if length[i] - abs(slip) > 1e-9 { continue }
+                for at in [i, i + 1] where at != 0 && at != n - 1 && !split[at] {
+                    split[at] = true
+                    again = true
+                }
             }
-            let offset = across(next + (p.vector - next) * ahead) * radius
-            let a = p.at - offset
-            if i <= 1 || dot(prevLeft - a, prevLeft - a) > gap {
-                left.append(a)
-                prevLeft = a
-            }
-            let b = p.at + offset
-            if i <= 1 || dot(prevRight - b, prevRight - b) > gap {
-                right.append(b)
-                prevRight = b
-            }
-            prevVector = p.vector
         }
 
-        if pts.count == 1 {
-            // 所有采样都在同一处：画一个圆点
-            let start = first.at + across(Point(-1, -1)) / hypot(1, 1) * -(firstRadius ?? radius)
-            var dotPoints = [Point](), t = 1.0 / 13
-            while t <= 1 {
-                dotPoints.append(turn(start, around: first.at, by: pi * 2 * t))
-                t += 1.0 / 13
+        var right = [Point]()
+        for i in 0..<n {
+            let at = path[i].at, r = path[i].radius
+            guard split[i] else {
+                left.append(at + mean[i] * r)
+                right.append(at - mean[i] * r)
+                continue
             }
-            return (dotPoints, nil)
+            let a = side[i - 1], b = side[i]
+            let turn = atan2(a.x * b.y - a.y * b.x, a.x * b.x + a.y * b.y)
+            let sign: Double = turn > 0 ? 1 : -1
+            let inner = [at + a * r * sign, at, at, at + b * r * sign]
+            if turn > 0 {
+                left += inner
+                arc(&right, path[i], -a, turn)
+            } else {
+                right += inner
+                arc(&left, path[i], a, turn)
+            }
         }
 
-        if capEnd {
-            let start = last.at + across(-last.vector) * radius
-            var t = 1.0 / 29
-            while t < (once ? 1.0 / 3 : 1) {
-                left.append(turn(start, around: last.at, by: pi * 3 * t))
-                t += 1.0 / 29
-            }
-        } else {
-            let side = across(-last.vector) * radius
-            left += [last.at + side, last.at + side * 0.99, last.at - side * 0.99, last.at - side]
+        func cap(_ knot: Knot, _ flat: Bool, _ from: Point) {
+            if !flat { return arc(&left, knot, from, -.pi) }
+            let corner = from * knot.radius
+            left += [knot.at + corner, knot.at + corner, knot.at - corner, knot.at - corner]
         }
-        // 起笔的帽子要用两侧的第一个点，先记下来
-        let firstLeft = left[0], firstRight = right[0]
+        cap(path[n - 1], cut & 2 != 0, side[n - 2])
         left += right.reversed()
-        if capStart {
-            var t = 1.0 / 13
-            while t <= 1 {
-                left.append(turn(firstRight, around: first.at, by: pi * t))
-                t += 1.0 / 13
-            }
-        } else {
-            let corners = firstLeft - firstRight
-            left += [first.at - corners * 0.5, first.at - corners * 0.51, first.at + corners * 0.51, first.at + corners * 0.5]
-        }
-        return (left, capEnd ? (last.at, radius) : nil)
+        cap(path[0], cut & 1 != 0, -side[0])
+        return left
     }
 }

@@ -16,30 +16,47 @@ public struct Cells: Equatable {
     mutating func add(_ other: Cells) { bits |= other.bits }
 }
 
-/// 一笔排在第几遍、用覆盖率图的哪个通道。
+/// 要画的一份：占哪些格子、要几个通道。reads 的要先看底下是什么颜色（荧光笔），底下的得在前一遍画完。
+public struct Item {
+    public var cells: Cells
+    public var channels: Int
+    public var reads: Bool
+
+    public init(_ cells: Cells, channels: Int = 1, reads: Bool = false) {
+        (self.cells, self.channels, self.reads) = (cells, channels, reads)
+    }
+}
+
+/// 排在第几遍、用覆盖率图的哪几个通道。
 public struct Slot: Equatable {
     public var pass: Int
-    public var channel: Int
+    public var channels: [Int]
 }
 
 /// 一遍里能一起画哪些笔。
 ///
 /// 每一笔要先把覆盖率加进一张图，再按它上色。覆盖率图有四个通道：碰不到的几笔可以用同一个通道，
-/// 碰得到的用不同的通道，四个都占了就换下一遍。上色按原来的先后，所以叠在一起的顺序不变。
+/// 碰得到的用不同的通道，不够了就换下一遍。上色按原来的先后，所以叠在一起的顺序不变。
 public enum Passes {
-    public static func plan(_ strokes: [Cells]) -> [Slot] {
+    /// 一份最多几个通道
+    public static let channels = 4
+
+    public static func plan(_ items: [Item]) -> [Slot] {
         var used: [[Cells]] = []
-        return strokes.map { cells in
+        return items.map { item in
             // 最后一遍有碰得到的笔，就不能排到它前面去
-            var pass = used.lastIndex { channels in channels.contains { $0.meets(cells) } } ?? 0
-            if pass < used.count, let free = used[pass].firstIndex(where: { !$0.meets(cells) }) {
-                used[pass][free].add(cells)
-                return Slot(pass: pass, channel: free)
+            let last = used.lastIndex { channels in channels.contains { $0.meets(item.cells) } }
+            var pass = last ?? 0
+            if item.reads, last != nil { pass += 1 }
+            func free(_ pass: Int) -> [Int] {
+                pass < used.count ? used[pass].indices.filter { !used[pass][$0].meets(item.cells) } : Array(0..<channels)
             }
-            if pass < used.count { pass += 1 }
-            if pass == used.count { used.append(Array(repeating: Cells(), count: 4)) }
-            used[pass][0].add(cells)
-            return Slot(pass: pass, channel: 0)
+            // 从 pass 往后都碰不到，或者正好是碰得到的最后一遍；通道不够只会发生在后一种
+            if free(pass).count < item.channels { pass += 1 }
+            if pass == used.count { used.append(Array(repeating: Cells(), count: channels)) }
+            let slot = Slot(pass: pass, channels: Array(free(pass).prefix(item.channels)))
+            for channel in slot.channels { used[pass][channel].add(item.cells) }
+            return slot
         }
     }
 }
