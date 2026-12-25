@@ -94,10 +94,9 @@ func run() throws {
         let n = Double(i * 2)
         pen.move(sample(n - 1), view: canvas.view)
         pen.move(sample(n), view: canvas.view)
-        let start = Date()
         canvas.writing = pen.shown(predicted: [sample(n + 1), sample(n + 2), sample(n + 3)], view: canvas.view)
         let t = try screen.frame()
-        times.append((min(-start.timeIntervalSinceNow, t.cpu), t.gpu))
+        times.append((t.cpu, t.gpu))
     }
     print("  写一笔长线 120 帧：主线程 \(milliseconds(times.map(\.cpu)))；显卡 \(milliseconds(times.map(\.gpu)))")
     try screen.picture().write(to: out.appendingPathComponent("writing.png"))
