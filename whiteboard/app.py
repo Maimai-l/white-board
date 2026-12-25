@@ -691,7 +691,6 @@ def run(
 
                 about = appmenu.about_options(__version__, running_build(), RELEASES_URL, str(resources.log_path()))
                 AppHelper.callAfter(appmenu.tidy_app_menu, about)
-                AppHelper.callAfter(appmenu.gray_out, appmenu.RESTORE, api._can_restore)
         except Exception:  # noqa: BLE001 - 菜单和更新器出错不能让白板打不开
             log.exception("app._on_started：菜单或更新器没有准备好")
         if not ready:
@@ -701,6 +700,7 @@ def run(
 
             windowcheck.run(page, window, check)
 
+    appmenu.gray_out({appmenu.RESTORE: api._can_restore})
     try:
         webview.start(
             _on_started,

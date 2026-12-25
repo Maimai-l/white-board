@@ -187,65 +187,41 @@ def tidy_app_menu(about: Dict[str, Any]) -> bool:
         return False
 
 
-# NSMenuItem 不留住自己的 target
-_targets: List[Any] = []
-
-
-def gray_out(title: str, enabled: Callable[[], bool]) -> bool:
-    """在主线程调用：标题是 ``title`` 的菜单项，``enabled()`` 是假的时候变灰。
+def gray_out(rules: Dict[str, Callable[[], bool]]) -> bool:
+    """在 ``webview.start`` 之前调用：``{菜单项的标题: 能不能点}``，不能点的时候是灰的。
 
     系统每次打开菜单都会问菜单项的 target 能不能点（``validateMenuItem:``），所以不用盯着什么时候变。pywebview 的 target
-    不是真正的 Objective-C 对象，答不了，这里换一个，点了照样交给它。出错只记日志：不变灰，点了什么也不做。
+    （``cocoa.menu_handler``）不是真正的 Objective-C 对象，答不了，这里换成一个答得了的。只改建好的菜单项不行：窗口第一次
+    到最前面时 pywebview 会把整个菜单重建一遍。出错只记日志：不变灰，点了什么也不做。
     """
     if sys.platform != "darwin":
         return False
     try:
-        import AppKit
-
-        item = _find_item(AppKit.NSApp.mainMenu(), title)
-        if item is None:
-            log.warning("appmenu.gray_out：菜单里没有 %s", title)
-            return False
-        target = _gray_target().alloc().init()
-        target.enabled, target.original = enabled, item.target()
-        _targets.append(target)
-        item.setTarget_(target)
-        return True
-    except Exception:  # noqa: BLE001 - 同上
-        log.exception("appmenu.gray_out：%s 不能变灰", title)
-        return False
-
-
-def _find_item(menu: Any, title: str) -> Any:
-    for index in range(menu.numberOfItems()):
-        item = menu.itemAtIndex_(index)
-        found = item if str(item.title() or "") == title else item.submenu() and _find_item(item.submenu(), title)
-        if found:
-            return found
-    return None
-
-
-def _gray_target() -> Any:
-    """Objective-C 的类一个名字只能建一次。"""
-    global _GrayTarget
-    if _GrayTarget is None:
         import objc
         from Foundation import NSObject
+        from webview.platforms import cocoa
 
-        class WhiteboardMenuTarget(NSObject):
+        original = cocoa.menu_handler
+
+        class WhiteboardMenuHandler(NSObject):
             def handleMenuAction_(self, sender):  # noqa: N802 - Objective-C 方法名
-                self.original.handleMenuAction_(sender)
+                original.handleMenuAction_(sender)
 
             @objc.typedSelector(b"Z@:@")
-            def validateMenuItem_(self, _item):  # noqa: N802
+            def validateMenuItem_(self, item):  # noqa: N802
                 try:
-                    return bool(self.enabled())
+                    allowed = rules.get(str(item.title() or ""))
+                    return allowed is None or bool(allowed())
                 except Exception:  # noqa: BLE001 - 问不到就先不能点
                     log.exception("appmenu.validateMenuItem_：问不到能不能点")
                     return False
 
-        _GrayTarget = WhiteboardMenuTarget
-    return _GrayTarget
+            @objc.python_method
+            def register_action(self, action_id, action):
+                original.register_action(action_id, action)
 
-
-_GrayTarget: Any = None
+        cocoa.menu_handler = WhiteboardMenuHandler.alloc().init()
+        return True
+    except Exception:  # noqa: BLE001 - 同上
+        log.exception("appmenu.gray_out：菜单项不能变灰")
+        return False
