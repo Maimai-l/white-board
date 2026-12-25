@@ -3,27 +3,19 @@
 // 不碰 DOM、不碰网络，pad.js 的 updateStrokes 用这里算出来的新笔画发 update 操作。
 // 笔画格式见 docs/format.md：p 是 [x, y, 压力, …]，遮罩 m 是 [[半径, x0, y0, x1, y1, …], …]。
 
-import { isText, textBBox } from "./text.js";
+import { kindOf } from "./kinds.js";
 
-// 和服务端 models.py 的 MIN_WIDTH、MAX_WIDTH 一致：缩放之后的笔宽要落在服务端认的范围里
-export const MIN_WIDTH = 0.5;
-export const MAX_WIDTH = 96;
-// 和 models.py 的 MIN_FONT_SIZE、MAX_FONT_SIZE 一致
-export const MIN_FONT_SIZE = 1;
-export const MAX_FONT_SIZE = 4000;
-// 和 models.py 的 MIN_LINE_SPACING、MAX_LINE_SPACING 一致
-const MIN_LINE_SPACING = 1;
-const MAX_LINE_SPACING = 20000;
 // 一笔有多少比例的点落在圈里才算选中
 export const PICK_FRACTION = 0.5;
 
 /**
- * 算几何用的点列。笔画就是它自己；文字框只存了两个角，这里换成整个框（含往下长出来的部分）的
+ * 算几何用的点列。笔迹就是它自己；文字框这样只存了两个角的，换成整个外框（含往下长出来的部分）的
  * 四角、四边中点和中心，套索圈住框的一半以上才算选中，外框和轮廓也按整个框算。
  */
 export function shapeOf(stroke) {
-  if (!isText(stroke)) return stroke;
-  const b = textBBox(stroke);
+  const kind = kindOf(stroke);
+  if (kind.traced) return stroke;
+  const b = kind.box(stroke);
   const mx = (b.x0 + b.x1) / 2;
   const my = (b.y0 + b.y1) / 2;
   const p = [b.x0, b.y0, 0, mx, b.y0, 0, b.x1, b.y0, 0, b.x1, my, 0, b.x1, b.y1, 0, mx, b.y1, 0, b.x0, b.y1, 0, b.x0, my, 0, mx, my, 0];
@@ -92,7 +84,7 @@ export function dropCache(stroke) {
 
 /**
  * 平移、缩放一笔：先以 (ox, oy) 为中心缩放 ``scale`` 倍，再平移 (dx, dy)。返回新笔画，原笔画不动。
- * 笔宽和遮罩的半径跟着缩放（拉大一块，线也一起变粗），压力不变；笔宽夹在服务端认的范围里。
+ * 笔宽、字号这些各种内容自己的大小（kinds.js 的 resize）和遮罩的半径跟着缩放，拉大一块，线也一起变粗；压力不变。
  */
 export function transformStroke(stroke, { dx = 0, dy = 0, scale = 1, ox = 0, oy = 0 } = {}) {
   const mapX = (x) => ox + (x - ox) * scale + dx;
@@ -102,13 +94,8 @@ export function transformStroke(stroke, { dx = 0, dy = 0, scale = 1, ox = 0, oy 
     p[i] = mapX(p[i]);
     p[i + 1] = mapY(p[i + 1]);
   }
-  const next = { ...stroke, p, w: Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, (stroke.w || 3) * scale)) };
-  if (isText(stroke)) {
-    // 文字框整体缩放：框和字一起变，分行不变（br 原样保留）。字号夹在服务端认的范围里
-    next.w = stroke.w;
-    next.fs = Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, (stroke.fs || 18) * scale));
-    if (stroke.lh) next.lh = Math.min(MAX_LINE_SPACING, Math.max(MIN_LINE_SPACING, stroke.lh * scale));
-  }
+  const next = { ...stroke, p };
+  kindOf(stroke).resize(next, stroke, scale);
   dropCache(next);
   if (stroke.m) {
     next.m = stroke.m.map((chain) => {

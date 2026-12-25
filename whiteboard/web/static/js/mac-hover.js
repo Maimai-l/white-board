@@ -3,8 +3,9 @@
 //
 // 只管画和指针的样子，点下去做什么在 lasso.js 和 text-tool.js。触摸设备不用这里的东西。
 
-import { textBBox, isText } from "/inksync/text.js";
-import { maskCovers, strokeHit } from "/inksync/stroke.js";
+import { kindOf } from "/inksync/kinds.js";
+import { isText } from "/inksync/text.js";
+import { maskCovers, strokeBBox, strokeHit } from "/inksync/stroke.js";
 
 const SVG = "http://www.w3.org/2000/svg";
 // 光晕比笔迹宽多少（屏幕像素，两边加起来）
@@ -14,7 +15,7 @@ const NEAR_PX = 6;
 const EDGE_CURSOR = { nw: "nwse-resize", se: "nwse-resize", ne: "nesw-resize", sw: "nesw-resize", e: "ew-resize", w: "ew-resize" };
 
 /**
- * 世界坐标 (x, y) 指着哪一笔。正压着的笔迹最先，然后是文字框，再是离得很近的笔迹，荧光笔排最后
+ * 世界坐标 (x, y) 指着哪一笔。正压着的笔迹最先，然后是文字框这样按外框算的，再是离得很近的笔迹，荧光笔排最后
  * （它又宽又常常垫在字下面，排前面就点不到上面的字了）。同一档里取最上面的。被橡皮擦掉的地方不算。
  */
 export function pickAt(state, x, y, scale, { ink = true, text = true } = {}) {
@@ -23,9 +24,9 @@ export function pickAt(state, x, y, scale, { ink = true, text = true } = {}) {
   let bestRank = 9;
   for (const stroke of state.near(x, y, x, y, reach)) {
     let rank = 9;
-    if (isText(stroke)) {
-      if (!text) continue;
-      const b = textBBox(stroke);
+    if (!kindOf(stroke).traced) {
+      if (!(isText(stroke) ? text : ink)) continue;
+      const b = strokeBBox(stroke);
       if (x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1) rank = 1;
     } else if (ink && strokeHit(stroke, x, y, reach)) {
       rank = stroke.tool === "highlighter" ? 3 : strokeHit(stroke, x, y, 1 / scale) ? 0 : 2;
@@ -146,9 +147,9 @@ export class MacHover {
     const { scale } = this.app.viewport;
     const [ox, oy] = this.lasso.toClient(0, 0);
     const ring = this.ring;
-    const boxed = isText(stroke);
+    const boxed = !kindOf(stroke).traced;
     if (boxed) {
-      const b = textBBox(stroke);
+      const b = strokeBBox(stroke);
       ring.setAttribute("d", `M${b.x0} ${b.y0}H${b.x1}V${b.y1}H${b.x0}Z`);
     } else {
       ring.setAttribute("d", centreLine(stroke));

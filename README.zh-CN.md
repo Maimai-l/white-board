@@ -724,6 +724,7 @@ packages/inksync/   同步组件，可单独安装（接口见其 README）
     policy.py   Principal、Policy、新建速率限制
     codec.py    点数据的量化、增量编码与 varint 编码
     models.py   元数据 v2、笔画与操作的校验
+    kinds.py    内容种类（笔迹、文字）：各自的校验、存盘的字段
     netinfo.py  .local 主机名、局域网地址、Bonjour 注册
     web/        手写板前端（原生 ES Module，无构建步骤）
       inkpad.js                    对外入口 createInkPad
@@ -734,6 +735,7 @@ packages/inksync/   同步组件，可单独安装（接口见其 README）
       ruler.js、input-ruler.js     尺子的几何；哪些手指拖尺子、沿尺边画线
       shape.js、shape-fit.js、     形状识别：停顿和直线；其余图形的拟合；
         input-shape.js             什么时候判、拖动、合成箭头
+      kinds.js                     内容种类（笔迹、文字）：怎么画、挪、擦、发送
       stroke.js、boardstate.js、   几何、层叠顺序与空间索引、
         renderer.js、layers.js、   渲染、图片层、
         net.js、cache.js……         同步、本地缓存、导出
@@ -764,6 +766,7 @@ whiteboard/
   pagecontent.py  检查 PDF 页面的内容流有没有收尾，笔迹才能接在后面
   emoji.py      导出时画彩色表情，只在 Mac 上
   textpdf.py    将文字框写为 PDF 中能选中的文字
+  contentkinds.py  内容种类：各自怎么导出；新的种类在这里登记
   inkraster.py  将笔迹画进图片（PNG 导出、图片原件）
   pagination.py 导出用的自动分页
   export.py     分页导出：选中的页导出为 PDF、PNG 压缩包或单张 PNG
