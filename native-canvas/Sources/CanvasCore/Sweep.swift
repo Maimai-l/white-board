@@ -122,6 +122,7 @@ enum Sweep {
 
     /// 是不是形状识别画出来的一笔：one 只涂一层，even 用圆笔尖。
     static func drawn(_ p: [InkPoint]) -> (one: Bool, even: Bool) {
+        if p.allSatisfy({ $0 == p[0] }) { return (false, false) } // 所有点都一样的是手点的一个点
         var one = false, even = p.count > 3
         for i in 1..<max(1, p.count) {
             if p[i].pressure != p[0].pressure { return (false, false) }
