@@ -53,17 +53,25 @@ export function kindOf(stroke) {
 
 const empty = (value) => (Array.isArray(value) ? !value.length : !value && value !== "");
 
-/** 发送、存本机要带的可选字段：``[名字, 值]``，空的不算。数组是抄出来的（橡皮会原地改遮罩）。 */
-export function extrasOf(stroke) {
-  const out = [];
+/** 把发送、存本机要带的可选字段抄进 out，空的不抄。数组另抄一份（橡皮会原地改遮罩）。 */
+export function copyExtras(out, stroke) {
   const kind = kindOf(stroke);
-  const keys = kind.unknown ? ["cut", "m", ...ownFields(stroke)] : kind.fields;
-  for (const key of [...keys, ...COMMON]) {
-    const value = stroke[key];
-    if (kind.unknown ? value === undefined : empty(value)) continue;
-    out.push([key, Array.isArray(value) ? value.map((v) => (Array.isArray(v) ? v.slice() : v)) : value]);
+  if (kind.unknown) {
+    for (const key of ownFields(stroke)) out[key] = stroke[key]; // 空的也是它自己的，留着
+    copyFields(out, stroke, byTool.get("pen").fields);
+  } else {
+    copyFields(out, stroke, kind.fields);
   }
+  if (COMMON.length) copyFields(out, stroke, COMMON);
   return out;
+}
+
+function copyFields(out, stroke, keys) {
+  for (let i = 0; i < keys.length; i++) {
+    const value = stroke[keys[i]];
+    if (empty(value)) continue;
+    out[keys[i]] = Array.isArray(value) ? value.map((v) => (Array.isArray(v) ? v.slice() : v)) : value;
+  }
 }
 
 function same(a, b) {
@@ -73,7 +81,7 @@ function same(a, b) {
 
 /** 两份的可选字段是不是一样。两份是同一种。 */
 export function sameExtras(a, b) {
-  if (kindOf(a).unknown) return JSON.stringify(extrasOf(a)) === JSON.stringify(extrasOf(b));
+  if (kindOf(a).unknown) return JSON.stringify(copyExtras({}, a)) === JSON.stringify(copyExtras({}, b));
   return kindOf(a).fields.every((key) => same(a[key], b[key])) && COMMON.every((key) => same(a[key], b[key]));
 }
 

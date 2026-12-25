@@ -1,6 +1,6 @@
 // 通用小工具。
 
-import { extrasOf } from "./kinds.js";
+import { copyExtras } from "./kinds.js";
 
 export const TAU = Math.PI * 2;
 
@@ -50,8 +50,7 @@ export function plainStroke(stroke) {
     dev: stroke.dev,
   };
   // 空的不带：没被橡皮动过的笔画，省得每一笔都多一个 0 和一个空数组
-  for (const [key, value] of extrasOf(stroke)) plain[key] = value;
-  return plain;
+  return copyExtras(plain, stroke);
 }
 
 /**
