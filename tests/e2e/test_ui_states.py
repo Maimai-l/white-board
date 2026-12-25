@@ -426,6 +426,7 @@ def test_mac_picture_states(browser, server, size_name):
         " __t.lookAt(x, y + 330, 0.9); }"
     )
     tour = Tour(page, size_name)
+    settle(page)  # 窗口刚变小，画面还没跟上时放下的位置会偏
     drop(page, lecture_picture(), w / 2, h / 2)
     picture = placed(page)
     page.wait_for_selector("#ui .picture-layer .selection-box", state="attached")

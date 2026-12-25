@@ -2,7 +2,68 @@
 
 This file lists the notable changes to the board app and to inksync. The section of a version is used as its GitHub release notes and is shown in the in-app update dialog. Entries follow [docs/changelog-style.md](docs/changelog-style.md).
 
-## 1.3.6 (unreleased)
+## 1.3.6 (2026-12-25)
+
+Pictures can be placed on a page, written on, grouped and locked. Shape recognition covers more shapes.
+
+### Upgrade notes
+
+- Boards: Version 1.3.5 and earlier open a board with pictures read-only. If it is edited there anyway, its groups and locks are lost.
+- Text: Version 1.3.3 and earlier show text on answer lines with their own line spacing, and discard the spacing when they save the board. The text itself is kept.
+
+### Added
+
+- Boards: Pictures can be placed on a page and written on. On the Mac, paste them with Command-V or drop them on the page. On the iPad, touch and hold the page.
+- Boards: Placed pictures can be moved, scaled, cropped and rotated. They align with the middle of the page, its margins and other pictures.
+- Boards: Ink written on a picture forms a group with it. The ink moves, scales, turns and is deleted together with the picture.
+- Boards: Pictures, ink and text boxes can be grouped and ungrouped. On the Mac, press Command-G and Shift-Command-G.
+- Boards: Pictures and groups can be locked. Locked content cannot be selected or erased. To unlock it, right-click it on the Mac, or touch and hold it on the iPad.
+- Text: Text typed on the answer lines of a PDF sits on the lines. Return or a full line continues on the next line. Lines of tables and lines on scanned pages are not recognized.
+- Ink: Shape recognition also turns a stroke that ends with a pause into a clean arrow, circle, ellipse, rectangle, triangle or quadrilateral.
+- Ink: A V, two barbs or a small triangle drawn at the end of a straightened line turns it into an arrow as soon as the pen lifts.
+- Ink: Before the pen lifts, moving it resizes a recognized shape or moves the end of a line or arrow.
+
+### Changed
+
+- Text: Every ruled answer line is a separate field on an iPad while it is being edited, so handwriting lands on the line it was written on. The answer is still stored as one text box.
+- Mac: Dropping a picture on an open board places it on the page. With the library open, it still creates a new board.
+- iPad: The menu that opens after touching and holding the page has icons and no longer opens under the finger.
+- Ink: Selected ink has a solid blue frame, and each selected stroke is traced in light blue. Ink inside the frame that is not selected has no tracing. The iPad and the Mac look the same.
+- Ink: Dragging anywhere inside the frame moves the selection, including the empty areas between the strokes.
+- iPad: The dark strip for selected ink is a light bar with icons and names: Cut, Copy, Duplicate, Delete and More. It is below the selection, or above or inside it when there is no room.
+- iPad: The Paste button that appears on empty paper is light instead of dark.
+- Ink: Shape recognition straightens a line even when the pen hooks back slightly at either end.
+- Ink: Shape recognition sets nearly horizontal and vertical lines upright and draws them with an even width.
+- Library: New Board lists the same three items on the iPad and the Mac, in the same order and with the same icons: board, note, and import of a PDF or an image.
+- Library: Board cards no longer show an icon for the kind of board. VoiceOver reads the kind, and the list on the Mac still has a column for it.
+- Interface: The iPad and the Mac draw the same icon for the same function. Several icons on the iPad and on other tablets have slightly different outlines.
+
+### Fixed
+
+- Mac: The buttons beside the address and the connected devices were slightly out of line with each other.
+- Ink: After the pixel eraser passed over a text box, ink moved under that text box appeared partly erased.
+- Boards: Content from a later version is no longer shown as a line or lost when a read-only board is edited anyway. It stays hidden and is kept in the file.
+- Mac: After copying the address, the button could fail to say so, or change back at once, when a device connected.
+- Text: Editing a saved answer on an iPad starts on the tapped line instead of the last one.
+- Text: Dragging selected words out of place no longer deletes them.
+- Text: A long text without line breaks stopped the page for up to several seconds each time it was laid out, for example after typing, resizing or opening the board.
+- Boards: Handwriting or a text box that was being dragged while another device inserted or deleted a page above it moved to a different page. It now stays on its own page.
+- Boards: Dragging the page slowly while it was still being drawn could send it gliding far away on release.
+- Mac: A panel opened right after choosing a tool appeared too close to the tool options.
+- Ink: Where strokes cross, the later one stays on top after you erase a stroke or scroll the board.
+- Library: On iPad, the menu that opens after touching and holding a board started about 14 points to the left of its intended position.
+- Library: On iPad, a menu item with an open submenu was not highlighted.
+- Library: On the Mac, a submenu opened right after its menu appeared a few points away from its item.
+- Mac: Panels, the export, import, confirmation and feedback dialogs, and a Library that had just been opened disappeared at once instead of fading out when closed.
+- Library: On the iPad, the sidebar covered the whole Library after the app changed from full screen to a narrow split view, and the boards were not visible.
+- Documents: In the import dialog, pressing Return with the keyboard focus on Cancel, Deselect All or a page imported the document.
+- Documents: Moving through the page field of the import dialog with Tab cleared the selected pages.
+- Mac: Pressing Tab in a dialog could move the keyboard focus to the controls behind it.
+- Boards: Edit anyway was offered for a board whose file was missing or could not be opened, and choosing it had no effect.
+- Sync: When both strokes and a clear made offline were refused after the Mac had changed boards, the message that the original board was not cleared did not appear.
+- Export: Exporting a PDF board works again when the app is started from source, where it had failed since November.
+- Export: A stroke that crossed the end of a page, such as a long margin line or a brace, lost everything below that page.
+- Export: Beside a line that runs over several pages, a page could be cut through the writing instead of between two lines.
 
 ## 1.3.5 (2026-12-25)
 
