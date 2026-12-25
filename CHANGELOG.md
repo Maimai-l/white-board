@@ -2,7 +2,23 @@
 
 This file lists the notable changes to the board app and to inksync. The section of a version is used as its GitHub release notes and is shown in the in-app update dialog. Entries follow [docs/changelog-style.md](docs/changelog-style.md).
 
-## 1.3.5 (unreleased)
+## 1.3.6 (unreleased)
+
+## 1.3.5 (2026-12-25)
+
+This version restores the smooth ink of 1.3.2 for the pen and the marker.
+
+### Upgrade notes
+
+- Ink: Existing boards are shown and exported with the restored pen and marker. The saved strokes are not changed.
+
+### Fixed
+
+- Ink: Letters and tick marks written quickly in Safari on the iPad consisted of straight pieces instead of curves (since 1.3.3).
+- Ink: The outer side of tight bends was thinner than the rest of the stroke (1.3.2 and earlier).
+- Ink: A light, short stroke of only two points was drawn at full width (1.3.2 and earlier).
+- Ink: Very fast back-and-forth strokes could twist and break at the turns (1.3.2 and earlier).
+- Eraser: Tapping the ink of a quickly written curve could fail to erase it (1.3.2 and earlier).
 
 ## 1.3.4 (2026-12-25)
 
