@@ -34,8 +34,8 @@ function sendWatched(url, { body, signal, moved }) {
       const { status, responseText } = request;
       ok({ ok: status >= 200 && status < 300, status, text: async () => responseText, json: async () => JSON.parse(responseText) });
     };
-    request.onerror = () => fail(new TypeError("图片没传出去"));
-    request.onabort = () => fail(new DOMException("没有动静，不等了", "AbortError"));
+    request.onerror = () => fail(new TypeError("upload failed"));
+    request.onabort = () => fail(new DOMException("upload gave no progress", "AbortError"));
     signal.addEventListener("abort", () => request.abort());
     request.send(body);
   });
