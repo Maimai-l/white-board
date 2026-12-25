@@ -85,6 +85,24 @@ def test_a_panel_hangs_right_under_its_button(browser, server, button, panel, wi
     )
 
 
+def test_a_panel_opened_while_the_options_come_in_keeps_its_distance(browser, server):
+    """选项条还在长出来的时候就点开面板：面板照它停下来的位置放，不贴上去。"""
+    mac = native_mac(browser, server.port)
+    mac.set_viewport_size({"width": 760, "height": 620})
+    mac.add_style_tag(content="#props.strip.enter { animation-duration: 60s !important; }")
+    mac.click('#topbar button[aria-label="选择"]')
+    mac.click('#topbar button[aria-label="钢笔"]')
+    mac.wait_for_selector("#props:not([hidden])")
+    mac.click("#status")
+    mac.wait_for_selector(".panel-connect")
+    # 选项条停下来以后面板可能再摆一次，所以先记下它开出来时在哪
+    left, top = mac.locator(".panel-connect").evaluate("(n) => [n.offsetLeft, n.offsetTop]")
+    mac.evaluate("() => document.getAnimations().forEach((a) => a.finish())")
+    strip = box(mac, "#props")
+    assert left < strip["x"] + strip["width"], "窗口没有窄到会碰上，这条测试白测了"
+    assert top - (strip["y"] + strip["height"]) == pytest.approx(8, abs=0.6)
+
+
 @pytest.mark.parametrize("theme,raised", [("light", (255, 255, 255)), ("dark", (47, 47, 50))])
 def test_panels_and_the_zoom_menu_are_solid(browser, server, theme, raised):
     """底是实色，白板上的字和格子透不上来；深色外观是比顶栏亮一点的灰。"""

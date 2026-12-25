@@ -97,8 +97,10 @@ const methods = {
     let top = box.bottom + 10;
     // 工具下面浮着选项条：窗口窄的时候面板横向会碰到它，那就从选项条下沿开，不压住它
     const strip = this.root.querySelector("#props:not([hidden])");
-    const t = strip && strip.getBoundingClientRect();
-    if (t && t.width && left < t.right + 8 && left + width > t.left - 8) top = Math.max(top, t.bottom + 8);
+    // 量它停下来的位置：正在长出来的时候 getBoundingClientRect 是动画走到一半的
+    if (strip && left < strip.offsetLeft + strip.offsetWidth + 8 && left + width > strip.offsetLeft - 8) {
+      top = Math.max(top, strip.offsetTop + strip.offsetHeight + 8);
+    }
     node.style.left = `${left}px`;
     node.style.top = `${top}px`;
     // 放不下就在面板里滚，离窗口下边留 10 点

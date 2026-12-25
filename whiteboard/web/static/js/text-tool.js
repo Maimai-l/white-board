@@ -33,6 +33,7 @@ import { reportError, reportNote } from "/inksync/report.js";
 import { transformStroke } from "/inksync/selection.js";
 import { strokeBBox } from "/inksync/stroke.js";
 import { mergeBox, mergeText, sameBox } from "/inksync/textmerge.js";
+import { LocalPreview } from "./local-preview.js";
 import { SIZE_STEPS, TEXT_COLORS, TextFormatBar } from "./text-format.js";
 import { BoxEditor, shownBaseline } from "./text-editor.js";
 import { LineEditor, withParagraph } from "./text-lines.js";
@@ -117,6 +118,7 @@ export class TextTool {
     this.desk = !app.ui.touchDevice;
     this.active = false;
     this.drag = null;
+    this.held = new LocalPreview(app); // 挪着、改着大小的框原来的样子
     this.session = null;
     // Mac：在选项条上给下一个新框选好的字号、颜色；idle 是没有框时选项条显示的样子（null 表示要重算）
     this.next = {};
@@ -144,6 +146,7 @@ export class TextTool {
       this.renderSelection();
     });
     app.on("change", () => {
+      this.checkHeld();
       this.idleSoon();
       this.onBoardChange();
       this.renderLocks();
@@ -153,6 +156,7 @@ export class TextTool {
     // 别的设备换了白板：没同步完的字先写进原来那块
     app.on("leave", () => this.finish());
     app.on("synced", () => {
+      this.checkHeld();
       this.onBoardChange();
       // 断线时没取到的页，连上了再取
       if (this.marks) for (const [source, marks] of this.marks.pages) if (!marks) this.marks.pages.delete(source);
@@ -1268,6 +1272,7 @@ export class TextTool {
     const handle = selected ? this.handleAt(from[0], from[1], type) : null;
     if (handle) {
       this.drag = { mode: "resize", handle, from, type, moved: false, original: stripCache(selected) };
+      this.held.hold([selected.id]);
       return true;
     }
     const at = this.toWorld(from[0], from[1]);
@@ -1275,6 +1280,7 @@ export class TextTool {
     const target = this.desk && selected && !(hit && isText(hit)) && this.contains(selected, at) ? selected : hit;
     if (!target || !isText(target)) return false;
     this.drag = { mode: "press", from, type, start: at, moved: false, original: stripCache(target) };
+    this.held.hold([target.id]);
     if (this.desk && !this.lockedBy(target.id)) this.select(target.id);
     return true;
   }
@@ -1340,7 +1346,7 @@ export class TextTool {
     this.lastTap = null; // 拖过之后再点一下不算点两下
     if (!drag.moved || !drag.next) return;
     // 松手：先把本机的放回原样，再整个换成新的（发 update、记一步撤销）
-    this.app.state.update([{ ...drag.original }]);
+    this.held.restore();
     // 整个放大缩小的定宽框分行不变，不用重新量（量出来差一点点，行就断在别处了）
     const same = !drag.next.aw && drag.next.fs !== drag.original.fs;
     this.app.updateStrokes([same ? stripCache(drag.next) : withBreaks(drag.next)]);
@@ -1350,9 +1356,16 @@ export class TextTool {
   /** 拖动、改大小的过程中只改本机（不发、不记撤销），松手时一次发出去。 */
   preview(stroke) {
     if (!stroke) return;
-    this.app.state.update([{ ...stroke }]);
+    this.held.show([stroke]);
     this.app.renderer.requestFull();
     this.renderSelection();
+  }
+
+  /** 正挪着的框从外面变了（别的设备改了、前面插了一页）：以改了的为准，这一下不算。 */
+  checkHeld() {
+    if (!this.drag || !this.drag.original) return;
+    const { changed, gone } = this.held.disturbed();
+    if (changed.length || gone.length) this.drag = null;
   }
 
   /** 编辑中点了同一排的另一条横线（lineAt）：接着写，过不去就结束编辑。 */
@@ -1467,6 +1480,7 @@ export class TextTool {
         }
         if (this.input.fingerDraw || this.enabled === false) return;
         if (!this.active && this.app.lasso && this.app.lasso.hits(event.clientX, event.clientY, "touch")) return;
+        if (this.app.pictureTool.crop) return;
         tap = tap ? null : { id: event.pointerId, x: event.clientX, y: event.clientY, at: performance.now() };
       },
       true
@@ -1489,6 +1503,8 @@ export class TextTool {
         const line = this.lineAt(this.toWorld(x, y));
         if (line) this.writeLine(line);
         else if (this.session) this.finish();
+        // 点在图片上是选中图片（picture-tool.js），拿着文字工具也一样，不在上面放新框
+        else if (this.active && !this.textAt(...this.toWorld(x, y)) && this.app.pictureTool.at(x, y)) this.select(null);
         else this.tap(x, y);
       },
       true
@@ -1501,7 +1517,7 @@ export class TextTool {
     this.drag = null;
     this.hideDraft();
     if (drag && drag.original && drag.next) {
-      this.app.state.update([{ ...drag.original }]);
+      this.held.restore();
       this.app.renderer.requestFull();
       this.renderSelection();
     }
@@ -2040,7 +2056,10 @@ export class TextTool {
     if (this.selected) this.loadDocSizes();
     if (!this.selected) this.bar.closeMenu();
     // 同一时间只有一处选中：文字框的细框，或者选择工具的选区
-    else if (this.desk && this.app.lasso.selection) this.app.lasso.clear();
+    else {
+      this.app.pictureTool.select(null);
+      if (this.desk && this.app.lasso.selection) this.app.lasso.clear();
+    }
     this.renderSelection();
   }
 

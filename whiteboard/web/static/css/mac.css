@@ -281,6 +281,23 @@
 }
 .strip-note { padding: 0 3px 0 8px; font-size: 12px; color: var(--mac-text-2); font-variant-numeric: tabular-nums; }
 
+/* 裁剪图片时：名字、取消、完成 */
+.strip-name { padding: 0 7px 0 9px; color: var(--mac-text); }
+#props .strip-word {
+  height: 26px;
+  margin: 0 5px 0 0;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--mac-fill-2);
+  color: var(--mac-text);
+  font: inherit;
+  font-size: 12px;
+}
+#props .strip-word:last-child { margin-right: 2px; }
+#props .strip-word.is-main { background: var(--primary); color: #ffffff; }
+#props .strip-word:active { filter: brightness(.92); }
+
 /* 字号菜单：每一档用自己的大小写着「文字」，右边是数字 */
 .size-menu .menu { min-width: 168px; }
 .size-menu .menu-item.with-node { padding-top: 2px; padding-bottom: 2px; }

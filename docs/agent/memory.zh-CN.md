@@ -129,7 +129,8 @@ CLAUDE.md 写的是长期规则；这里记用户给的规则、踩过的坑、�
   原型的 `#review=0&w=1280&h=800&theme=light&state=pen` 这类地址能直接渲染每个状态，用来对照截图。
 - 反馈和日志（backlog 030）：设计稿 https://claude.ai/artifact/TCvGRdJyYVjzBHWPxdGS1s 已定，排在 031 之后；App 不存令牌，
   用 Mac 上已登录的 `git` / `gh` 推到 ops-exchange 的 `whiteboard-feedback` 分支并在 #1 上评论。
-- 在 PDF、图片页上粘贴图片（backlog 035）：设计稿已定，等 034 第 12 条；登记表要给「属于哪个组」「是否锁定」留通用字段。
+- 在 PDF、图片页上粘贴图片（backlog 035）：放图、选中、缩放、裁剪、吸附、旋转做好了；还差第 ④ 步分组和锁定。图片拖到
+  **打开着的**白板上是放到页上，拖进白板库才新建白板。真机要看的在发版检查表里。
 - iPad 尺寸的导出对话框：要先出设计稿。
 - iPad 拖动、翻页、缩放卡（backlog 028）：等用户真机感觉；还卡就做「画布比屏幕大一圈」。
 - 认 PDF 填写线（backlog 024）：先做原型量准确率，要用户提供真实的作业或讲义 PDF。

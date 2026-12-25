@@ -14,6 +14,8 @@
   改了这两样的不能这样代替）。
 - **CI 的浏览器测试在容器里跑**：环境变量只有列出来的才进得去，给 pytest 的设置用命令行参数。
 - **提交说明只能写英文**，推之前跑 `make checks`（含 ruff format --check）；不能 force push。
+  中途推送的提交也查，标题里的 `[skip ci]` 和「(work in progress)」都算进 72 个字符：`[skip ci]` 写在正文里。
+  035 第 3 步有三个标题超了，推上去就改不了，只能另开一条分支。
 - **e2e 的分片按 `tests/e2e/durations.json` 分**：新加测试文件要补进去，缺三个以上 `make fast` 会失败。
   重算用 CI 的数据，不用本机跑：从 `dev` 最近一次运行下载 `e2e-report-1` 到 `-3`，解压到 `reports/`，再 `make e2e-durations`。
 - **云端会话推不了标签**：`git push origin vX.Y.Z` 得到 403，git 最后还打印「Everything up-to-date」，看着像成功。

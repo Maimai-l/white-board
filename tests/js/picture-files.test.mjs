@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 
 import { PictureFiles, levelFor } from "../../packages/inksync/inksync/web/picture-files.js";
+import { spanOf, viewScale } from "../../packages/inksync/inksync/web/picture-shrink.js";
 import { PictureUploads } from "../../packages/inksync/inksync/web/picture-upload.js";
 import { sha256 } from "../../packages/inksync/inksync/web/sha256.js";
 
@@ -26,7 +27,7 @@ function shelf(size = [8000, 6000]) {
       },
       arrive() {
         const level = Number(new URL(url(this), "http://x").searchParams.get("w"));
-        const k = Math.min(1, level / Math.max(...size));
+        const k = viewScale(...size, level);
         [this.naturalWidth, this.naturalHeight] = size.map((side) => Math.round(side * k));
         this.onload();
       },
@@ -64,6 +65,35 @@ test("a picture smaller than the step is not fetched again when it is enlarged",
   await settle();
   assert.equal(files.get("a", 4000), asked[0]);
   assert.equal(asked.length, 1);
+});
+
+// 和 tests/test_pictures.py 里服务端的是同一张表
+test("the page and the server agree on the size of a view", () => {
+  for (const [size, span, scale] of [
+    [[8000, 6000], 1024, 0.128],
+    [[6000, 6000], 4096, 0.682667],
+    [[1170, 16000], 4096, 0.819856],
+    [[16000, 1170], 1280, 0.256205],
+    [[200, 50000], 4096, 0.32768],
+    [[400, 200], 4096, 1],
+  ]) {
+    assert.ok(Math.abs(viewScale(...size, span) - scale) < 1e-6, `${size} ${span}`);
+  }
+});
+
+test("a long screenshot is fetched wide enough for the screen, and only once when that is all there is", async () => {
+  const size = [1170, 16000];
+  const { files, asked, urls } = shelf(size);
+  const shown = (width) => files.get("a", (width / size[0]) * spanOf(...size)); // 屏幕上画成这么宽
+  shown(800);
+  assert.deepEqual(urls(), ["/api/pictures/a?w=4096"]);
+  asked[0].arrive();
+  await settle();
+  assert.ok(asked[0].naturalWidth >= 800, `只给了 ${asked[0].naturalWidth} 宽`);
+  shown(1170);
+  assert.equal(asked.length, 1);
+  shown(150);
+  assert.deepEqual(urls().slice(1), [], "手上有更清楚的，不用再取");
 });
 
 test("a picture that is not there yet is asked for again: when it arrives, after a while, after a reconnection", async () => {
@@ -265,6 +295,27 @@ test("a picture is written down before it is sent and forgotten only when the se
   assert.deepEqual(file, { src: (await sha256(PNG)).slice(0, 40), width: 40, height: 20 });
   assert.deepEqual(one.log, [`keep pic:${file.src.slice(0, 3)}`, "post 200", `forget pic:${file.src.slice(0, 3)}`, "use server copy"]);
   assert.equal(one.send.urls[0], `/api/pictures?client=me&src=${file.src}`);
+}));
+
+test("a device with no room for the picture says so once, and only while the picture has not arrived", quietly(async () => {
+  const unsaved = (one) => one.told.filter((note) => note.state === "unsaved").length;
+  const linked = device([], { room: false });
+  await linked.uploads.add(new Blob([PNG]));
+  await settle();
+  assert.equal(unsaved(linked), 0, "马上就传到了，不用说");
+  const offline = device([], { room: false, online: false });
+  await offline.uploads.add(new Blob([PNG]));
+  assert.equal(unsaved(offline), 1);
+  const refused = device([503, 503, 503], { room: false });
+  await refused.uploads.add(new Blob([PNG]));
+  await settle();
+  mock.timers.tick(2000);
+  await settle();
+  assert.equal(unsaved(refused), 1, "试一次就说一次的话太吵");
+  const kept = device([503]);
+  await kept.uploads.add(new Blob([PNG]));
+  await settle();
+  assert.equal(unsaved(kept), 0);
 }));
 
 test("a picture put down offline is sent after the connection returns, even by the next page", quietly(async () => {

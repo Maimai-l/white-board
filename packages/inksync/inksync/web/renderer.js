@@ -5,6 +5,7 @@
 
 import { ImageLayers, layerBox } from "./layers.js";
 import { pictureFiles } from "./picture-files.js";
+import { spanOf } from "./picture-shrink.js";
 import { isPicture, pictureScale } from "./pictures.js";
 import { Spare, drawUnder, sheetAt, splitUnder } from "./underlay.js";
 import { addMaskPath, drawStroke, inkBlend, maskBounds, strokeBBox } from "./stroke.js";
@@ -978,7 +979,7 @@ export class Renderer {
    */
   static picturesReady(state, { scale = 1, timeout = 3000 } = {}) {
     const shown = state.strokes.filter(isPicture);
-    const pixels = Math.max(0, ...shown.map((stroke) => pictureScale(stroke) * scale * Math.max(...stroke.size)));
+    const pixels = Math.max(0, ...shown.map((stroke) => pictureScale(stroke) * scale * spanOf(...stroke.size)));
     return pictureFiles.ready(shown.map((stroke) => stroke.src), pixels, timeout);
   }
 
