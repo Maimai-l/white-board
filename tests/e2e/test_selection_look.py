@@ -108,7 +108,7 @@ def well_placed(page):
         assert apart(box, other), (box, other)
     for x, y, r in page.evaluate(CORNERS, DOTS):
         assert apart(box, (x - r, y - r, x + r, y + r)), (box, (x, y))
-    assert page.evaluate(REACHABLE, BAR) == [True] * 4
+    assert page.evaluate(REACHABLE, BAR) == [True] * 5  # 剪切、拷贝、复制、删除、更多
     return box
 
 
@@ -262,10 +262,11 @@ def test_the_bar_is_light_with_icons_and_words_and_there_is_no_dark_strip(browse
     left, top, right, bottom = well_placed(page)
     x0, _, x1, y1 = frame(page)
     assert top - y1 == pytest.approx(18, abs=1) and (left + right) / 2 == pytest.approx((x0 + x1) / 2, abs=1)
-    assert page.locator(f"{BAR} button").all_inner_texts() == ["剪切", "拷贝", "复制", "删除"]
-    assert page.locator(f"{BAR} button svg").count() == 4
-    middles = [b["x"] for b in (page.locator(f"{BAR} button").nth(i).bounding_box() for i in range(4))]
+    assert page.locator(f"{BAR} button").all_inner_texts() == ["剪切", "拷贝", "复制", "删除", "更多"]
+    assert page.locator(f"{BAR} button svg").count() == 5
+    middles = [b["x"] for b in (page.locator(f"{BAR} button").nth(i).bounding_box() for i in range(5))]
     assert middles[3] - middles[2] > middles[1] - middles[0] + 5, "删除没有和前面三个隔开"
+    assert middles[4] - middles[3] == pytest.approx(middles[1] - middles[0], abs=1), "更多和删除之间不该隔开"
     dark = count(shot(page, (left, top, right, bottom)), lambda r, g, b: r + g + b < 380)
     assert dark < (right - left) * (bottom - top) * 0.15, "是深色的一条"
     assert page.locator("#ui .lasso-menu").is_hidden()

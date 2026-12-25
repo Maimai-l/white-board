@@ -189,6 +189,8 @@
 }
 .selection-bar button svg { flex: none; }
 .selection-bar button:active { opacity: .4; }
+/* 三分之一分屏只有 320 宽，五个 60 宽的放不下 */
+@media (max-width: 360px) { .selection-bar button { width: 52px; } }
 .selection-bar i { align-self: center; width: 1px; height: 32px; margin: 0 5px; background: var(--bar-line); }
 
 .lasso-menu { height: 44px; border-radius: 10px; }

@@ -5,10 +5,13 @@
 set -u
 R=repos/Maimai-l/white-board; sha=$1; tries=0
 jobs_of() { gh api "$R/commits/$sha/check-runs?per_page=100&filter=latest" --jq '.check_runs[]|select(.name|IN("replay","core","app")|not)|"\(.name)=\(.conclusion // .status)"' | sort -u; }
+# 两个分支指向同一个提交时有两次运行，一次可能全部跳过、很快就绿：每个 job 都有了结果才算，不只看「checks completed」
+running() { grep -qE "=(queued|in_progress|waiting|pending|requested)$" <<<"$jobs"; }
 sleep 40
 for _ in $(seq 1 350); do
   jobs=$(jobs_of)
-  if grep -qx "checks completed=success" <<<"$jobs"; then break; fi
+  if running; then sleep 20; continue; fi
+  if ! grep -qE "^checks completed=(failure|cancelled)$" <<<"$jobs" && grep -qx "checks completed=success" <<<"$jobs"; then break; fi
   if grep -qE "^checks completed=(failure|cancelled)$" <<<"$jobs"; then
     bad=$(grep -vE "=(success|skipped)$|^(package|updates|window)=cancelled$|^checks completed=" <<<"$jobs")
     if [ -n "$bad" ] || [ $tries -ge 7 ] || ! grep -qxE "(package|updates|window)=cancelled" <<<"$jobs"; then break; fi
@@ -23,4 +26,4 @@ for _ in $(seq 1 350); do
   sleep 20
 done
 echo "$sha 重跑 $tries 次"; echo "$jobs"
-grep -qx "checks completed=success" <<<"$jobs"
+! grep -vqE "=(success|skipped)$" <<<"$jobs" && grep -qx "checks completed=success" <<<"$jobs"

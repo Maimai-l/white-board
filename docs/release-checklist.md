@@ -43,6 +43,7 @@ CI runs only Chromium and WebKit on Linux. Apple Pencil input, iPadOS Safari, th
 - [ ] Pictures (in the installed Mac app window; a browser does not replace it): copy a picture in Preview, go back to a document board and press ⌘V; then drag a HEIC photo taken in portrait from Finder onto the page. Both appear on the page, the right way up and selected, and no new board is created. Drag the right edge to crop, then press ⌘Z to undo. If a picture is missing, turned, or opens a new board, send a screenshot and the log.
 - [ ] Pictures: in the Mac window, copy a picture that is on the page and press ⌘V twice without moving the pointer. Three pictures are visible, each a little apart from the others. While a HEIC file is dragged from Finder over the page, the hint says it will be placed on the page; after dropping it, it is on the page and no new board is created.
 - [ ] Pictures: back up a board with pictures to a USB drive formatted as exFAT, then import it from the drive. The pictures are there, not gray boxes. Otherwise send the log.
+- [ ] Picture groups: select a picture and a line of text next to it and press ⌘G. They move together; after a double click on one of them, only that one moves; after ⇧⌘G each moves alone. Otherwise send a screenshot.
 
 ### Window
 
@@ -205,6 +206,9 @@ If a lasso item fails, send a screen recording and say which device and whether 
 - [ ] Pictures: add a photo of tens of megapixels and a very long screenshot. Both are sharp, the text in the screenshot is readable, and the page does not reload by itself. Tap a picture to select it, drag it and drag a corner with a finger: it follows the finger. Pinching the page does not stutter. With the picture selected, write on it with the Pencil: ink appears and the picture stays in place.
 - [ ] Pictures: zoom in until a picture fills the screen, tap it with a finger to select it, then tap it once more. The selection frame goes away and one finger scrolls again; two quick taps start cropping. Otherwise say how many taps you made and what appeared.
 - [ ] Pictures: turn Wi-Fi off, add more than ten photos, then turn Wi-Fi on. The pictures stay visible, and all of them appear on the Mac after it reconnects, without gray boxes. If any is missing, send screenshots from both devices and the log.
+- [ ] Picture groups: circle something on a picture with the Pencil, then drag the picture with a finger. The circle moves with it, and one undo takes both back. Otherwise send a screenshot and the log.
+- [ ] Locking a picture: select a picture and tap 锁定 (Lock). Dragging a finger on it then scrolls the page, and the Pencil still writes on it. Hold the picture and choose 解锁 (Unlock): it can be dragged again. Say which step fails.
+- [ ] Two devices: on the iPad, hold a group and keep dragging it; on the Mac, choose 取消分组 (Ungroup) for that group; then lift the finger. Positions and groups are the same on both. Otherwise send screenshots and logs of both devices.
 
 ### Sync
 

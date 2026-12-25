@@ -10,8 +10,9 @@ git fetch -q origin || die "取不到代码"
 sha=$(git rev-parse --verify -q "origin/claude/$branch") || die "没有分支 claude/$branch"
 # 几条分支叠在一起依次合并时，后面的不用再并一次 dev：内容相同就算测过
 [ "$(git merge-tree --write-tree origin/dev "$sha")" = "$(git rev-parse "$sha^{tree}")" ] || die "先并入最新的 dev，推上去重新跑 CI"
-jobs=$(gh api "$R/commits/$sha/check-runs?per_page=100&filter=latest" --jq '.check_runs[]|"\(.name)=\(.conclusion // .status)"' | sort -u) || die "查不到 CI"
-grep -qx "checks completed=success" <<<"$jobs" || die "CI 不是全绿：$(paste -sd' ' <<<"$jobs")"
+jobs=$(gh api "$R/commits/$sha/check-runs?per_page=100&filter=latest" --jq '.check_runs[]|select(.name|IN("replay","core","app")|not)|"\(.name)=\(.conclusion // .status)"' | sort -u) || die "查不到 CI"
+# 同一个提交可能有两次运行，其中一次全部跳过也是绿的：有一个 job 没跑完或没过就不算
+grep -qx "checks completed=success" <<<"$jobs" && ! grep -vqE "=(success|skipped)$" <<<"$jobs" || die "CI 不是全绿：$(paste -sd' ' <<<"$jobs")"
 # 跑过浏览器测试的，界面截图要和 dev 的比过。dev 上还没有这个工具时（第一次合进去）没有旧截图可比
 if grep -qx "e2e (1/3)=success" <<<"$jobs" && git cat-file -e origin/dev:tools/compare_screens.py 2>/dev/null; then
   out="${TMPDIR:-/tmp}/screens-$branch"

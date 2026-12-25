@@ -127,8 +127,21 @@ AS_IT_WAS = """() => {
 NO_TIPS = ".tipbox { visibility: hidden !important; }"
 
 
+# 页面图最多等这么久（毫秒）。有的状态就是图一直不来，不能当成失败
+PAGES_WAIT = 3000
+
+
 def picture(page, shot):
     style = "" if "-tip-" in shot.name else NO_TIPS
+    page.evaluate(
+        """async (most) => {
+          const until = performance.now() + most;
+          while (window.__t && !__t.pagesDrawn() && performance.now() < until)
+            await new Promise((done) => setTimeout(done, 50));
+          await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        }""",
+        PAGES_WAIT,
+    )
     for _ in range(5):
         page.evaluate(STEADY)
         try:
