@@ -101,3 +101,5 @@
   `_killWebContentProcessAndResetState()` 再载入（`whiteboard/webhang.py`）；这个方法别用 `performSelector_` 调，进程会崩。
 - **pywebview 的菜单项变灰要换掉它的 target**：`cocoa.menu_handler` 不是真的 Objective-C 对象，加 `validateMenuItem_` 不起作用；
   只改建好的菜单项也不行，窗口第一次到最前面时整个菜单会重建一遍（`appmenu.gray_out`）。
+- **`alert()`、`confirm()` 开着时 Mac 窗口看上去是卡死的**：网页的脚本停在那里，`evaluateJavaScript` 一直不回答，`webhang.py` 分不开，
+  30 秒后会把新界面退回去、结束网页进程。界面里不要用它们，要问用户就用 `ui-dialogs.js`。

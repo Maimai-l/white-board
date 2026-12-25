@@ -107,6 +107,9 @@ CLAUDE.md 写的是长期规则；这里记用户给的规则、踩过的坑、�
   （同一个提交部署过两次，见 `docs/agent/pitfalls/ci.zh-CN.md`），当天用 `republish` 补上的。荧光笔和收笔、随手写进文字框换行没在真 iPad 上看过。
 - 030（一键拷贝日志、提交反馈）在 1.3.3 里；真的登录 GitHub、真的发出一条反馈还没测过，测的时候
   不要用 Maimai-l/ops-exchange 或真的仓库，只用测试用的假仓库。
+- 界面热修复（045）：第 1 步（本机换界面、留上一份、菜单退回、打不开自动退回）在 `claude/web-rollback`，等合并。
+  第 2 步（下载、签名、停笔后刷新）从 `whiteboard/webbundle.py` 的 `WebFiles.install` 接，签名从 `WebFiles` 的 `verify` 接。
+  **每份界面的 `app.js` 都要有 `window.whiteboardUp`**，没有的会被当成打不开、自动退回。怎么分辨打不开见 045。
 - 笔迹的样子（backlog 039）：以苹果 PencilKit 为准，**这类问题自己定，不要问用户**（用户 12-24 说的）。改之前和之后
   用 `tools/pencilkit` 和苹果的并排看，再用 `tools/ink_check.py` 拿真手写的 `.wbz` 或日志查；用户的笔迹不进仓库。
   1.3.3 用自己写的轮廓换掉 perfect-freehand，只拿外壳写的密笔画验收，网页写的（一帧一个点）全成了折线。

@@ -589,7 +589,7 @@ The role (`mac` or `ipad`) selects the interface layout.
 | GET | `/sketch` | — | The sketch page; see [sketch.md](sketch.md). |
 | POST | `/api/sketch` | `manage` | Start or continue a sketch: when there is no sketch board `sketch`, create a blank temporary board, and switch following connections to it. Response: `{"board": <meta>, "id": "sketch"}`. |
 | DELETE | `/api/sketch` | `manage` | End the sketch: discard the sketch board; following connections still on it return to the current board, other connections receive `deleted`. Response: `{"ended": <boolean>}`. |
-| POST | `/api/web/watch` | — | Whether a newly installed interface has opened. Sent once a second by a script that is added to the home page for the time being. Body: JSON with `key`, `build`, `kind` (`mac` or `ipad`), `idle`, `stuck` (seconds) and `page`. Response `{"next"}`: `go` (continue), `stop` (send no more) or `reload` (load the page again). `400` if the body is not a JSON object |
+| POST | `/api/web/watch` | — | Whether a newly installed interface has opened. Sent once a second by a script that is added to the home page for the time being. Body: JSON with `key` (issued with the page; reports with an unknown key have no effect), `build`, `idle`, `stuck`, `waited` (seconds) and `page`. Response `{"next"}`: `go` (continue), `stop` (send no more) or `reload` (load the page again). `400` if the body is not a JSON object |
 | POST | `/api/feedback?client=<client>` | connected device | Submit a feedback report. See [Feedback](#feedback). |
 | GET | `/api/feedback` | this Mac | Reports that have not been delivered yet |
 | GET | `/api/feedback/{id}?client=<client>` | connected device | State of one report |
