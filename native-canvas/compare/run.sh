@@ -3,7 +3,7 @@
 #
 # 要 Mac、Xcode、xcodegen（不在 PATH 里就设 XCODEGEN），先跑过 materials.py。
 # 模拟器用这台 Mac 的显卡，屏幕固定 60 帧，触摸由程序生成：只看两边差多少、哪里掉帧，不当真机的数字，
-# 延迟量不出来。服务端是自己起的，数据在临时目录里；模拟器用完就删。
+# 延迟只能比两边差几帧。设了 NO_LAG 就不量延迟。服务端是自己起的，数据在临时目录里；模拟器用完就删。
 set -euo pipefail
 python=$1; times=$2; system=${3:-iOS-15-5}
 here=$(cd "$(dirname "$0")" && pwd); canvas=$(dirname "$here"); root=$(dirname "$canvas")
@@ -96,6 +96,7 @@ lag() { # <名字> <bundle id> [启动参数…]
   xcrun simctl terminate "$device" "$app"
   echo "延迟 $name $("$out/lag-read" "$out/lag-$name.mp4" 2>&1 | tail -1)"
 }
+[ -z "${NO_LAG:-}" ] || exit 0
 for i in $(seq 1 "$times"); do
   lag "原生-$i" local.whiteboard.native-canvas -lag
   lag "网页-$i" local.whiteboard.lagtest

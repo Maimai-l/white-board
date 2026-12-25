@@ -16,6 +16,15 @@ const { boards } = await (await fetch("/api/boards")).json();
 const named = (name) => boards.find((board) => board.name.startsWith(name)).id;
 perf.toggle(true);
 
+// 面板报一次卡顿就把帧记录清空（perf.js 的 report），所以自己另记一份，同样只留最近 3 秒
+let frames = [];
+const frame = perf.frame.bind(perf);
+perf.frame = (now, dt, ms) => {
+  frames.push([now, dt]);
+  frames = frames.filter((one) => now - one[0] <= 3000);
+  frame(now, dt, ms);
+};
+
 // 动作在每帧画之前送进去，和原生那边一样：不多等一帧
 let act = null;
 const flush = input.flushLive.bind(input);
@@ -40,7 +49,7 @@ const run = async (name, step) => {
       if (began === null) {
         webkit.messageHandlers.shot.postMessage(`开始 ${name}`); // run.sh 看着这两行量处理器时间
         began = now;
-        perf.frames = [];
+        frames = [];
         perf.renderMs = 0;
       }
       const at = (now - began) / 1000;
@@ -54,9 +63,9 @@ const run = async (name, step) => {
       done();
     };
   });
-  const gaps = perf.frames.map((f) => f[1]);
+  const gaps = frames.map((f) => f[1]);
   lines.push(
-    `${name}：帧率 ${((1000 * gaps.length) / gaps.reduce((a, b) => a + b, 0)).toFixed(0)}，最长 ${ms(perf.maxFrame())} ms，` +
+    `${name}：帧率 ${((1000 * gaps.length) / gaps.reduce((a, b) => a + b, 0)).toFixed(0)}，最长 ${ms(Math.max(...gaps))} ms，` +
       `渲染 ${ms(perf.renderMs)} ms，停在 ${Math.round(viewport.x)} ${Math.round(viewport.y)}`,
   );
 };
