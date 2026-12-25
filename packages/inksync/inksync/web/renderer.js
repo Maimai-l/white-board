@@ -658,6 +658,8 @@ export class Renderer {
       const bbox = strokeBBox(stroke);
       return overlaps(bbox, box);
     });
+    // near() 按格子一格格找，出来的先后和层叠无关；后写的要画在上面
+    inside.sort((a, b) => a.n - b.n);
     paintStrokes(ctx, inside, (target) => this.drawBackground(target), paperUnder(this.state));
     if (clipped) ctx.restore();
     this.drawForeground(ctx);
