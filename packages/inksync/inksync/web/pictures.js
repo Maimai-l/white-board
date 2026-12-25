@@ -13,6 +13,7 @@
 // 这些函数都返回新的一份，原来的不动；交给 pad.insertStrokes / updateStrokes 就同步、能撤销。
 
 import { pictureFiles } from "./picture-files.js";
+import { spanOf } from "./picture-shrink.js";
 
 export const PICTURE_TOOL = "image";
 // 图片还没到、读不出来时画的灰框，和导出（picturepdf.py 的 MISSING）一样
@@ -208,7 +209,7 @@ export function slidePicture(stroke, dx, dy) {
 export function drawPicture(ctx, stroke, _blend, area) {
   const { x0, y0, x1, y1 } = pictureBox(stroke);
   const at = ctx.getTransform();
-  const pixels = pictureScale(stroke) * Math.hypot(at.a, at.b) * Math.max(...stroke.size);
+  const pixels = pictureScale(stroke) * Math.hypot(at.a, at.b) * spanOf(...stroke.size);
   const img = pictureFiles.get(stroke.src, pixels);
   if (!img) {
     ctx.fillStyle = MISSING;
