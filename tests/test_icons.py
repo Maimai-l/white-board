@@ -61,5 +61,9 @@ def test_every_icon_exists_once_and_is_used():
     code = "\n".join(path.read_text("utf-8") for path in JS.glob("*.js") if path != ICONS)
     asked = set(re.findall(r'\b(?:icon|macIcon|iconButton|barButton|rowIcon)\("([\w-]+)"', code))
     assert asked <= set(have), "用了 icons.js 里没有的图标，屏幕上是空的"
+    # 提示条、对话框的图标是名字写在别处、当数据传过去的，那里的名字也要有
+    passed = set(re.findall(r'"(tabler-[\w-]+)"', code))
+    passed |= set(re.findall(r'\b(?:message|toast)\([^;\n]*?, "([a-zA-Z-]+)"', code))
+    assert "connect" in passed and passed <= set(have), "提示条用了 icons.js 里没有的图标"
     unused = [name for name in have if f'"{name}"' not in code and not re.search(rf"\b{name}:", code)]
     assert not unused, "没有地方用的图标删掉"

@@ -86,6 +86,12 @@ const TABLER = {
   "tabler-loader-2": path("M12 3a9 9 0 1 0 9 9"),
   "tabler-alert-circle": path("M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0") + path("M12 8v4") + path("M12 16h.01"),
   "tabler-check": path("M5 12l5 5l10 -10"),
+  "tabler-cloud-off": path("M9.58 5.548c.24 -.11 .492 -.207 .752 -.286c1.88 -.572 3.956 -.193 5.444 1c1.488 1.19 2.162 3.007 1.77 4.769h.99c1.913 0 3.464 1.56 3.464 3.486c0 .957 -.383 1.824 -1.003 2.454m-2.997 1.033h-11.343c-2.572 -.004 -4.657 -2.011 -4.657 -4.487c0 -2.475 2.085 -4.482 4.657 -4.482c.13 -.582 .37 -1.128 .7 -1.62") +
+    path("M3 3l18 18"),
+  "tabler-user-circle": path("M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0") + path("M9 10a3 3 0 1 0 6 0a3 3 0 1 0 -6 0") +
+    path("M6.168 18.849a4 4 0 0 1 3.832 -2.849h4a4 4 0 0 1 3.834 2.855"),
+  "tabler-device-laptop": path("M3 19l18 0") +
+    path("M5 7a1 1 0 0 1 1 -1h12a1 1 0 0 1 1 1v8a1 1 0 0 1 -1 1h-12a1 1 0 0 1 -1 -1l0 -8"),
   "tabler-message": path("M8 9h8") + path("M8 13h6") +
     path("M18 4a3 3 0 0 1 3 3v8a3 3 0 0 1 -3 3h-5l-5 3v-3h-2a3 3 0 0 1 -3 -3v-8a3 3 0 0 1 3 -3h12"),
   "tabler-copy": path("M7 9.667a2.667 2.667 0 0 1 2.667 -2.667h8.666a2.667 2.667 0 0 1 2.667 2.667v8.666a2.667 2.667 0 0 1 -2.667 2.667h-8.666a2.667 2.667 0 0 1 -2.667 -2.667l0 -8.666") +
@@ -102,6 +108,7 @@ const TABLER = {
  */
 export function icon(name, size = 24, { height = size, weight, view = "0 0 24 24", cls } = {}) {
   const tabler = TABLER[name];
+  if (!tabler && !ICONS[name]) console.error(`icons.js 里没有图标 ${name}`);
   const style = cls || (tabler ? "tabler" : "");
   return `<svg${style ? ` class="${style}"` : ""} aria-hidden="true" viewBox="${view}" width="${size}" height="${height}" fill="none" stroke="currentColor"
     stroke-width="${weight || (tabler ? 1.6 : 1.9)}" stroke-linecap="round" stroke-linejoin="round">${tabler || ICONS[name] || ""}</svg>`;
