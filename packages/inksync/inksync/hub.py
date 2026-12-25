@@ -93,6 +93,7 @@ class Released(NamedTuple):
     seq: int
     version: Optional[bytes]
     gone: Dict[str, Dict[str, Any]]
+    unlocked: bool
 
 
 class BoardRuntime:
@@ -126,6 +127,7 @@ class BoardRuntime:
         self.next_n = max((s.get("n", 0) for s in strokes), default=-1) + 1
         # 删掉、清空的里面，这一版不认识的那些：撤销时发来的可能缺字段，见 models.with_own_fields
         self.gone: Dict[str, Dict[str, Any]] = {}
+        self.unlocked = False  # 选过「仍然编辑」
         self.version = 0  # 每次改动加一
         self.saved_version = 0  # 已写盘的版本
         self.saving: Optional[Future] = None
@@ -553,13 +555,16 @@ class Hub:
         if indexed is not None and not self.storage.board_path(board_id).exists():
             meta = indexed  # 新建之后还没写过盘
         before = self._retained.pop(board_id, None)
+        if before and before.unlocked and problem and self.storage.still_unlocked(board_id, before.version):
+            log.info("hub._install：白板 %s 解除过只读，文件没有在别处改过，接着能写", board_id)
+            problem = None
         if before and (before.version is None or before.version != self.storage.version_of(board_id)):
             log.info("hub._install：白板 %s 释放之后文件变了，连着旧内容的设备要整块重取", board_id)
             before = None
         epoch, seq = (before.epoch, before.seq) if before else (self.new_epoch({**meta, "id": board_id}), 0)
         runtime = BoardRuntime(meta, strokes, problem, epoch, seq, cids)
         if before:
-            runtime.gone = before.gone
+            runtime.gone, runtime.unlocked = before.gone, before.unlocked
         self._runtimes[board_id] = runtime
         return runtime
 
@@ -845,6 +850,7 @@ class Hub:
                     return False
                 log.warning("白板 %s 已解锁（%s），原文件备份在 %s", board_id, runtime.problem.get("reason"), backup)
                 runtime.problem = None
+                runtime.unlocked = True
             await self.broadcast_board(board_id, {"t": "locked", "board": board_id, "locked": None})
             return True
         return False
@@ -1491,7 +1497,7 @@ class Hub:
             if self._unused(board_id, runtime) and self.storage.look(board_id) in (None, runtime.accepted):
                 self._runtimes.pop(board_id, None)
                 version = self.storage.version_of(board_id)
-                self._retained[board_id] = Released(runtime.epoch, runtime.seq, version, runtime.gone)
+                self._retained[board_id] = Released(runtime.epoch, runtime.seq, version, runtime.gone, runtime.unlocked)
                 log.debug("释放白板 %s", board_id)
                 del boards[board_id]
         if boards and (self._check is None or self._check.done()):

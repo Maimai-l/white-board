@@ -266,3 +266,66 @@ def test_names_starting_with_an_underscore_are_not_taken():
     """页面把算出来的外框、路径记在这样的名字下：别处来的 ``_bbox`` 会被它当成自己算的。"""
     assert models.sanitize_stroke({**PHOTO, "_bbox": {"x0": 0}, "_": 1}) == PHOTO
     assert models.sanitize_stroke({**INK, "tool": "crayon", "_bbox": {"x0": 0}}) == INK
+
+
+# ------------------------------------------------- 解除过只读的
+
+
+async def released(hub, board_id):
+    """没人开着，过了 ``idle_unload``：从内存里释放。"""
+    while board_id in hub.loaded():
+        hub.tick()
+        await asyncio.sleep(0.01)
+
+
+def backups(store):
+    return sorted((store.root / "backups" / "locked").glob("*.wbz"))
+
+
+@pytest.mark.parametrize("edited", [False, True])
+def test_a_board_stays_editable_after_nobody_had_it_open(tmp_path, edited):
+    """以前两分钟没人开着就又变只读，每选一次「仍然编辑」多一份备份。"""
+    store = FileStorage(tmp_path / "data")
+    newer_file(store, "b1", INK, PHOTO)
+
+    async def main():
+        async with serve(tmp_path, idle_unload=0.0) as (client, hub):
+            assert hub.exists("b1")
+            ws, init = await hello(client, "b1", create=None)
+            assert init["locked"]["reason"] == "newer"
+            await ws.send_json({"t": "unlock"})
+            assert (await receive(ws, "locked"))["locked"] is None
+            if edited:
+                await send_op(ws, "c1", {"op": "add", "strokes": [{**INK, "id": "ink2"}]})
+            before = await hub.strokes("b1")
+            await ws.close()
+            await released(hub, "b1")
+            ws, init = await hello(client, "b1", create=None)
+            assert init["locked"] is None and init["strokes"] == before
+            assert "op" in await send_op(ws, "c2", {"op": "add", "strokes": [{**INK, "id": "ink3"}]})
+            await ws.close()
+            await released(hub, "b1")
+            # 文件在别处改过：那份里可能又有别的不认识的，重新问
+            newer_file(store, "b1", INK, PHOTO, {**PHOTO, "id": "photo2", "n": 5})
+            ws, init = await hello(client, "b1", create=None)
+            assert init["locked"]["reason"] == "newer"
+            await ws.close()
+        assert len(backups(store)) == 1
+
+    asyncio.run(main())
+    # 重启应用之后照旧先只读
+    assert FileStorage(tmp_path / "data").read_file("b1").problem["reason"] == "newer"
+
+
+def test_the_same_content_is_not_backed_up_twice(tmp_path):
+    for _ in range(3):  # 每次都是重新启动的应用，没有改过内容
+        store = FileStorage(tmp_path)
+        if not store.exists("b1"):
+            newer_file(store, "b1", INK, PHOTO)
+        store.read_file("b1")
+        copy = store.backup_file("b1")
+        assert copy.read_bytes() == store.board_path("b1").read_bytes()
+    assert backups(store) == [copy]
+    newer_file(store, "b1", INK)
+    store.read_file("b1")
+    assert store.backup_file("b1") != copy and len(backups(store)) == 2

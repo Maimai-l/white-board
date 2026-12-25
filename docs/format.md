@@ -264,10 +264,12 @@ Content that is kept:
 - Its own fields are not changed, and empty ones (`null`, `false`, `0`, `[]`) stay. `id`, `color`, `p`, `n` and `dev` are checked as for ink; `w` is not clamped to the range of the pens if it is a number. `m` and `cut` are kept unchanged, because what they mean for that kind is not known. A field whose name starts with `_` is dropped, and only that field: such names are reserved for what the page computes and keeps on a stroke. Later versions must not use them.
 - The page does not draw it, and it cannot be clicked, lassoed or erased. Its `m` cuts nothing out of the ink below, on the page or in an export. Clearing the board removes it, and undo brings it back with every field. Moving the board and inserting pages move its `p`, and its `m` if it has the shape of an eraser mask.
 - PDF and PNG exports leave it out, and the log says how many were left out.
-- A board that has it is written with `v` one above the highest version this release reads. Versions 1.3.3 and earlier therefore open it read-only instead of saving it as pen ink. This release also opens it read-only again, and keeps it again if the user chooses to edit anyway.
+- A board that has it is written with `v` one above the highest version this release reads. Versions 1.3.3 and earlier therefore open it read-only instead of saving it as pen ink. This release opens it read-only too, once per run of the app (see [Unlocking](#unlocking)), and keeps the content when the user chooses to edit anyway.
 - It is refused like an invalid stroke if `id` or `p` is invalid, or if a field of its own cannot be saved (NaN, infinity, an integer too large for a double, more than 32 levels of nesting).
 - When it is received, its own fields may take at most 4000000 bytes as JSON (`models.MAX_OWN_BYTES`); otherwise the message that brings it back could exceed the 8 MB limit. One already in a file is read and saved at any size. A page sends one whose fields take more than 3000000 bytes without them, and the server fills them in from the copy it has.
 - An `update` or `restore` that arrives without any of its own fields does not remove them: the server keeps `tool`, `w` and those fields, and takes only `p`, `color` and `dev`. Pages of 1.3.3 and earlier send it like that. For `restore` it remembers what was removed or cleared until the app quits or the file is changed elsewhere.
+
+An integer of a field beyond 2^53 changes when a page sends the content back: JavaScript stores every number as a double and rounds it to one it can hold. A later version that needs such a value should store it as a string. The same content is unchanged while it only goes between the file and the server.
 
 Extra fields of a registered kind (such as `lh` of a text box read by 1.3.3) are not kept.
 
@@ -550,6 +552,9 @@ A device with the “管理白板” (Manage boards) permission can choose to ed
 1. The server copies the file to `backups/locked/<id>-<YYYYmmdd-HHMMSS>.wbz` (with `-1`, `-2`, … appended if that name exists).
 2. If the copy fails, or no content has been read yet (`missing`, `unreadable`), the board stays read-only. Opening the board again after the file has returned makes it editable.
 3. Otherwise the board becomes editable and is saved normally. Strokes that could not be read and fields this version does not recognize are lost at the next save; [unknown kinds](#unknown-kinds) are kept with their fields.
+4. The board stays editable until the app quits, also after nobody had it open for a while, as long as the file is not changed elsewhere. After a restart a board that still has unknown kinds opens read-only again.
+
+No second copy is written when `backups/locked/` already has one of this board with the same content.
 
 ## Backups
 

@@ -1618,15 +1618,30 @@ class FileStorage:
             if board_id in self._gone or self._mtimes.get(board_id):
                 raise OSError(errno.ENOENT, f"白板 {board_id} 的文件不在，不能解锁")
             return None
+        before = sorted((self.root / "backups" / "locked").glob(f"{path.stem}-*{BOARD_SUFFIX}"))
         target = self._backup_path(path)
         _copy_whole(path, target)
+        data = target.read_bytes()
         if doubt is not None:
-            if _digest(target.read_bytes()) != doubt.stamp.digest:
+            if _digest(data) != doubt.stamp.digest:
                 target.unlink(missing_ok=True)
                 raise OSError(errno.EBUSY, f"白板 {board_id} 的文件变了，重新读过再说")
             with self._files:
                 self._seen[board_id] = doubt.stamp  # 备份的就是当时没读全的那份，可以换掉了
+        for copy in before:
+            if copy.stat().st_size == len(data) and copy.read_bytes() == data:
+                target.unlink(missing_ok=True)  # 重启应用之后又解除只读，内容没变：以前备份过
+                return copy
         return target
+
+    def still_unlocked(self, board_id: str, version: Optional[bytes]) -> bool:
+        """刚读出来的就是 ``version`` 那份内容（:meth:`version_of`）。这个进程里解除过它的只读，备份过，不用再问。"""
+        doubt = self._doubt.get(board_id)
+        if version is None or doubt is None or doubt.stamp is None or doubt.stamp.digest != version:
+            return False
+        with self._files:
+            self._seen[board_id] = self._doubt.pop(board_id).stamp
+        return True
 
     def owns(self, path: Path) -> Optional[str]:
         """``path`` 是本存储目录里某块白板自己的文件时返回它的 id，否则返回 None。"""
