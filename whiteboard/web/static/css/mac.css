@@ -286,14 +286,11 @@
 .size-menu .menu-item.with-node { padding-top: 2px; padding-bottom: 2px; }
 .size-sample { display: block; line-height: 1.15; font-family: "PingFang SC", system-ui, sans-serif; }
 
-/* 选择工具在 Mac 上的样子（原型的 .sel-hull、.sel-frame、.lasso-trail）：选中的一圈细虚线是强调色，圈的
-   时候淡淡一层底；选中的文字是细实线框，只有四角的圆点。触摸设备照旧 */
-:root[data-chrome="bar"] .lasso-outline { stroke: var(--primary); stroke-width: 1.2; stroke-dasharray: 5 4; }
-:root[data-chrome="bar"] .lasso-handle { stroke-width: 1.2; }
+/* 选择工具在 Mac 上的样子：圈的时候淡淡一层底；选中一个文字框时的框和选中笔迹的一样（tools.css 的 .selection-box、
+   .selection-dot），只有四角的圆点。触摸设备照旧 */
 :root[data-chrome="bar"] .lasso-trail { fill: rgba(0, 122, 255, .06); stroke: var(--primary); stroke-width: 1.2; stroke-dasharray: 4 4; }
 :root[data-chrome="bar"] .text-draft { fill: none; stroke-width: 1; stroke-dasharray: 4 3; rx: 2px; }
-:root[data-chrome="bar"] .text-selection { border-width: 1px; }
-:root[data-chrome="bar"] .text-handle { width: 9.6px; height: 9.6px; margin: -4.8px 0 0 -4.8px; border-width: 1.2px; border-radius: 50%; }
+:root[data-chrome="bar"] .text-handle { width: 11.8px; height: 11.8px; margin: -5.9px 0 0 -5.9px; border-width: 1.8px; border-radius: 50%; }
 :root[data-chrome="bar"] .text-handle:is(.h-n, .h-e, .h-s, .h-w) { display: none; }
 /* 指针指着的东西描一圈边（mac-hover.js） */
 .hover-ring { fill: none; stroke: var(--primary); stroke-linecap: round; stroke-linejoin: round; opacity: .45; }

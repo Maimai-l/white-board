@@ -38,10 +38,10 @@ from e2e.test_lasso import (
     ring,
 )
 
-# test_lasso 的 INK 那一笔在窗口上的位置（四周留一点）；圈的虚线是灰的，不算墨迹
+# test_lasso 的 INK 那一笔在窗口上的位置（四周留一点）；圈的虚线、选中的框和描边都不是黑的，不算墨迹
 AROUND = (380, 270, 580, 360)
 DUPLICATE_PX = app_constant("whiteboard/web/static/js/lasso.js", "DUPLICATE_PX")
-OUTLINE_PAD = app_constant("whiteboard/web/static/js/lasso.js", "OUTLINE_PAD")
+FRAME_PAD = app_constant("whiteboard/web/static/js/selection-frame.js", "FRAME_PAD")
 
 
 def points(page):
@@ -72,12 +72,16 @@ def test_a_duplicate_is_drawn_beside_the_original_not_on_top_of_it(browser, serv
 
 def test_the_ipad_menu_duplicates_beside_the_original(browser, server):
     mac, ipad = ipad_with_selection(browser, server)
-    wide = (300, 260, 900, 640)
-    before = ink_box(ipad, wide)
+
+    def drawn():
+        # 操作条在选区下方，图标和字也是深色的：只量它上面的部分
+        return ink_box(ipad, (300, 260, 900, int(ipad.locator(BUBBLE).bounding_box()["y"]) - 2))
+
+    before = drawn()
     finger_tap(ipad, f'{BUBBLE} button:has-text("复制")', hold_ms=80)
     wait_strokes(mac, 2)
-    # 菜单还在选区上方，量菜单下面的部分：右边和下边各多出一截
-    after = ink_box(ipad, wide)
+    ipad.wait_for_selector(BUBBLE, state="visible")
+    after = drawn()  # 右边和下边各多出一截
     assert abs(after[2] - before[2] - DUPLICATE_PX) <= 2 and abs(after[3] - before[3] - DUPLICATE_PX) <= 2
 
 
@@ -146,8 +150,8 @@ def test_ink_copied_on_one_board_pastes_on_another(browser, server):
 def test_the_opposite_corner_stays_put_while_a_corner_is_dragged(browser, server, corner):
     """拖一个角，对面那个角不动：不是绕着中心放大。拖动中和松手后都量，两块屏幕都量。
 
-    圆点画在笔迹外面固定 8 个像素的地方（lasso.js 的 OUTLINE_PAD），缩放以圆点为准：放大 k 倍时笔迹离
-    圆点变成 8k，圆点再往外 8 个像素，所以对角的圆点和笔迹会挪 8 × (k − 1) 个像素。这里只容许这么多。
+    圆点画在笔迹外面固定 FRAME_PAD 个像素的地方（selection-frame.js），缩放以圆点为准：放大 k 倍时笔迹离
+    圆点变成 k 倍，圆点再往外 FRAME_PAD 个像素，所以对角的圆点和笔迹会挪 FRAME_PAD × (k − 1) 个像素。这里只容许这么多。
     """
     mac, other = mac_with_selection(browser, server)
     wide = (150, 150, 1000, 700)
@@ -162,7 +166,7 @@ def test_the_opposite_corner_stays_put_while_a_corner_is_dragged(browser, server
     mac.mouse.move(hx + step[0], hy + step[1], steps=8)
     settle(mac)
     now = handle_centers(mac)
-    slack = OUTLINE_PAD * ((now[3][0] - now[0][0]) / (corners[3][0] - corners[0][0])) + 2
+    slack = FRAME_PAD * ((now[3][0] - now[0][0]) / (corners[3][0] - corners[0][0])) + 2
     held = now[still]
     assert max(abs(held[0] - corners[still][0]), abs(held[1] - corners[still][1])) <= slack, "拖着的时候对角在动"
     data = points(other)
@@ -257,7 +261,7 @@ def test_each_lasso_action_is_undone_in_one_step(browser, server):
 
 
 def test_a_finger_draws_the_loop_when_draw_with_finger_is_on(browser, server):
-    """默认手指在白板上是拖动；打开「用手指绘图」之后，拿着套索手指也能圈，圈中了照样出菜单。"""
+    """默认手指在白板上是拖动；打开「用手指绘图」之后，拿着套索手指也能圈，圈中了照样出操作条。"""
     pad = open_touch(browser, server.port)
     more_pick(pad, "用手指绘图")
     touch_frames(pad, [((x, y),) for x, y in INK], gap_ms=20)

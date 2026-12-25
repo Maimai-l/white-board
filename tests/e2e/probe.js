@@ -621,8 +621,8 @@
 
   const scale = () => whiteboard.viewport.scale;
 
-  /** 没有正在走的缓动（吸附到页宽、跳到别处）。 */
-  const viewStill = () => whiteboard.viewAnim === 0;
+  /** 没有正在走的缓动（吸附到页宽、跳到别处），松手之后的惯性也停了。 */
+  const viewStill = () => whiteboard.viewAnim === 0 && !whiteboard.input.momentum;
 
   /** 窗口坐标 → 白板坐标。 */
   const toBoard = (x, y) => whiteboard.toWorld(x, y);
