@@ -179,7 +179,7 @@ def test_pictures_stay_below_the_ink_however_the_screen_is_repainted(browser, se
     line(mac, 440)
     wait_strokes(mac, 4)
     mac.click('#toolbar [aria-label^="橡皮"]')
-    draw(mac, [(890, 430), (890, 450)], "mouse")
+    draw(mac, [(890, 420 + 4 * i) for i in range(11)], "mouse")
     wait_strokes(mac, 3)
     assert ImageChops.difference(shot(mac, whole), before).getbbox() is None
 
@@ -205,8 +205,8 @@ def test_ink_stays_on_top_while_a_picture_is_dragged(browser, server):
     mac.mouse.down()
     mac.mouse.move(720, 450, steps=4)
     mac.mouse.move(740, 460, steps=4)
-    held = shot(mac, (500, 300, 900, 540))  # 还没松手
-    assert all(black(*held.getpixel((x, 80))) for x in range(20, 380, 20)), "拖的时候笔迹被图片盖住了"
+    held = shot(mac, (500, 300, 900, 540))  # 还没松手；取样避开选中的虚线框
+    assert all(black(*held.getpixel((x, 80))) for x in range(30, 380, 20)), "拖的时候笔迹被图片盖住了"
     assert near(held.getpixel((380, 120)), RED), "图片没有跟着走"
     mac.mouse.up()
     x0, _, x1, _ = shows(ipad, picture, (RED,) * 4)
@@ -305,16 +305,21 @@ def test_a_picture_put_down_offline_survives_closing_the_page(browser, server):
     assert len(sent) == 1
 
 
-def test_a_picture_that_cannot_be_read_stays_a_grey_box(browser, server):
+def test_a_picture_that_cannot_be_read_stays_a_grey_box(browser, make_server):
     """文件在 Mac 上坏了：画灰框，别的照常。"""
+    server = make_server()
     mac = open_mac(browser, server.port)
     picture = put(mac, encoded(quarters()))
     until(mac, lambda: stored(server))
     wait_delivered(mac)
+    mac.close()
     [path] = stored(server).values()
+    port = server.port
+    server.save_now()
+    server.stop()
     path.write_bytes(b"\x89PNG\r\n\x1a\nbroken")
-    server.hub.store.pictures._views.clear()
-    other = open_mac(browser, server.port)
+    make_server(port=port)
+    other = open_mac(browser, port)
     shows(other, picture, (GREY,) * 4)
     draw(other, [(300, 600), (400, 620), (450, 600)], "mouse")
     wait_strokes(other, 2)
@@ -433,7 +438,7 @@ def test_a_picture_across_two_pages_shows_only_on_its_own(browser, server, tmp_p
 
 
 def test_the_thumbnail_in_the_library_shows_the_picture(browser, server):
-    """刚打开、图片还没取来时画的缩略图也要有图，不能是灰框。"""
+    """白板库里的缩略图画的是图片，不是灰框。"""
     mac = open_mac(browser, server.port)
     put(mac, encoded(quarters(colors=(RED,) * 4)))
     wait_delivered(mac)

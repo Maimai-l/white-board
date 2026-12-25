@@ -378,7 +378,7 @@
    * (x, y)，宽最多 ``width`` 个屏幕像素。返回它的编号。
    */
   async function putPicture(data, x, y, width = Infinity) {
-    const { newPicture } = await import("/inksync/pictures.js");
+    const { newPicture } = await import(new URL("/inksync/pictures.js", location.href).href);
     const file = await whiteboard.pictures.add(new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))]));
     const [cx, cy] = whiteboard.toWorld(x, y);
     const picture = newPicture(whiteboard.input.newStrokeId(), file, { cx, cy, maxWidth: width / whiteboard.viewport.scale });
@@ -388,7 +388,7 @@
 
   /** 改一张图片：``how`` 是 pictures.js 里的函数（dragEdge、turnPicture……），后面是它的参数。 */
   async function editPicture(id, how, ...args) {
-    const actions = await import("/inksync/pictures.js");
+    const actions = await import(new URL("/inksync/pictures.js", location.href).href);
     whiteboard.updateStrokes([actions[how](whiteboard.state.byId.get(id), ...args)]);
   }
 
