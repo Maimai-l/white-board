@@ -93,3 +93,8 @@
 - **iOS 15.5 模拟器怎么装的**：Xcode 16 的下载页不再列它，从苹果的 `com.apple.pkg.iPhoneSimulatorSDK15_5-15.5.1.1653527639.dmg`
   （devimages-cdn.apple.com，5.4 GB）里用 `pkgutil --expand-full` 解出 `Payload`，放到
   `~/Library/Developer/CoreSimulator/Profiles/Runtimes/iOS 15.5.simruntime`，不用管理员权限，Xcode 16.2 直接认得。
+- **WebKit 的 Worker 靠不住页面的主线程**（2026-12-25，测试 Mac 真窗口）：主线程死循环时，Worker 里的 `fetch` 一条也发不出去，Chromium
+  可以。要知道 Mac 窗口卡没卡死，从应用问 `evaluateJavaScript`，卡死的一直不回答。卡死的页面 `load_url` 也没用，先
+  `_killWebContentProcessAndResetState()` 再载入（`whiteboard/webhang.py`）；这个方法别用 `performSelector_` 调，进程会崩。
+- **pywebview 的菜单项变灰要换掉它的 target**：`cocoa.menu_handler` 不是真的 Objective-C 对象，加 `validateMenuItem_` 不起作用；
+  只改建好的菜单项也不行，窗口第一次到最前面时整个菜单会重建一遍（`appmenu.gray_out`）。

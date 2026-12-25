@@ -587,6 +587,7 @@ inksync 的每条连接有一个身份（`Principal`：`id`、`local`、`address
 | GET | `/sketch` | — | 速写页面，见 [sketch.zh-CN.md](sketch.zh-CN.md)。 |
 | POST | `/api/sketch` | `manage` | 开始或继续速写：没有速写板 `sketch` 时新建一块空白的临时白板，跟随的连接切过去。响应为 `{"board": <meta>, "id": "sketch"}`。 |
 | DELETE | `/api/sketch` | `manage` | 结束速写：丢弃速写板，还在上面的跟随连接回到当前白板，其他连接收到 `deleted`。响应为 `{"ended": <布尔值>}`。 |
+| POST | `/api/web/watch` | — | 新换上的界面有没有打开。首页里临时插入的脚本每秒发一次；请求体为 JSON：`key`、`build`、`kind`（`mac` 或 `ipad`）、`idle`、`stuck`（秒）、`page`。响应 `{"next"}`：`go`（继续）、`stop`（不用再发）、`reload`（重新载入页面）。请求体不是 JSON 对象时返回 400 |
 | POST | `/api/feedback?client=<客户端编号>` | 连着的设备 | 提交一份反馈，见[反馈](#反馈) |
 | GET | `/api/feedback` | 这台 Mac | 还没送到的反馈 |
 | GET | `/api/feedback/{id}?client=<客户端编号>` | 连着的设备 | 一份反馈的状态 |

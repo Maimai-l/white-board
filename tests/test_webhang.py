@@ -88,6 +88,7 @@ def test_only_a_hung_page_is_ended(monkeypatch):
 def window(tmp_path, monkeypatch):
     """真的服务端，假的窗口；``loaded`` 是窗口重新载入过。"""
     monkeypatch.setattr(webhang, "STEP", 0.01)
+    monkeypatch.setattr(webhang, "STUCK", 0.05)
     monkeypatch.setattr(webhang, "PATIENCE", 0.01)
     server = start_server(tmp_path)
     api = app.NativeApi(server.config, server)

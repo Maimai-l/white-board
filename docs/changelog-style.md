@@ -166,6 +166,7 @@ The app interface is in Chinese. Entries refer to controls by these English name
 | 设置 (library) | Settings |
 | 提交反馈… | Submit Feedback… |
 | 拷贝最近的日志 | Copy Recent Log |
+| 恢复上一版界面 | Restore Previous Interface |
 
 ## 8. Example
 
