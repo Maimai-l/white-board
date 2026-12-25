@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
-from . import docs, inkpdf, inkraster, models, pagination
+from . import docproc, docs, inkpdf, inkraster, models, pagination, pdfpages
 
 log = logging.getLogger(__name__)
 
@@ -310,7 +310,8 @@ def _pdf_page_stream(page: Dict[str, Any], strokes, pattern: str, paper_color: s
     bottom = ph - top - height
     num = inkpdf._num
     parts: List[bytes] = []
-    if background and paper_color != PAPER_COLOR:
+    # 荧光笔要和纸色混，白纸也得画出来：没有底色时两种颜色叠在一起，和屏幕上不一样
+    if background and (paper_color != PAPER_COLOR or any(s.get("tool") == "highlighter" for s in strokes)):
         r, g, b = inkpdf.rgb(paper_color)
         parts.append(b"%s %s %s rg 0 0 %s %s re f\n" % (num(r), num(g), num(b), num(pw), num(ph)))
     parts.append(b"q %s %s %s %s re W n\n" % (num(left), num(bottom), num(width), num(height)))
@@ -337,7 +338,8 @@ def _pdf_page_stream(page: Dict[str, Any], strokes, pattern: str, paper_color: s
                 cells.extend(b"%s c\n" % b" ".join(num(v) for v in cmd[1:]) for cmd in arc)
             parts.append(b"".join(cells) + b"f\n")
     matrix = [scale, 0.0, 0.0, -scale, left, ph - top]
-    ink = inkpdf.page_ink(strokes, origin=(page["x"], page["y"]), matrix=matrix)
+    dark = background and inkpdf.is_dark(paper_color)
+    ink = inkpdf.page_ink(strokes, origin=(page["x"], page["y"]), matrix=matrix, dark=dark)
     parts.append(ink.content)
     parts.append(b"Q\n")
     return ink._replace(content=b"".join(parts))
@@ -468,11 +470,8 @@ def _doc_pdf(meta, strokes, pages, indices, path: Path) -> bytes:
         docs.export_pdf(path, strokes, merged, doc=doc, blank_page=blank_page, wanted=indices)
         if indices == list(range(len(pages))):
             return merged.read_bytes()
-        pypdf = docs._pypdf()
-        reader = pypdf.PdfReader(str(merged))
-        writer = pypdf.PdfWriter()
-        for index in indices:
-            writer.add_page(reader.pages[index])
+        # merged 是上一步自己写出来的，没有追加保存、旧世代这些，用 pypdf 自己的读法也一样；统一用一个入口
+        writer = pdfpages.copy_pages(pdfpages.open_reader(str(merged)), indices)
         buffer = io.BytesIO()
         writer.write(buffer)
         return buffer.getvalue()
@@ -521,7 +520,7 @@ def _board_png(meta, pairs, page, dpi: float, background: bool):
     scale, left, top = pagination.placement(page)
     unit = scale * k  # 每个白板单位多少像素
     x0, y0 = round(left * k), round(top * k)
-    frame = Image.new("RGBA", (max(1, round(page["w"] * unit)), max(1, round(page["h"] * unit))), (0, 0, 0, 0))
+    frame = Image.new("RGBA", (max(1, round(page["w"] * unit)), max(1, round(page["h"] * unit))), fill)
     if background:
         xs, ys, dots = _pattern_lines(page, pattern, scale, pixels=unit)
         draw = ImageDraw.Draw(frame)
@@ -537,7 +536,8 @@ def _board_png(meta, pairs, page, dpi: float, background: bool):
         for x, y in dots:
             px, py = (x - page["x"]) * unit, (y - page["y"]) * unit
             draw.ellipse((px - radius, py - radius, px + radius, py + radius), fill=color)
-    inkraster.paint_strokes(frame, strokes_in(pairs, page), origin=(page["x"], page["y"]), scale=unit)
+    dark = background and inkpdf.is_dark(paper_color)
+    inkraster.paint_strokes(frame, strokes_in(pairs, page), origin=(page["x"], page["y"]), scale=unit, dark=dark)
     canvas.alpha_composite(frame, (x0, y0))
     return (canvas.convert("RGB") if background else canvas), k
 
@@ -560,22 +560,9 @@ def _doc_png(meta, strokes, pages, index: int, path: Path, dpi: Optional[float])
             canvas = canvas.resize((max(1, round(canvas.width * k)), max(1, round(canvas.height * k))), Image.LANCZOS)
     else:
         k = _pixels_per_pt(page, DEFAULT_DPI if dpi is None else dpi)
-        pdfium = docs._pdfium()
-        with docs._PDFIUM_LOCK:
-            pdf = pdfium.PdfDocument(str(path))
-            try:
-                original = docs.open_page(pdf, source)  # 白板上这一页对应原件的哪一页
-                try:
-                    bitmap = original.render(scale=k)
-                    try:
-                        # 和 docs.render_page 一样：位图和 PIL 图共享内存，复制一份再放掉
-                        canvas = bitmap.to_pil().convert("RGBA").copy()
-                    finally:
-                        bitmap.close()
-                finally:
-                    original.close()
-            finally:
-                pdf.close()
+        # 白板上这一页对应原件的哪一页
+        drawn = docproc.call("picture", path, source, limit=docproc.EXPORT_LIMIT, scale=k)
+        canvas = drawn.pixels.image().convert("RGBA")
     inkraster.paint_strokes(canvas, groups[index], origin=(page["x"], page["y"]), scale=k)
     return canvas, k
 

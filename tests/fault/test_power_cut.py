@@ -127,6 +127,7 @@ def test_what_was_not_acknowledged_is_sent_again_after_a_power_cut(backend, tmp_
                 link = world.links[0]
                 for i in range(60):
                     device.add([ink.stroke(f"s{i}", points=200)])
+                    world.unwatched.add(device.wire[0]["cid"])
                     await link.ws.send_json(device.wire.popleft())
                     if i == 40:
                         while len(link.acks) < 20:  # 有的收到了，有的还在路上

@@ -127,7 +127,7 @@ assert result == data["after"]
 | `stage` | array | 画布的 `[left, top, width, height]`，单位 CSS px，保留两位小数 |
 | `viewport` | object | 开始时的 `{scale, x, y}` |
 | `fingerDraw` | boolean | 是否开启手指书写 |
-| `shapeLines` | boolean | 是否开启形状识别（直线）；旧录像没有这一项，按关闭处理 |
+| `shapeLines` | boolean | 是否开启形状识别；旧录像没有这一项，按关闭处理 |
 | `source` | string | `browser` 或 `shell` |
 | `shell` | object 或 null | `source` 为 `shell` 时为 `{version, bridge}` |
 | `ids` | object | 新笔画 id 的 `{prefix, counter}` |
@@ -212,7 +212,7 @@ iPad 上的实测结果（八份录像和面板读数）：
 
 - MDN 将 `getCoalescedEvents()` 标为 limited availability；Apple 开发者论坛上的讨论（最后一帖为 2023 年 11 月）指出 Mobile Safari 未实现该接口。
 - 书写速度为 1.6 px/ms 时，相邻两个新位置相距 26 个屏幕像素，而笔迹宽度为 13 px。
-- 因此平滑参数按 60 Hz 输入调整。`perfect-freehand` 的 `streamline` 选项在生成轮廓时平滑笔的位置，输入层保存笔的位置时不再额外平滑。
+- 因此平滑参数按 60 Hz 输入调整。`stroke.js` 在生成轮廓时平滑笔的位置（`pathOf`），输入层保存笔的位置时不再额外平滑。
 
 以下设置不改变新位置数（约每秒 64 个）：
 

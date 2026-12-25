@@ -16,11 +16,13 @@ from e2e.support import (
     draw,
     enable_pk_picker,
     finger_tap,
+    new_board,
     new_page,
     open_mac,
     open_touch,
     serve_with_perms,
     settled_center,
+    triple_tap_status,
     view,
     wait_online,
     wait_still,
@@ -59,6 +61,22 @@ HIT = """([x, y]) => {
   if (node.closest('.panel')) return 'panel';
   const button = node.closest('button');
   return button ? button.getAttribute('aria-label') : node.id || node.className;
+}"""
+
+
+# 每点一下按钮，当场（这一下点按处理完时）新开了几条连接：window.triesPerTap
+COUNT_TRIES = """() => {
+  let opened = 0;
+  let before = 0;
+  window.triesPerTap = [];
+  window.WebSocket = class extends WebSocket {
+    constructor(...args) {
+      super(...args);
+      opened += 1;
+    }
+  };
+  addEventListener('click', () => { before = opened; }, true);
+  addEventListener('click', () => window.triesPerTap.push(opened - before));
 }"""
 
 
@@ -226,6 +244,52 @@ def test_the_connection_panel_opens_over_the_picker_docked_on_the_left(browser, 
     ipad.wait_for_selector(".panel-status", state="detached")
 
 
+@pytest.mark.parametrize("size", [LANDSCAPE, PORTRAIT, MINI, (507, 820), (320, 820)], ids=str)
+def test_many_devices_scroll_above_the_picker(browser, server, size):
+    """设备很多：面板在笔具盘上面就停住，在里面滚到最后一台，笔具盘每一样都点得到。"""
+    ipad = open_ipad(browser, server.port, size)
+    ipad.tap("#status")
+    ipad.wait_for_selector(".panel-status")
+    ipad.evaluate(
+        "(list) => { __t.devicesSeen(list); __t.hush(); }", [{"label": f"第 {n} 台 iPad"} for n in range(1, 31)]
+    )
+    ipad.wait_for_selector('.panel-status :text("第 30 台 iPad")')
+    wait_still(ipad, ".panel-status")
+    panel, picker = box(ipad, ".panel-status"), box(ipad, PICKER)
+    beside = panel["x"] + panel["width"] < picker["x"]  # 横着拿时笔具盘在面板右边，互相碰不到
+    assert beside or picker["y"] - 12 <= panel["y"] + panel["height"] <= picker["y"] - 4
+    last = ipad.locator('.panel-status :text("第 30 台 iPad")')
+    last.scroll_into_view_if_needed()
+    shape = last.bounding_box()
+    spot = [shape["x"] + 4, shape["y"] + shape["height"] / 2]
+    assert ipad.evaluate(HIT, spot) == "panel"
+    for tool in ("pen", "marker", "eraser", "lasso"):
+        ipad.click(f'#pk-host [data-tool="{tool}"]', trial=True)
+
+
+@pytest.mark.parametrize("where", ["bottom", "left", "top", "tl"])
+@pytest.mark.parametrize("size", [LANDSCAPE, PORTRAIT, (507, 820)], ids=str)
+def test_the_recorder_is_never_under_the_picker(browser, server, size, where):
+    """诊断面板开着时，不管笔具盘停在哪一边，录制条都露在外面、点得到。"""
+    ipad = open_ipad(browser, server.port, size)
+    triple_tap_status(ipad)
+    ipad.wait_for_selector("#rec:not([hidden])")
+    ipad.wait_for_selector(".panel-status")  # 点三下也打开了连接面板：同样不能盖住它
+    wait_still(ipad, ".panel-status")
+    if where != "bottom":  # 笔具盘一动，面板自己收起
+        ipad.evaluate("(w) => (w === 'tl' ? __t.minimizePicker(w) : __t.dockPicker(w))", where)
+        ipad.wait_for_function(CIRCLE if where == "tl" else DOCKED)
+        wait_still(ipad)
+    for button in ipad.locator("#rec button:visible").all():
+        shape = button.bounding_box()
+        for x in (shape["x"] + 3, shape["x"] + shape["width"] / 2, shape["x"] + shape["width"] - 3):
+            assert ipad.evaluate(HIT, [x, shape["y"] + shape["height"] / 2]) not in ("picker", "panel"), (
+                button.inner_text()
+            )
+    ipad.click("#rec button:visible >> nth=0")
+    ipad.wait_for_selector('#rec button:has-text("停止录制")')
+
+
 NAMES = [
     "", "a", "我", "特征值", "Math", "线性代数", "Linear Algebra", "线性代数 第四章",
     "线性代数 第四章 特征值与特征向量", "iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii",
@@ -288,6 +352,11 @@ def test_losing_the_mac_turns_the_icon_gray_and_offers_a_retry(browser, server, 
     wait_still(ipad, ".panel-status")
     retry = panel.get_by_role("button", name="重试").bounding_box()
     assert panel.get_by_role("button", name="前往").count() == 0
+    # 点下去当场就连一次，不等页面自己隔几秒的那一次
+    ipad.evaluate(COUNT_TRIES)
+    ipad.touchscreen.tap(retry["x"] + retry["width"] / 2, retry["y"] + retry["height"] / 2)
+    ipad.wait_for_function("() => window.triesPerTap.length === 1")
+    assert ipad.evaluate("() => window.triesPerTap") == [1]
     gate.restore()
     # 按位置点：页面自己也在重连，先连上的话重试已经没有了
     ipad.touchscreen.tap(retry["x"] + retry["width"] / 2, retry["y"] + retry["height"] / 2)
@@ -351,7 +420,8 @@ def test_more_has_the_name_export_background_and_the_switches(browser, server):
     _mac, ipad = open_document(browser, server)
     assert more_items(ipad) == [
         "讲义", "导出…", "在这一页后面插入空白页", "空白页的背景",
-        "用手指绘图", "形状识别", "文字工具", "页码滑条", "自动最小化", "清空白板…",
+        "用手指绘图", "形状识别", "文字工具", "页码滑条", "自动最小化",
+        "提交反馈…", "拷贝最近的日志", "清空白板…",
     ]  # fmt: skip
     open_more(ipad).get_by_text("在这一页后面插入空白页").tap()
     ipad.wait_for_function(f"() => ({SOURCES})().includes(null)")
@@ -422,6 +492,23 @@ def test_a_change_from_another_device_does_not_interrupt_renaming(browser, serve
     ipad.wait_for_function("() => document.querySelector('#topleft').innerText.trim() === '写到一半'")
 
 
+def test_a_name_half_typed_is_dropped_when_the_mac_changes_boards(browser, server):
+    """正在改名时 Mac 换了白板：输入框收掉，写到一半的名字两块上都没有。"""
+    mac = open_mac(browser, server.port)
+    ipad = open_ipad(browser, server.port)
+    rename(ipad, "原来的")
+    open_more(ipad).get_by_role("button", name="重命名").tap()
+    field = ipad.get_by_role("textbox", name="白板名称")
+    field.press_sequentially("写到一半")
+    new = new_board(mac)
+    ipad.wait_for_function("(id) => __t.board().id === id", arg=new)
+    field.wait_for(state="detached")
+    ipad.keyboard.press("Enter")
+    rename(mac, "新的这块")  # 排在后面的名字到了，前面要是发过也到了
+    ipad.wait_for_function("() => document.querySelector('#topleft').innerText.trim() === '新的这块'")
+    assert sorted(one["name"] for one in ipad.evaluate("() => __t.boards()")) == ["原来的", "新的这块"]
+
+
 def test_the_switches_in_more_work_and_are_remembered(browser, server):
     """几个开关拨了就生效，关上再开、重新载入之后还是那样。"""
     ipad = open_ipad(browser, server.port)
@@ -454,8 +541,8 @@ def test_a_device_without_permissions_only_sees_its_own_switches(browser, server
     assert now["back"] is None and now["text"] == "白板"
     assert abs(now["name"]["left"] - now["bar"]["left"] - 16) < 0.6
     assert abs(now["link"]["left"] - now["name"]["right"] - 21) < 1
-    assert more_items(ipad) == ["用手指绘图", "形状识别", "文字工具", "自动最小化"]
-    assert open_more(ipad).locator(".more-rule").count() == 0  # 只剩一组，没有分隔线
+    assert more_items(ipad) == ["用手指绘图", "形状识别", "文字工具", "自动最小化", "提交反馈…", "拷贝最近的日志"]
+    assert open_more(ipad).locator(".more-rule").count() == 1  # 只剩两组，中间一条分隔线
     # 名字很长时也不超过 319
     close_more(ipad)
     rename(ipad, "数" * 60)
@@ -479,6 +566,8 @@ def test_a_device_without_the_picker_has_the_same_more(browser, server):
         "用手指绘图",
         "形状识别",
         "文字工具",
+        "提交反馈…",
+        "拷贝最近的日志",
         "清空白板…",
     ]
     more = open_more(tablet)
@@ -494,6 +583,22 @@ def test_a_device_without_the_picker_has_the_same_more(browser, server):
     tablet.wait_for_function("() => document.querySelector('#topleft').innerText.trim() === '平板改的'")
     more.get_by_text("导出…").tap()
     tablet.wait_for_selector(".export-dialog")
+
+
+def test_the_keyboard_does_not_close_the_name_field_on_other_tablets(browser, server):
+    """没有笔具盘的平板上改名：屏幕键盘弹出来，窗口矮了一截，输入框还在、露在外面，接着打完名字照样改掉。"""
+    tablet = open_touch(browser, server.port)
+    open_more(tablet).get_by_role("button", name="重命名").tap()
+    field = tablet.get_by_role("textbox", name="白板名称")
+    field.press_sequentially("键盘弹")
+    tablet.set_viewport_size({"width": LANDSCAPE[0], "height": 480})
+    tablet.wait_for_function("""() => {
+      const [name, bar] = ['input[aria-label="白板名称"]', '#toolbar'].map((one) => document.querySelector(one)?.getBoundingClientRect());
+      return innerHeight === 480 && name && name.top >= 0 && name.bottom <= bar.top && bar.bottom <= innerHeight;
+    }""")
+    tablet.keyboard.type("出来了")
+    tablet.keyboard.press("Enter")
+    tablet.wait_for_function("() => document.querySelector('#topleft').innerText.trim() === '键盘弹出来了'")
 
 
 def test_a_picker_that_fails_to_load_leaves_the_same_entries(browser, server):

@@ -9,7 +9,7 @@ from __future__ import annotations
 import pytest
 from PIL import ImageChops
 
-from e2e.screen import carry, close, ink, ink_box, settle, shot
+from e2e.screen import carry, close, ink, ink_box, is_letter, settle, shot
 from e2e.support import finger_drag, finger_hold, gone, menu_pick, open_pages, pick_pixel_eraser, wait_strokes
 from e2e.test_text import BAR, EDITOR, SELECTION, box_on_screen, drag, texts, type_at, typed_box, wait_text
 
@@ -18,13 +18,15 @@ WIDE = (120, 130, 1080, 640)  # 工具栏和选项条下面、文字够得着的
 
 
 def rows(page, box):
-    """``box`` 里有几行字：一行一行地数墨迹断开的地方。"""
+    """``box`` 里有几行字：一行一行地数墨迹断开的地方。
+
+    灰的也算墨迹：细的横笔画落在两行像素之间，画出来是浅灰，只认黑的会把一个「字」数成两行。"""
     image = shot(page, box)
     dark = []
     data = image.tobytes()
     for y in range(image.height):
         row = data[y * image.width * 3 : (y + 1) * image.width * 3]
-        dark.append(any(row[i] + row[i + 1] + row[i + 2] < 250 for i in range(0, len(row), 3)))
+        dark.append(any(is_letter(*row[i : i + 3]) for i in range(0, len(row), 3)))
     lines = []
     for y, has in enumerate(dark):
         if has and (not lines or y - lines[-1][1] > 4):

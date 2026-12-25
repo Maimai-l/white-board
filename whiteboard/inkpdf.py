@@ -11,8 +11,10 @@
   轮廓本身也不行：轮廓点是二次贝塞尔的控制点，删掉一个曲线就变形。不抽稀体积大
   一半，每笔也就一千字节上下；
 * 坐标按 1/4 pt 取整，靠 ``cm`` 缩放回去，整数比小数好压得多；
-* 每一笔都是「一次填充闭合轮廓」，和屏幕上的画法逐段对应：两侧是穿过中点的
-  曲线，笔尖是半圆。一次填充还顺带解决了半透明笔重叠处变深的问题。
+* 钢笔和马克笔的每一笔都是「一次填充闭合轮廓」，和屏幕上的画法逐段对应：两侧是穿过中点的
+  曲线，笔尖是半圆；
+* 荧光笔是扁笔尖扫过的一串凸多边形，往回折一次多填一层；和底下的
+  东西取深的那个（/BM /Darken），不把字盖淡。
 
 结果是每笔几百字节，和自家 .wbz 的矢量存储在同一量级。
 """
@@ -23,26 +25,42 @@ import math
 import zlib
 from typing import Any, Dict, Iterable, List, NamedTuple, Sequence, Set, Tuple
 
-from whiteboard import freehand
 
 # 与前端 stroke.js 的 TOOLS 保持一致。这里只取透明度：笔宽在落笔时就已经
 # 乘过工具倍数了（input.js 里 `w: tool.width * scale`），再乘一次就会粗一大圈。
-ALPHA = {"pen": 1.0, "marker": 1.0, "highlighter": 0.3}
+ALPHA = {"pen": 1.0, "marker": 1.0, "highlighter": 0.8}
+# 荧光笔最少的浓度，和 stroke.js 的 HIGHLIGHT_MIN_ALPHA 一致
+HIGHLIGHT_MIN_ALPHA = 0.3
 
 QUANT = 4  # 坐标网格：1/4 pt
 
 
-# perfect-freehand 的两个默认值，必须和 stroke.js 的 OUTLINE_SMOOTHING /
-# OUTLINE_STREAMLINE 一致。
-OUTLINE_SMOOTHING = 0.5
-OUTLINE_STREAMLINE = 0.5
-# 起笔处先丢掉多长一段（世界单位）。必须和 stroke.js 的 START_NOISE 一致。
+# 轮廓的几个常数，必须和 stroke.js 的同名常数一致，为什么这么取写在那边。
 START_NOISE = 1.0
-# 送进 perfect-freehand 之前把坐标放大这么多倍，出来再缩回去。它里面有一个写死的
-# 绝对常数 END_NOISE_THRESHOLD = 3（末端三个单位之内的轮廓点一律跳过），在我们的
-# 世界坐标里那差不多是 13 宽的笔的半个半径，笔画末尾会先细一下再鼓个球。放大之后
-# 它相当于 0.3 个世界单位。必须和 stroke.js 的 INK_SCALE 一致。
-INK_SCALE = 10.0
+MAX_NUDGE = 0.5
+MIN_SPACING = 0.2
+TURN_STEP = math.pi / 12
+TURN_COS = math.cos(TURN_STEP)
+
+# 荧光笔的扁笔尖，必须和 stroke.js 的同名常数一致，尺寸怎么来的写在那边。
+NIB_THICKNESS = 0.26
+NIB_CORNER = 0.07
+EVEN_NIB = 0.25
+EVEN_TOLERANCE = 1 / 1000
+SWEEP_TOLERANCE = 1 / 250
+_HALF_SQRT3 = math.sqrt(3) / 2
+_QUARTER = ((1.0, 0.0), (_HALF_SQRT3, 0.5), (0.5, _HALF_SQRT3), (0.0, 1.0))
+_COS15 = (math.sqrt(6) + math.sqrt(2)) / 4
+_SIN15 = (math.sqrt(6) - math.sqrt(2)) / 4
+_HALF_SQRT2 = math.sqrt(2) / 2
+_ROUND = (
+    (1.0, 0.0),
+    (_COS15, _SIN15),
+    (_HALF_SQRT3, 0.5),
+    (_HALF_SQRT2, _HALF_SQRT2),
+    (0.5, _HALF_SQRT3),
+    (_SIN15, _COS15),
+)
 
 
 # 压感曲线的三个常数，必须和 stroke.js 里的 PEN_KNEE / PEN_FLOOR / PEN_GAMMA 一致，
@@ -64,6 +82,23 @@ def radius(tool: str, width: float, pressure: float) -> float:
     if tool != "pen":
         return half
     return half * (PEN_FLOOR + (1 - PEN_FLOOR) * pen_force(pressure) ** PEN_GAMMA)
+
+
+def ink_alpha(tool: str, color: str) -> float:
+    """这一笔的不透明度，和 stroke.js 的 inkAlpha 相同：荧光笔颜色越深越淡，不把字盖住。"""
+    alpha = ALPHA.get(tool, 1.0)
+    if tool != "highlighter":
+        return alpha
+    red, green, blue = (round(v * 255) for v in rgb(color))
+    luma = (0.299 * red + 0.587 * green + 0.114 * blue) / 255
+    light = min(1.0, max(0.0, (luma - 0.15) / 0.3))
+    return math.floor((HIGHLIGHT_MIN_ALPHA + (alpha - HIGHLIGHT_MIN_ALPHA) * light) * 100 + 0.5) / 100
+
+
+def is_dark(paper: str) -> bool:
+    """纸是不是深色的：荧光笔在深色纸上改用 /Lighten，和屏幕一样（renderer.js 的 darkPaper）。"""
+    red, green, blue = (v * 255 for v in rgb(paper))
+    return 0.299 * red + 0.587 * green + 0.114 * blue < 128
 
 
 def points_of(stroke: Dict) -> List[Tuple[float, float, float]]:
@@ -98,43 +133,333 @@ def simplify(points: Sequence[Tuple[float, float, float]], eps: float):
     return [p for p, k in zip(points, keep) if k]
 
 
+def _path_of(points: Sequence[Tuple[float, float, float]]) -> List[Tuple[float, float, float]]:
+    """笔走过的路径：起笔的抖动去掉，每个点和前后两个点取加权平均。和 stroke.js 的 pathOf 相同。"""
+    raw: List[Tuple[float, float, float]] = []
+    for i, (x, y, third) in enumerate(points):
+        if len(raw) == 1 and i + 1 < len(points):
+            dx, dy = x - raw[0][0], y - raw[0][1]
+            if dx * dx + dy * dy < START_NOISE * START_NOISE:
+                raw[0] = (raw[0][0], raw[0][1], max(raw[0][2], third))
+                continue
+        raw.append((x, y, third))
+    out = []
+    for i, b in enumerate(raw):
+        if i == 0 or i + 1 == len(raw):
+            out.append(b)
+            continue
+        a, c = raw[i - 1], raw[i + 1]
+        dx = (a[0] - 2 * b[0] + c[0]) / 4
+        dy = (a[1] - 2 * b[1] + c[1]) / 4
+        k = min(1.0, MAX_NUDGE / (math.sqrt(dx * dx + dy * dy) or 1.0))
+        out.append((b[0] + dx * k, b[1] + dy * k, (a[2] + 2 * b[2] + c[2]) / 4))
+    return out
+
+
 def outline_points(
     points: Sequence[Tuple[float, float, float]], tool: str, width: float, cut: int = 0
 ) -> List[Tuple[float, float]]:
     """笔画的轮廓点列，和 stroke.js 的 strokeOutline 一样；两边都对着 tests/fixtures/outlines/ 的标准样例测。"""
-    half = max(width, 0.6)
-    pts = [(x * INK_SCALE, y * INK_SCALE, radius(tool, width, pr) / max(width, 1e-6)) for x, y, pr in points]
-    outline = freehand.get_stroke(
-        pts,
-        size=half * INK_SCALE,
-        thinning=1.0,
-        smoothing=OUTLINE_SMOOTHING,
-        streamline=OUTLINE_STREAMLINE,
-        cap_start=not cut & 1,
-        cap_end=not cut & 2,
-        last=True,
-        start_noise=START_NOISE * INK_SCALE,
-    )
-    return [(x / INK_SCALE, y / INK_SCALE) for x, y in outline]
+    near = min(max(width, 0.6) / 10, MIN_SPACING)
+    smooth = _path_of([(x, y, radius(tool, width, pr)) for x, y, pr in points])
+    path: List[Tuple[float, float, float]] = []
+    for i, (x, y, r) in enumerate(smooth):
+        last = i + 1 == len(smooth)
+        keep = True
+        while path:
+            px, py, pr = path[-1]
+            d = math.sqrt((x - px) * (x - px) + (y - py) * (y - py))
+            if d <= pr - r:
+                keep = False
+                break
+            if d > r - pr:
+                if d < near and not last:
+                    keep = False
+                    break
+                if d >= near or len(path) == 1:
+                    break
+            path.pop()
+        if keep:
+            path.append((x, y, r))
+    return _round_outline(path, cut)
+
+
+def _outline_arc(out: List, point, normal, sweep_by: float) -> None:
+    (x, y, r), (nx, ny) = point, normal
+    steps = max(1, math.ceil(abs(sweep_by) / TURN_STEP - 1e-9))
+    for k in range(steps + 1):
+        c, s = math.cos(sweep_by * k / steps), math.sin(sweep_by * k / steps)
+        out.append((x + r * (nx * c - ny * s), y + r * (nx * s + ny * c)))
+
+
+def _round_outline(path: List[Tuple[float, float, float]], cut: int) -> List[Tuple[float, float]]:
+    """圆笔尖沿 ``path``（``(x, y, 半径)``）扫过的轮廓，和 stroke.js 的 roundOutline 逐句对应。"""
+    n = len(path)
+    if n == 1:
+        dot: List[Tuple[float, float]] = []
+        _outline_arc(dot, path[0], (1.0, 0.0), 2 * math.pi)
+        return dot
+    length, side = [], []
+    for a, b in zip(path, path[1:]):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        d = math.sqrt(dx * dx + dy * dy)
+        length.append(d)
+        side.append((-dy / d, dx / d))
+    mean, split = [side[0]], [False]
+    for i in range(1, n - 1):
+        (ax, ay), (bx, by) = side[i - 1], side[i]
+        split.append(ax * bx + ay * by < TURN_COS)
+        m = math.sqrt((ax + bx) * (ax + bx) + (ay + by) * (ay + by)) or 1.0
+        mean.append(((ax + bx) / m, (ay + by) / m))
+    mean.append(side[n - 2])
+    split.append(False)
+
+    def along(at: int, sx: float, sy: float) -> float:
+        return 0.0 if split[at] else (mean[at][0] * sy - mean[at][1] * sx) * path[at][2]
+
+    again = True
+    while again:
+        again = False
+        for i in range(n - 1):
+            slip = along(i + 1, *side[i]) - along(i, *side[i])
+            if length[i] - abs(slip) > 1e-9:
+                continue
+            for at in (i, i + 1):
+                if at not in (0, n - 1) and not split[at]:
+                    split[at] = again = True
+
+    left: List[Tuple[float, float]] = []
+    right: List[Tuple[float, float]] = []
+    for i, (x, y, r) in enumerate(path):
+
+        def push(out, normal, sign):
+            out.append((x + normal[0] * r * sign, y + normal[1] * r * sign))
+
+        if not split[i]:
+            push(left, mean[i], 1)
+            push(right, mean[i], -1)
+            continue
+        a, b = side[i - 1], side[i]
+        turn = math.atan2(a[0] * b[1] - a[1] * b[0], a[0] * b[0] + a[1] * b[1])
+        inner, outer, sign = (left, right, 1) if turn > 0 else (right, left, -1)
+        push(inner, a, sign)
+        inner += [(x, y), (x, y)]
+        push(inner, b, sign)
+        _outline_arc(outer, path[i], (-a[0] * sign, -a[1] * sign), turn)
+
+    def cap(at: int, flat: int, normal) -> List[Tuple[float, float]]:
+        out: List[Tuple[float, float]] = []
+        if not flat:
+            _outline_arc(out, path[at], normal, -math.pi)
+        else:
+            x, y, r = path[at]
+            out = [(x + normal[0] * r * sign, y + normal[1] * r * sign) for sign in (1, 1, -1, -1)]
+        return out
+
+    start = (-side[0][0], -side[0][1])
+    return left + cap(n - 1, cut & 2, side[n - 2]) + right[::-1] + cap(0, cut & 1, start)
+
+
+# ------------------------------------------------------------- 荧光笔的扁笔尖
+#
+# 和 stroke.js 里「荧光笔的扁笔尖」那一节逐句对应，为什么这样做写在那边。
+
+Poly = List[Tuple[float, float]]
+
+
+def _nib(width: float, even: bool = False) -> Poly:
+    w = max(width, 0.6)
+    if even:
+        r = w * EVEN_NIB
+        out = [(r * x, r * y) for x, y in _ROUND]
+        out += [(-r * y, r * x) for x, y in _ROUND]
+        out += [(-r * x, -r * y) for x, y in _ROUND]
+        out += [(r * y, -r * x) for x, y in _ROUND]
+        return out
+    r = w * NIB_CORNER
+    cx = (w * NIB_THICKNESS) / 2 - r
+    cy = w / 2 - r
+    out = [(cx + r * x, cy + r * y) for x, y in _QUARTER]
+    out += [(-cx - r * y, cy + r * x) for x, y in _QUARTER]
+    out += [(-cx - r * x, -cy - r * y) for x, y in _QUARTER]
+    out += [(cx + r * y, -cy - r * x) for x, y in _QUARTER]
+    return out
+
+
+def _sweep_nib(nib: Poly, a: Tuple[float, float], b: Tuple[float, float]) -> Poly:
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    n = len(nib)
+
+    def ahead(i: int) -> bool:
+        p, q = nib[i % n], nib[(i + 1) % n]
+        return (q[1] - p[1]) * dx - (q[0] - p[0]) * dy > 0
+
+    out: Poly = []
+    before = ahead(n - 1)
+    for i, (x, y) in enumerate(nib):
+        after = ahead(i)
+        if before:
+            out.append((b[0] + x, b[1] + y))
+        if not before or not after:
+            out.append((a[0] + x, a[1] + y))
+        if not before and after:
+            out.append((b[0] + x, b[1] + y))
+        before = after
+    return out
+
+
+def _clip_half(poly: Poly, at: Tuple[float, float], direction: Tuple[float, float]) -> Poly:
+    def side(p):
+        return (p[0] - at[0]) * direction[0] + (p[1] - at[1]) * direction[1]
+
+    out: Poly = []
+    for i, p in enumerate(poly):
+        q = poly[(i + 1) % len(poly)]
+        sp, sq = side(p), side(q)
+        if sp >= 0:
+            out.append(p)
+        if (sp >= 0) != (sq >= 0):
+            t = sp / (sp - sq)
+            out.append((p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t))
+    return out
+
+
+def _bend(pts: Poly, tol: float) -> Poly:
+    if len(pts) < 3:
+        return pts
+    out = [pts[0]]
+    fx, fy = pts[0]
+    for (cx, cy), (nx, ny) in zip(pts[1:-1], pts[2:]):
+        tx, ty = (cx + nx) / 2, (cy + ny) / 2
+        ex, ey = fx - 2 * cx + tx, fy - 2 * cy + ty
+        steps = 1
+        while steps < 32 and math.sqrt(ex * ex + ey * ey) > 4 * tol * steps * steps:
+            steps += 1
+        for k in range(1, steps + 1):
+            t = k / steps
+            u = 1 - t
+            out.append((u * u * fx + 2 * u * t * cx + t * t * tx, u * u * fy + 2 * u * t * cy + t * t * ty))
+        fx, fy = tx, ty
+    out.append(pts[-1])
+    return out
+
+
+def _thin_path(pts: Poly, tol: float) -> Poly:
+    keep = [False] * len(pts)
+    keep[0] = keep[-1] = True
+    stack = [(0, len(pts) - 1)]
+    while stack:
+        a, b = stack.pop()
+        ax, ay = pts[a]
+        dx, dy = pts[b][0] - ax, pts[b][1] - ay
+        span = dx * dx + dy * dy
+        best, far = tol * tol, -1
+        for i in range(a + 1, b):
+            px, py = pts[i][0] - ax, pts[i][1] - ay
+            t = min(1.0, max(0.0, (px * dx + py * dy) / span)) if span > 0 else 0.0
+            ex, ey = px - dx * t, py - dy * t
+            d = ex * ex + ey * ey
+            if d > best * (1 + 1e-6):  # 余量的用处见 stroke.js
+                best, far = d, i
+        if far < 0:
+            continue
+        keep[far] = True
+        stack.append((a, far))
+        stack.append((far, b))
+    return [p for p, k in zip(pts, keep) if k]
+
+
+def _fold_runs(pts: Poly, slack: float) -> List[Poly]:
+    values = [p[0] for p in pts]
+    if max(values) - min(values) <= slack:
+        values = [p[1] for p in pts]
+    runs: List[Poly] = []
+    start = far = heading = 0
+    for i in range(1, len(pts)):
+        moved = values[i] - values[far]
+        if heading == 0:
+            if abs(values[i] - values[start]) > slack:
+                heading = 1 if values[i] > values[start] else -1
+                far = i
+        elif moved * heading >= 0:
+            far = i
+        elif -moved * heading > slack:
+            runs.append(pts[start : far + 1])
+            start = far
+            heading = -heading
+            far = i
+    runs.append(pts[start:])
+    return runs
+
+
+def drawn_shape(points: Sequence[Tuple[float, float, float]]) -> Tuple[bool, bool]:
+    """是不是形状识别画出来的一笔：``(只涂一层, 用圆笔尖)``。和 stroke.js 的 drawnShape 相同，道理见那边。"""
+    if any(p[2] != points[0][2] for p in points):
+        return False, False
+    runs = list(zip(points, points[1:], points[2:]))
+    even = len(points) > 3 and all(b in (a, c) for a, b, c in runs)
+    return even or any(a == b == c for a, b, c in runs), even
+
+
+def _cut_sweep(runs: List[List[Poly]], pts: Poly, reach: float) -> None:
+    at = pts[0]
+    direction = (pts[1][0] - at[0], pts[1][1] - at[1])
+    gone, i = 0.0, 0
+    for run in runs:
+        for k in range(len(run)):
+            if gone > reach:
+                return
+            run[k] = _clip_half(run[k], at, direction)
+            gone += math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1])
+            i += 1
+
+
+def sweep(points: Sequence[Tuple[float, float, float]], width: float, cut: int = 0) -> List[List[Poly]]:
+    """荧光笔的一笔：几层，每层是一串凸多边形。和 stroke.js 的 strokeSweep 一样。"""
+    w = max(width, 0.6)
+    one, even = drawn_shape(points)
+    nib = _nib(width, even)
+    pts: Poly = [(x, y) for x, y, _ in _path_of([(x, y, 0.0) for x, y, _ in points])]
+    tol = w * (EVEN_TOLERANCE if even else SWEEP_TOLERANCE)
+    pts = _thin_path(_bend(pts, tol), tol)
+    if len(pts) < 2:
+        return [[[(pts[0][0] + x, pts[0][1] + y) for x, y in nib]]]
+    layers = [pts] if one else _fold_runs(pts, w * NIB_THICKNESS)
+    runs = [[_sweep_nib(nib, a, b) for a, b in zip(run, run[1:])] for run in layers]
+    if cut & 1:
+        _cut_sweep(runs, pts, w)
+    if cut & 2:
+        runs = [run[::-1] for run in runs[::-1]]
+        _cut_sweep(runs, pts[::-1], w)
+        runs = [run[::-1] for run in runs[::-1]]
+    return [[poly for poly in run if len(poly) > 2] for run in runs]
+
+
+def ink_paths(points: Sequence[Tuple[float, float, float]], tool: str, width: float, cut: int = 0) -> List[List[Tuple]]:
+    """一笔的路径，每条各填一次，和 stroke.js 的 strokePaths 一样。"""
+    if tool != "highlighter":
+        return [outline_path(points, tool, width, cut)]
+    paths = []
+    for run in sweep(points, width, cut):
+        cmds: List[Tuple] = []
+        for poly in run:
+            cmds.append(("m", *poly[0]))
+            cmds.extend(("l", *p) for p in poly[1:])
+        if cmds:
+            paths.append(cmds)
+    return paths
 
 
 def outline_path(points: Sequence[Tuple[float, float, float]], tool: str, width: float, cut: int = 0):
-    """笔画的形状，和 stroke.js 的 buildPath 画同一个东西。
+    """笔画的形状，和 stroke.js 的 strokePaths 画同一个东西。
 
     返回一串路径指令：``('m', x, y)`` / ``('l', x, y)`` /
     ``('c', x1, y1, x2, y2, x, y)``，按 nonzero 填充。
 
-    轮廓点由 perfect-freehand 生成（``whiteboard/freehand.py`` 是它的移植，屏幕那边
-    用的是原版），再按 README 里那条 ``Q`` + ``T`` 画成闭合回路：二次贝塞尔穿过相邻
-    两点的中点，顶点当控制点。PDF 没有二次贝塞尔，按 ``C1 = P0 + 2/3(Q-P0)``、
+    轮廓点来自 ``outline_points``，连成闭合回路：二次贝塞尔穿过相邻两点的中点，顶点当控制点。PDF 没有二次贝塞尔，按 ``C1 = P0 + 2/3(Q-P0)``、
     ``C2 = P2 + 2/3(Q-P2)`` 精确升成三次。
 
-    ``cut`` 的两位是像素橡皮切出来的平口，对应 perfect-freehand 的 ``start.cap`` /
-    ``end.cap``——不画圆帽，留下直边。
-
-    自己写过的两版已经删掉了：先是两侧各算一条斜接偏移线接成闭合回路（采样比笔粗密
-    的时候内侧偏移点折回去自交，nonzero 下破白洞），后来改成相邻两点的两圆凸包逐段
-    求并（白洞没有了，但中心线还是折线，笔走得快时一眼能看出是直线拼的）。
+    ``cut`` 的两位是像素橡皮切出来的平口：不画圆帽，留下直边。
     """
     if not points:
         return []
@@ -338,6 +663,19 @@ def rgb(color: str) -> Tuple[float, float, float]:
         return (0.1, 0.1, 0.12)
 
 
+# 图形状态名的第三个字母表示和底下的东西怎么混：``WBn100`` 普通盖上去，``WBd80`` 取深的
+# 那个（荧光笔），``WBl80`` 取浅的那个（深色纸上的荧光笔）；后面的数是不透明度的百分数。
+#
+# 普通的也要写明混合方式：``gs`` 只改它列出来的那几项，不写就接着用上一支荧光笔的，后面的浅色字会消失。
+# 1.3.2 及以前导出的 PDF 里有不写混合方式的 ``WBa100``，同名的又不会改（add_resources），所以换了名字
+_BLEND = {"n": "/Normal", "d": "/Darken", "l": "/Lighten"}
+
+
+def _state(tool: str, color: str, dark: bool) -> str:
+    kind = ("l" if dark else "d") if tool == "highlighter" else "n"
+    return "WB%s%d" % (kind, round(ink_alpha(tool, color) * 100))
+
+
 class _Writer:
     """按 1/QUANT pt 的网格输出整数坐标的路径。"""
 
@@ -345,26 +683,25 @@ class _Writer:
         self.quant = quant
         self.parts: List[bytes] = []
         self.color: str = ""
-        self.alpha: float = -1.0
+        self.state: str = ""
         self.width: float = -1.0
-        self.alphas: Set[int] = set()
+        self.alphas: Set[str] = set()
 
     def _c(self, value: float) -> bytes:
         return b"%d" % round(value * self.quant)
 
-    def _style(self, color: str, alpha: float) -> None:
-        if alpha != self.alpha:
-            key = round(alpha * 100)
-            self.alphas.add(key)
-            self.parts.append(b"/WBa%d gs\n" % key)
-            self.alpha = alpha
+    def _style(self, color: str, state: str) -> None:
+        if state != self.state:
+            self.alphas.add(state)
+            self.parts.append(b"/%s gs\n" % state.encode("ascii"))
+            self.state = state
         if color != self.color:
             r, g, b = rgb(color)
             self.parts.append(b"%s %s %s rg %s %s %s RG\n" % (_num(r), _num(g), _num(b), _num(r), _num(g), _num(b)))
             self.color = color
 
-    def fill(self, cmds: Sequence[Tuple], color: str, alpha: float) -> None:
-        self._style(color, alpha)
+    def fill(self, cmds: Sequence[Tuple], color: str, state: str) -> None:
+        self._style(color, state)
         out: List[bytes] = []
         last: bytes | None = None
         for cmd in cmds:
@@ -373,7 +710,7 @@ class _Writer:
                 last = None
                 continue
             token = self._c(cmd[1]) + b" " + self._c(cmd[2])
-            if token == last:
+            if cmd[0] == "l" and token == last:
                 continue
             out.append(token + (b" m\n" if cmd[0] == "m" else b" l\n"))
             last = token
@@ -381,8 +718,10 @@ class _Writer:
             return
         self.parts.append(b"".join(out) + b"h f\n")
 
-    def fill_clipped(self, cmds: Sequence[Tuple], clips: Sequence[Sequence[Tuple]], color: str, alpha: float) -> None:
-        """依次叠加几条 even-odd 裁剪，再填充。裁剪只在 q/Q 之间生效。"""
+    def fill_clipped(
+        self, paths: Sequence[Sequence[Tuple]], clips: Sequence[Sequence[Tuple]], color: str, state: str
+    ) -> None:
+        """依次叠加几条 even-odd 裁剪，再逐条填充。裁剪只在 q/Q 之间生效。"""
         self.parts.append(b"q\n")
         # 裁剪路径本身不画出来：W* 之后跟 n（什么都不画）
         for clip in clips:
@@ -394,12 +733,11 @@ class _Writer:
                     clip_out.append(self._c(cmd[1]) + b" " + self._c(cmd[2]) + (b" m\n" if cmd[0] == "m" else b" l\n"))
             self.parts.append(b"".join(clip_out) + b"h W* n\n")
         # q 会把图形状态一起存下来，Q 之后颜色和透明度都要重新设
-        self.color = ""
-        self.alpha = -1.0
-        self.fill(cmds, color, alpha)
+        self.color = self.state = ""
+        for cmds in paths:
+            self.fill(cmds, color, state)
         self.parts.append(b"Q\n")
-        self.color = ""
-        self.alpha = -1.0
+        self.color = self.state = ""
 
     def data(self) -> bytes:
         return b"".join(self.parts)
@@ -410,12 +748,13 @@ def content_stream(
     origin: Tuple[float, float] = (0.0, 0.0),
     matrix: Sequence[float] | None = None,
     quant: int = QUANT,
-) -> Tuple[bytes, Set[int]]:
-    """把若干笔画编成一段 PDF 内容流，返回 ``(未压缩字节, 用到的透明度)``。
+    dark: bool = False,
+) -> Tuple[bytes, Set[str]]:
+    """把若干笔画编成一段 PDF 内容流，返回 ``(未压缩字节, 用到的图形状态名)``，名字见 ``_state``。
 
     笔迹用的是世界坐标，``origin`` 是这一页左上角在世界里的位置；
     ``matrix`` 则把页面显示坐标（左上原点、y 向下）换算成 PDF 用户坐标，
-    顺带处理 /Rotate 和 CropBox 的偏移。
+    顺带处理 /Rotate 和 CropBox 的偏移。``dark``：墨迹在深色的纸上，见 ``is_dark``。
     """
     ox, oy = origin
     writer = _Writer(quant)
@@ -426,21 +765,24 @@ def content_stream(
         if not points:
             continue
         tool = stroke.get("tool", "pen")
-        alpha = ALPHA.get(tool, 1.0)
         width = float(stroke.get("w", 3.0))
         color = stroke.get("color", "#1b1b1f")
+        state = _state(tool, color, dark)
         shift = lambda path: [
             (cmd[0],) + tuple(v - (ox if i % 2 == 0 else oy) for i, v in enumerate(cmd[1:])) for cmd in path
         ]
-        outline = outline_path(points, tool, width, int(stroke.get("cut") or 0))
-        cmds = shift(outline)
+        paths = ink_paths(points, tool, width, int(stroke.get("cut") or 0))
+        if not paths:
+            continue  # 荧光笔切碎以后，有的碎段两头一切什么都不剩
+        moved = [shift(path) for path in paths]
         chains = stroke.get("m") or []
         if chains:
             # 外框和遮罩都按世界坐标算，最后一起换算到页面上；外框不能先换算一次
-            clips = [shift(clip) for clip in mask_clips(chains, _bounds(outline))]
-            writer.fill_clipped(cmds, clips, color, alpha)
+            clips = [shift(clip) for clip in mask_clips(chains, _bounds([cmd for path in paths for cmd in path]))]
+            writer.fill_clipped(moved, clips, color, state)
         else:
-            writer.fill(cmds, color, alpha)
+            for path in moved:
+                writer.fill(path, color, state)
 
     body = writer.data()
     if not body:
@@ -454,10 +796,10 @@ def content_stream(
 
 
 class Ink(NamedTuple):
-    """一页上的笔迹和文字：未压缩的内容流、用到的透明度、要嵌入的字体。"""
+    """一页上的笔迹和文字：未压缩的内容流、用到的图形状态名（``_state``）、要嵌入的字体。"""
 
     content: bytes
-    alphas: Set[int]
+    alphas: Set[str]
     fonts: List[Any]
 
 
@@ -466,6 +808,7 @@ def page_ink(
     origin: Tuple[float, float] = (0.0, 0.0),
     matrix: Sequence[float] | None = None,
     quant: int = QUANT,
+    dark: bool = False,
 ) -> Ink:
     """笔迹和文字框一起编成内容流，按笔画的先后叠：后写的字压在先画的笔迹上，反过来也一样。
 
@@ -481,7 +824,7 @@ def page_ink(
         else:
             groups.append((text, [stroke]))
     parts: List[bytes] = []
-    alphas: Set[int] = set()
+    alphas: Set[str] = set()
     fonts: List[Any] = []
     for text, group in groups:
         if text:
@@ -489,7 +832,7 @@ def page_ink(
             parts.append(result.content)
             fonts.extend(result.fonts)
         else:
-            raw, used = content_stream(group, origin=origin, matrix=matrix, quant=quant)
+            raw, used = content_stream(group, origin=origin, matrix=matrix, quant=quant, dark=dark)
             parts.append(raw)
             alphas |= used
     return Ink(b"".join(parts), alphas, fonts)
@@ -510,14 +853,15 @@ def add_resources(writer, resources, ink: Ink) -> None:
 
     if ink.alphas:
         states = sub("/ExtGState")
-        for alpha in sorted(ink.alphas):
-            name = NameObject("/WBa%d" % alpha)
+        for key in sorted(ink.alphas):
+            name = NameObject("/" + key)
             if name in states:
                 continue
             state = DictionaryObject()
             state[NameObject("/Type")] = NameObject("/ExtGState")
-            state[NameObject("/ca")] = FloatObject(alpha / 100.0)
-            state[NameObject("/CA")] = FloatObject(alpha / 100.0)
+            state[NameObject("/ca")] = FloatObject(int(key[3:]) / 100.0)
+            state[NameObject("/CA")] = FloatObject(int(key[3:]) / 100.0)
+            state[NameObject("/BM")] = NameObject(_BLEND[key[2]])
             states[name] = writer._add_object(state)
     if ink.fonts:
         fonts = sub("/Font")
@@ -586,7 +930,7 @@ def page_box(page) -> Tuple[Tuple[float, float, float, float], bool]:
     /UserUnit 不看，pdfium 也不看。``tests/test_export_odd_pages.py`` 拿随机写坏的页面和 pdfium 逐个对。
 
     按这个规则什么都看不到的页（CropBox 整个在 MediaBox 外面），或者大得没法放的页，和别的阅读器一样
-    改成显示整个 MediaBox，再不行就是 Letter。屏幕那边在 ``docs.open_page`` 里做同样的事。
+    改成显示整个 MediaBox，再不行就是 Letter。屏幕那边在 ``docworker.open_page`` 里做同样的事。
     """
     media = _box(page, "/MediaBox") or DEFAULT_BOX
     crop = _box(page, "/CropBox") or media
@@ -597,7 +941,7 @@ def page_box(page) -> Tuple[Tuple[float, float, float, float], bool]:
     return DEFAULT_BOX, True
 
 
-def _rotation(page) -> int:
+def page_rotation(page) -> int:
     """页面顺时针转多少度（0、90、180、270）。不是 90 的倍数时往 0 取整，和 pdfium 一样。"""
     from pypdf.generic import FloatObject, NumberObject  # noqa: WPS433
 
@@ -616,7 +960,7 @@ def page_geometry(page) -> Tuple[List[float], float, float]:
     """
     from pypdf.generic import RectangleObject  # 局部导入：没装 pypdf 时其余功能照常
 
-    return page_matrix(_rotation(page), RectangleObject(page_box(page)[0]))
+    return page_matrix(page_rotation(page), RectangleObject(page_box(page)[0]))
 
 
 def page_matrix(rotation: int, box) -> Tuple[List[float], float, float]:

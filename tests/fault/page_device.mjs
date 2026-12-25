@@ -26,6 +26,7 @@ class Device {
       state: new BoardState(),
       listeners: new Map(),
       remoteLive: new Map(),
+      served: new Map(),
       undoStack: [],
       redoStack: [],
       undoLimit: 200,
@@ -36,6 +37,7 @@ class Device {
       role: "ipad",
       target: { space: "", follow: false, board },
       caps: { write: true, clear: true, meta: true },
+      granted: {},
       saveCache: nothing,
       restoreView: nothing,
     });
@@ -44,7 +46,14 @@ class Device {
       clientId: name,
       device: "ipad",
       target: pad.target,
-      onMessage: (msg) => pad.onMessage(msg),
+      onMessage: (msg) => {
+        try {
+          pad.onMessage(msg);
+        } catch (err) {
+          this.wrong = this.wrong || err; // net 会接住，照常往下走；测试要知道
+          throw err;
+        }
+      },
     });
     this.pad = pad;
     this.net = pad.net;
@@ -94,7 +103,18 @@ class Device {
     this.pad.undo();
   }
 
+  /** 只用 net.js 的宿主：不说写在哪块、照着哪一版写的，由 net 自己填。 */
+  sendPlain(op) {
+    this.net.sendOp(op);
+  }
+
+  /** 正要重新取整块：pad.js 的 resync 就是这样忘掉 epoch 的。 */
+  forgetEpoch() {
+    this.net.epoch = null;
+  }
+
   look() {
+    if (this.wrong) throw this.wrong;
     const { meta, strokes } = this.pad.snapshot();
     const sent = this.sent.filter((msg) => msg.t === "op");
     this.sent = [];

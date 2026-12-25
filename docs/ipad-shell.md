@@ -360,7 +360,8 @@ The four sessions are eraser tests, not normal writing, so the assumption requir
 
 Estimated property updates (phase 1):
 
-- An update is applied only if its sample belongs to the stroke that is still being written. The page recomputes the point's pressure from the new `f` and `alt`, with the same tilt adjustment and smoothing as `addSample`.
+- An update is applied only if its sample belongs to the stroke that is still being written. The page recomputes the point's pressure from the new `f` and `alt`, with the same tilt adjustment and smoothing as `addSample`, and then recomputes every later point in order.
+- The `f` of a sample that is still waiting for its update is the force of about 6 samples earlier. Such samples use the last received `f` until their own update arrives. Changing a single point leaves a step in width between the corrected points and the later ones (the burrs in 1.3.2 and earlier).
 - Updates that arrive after the stroke is committed are discarded and counted in the diagnostics line “抬笔后丢弃” (Discarded after lift).
 - The table of pending updates is cleared when it exceeds 4096 entries.
 
@@ -373,7 +374,7 @@ Statistics from the four InkProbe sessions (80 Pencil strokes; 19,139 samples ex
 | test3-drag | 7191 | 101 | 1.4% | 25.3 / 39.0 ms | −0.090 |
 | test4-contrast | 4698 | 43 | 0.9% | 26.1 / 41.3 ms | −0.016 |
 
-In total, 475 updates (2.5%) arrive after pen up. In every stroke they belong to the last 6 or so samples (about 25 ms), and all of them reduce the force. Discarding them leaves the last few points of a stroke 0.02 to 0.09 (in `f / fmax`) too high. `trimSettledTail` in the input layer usually removes the settled end points of a stroke, so the remaining effect is a slightly thicker stroke end.
+In total, 475 updates (2.5%) arrive after pen up. In every stroke they belong to the last 6 or so samples (about 25 ms), and all of them reduce the force. With their own `f`, these samples would be 0.02 to 0.09 (in `f / fmax`) too high; the page uses the last force received before pen up instead. `trimSettledTail` in the input layer usually removes the settled end points of a stroke, so the remaining effect is a slightly thicker stroke end.
 
 ### 7.3 Recording
 
@@ -466,7 +467,7 @@ Update check:
 - The first time each kind of shell asks, and whenever the decision changes, the Mac logs one `ipadshell.answer_shell` line: the shell's build and fingerprint, the bundled build and fingerprint, and whether it offered the update (提示更新) or found the shell up to date (已是最新).
 - The shell updates when `ipa` is `true` and `version` is newer than the shell's version, or, if the versions are equal as between alpha builds (all `1.3.0`), when `rev` differs from its own `WBShellRevision` and `build` is newer than its own `CFBundleVersion`. `rev` is the git tree of `ipad/` (`git rev-parse --short=12 HEAD:ipad`, written by `.github/actions/ipad-shell`), so it changes only when the shell's own code changes: an alpha that only changes the web page does not prompt. A local build has `rev` `dev`.
 - When an update is due, the shell opens `apple-magnifier://install?url=http://<host>.local:<port>/ipad/Whiteboard.ipa` without asking: the screen switches to TrollStore, which downloads and installs the IPA, and the shell is opened again afterwards. This URL install interface exists since TrollStore 1.3 and requires URL Scheme to be enabled in TrollStore settings. The check runs only after a page load and on a return to the foreground, so it never switches away in the middle of writing.
-- Each build (the reply's `build`, or `version` from an older Mac) is installed automatically once; it is recorded as `shell_auto_update_tried` in `UserDefaults`. If the next check still asks for the same build, the install did not take, and the shell shows a prompt instead (“可以更新到 X” (X is available), or “外壳有新版本” (A new shell is available) when the versions are equal, saying the automatic update did not install) with the buttons “更新” (Update) and “以后再说” (Later); “以后再说” suppresses the prompt for the rest of the run.
+- Each build (the reply's `build`, or `version` from an older Mac) is installed automatically once; it is recorded as `shell_auto_update_tried` in `UserDefaults`. If the next check still asks for the same build, the install did not take, and the shell shows a prompt instead (“可以更新到 X” (X is available), or “外壳有新版本” (A new shell is available) when the versions are equal, saying the automatic update did not install) with the buttons “更新” (Update) and “稍后” (Later); “稍后” suppresses the prompt for the rest of the run.
 - When the link cannot be opened, the shell shows “无法打开 TrollStore” (Cannot open TrollStore), says to turn on URL Scheme in TrollStore's settings, and clears the record, so it installs again on the next return to the foreground.
 - Shells from before 2026-12-21 still ask: tapping “更新” once installs this version, and later updates are automatic.
 
@@ -576,7 +577,7 @@ Measurement: record writing in the shell and in InkProbe with 240 fps slow-motio
 ### 10.2 Basic requirements
 
 - A transparent native layer above the WKWebView draws only the stroke being written, including its prediction. On pen up, the stroke is handed to the web page for final rendering and the native layer is cleared.
-- The native layer must produce the same outline as `stroke.js` in the web page; otherwise the ink shifts on pen up. This requires porting perfect-freehand and the outline computation of `stroke.js` to Swift, with point-by-point comparison. `whiteboard/freehand.py` and `tests/test_docs.py` already use this method to keep the Python port identical to the original.
+- The native layer must produce the same outline as `stroke.js` in the web page; otherwise the ink shifts on pen up. This requires porting the outline computation of `stroke.js` to Swift, with point-by-point comparison. `whiteboard/inkpdf.py` and `tests/test_outline_parity.py` already use this method for the Python side.
 - Detailed phase 2 requirements are written when phase 2 starts.
 
 ## 11. Out of scope

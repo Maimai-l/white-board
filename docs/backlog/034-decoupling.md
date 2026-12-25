@@ -1,6 +1,6 @@
 # 拆开耦合，让很多条线同时做
 
-状态：进行中（第一批）　　优先：2　　来源：用户 2026-12-23
+状态：进行中（第一批已随 1.3.1 发布；第 13 条做了 pdfium 的部分；接着做第 9 条）　　优先：2　　来源：用户 2026-12-23
 
 ## 用户原话
 
@@ -64,7 +64,18 @@ A1 到 A3 平时就会碰到，和离线丢字改的是同一批文件，所以�
 | 12 内容种类 | 笔迹和文字登记成表，行为不变（B5） | 核心 `models.py`、`storage.py`、`codec.py`、`stroke.js`、`selection.js`、`boardstate.js`、`inkpdf.py`、`inkraster.py` | 2、4 |
 | 13 文档进程 | B1、C5，读 PDF 和导出放进单独的进程，能取消 | 新的 `docworker.py`、`docs.py`、`export.py`、`routes/docs.py`、`routes/export.py` | 5、031；取消按钮等设计稿 |
 
-第 9 条自己分成几步，每步合一次，步与步之间别人才能碰界面文件。
+第 9 条自己分成几步，每步合一次，步与步之间别人才能碰界面文件：
+
+| 步 | 做什么 | 动的文件 | 算完 |
+| --- | --- | --- | --- |
+| 9.1 样式切开，附属模块隔开（B3） | `app.css` 按原来的顺序切成 14 个文件；附属模块由 `parts.js` 载入，坏了只少那一块 | `css/`、`index.html`、新的 `parts.js`、`app.js`、`ui.js`，`pkpicker.js`、`ui-touch.js`、`text-tool.js` 各几行 | 登记的界面状态切开前后逐像素一样；附属模块回 500 或抛错时，照样能写、同步、刷新后还在；载入不变慢 |
+| 9.2 工具状态收成一份（C1） | 现在四份：`ui.tool`、`pad.tool`、笔具盘自己的 `current` 和 `tools`、存在本机的那份。新的 `tools-state.js` 存唯一一份，改了通知；工具栏、笔具盘、选项条、快捷键、长按编辑文字都只改它、只听它。`toolBroken` 也归它 | 新的 `tools-state.js`、`ui.js`、`pkpicker.js`、`app.js`、`mac-strip.js`；先把 `test_picker` 改成走 `probe.js` | C1 的两种情况有先失败的黑盒测试和重放；随机换工具的测试里，工具栏、笔具盘显示的和写出来的始终一样 |
+| 9.3 叠层收成一份（C2） | 新的 `overlays.js`：谁在最上面、谁收按键、Esc 关哪个、点外面算不算，都由它决定。先换菜单、弹出框、面板、确认框（现在各自在 window 的捕获阶段听，靠 `menuOpen()`、`dialogOpen()` 互相让） | 新的 `overlays.js`、`ui-menu.js`、`ui-dialogs.js`、`ui-settings.js`、`ui.js`、`app.js` 的 `bindKeys` | 现有测试不改就过；两层叠着时按键只归上面那层，每一对都测 |
+| 9.4 对话框和白板库接上叠层 | 导出、导入、调整页框、白板库、只读查看应用白板、笔具盘的弹层也交给 `overlays.js`，删掉 `dialogOpen()`、`menuOpen()` 这些互相问的函数 | `ui-export.js`、`ui-import.js`、`ui-boards.js`、`pkpicker.js`、`app.js` | C2 有先失败的黑盒测试和重放：iPad 外接键盘开着任何一层时，⌘Z、E 都不动白板；window 上只剩一处听按键（单元测试查） |
+
+- 顺序就是上面的顺序。9.3 和 9.4 分开，是因为 `ui-boards.js` 改动大，中间留个空当给别的线。
+- A12（同一浏览器两个标签页）已经在 `claude/refresh-keeps-ink` 修好，页面部分没有剩下的，只确认 `tests/e2e/test_refresh.py` 一直过。
+- 030（反馈和日志）、035（粘贴图片）的界面部分插在 9.2 和 9.3 之间最合适：那时工具状态已经定了，叠层还没动。
 
 ### 第三批：功能和大改
 
@@ -80,9 +91,8 @@ A1 到 A3 平时就会碰到，和离线丢字改的是同一批文件，所以�
 
 **接入 Rust 内核之前**，这四件必须做完（原型里故意没做，其余没解决的在 `kernel/README.zh-CN.md`）：
 
-- [ ] **合并后的字可能超过 20000 个。** 两台离线时各打了一万多字，合起来超过上限，现在的应用会整框不收，也读不了这样的文件。
-  已定（2026-12-23）：合并绝不丢字，超过 20000 照样完整保存、显示、同步，只在本机继续打字时按 20000 拦；
-  读文件和校验的上限放宽到 200000，超过才拒收。页面、服务端、存盘用同一个规则。还没改代码。
+- [ ] **合并后的字可能超过 20000 个。** 规则已定：合起来超过照样收下、存盘、显示，读和校验的上限是 200000 字，
+  只有打字时按 20000 拦（`claude/lost-ink`，docs/protocol.zh-CN.md「合并文字框」）。内核照这个规则做。
 - [ ] **`layers`（加的页、插入的页）是整个一个字段。** 两台离线时各加一页，只留下一台的。要改成一页一页地合，
   每页有自己的编号，笔迹跟着页走（和 033 的 A23 一起定）。
 - [ ] **存盘是整块重写。** 5 万笔一次 0.4 秒、7 MB。要改成只追加新的改动，隔一阵整理一次，写到一半断电也读得回来。
@@ -144,3 +154,53 @@ A1 到 A3 平时就会碰到，和离线丢字改的是同一批文件，所以�
 - 2026-12-23：第 7 条除了 iPad 都做完（`claude/kernel-prototype`，只在 `kernel/` 里，没有接进应用）。库从 Loro 换成 yrs，理由和两边的数字在
   `kernel/README.zh-CN.md`。同步内核和文字框的契约测试 80 条全过，包括现在的实现还没做到的。在测试 Mac 上编译、测试过；
   iPad 和 xcframework 没有做，等接进应用时用 CI 的 macOS 机器。接入前的四件事列在「第三批」下面。
+- 2026-12-23：第一批除 `claude/lost-ink` 外都合了。合了的：第 2 条（PR 94）、第 3 条（PR 103）、第 4 条的 B7、B8（PR 99）和批注（PR 102）、
+  第 7 条（PR 101）、第 8 条（PR 97），另有 036、038、字号菜单重叠（PR 98）、表情的粗体（PR 100）。
+  在做的，都算 1.3.1：
+  - `claude/lost-ink`：独立审查退回，修回执丢失加重启后文字重复、`stale` 丢笔迹。合了以后做存储收尾（R4 重读、R9、R11、
+    `take_copies` 通知、文件不在时改名返回失败）、A20、A21，和剩下的界面用词（`app.js`、`text-tool.js`、`ShellViewController.swift`、
+    `ui-boards.js`）。
+  - `claude/refresh-keeps-ink`：断线时写完马上刷新会丢字，两个标签页、换题瞬间、插删页后的撤销。接在 `lost-ink` 后面。
+  - `claude/partial-form-export`：独立审查退回，修共用资源删多了、删漏了。
+  - `claude/backup-space`：备份的空间算少了，提示的数字偏小。
+  - `claude/ui-state-coverage`：把所有菜单、面板、对话框摆进显示检查；合了以后开第 9 条。
+  做完就进 1.3.1、不为它推迟的：`claude/export-many-links`（B21）、`claude/emoji-export`（B19）。
+  `claude/native-canvas-prototype` 是给用户在 iPad 上比较的原型，不进应用。
+- 2026-12-23：1.3.1 的几条都做完了：`lost-ink`、`refresh-keeps-ink`、`partial-form-export`、`export-many-links`、`byte-names` 合成一个 PR
+  进 `dev`（一条接一条叠着做的），`backup-space`、`ui-state-coverage`、`emoji-export` 早一步合了。
+  发版后做：存储收尾、剩下的界面用词、第 9 条、B16 到 B18、B20 和 033「进展」里记着没修的，然后第二批。
+- 2026-12-24：第 13 条做了 pdfium 的部分（`claude/pdfium-process`，033 的 B1）。读原件、画页面、量字号、把笔迹画成图、
+  现画表单域的外观、核对导出的页，全在子进程里做：`docworker.py` 是子进程，`docproc.py` 是应用这边（开、限时、限内存、重开、
+  记住老是失败的页）。坏 PDF 不再拖垮应用，应用自己的进程里不加载 pdfium。
+  画得慢的正常图纸、闲着时没了的子进程、高清晰度才放不下的扫描件都不算坏文件，规则写在 `docproc.py` 开头和 `docs/protocol.zh-CN.md`。
+  「取消」在接口里已经有了：`docproc.call(…, cancel=threading.Event())`，响了就结束子进程。服务端停下时 `docproc.close()` 之后不再接新的，换存储目录重开时 `reopen()`。
+  还剩下的：
+  - 整个导出流程（pypdf 写 PDF、拼压缩包、图片原件）搬进子进程：`docworker.OPS` 里加一个函数，笔迹和选项当参数，
+    写到调用方给的路径，每页 `task.at`、`task.give` 报进度。现在导出 PDF 时应用自己的进程仍要用 pypdf 读原件，
+    它是纯 Python，坏文件只会抛错或者慢，不会带走应用。
+  - 取消按钮：等设计稿。导出对话框关掉时，现在服务端会继续做完。
+  - C5（照片的 EXIF 方向、透明 PNG 变黑底）没有动。
+- 2026-12-24：第 9.1 步做完（`claude/ui-skeleton-1`）。`app.css` 切成 `css/` 下 14 个文件，顺序写死在 `tests/test_styles.py`。
+  核心和附属的界线写在 `tests/test_parts.py` 的 `CORE`：核心的文件不能 import 附属模块，要用就走 `parts.js` 的 `part()`、`build()`。
+  附属的是白板库、设置、触摸设备的外框、笔具盘、Mac 选项条、套索、文字、描边、页码滑条、尺子、导出、导入、录制。
+  给后面几步：新加的 `tools-state.js`、`overlays.js` 是核心，加进 `CORE`；加附属模块时在 `parts.js` 登记，并加进
+  `tests/e2e/test_broken_parts.py` 的清单。没包住的：附属模块建好之后、点开时才抛的错，只记日志，那一下没有反应。
+  首次打开的请求从 57 个变成 71 个。模拟局域网（每个请求 8 ms、50 Mbit/s）时，界面建好的中位数慢了 10 到 40 ms（原来 360 到 500 ms），
+  多出来的是样式的请求；本机直连量不出变慢。真机上觉得慢的话，把样式并成更少的文件。
+- 2026-12-24：第 9.2 步做完（`claude/tool-state`）。`tools-state.js` 存唯一一份：手里的工具、每支笔的颜色和粗细、哪种橡皮、文字工具
+  开没开、哪些工具用不了，存取本机的那份也归它。`ui.tool`、笔具盘的 `current` / `tools` / `textTool` / `_lastSync`、`ui.textToolOn`、
+  `ui.brokenTools` 都没有了（笔具盘的字段换成直接读写它的）。`pad.tool` 是推给手写板的，只有 `app.js` 的 `followTools` 写；
+  inksync 的接口没有动。`mac-strip.js` 里没有工具状态，不用改。
+  没有收进来的：文字下一个新框的字号和颜色（`text-tool.js`），套索、文字工具自己的 `active`（由 `followTools` 摆），
+  尺子开没开（笔具盘的 `rulerOn` 和 `ruler.js` 各一份，不属于工具）。
+- 2026-12-24：第 9.3 步做完（`claude/overlays`）。`overlays.js` 是一个栈：菜单、弹出框、面板、对话框（确认框、只读提示、030 的提交窗口、
+  放大的截图、登录窗口，都走 `present`）打开时 `openOverlay` 登记，window 上只有它听按键、按下和失焦。最上面是看起来在最上面的那个：
+  照样式里的 z-index 排，一样时后开的在上（触摸设备的面板是 6，画在对话框 3 上面，所以 Esc 先关面板）。
+  按键变了的：面板、菜单、颜色面板开着时，E、⌘Z、⌫ 不再落到后面的白板上；9.2 里「颜色面板开着按 E 就换工具并关面板」改成先关面板才换。
+- 2026-12-24：第 9.4 步做完（`claude/overlays-library`），第 9 条到此做完。导出、导入、调整页框、白板库、新建白板的面板、只读查看应用白板、
+  笔具盘的弹层都交给 `overlays.js`；`dialogOpen()`、`menuOpen()`、`coverOverlays()` 删掉了。window 上听按键的只剩两处：
+  `overlays.js`，和 `app.js` 里白板自己的快捷键（有任何一层开着时都不收），`tests/test_overlay_rules.py` 查。
+  - 一层自己的快捷键写在登记时的 `keys` 里（白板库的 ⌘N、⌘F、回车，导入的回车，调整页框的 ⌘+ ⌘− ⌘0）；要照样传到后面的写在 `through` 里
+    （调整页框和只读查看时按住空格拖动）。白板库被广播整个重画时 `node` 用 getter 跟着换，登记的还是同一层。
+  - 按键变了的：调整页框时按 Esc 等于「完成」（以前没反应）；笔具盘的弹层开着时按 E、⌘Z 没反应，先按 Esc 或点外面关上
+    （9.2 里是换工具并关掉它，那几行没有别的情况会走到，一起删了）。

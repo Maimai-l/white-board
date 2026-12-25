@@ -15,10 +15,10 @@
 
 import { icon } from "./icons.js";
 import { startCardDrag } from "./dragsort.js";
-import { closeMenu, dropChromeFocus, menuOpen, showMenu } from "./ui-menu.js";
+import { closeMenu, dropChromeFocus, showMenu } from "./ui-menu.js";
 import { leave } from "./motion.js";
-import { dialogOpen } from "./ui-dialogs.js";
-import { KIND_NAMES, boardLabel, iconButton } from "./ui-common.js";
+import { openOverlay, overlayOpen } from "./overlays.js";
+import { KIND_NAMES, boardLabel, byName, iconButton, swallowLiftClick } from "./ui-common.js";
 import { boardDate, dayStart, recentGroup } from "./library-days.js";
 import { barButton, macIcon } from "./mac-chrome.js";
 import { el, isComposing } from "/inksync/util.js";
@@ -35,11 +35,18 @@ const DAY_CHECK_MS = 30000;
 const TRASH_TARGET = "\u0000trash";
 const VIEW_KEY = "whiteboard.library.view";
 const SORT_KEY = "whiteboard.library.sort";
+// 触摸设备上右边这一块窄过它，顶上那一行就收起搜索框和「新建白板」的字
+const TIGHT_WIDTH = 600;
 // 手动排列就是服务端记的顺序，只有这时候拖卡片能调顺序（和访达的排序方式「无」一样）
 const SORTS = [
   { key: "updated", label: "修改时间" },
   { key: "name", label: "名称" },
   { key: "manual", label: "手动排列" },
+];
+
+const VIEWS = [
+  { key: "grid", label: "图标", icon: "boards" },
+  { key: "list", label: "列表", icon: "list" },
 ];
 
 function remembered(key, allowed, fallback) {
@@ -70,6 +77,11 @@ function boardHaystack(board) {
 function kindIcon(board) {
   if (board.kind === "doc") return "doc";
   return board.kind === "note" ? "note" : "board";
+}
+
+/** 焦点在输入框、开关、下拉框上：按键归它。 */
+function formControl(node) {
+  return !!(node && node.closest && node.closest("input, textarea, select"));
 }
 
 const KIND_TITLES = { note: "向下延伸", board: "四向延伸", doc: "文档" };
@@ -111,14 +123,14 @@ const methods = {
     closeMenu();
     this.closeNewBoard();
     if (this.gallery) {
+      if (this._libraryUncover) this._libraryUncover();
+      this._libraryUncover = null;
       leave(this.gallery);
       this.gallery = null;
       this.actions.onLibraryChange?.();
     }
-    if (this._libraryKeys) {
-      removeEventListener("keydown", this._libraryKeys, true);
-      this._libraryKeys = null;
-    }
+    if (this._widthWatch) this._widthWatch.disconnect();
+    this._widthWatch = null;
     if (this._keyboardWatch) {
       window.visualViewport.removeEventListener("resize", this._keyboardWatch);
       this._keyboardWatch = null;
@@ -132,6 +144,7 @@ const methods = {
    */
   async openBoards(nav = null) {
     this.boardQuery = "";
+    this.tight = this.finding = false;
     this.libView = remembered(VIEW_KEY, ["grid", "list"], "grid");
     this.libSort = remembered(SORT_KEY, SORTS.map((sort) => sort.key), "updated");
     // 打开时停在当前白板所在的文件夹，并且选中它；没归类就停在最近
@@ -169,7 +182,7 @@ const methods = {
 
   /** 现有的文件夹名，按名字排序。空文件夹也在里面，所以名单是服务端给的。 */
   folderNames() {
-    return [...this.folders].sort((a, b) => a.localeCompare(b, "zh"));
+    return [...this.folders].sort(byName);
   },
 
   /** 还没用过的文件夹名，用来给新建的文件夹起个默认名。 */
@@ -192,7 +205,7 @@ const methods = {
     const list = [...boards];
     if (this.libSort === "manual") return list;
     if (this.libSort === "name") {
-      list.sort((a, b) => boardLabel(a).localeCompare(boardLabel(b), "zh"));
+      list.sort((a, b) => byName(boardLabel(a), boardLabel(b)));
     } else {
       list.sort((a, b) => (b.updated || 0) - (a.updated || 0));
     }
@@ -212,12 +225,12 @@ const methods = {
     }
     if (nav === "trash") {
       const boards = [...this.trashedBoards()].sort((a, b) => (b.trashed || 0) - (a.trashed || 0));
-      return { title: "回收站", sections: [{ label: "", boards }], empty: "回收站是空的", trash: true };
+      return { title: "回收站", sections: [{ label: "", boards }], empty: "回收站为空", trash: true };
     }
     if (nav.startsWith("folder:")) {
       const name = nav.slice(7);
       const boards = this.liveBoards().filter((board) => board.folder === name);
-      return { title: name, sections: [{ label: "", boards: this.sorted(boards) }], empty: "这个文件夹是空的", create: true };
+      return { title: name, sections: [{ label: "", boards: this.sorted(boards) }], empty: "文件夹为空", create: true };
     }
     if (nav === "all") {
       return { title: "全部白板", sections: [{ label: "", boards: this.sorted(this.liveBoards()) }], empty: "暂无白板", create: true };
@@ -253,7 +266,6 @@ const methods = {
     const wasOpen = !!this.gallery;
     if (this.gallery) this.gallery.remove();
     this.gallery = null;
-    this.closeSheet();
     this.rerendering = false;
 
     const gallery = el("div", {
@@ -282,8 +294,9 @@ const methods = {
     // 边栏停在原来滚到的地方：在很长的文件夹列表最后新建一个，不能一下跳回最上面
     if (sideScroll) this.libSide.querySelector(".lib-nav-list").scrollTop = sideScroll;
     this.keepFolderEditVisible();
+    this.watchWidth();
     this.watchKeyboard();
-    this.bindLibraryKeys();
+    this.coverWithLibrary();
     this.watchDay();
     this.adoptNewBoard();
 
@@ -334,7 +347,7 @@ const methods = {
     watch.check = () => {
       clearTimeout(watch.timer);
       const now = Date.now();
-      const busy = this.renaming || this.folderEdit || menuOpen() || this.root.querySelector(".board-item.lifted");
+      const busy = this.renaming || this.folderEdit || overlayOpen("menu") || this.root.querySelector(".board-item.lifted");
       if (dayStart(now) !== watch.day && !busy) {
         watch.day = dayStart(now);
         if (this.libNav !== "settings") this.fillBoardGrid();
@@ -359,6 +372,7 @@ const methods = {
   setNav(nav) {
     this.libNav = nav;
     this.boardQuery = "";
+    this.finding = false;
     this.selected = new Set();
     this.renaming = null;
     closeMenu();
@@ -629,7 +643,7 @@ const methods = {
           onSelect: () =>
             this.confirm("trash", "删除这个文件夹", () => this.actions.onDeleteFolder(name), {
               verb: "删除",
-              note: "里面的白板会留在全部白板中",
+              note: "其中的白板将保留在全部白板中",
             }),
         },
       ],
@@ -715,64 +729,110 @@ const methods = {
       },
       onkeydown: (event) => {
         if (isComposing(event)) return; // 输入法组字时的 Esc 是取消组字
-        if (event.key !== "Escape" || !search.value) return;
+        if (event.key !== "Escape" || !(search.value || this.finding)) return;
         event.stopPropagation(); // 别让 Esc 顺手把整个界面关掉
+        if (!search.value) {
+          this.stopFind();
+          return;
+        }
         search.value = this.boardQuery = "";
         this.fillBoardGrid();
       },
     });
     this.libTitle = el("h1", { class: "lib-title", text: content.title });
     this.libNote = el("span", { class: "lib-note" });
-    const head = el("header", { class: "lib-head pywebview-drag-region" });
+    const heading = el("div", { class: "lib-heading" }, [this.libTitle, this.libNote]);
+    this.libAction = el("div", { class: "lib-action" });
     if (this.touchDevice) {
-      head.append(iconButton("sidebar", "显示边栏", () => this.toggleSidebar(), "lib-show-side"));
-    }
-    const back = this.touchDevice && this.libBack();
-    if (back) head.append(back);
-    head.append(el("div", { class: "lib-heading" }, [this.libTitle, this.libNote]));
-    if (!this.touchDevice) {
-      this.fillDeskHead(head, search);
+      const head = this.touchHead(heading, this.touchControls(search));
       this.updateHead(content);
       return head;
     }
-
-    const viewSeg = el("div", { class: "lib-seg", role: "group", "aria-label": "显示方式" });
-    for (const [key, iconName, title] of [
-      ["grid", "boards", "图标"],
-      ["list", "list", "列表"],
-    ]) {
-      viewSeg.append(
-        el("button", {
-          type: "button",
-          title,
-          "aria-label": title,
-          "aria-pressed": String(this.libView === key),
-          "data-view": key,
-          html: icon(iconName, 16),
-          onclick: () => this.setLibView(key),
-        })
-      );
-    }
-    const sortLabel = (SORTS.find((sort) => sort.key === this.libSort) || SORTS[0]).label;
-    const sort = el("button", {
-      class: "lib-sort",
-      type: "button",
-      "aria-label": `排序方式 ${sortLabel}`,
-      "aria-haspopup": "menu",
-      onclick: (event) => this.sortMenu(event.currentTarget),
-    }, [el("span", { text: sortLabel }), el("span", { class: "lib-sort-chevron", html: icon("chevronDown", 12) })]);
-
-    const box = el("label", { class: "search-box" }, [
-      el("span", { class: "search-icon", html: icon("search", 15) }),
-      search,
-    ]);
-    this.libSortButton = sort;
-    this.libViewSeg = viewSeg;
-    head.append(viewSeg, sort, box);
-    this.libAction = el("div", { class: "lib-action" });
-    head.append(this.libAction);
+    const head = el("header", { class: "lib-head pywebview-drag-region" }, [heading]);
+    this.fillDeskHead(head, search);
     this.updateHead(content);
     return head;
+  },
+
+  /**
+   * 触摸设备的顶上（docs/backlog/018-library-back.md）：一行控件，左边是边栏和返回，右边是 ``controls``；大标题在
+   * 下一行，左边和卡片对齐。
+   */
+  touchHead(heading, controls = []) {
+    const side = iconButton("sidebar", "显示边栏", () => this.toggleSidebar(), "lib-show-side");
+    return el("header", { class: "lib-head" }, [
+      el("div", { class: "lib-bar" }, [side, this.libBack(), el("span", { class: "spacer" }), ...controls]),
+      heading,
+    ]);
+  },
+
+  /**
+   * 右边几样：搜索框、显示方式和排序的菜单、新建（回收站里是清空，见 updateHead）。右边这一块窄的时候
+   * （watchWidth）搜索收成图标，点开占满这一行，旁边是取消；新建只剩加号。
+   */
+  touchControls(search) {
+    const box = el("label", { class: "search-box" }, [el("span", { class: "search-icon", html: icon("search", 15) }), search]);
+    const find = el("button", {
+      class: "lib-round lib-find",
+      type: "button",
+      "aria-label": "搜索白板",
+      html: icon("search", 17),
+      onclick: () => this.startFind(),
+    });
+    const cancel = el("button", { class: "lib-cancel", type: "button", text: "取消", onclick: () => this.stopFind() });
+    this.libViewButton = el("button", {
+      class: "lib-round lib-view",
+      type: "button",
+      "aria-haspopup": "menu",
+      onclick: (event) => this.viewMenu(event.currentTarget),
+    });
+    return [box, cancel, find, this.libViewButton, this.libAction];
+  },
+
+  /** 打字搜索。窄的时候先把输入框展开；在点按里同步聚焦，iPadOS 才弹出键盘。 */
+  startFind() {
+    this.finding = this.tight;
+    this.syncWidth();
+    const search = this.gallery.querySelector(".board-search");
+    if (search) search.focus();
+  },
+
+  /** 不搜了：字清掉，输入框收回去。 */
+  stopFind() {
+    this.finding = false;
+    this.syncWidth();
+    const search = this.gallery.querySelector(".board-search");
+    search.blur();
+    search.value = this.boardQuery = "";
+    this.fillBoardGrid();
+  },
+
+  syncWidth() {
+    this.gallery.toggleAttribute("data-tight", !!this.tight);
+    this.gallery.toggleAttribute("data-find", !!this.finding);
+  },
+
+  /**
+   * 触摸设备按右边这一块现在的宽度排顶上那一行：边栏开合、转屏、分屏都会变，iPadOS 15 没有容器查询。
+   * 搜着的时候变窄了，输入框留着，不然看不出为什么只剩几块。
+   */
+  watchWidth() {
+    if (!this.touchDevice) return;
+    const { gallery, libMain } = this;
+    const measure = () => {
+      if (gallery !== this.gallery) return;
+      const tight = libMain.clientWidth < TIGHT_WIDTH;
+      if (tight === this.tight) return;
+      const search = gallery.querySelector(".board-search");
+      this.tight = tight;
+      this.finding = tight && !!search && (!!search.value || search === document.activeElement);
+      this.syncWidth();
+    };
+    if (this._widthWatch) this._widthWatch.disconnect();
+    this._widthWatch = new ResizeObserver(measure);
+    this._widthWatch.observe(libMain);
+    measure();
+    this.syncWidth(); // 广播来了整个重画，宽度没变也要给新的这份写上
   },
 
   /** Mac 顶上那一条的右半边：显示方式、排序、搜索、新建，都是和白板顶栏一样的按钮。 */
@@ -805,7 +865,6 @@ const methods = {
       el("span", { class: "search-icon", html: macIcon("search", 15) }),
       search,
     ]);
-    this.libAction = el("div", { class: "lib-action" });
     head.append(this.libViewSeg, this.libSortButton, box, this.libAction);
   },
 
@@ -814,12 +873,11 @@ const methods = {
     if (this.libTitle) this.libTitle.textContent = content.title;
     this.updateSelectionNote();
     const trash = !!content.trash;
-    if (this.libViewSeg) this.libViewSeg.hidden = false;
-    const searching = !this.touchDevice && !!(this.boardQuery || "").trim();
-    if (this.libSortButton) this.libSortButton.hidden = trash || searching || (this.libNav || "recent") === "recent";
     const action = this.libAction;
     if (!action) return;
     if (!this.touchDevice) {
+      const searching = !!(this.boardQuery || "").trim();
+      this.libSortButton.hidden = !this.canSort() || searching;
       // 回收站里没有新建；清空回收站在内容顶上那一条里（fillContent）
       action.hidden = trash;
       if (!action.firstChild) {
@@ -834,9 +892,12 @@ const methods = {
       }
       return;
     }
+    this.updateViewButton();
     action.textContent = "";
     if (trash) {
-      const empty = this.emptyTrashButton("lib-btn");
+      const empty = this.emptyTrashButton("lib-btn lib-empty");
+      empty.setAttribute("aria-label", "清空回收站");
+      empty.replaceChildren(el("span", { class: "lib-empty-icon", html: icon("trash", 18) }), el("span", { text: "清空回收站" }));
       empty.disabled = !this.trashedBoards().length;
       action.append(empty);
       return;
@@ -845,6 +906,7 @@ const methods = {
       el("button", {
         class: "lib-btn primary lib-new",
         type: "button",
+        "aria-label": "新建白板",
         "aria-haspopup": "dialog",
         html: icon("add", 15),
         onclick: (event) => {
@@ -863,7 +925,7 @@ const methods = {
       onclick: () =>
         this.confirm("trash", "清空回收站", () => this.actions.onEmptyTrash(), {
           verb: "清空",
-          note: "回收站里的白板会永久删除",
+          note: "回收站中的白板将永久删除",
         }),
     });
   },
@@ -878,27 +940,52 @@ const methods = {
     this.libView = view;
     remember(VIEW_KEY, view);
     for (const button of this.libViewSeg ? this.libViewSeg.children : []) {
-      button.setAttribute(this.touchDevice ? "aria-pressed" : "aria-checked", String(button.dataset.view === view));
+      button.setAttribute("aria-checked", String(button.dataset.view === view));
     }
     this.fillBoardGrid();
   },
 
+  /** 最近按时间分组，回收站按删除时间排，用不着排序；在回收站里搜到的是全部白板，又用得着。 */
+  canSort() {
+    const nav = this.libNav || "recent";
+    return nav === "trash" ? !!(this.boardQuery || "").trim() : nav !== "recent";
+  },
+
+  sortItems() {
+    return SORTS.map((sort) => ({
+      label: sort.label,
+      radio: this.touchDevice,
+      checked: this.libSort === sort.key,
+      onSelect: () => {
+        this.libSort = sort.key;
+        remember(SORT_KEY, sort.key);
+        this.renderBoards({ opening: false });
+      },
+    }));
+  },
+
   sortMenu(anchor) {
-    showMenu(
-      SORTS.map((sort) => ({
-        label: sort.label,
-        checked: this.libSort === sort.key,
-        onSelect: () => {
-          this.libSort = sort.key;
-          remember(SORT_KEY, sort.key);
-          this.renderBoards({ opening: false });
-        },
-      })),
-      anchor,
-      this.touchDevice
-        ? { root: this.root, label: "排序方式" }
-        : { root: this.root, label: "排序方式", align: "right", toggle: true }
-    );
+    showMenu(this.sortItems(), anchor, { root: this.root, label: "排序方式", align: "right", toggle: true });
+  },
+
+  /** 触摸设备：显示方式和排序合在一个按钮里，图标是现在的显示方式。 */
+  viewMenu(anchor) {
+    const views = VIEWS.map((view) => ({
+      label: view.label,
+      radio: true,
+      checked: this.libView === view.key,
+      onSelect: () => this.setLibView(view.key),
+    }));
+    const items = this.canSort() ? [...views, "-", ...this.sortItems()] : views;
+    showMenu(items, anchor, { root: this.root, label: "显示方式", align: "right", toggle: true });
+  },
+
+  updateViewButton() {
+    const view = VIEWS.find((one) => one.key === this.libView) || VIEWS[0];
+    const sort = SORTS.find((one) => one.key === this.libSort) || SORTS[0];
+    const says = this.canSort() ? [`显示方式 ${view.label}`, `排序方式 ${sort.label}`] : [`显示方式 ${view.label}`];
+    this.libViewButton.setAttribute("aria-label", says.join(", "));
+    this.libViewButton.innerHTML = icon(view.icon, 18) + icon("chevronDown", 12);
   },
 
   fillContent(content) {
@@ -1440,18 +1527,9 @@ const methods = {
       panel.style.top = `${Math.max(12, (innerHeight - panel.offsetHeight) / 3)}px`;
       panel.style.left = `${(innerWidth - panel.offsetWidth) / 2}px`;
     }
-    const outside = (event) => {
-      if (!panel.contains(event.target)) this.closeNewBoard();
-    };
-    const keys = (event) => {
-      if (event.key !== "Escape") return;
-      event.stopPropagation();
-      this.closeNewBoard();
-    };
-    // 在按钮的 click 里打开，按下已经过去了：马上开始听（见 ui-menu.js）
-    addEventListener("pointerdown", outside, true);
-    addEventListener("keydown", keys, true);
-    this.newBoardPanel = { panel, outside, keys };
+    const close = () => this.closeNewBoard();
+    const uncover = openOverlay({ kind: "popover", node: panel, onOutside: close, onEscape: close });
+    this.newBoardPanel = { panel, uncover };
   },
 
   /** Mac：点按钮开，再点一下收起。 */
@@ -1506,27 +1584,24 @@ const methods = {
       panel.style.top = `${Math.max(12, (innerHeight - panel.offsetHeight) / 3)}px`;
       panel.style.transformOrigin = "center";
     }
-    const outside = (event) => {
-      const button = this.newBoardPanel && this.newBoardPanel.anchor;
-      if (panel.contains(event.target) || (button && button.contains(event.target))) return;
-      this.closeNewBoard();
-    };
-    const keys = (event) => {
-      if (event.key !== "Escape") return;
-      event.stopPropagation();
-      this.closeNewBoard();
-      dropChromeFocus();
-    };
-    addEventListener("pointerdown", outside, true);
-    addEventListener("keydown", keys, true);
-    this.newBoardPanel = { panel, outside, keys, anchor: hangs ? anchor : null };
+    const state = { panel, anchor: hangs ? anchor : null };
+    state.uncover = openOverlay({
+      kind: "popover",
+      node: panel,
+      contains: (target) => panel.contains(target) || !!(state.anchor && state.anchor.contains(target)),
+      onOutside: () => this.closeNewBoard(),
+      onEscape: () => {
+        this.closeNewBoard();
+        dropChromeFocus();
+      },
+    });
+    this.newBoardPanel = state;
   },
 
   closeNewBoard() {
     if (!this.newBoardPanel) return;
     if (this.newBoardPanel.anchor) this.newBoardPanel.anchor.classList.remove("open");
-    removeEventListener("pointerdown", this.newBoardPanel.outside, true);
-    removeEventListener("keydown", this.newBoardPanel.keys, true);
+    this.newBoardPanel.uncover();
     leave(this.newBoardPanel.panel);
     this.newBoardPanel = null;
   },
@@ -1540,50 +1615,63 @@ const methods = {
     return this.selected && this.selected.size > 1 && this.selected.has(id) ? null : id;
   },
 
-  bindLibraryKeys() {
-    if (this._libraryKeys) return;
-    this._libraryKeys = (event) => {
-      if (!this.gallery || isComposing(event) || menuOpen() || dialogOpen()) return;
-      const field = event.target && event.target.closest && event.target.closest("input, textarea, select");
-      const meta = event.metaKey || event.ctrlKey;
-      const key = event.key.toLowerCase();
-      if (meta && key === "n" && !event.shiftKey) {
-        event.preventDefault();
-        this.openNewBoard(this.gallery.querySelector(".lib-new"), this.viewFolder());
-      } else if (meta && key === "n" && event.shiftKey) {
-        event.preventDefault();
-        this.startNewFolder();
-      } else if (meta && key === "i") {
-        event.preventDefault();
-        this.pickDoc(this.viewFolder());
-      } else if (meta && key === "f") {
-        event.preventDefault();
-        const search = this.gallery.querySelector(".board-search");
-        if (search) search.focus();
-      } else if (field) {
-        return;
-      } else if (event.key === "Escape") {
-        if (this.newBoardPanel) this.closeNewBoard();
-        else if (this.selected && this.selected.size) this.clearSelection();
+  /** 白板库是盖在白板上的一层。广播来了会整个重画，``node`` 跟着换，登记的还是同一层。 */
+  coverWithLibrary() {
+    if (this._libraryUncover) return;
+    const ui = this;
+    this._libraryUncover = openOverlay({
+      kind: "library",
+      get node() {
+        return ui.gallery;
+      },
+      ownFields: true, // 搜索、改名的输入框
+      keys: (event) => this.libraryKey(event),
+      onEscape: (event) => {
+        if (formControl(event.target)) return;
+        if (this.selected && this.selected.size) this.clearSelection();
         else if (this.currentBoardId) this.closeGallery();
-        event.preventDefault();
-      } else if (event.key === "Enter" && event.target.closest && event.target.closest("button")) {
-        return; // 焦点在按钮上（用 Tab 走过去的）：回车是按这个按钮
-      } else if (event.key === "Enter" && this.focusedBoard(event.target)) {
-        // 焦点在某一块上：打开它，不管选中的是哪块
-        event.preventDefault();
-        this.openBoard(this.focusedBoard(event.target));
-      } else if ((event.key === "Enter" || (meta && (key === "o" || event.key === "ArrowDown"))) && this.selected) {
-        if (this.selected.size !== 1 || this.libNav === "trash") return;
-        event.preventDefault();
-        this.openBoard([...this.selected][0]);
-      } else if (meta && event.key === "Backspace" && this.selected && this.selected.size) {
-        event.preventDefault();
-        if (this.libNav === "trash") return;
-        this.trashBoards([...this.selected]);
-      }
-    };
-    addEventListener("keydown", this._libraryKeys, true);
+      },
+    });
+  },
+
+  /** 白板库自己的快捷键，用上了返回 true。 */
+  libraryKey(event) {
+    const meta = event.metaKey || event.ctrlKey;
+    const key = event.key.toLowerCase();
+    if (meta && key === "n") {
+      if (event.shiftKey) this.startNewFolder();
+      else this.openNewBoard(this.gallery.querySelector(".lib-new"), this.viewFolder());
+      return true;
+    }
+    if (meta && key === "i") {
+      this.pickDoc(this.viewFolder());
+      return true;
+    }
+    if (meta && key === "f") {
+      this.startFind();
+      return true;
+    }
+    if (formControl(event.target)) return false;
+    const button = event.target.closest && event.target.closest("button");
+    // 焦点在里面的按钮上（用 Tab 走过去的）：回车是按这个按钮
+    if (event.key === "Enter" && button && this.gallery.contains(button)) return false;
+    // 焦点在某一块上：打开它，不管选中的是哪块
+    const focused = event.key === "Enter" && this.focusedBoard(event.target);
+    if (focused) {
+      this.openBoard(focused);
+      return true;
+    }
+    const { selected } = this;
+    if (event.key === "Enter" || (meta && (key === "o" || event.key === "ArrowDown"))) {
+      if (!selected || selected.size !== 1 || this.libNav === "trash") return false;
+      this.openBoard([...selected][0]);
+      return true;
+    }
+    if (meta && event.key === "Backspace" && selected && selected.size) {
+      if (this.libNav !== "trash") this.trashBoards([...selected]);
+      return true;
+    }
+    return false;
   },
 
   // ------------------------------------------------------------ 导入
@@ -1661,19 +1749,20 @@ const methods = {
 
   // ------------------------------------------------------------ 应用
 
+  /** 只有标题的顶上：设置、应用。 */
+  plainHead(title) {
+    const heading = el("div", { class: "lib-heading" }, [el("h1", { class: "lib-title", text: title })]);
+    if (this.touchDevice) return this.touchHead(heading);
+    return el("header", { class: "lib-head pywebview-drag-region" }, [heading]);
+  },
+
   /** 边栏选中设置时的右边：顶栏只有标题，下面是 ui-settings.js 的 librarySettings。 */
   renderSettingsMain() {
     const main = this.libMain;
     const scroll = this.libScroll && this.libScroll.isConnected ? this.libScroll.scrollTop : 0;
     main.textContent = "";
     this.libHead = null;
-    main.append(
-      el("header", { class: "lib-head pywebview-drag-region" }, [
-        this.touchDevice ? iconButton("sidebar", "显示边栏", () => this.toggleSidebar(), "lib-show-side") : null,
-        this.touchDevice ? this.libBack() : null,
-        el("div", { class: "lib-heading" }, [el("h1", { class: "lib-title", text: "设置" })]),
-      ])
-    );
+    main.append(this.plainHead("设置"));
     this.libScroll = el("div", { class: "lib-scroll" }, [this.librarySettings()]);
     main.append(this.libScroll);
     this.libScroll.scrollTop = scroll;
@@ -1685,13 +1774,7 @@ const methods = {
     this.libHead = null;
     const app = (this.openApp && this.openApp.name === name && this.openApp) || { name, boards: [], total: 0 };
     this.openApp = app;
-    main.append(
-      el("header", { class: "lib-head pywebview-drag-region" }, [
-        this.touchDevice ? iconButton("sidebar", "显示边栏", () => this.toggleSidebar(), "lib-show-side") : null,
-        this.touchDevice ? this.libBack() : null,
-        el("div", { class: "lib-heading" }, [el("h1", { class: "lib-title", text: name })]),
-      ])
-    );
+    main.append(this.plainHead(name));
     this.libScroll = el("div", { class: "lib-scroll" });
     this.boardGrid = el("div", { class: "gallery-grid" });
     this.libScroll.append(this.boardGrid);
@@ -1774,14 +1857,7 @@ const methods = {
         removeEventListener("pointerup", stop);
         removeEventListener("pointercancel", stop);
         // 长按出了菜单，松手时补的那一下 click 别再把文件夹打开
-        if (fired && up && up.type === "pointerup") {
-          const eat = (click) => {
-            click.stopPropagation();
-            click.preventDefault();
-          };
-          addEventListener("click", eat, { capture: true, once: true });
-          setTimeout(() => removeEventListener("click", eat, true), 400);
-        }
+        if (fired && up && up.type === "pointerup") swallowLiftClick();
       };
       const move = (moved) => {
         if (Math.hypot(moved.clientX - start.x, moved.clientY - start.y) > 10) stop();

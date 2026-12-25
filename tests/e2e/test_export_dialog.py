@@ -97,6 +97,22 @@ def test_the_export_button_opens_the_dialog_with_the_auto_pages(browser, server)
     gone(mac, ".export-dialog")
 
 
+def test_an_export_that_fails_says_so_and_can_be_tried_again(browser, server):
+    """Mac 那边出了错：说导出失败，对话框还开着；好了之后再点一次就能导出。"""
+    mac = board_with_groups(browser, server, [(550, 300)])
+    open_dialog(mac, 1)
+    mac.route("**/api/export/*", lambda route: route.fulfill(status=500, body="导出失败"))
+    mac.click('.export-footer button:has-text("导出 PDF")')
+    mac.wait_for_selector('.notice:has-text("导出失败")')
+    mac.wait_for_selector('.notice:has-text("正在导出")', state="detached")
+    assert mac.locator(".export-dialog").is_visible()
+
+    mac.unroute("**/api/export/*")
+    _name, body = download(mac, "导出 PDF")
+    assert pdf_pages(body) == 1
+    gone(mac, ".export-dialog")
+
+
 def test_deselected_pages_are_left_out_of_the_pdf(browser, server):
     mac = board_with_groups(browser, server, [(550, 100), (550, 400), (550, 700)])
     open_dialog(mac, 3)

@@ -111,6 +111,11 @@ class WhiteboardPolicy(Policy):
     def can_create(self, who, board_id, spec):
         return "manage" in perms_of(who)
 
+    def can_deliver_late(self, who, board_id, meta):
+        # 没有「管理白板」的设备只能跟着当前白板。Mac 换了白板之后，它在原来那块上断线时写的、
+        # 还在路上的照样收，不然就悄悄没了（docs/backlog/033 的 A2）
+        return True
+
     def can_write(self, who, meta):
         return True
 
@@ -118,6 +123,7 @@ class WhiteboardPolicy(Policy):
         return "clear" in perms_of(who)
 
     def can_edit_meta(self, who, meta, patch):
+        models.from_screen(patch)  # 核心在应用改动之前只让这里看一眼 patch
         return "settings" in perms_of(who)
 
     def can_unlock(self, who, meta):
@@ -174,6 +180,7 @@ class Hub:
             self.core.register(name, handler)
         self.core.on("attached", self._on_attached)
         self.core.on("detached", self._on_detached)
+        self.core.on("kept", self._on_kept)
 
     # ------------------------------------------------------------ 查询
 
@@ -209,6 +216,7 @@ class Hub:
         """白板列表。没有「管理白板」权限的连接只看得到自己所在的那块，文件夹为空。"""
         metas = self.store.list_metas()
         for meta in metas:
+            meta.pop("moves", None)  # 只有打开着的那块用得到，随整块内容给
             runtime = self.core.runtime(meta["id"])
             if runtime is not None:
                 meta.update(name=runtime.meta["name"], updated=runtime.meta["updated"])
@@ -233,7 +241,7 @@ class Hub:
                 msg["devices"] = self.devices()
                 conn.ext["devices_sent"] = msg["devices"]
         if not conn.legacy:
-            return msg
+            return models.for_screen(msg)
         # 1.0.x 页面：元数据换回 1.0.x 的字段，1.0.x 不认识的消息不发
         if kind in ("caps", "deleted", "devices"):
             return None
@@ -283,16 +291,18 @@ class Hub:
     async def broadcast_boards(self) -> None:
         """只刷白板列表：改的可能不是当前这块，没必要让所有人重载笔画。"""
         for conn in self.followers():
-            board = self.core.board_meta(conn.board) if conn.board else None
-            await conn.send({"t": "boards", **self.boards_payload(conn), "board": board})
+            await self._send_boards(conn)
+
+    async def _send_boards(self, conn: Conn) -> None:
+        board = self.core.board_meta(conn.board) if conn.board else None
+        await conn.send({"t": "boards", **self.boards_payload(conn), "board": board})
 
     async def send_perms(self, conns: List[Conn]) -> None:
         """权限变了：告诉这些连接新的权限，并按新权限重发白板列表。"""
         for conn in conns:
             await conn.send({"t": "perms", "perms": sorted(perms_of(conn.principal))})
             if conn.ext.get("follow"):
-                board = self.core.board_meta(conn.board) if conn.board else None
-                await conn.send({"t": "boards", **self.boards_payload(conn), "board": board})
+                await self._send_boards(conn)
 
     # ------------------------------------------------------------ 连接的设备
 
@@ -403,6 +413,12 @@ class Hub:
     def _on_attached(self, conn: Conn) -> None:
         if conn.ext.get("follow"):
             self._spawn(self.broadcast_devices(), "broadcast_devices")
+
+    def _on_kept(self, board_id: str, _meta: Dict[str, Any]) -> None:
+        """文件在别处改过，那一份另存成了新白板：开着的页面马上看得到它。"""
+        if self.followers():
+            log.info("hub._on_kept：白板库里多了一块在别处改过的版本 %s", board_id)
+            self._spawn(self.broadcast_boards(), "broadcast_boards")
 
     # ------------------------------------------------------------ 速写
 
@@ -529,11 +545,13 @@ class Hub:
         clean = models.sanitize_folder(name)
         if clean not in self.store.folders():
             return False
+        moved, left = 0, 0
         for meta in self.store.list_metas():
             meta = self.core.board_meta(meta["id"]) or meta
             if models.folder_of(meta) == clean and models.trashed_at(meta) is None:
-                await self._edit(meta["id"], {"data": {"folder": None}})
-        return self.store.forget_folder(clean)
+                done = await self._edit(meta["id"], {"data": {"folder": None}})
+                moved, left = moved + done, left + (not done)
+        return self.store.finish_folder_delete(clean, moved, left)
 
     async def rename_folder(self, name: str, to: str) -> bool:
         """给文件夹改名。名字就是身份，里面每块白板上记的名字都要跟着改。"""
@@ -542,11 +560,13 @@ class Hub:
         folders = self.store.folders()
         if not target or target == clean or clean not in folders or target in folders:
             return False
+        moved, left = 0, 0
         for meta in self.store.list_metas():
-            if models.folder_of(self.core.board_meta(meta["id"]) or meta) == clean:
-                await self._edit(meta["id"], {"data": {"folder": target}})
-        self.store.rename_folder_entry(clean, target)
-        return True
+            meta = self.core.board_meta(meta["id"]) or meta
+            if models.folder_of(meta) == clean:
+                done = await self._edit(meta["id"], {"data": {"folder": target}})
+                moved, left = moved + done, left + (not done and models.trashed_at(meta) is None)
+        return self.store.finish_folder_rename(clean, target, moved, left)
 
     async def delete_board(self, board_id: str) -> bool:
         """彻底删除：白板文件、缩略图和文档原件都删掉。当前白板被删时换成第一块还在用的。"""
@@ -705,7 +725,8 @@ class Hub:
             meta, strokes = doc_pages.insert_blank(runtime.meta, strokes, page, after=action == "insert-after")
         else:
             raise doc_pages.PageError(f"不认识的操作 {action!r}")
-        result = await self.core.replace_board(board_id, meta, strokes)
+        moved = doc_pages.moved_by(runtime.meta, action, page)
+        result = await self.core.replace_board(board_id, meta, strokes, moved)
         if result is None:
             raise doc_pages.PageError("换不了白板的内容")
         log.info(
@@ -844,6 +865,8 @@ class Hub:
             return
         if await self.rename_board(board_id, name):
             await self.broadcast_boards()
+        elif conn.ext.get("follow"):
+            await self._send_boards(conn)  # 没改成（文件不在、名字没变）：页面上显示的换回真正的名字
 
     async def _on_folder(self, conn: Conn, msg: Dict[str, Any]) -> None:
         board_id, folder = msg.get("board"), msg.get("folder")
@@ -861,12 +884,20 @@ class Hub:
             await self.broadcast_boards()
 
     async def _on_delete_folder(self, conn: Conn, msg: Dict[str, Any]) -> None:
-        if self._may(conn, "manage") and await self.delete_folder(msg.get("name")):
+        if not self._may(conn, "manage"):
+            return
+        if await self.delete_folder(msg.get("name")):
             await self.broadcast_boards()
+        elif conn.ext.get("follow"):
+            await self._send_boards(conn)
 
     async def _on_rename_folder(self, conn: Conn, msg: Dict[str, Any]) -> None:
-        if self._may(conn, "manage") and await self.rename_folder(msg.get("name"), msg.get("to")):
+        if not self._may(conn, "manage"):
+            return
+        if await self.rename_folder(msg.get("name"), msg.get("to")):
             await self.broadcast_boards()
+        elif conn.ext.get("follow"):
+            await self._send_boards(conn)
 
     # ------------------------------------------------------------ 生命周期
 

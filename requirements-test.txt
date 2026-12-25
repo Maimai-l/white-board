@@ -4,7 +4,7 @@
 aiohttp>=3.9
 zeroconf>=0.131
 certifi
-pypdf>=4.2
+pypdf>=7.0
 pypdfium2>=4.30
 pillow>=10.0
 segno>=1.6

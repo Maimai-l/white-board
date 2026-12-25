@@ -7,8 +7,7 @@
 - **resize 事件不可靠**（台前调度、分屏、转屏）：画布大小用 ResizeObserver 量，落笔时再核对。
 - **关掉文字工具不走换工具**：输入层的接管还在，`onDown` 先看 `this.active`。
 - **`hidden` 会被 CSS 的 display 盖掉**（`.icon-btn`、`.tf-btn`、`.pk-el`）：用 `style.display = "none"`。
-- **笔具盘那份实现靠自己的画布关面板**，画布被摘掉了，点白板关面板由 pkpicker.js 的 window pointerdown 接；
-  它的 `applyState` 只改给了的字段。
+- **笔具盘那份实现靠自己的画布关面板**，画布被摘掉了，点白板关面板由 pkpicker.js 的 window pointerdown 接。
 - **真手指落在 `#stage` 里面的画布上**：用 `stage.contains(target)`。
 - **性能先量再改，量主线程**：`tools/pan_bench.py`。拖动卡的大头是整张 2 倍屏画布每帧都变，手势中用 CSS 挪画布、停下再补。
   模拟只能比前后，真机感觉看诊断面板「画布 整屏 / 挪图层 / 补边」。
@@ -23,8 +22,7 @@
 - **`.panel`、`.menu`、`.lib-btn` 几处共用**：改 Mac 面板的样子只写 `:root[data-chrome="bar"] .panel …`，
   改完把触摸设备的面板和白板库的设置页前后各截一张逐像素比。
 - **导出和导入对话框共用 `.export-*` 的样式，Mac 和触摸设备共用一份 DOM**：Mac 的差别在 JS 里看 `this.desk`，
-  样式只写 `:root[data-chrome="bar"] .export-…`。对话框里再开菜单时，对话框自己的 Esc 要先让给菜单（`menuOpen()`）：
-  两边都在 window 的捕获阶段听，先挂上的对话框会先收到。
+  样式只写 `:root[data-chrome="bar"] .export-…`。对话框里再开菜单时，按键先归菜单（`overlays.js`）。
 - **Mac 的缩略图画布要和样式里的宽度一样**（一列 183、两列 85）：差一个像素，非高分屏上整张发虚。
 - **Mac 顶栏下的选项条（`#props`）**：面板、缩放菜单碰到它就从它下沿开（`placePanel`、showMenu 的 `avoid`），
   消息条在它下面（`--strip-bottom`）；导出调范围时和工具一起藏起来。
@@ -34,9 +32,31 @@
   Mac 上侧栏、顶栏、右边是分开更新的，加东西时看 `syncNav`、`updateHead`、`renderMain` 各管哪块。
 - **Mac 顶栏左边 x < 80 的地方归窗口按钮**：绿灯画到 78，网页的按钮放进去就压着它、点不到。标题栏那一层虽然宽到 90，
   80 往右的点击照样落到网页上（在真窗口里用 `hitTest_` 和真点击试过）。浏览器里没有红绿灯，要在真窗口里看。
-- **盖在白板上的东西都要管键盘**：快捷键挂在 window 上，画面盖住了照样收得到。新加盖住白板的界面时，`app.js` 的
-  `bindKeys` 要认得它；在 window 捕获阶段听的几处互相拦不住（`stopPropagation` 对同一个目标没用），先挂上的先收到，
-  靠 `menuOpen()`、`dialogOpen()` 让开。关掉界面的那一下还会冒泡到白板，所以处理过的键都 `preventDefault`。
+- **盖在白板上的东西都要管键盘**：快捷键挂在 window 上，画面盖住了照样收得到。新加菜单、面板、对话框时用 `showMenu`、`openPanel`、
+  `present`，或者自己调 `overlays.js` 的 `openOverlay`，不要再在 window 上听按键（`tests/test_overlay_rules.py` 会红）：在捕获阶段听的
+  几处互相拦不住（`stopPropagation` 对同一个目标没用），一次 Esc 会关掉两层。这一层自己有快捷键就给 `keys`（白板库、导入的回车、调整页框的缩放），
+  要照样传到后面的给 `through`（按住空格拖动画布）。
+- **盖着一层时别把滚动的键也拦了**：焦点不在任何东西上（WebKit 点按钮不给焦点）时，Page Down、方向键、空格滚动的是刚点过的那一栏，
+  拦下默认动作，导出的缩略图、白板库就不能用键盘滚了。
+- **长按松手后补的 click 要吞，用 `ui-common.js` 的 `swallowLiftClick`**：自己写「400 毫秒内的 click 都吞」，会把紧接着点菜单的那一下也吞掉。
+  Chromium 的真触摸在文件夹上长按松手会补 click，在画布上不补；要测「没有补」就用合成的 `pointerdown`、`pointerup`。
 - **白板库重画会换掉正在打字的输入框**：打了的字存在 `this.renameText`、`folderEdit.value`，输入法选词时（`composing`）先不重画。
 - **给面板起类名前先搜一遍**：触摸设备的「更多」叫 `.panel-more`，撞上 Mac 白板设置里的「所有设置…」按钮，按钮被撑成一块面板。
   面板的规则写成 `.panel.panel-more`。
+- **放名字的地方都要想到很长、没有空格的名字**：弹性布局里的子项默认不肯比内容窄，要写 `min-width: 0` 再截断或
+  `overflow-wrap: anywhere`；网格用 `minmax(0, 1fr)`。会滚的弹性竖列里，子项写 `flex-shrink: 0`，不然先被压扁再滚。
+- **消息都走 `ui.message()` / `ui.showNotice()`**（`notices.js`）：最多同时三条，新来的顶掉最早的普通消息。算要紧、不被顶掉的
+  有三种：图标是 `close`（出错）、分两行写的（第二行说怎么办）、以「…」结尾的（正在做）。新加一条错误时照这几种写，
+  不然它会被「某某已连接」顶掉。
+- **iPad 的窗口可以只有 320 宽**（侧拉、三分之一分屏）：窄窗口的样式都在 css/narrow.css（600 以下，最后引用），
+  加新的对话框、面板、工具栏按钮时在 `ipad-half`、`ipad-third` 两个尺寸下摆一遍。笔具盘停在一侧时，弹层放不下就盖在它上面。
+- **`left: 50%` 加 `translate: -50%` 的绝对定位块，最宽只有窗口的一半**：里面的字在窄窗口里会提前折成好几行。
+  左右都定住（`left: 16px; right: 16px`）再居中。
+- **inksync 的视野按整块画布算，Mac 的顶栏盖着顶上 52**：加「把视野摆到某处」的功能时用 `app.js` 的 `barHeight()`、`fitBelowBar()`
+  让出来，测试在 `tests/e2e/test_under_the_bar.py`。
+- **样式分在 `css/` 下几个文件里，引用的顺序就是层叠的顺序**（index.html，`tests/test_styles.py` 写死了）：同样权重的规则，
+  后面的文件压过前面的。把规则从一个文件挪到另一个，或者改顺序，都可能让界面悄悄变样，挪完逐张截图比。
+- **附属模块（白板库、设置、套索、导出……）只从 `parts.js` 载入**：核心的文件写了 `import … from "./lasso.js"`，lasso.js 一取不到，
+  整个页面都是空的（`tests/test_parts.py` 会红）。给套索、文字加了别处要用的方法，`parts.js` 里的替身也要加。
+- **手里的工具、颜色、粗细只有 `tools-state.js` 一份**：换工具调 `ui.tools.select()`，要跟着变的用 `onChange` 听，不另记一份、
+  不直接写 `app.tool`（`tests/test_tools_state.py` 会红）。笔具盘那份实现自己的 `current`、`tools` 已经换成直接读写它的。

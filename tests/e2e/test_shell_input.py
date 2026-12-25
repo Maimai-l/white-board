@@ -146,7 +146,7 @@ def test_shell_samples_draw_and_safari_pen_events_are_ignored(browser, server):
 
 
 def test_estimated_force_updates_fix_the_open_stroke_only(browser, server):
-    """力度更新：还没提交的那一笔就地修正，抬笔之后才到的丢掉并计数。"""
+    """力度更新：还没提交的那一笔就地修正，抬笔之后才到的不再改这一笔，记个数。"""
     mac, ipad = open_pages(browser, server.port)
     ipad.evaluate(HELLO, ACTIVE)
     batches = shell_batches(ipad, count=24, per_batch=4)
@@ -169,9 +169,11 @@ def test_estimated_force_updates_fix_the_open_stroke_only(browser, server):
     wait_strokes(ipad, 2)
     first, second = ipad.evaluate("() => __t.strokes().map((s) => s.p)")
     assert len(first) == len(second)
-    # 前面的点力度被改大了，后面那几个的更新在抬笔之后才到，保持原样
-    assert second[2] > first[2]
-    assert second[-1] == first[-1]
+    # 力度都改大了。最后几个的更新在抬笔之后才到，按最后收到的力度算，和前面接得上
+    assert all(b > a for a, b in zip(first[2::3], second[2::3]))
+    steps = [abs(b - a) for a, b in zip(second[2::3], second[5::3])]
+    gap = max(second[2::3]) - min(first[2::3])  # 两种力度之间差多少；平滑每个采样走四分之一
+    assert max(steps) <= gap / 4 + 1e-6, f"改过的和没改过的点之间差了一截：{steps}"
     report = ipad.evaluate("() => __t.shellReport()")
     assert report["forceFixed"] > 0
     assert report["forceTooLate"] > 0
@@ -387,7 +389,7 @@ def picker_settings(page):
 def test_a_closed_picker_panel_does_not_block_the_pencil(browser, server, panel):
     """笔具盘的面板关上之后，原来那块地方照常能写。
 
-    面板关上只是变透明，内容、大小和位置都还在。app.css 曾经无条件地让它吃事件，
+    面板关上只是变透明，内容、大小和位置都还在。样式曾经无条件地让它吃事件，
     于是它一直挡在上次打开的位置：外壳的落笔在那里被判成「落在界面控件上」整笔丢掉，
     Safari 的事件也被它接走，还会点中看不见的按钮。真机上表现为笔具盘上方固定一块
     写不上字，橡皮也会被悄悄从对象模式切成像素模式。
@@ -427,5 +429,81 @@ def test_a_closed_picker_panel_does_not_block_the_pencil(browser, server, panel)
     for px in range(-120, 121, 20):
         ipad.mouse.click(x + px, y)
     assert picker_settings(ipad) == before
+    mac.close()
+    ipad.close()
+
+
+# 真机上力度比坐标晚约 25 ms 才到：采样先带着六个采样之前的力度，更新到了才是它自己的。
+# 这一笔先用力再逐渐放轻，所以更新总是把力度改小。
+LAGGING_STROKE = """
+([id, count]) => {
+  const fmax = 4.1666666667, lag = 6;
+  const force = (k) => 2.0 * Math.min(1, (k + 1) / 12) * (k < 24 ? 1 : 1 - 0.8 * (k - 24) / (count - 24));
+  const point = (k) => ({ alt: 0.95, az: 2.21, f: force(k) });
+  const batches = [];
+  for (let k = 0; k < count; k++) {
+    const up = k === count - 1;
+    const sample = {
+      id, ph: k === 0 ? 'down' : up ? 'up' : 'move', k: 'real', t: 100 + k / 240, fmax,
+      x: 300.4 + 6 * k, y: 300.6, ...point(Math.max(0, k - lag)),
+      est: up ? [] : ['force'], ui: up ? null : id * 1000 + k,
+    };
+    if (up) sample.f = 0;
+    const updates = k >= lag ? [{ ui: id * 1000 + k - lag, ...point(k - lag) }] : [];
+    batches.push({ bridge: 1, samples: [sample], pred: null, updates });
+  }
+  return batches;
+}
+"""
+
+
+def test_a_line_eases_off_without_a_bump_where_the_corrected_force_ends(browser, server):
+    """越写越轻的一笔，粗细一路变细，不会在快写完的地方突然变粗。
+
+    用户报的「毛刺」：每一笔最后几个采样的力度更新在抬笔之后才到，前面的点改小了，
+    后面的点还接着改之前的力度往下算，中间就粗出一截。
+    """
+    mac, ipad = open_pages(browser, server.port)
+    ipad.evaluate(HELLO, ACTIVE)
+    send(ipad, ipad.evaluate(LAGGING_STROKE, [1, 60]))
+    wait_strokes(ipad, 1)
+    wait_strokes(mac, 1)
+    for page in (ipad, mac):
+        force = page.evaluate("() => __t.strokes()[0].p.filter((_, i) => i % 3 === 2)")
+        peak = force.index(max(force))
+        assert peak < 40, f"最粗的地方应该在放轻之前：第 {peak} 个点，共 {len(force)} 个"
+        rises = [(i, a, b) for i, (a, b) in enumerate(zip(force[peak:], force[peak + 1 :]), peak) if b > a + 1e-6]
+        assert not rises, f"变细的途中又变粗：{rises}"
+    report = ipad.evaluate("() => __t.shellReport()")
+    assert report["forceFixed"] > 0 and report["forceTooLate"] > 0
+    mac.close()
+    ipad.close()
+
+
+def test_a_correction_for_a_sample_without_a_point_still_counts(browser, server):
+    """慢慢写时有的采样挨得太近，不单独落点；它们的力度更新照样算进后面的点。"""
+    mac, ipad = open_pages(browser, server.port)
+    ipad.evaluate(HELLO, ACTIVE)
+
+    def slow(stroke_id, corrected):
+        # 每个采样只走 0.5 像素：三个里最多落一个点。更新和采样一起说同一个力度，或者先估低再改高
+        batches = []
+        for k in range(60):
+            phase = "down" if k == 0 else "up" if k == 59 else "move"
+            true = {"f": 2.0, "alt": 0.95, "az": 2.21}
+            sample = {"id": stroke_id, "ph": phase, "k": "real", "t": 50 * stroke_id + k / 240, "fmax": 4.0,
+                      "x": 300 + 0.5 * k, "y": 300 + 60 * stroke_id, **true,
+                      "est": ["force"], "ui": stroke_id * 1000 + k}  # fmt: skip
+            if corrected and phase != "up":
+                sample["f"] = 0.4
+            updates = [{"ui": stroke_id * 1000 + k, **true}] if corrected and phase != "up" else []
+            batches.append({"bridge": 1, "samples": [sample], "pred": None, "updates": updates})
+        return batches
+
+    send(ipad, slow(1, False))
+    send(ipad, slow(2, True))
+    wait_strokes(ipad, 2)
+    first, second = ipad.evaluate("() => __t.strokes().map((s) => s.p.filter((_, i) => i % 3 === 2))")
+    assert second == pytest.approx(first), "更新都赶上了，结果应该和一开始就报对一样"
     mac.close()
     ipad.close()

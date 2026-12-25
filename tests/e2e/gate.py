@@ -14,6 +14,7 @@ import selectors
 import socket
 import struct
 import threading
+import time
 
 
 class Gate:
@@ -26,6 +27,8 @@ class Gate:
         self._lock = threading.RLock()
         self._pairs = []  # [页面这头, 服务端那头]；frozen 里新来的连接没有服务端那头
         self._dead = []  # 睡之前的连接：留着不关，页面那头看不出它已经作废
+        self._stranded = []  # 见 strand
+        self._sockets = []  # 其中升级成 WebSocket 的；其余是取文件的，空着也不关
         self._listener = None
         self._running = True
         self._listen()
@@ -51,6 +54,25 @@ class Gate:
         with self._lock:
             self.mode = "open"
 
+    def strand(self):
+        """已有的连接都卡住、不断开，新的连接照常：网断了一下又好，页面已经换了新连接，旧连接里的数据
+        还在路上。"""
+        with self._lock:
+            self._stranded += self._pairs
+            self._pairs = []
+
+    def deliver_stranded(self):
+        """卡住的旧连接通了，攒着的都送到。页面早就要关它了：服务端按顺序处理完里面的，才轮到关闭；
+        等到都关掉再返回。"""
+        with self._lock:
+            late, self._stranded = self._stranded, []
+            self._pairs += late
+        deadline = time.monotonic() + 15
+        late = [pair for pair in late if pair in self._sockets]
+        while any(pair in self._pairs for pair in late):
+            assert time.monotonic() < deadline, "旧连接一直没关掉"
+            time.sleep(0.02)
+
     def restore(self):
         """Mac 回来了，新的连接照常。睡之前的连接已经作废：不通知页面，页面再往上面发东西时才被拒绝
         （对端的系统不认识这条连接，回一个 RST）。"""
@@ -69,7 +91,7 @@ class Gate:
         self._thread.join(timeout=5)
         with self._lock:
             self._unlisten()
-            self._pairs += self._dead
+            self._pairs += self._dead + self._stranded
             self._drop_all()
 
     # ------------------------------------------------------------- 转发
@@ -160,6 +182,8 @@ class Gate:
             if end is page and data.startswith((b"GET ", b"POST ")):
                 path = data.split(b" ", 2)[1].decode("latin-1")
                 self.requests.append(path)
+                if b"upgrade: websocket" in data.lower():
+                    self._sockets.append(pair)
                 if self.freeze_on and path.startswith(self.freeze_on):
                     self.mode = "frozen"
                     return

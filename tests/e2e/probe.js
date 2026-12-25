@@ -46,6 +46,26 @@
   }
 
   /**
+   * 按自己定的时间写一笔：``samples`` 是 ``[[x, y, 毫秒], …]``（窗口坐标），第一个落笔、最后一个抬笔，
+   * 一次派发完，中间没有渲染帧。停多久由毫秒说了算，不用真的等。``stay`` 时最后一个不抬笔。
+   * ``init`` 改事件的字段（比如 ``pointerType: "touch"`` 用手指写）。
+   */
+  function timedPen(samples, { stay = false, down = true, init = {} } = {}) {
+    const t0 = performance.now();
+    samples.forEach(([x, y, ms], i) => {
+      const type = i === 0 && down ? "pointerdown" : i + 1 === samples.length && !stay ? "pointerup" : "pointermove";
+      const up = type === "pointerup";
+      const event = new PointerEvent(type, {
+        clientX: x, clientY: y, pointerType: "pen", pointerId: 1, pressure: up ? 0 : 0.6,
+        buttons: up ? 0 : 1, bubbles: true, cancelable: true, isPrimary: true, ...init,
+      });
+      // 构造函数不收 timeStamp，只能盖在这个事件对象上
+      Object.defineProperty(event, "timeStamp", { value: t0 + ms });
+      stage().dispatchEvent(event);
+    });
+  }
+
+  /**
    * 不经过浏览器、直接交给输入层的采样（回放走的也是这条路）：浏览器造不出来的合并采样、自己定的
    * 时间戳用它。坐标相对画布左上角；getCoalescedEvents 默认只有它自己。
    */
@@ -120,6 +140,115 @@
   /** 写的、擦的都收到了回执。 */
   const allSent = () => whiteboard.net.outbox.length === 0;
 
+  /** 页面知道自己断线了。 */
+  const offline = () => whiteboard.net.status === "offline";
+
+  /** 连上了，而且这块白板的内容已经到齐：可以照常收发。 */
+  const joined = () => whiteboard.net.joined;
+
+  /** 还没有回执的操作里，文字框写着的那些字（框一样的每一步各算一次）。 */
+  const unsentTexts = () => whiteboard.net.outbox.flatMap((one) => (one.op.strokes || []).map((s) => s.x || ""));
+
+  /** 浏览器缓存里存着几步没送到、留在这台设备上的操作：刷新之后靠它。 */
+  const savedHeld = async () => ((await whiteboard.cache.loadPending()) || []).filter((one) => one.held).length;
+
+  /** 浏览器缓存里还记着几步没有回执的操作。 */
+  const savedUnsent = async () => ((await whiteboard.cache.loadPending()) || []).length;
+
+  /** 白板库里只读查看应用白板的那块手写板连上了没有。 */
+  const viewerStatus = () => whiteboard.appViewer && whiteboard.appViewer.pad.status;
+
+  /** 系统把浏览器的库关了，页面不知道。 */
+  const closeStore = () => whiteboard.cache.db.close();
+
+  /** 连接断掉。页面过一会儿才从 WebSocket 那里知道；``noticed`` 时马上就知道。 */
+  function loseConnection({ noticed = false } = {}) {
+    whiteboard.net.ws.close();
+    if (noticed) whiteboard.net._lost();
+  }
+
+  /** 从现在起连不上 Mac，页面自己知道；刷新之后恢复。刷新时页面还是取得到的（断网时连页面都打不开）。 */
+  function cutOff() {
+    whiteboard.net.connect = () => {};
+    whiteboard.net._lost();
+  }
+
+  /** 不等重试的间隔，马上换一条新连接。 */
+  const reconnect = () => whiteboard.net.connect(true);
+
+  /** 重新向服务端要一次这块白板。 */
+  const askAgain = () => whiteboard.resync();
+
+  /** 从现在起这条连接上什么都收不到（发得出去）：回执丢了。换一条连接就好了。 */
+  function loseReceipts() {
+    whiteboard.net.ws.onmessage = () => {};
+  }
+
+  let late = null;
+  let heldAcks = () => 0;
+
+  /** 收到的先攒着，``deliverHeld()`` 时再按顺序交给页面：回执来得慢。 */
+  function holdReceipts() {
+    const { ws } = whiteboard.net;
+    const now = ws.onmessage;
+    const messages = [];
+    ws.onmessage = (event) => messages.push(event);
+    heldAcks = () => messages.filter(({ data }) => JSON.parse(data).t === "ack").length;
+    late = () => {
+      ws.onmessage = now;
+      messages.forEach((event) => now(event));
+    };
+  }
+
+  const deliverHeld = () => late();
+
+  /** 攒着几条回执。 */
+  const receiptsHeld = () => heldAcks();
+
+  let live = [];
+
+  /** 从现在起记下收到了哪些白板上别人正在写的笔迹，用 ``liveBoards()`` 取。 */
+  function watchLive() {
+    const { net } = whiteboard;
+    const { onMessage } = net;
+    live = [];
+    net.onMessage = (msg) => {
+      if (msg.t === "live") live.push(net.boardId);
+      onMessage(msg);
+    };
+  }
+
+  const liveBoards = () => [...live];
+
+  /** 页面处理下一条 ``kind`` 消息时出错：代替界面里谁也没料到的错。 */
+  /** 写着字时攒下、抬笔才处理的消息里，让下一条这种的处理不成。 */
+  function breakHeld(kind) {
+    const { onMessage } = whiteboard;
+    whiteboard.onMessage = (msg) => {
+      if (msg.t !== kind || msg.mine) {
+        onMessage.call(whiteboard, msg);
+        return;
+      }
+      whiteboard.onMessage = onMessage;
+      throw new Error("测试里故意让这条消息处理不成");
+    };
+  }
+
+  const messagesHeld = () => (whiteboard.waiting ? whiteboard.waiting.queue.length : 0);
+
+  function breakNext(kind) {
+    const { net } = whiteboard;
+    const { onMessage } = net;
+    net.onMessage = (msg) => {
+      if (msg.t !== kind) {
+        onMessage(msg);
+        return;
+      }
+      net.onMessage = onMessage;
+      throw new Error("测试里故意让这条消息处理不成");
+    };
+  }
+
   /** 收到服务端的第几步操作了：两台设备的这个数一样，板上的东西就该一样。 */
   const received = () => whiteboard.net.lastSeq;
 
@@ -152,6 +281,36 @@
     };
   }
 
+  /** 换纸的颜色。我们的界面上没有这一项，嵌入白板的应用可以设。 */
+  const setPaper = (paper) => whiteboard.setMeta({ background: { ...whiteboard.state.meta.background, paper } });
+
+  /** 正开着的白板有几页。 */
+  const pageCount = () => whiteboard.state.layers.filter((layer) => layer.sheet).length;
+
+  /** 每一笔（按写的先后）在第几页上，从 1 数；不在任何一页上是 0。 */
+  const inkPages = () => {
+    const sheets = whiteboard.state.layers.filter((layer) => layer.sheet);
+    return whiteboard.state.strokes.map(({ p }) => (
+      sheets.findIndex((sheet) => p[1] >= sheet.y && p[1] <= sheet.y + sheet.height) + 1
+    ));
+  };
+
+  /** 服务端让这台设备打开的是哪一块：笔还按着时，屏幕上可能还没换过去。 */
+  const toldBoard = () => whiteboard.net.boardId;
+
+  /** 页面自己打开一块白板（嵌入的手写板这样换题）。 */
+  function openBoard(id) {
+    whiteboard.open(id);
+  }
+
+  /** 不经过白板库，直接让所有设备换到这块白板。 */
+  const chooseBoard = (id) => whiteboard.net.send({ t: "sel", board: id, id });
+
+  /** 不经过白板库，直接把一块白板彻底删除。 */
+  function purgeBoard(id) {
+    for (const t of ["delboard", "purge"]) whiteboard.net.send({ t, board: id });
+  }
+
   /** 这台设备收到的白板名单，按服务端给的顺序；``file`` 是文档板的原件名。 */
   const boards = () =>
     whiteboard.ui.boards.map(({ id, name, kind, folder, trashed, doc }) => ({
@@ -170,11 +329,21 @@
 
   /** 板上的每一笔（字段见 docs/format.md），从下到上。 */
   const strokes = () =>
-    whiteboard.state.strokes.map(({ id, tool, color, w, p, m, cut, x, fs, b, br }) =>
-      copy({ id, tool, color, w, p, m: m || [], cut: cut || 0, x, fs, b, br }),
+    whiteboard.state.strokes.map(({ id, tool, color, w, p, m, cut, x, fs, lh, b, br }) =>
+      copy({ id, tool, color, w, p, m: m || [], cut: cut || 0, x, fs, lh, b, br }),
     );
 
+  /** 文档板每一页的位置：``{ x, y }``，从上到下。 */
+  const sheets = () => whiteboard.state.layers.filter((layer) => layer.sheet).map(({ x, y }) => ({ x, y }));
+
   const strokeCount = () => whiteboard.state.strokes.length;
+
+  /** 每一笔的编号和起点，和上下顺序无关：两台设备逐个比。 */
+  const strokePlaces = () =>
+    whiteboard.state.strokes
+      .map((s) => `${s.id}@${Math.round(s.p[0])},${Math.round(s.p[1])}`)
+      .sort()
+      .join(" ");
 
   /** 第 ``index`` 笔的起点在窗口上的位置。 */
   function strokeStart(index = 0) {
@@ -192,6 +361,24 @@
   /** 往板上加这几笔，照常发给别的设备：造出界面上写不出来的笔画（旧数据、别的程序写的）。 */
   const addStrokes = (list) => whiteboard.insertStrokes(copy(list));
 
+  /** 按编号删掉几笔。 */
+  const removeStrokes = (ids) => whiteboard.deleteStrokes(ids);
+
+  /** 整板的笔迹挪开这么多（白板坐标），和拿选择工具拖一样发给别的设备。 */
+  const shiftStrokes = (dx, dy) =>
+    whiteboard.updateStrokes(
+      whiteboard.state.strokes.map((s) => ({ ...s, p: s.p.map((v, i) => (i % 3 === 0 ? v + dx : i % 3 === 1 ? v + dy : v)) })),
+    );
+
+  /** 整板的笔迹换成这个颜色，和选中以后在面板里改颜色一样发给别的设备。 */
+  const recolor = (color) => whiteboard.updateStrokes(whiteboard.state.strokes.map((s) => ({ ...s, color })));
+
+  const undo = () => whiteboard.undo();
+  const redo = () => whiteboard.redo();
+
+  /** 菜单里的「清空」。 */
+  const clearBoard = () => whiteboard.actions().onClear();
+
   /**
    * 橡皮用例的起点：板上只剩一条很宽的横向笔画 ``band``，工具切到像素橡皮，
    * 改动不发出去（这些用例只看本地状态）。
@@ -200,7 +387,8 @@
     const p = [];
     for (let i = 0; i < count; i++) p.push(from + i * step, y, 1);
     putStrokes([{ id: "band", tool: "pen", color: "#000", w: width, p, n: 1 }]);
-    whiteboard.tool = { ...whiteboard.tool, tool: "eraser", eraserMode: "pixel" };
+    whiteboard.ui.tools.select("eraser");
+    whiteboard.ui.tools.setEraserMode("pixel");
   }
 
   /** 这条笔画被像素橡皮擦出来的痕迹：每次拖动一条链 ``[半径, x, y, x, y, …]``，没擦过是空数组。 */
@@ -256,11 +444,40 @@
 
   const firstText = () => whiteboard.state.strokes.find((s) => s.tool === "text");
 
-  /** 板上的每个文字框：``x`` 字、``p`` 框的两角、``fs`` 字号、``color``、``b`` 粗体、``br`` 自动换行（没有是 null）。 */
+  /** 板上的每个文字框：``x`` 字、``p`` 框的两角、``fs`` 字号、``color``、``b`` 粗体、``br`` 自动换行、``lh`` 行距（没有是 null）。 */
   const texts = () =>
     strokes()
       .filter((s) => s.tool === "text")
-      .map(({ x, p, fs, color, b, br }) => ({ x, p, fs, color, b: b || null, br: br || null }));
+      .map(({ x, p, fs, color, b, br, lh }) => ({ x, p, fs, color, b: b || null, br: br || null, lh: lh || null }));
+
+  /** 每个文字框的编号、字和画出来的范围（白板坐标），按编号排。 */
+  const textBoxes = () =>
+    whiteboard.state.strokes
+      .filter((s) => s.tool === "text")
+      .map((s) => {
+        const b = whiteboard.strokeBBox(s);
+        return { id: s.id, x: s.x, box: [b.x0, b.y0, b.x1, b.y1] };
+      })
+      .sort((a, b) => (a.id < b.id ? -1 : 1));
+
+  /** 改几个文字框：``[{ id, 要改的字段 }]``，别的照旧；写 undefined 是去掉那个字段。算一步。 */
+  const changeTexts = (list) =>
+    whiteboard.updateStrokes(list.map(({ id, ...changes }) => ({ ...whiteboard.state.byId.get(id), ...changes })));
+
+  /** 编辑器里打的字先不同步出去：造出「还没到同步的时候」。 */
+  function holdTyping() {
+    whiteboard.text.sync = () => {};
+  }
+
+  let arrived = [];
+
+  /** 从现在起记下每次和服务端对齐的那一刻，板上有哪些字；用 ``textsOnSync()`` 取。 */
+  function watchSync() {
+    arrived = [];
+    whiteboard.on("synced", () => arrived.push(texts().map((t) => t.x)));
+  }
+
+  const textsOnSync = () => copy(arrived);
 
   /**
    * 第一个文字框画成哪几行：每行的字 ``text``，和这一行里粗的那几段 ``bold``。画布、编辑器都照这个分。
@@ -301,6 +518,9 @@
     return !!(known && known.sizes);
   };
 
+  /** 画面正中那一页上，字和横线在哪里也读回来了：之后点一下打的字照着旁边的字、坐在线上。 */
+  const nearbyTextKnown = () => !!whiteboard.text.marksOn(whiteboard.currentDocPage());
+
   /** 造出「文字框在数据里、屏幕上没画出来」。 */
   function hideTexts() {
     whiteboard.renderer.setHidden(whiteboard.state.strokes.filter((s) => s.tool === "text").map((s) => s.id));
@@ -315,6 +535,9 @@
   /** 白板现在认的是哪件工具：pen / marker / highlighter / eraser / lasso / text。 */
   const tool = () => whiteboard.tool.tool;
 
+  /** 手里这支的颜色和写出来的粗细。 */
+  const ink = () => ({ color: whiteboard.tool.color, width: whiteboard.tool.width });
+
   /** 哪一种橡皮：object 整笔删 / pixel 擦掉碰到的。 */
   const eraserMode = () => whiteboard.tool.eraserMode;
 
@@ -327,8 +550,54 @@
   /** 把笔具盘收成圆，停在 ``corner``（tl / tr / bl / br）。 */
   const minimizePicker = (corner) => whiteboard.ui.pk.minimize(corner);
 
+  /** 笔具盘停到哪一边（bottom / top / left / right），不走拖动和落位的动画。 */
+  function dockPicker(side) {
+    const pk = whiteboard.ui.pk;
+    pk.dock = side;
+    pk.minCorner = null;
+    pk._layoutBar();
+    pk._setState("docked");
+    pk._apply(pk._geom());
+  }
+
   /** 界面知道自己是 Mac 上的那个窗口了（版本号这些从本地接口取回来了）。 */
   const nativeReady = () => !!(whiteboard.ui.info && whiteboard.ui.info.native === true);
+
+  /** 界面上冒出一条消息，和应用自己说话走同一条路；数组是几句各占一行。 */
+  const say = (text, icon = "info") => void saying(text, icon);
+  /** 同上，返回应用给的那个对象：可以接着 update 成结果。 */
+  const saying = (text, icon = "info") => whiteboard.ui.message(text, icon, 600000);
+
+  /** 提示这台设备上的一份反馈到了哪一步（sending、sent、mac、network、login），每次算新的一份。 */
+  const feedbackSays = (state) => whiteboard.feedback.say(`shown-${performance.now()}`, state);
+
+  /** 用户在 GitHub 的网页上点了同意（或者没有成），Mac 告诉页面。 */
+  const feedbackLogin = (ok) => whiteboard.feedback.onMessage({ t: "feedback-login", ok });
+
+  /** 一下子新建几个文件夹：「第 1 章」「第 2 章」……。 */
+  function newFolders(count) {
+    for (let n = 1; n <= count; n += 1) whiteboard.net.send({ t: "newfolder", name: `第 ${n} 章` });
+  }
+
+  /** 收起所有消息。 */
+  const hush = () => {
+    // 点掉一条，等着的下一条才出来
+    for (let node; (node = document.querySelector(".notice:not(.leaving)")); ) node.click();
+  };
+
+  /** Mac 发来一份打开着白板的设备名单（不含自己）：``[{ label, role, page }]``，``page`` 是在看第几页，不给就是没打开白板。 */
+  function devicesSeen(list) {
+    const devices = list.map(({ label, role = "ipad", page, board }, index) => {
+      const sheet = page && whiteboard.state.layers.filter((layer) => layer.sheet)[page - 1];
+      const at = sheet ? [sheet.x, sheet.y, sheet.x + sheet.width, sheet.y + sheet.height] : [0, 0, 800, 600];
+      const view = page || board ? { board: board || whiteboard.state.id, x0: at[0], y0: at[1], x1: at[2], y1: at[3] } : null;
+      return { id: `seen-${index}`, label, role, view };
+    });
+    // 服务端随时会再发一份真的名单（这台设备报了一次视口就发），发来的不再理会，不然刚放上的就没了
+    const app = Object.getPrototypeOf(whiteboard);
+    whiteboard.onMessage = (message) => message.t !== "devices" && app.onMessage.call(whiteboard, message);
+    app.onMessage.call(whiteboard, { t: "devices", devices });
+  }
 
   // ---------------------------------------------------------------- 视口和画面
 
@@ -360,6 +629,9 @@
     whiteboard.emit("view");
   }
 
+  /** 缩到全部内容都看得见。 */
+  const fitAll = () => whiteboard.fit();
+
   /** 缩放换成 ``zoom``，画面正中不动。 */
   const zoomTo = (zoom) => whiteboard.zoom(zoom / scale());
 
@@ -375,6 +647,12 @@
   function paperEdges() {
     const { x0, x1 } = whiteboard.state.limits;
     return [toWindow(x0, 0)[0], toWindow(x1, 0)[0]];
+  }
+
+  /** 把尺子转到 ``degrees`` 度，和两指转它一样。 */
+  function turnRuler(degrees) {
+    whiteboard.input.ruler.angle = (degrees * Math.PI) / 180;
+    whiteboard.renderer.requestFull();
   }
 
   /** 该画的都画上去了，没有等着重画的。 */
@@ -417,13 +695,16 @@
   const replay = (data) => whiteboard.recorder.replay(data, { wait: false });
 
   window.__t = {
-    ...{ fire, stroke, sample, feed, drive, penAlong, writing, palmGuarded, liveStroke, fingersDown, dropCapture },
-    ...{ online, allSent, received, stayLocal, delayAcks },
-    ...{ board, boards, folders },
-    ...{ strokes, strokeCount, strokeStart, putStrokes, addStrokes, band, mask, maskChains, maskSizes, raster, render },
-    ...{ texts, textRows, textOnScreen, watchTexts, textsSeen, bodySizesKnown, hideTexts, missingTexts },
-    ...{ tool, eraserMode, eraserCircle, picker, minimizePicker, nativeReady },
-    ...{ view, scale, viewStill, toBoard, toWindow, lookAt, zoomTo, lookAtPage, paperEdges, drawn, fullRedraws, center },
+    ...{ fire, stroke, timedPen, sample, feed, drive, penAlong, writing, palmGuarded, liveStroke, fingersDown, dropCapture },
+    ...{ online, offline, joined, allSent, unsentTexts, savedHeld, savedUnsent, closeStore, viewerStatus, received, stayLocal, delayAcks },
+    ...{ loseConnection, cutOff, reconnect, askAgain, loseReceipts, holdReceipts, deliverHeld, receiptsHeld, watchLive, liveBoards, breakNext, breakHeld, messagesHeld },
+    ...{ board, setPaper, pageCount, inkPages, toldBoard, openBoard, chooseBoard, purgeBoard, boards, folders },
+    ...{ strokes, sheets, strokeCount, strokePlaces, strokeStart, putStrokes, addStrokes, removeStrokes, shiftStrokes, recolor, undo, redo, clearBoard },
+    ...{ band, mask, maskChains, maskSizes, raster, render },
+    ...{ textBoxes, changeTexts, holdTyping, watchSync, textsOnSync },
+    ...{ texts, textRows, textOnScreen, watchTexts, textsSeen, bodySizesKnown, nearbyTextKnown, hideTexts, missingTexts },
+    ...{ tool, ink, eraserMode, eraserCircle, picker, minimizePicker, dockPicker, nativeReady, say, saying, feedbackSays, feedbackLogin, hush, newFolders, devicesSeen },
+    ...{ view, scale, viewStill, toBoard, toWindow, lookAt, fitAll, zoomTo, lookAtPage, paperEdges, turnRuler, drawn, fullRedraws, center },
     ...{ penSource, shellReport, record, stopRecording, replay },
   };
 })();

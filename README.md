@@ -21,10 +21,10 @@ Whiteboard is a Mac app that serves a handwriting board to the local network. Th
 ## Features
 
 - **Real-time sync over the LAN.** The Mac serves the page and stores the boards; any device on the network opens the page in a browser and writes.
-- **Vector ink.** Strokes are stored as points, not images. A 500-point stroke is usually under 2 KB. Outlines are drawn with [perfect-freehand](https://github.com/steveruizok/perfect-freehand).
+- **Vector ink.** Strokes are stored as points, not images. A 500-point stroke is usually under 2 KB.
 - **Apple Pencil input.** Pressure and tilt set the pen width, the palm is ignored while the Pencil is down, and fingers pan and zoom unless finger drawing is on.
 - **Ruler on the iPad.** Turn it on in the tool picker, move and rotate it with two fingers, and draw straight lines along its edge with the Pencil. The ruler stays on the iPad; the lines sync.
-- **Shape recognition.** With it turned on, a stroke whose pen stays still for half a second at the end becomes a straight line; one undo brings back the handwriting. It is off by default and turned on per device next to finger drawing.
+- **Shape recognition.** With it turned on, a stroke whose pen stays still for half a second at the end becomes a clean straight line, arrow, circle, ellipse, rectangle, triangle or quadrilateral. Moving the pen before it lifts drags the end of a line or arrow and resizes the other shapes. A V, two barbs or a small triangle added to the end of a straightened line turns it into an arrow without a pause. Strokes that match no shape clearly, such as wavy lines and letters, stay as drawn, and one undo brings back the handwriting. It is off by default and turned on per device next to finger drawing.
 - **Two erasers.** The object eraser deletes the stroke it touches; the pixel eraser removes only the swept area and keeps the ink as vectors.
 - **Select and lasso.** On touch devices the lasso selects ink and text with a loop; on the Mac the tool is called 选择 (Select) and a click also selects. A selection can be dragged, scaled by its corners, cut, copied, deleted, duplicated and pasted. Every device follows, and each action is undone in one step.
 - **Text.** Click to type, or drag diagonally for a box of fixed width; size, bold and color are changed in the options strip under the tools on the Mac, and in the format bar above the box on touch devices. Every device follows, and exported PDFs contain text that can be selected and searched. See [Text](#text).
@@ -33,6 +33,7 @@ Whiteboard is a Mac app that serves a handwriting board to the local network. Th
 - **Library.** Folders, search, sorting, duplicating and a trash; right-click menus, multiple selection and shortcuts on the Mac, long-press menus on the iPad.
 - **Updates in the app.** From 1.3.0 on, the Mac app checks for, downloads and installs updates through Sparkle. See [Updates](#updates).
 - **Offline writing.** Strokes queue locally and in IndexedDB and are sent in order when the connection returns.
+- **Feedback.** Write a sentence in the app and submit it with a screenshot and the recent log attached, or copy the log on its own. See [Submitting feedback and copying the log](#submitting-feedback-and-copying-the-log).
 - **Permissions.** Any device on the network can write. Managing boards, changing settings, clearing and exporting are each granted separately on the Mac.
 - **Sketch.** Write freely on the iPad, then copy a PNG from the sketch that pops up from the Edge toolbar on the Mac into Claude or other pages; it is discarded when closed and never stored. See [docs/sketch.md](docs/sketch.md).
 
@@ -74,7 +75,7 @@ Builds published from 1.3.0 on update through [Sparkle](https://sparkle-project.
 
 1.2.0 and earlier have their own updater: it reads `releases/latest` on GitHub and offers 1.3.0 in its update dialog. From 1.3.0 on, the app has no updater other than Sparkle. A build without Sparkle (running from source, or a local build without the public key) does not update itself; update it with `git pull` or install a new download.
 
-In the Mac window, the app menu (白板) holds 关于白板 (About) and 检查更新… (Check for Updates…), and the whole menu bar is in Chinese. 检查更新… opens the Sparkle window directly; when running from source it says to update with `git pull`, and in a packaged build without a working Sparkle it reads 这个版本不能自动更新 (this build cannot update automatically), with the reason in the log file. 关于白板 opens the standard macOS About window: the app icon, name and version (an alpha shows its build time in parentheses, for example 版本 1.3.0 (alpha.20261121.150435); a source run shows `branch@commit`), and below them two links: 更新日志 (changelog) and 日志文件 (log file, opens in Console). The address for the iPad is under 连接其他设备 (Connect other devices).
+In the Mac window, the app menu (白板) holds 关于白板 (About) and 检查更新… (Check for Updates…), the 帮助 (Help) menu holds 提交反馈… (Submit Feedback…) and 拷贝最近的日志 (Copy Recent Log), and the whole menu bar is in Chinese. 检查更新… opens the Sparkle window directly; when running from source it says to update with `git pull`, and in a packaged build without a working Sparkle it reads 这个版本不支持自动更新 (this version does not support automatic updates), with the reason in the log file. 关于白板 opens the standard macOS About window: the app icon, name and version (an alpha shows its build time in parentheses, for example 版本 1.3.0 (alpha.20261121.150435); a source run shows `branch@commit`), and below them two links: 更新日志 (changelog) and 日志文件 (log file, opens in Console). The address for the iPad is under 连接其他设备 (Connect other devices).
 
 ### Running from source
 
@@ -241,6 +242,7 @@ The iPad uses the **tool picker**; every other device uses the **classic toolbar
 | 文字工具 (Text tool) | Switch; when off, the toolbar has no Text button. See [Text](#text). |
 | 页码滑条 (Page scrubber) | Switch, only on document boards. |
 | 自动最小化 (Auto-minimize) | Switch, only with the tool picker: the picker shrinks to a circle when a stroke starts. |
+| 提交反馈… (Submit feedback), 拷贝最近的日志 (Copy recent log) | See [Submitting feedback and copying the log](#submitting-feedback-and-copying-the-log). The log cannot be copied while the Mac is not connected. |
 | 清空白板… (Clear board) | Clears the whole board after confirmation; needs the Clear board permission. |
 
 The tool picker is the implementation in [static/vendor](whiteboard/web/static/vendor/README.md), with these additions:
@@ -264,7 +266,7 @@ Background blur is turned off while a stroke is in progress. The tool picker is 
 | Finger (finger drawing on) | One finger draws; two fingers pan and zoom. A stroke just started is withdrawn when a second finger lands. The setting is remembered on the device. |
 | Palm | Ignored while the Pencil is down and for 0.5 s after it lifts. Movement from a palm that landed before the Pencil is undone when the Pencil lands. |
 
-- The pen varies its width with pressure and tilt. The marker and the highlighter have a uniform width; the highlighter is translucent.
+- The pen varies its width with pressure and tilt. The marker has a uniform width. The highlighter has a flat, upright nib: horizontal lines are wide and vertical ones thin, going over the same place again is darker, and the writing under it is not faded.
 - The pressure curve fits the range an iPad reports: a whole line of handwriting falls between 0 and 0.13. See [docs/format.md](docs/format.md).
 - The page suppresses Safari's text selection, lookup and long-press gestures on the canvas, which otherwise take over fast strokes.
 - Text fields (board names, search, folder names) accept typing normally.
@@ -327,7 +329,8 @@ To work without text, turn off 文字工具 (Text tool) in the board settings on
 
 | Action | Result |
 | --- | --- |
-| Click or tap | A caret appears there; type straight away. There is no box: the text grows to the right and wraps only at return, which suits labels of unknown length. |
+| Click or tap | A caret appears there; type straight away. There is no box: the text grows to the right, which suits labels of unknown length. On an endless board it wraps only at return. On paper with edges (PDF and picture pages, blank pages, notes) it also wraps at the right edge of the text printed on that page, or at the edge of the paper if there is none or the click is to the right of it. |
+| Click or tap an answer line of a PDF | The text sits on the line. In a row of evenly spaced lines, return or reaching the right end goes on to the next line, and so do the up and down arrow keys on the Mac; a later click on another empty line of the row continues the same text. On a single line only the first row is lined up. Drawn, dashed and dotted lines and runs of underscores or full stops are recognized. Lines of tables and boxes, and lines on scanned pages, are not, and a click there works as on blank paper. |
 | Drag diagonally | The dragged width is the box width and text wraps at its edge; the box grows down with more text and never covers it. A drag narrower than two characters counts as a click. |
 | Click existing text | Selects it: a frame with handles; it can be dragged right away. An unselected box can also be dragged straight away. |
 | Double-click existing text | Edits it, with the caret where you clicked. |
@@ -355,7 +358,7 @@ On the Mac, with the text tool chosen and no box yet, the strip sets the size, b
 The size of a new box follows what is already around it, checked in this order:
 
 1. Starting below or to the right of existing text (within one and a half lines): the same size and color, as if continuing it.
-2. On a PDF page: the size of that page's body text. Scanned pages are estimated from the line spacing, or 12 pt when that fails.
+2. On a PDF page: the size of the text next to the click, first to the left on the same line, then right above or below it. With no text nearby, the size of that page's body text. Scanned pages are estimated from the line spacing, or 12 pt when that fails.
 3. Next to handwriting: about the height of the handwriting nearby.
 4. Otherwise: about 17 pt on screen, whatever the zoom.
 
@@ -432,7 +435,7 @@ At the bottom of the panel, 清空白板… (Clear board; needs the Clear board 
 
 ### Settings in the library
 
-设置 (Settings) at the bottom of the library's sidebar shows the app's settings on one page, without opening a board. In the Mac window: 连接其他设备 (Connect other devices: the QR code, the address with 拷贝 (Copy), the connected devices and the links to install the iPad shell and save the profile), 其他设备可以 (Other devices can), 存储位置 (Storage) and, when apps are installed, 首页 (Home). On other devices the page shows the connection: the Mac's address and, in the iPad shell, 换一台 Mac (Switch Mac). The board settings panel keeps the same switches for quick changes.
+设置 (Settings) at the bottom of the library's sidebar shows the app's settings on one page, without opening a board. In the Mac window: 连接其他设备 (Connect other devices: the QR code, the address with 拷贝 (Copy), the connected devices and the links to install the iPad shell and save the profile), 其他设备可以 (Other devices can), 存储位置 (Storage), 反馈 (Feedback; see [Submitting feedback and copying the log](#submitting-feedback-and-copying-the-log)) and, when apps are installed, 首页 (Home). On other devices the page shows the connection: the Mac's address and, in the iPad shell, 换一台 Mac (Switch Mac). The board settings panel keeps the same switches for quick changes.
 
 ### Board kinds
 
@@ -468,11 +471,11 @@ On the iPad, the button at the top left hides and shows the sidebar. On a narrow
 
 **Header**
 
-- The title, followed by 已选择 N 项 (N selected) when several boards are selected.
-- View: icons (thumbnail grid) or list. On the Mac, the list has name, modification time (deletion time in the trash), folder and kind columns; on the iPad, name, folder and modification time. Remembered on the device.
+- The title, followed by 已选择 N 项 (N selected) when several boards are selected. On the iPad, the title is on its own row, below a row with the back button, the search field, the view and sort menu and 新建白板.
+- View: icons (thumbnail grid) or list. On the Mac, the list has name, modification time (deletion time in the trash), folder and kind columns; on the iPad, name, folder and modification time. Remembered on the device. On the iPad, view and sort share one menu, and its button shows the icon of the current view.
 - Sort: 修改时间 (Date modified), 名称 (Name) or 手动排列 (Manual), remembered on the device. 最近 and the trash have no sort menu. On the Mac, the sort order is behind an icon button, and search results are always sorted by modification time.
-- Search: matches the name, the default name, the folder and the document's original file name across all boards, and shows a flat list. Escape clears the search.
-- 新建白板 (New board): a popover with 向下延伸, which creates a note board, 四向延伸, which creates an infinite board, and 导入 PDF 或图片… (Import PDF or image). On the Mac, the two kinds are labeled 笔记 (Note) and 白板 (Board). A board created inside a folder goes into that folder. The trash has 清空回收站 (Empty trash) instead: on the Mac at the top of the list while the trash is not empty, on the iPad in place of the button.
+- Search: matches the name, the default name, the folder and the document's original file name across all boards, and shows a flat list. Escape clears the search. On a narrow iPad screen, such as in Split View, the search field is reduced to an icon; tapping it opens the field across the top row, and 取消 (Cancel) clears and closes it.
+- 新建白板 (New board): a popover with 向下延伸, which creates a note board, 四向延伸, which creates an infinite board, and 导入 PDF 或图片… (Import PDF or image). On the Mac, the two kinds are labeled 笔记 (Note) and 白板 (Board). A board created inside a folder goes into that folder. The trash has 清空回收站 (Empty trash) instead: on the Mac at the top of the list while the trash is not empty, on the iPad in place of the button. On a narrow iPad screen, both buttons show only an icon.
 
 **Board cards** show the thumbnail, the name, a kind icon (extends downward, extends in four directions, or document) and the time of the last stroke: today shows only the time, yesterday shows 昨天 (yesterday) and the time, and this year omits the year. Unnamed boards show a default name (白板, 笔记). Boards created from a PDF or an image are named after the file, without the extension.
 
@@ -572,6 +575,7 @@ Drop a PDF or an image onto the window, choose 导入 PDF 或图片… (Import P
 The export dialog (see [Export](#export)) uses the board's pages: the original pages chosen at import and the blank pages added, in board order. A PDF keeps the original pages with the ink appended; an image becomes a PDF or a PNG at the chosen resolution; blank pages are exported with the board's background pattern.
 
 - In a PDF, ink is appended as vectors and the original content is not re-encoded. The file grows by a few hundred bytes per stroke; a heavily annotated handout grows by a few hundred KB.
+- Ink written over a form field or an annotation of the original PDF stays on top in the exported PDF. The field or annotation becomes part of the page there and can no longer be edited, and so do those that it overlaps and covers; the values of form fields remain in the file. Other fields and annotations are unchanged. Exceptions, which can still cover the ink: links, sticky notes, attachments, and annotations that the file stores without a drawing of them.
 - Ink in the gap between two pages is assigned to the nearer page; ink outside a page is clipped.
 
 ### Export
@@ -651,7 +655,7 @@ Details: [docs/format.md](docs/format.md).
 
 ### Backups
 
-On the first launch after a version change, `boards/`, `index.sqlite`, `space.json` and `spaces/` (whichever exist) are copied to `backups/upgrade/<time>_<old version>_to_<new version>/` before anything else is touched. The latest 5 copies are kept.
+On the first launch after a version change, `boards/`, `docs/`, `index.sqlite`, `space.json` and `spaces/` (whichever exist) are copied to `backups/upgrade/<time>_<old version>_to_<new version>/` before anything else is touched. Unchanged files are stored only once. The latest 5 copies are kept, plus the first one of each of the last 7 days and 8 weeks with a copy; fewer on disks without hard links, such as exFAT. Files in `apps/` are not copied. To restore one, see [docs/format.md](docs/format.md#backups).
 
 When upgrading from 1.0.x to 1.1 the storage directory must be converted first (see [docs/format.md](docs/format.md#reading-10x-files)); if the backup fails then, the app does not start and shows the reason. Opening a directory converted by 2.0 with 1.0.x is not supported; to go back to 1.0.x, use the copy in `backups/upgrade/`.
 
@@ -659,7 +663,9 @@ To check your boards before upgrading, run `python tools/check_boards.py`.
 
 ## Offline and reconnection
 
-- Strokes drawn while offline queue locally and in IndexedDB, so a page reload does not lose them. They are sent in order on reconnect, and the server deduplicates by stroke id.
+- Each stroke drawn while offline is stored in IndexedDB as soon as it is finished, so an immediate page reload or a crash does not lose it. They are sent in order on reconnect, and each step takes effect once.
+- Ink written offline goes to the board it was written on, even if the Mac has moved to another board. If the Mac refuses it (for example, because the board was deleted for good or the device was away for more than 30 days), it stays on the device, the page says why, and it is sent again later.
+- When a text box edited offline conflicts with another device, both edits are merged in the same box: position, size, font size, colour, bold and text are each merged on their own. The text from both sides is kept; where both changed the same place, the two texts stand next to each other. A box that someone else deleted comes back if it was edited offline.
 - A reconnecting client sends its epoch and sequence number. A restarted server has a new epoch and sends the whole board, so the iPad never keeps stale or blank content.
 - When the Mac is off, asleep or on another network, an open board shows 找不到 Mac (Mac not found) within about 10 s and stays writable. It reconnects by itself; 重试 (Retry) in the panel under the connection icon at the top left tries at once. A page that was only partly loaded shows the same message and loads again when the Mac is back.
 - Resizing or rotating repaints everything; panning and zooming repaint only the strokes in view.
@@ -669,6 +675,16 @@ To check your boards before upgrading, run `python tools/check_boards.py`.
 > `http://*.local` is not a secure context, so Service Workers are unavailable and the iPad cannot open the page while the server is not running. The iPad shell then shows 找不到 Mac (Mac not found) and connects by itself when the Mac is back; Safari shows its own error page. A server restart while the page is open is handled.
 
 ## Troubleshooting
+
+### Submitting feedback and copying the log
+
+提交反馈… (Submit Feedback…) and 拷贝最近的日志 (Copy Recent Log) are in the 帮助 (Help) menu of the Mac and under 设置 (Settings) → 反馈 (Feedback) in the library. On the iPad they are in the … menu of the tool picker (更多 (More) on the plain toolbar).
+
+Write a sentence and submit it. A screenshot and the last 30 minutes of the Mac's log are attached unless cleared; tap the screenshot to enlarge it. The window closes at once. The feedback is stored on the Mac first and then sent to a private repository of the maintainer; without a network it is sent when the network returns. Sending uses the [GitHub CLI](https://cli.github.com) (`gh`) that is logged in on the Mac, and needs write access to that repository. When the login has expired, the message has a 登录… (Log In…) button. Feedback that has not been sent is listed under Settings → Feedback.
+
+The iPad can submit while the Mac is not connected: the feedback is stored on the iPad and handed to the Mac on reconnection. If the iPad is short of storage, only the text is kept. The screenshot shows the whole window on the Mac, and the board without the toolbars on the iPad and in a browser.
+
+The log contains the computer name, local network addresses and board names. Send a copied log only to someone trusted.
 
 ### Diagnostics panel
 
@@ -717,6 +733,9 @@ packages/inksync/   sync component, installable on its own (interface in its REA
         shell-fallback.js          0.9.43 shell
       ruler.js, input-ruler.js     ruler geometry; which fingers move the ruler,
                                    strokes along its edge
+      shape.js, shape-fit.js,      shape recognition: the pause and straight
+        input-shape.js             lines; fitting the other shapes; when to
+                                   judge, dragging, joining arrows
       stroke.js, boardstate.js,    geometry, ordering and spatial index,
         renderer.js, layers.js,    rendering, image layers,
         net.js, cache.js, ...      sync, local cache, export
@@ -738,12 +757,18 @@ whiteboard/
   docs.py       document boards: reading, rendering and exporting PDFs / images
   doc_pages.py  inserting and deleting blank pages in document boards
   inkpdf.py     ink as PDF vector paths
+  annots.py     annotations and form fields under the ink in exported PDFs
+  formfields.py  form fields when a PDF is exported page by page
+  pdfnames.py   keeps the names in a PDF byte for byte when it is written again
+  pdfcopy.py    copies PDF objects without recursion, for documents with many links
+  pdfpages.py   copies the selected pages of a PDF and nothing else
+  pdfresources.py  finds the shared images and fonts that the selected pages use
   pagecontent.py  what a PDF page leaves unfinished, so that ink can follow it
+  emoji.py      draws color emoji for exports, on a Mac
   textpdf.py    text boxes as selectable text in PDFs
   inkraster.py  ink drawn into images (PNG export, image documents)
   pagination.py automatic page frames for export
   export.py     paged export: selected pages as PDF, a ZIP of PNG files or one PNG
-  freehand.py   Python port of perfect-freehand, for export
   profile.py    .mobileconfig and icon generation (PNG written in pure Python)
   netinfo.py, codec.py   point to the modules of the same name in inksync (old import paths)
   ipadshell.py  the shell's install page, version endpoint and IPA download
@@ -752,16 +777,25 @@ whiteboard/
   runner.py     runs the server in a background thread
   app.py        pywebview window and native file dialogs
   titlebar.py, appmenu.py   title bar of the Mac window; menu bar and About window
+  pasteboard.py the clipboard of the Mac, for copying the log from the menu
   web/          front end (native ES modules, no build step)
+    static/css/                     styles, one file per area; index.html loads them in cascade order
     static/js/                      interface; the pad is loaded from /inksync/
       app.js                        whiteboard app on top of the pad: library,
                                     settings, import / export, updates
+      parts.js                      loads the optional modules; one that fails
+                                    does not stop the rest
+      ui-feedback.js, feedback-*.js   feedback and copying the log; storing and retrying while the Mac is away
+      tools-state.js                the tool in hand and the color and width of each
+                                    pen; the only copy on the page
+      overlays.js                   the open menus, panels and dialogs: which one is on
+                                    top, gets the keys and closes on Esc
       boards.js                     board kind, folder and document in the interface
       ui.js, ui-*.js                chrome, toolbar and tool picker; library,
                                     dialogs, settings, menus
       mac-*.js                      top bar, options strip and hover outline on the Mac
       lasso.js, text-*.js           select and lasso; text tool and its format bar
-      ruler-view.js                 how the ruler looks (styles in css/app.css)
+      ruler-view.js                 how the ruler looks (styles in css/base.css)
     static/lab/                     tuning pages (source runs only)
 ipad/           the iPad shell (Swift, project generated by XcodeGen)
 extensions/sketch/   Edge / Chrome extension (toolbar popup sketch); only embeds the /sketch page

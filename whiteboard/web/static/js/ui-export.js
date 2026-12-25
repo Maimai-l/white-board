@@ -31,8 +31,9 @@ import { Renderer } from "/inksync/renderer.js";
 import { reportError } from "/inksync/report.js";
 import { el } from "/inksync/util.js";
 import { leave } from "./motion.js";
+import { openOverlay } from "./overlays.js";
 import { countText, thumbSize } from "./ui-common.js";
-import { closeMenu, menuOpen, showMenu } from "./ui-menu.js";
+import { closeMenu, showMenu } from "./ui-menu.js";
 
 const THUMB_WIDTH = 200;
 // 文档板页多：缩略图小一些，排两列
@@ -225,19 +226,6 @@ export class ExportDialog {
     this.dialog.addEventListener("click", (event) => event.stopPropagation());
     this.scrim = el("div", { class: "scrim export-scrim" }, [this.dialog]);
     this.scrim.addEventListener("click", () => this.close());
-    // Esc 等于取消，和 macOS 的表单一样。调整分页时对话框藏着，Esc 归调整那一层管
-    this.keys = (event) => {
-      if (this.scrim.hidden || this.closed) return;
-      // 纸张的菜单开着时 Esc 先收菜单（ui-menu.js 自己听着）
-      if (event.key !== "Escape" || (this.desk && menuOpen())) {
-        // Mac 上对话框后面的白板不收快捷键：按 E 不换工具，⌘Z 不撤销看不见的笔迹。空格、Tab 照常归对话框
-        if (this.desk) event.stopPropagation();
-        return;
-      }
-      event.stopPropagation();
-      event.preventDefault();
-      this.close();
-    };
   }
 
   /** 触摸设备的纸张：系统的下拉框，叠在一个按钮上。 */
@@ -304,16 +292,21 @@ export class ExportDialog {
 
   async open() {
     this.ui.root.append(this.scrim);
-    addEventListener("keydown", this.keys, true);
+    this.cover();
     this.refresh();
     await this.loadAuto();
+  }
+
+  /** 盖在白板上的一层：Esc 等于取消，和 macOS 的表单一样。调整分页时对话框藏着，那时归 AdjustView。 */
+  cover() {
+    this.uncover = openOverlay({ kind: "dialog", node: this.scrim, onEscape: () => this.close() });
   }
 
   close() {
     this.closed = true;
     if (this.desk) closeMenu();
     if (this.adjustView) this.adjustView.destroy();
-    removeEventListener("keydown", this.keys, true);
+    this.uncover();
     leave(this.scrim);
     if (this.ui.exportDialog === this) this.ui.exportDialog = null;
   }
@@ -657,6 +650,7 @@ export class ExportDialog {
 
   adjust() {
     this.scrim.hidden = true;
+    this.uncover();
     this.adjustView = new AdjustView(this.host, this.pages.map((page) => ({ ...page })), {
       paper: this.paper === "content" ? null : PAPERS[this.paper],
       auto: async () => {
@@ -669,6 +663,7 @@ export class ExportDialog {
       done: (frames, { changed, reset }) => {
         this.adjustView = null;
         this.scrim.hidden = false;
+        this.cover();
         // 在调整视图里点过「自动分页」就从自动的结果算起，之后再动过才算手动调整
         this.setPages(frames, changed || (!reset && this.adjusted), true);
       },
@@ -762,8 +757,8 @@ const DRAW_MIN = 8;
 /**
  * 调整页框：对话框藏起来，白板上画出每一页的框。点一下选中，拖框内移动，拖四个角
  * 缩放（选了纸张时保持比例），右上角的按钮删掉这一页。在白板空白处单指拖动拖出一个
- * 新页框（见 drawHandler）；两指、滚轮和触控板照常平移缩放。这期间不落笔（见 app.js
- * 的 setExportAdjusting / updateReadOnly）。
+ * 新页框（见 drawHandler）；两指、滚轮、触控板、⌘+ ⌘− ⌘0 和按住空格拖动照常平移缩放，别的快捷键
+ * 不动白板，Esc 等于「完成」。这期间不落笔（见 app.js 的 setExportAdjusting / updateReadOnly）。
  *
  * ``paper`` 是选中的纸张 [宽, 高]（pt），纸张跟随内容时为 null。
  */
@@ -829,12 +824,20 @@ class AdjustView {
     this.hint = el("div", { class: "export-adjust-hint", text: "在白板上拖出页框" });
     this.layer = el("div", { class: "export-adjust" }, [this.veil, this.frameLayer, this.bar, this.hint]);
     this.host.ui.root.append(this.layer);
+    this.uncover = openOverlay({
+      kind: "adjust",
+      node: this.layer,
+      onEscape: () => this.finish(),
+      keys: (event) => this.host.zoomKey(event),
+      through: (event) => event.code === "Space",
+    });
     this.renderFrames();
   }
 
   destroy() {
     this.destroyed = true;
     cancelAnimationFrame(this.raf);
+    this.uncover();
     this.layer.remove();
     this.host.setExportAdjusting(false);
     if (this.savedView) this.host.restoreExportView(this.savedView);

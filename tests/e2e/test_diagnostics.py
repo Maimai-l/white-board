@@ -164,6 +164,7 @@ def test_recorder_replays_an_erase_exactly(browser, server):
     # 回放：先把板恢复成录制开始时的样子，再把事件按时序喂回去
     replayed = ipad.evaluate("async ([data]) => whiteboard.recorder.replay(data, { wait: false })", [data])
     assert replayed == after
+    assert ipad.evaluate("() => __t.tool()") == "pen"  # 放完，手里是工具栏上亮着的那件，不是录像里的
 
 
 def test_recorder_panel_rides_the_diagnostics_toggle(browser, server):

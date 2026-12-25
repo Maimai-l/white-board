@@ -1,0 +1,312 @@
+/* 界面风格：照着 macOS / iOS 的系统控件来——磨砂玻璃、系统色、细分隔线。
+   只用图标，不放文案。 */
+
+:root {
+  color-scheme: light dark;
+
+  /* 系统色 */
+  --primary: #007aff;
+  --on-primary: #ffffff;
+  --primary-container: rgba(0, 122, 255, .14);
+  --on-primary-container: #007aff;
+  --error: #ff3b30;
+
+  /* 左上角状态点：用 macOS 红绿灯那三个颜色 */
+  --light-red: #ff5f57;
+  --light-amber: #febc2e;
+  --light-green: #28c840;
+
+  /* 磨砂玻璃：控件是半透明的，底下的画布透上来一点 */
+  --glass: rgba(246, 246, 248, .92);
+  --glass-solid: #f6f6f8;
+  --glass-border: rgba(0, 0, 0, .08);
+  --glass-blur: saturate(180%) blur(30px);
+
+  --surface: #f2f2f7;
+  --surface-1: #ffffff;
+  --surface-2: var(--glass);
+  --surface-3: var(--glass);
+  --on-surface: #1c1c1e;
+  --on-surface-variant: rgba(60, 60, 67, .6);
+  --outline: rgba(60, 60, 67, .22);
+  --fill: rgba(120, 120, 128, .12);
+  --fill-soft: rgba(120, 120, 128, .10);
+  --fill-faint: #f7f7f9;
+  --scrim: rgba(0, 0, 0, .28);
+  /* 白板库：边栏底色、分隔线、选中那一行的浅色强调底 */
+  --side: #f2f2f7;
+  --hairline: #e5e5ea;
+  --hairline-soft: #ebebef;
+  --outline-strong: #c7c7cc;
+  --primary-tint: rgba(0, 122, 255, .14);
+  --hairline-bar: rgba(60, 60, 67, .12);
+  --dot-ring: rgba(0, 0, 0, .16);
+
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, .10);
+  --shadow-2: 0 6px 20px rgba(0, 0, 0, .12), 0 1px 3px rgba(0, 0, 0, .08);
+  --shadow-3: 0 16px 44px rgba(0, 0, 0, .18), 0 2px 6px rgba(0, 0, 0, .10);
+  --radius-pill: 999px;
+  --radius-l: 14px;
+  --radius-m: 10px;
+  --motion: 200ms cubic-bezier(.32, .72, 0, 1);
+  --paper: #ffffff;
+  --paper-line: #d9dce6;
+  --secondary-container: rgba(0, 122, 255, .14);
+  --tool-body: #b6b3c4;
+  --tool-collar: #9996a8;
+  --nib-edge: rgba(0, 0, 0, .22);
+
+  /* 触摸设备的左上角一条、连接面板和「更多」（docs/backlog/036-ipad-corners.md） */
+  --panel-solid: #fdfdfe;
+  --panel-line: #e0e0e4;
+  --label-2: #636368;
+  --link: #0068d9;
+  --danger: #d70015;
+  --shadow-corner: 0 0 0 .5px var(--glass-border), 0 1px 4px rgba(20, 20, 30, .05), 0 6px 24px rgba(20, 20, 30, .10);
+  --shadow-panel: 0 0 0 .5px var(--glass-border), 0 4px 14px rgba(20, 20, 30, .08), 0 12px 40px rgba(20, 20, 30, .16);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --primary: #0a84ff;
+    --on-primary: #ffffff;
+    --primary-container: rgba(10, 132, 255, .26);
+    --on-primary-container: #4da3ff;
+    --error: #ff453a;
+
+    --glass: rgba(38, 38, 40, .92);
+    --glass-solid: #262628;
+    --glass-border: rgba(255, 255, 255, .12);
+
+    --surface: #1c1c1e;
+    --surface-1: #1c1c1e;
+    --on-surface: #f2f2f7;
+    --on-surface-variant: rgba(235, 235, 245, .6);
+    --outline: rgba(235, 235, 245, .22);
+    --fill: rgba(120, 120, 128, .28);
+    --fill-soft: rgba(120, 120, 128, .22);
+    --fill-faint: rgba(255, 255, 255, .04);
+    --scrim: rgba(0, 0, 0, .5);
+    --side: #232325;
+    --hairline: rgba(255, 255, 255, .10);
+    --hairline-soft: rgba(255, 255, 255, .08);
+    --outline-strong: rgba(235, 235, 245, .3);
+    --primary-tint: rgba(10, 132, 255, .26);
+    --hairline-bar: rgba(235, 235, 245, .14);
+    --dot-ring: rgba(235, 235, 245, .45);
+    --secondary-container: rgba(10, 132, 255, .26);
+    --tool-body: #6f6c7d;
+    --tool-collar: #8d8a9b;
+    --nib-edge: rgba(255, 255, 255, .5);
+    --panel-solid: #2a292b;
+    --panel-line: #48484a;
+    --label-2: #a1a1a8;
+    --link: #4da3ff;
+    --danger: #ff6961;
+    --shadow-corner: 0 0 0 .5px var(--glass-border), 0 1px 4px rgba(0, 0, 0, .2), 0 6px 24px rgba(0, 0, 0, .3);
+    --shadow-panel: 0 0 0 .5px var(--glass-border), 0 4px 14px rgba(0, 0, 0, .3), 0 12px 40px rgba(0, 0, 0, .4);
+  }
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+  /* iPadOS 的选择 / 放大镜手势只要有一个元素允许选中就可能被触发，这里一刀切。 */
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  /* 同样一刀切：iPadOS 上长按图标或者图片会把它「拎」起来，浮出一个预览，
+     手一松才落回去。下面白板卡片那一条再单独开回来。 */
+  -webkit-user-drag: none;
+}
+
+/* 输入框要开回来：iPadOS 的 Safari 里 -webkit-user-select: none 的输入框点得中、
+   键盘也弹得出来，就是打不进字（白板选择界面的搜索框、改名框都中过）。
+   长按的「粘贴」菜单也一并开回来。画布上没有输入框，挡手势那一刀不受影响。 */
+input, textarea, [contenteditable] {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+
+/* iPadOS 15 的 Safari 给按钮和输入框默认加 2 点外边距，新的不加：排出来每个按钮都差一点。
+   写成 :where 是为了不压过别处自己定的外边距；勾选框两边都有默认的，不动 */
+:where(button, select, textarea, input:not([type="checkbox"], [type="radio"])) { margin: 0; }
+
+/* 旧 Safari 在搜索框里自带一个放大镜，和我们画的那个重复；新的没有 */
+input[type="search"]::-webkit-search-decoration { display: none; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: var(--surface);
+  color: var(--on-surface);
+  font: 500 14px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  /* iPadOS：关掉长按弹出的「拷贝 / 查询」气泡和拖拽，否则写快了会被它抢走一笔 */
+  -webkit-touch-callout: none;
+  -webkit-user-drag: none;
+}
+
+#stage {
+  position: fixed;
+  inset: 0;
+  background: var(--paper);
+  touch-action: none;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+}
+#stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+#live { pointer-events: none; }
+
+/* ------------------------------------------------------------- 尺子
+ * iPad 上的尺子（js/ruler-view.js 画，笔具盘里的尺子按钮开关）。样子照 vendor 里那份
+ * PencilKit 复刻的直尺（pencilkit-picker.js 的 .pk-ruler）：半透明的系统灰，背后的
+ * 内容微微模糊，两条长边上有刻度（每 10 一道短的、每 50 一道长的，ruler-view.js 画成
+ * SVG，中心正好是一道长的）。角度只在转动时浮现在尺子上离屏幕中心最近的地方，停下
+ * 0.7 秒后淡出。尺身的厚度是判定范围的一部分，在 inksync 的 ruler.js（RULER_WIDTH）
+ * 里，由 js 写进行内样式。纸面在深色模式下也是白的，所以尺子只有这一套。 */
+.ruler {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.ruler[hidden] { display: none; }
+.ruler-bar {
+  position: absolute;
+  left: 0;
+  top: 0;
+  /* ruler-view.js 写的变换以尺子中心为原点，要从元素左上角算起 */
+  transform-origin: 0 0;
+  border-radius: 6px;
+  background: rgba(142, 142, 147, .28);
+  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(3px);
+  box-shadow: 0 3px 14px rgba(0, 0, 0, .14), inset 0 0 0 .5px rgba(0, 0, 0, .25);
+  animation: ruler-in .25s ease;
+}
+@keyframes ruler-in { from { opacity: 0; } }
+.ruler-ticks {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+}
+.ruler-angle {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  font: 600 18px/1 -apple-system, "SF Pro Text", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: #1c1c1e;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity .2s;
+}
+.ruler[data-rotating] .ruler-angle { opacity: .85; }
+@media (prefers-reduced-motion: reduce) {
+  .ruler-bar { animation: none; }
+  .ruler-angle { transition: none; }
+}
+
+#ui { position: fixed; inset: 0; pointer-events: none; z-index: 10; }
+#ui > * { pointer-events: auto; }
+
+/* ------------------------------------------------------------- 基础控件 */
+
+.icon-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  flex: 0 0 auto;
+  border: 0;
+  padding: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--on-surface-variant);
+  cursor: pointer;
+  transition: background var(--motion), color var(--motion), transform var(--motion);
+}
+.icon-btn svg { width: 24px; height: 24px; }
+.icon-btn::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: currentColor;
+  opacity: 0;
+  transition: opacity var(--motion);
+}
+/*
+ * 所有 :hover 都关在 `@media (hover: hover)` 里。
+ *
+ * iPadOS 上点一下之后，:hover 会赖在刚点过的那个元素上，直到点别的地方才消。
+ * 表现出来就是：关掉设置抽屉，抽屉底下那个导出按钮自己亮着，像是被按住了。
+ * 有鼠标的设备才需要 hover 这套反馈，触摸设备一概不给。
+ */
+@media (hover: hover) {
+  .icon-btn:hover::before { opacity: .07; }
+}
+.icon-btn:active::before { opacity: .14; }
+.icon-btn.active { background: var(--primary-container); color: var(--on-primary-container); }
+.icon-btn.danger { color: var(--error); }
+.icon-btn[disabled] { opacity: .38; pointer-events: none; }
+/* 键盘焦点：强调色的一圈，不用浏览器默认的黑框（按 Esc 关面板之后焦点回到按钮上也是这一圈） */
+button:focus-visible,
+a:focus-visible,
+select:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.icon-btn:focus-visible { outline-offset: -1px; }
+
+.pill {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: .5px solid var(--glass-border);
+  box-shadow: var(--shadow-2);
+}
+
+/*
+ * 书写时先把磨砂关掉。模糊层底下就是每帧都在变的画布，iPad 上每一帧都要重新
+ * 合成一次，落笔期间这点开销很要命；抬笔再恢复，视觉上察觉不到。
+ */
+:root[data-drawing] .pill,
+:root[data-drawing] .popover,
+:root[data-drawing] .notice,
+:root[data-drawing] .toast {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: var(--glass-solid);
+}
+/* 工具栏上的当前颜色：深浅背景下都要看得见，所以描一圈中性色。 */
+.color-dot {
+  display: block;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px rgba(128, 128, 128, .6);
+}
+
+.pill .sep { width: 1px; height: 26px; margin: 0 4px; background: var(--outline); opacity: .5; flex: 0 0 auto; }
+
+/* 主工具条：固定在底部正中（iPad 上换成笔具盘，那条能拖） */
+#toolbar {
+  position: absolute;
+  left: 50%;
+  bottom: calc(14px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  max-width: calc(100vw - 24px);
+  transition: none;
+}

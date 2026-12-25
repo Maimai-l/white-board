@@ -1,20 +1,15 @@
 """界面的每个状态都摆出来检查一遍，并且截图存档（test-results/ui-states/）。
 
-每个状态检查五件事，都是看页面上实际画出来的样子：
+检查什么写在 ui_check.py 开头。这里摆的是平常的内容，很长的名字、很多项、空的、出错的在
+test_ui_hard.py。哪个菜单、面板摆在哪个状态里，登记在 ui_surfaces.json。
 
-1. 看得见的控件和弹出层都在窗口里，没有被窗口边裁掉；
-2. 弹出层（菜单、面板、对话框）不盖住工具栏、顶栏、缩放这些常驻的条，常驻的条之间也不互相压；
-3. 每个看得见的按钮正中那一点点下去，点到的就是它自己（没有被别的东西挡住）；
-4. 按钮和单行文字没有被截断（文字比框宽，又没有省略号）；
-5. 字不叠在别的字上，也不伸出自己那个按钮（菜单里的一行也是按钮）。
-
-另外每个弹出层都要能点外面关上、按 Esc 关上。窗口尺寸取 Mac 窗口允许的最小尺寸
+每个弹出层都要能点外面关上、按 Esc 关上。窗口尺寸取 Mac 窗口允许的最小尺寸
 （800 × 560，见 app.py）和常见的大尺寸，iPad 横竖两种。
 """
 
 from __future__ import annotations
 
-from pathlib import Path
+import time
 
 import pytest
 
@@ -24,254 +19,35 @@ from e2e.support import (
     TABLET_UA,
     board_menu,
     draw,
+    go_offline,
     menu_pick,
     new_page,
     open_gallery,
     wait_online,
     wait_strokes,
 )
-
-SHOTS = Path(__file__).resolve().parents[2] / "test-results" / "ui-states"
-
-# 常驻的条：弹出层不能压在它们上面，它们之间也不能互相压
-# Mac 顶上一行是透明的拖动区域，看得见的是浮在上面的几块（左边白板名、正中工具、右边三个按钮）
-BARS = [
-    ".top-island",
-    "#topbar #topright",
-    "#toolbar",
-    "#zoombar",
-    "#historybar",
-    "#props",
-    "#topleft",
-]
-# 弹出层
-POPUPS = [
-    ".menu",
-    ".popover",
-    ".panel",
-    ".dialog",
-    ".lib-new-panel",
-    ".export-dialog",
-    ".notice",
-    ".export-bar",
-    ".export-adjust-hint",
-]
-
-CHECK = """
-([bars, popups]) => {
-  const problems = [];
-  const vw = innerWidth, vh = innerHeight;
-  const visible = (el) => {
-    if (!el || !el.isConnected) return false;
-    const s = getComputedStyle(el);
-    if (s.display === 'none' || s.visibility === 'hidden' || Number(s.opacity) === 0) return false;
-    const r = el.getBoundingClientRect();
-    return r.width > 0 && r.height > 0;
-  };
-  const name = (el) => {
-    const label = el.getAttribute('aria-label') || el.getAttribute('title') || (el.textContent || '').trim().slice(0, 16);
-    return `${el.tagName.toLowerCase()}${el.id ? '#' + el.id : ''}.${[...el.classList].join('.')} "${label}"`;
-  };
-  const overlap = (a, b) => {
-    const x = Math.min(a.right, b.right) - Math.max(a.left, b.left);
-    const y = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
-    return x > 1 && y > 1;
-  };
-  const barNodes = bars.flatMap((sel) => [...document.querySelectorAll(sel)]).filter(visible);
-  const popupNodes = popups.flatMap((sel) => [...document.querySelectorAll(sel)]).filter(visible);
-
-  // 1. 在窗口里
-  for (const el of [...barNodes, ...popupNodes]) {
-    const r = el.getBoundingClientRect();
-    if (r.left < -1 || r.top < -1 || r.right > vw + 1 || r.bottom > vh + 1) {
-      problems.push(`出了窗口：${name(el)} [${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.right)},${Math.round(r.bottom)}] / ${vw}×${vh}`);
-    }
-  }
-  // 2. 不互相压。白板库和全屏的暗底盖住常驻的条是对的，这时不查条
-  const covered = !!document.querySelector('.gallery, .export-scrim:not([hidden]), .scrim:not(.clear)');
-  if (!covered) {
-    for (let i = 0; i < barNodes.length; i++) {
-      for (let j = i + 1; j < barNodes.length; j++) {
-        if (barNodes[i].contains(barNodes[j]) || barNodes[j].contains(barNodes[i])) continue;
-        if (overlap(barNodes[i].getBoundingClientRect(), barNodes[j].getBoundingClientRect())) {
-          problems.push(`条和条压在一起：${name(barNodes[i])} / ${name(barNodes[j])}`);
-        }
-      }
-    }
-    for (const pop of popupNodes) {
-      for (const bar of barNodes) {
-        if (pop.contains(bar) || bar.contains(pop)) continue;
-        if (overlap(pop.getBoundingClientRect(), bar.getBoundingClientRect())) {
-          problems.push(`弹出层压住了条：${name(pop)} / ${name(bar)}`);
-        }
-      }
-    }
-  }
-  // 3. 按钮点得到。最上面那一层弹出层开着时，只查它里面的（底下的本来就被盖住）；
-  //    白板库开着时只查白板库里的（编辑界面的按钮被它整个盖住是对的）
-  const topPopup = popupNodes.filter((el) => !el.classList.contains('notice')).at(-1);
-  const scope = topPopup || document.querySelector('.gallery') || document;
-  for (const button of scope.querySelectorAll('button, input, select, a[href]')) {
-    if (!visible(button) || button.disabled || button.closest('[aria-hidden="true"]')) continue;
-    if (button.type === 'file' || button.type === 'radio' || button.type === 'checkbox') continue;
-    const r = button.getBoundingClientRect();
-    const x = r.left + r.width / 2, y = r.top + r.height / 2;
-    if (x < 0 || y < 0 || x > vw || y > vh) continue;  // 在滚动区域里滚出去了，不算
-    const hit = document.elementFromPoint(x, y);
-    const scroller = button.closest('.lib-scroll, .export-cards, .lib-nav-list, .panel, .export-main');
-    if (scroller) {
-      const s = scroller.getBoundingClientRect();
-      if (y < s.top || y > s.bottom) continue;
-    }
-    if (!hit || !(button === hit || button.contains(hit) || hit.contains(button) && hit.tagName === 'LABEL')) {
-      problems.push(`点不到：${name(button)} 被 ${hit ? name(hit) : '空'} 挡住`);
-    }
-  }
-  // 4. 文字没被截断
-  for (const el of document.querySelectorAll('button, .menu-label, .lib-nav-label, .panel-title, .group-title, .export-label, .lib-title, .topbar-name, .board-name, h1, h2, label')) {
-    if (!visible(el)) continue;
-    const s = getComputedStyle(el);
-    if (s.textOverflow === 'ellipsis') continue;
-    if (el.scrollWidth > el.clientWidth + 2 && s.overflowX !== 'visible') {
-      problems.push(`文字被截断：${name(el)} ${el.scrollWidth} > ${el.clientWidth}`);
-    }
-    // 按钮和菜单项里的每一段文字都应该是一行：量文字本身占了几行
-    if (el.tagName === 'BUTTON' || el.classList.contains('menu-label')) {
-      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-        if (!node.textContent.trim()) continue;
-        const range = document.createRange();
-        range.selectNodeContents(node);
-        const tops = new Set([...range.getClientRects()].map((r) => Math.round(r.top)));
-        if (tops.size > 1) problems.push(`文字折行：${name(el)} "${node.textContent.trim()}"`);
-      }
-    }
-  }
-  // 5. 字不叠在一起，不伸出自己的按钮。只在同一块界面里比：弹出层盖住底下的字是对的
-  const blocks = [...bars, ...popups, '.text-format', '.text-format-menu', '.gallery'].join(',');
-  const texts = [];
-  const all = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-  for (let node = all.nextNode(); node; node = all.nextNode()) {
-    const el = node.parentElement;
-    if (!node.textContent.trim() || !el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
-    const block = el.closest(blocks);
-    if (!block) continue;
-    const range = document.createRange();
-    range.selectNodeContents(node);
-    for (const r of range.getClientRects()) {
-      // 量到的一行比字高（上下有字体自己的留白）：取正中一个字号那么高，中文字差不多占满它
-      const middle = (r.top + r.bottom) / 2, half = parseFloat(getComputedStyle(el).fontSize) / 2;
-      const seen = { left: r.left, right: r.right, top: middle - half, bottom: middle + half };
-      // 滚出去的、被裁掉的不算
-      for (let up = el; up && up !== document.body; up = up.parentElement) {
-        const s = getComputedStyle(up);
-        if ((s.position === 'absolute' && s.clipPath !== 'none') || s.clip !== 'auto') { seen.right = seen.left; break; }  // 只给读屏的
-        if (s.overflowX === 'visible' && s.overflowY === 'visible') continue;
-        const c = up.getBoundingClientRect();
-        seen.left = Math.max(seen.left, c.left); seen.right = Math.min(seen.right, c.right);
-        seen.top = Math.max(seen.top, c.top); seen.bottom = Math.min(seen.bottom, c.bottom);
-      }
-      if (seen.right - seen.left <= 1 || seen.bottom - seen.top <= 1) continue;
-      const text = node.textContent.trim().slice(0, 16);
-      const button = el.closest('button');
-      const b = button && button.getBoundingClientRect();
-      if (b && (seen.top < b.top - 1 || seen.bottom > b.bottom + 1 || seen.left < b.left - 1 || seen.right > b.right + 1)) {
-        problems.push(`文字伸出按钮："${text}" ${name(button)}`);
-      }
-      texts.push({ ...seen, text, block });
-    }
-  }
-  for (let i = 0; i < texts.length; i++) {
-    for (let j = i + 1; j < texts.length; j++) {
-      if (texts[i].block === texts[j].block && overlap(texts[i], texts[j])) {
-        problems.push(`文字叠在一起："${texts[i].text}" / "${texts[j].text}"`);
-      }
-    }
-  }
-  return problems;
-}
-"""
-
-FAKE_NATIVE = """
-  window.pywebview = { api: {
-    info: async () => ({ native: true, version: '1.3.0', packaged: true, hostname: 'MacBook.local',
-      port: Number(location.port), urls: [location.origin + '/'], data_dir: '/Users/me/Documents/白板',
-      remote_permissions: { manage: true, settings: false, clear: false, export: true }, apps: [] }),
-    set_remote_permission: async () => ({}),
-  }};
-"""
-
-MAC_SIZES = {"mac-min": (800, 560), "mac": (1440, 900)}
-TOUCH_SIZES = {"ipad": (1180, 820), "ipad-portrait": (820, 1180)}
+from e2e.ui_check import MAC_SIZES, TOUCH_SIZES, check, closes, mac_window
+from whiteboard.store import BoardStore
 
 
-def check(page, label):
-    """截图存档，然后检查。返回问题清单（空就是没问题）。"""
-    SHOTS.mkdir(parents=True, exist_ok=True)
-    # 等刚关掉的东西淡出完、刚打开的东西进场完：截图和检查看的是停下来之后的样子
-    page.wait_for_function(
-        "() => !document.querySelector('.leaving')"
-        " && document.getAnimations().every((a) => !(a instanceof CSSAnimation) || a.playState !== 'running')"
-        # 笔具盘里的颜色从工具那边滑到自己的位置，走的是过渡：机器快时会在它们还盖着「尺子」时就检查
-        " && !document.getAnimations().some((a) => a instanceof CSSTransition && a.effect.target.closest('#pk-host'))",
-        timeout=3000,
-    )
-    page.evaluate("() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)))")
-    page.screenshot(path=str(SHOTS / f"{label}.png"))
-    problems = page.evaluate(CHECK, [BARS, POPUPS])
-    return [f"{label}：{p}" for p in problems]
-
-
-def closes(page, opener, sel, outside, label):
-    """``opener()`` 打开的 ``sel`` 能按 Esc 关上，也能点 ``outside``（窗口坐标）关上。"""
-    problems = []
-    for how in ("Escape", "outside"):
-        opener()
-        page.wait_for_selector(sel)
-        if how == "Escape":
-            page.keyboard.press("Escape")
-        else:
-            page.mouse.click(*outside)
-        try:
-            page.wait_for_selector(sel, state="detached", timeout=2000)
-        except Exception:  # noqa: BLE001 — 没关上就是这一条的结论，记下来往下查
-            problems.append(f"{label}：{sel} {'按 Esc' if how == 'Escape' else '点外面'}关不上")
-            page.keyboard.press("Escape")
-    return problems
-
-
-def mac_page(browser, server, size):
-    page = new_page(browser, viewport=size)
-    page.add_init_script(FAKE_NATIVE)
-    page.goto(f"http://127.0.0.1:{server.port}/?role=mac")
-    wait_online(page)
-    page.wait_for_function("() => whiteboard.ui.info && whiteboard.ui.info.native === true", timeout=15000)
-    return page
-
-
-def seed(page):
-    """几块白板、一个文件夹、一块在回收站里，白板上有笔迹。"""
-    draw(page, [(300, 300), (420, 360), (520, 300)], pointer_type="mouse")
-    wait_strokes(page, 1)
-    page.evaluate("() => whiteboard.net.send({ t: 'newfolder', name: '数学' })")
-    page.wait_for_function("() => whiteboard.ui.folders.includes('数学')")
-    for kind, folder in (("note", "数学"), ("board", ""), ("note", "")):
-        page.evaluate("([k, f]) => whiteboard.net.send({ t: 'newboard', kind: k, folder: f })", [kind, folder])
-    page.wait_for_function("() => whiteboard.ui.boards.length === 4")
-    victim = page.evaluate("() => whiteboard.ui.boards.find(b => b.id !== whiteboard.state.id && !b.folder).id")
-    page.evaluate("(id) => whiteboard.net.send({ t: 'delboard', board: id })", victim)
-    page.wait_for_function("() => whiteboard.ui.boards.some(b => b.trashed)")
-    page.wait_for_function("() => whiteboard.net.status === 'online'")
+def few(config):
+    """三块白板（一块在文件夹「数学」里），还有一块在回收站里。"""
+    store = BoardStore(config.data_dir)
+    store.create_folder("数学")
+    store.create_board("", kind="note", data={"folder": "数学"})
+    store.create_board("", kind="note", make_current=False, data={"trashed": time.time()})
+    store.create_board("", kind="note")
 
 
 @pytest.mark.parametrize("size_name", list(MAC_SIZES))
-def test_mac_editor_states(browser, server, size_name):
+def test_mac_editor_states(browser, make_server, size_name):
     size = MAC_SIZES[size_name]
-    page = mac_page(browser, server, size)
-    seed(page)
+    page = mac_window(browser, make_server(prepare=few).port, size)
     problems = []
     w, h = size
     blank = (w // 2, h // 2 - 40)
+    draw(page, [(300, 300), (420, 360), (520, 300)], pointer_type="mouse")
+    wait_strokes(page, 1)
     problems += check(page, f"{size_name}-editor")
 
     page.click('#toolbar button[aria-label="橡皮擦"]')
@@ -292,13 +68,14 @@ def test_mac_editor_states(browser, server, size_name):
     problems += check(page, f"{size_name}-connect")
     page.keyboard.press("Escape")
 
-    page.evaluate("() => whiteboard.ui.confirmClear()")
+    page.click('#topbar button[aria-label="白板设置"]')
+    page.click(".panel-settings .clear-btn")
     problems += check(page, f"{size_name}-confirm")
     page.click('.dialog button[title="取消"]')
 
-    page.evaluate("() => whiteboard.ui.message('正在导入 一份很长很长的文件名字.pdf…', 'doc', 60000)")
+    page.evaluate("() => __t.say('正在导入 一份很长很长的文件名字.pdf…', 'doc')")
     problems += check(page, f"{size_name}-notice")
-    page.evaluate("() => document.querySelectorAll('.notice').forEach(n => n.remove())")
+    page.evaluate("() => __t.hush()")
 
     page.click('#topbar button[aria-label="导出"]')
     page.wait_for_selector(".export-card")
@@ -320,7 +97,8 @@ def test_mac_editor_states(browser, server, size_name):
     page.evaluate("""() => { const d = new DataTransfer(); d.items.add(new File(['x'], 'a.pdf', {type: 'application/pdf'}));
         document.getElementById('stage').dispatchEvent(new DragEvent('dragover', {dataTransfer: d, bubbles: true, cancelable: true})); }""")
     problems += check(page, f"{size_name}-drop")
-    page.evaluate("() => whiteboard.ui.showDrop(null)")
+    page.evaluate("() => document.querySelector('#stage').dispatchEvent(new DragEvent('dragleave', { bubbles: true }))")
+    page.wait_for_selector(".drop-zone", state="detached")
 
     # 按 Esc 关掉面板之后，按钮上不留焦点框
     page.click('#topbar button[aria-label="白板设置"]')
@@ -335,10 +113,9 @@ def test_mac_editor_states(browser, server, size_name):
 
 
 @pytest.mark.parametrize("size_name", list(MAC_SIZES))
-def test_mac_library_states(browser, server, size_name):
+def test_mac_library_states(browser, make_server, size_name):
     size = MAC_SIZES[size_name]
-    page = mac_page(browser, server, size)
-    seed(page)
+    page = mac_window(browser, make_server(prepare=few).port, size)
     w, h = size
     problems = []
     open_gallery(page)
@@ -347,7 +124,7 @@ def test_mac_library_states(browser, server, size_name):
     problems += check(page, f"{size_name}-library-menu")
     assert page.locator('.menu .menu-item:has-text("数学")').is_visible(), "文件夹少的时候直接列在菜单里"
     page.keyboard.press("Escape")
-    page.click(".lib-scroll", button="right", position={"x": 20, "y": h - 140})
+    page.mouse.click(w - 40, h - 40, button="right")
     problems += check(page, f"{size_name}-library-background-menu")
     page.keyboard.press("Escape")
     page.click('.lib-side .lib-nav[data-folder="数学"]', button="right")
@@ -392,8 +169,8 @@ def test_mac_library_states(browser, server, size_name):
     problems += closes(page, lambda: page.click(".lib-sort"), ".menu", blank, f"{size_name}-library")
 
     # 文件夹多了，移到文件夹收进子菜单
-    page.evaluate("() => { for (let i = 1; i < 10; i++) whiteboard.net.send({ t: 'newfolder', name: `第 ${i} 章` }); }")
-    page.wait_for_function("() => whiteboard.ui.folders.length >= 10")
+    page.evaluate("() => __t.newFolders(9)")
+    page.wait_for_selector('.lib-side [data-folder="第 9 章"]')
     board_menu(page)
     page.hover('.menu .menu-item:has-text("移到文件夹")')
     page.wait_for_selector('.menu .menu-item:has-text("第 9 章")')
@@ -402,6 +179,7 @@ def test_mac_library_states(browser, server, size_name):
     assert not problems, "\n".join(problems)
 
 
+@pytest.mark.webkit
 @pytest.mark.parametrize("size_name", list(TOUCH_SIZES))
 def test_ipad_states(browser, server, size_name):
     size = TOUCH_SIZES[size_name]
@@ -458,14 +236,15 @@ def test_mac_import_and_page_states(browser, server, size_name):
     from e2e.test_doc_pages import drop_pdf, page_point, wait_doc
 
     size = MAC_SIZES[size_name]
-    page = mac_page(browser, server, size)
+    page = mac_window(browser, server.port, size)
     w, h = size
     problems = []
-    before = page.evaluate("() => whiteboard.state.id")
+    before = page.evaluate("() => __t.board().id")
     drop_pdf(page, "高等数学 上册.pdf", 12)
     page.wait_for_function(
-        "() => [...document.querySelectorAll('.import-dialog .export-thumb-image')].slice(0, 4)"
-        ".every((i) => i.complete && i.naturalWidth > 0)",
+        # 数着有 4 张画好的：对话框还没出来时一张都没有，「都画好了」也成立
+        "() => [...document.querySelectorAll('.import-dialog .export-thumb-image')]"
+        ".filter((i) => i.complete && i.naturalWidth > 0).length >= 4",
         timeout=20000,
     )
     problems += check(page, f"{size_name}-import")
@@ -500,7 +279,7 @@ def test_mac_page_scrubber_states(browser, server, size_name):
     from e2e.test_page_scrubber import box, doc_board, wait_state
 
     size = MAC_SIZES[size_name]
-    page = mac_page(browser, server, size)
+    page = mac_window(browser, server.port, size)
     w, _h = size
     doc_board(page)
     track = box(page, ".scrubber")
@@ -520,7 +299,7 @@ def test_mac_page_scrubber_states(browser, server, size_name):
 @pytest.mark.parametrize("size_name", list(MAC_SIZES))
 def test_mac_text_option_states(browser, server, size_name):
     """选中文字时的选项条和字号菜单。菜单里每一档照自己在屏幕上的大小写，放大白板后几档都很大。"""
-    page = mac_page(browser, server, MAC_SIZES[size_name])
+    page = mac_window(browser, server.port, MAC_SIZES[size_name])
     problems = []
     page.click('#toolbar [role="radio"][aria-label="文字"]')
     page.mouse.click(300, 300)
@@ -560,4 +339,133 @@ def test_touch_text_option_states(browser, server, size_name):
         page.wait_for_selector("#ui .text-format-menu")
         problems += check(page, f"{size_name}-text-{name}-menu")
         page.tap(f"#ui .text-format .tf-{name}")
+    assert not problems, "\n".join(problems)
+
+
+# 反馈（docs/backlog/030-feedback-and-logs.md）。状态直接交给页面：这里只看样子，真的提交在 test_feedback_ui.py
+LONG_FEEDBACK = "写了大约二十分钟以后笔迹开始断断续续，重新打开白板以后好了一会儿又开始断"
+FEEDBACK_STATES = ("sending", "sent", "mac", "network", "login")
+
+
+def refuse_feedback(waiting):
+    """列表是 ``waiting``；提交的都不收，原因是最长的那句。"""
+
+    def answer(route):
+        if route.request.method == "GET":
+            route.fulfill(json={"items": waiting})
+        else:
+            route.fulfill(status=429, json={"error": "too-many"})
+
+    return answer
+
+
+def feedback_refused(page):
+    page.click('.feedback-dialog button:text-is("提交")')
+    page.wait_for_selector(".feedback-why svg")
+
+
+def feedback_words(page):
+    page.fill(".feedback-words", f"{LONG_FEEDBACK}\n" * 9)
+    page.wait_for_function("() => document.querySelector('.feedback-thumb img')?.naturalWidth > 0")
+
+
+@pytest.mark.parametrize("size_name", list(MAC_SIZES))
+def test_mac_feedback_states(browser, make_server, monkeypatch, size_name):
+    from e2e.test_feedback_ui import MAC_WINDOW
+    from fake_github import CODE
+    from whiteboard import capture
+
+    monkeypatch.setattr(capture, "window_png", lambda: MAC_WINDOW)
+    page = mac_window(browser, make_server().port, MAC_SIZES[size_name])
+    waiting = [
+        {"id": f"waiting-{n}", "state": state, "title": title, "source": "mac", "submitted_at": n}
+        for n, (state, title) in enumerate([("network", "短的"), ("login", LONG_FEEDBACK * 2), ("sending", "刚交的")])
+    ]
+    page.route("**/api/feedback?*", refuse_feedback(waiting))
+    logins = iter(
+        [
+            {"status": 503, "json": {"error": "network"}},
+            {"status": 503, "json": {"error": "no-gh"}},
+            {"json": {"code": CODE, "url": "https://example.com/"}},
+        ]
+    )
+    page.route("**/api/feedback/login?*", lambda route: route.fulfill(**next(logins)))
+    page.evaluate("() => { window.open = () => null; }")
+    problems = []
+    open_gallery(page)
+    page.click('.lib-side .lib-nav:has(.lib-nav-label:text-is("设置"))')
+    page.locator(".feedback-waiting").first.wait_for()
+    # 列表取到数据会重画：找到那一行和滚过去要在同一下里做完，不然滚的是换掉的那一行
+    page.evaluate(
+        "() => [...document.querySelectorAll('.feedback-waiting')].at(-1).scrollIntoView({ block: 'nearest' })"
+    )
+    problems += check(page, f"{size_name}-feedback-list")
+    page.click('.feedback-waiting button:has-text("登录…")')
+    page.wait_for_selector('.feedback-login:has-text("无法连接 GitHub")')
+    problems += check(page, f"{size_name}-feedback-login-network")
+    page.keyboard.press("Escape")
+    page.click('.feedback-waiting button:has-text("登录…")')
+    page.wait_for_selector('.feedback-login:has-text("需要安装 GitHub CLI")')
+    problems += check(page, f"{size_name}-feedback-login-no-gh")
+    page.keyboard.press("Escape")
+    page.click('.feedback-waiting button:has-text("登录…")')
+    page.wait_for_selector(f'.feedback-login:has-text("{CODE}")')
+    problems += check(page, f"{size_name}-feedback-login")
+    page.click('.feedback-login button:has-text("拷贝并打开 GitHub")')
+    page.wait_for_selector('.feedback-login:has-text("正在等待登录…")')
+    problems += check(page, f"{size_name}-feedback-login-wait")
+    page.evaluate("() => __t.feedbackLogin(false)")
+    page.wait_for_selector('.feedback-login:has-text("登录未完成")')
+    problems += check(page, f"{size_name}-feedback-login-ended")
+    page.keyboard.press("Escape")
+    page.click('.feedback-card button:has-text("提交反馈…")')
+    page.wait_for_selector(".feedback-dialog")
+    page.wait_for_function("() => document.querySelector('.feedback-thumb img')?.naturalWidth > 0")
+    problems += check(page, f"{size_name}-feedback-empty")
+    feedback_words(page)
+    problems += check(page, f"{size_name}-feedback")
+    page.click('button[aria-label="放大屏幕截图"]')
+    problems += check(page, f"{size_name}-feedback-screen")
+    page.keyboard.press("Escape")
+    feedback_refused(page)
+    problems += check(page, f"{size_name}-feedback-refused")
+    page.click('.feedback-dialog button:has-text("取消")')
+    page.keyboard.press("Escape")
+    page.wait_for_selector(".gallery", state="detached")
+    for state in FEEDBACK_STATES:
+        page.evaluate("(state) => __t.feedbackSays(state)", state)
+        problems += check(page, f"{size_name}-feedback-says-{state}")
+        page.evaluate("() => __t.hush()")
+    assert not problems, "\n".join(problems)
+
+
+@pytest.mark.webkit
+@pytest.mark.parametrize("size_name", list(TOUCH_SIZES))
+def test_ipad_feedback_states(browser, server, size_name):
+    page = new_page(browser, viewport=TOUCH_SIZES[size_name], user_agent=IPAD_UA, touch=True)
+    page.goto(f"http://127.0.0.1:{server.port}/?role=ipad")
+    wait_online(page)
+    page.wait_for_selector("#pk-host .pk-picker", timeout=20000)
+    problems = []
+    open_more(page).get_by_role("button", name="提交反馈…").click()
+    page.wait_for_function("() => document.querySelector('.feedback-thumb img')?.naturalWidth > 0")
+    problems += check(page, f"{size_name}-feedback-empty")
+    feedback_words(page)
+    page.uncheck('.feedback-dialog input[aria-label="屏幕截图"]')
+    problems += check(page, f"{size_name}-feedback")
+    page.click('button[aria-label="放大屏幕截图"]')
+    problems += check(page, f"{size_name}-feedback-screen")
+    page.keyboard.press("Escape")
+    page.route("**/api/feedback?*", refuse_feedback([]))
+    feedback_refused(page)
+    problems += check(page, f"{size_name}-feedback-refused")
+    page.click('.feedback-dialog button:has-text("取消")')
+    page.wait_for_selector(".feedback-dialog", state="detached")
+    for state in FEEDBACK_STATES:
+        page.evaluate("(state) => __t.feedbackSays(state)", state)
+        problems += check(page, f"{size_name}-feedback-says-{state}")
+        page.evaluate("() => __t.hush()")
+    go_offline(page)
+    open_more(page).locator(".more-row:disabled").wait_for()
+    problems += check(page, f"{size_name}-feedback-more-offline")
     assert not problems, "\n".join(problems)

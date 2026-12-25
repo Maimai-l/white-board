@@ -1,12 +1,16 @@
 """文档板（beta）：读原件、排版、归页与导出。"""
 
 import io
+import json
 import math
 import pathlib
 import re
+import subprocess
 
 import pytest
 
+from tests.node_here import node_path
+from tests.pdf_here import pdf_here
 from whiteboard import docs, inkpdf, models
 from whiteboard.store import BoardStore
 
@@ -172,7 +176,7 @@ def test_page_matrix_reports_rotated_size():
 
 def test_content_stream_is_integer_coordinates():
     raw, alphas = inkpdf.content_stream([wave(20, 20)])
-    assert alphas == {100}
+    assert alphas == {"WBn100"}
     assert raw.startswith(b"q ") and raw.endswith(b"Q\n")
     points = [line for line in raw.split(b"\n") if line.endswith((b" m", b" l"))]
     assert points
@@ -180,11 +184,49 @@ def test_content_stream_is_integer_coordinates():
         assert all(part.lstrip(b"-").isdigit() for part in line.split()[:2])
 
 
-def test_highlighter_is_filled_once():
-    raw, alphas = inkpdf.content_stream([wave(20, 20, stroke_id="h") | {"tool": "highlighter"}])
-    assert alphas == {30}
-    assert raw.count(b"f\n") == 1
-    assert b"S\n" not in raw
+def test_highlighter_is_filled_once_per_pass():
+    """往一个方向画只填一次，自己和自己重叠的地方不变深；折回来再填一次，两层叠着的地方变深。"""
+    line = [v for i in range(20) for v in (20 + i * 8, 40, 0.5)]
+    back = [v for i in range(20) for v in (172 - i * 8, 46, 0.5)]
+    stroke = {"id": "h", "tool": "highlighter", "color": "#fed031", "w": 30}
+    for points, fills in ((line, 1), (line + back, 2)):
+        raw, states = inkpdf.content_stream([stroke | {"p": points}])
+        assert states == {"WBd80"}
+        assert raw.count(b"f\n") == fills
+        assert b"S\n" not in raw
+
+
+def test_the_highlighter_leaves_dark_ink_dark():
+    """荧光笔盖过的黑字还是黑的，白底变成笔的颜色；深色纸上反过来，白字还是白的。"""
+    Image = pytest.importorskip("PIL.Image")
+    from whiteboard import inkraster
+
+    mark = {"id": "h", "tool": "highlighter", "color": "#fed031", "w": 30}
+    mark["p"] = [v for i in range(20) for v in (10 + i * 4, 30, 0.5)]
+    for dark, paper, ink in ((False, "white", "black"), (True, "black", "white")):
+        canvas = Image.new("RGBA", (100, 60), paper)
+        canvas.paste(Image.new("RGBA", (10, 60), ink), (45, 0))
+        inkraster.paint_strokes(canvas, [mark], dark=dark)
+        assert canvas.getpixel((50, 30))[:3] == Image.new("RGB", (1, 1), ink).getpixel((0, 0))
+        assert canvas.getpixel((25, 30))[:3] == pytest.approx((203, 166, 39) if dark else (254, 217, 90), abs=3)
+
+
+def test_dark_highlighter_colours_are_lighter():
+    """深颜色的荧光笔更淡，不然字和涂的颜色分不开。和 stroke.js 的 inkAlpha 对照。"""
+    node = node_path()
+    if node is None:
+        pytest.skip("没有 node")
+    colors = ["#000000", "#1b1b1f", "#0000ff", "#147efb", "#fc3142", "#53d769", "#fed031", "#ffffff"]
+    script = """const { inkAlpha } = await import(process.argv[1]);
+    const one = (color) => inkAlpha({ tool: "highlighter", color });
+    process.stdout.write(JSON.stringify(process.argv.slice(2).map(one)));"""
+    src = pathlib.Path(__file__).resolve().parents[1] / "packages/inksync/inksync/web/stroke.js"
+    done = subprocess.run(
+        [node, "--input-type=module", "-e", script, src.as_uri(), *colors], capture_output=True, text=True, check=True
+    )
+    ours = [inkpdf.ink_alpha("highlighter", color) for color in colors]
+    assert ours == json.loads(done.stdout)
+    assert ours[0] == 0.3 and ours[-2] == 0.8 and ours == sorted(ours)
 
 
 # -------------------------------------------------------------------- 导出
@@ -202,7 +244,7 @@ def test_export_pdf_keeps_pages_and_adds_ink(tmp_path):
     for page in reader.pages:
         blob = b"".join(part.get_object().get_data() for part in page[pypdf.generic.NameObject("/Contents")])
         assert b" l\n" in blob or b" m\n" in blob
-        assert "/WBa100" in page["/Resources"]["/ExtGState"]
+        assert "/WBn100" in page["/Resources"]["/ExtGState"]
 
 
 def test_export_pdf_without_strokes_does_not_grow(tmp_path):
@@ -552,6 +594,8 @@ def test_the_pressure_curve_is_the_same_on_both_sides():
     assert constant("PEN_KNEE") == inkpdf.PEN_KNEE
     assert constant("PEN_FLOOR") == inkpdf.PEN_FLOOR
     assert constant("PEN_GAMMA") == inkpdf.PEN_GAMMA
+    for name in ("START_NOISE", "MAX_NUDGE", "MIN_SPACING", "NIB_THICKNESS", "NIB_CORNER"):
+        assert constant(name) == getattr(inkpdf, name), name
     # 曲线的两个端点：压感为 0 剩 PEN_FLOOR，用满力正好是设定的线宽
     assert inkpdf.radius("pen", 2.0, 0.0) == pytest.approx(inkpdf.PEN_FLOOR)
     assert inkpdf.radius("pen", 2.0, 1.0) == pytest.approx(1.0)
@@ -724,6 +768,7 @@ def test_pages_are_closed_before_their_document(tmp_path, monkeypatch):
         return original(self, *args, **kwargs)
 
     monkeypatch.setattr(pdfium.PdfDocument, "close", spy)
+    pdf_here(monkeypatch)
     path = make_pdf(tmp_path / "src.pdf", sizes=((595, 842),) * 4)
     docs.probe(path)
     docs.render_page(path, 2, 300)
@@ -802,7 +847,99 @@ def make_text_pdf(path, lines, size=(595, 842)):
 def test_body_size_is_the_most_common_size_on_the_page(tmp_path):
     lines = [(18, "Chapter 3")] + [(11, f"Body text line {i}") for i in range(8)] + [(8, "Page 1")]
     pdf = make_text_pdf(tmp_path / "a.pdf", lines)
-    assert docs.page_text_sizes(pdf, [0, None]) == [11.0, None]
+    assert [page.size for page in docs.page_texts(pdf, [0, None])] == [11.0, None]
+
+
+def body_right(path):
+    return docs.page_texts(path, [0])[0].right
+
+
+def test_the_right_edge_of_the_body_is_measured_as_the_page_is_seen(tmp_path):
+    """正文写到哪里：空格不算；裁掉一条边、转了 180° 的，按看到的页面从左边量。"""
+    line = "Body text that fills the whole column from the left margin to the right one"
+    path = make_text_pdf(tmp_path / "a.pdf", [(18, "Chapter 3")] + [(12, line)] * 6)
+    with Image.open(io.BytesIO(docs.render_page(path, 0, 1190)[0])) as page:  # 一个 pt 两个像素
+        ink = page.convert("L").point(lambda value: 255 * (value < 128)).getbbox()
+    right = body_right(path)
+    assert right == pytest.approx(ink[2] / 2, abs=1)
+
+    def changed(name, old, new):
+        out = tmp_path / name
+        out.write_bytes(path.read_bytes().replace(old, new))
+        return out
+
+    spaces = make_text_pdf(tmp_path / "spaces.pdf", [(12, line + " " * 12)] * 6)
+    assert body_right(spaces) == right
+    cropped = changed("crop.pdf", b"/Contents 4", b"/CropBox [50 0 595 842] /Contents 4")
+    assert body_right(cropped) == pytest.approx(right - 50, abs=0.05)
+    turned = changed("turn.pdf", b"/Contents 4", b"/Rotate 180 /Contents 4")
+    assert body_right(turned) == pytest.approx(595 - ink[0] / 2, abs=1)
+
+
+def placed_pdf(path, marks, extra=""):
+    """一页 595 × 842 的 PDF，每段字自己给变换：``marks`` 是 ``[(Tf 的字号, "a b c d e f", 字), ...]``。"""
+    make_text_pdf(path, [(12, "PLACEHOLDER")])
+    body = " ".join(f"/F1 {size} Tf {matrix} Tm ({text}) Tj" for size, matrix, text in marks)
+    data = path.read_bytes()
+    start, end = data.index(b"stream\n") + 7, data.index(b"\nendstream")
+    data = data[:start] + f"BT {body} ET".encode() + data[end:]
+    length = len(f"BT {body} ET")
+    data = re.sub(rb"/Length \d+", b"/Length %d" % length, data)
+    path.write_bytes(data.replace(b"/Contents 4", extra.encode() + b" /Contents 4"))
+    return path
+
+
+def test_lines_of_text_say_where_they_are_and_how_big(tmp_path):
+    """每段字的位置和字号；写成 1 号字再放大的，按看到的大小算。同一行里大小不同的分开。"""
+    marks = [
+        (24, "1 0 0 1 72 770 Tm", "Chapter 3"),
+        (1, "11 0 0 11 72 700 Tm", "Body text"),
+        (1, "7 0 0 7 200 700 Tm", "a small note"),
+    ]
+    path = placed_pdf(tmp_path / "a.pdf", [(size, matrix.removesuffix(" Tm"), text) for size, matrix, text in marks])
+    lines = docs.page_marks(path, 0)["lines"]
+    assert [line[3] for line in lines] == [24, 11, 7]
+    assert [line[2] for line in lines] == pytest.approx([72, 142, 142], abs=0.1)  # 从页面上边量的基线
+    assert [line[0] for line in lines] == pytest.approx([72, 72, 200], abs=2)
+    assert lines[1][1] < 130
+    assert docs.page_texts(path, [0])[0].size == 7  # 整页出现最多的字号也按看到的大小
+
+
+def test_a_superscript_belongs_to_the_line_it_sits_on(tmp_path):
+    marks = [
+        (12, "1 0 0 1 72 700", "The first claim"),
+        (6, "1 0 0 1 152 705", "12"),
+        (12, "1 0 0 1 162 700", "goes on"),
+    ]
+    lines = docs.page_marks(placed_pdf(tmp_path / "a.pdf", marks), 0)["lines"]
+    assert {line[3] for line in lines} == {12}
+
+
+@pytest.mark.parametrize("turn", [90, 180, 270])
+def test_lines_on_a_turned_page_are_where_they_are_seen(tmp_path, turn):
+    """页面转了以后看着正的字，按看到的位置报；这时竖着的字不算。"""
+    upright = {90: "0 1 -1 0 142 72", 180: "-1 0 0 -1 523 142", 270: "0 -1 1 0 453 770"}[turn]
+    marks = [(14, upright, "Reads normally"), (14, "0.7 0.7 -0.7 0.7 300 400", "Slanted")]
+    [line] = docs.page_marks(placed_pdf(tmp_path / "a.pdf", marks, f"/Rotate {turn}"), 0)["lines"]
+    assert line[3] == 14
+    assert (line[0], line[2]) == pytest.approx((73, 142), abs=1.5)
+
+
+def test_scans_and_pictures_have_no_lines(tmp_path):
+    scan = make_pdf(tmp_path / "blank.pdf", sizes=((595, 842),))
+    picture = tmp_path / "a.png"
+    Image.new("RGB", (60, 40), "white").save(picture)
+    assert (
+        docs.page_marks(scan, 0)["lines"]
+        == docs.page_marks(scan, 9)["lines"]
+        == docs.page_marks(picture, 0)["lines"]
+        == []
+    )
+
+
+def test_a_few_short_lines_are_not_a_body_to_align_with(tmp_path):
+    path = make_text_pdf(tmp_path / "a.pdf", [(18, "Homework 3")] + [(12, f"{i}. Why?") for i in range(6)])
+    assert docs.page_texts(path, [0]) == [(12.0, None)]
 
 
 def test_a_scanned_page_estimates_the_size_from_its_line_height(tmp_path):
@@ -815,10 +952,34 @@ def test_a_scanned_page_estimates_the_size_from_its_line_height(tmp_path):
         draw.rectangle([150, top, 1050, top + 30], fill="black")  # 一行字高 30 像素
     path = tmp_path / "scan.pdf"
     image.save(path, resolution=144)  # 1200 像素宽 = 600 pt 宽
-    [size] = docs.page_text_sizes(path, [0])
+    [(size, right)] = docs.page_texts(path, [0])
+    assert right is None  # 没有文字层，不知道正文到哪里
     assert 15 <= size <= 20  # 30 像素 = 15 pt 高，字号约 15 / 0.85
 
 
 def test_a_blank_page_has_no_body_size(tmp_path):
     pdf = make_pdf(tmp_path / "blank.pdf", sizes=((595, 842),))
-    assert docs.page_text_sizes(pdf, [0]) == [None]
+    assert docs.page_texts(pdf, [0]) == [(None, None)]
+
+
+def test_ink_added_to_an_old_export_is_not_blended_like_the_highlighter(tmp_path):
+    """1.3.2 导出的 PDF 里有不写混合方式的 ``/WBa100``，再批注一次导出：涂过荧光笔以后写的字还是本来的颜色。"""
+    import pypdfium2 as pdfium
+    from pypdf.generic import DictionaryObject, FloatObject, NameObject
+
+    writer = pypdf.PdfWriter(clone_from=make_pdf(tmp_path / "new.pdf"))
+    state = DictionaryObject({NameObject("/ca"): FloatObject(1), NameObject("/CA"): FloatObject(1)})
+    for page in writer.pages:
+        page["/Resources"][NameObject("/ExtGState")] = DictionaryObject({NameObject("/WBa100"): state})
+    old = tmp_path / "old.pdf"
+    writer.write(old)
+    top = docs.layout(docs.probe(old)["pages"])[0]["y"]
+    line = [v for i in range(30) for v in (100 + i * 10, top + 200, 0.5)]
+    strokes = [
+        {"id": "h", "tool": "highlighter", "color": "#fed031", "w": 40, "p": line},
+        {"id": "m", "tool": "marker", "color": "#1971c2", "w": 12, "p": line},
+    ]
+    out = tmp_path / "out.pdf"
+    docs.export_pdf(old, strokes, out)
+    image = pdfium.PdfDocument(out)[0].render(scale=1).to_pil().convert("RGB")
+    assert image.getpixel((250, 200)) == (0x19, 0x71, 0xC2)

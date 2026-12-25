@@ -13,7 +13,7 @@ import random
 import pytest
 
 from tests.test_export import Image, connect, draw, export, line, make_client, pdf_images, pdfium, pypdf, run
-from whiteboard import docs, inkpdf
+from whiteboard import docworker, inkpdf
 
 RED, GREEN, BLUE = "#ff0000", "#00c000", "#0000ff"
 # 原件自己的内容：一块蓝色。下面每一种页面都看得见它
@@ -38,6 +38,11 @@ def raw_pdf(*pages, tree=b"", root=b"", more=(), content=CONTENT, common=b"/Reso
         objects[10 + i] = b"<</Type/Page/Parent 2 0 R%s%s>>" % (common, page)
     for i, body in enumerate(more):
         objects[100 + i] = body
+    return numbered(objects)
+
+
+def numbered(objects):
+    """``{编号: 内容}`` 写成一份 PDF，1 号是目录。"""
     out, offsets = b"%PDF-1.7\n", {}
     for number, body in objects.items():
         offsets[number] = len(out)
@@ -252,6 +257,28 @@ def test_a_page_that_cannot_be_written_back_is_an_error_not_a_wrong_file(tmp_pat
     assert png == 200  # 图片由 pdfium 直接画，照样导得出来
 
 
+def test_a_file_that_cannot_be_written_back_says_so(tmp_path, caplog):
+    """文件结尾的 startxref 没了：pdfium 修得好，屏幕上看得到；pypdf 读不了。说清楚导不出 PDF、能导出 PNG，不是笼统的「导出失败」。"""
+    data = raw_pdf(MEDIA).rsplit(b"startxref", 1)[0]
+
+    async def main():
+        async with make_client(tmp_path) as (client, _app):
+            board_id = await import_pdf(client, data)
+            ws, _ = await connect(client, board=board_id)
+            (box,) = await page_boxes(client, board_id)
+            await draw(ws, page_ink("x", box))
+            pdf = await export(client, board_id, format="pdf")
+            legacy = await client.get(f"/api/export/{board_id}")
+            png = await export(client, board_id, format="png", dpi=72)
+            await ws.close()
+            return pdf.status, await pdf.text(), legacy.status, png.status
+
+    status, text, legacy, png = run(main())
+    assert (status, legacy, png) == (400, 400, 200)
+    assert "损坏" in text and "PNG" in text
+    assert "docs.export_pdf" in caplog.text
+
+
 def test_a_damaged_page_only_stops_the_exports_it_would_spoil(tmp_path, caplog):
     """第 2 页写坏了。没在它上面写字，整份和只导出它都照常，日志写一行；写了字，没选中它的导出仍然照常。"""
     data = raw_pdf(MEDIA, b"/MediaBox[0 0 400.5.5 600]", MEDIA)
@@ -394,7 +421,7 @@ def pdfium_view(data):
 
     pdf = pdfium.PdfDocument(data)
     try:
-        page = docs.open_page(pdf, 0)
+        page = docworker.open_page(pdf, 0)
         try:
             rect = raw.FS_RECTF()
             assert raw.FPDF_GetPageBoundingBox(page.raw, rect)

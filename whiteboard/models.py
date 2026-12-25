@@ -164,6 +164,60 @@ def doc_layers(board_id: str, doc: Dict[str, Any], gap: float = DOC_PAGE_GAP) ->
     return layers
 
 
+# 页图画法的版本。画出来的样子变了（docworker.shown_page、docs.render_page，或者换了 pdfium）就加一：
+# 浏览器把页图存一年，地址变了才会来取新的。1 是没有写版本的（1.3.0 和以前），2 起画出表单里填的内容
+DOC_RENDER = 2
+_DOC_SRC = "/api/doc/"
+
+
+def _plain_src(src: Any) -> Any:
+    """去掉页图地址里的版本；别的地址、不是地址的原样返回。"""
+    if not isinstance(src, str) or not src.startswith(_DOC_SRC) or "v=" not in src:
+        return src
+    path, _, query = src.partition("?")
+    query = "&".join(part for part in query.split("&") if not part.startswith("v="))
+    return f"{path}?{query}" if query else path
+
+
+def _screen_meta(meta: Any) -> Any:
+    """发给页面的元数据：PDF 的页图地址带上 :data:`DOC_RENDER`。另做一份，传进来的不改（可能就是内存里那份）。"""
+    doc = (meta.get("data") or {}).get("doc") if isinstance(meta, dict) else None
+    if not isinstance(doc, dict) or doc.get("type") != "pdf":
+        return meta
+    layers = []
+    for layer in meta.get("layers") or []:
+        src = _plain_src(layer.get("src"))
+        if isinstance(src, str) and src.startswith(_DOC_SRC):
+            layer = dict(layer, src=f"{src}{'&' if '?' in src else '?'}v={DOC_RENDER}")
+        layers.append(layer)
+    return dict(meta, layers=layers)
+
+
+def for_screen(msg: Dict[str, Any]) -> Dict[str, Any]:
+    """发给页面的一条消息：里面这块白板的页图地址带上版本，白板文件里的不带。
+
+    ``boards`` 列表不管：页面只用它的名字、文件夹这些，图层看 ``board``。"""
+    out = dict(msg)
+    if isinstance(msg.get("board"), dict):
+        out["board"] = _screen_meta(msg["board"])
+
+    def with_version(op: Any) -> Any:
+        return dict(op, meta=_screen_meta(op.get("meta"))) if isinstance(op, dict) and op.get("op") == "meta" else op
+
+    if "op" in msg:
+        out["op"] = with_version(msg["op"])
+    if isinstance(msg.get("ops"), list):
+        out["ops"] = [with_version(op) for op in msg["ops"]]
+    return out
+
+
+def from_screen(patch: Dict[str, Any]) -> None:
+    """页面发来的 meta 改动：把 :func:`for_screen` 加的版本去掉，免得存进文件。就地改。"""
+    for layer in patch["layers"] if isinstance(patch.get("layers"), list) else ():
+        if isinstance(layer, dict) and "src" in layer:
+            layer["src"] = _plain_src(layer["src"])
+
+
 def doc_canvas(doc: Dict[str, Any], gap: float = DOC_PAGE_GAP) -> Dict[str, Any]:
     """文档板的画布：最宽一页的宽，各页加页间空隙的总高。
 

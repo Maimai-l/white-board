@@ -18,31 +18,12 @@
 // 画在画布上的尺子是白板自己的，见 ruler-view.js 和 inksync 的 ruler.js。撤销和重做都接到
 // 白板自己的历史栈上。
 
+import { openOverlay } from "./overlays.js";
+import { swallowLiftClick } from "./ui-common.js";
 import { clamp } from "/inksync/util.js";
 
 // 工具盘的布局，数值和 vendor 里的 PK_LAYOUT 一样（套索在橡皮和尺子之间）。vendor 那份是模块
 // 内部的常量，拿不到，所以抄一份；以前去掉套索时把尺子和后面的色块挪过一格，套索回来之后又照原样。
-/**
- * 关面板的那一下松手时浏览器还会补一个 click：吞掉，免得它落到白板的按钮上。只吞这一下的：
- * 下一次按下之前没来就不等了，不然紧接着点的按钮会被吞掉。
- */
-function swallowNextClick() {
-  const eat = (event) => {
-    event.stopPropagation();
-    event.preventDefault();
-    stop();
-  };
-  const stop = () => {
-    removeEventListener("click", eat, true);
-    removeEventListener("pointerdown", stop, true);
-    clearTimeout(timer);
-  };
-  // 晚一拍再听 pointerdown：现在正处在关面板的那次 pointerdown 里
-  setTimeout(() => addEventListener("pointerdown", stop, true), 0);
-  addEventListener("click", eat, true);
-  const timer = setTimeout(stop, 400);
-}
-
 // 文字那一格占的位置：关掉文字工具时，它后面的尺子、色块、更多往回挪这么多，工具盘也短这么多
 const TEXT_SLOT = 52;
 
@@ -293,6 +274,46 @@ function makeClass(Base) {
   if (Picker) return Picker;
 
   Picker = class PencilKitPicker extends Base {
+    /**
+     * ``state``：手里的工具、颜色、粗细（tools-state.js）。那份实现把它们记在自己的 current 和 tools 里，
+     * 读写的地方很多；这里把这些字段换成直接读写 state 的，它自己就没有另一份了。
+     */
+    constructor(host, options, state) {
+      super(host, options);
+      this._state = state;
+      for (const [art, tool] of Object.entries(ART_TOOL)) {
+        const cfg = this.tools[art];
+        if (!cfg || !cfg.sizes) continue;
+        Object.defineProperty(cfg, "color", {
+          get: () => state.inks[tool].color,
+          set: (color) => state.setInk({ color }, [tool]),
+        });
+        Object.defineProperty(cfg, "size", {
+          get: () => state.inks[tool].widthIndex,
+          set: (widthIndex) => state.setInk({ widthIndex }, [tool]),
+        });
+      }
+      Object.defineProperty(this.tools.eraser, "mode", {
+        get: () => state.eraserMode,
+        set: (mode) => state.setEraserMode(mode),
+      });
+      this._renderUI(true);
+      this._forgetState = state.onChange(() => this._renderUI());
+    }
+
+    /** 手里的工具，用那份实现的叫法。它的构造函数里也会写一次，那时还没有 state，不算数。 */
+    get current() {
+      return this._state ? TOOL_ART[this._state.current] : "pen";
+    }
+
+    set current(art) {
+      if (this._state) this._state.select(ART_TOOL[art]);
+    }
+
+    get textTool() {
+      return !this._state || this._state.textOn;
+    }
+
     /* ---------------- 把画布那一半摘掉 ---------------- */
 
     _build() {
@@ -325,11 +346,11 @@ function makeClass(Base) {
       this.el.lasso.after(text);
       this.el.ruler.title = "尺子";
       this.el.ruler.setAttribute("aria-label", "尺子");
-      // 动画的时长和曲线交给 css/app.css 里 #pk-host 那几段使用，数值只在本文件顶部的 TUNING 里维护
+      // 动画的时长和曲线交给 css/picker.css 里 #pk-host 那几段使用，数值只在本文件顶部的 TUNING 里维护
       this._applyTuning();
     }
 
-    /** 把 TUNING 里的动画时长和曲线写进 css/app.css 使用的 --pkm-* 变量；改了 TUNING 后再调一次。 */
+    /** 把 TUNING 里的动画时长和曲线写进 css/picker.css 使用的 --pkm-* 变量；改了 TUNING 后再调一次。 */
     _applyTuning() {
       const style = this.picker.style;
       style.setProperty("--pkm-travel", `${TUNING.TRAVEL_MS}ms ${TUNING.TRAVEL_EASE}`);
@@ -349,6 +370,10 @@ function makeClass(Base) {
           return false;
         }
         return true;
+      });
+      // 笔具盘还在展开或滑过去时就点开了弹层：它停稳后按停下的位置再摆一次，否则会歪在一边、压住笔具盘
+      this.picker.addEventListener("transitionend", (event) => {
+        if (event.target === this.picker && this._popKind) this._placePop();
       });
       this._on(window, "pointermove", (event) => this._dragMove(event));
       this._on(window, "pointerup", (event) => this._dragFinish(event));
@@ -371,26 +396,8 @@ function makeClass(Base) {
         },
         true
       );
-      // 弹出面板开着时点面板外面就关上（用户 2026-12-17：点了墨迹粗细之后点空白关不掉）。那份实现靠
-      // 它自己画布上的 pointerdown 关，画布摘掉之后就没人管了。手指和鼠标这一下只用来关面板，不落笔、
-      // 不平移，和 iPadOS 一样；Pencil 照样写字
-      this._on(
-        window,
-        "pointerdown",
-        (event) => {
-          if (!this._popKind || event.target.closest(".pk-picker, .pk-pop")) return;
-          this._closePop();
-          if (event.pointerType === "pen") return;
-          event.stopPropagation();
-          event.preventDefault();
-          swallowNextClick();
-        },
-        true
-      );
       // 收起来之后，笔 / 光标指到那个圆就展开，不用点
       this._on(window, "pointermove", (event) => this._hoverExpand(event));
-      // 橡皮面板里的「对象 / 像素」不发事件，点完之后自己对一次
-      this._on(this.pop, "click", () => this._sync());
     }
 
     /* ---------------- 拖动 ---------------- */
@@ -844,8 +851,12 @@ function makeClass(Base) {
 
     /** 顶部停靠时面板往下开；其余方向沿用原实现。 */
     _placePop() {
-      if (this.dock !== "top") return super._placePop();
       const pop = this.pop;
+      if (this.dock !== "top") {
+        super._placePop();
+        this._popOverBar();
+        return;
+      }
       pop.style.setProperty("--pk-pop-scale", "1");
       const anchor = this._popAnchor.getBoundingClientRect();
       const root = this.root.getBoundingClientRect();
@@ -871,11 +882,37 @@ function makeClass(Base) {
       pop.style.top = y + "px";
     }
 
+    /**
+     * 分屏（窗口只有 320 宽）时笔具盘停在一侧，旁边剩下的地方放不下弹层，那份实现会把它缩到字都看不清：
+     * 改成盖住笔具盘，按整个窗口的宽度放，点外面照样关。
+     */
+    _popOverBar() {
+      if (this.dock === "bottom") return;
+      const pop = this.pop;
+      const width = pop.offsetWidth;
+      const height = pop.offsetHeight;
+      const beside = Number(pop.style.getPropertyValue("--pk-pop-scale")) || 1;
+      if (beside >= 0.75 || (this.H - 16) / height <= beside) return;
+      const scale = Math.min(1, (this.W - 16) / width, (this.H - 16) / height);
+      const anchor = this._popAnchor.getBoundingClientRect();
+      const cy = anchor.top - this.root.getBoundingClientRect().top + anchor.height / 2;
+      const y = clamp(cy - (height * scale) / 2, 8, this.H - height * scale - 8);
+      const x = this.dock === "left" ? this.W - width * scale - 8 : 8;
+      const origin = { x: this.dock === "left" ? 0 : width, y: clamp((cy - y) / scale, 24, height - 24) };
+      pop.style.setProperty("--pk-pop-scale", String(scale));
+      pop.style.setProperty("--ox", `${origin.x}px`);
+      pop.style.setProperty("--oy", `${origin.y}px`);
+      pop.dataset.side = "over"; // 没有小三角：它就盖在按钮上
+      // 缩放以小三角那一点为基准，位置按原始尺寸折算回去
+      pop.style.left = `${x - origin.x * (1 - scale)}px`;
+      pop.style.top = `${y - origin.y * (1 - scale)}px`;
+    }
+
     /* ---------------- 布局 ---------------- */
 
     /** 现在用的布局：关掉文字工具时没有文字那一格。 */
     _layout() {
-      if (this.textTool !== false) return LAYOUT[this.mode];
+      if (this.textTool) return LAYOUT[this.mode];
       this._noText = this._noText || {};
       if (!this._noText[this.mode]) {
         this._noText[this.mode] = withoutText(LAYOUT[this.mode], this.mode === "h" ? "x" : "y");
@@ -885,7 +922,7 @@ function makeClass(Base) {
 
     _layoutBar() {
       const L = this._layout();
-      this._laidText = this.textTool !== false;
+      this._laidText = this.textTool;
       if (this.el && this.el.text) this.el.text.style.display = this._laidText ? "" : "none";
       this.picker.dataset.dock = this.dock;
       const bar = this.bar;
@@ -948,10 +985,36 @@ function makeClass(Base) {
       this._placePop();
     }
 
+    /**
+     * 弹层是盖在白板上的一层（overlays.js）。点外面就关上（用户 2026-12-17：点了墨迹粗细之后点空白关不掉）：
+     * 那份实现靠它自己画布上的 pointerdown 关，画布摘掉之后就没人管了。手指和鼠标这一下只用来关它，不落笔、
+     * 不平移，和 iPadOS 一样；Pencil 照样写字。上面还盖着提示时，这一下照样归那个提示。
+     */
+    _togglePop(kind, anchor) {
+      super._togglePop(kind, anchor);
+      if (!this._popKind || this._uncover) return;
+      this._uncover = openOverlay({
+        kind: "popover",
+        node: this.pop,
+        contains: (target) => this.pop.contains(target) || this.picker.contains(target),
+        ownFields: true, // 「更多」里改名的输入框
+        onEscape: () => this._closePop(),
+        onOutside: (event, top) => {
+          this._closePop();
+          if (event.pointerType === "pen" || !top) return;
+          event.stopPropagation();
+          event.preventDefault();
+          swallowLiftClick();
+        },
+      });
+    }
+
     _closePop() {
       // 正在里面改名：先算改完，再关
       if (this.pop.contains(document.activeElement)) document.activeElement.blur();
       super._closePop();
+      if (this._uncover) this._uncover();
+      this._uncover = null;
     }
 
     closePop() {
@@ -964,7 +1027,6 @@ function makeClass(Base) {
 
     /* ---------------- 和白板对接 ---------------- */
 
-    /** 工具、颜色、粗细任何一项变了都会走到 _renderUI，就在这里同步出去。 */
     _renderUI(force) {
       // 撤销 / 重做按钮的亮灭由白板的历史栈决定：它自己那套判定看的是
       // history 和 hIndex，这里按白板的状态摆一摆，图标就跟着对了。
@@ -976,7 +1038,7 @@ function makeClass(Base) {
       // 尺子不像笔那样一直升着（见 setRuler）
       if (this.el && this.el.ruler) this.el.ruler.classList.remove("is-on");
       // 文字工具开关变了：重新摆一次（_layoutBar 最后会再回到这里）
-      if (this._laidText !== undefined && this._laidText !== (this.textTool !== false)) {
+      if (this._laidText !== undefined && this._laidText !== this.textTool) {
         this._layoutBar();
         // 外面那个胶囊的长短也跟着变（停靠时；收成圆或拖动中的形状不受影响）
         if (this.state === "docked") this._apply(this._geom(), true);
@@ -994,7 +1056,6 @@ function makeClass(Base) {
           art._key = this.theme;
         }
       }
-      this._sync();
     }
 
     /** 工具的造型：文字是自己画的，其余照那份实现。收成圆、拖动中的圆里也用这个。 */
@@ -1024,23 +1085,6 @@ function makeClass(Base) {
       this._renderUI();
     }
 
-    _sync() {
-      if (!this.onChange) return;
-      const tool = ART_TOOL[this.current] || "pen";
-      const cfg = this.tools[this.current] || {};
-      const next = {
-        tool,
-        color: cfg.color || "#000000",
-        sizeIndex: typeof cfg.size === "number" ? cfg.size : 1,
-        // 橡皮那个面板里的「对象 / 像素」二选一，白板两种都做了，见 app-eraser.js 的 erasePixels
-        eraserMode: (this.tools.eraser && this.tools.eraser.mode) === "pixel" ? "pixel" : "object",
-      };
-      const key = JSON.stringify(next);
-      if (key === this._lastSync) return;
-      this._lastSync = key;
-      this.onChange(next);
-    }
-
     /**
      * 点尺子按钮（那份实现的 _onTool 调到这里）：按钮升起或落下，尺子交给白板去显示
      * （onRuler）。那份实现自己的直尺元素已经摘掉了，不碰它。
@@ -1057,7 +1101,11 @@ function makeClass(Base) {
         button.classList.add("pk-bump");
         button.addEventListener("animationend", () => button.classList.remove("pk-bump"), { once: true });
       }
-      if (this.onRuler) this.onRuler(this.rulerOn);
+      // 返回 false 是没能显示：开关退回去，下次点还是打开
+      if (this.onRuler && this.onRuler(this.rulerOn) === false) {
+        this.rulerOn = false;
+        this._renderUI();
+      }
     }
 
     /** 那份实现的直尺不存在：滚轮转直尺那段就永远不接手，滚轮照常缩放白板。 */
@@ -1079,43 +1127,13 @@ function makeClass(Base) {
       if (this.autoMin && this.state === "docked") this._minimize();
     }
 
-    /** 白板那边改了橡皮模式（比如在普通工具栏里改的），推回工具盘。 */
-    setEraserMode(mode) {
-      if (!this.tools.eraser) return;
-      const next = mode === "pixel" ? "pixel" : "object";
-      if (this.tools.eraser.mode === next) return;
-      this.tools.eraser.mode = next;
-      this._refreshPop();
-      this._sync();
-    }
-
-    /** 白板那边改了工具 / 颜色（比如从缓存恢复），推回工具盘。 */
-    applyState({ tool, color, sizeIndex, textTool, eraserMode }) {
-      // 只改给了的几项：开关单独变的时候不能顺手把工具换回钢笔
-      if (tool !== undefined) {
-        const art = TOOL_ART[tool] || "pen";
-        this.current = art;
-        const cfg = this.tools[art];
-        if (cfg) {
-          if (color && cfg.color !== undefined) cfg.color = color;
-          if (typeof sizeIndex === "number" && cfg.sizes) {
-            cfg.size = Math.max(0, Math.min(cfg.sizes.length - 1, sizeIndex));
-          }
-        }
-      }
-      if (textTool !== undefined) this.textTool = !!textTool;
-      if (eraserMode !== undefined && this.tools.eraser) {
-        this.tools.eraser.mode = eraserMode === "pixel" ? "pixel" : "object";
-      }
-      this._renderUI(true);
-    }
-
     /** 卸载：先停掉本文件的计时器，再走 vendor 原有的清理。 */
     destroy() {
       cancelAnimationFrame(this._dragRaf);
       clearTimeout(this._formT);
       clearTimeout(this._settleT);
       clearTimeout(this._turnT);
+      this._forgetState();
       super.destroy();
     }
   };

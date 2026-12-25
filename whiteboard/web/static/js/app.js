@@ -5,13 +5,12 @@
 
 import { InkPad, deviceClientId } from "/inksync/pad.js";
 import { penAltitude } from "/inksync/input.js";
-import { Recorder, mountRecorderPanel } from "./recorder.js";
 import { Renderer } from "/inksync/renderer.js";
 import { Ruler } from "/inksync/ruler.js";
-import { RulerView } from "./ruler-view.js";
-import { TOOL_KEYS, UI } from "./ui.js";
+import { NO_FEEDBACK, NO_LASSO, NO_SCRUBBER, NO_TEXT, brokenParts, build, onBrokenPart, partsSettled } from "./parts.js";
+import { TOOL_KEYS, UI, installParts } from "./ui.js";
 import {
-  buildPath,
+  strokePaths,
   strokeOutline,
   maskSize,
   pressureForFactor,
@@ -21,7 +20,7 @@ import {
   strokeHit,
   strokeRadius,
 } from "/inksync/stroke.js";
-import { debounce, isTextField } from "/inksync/util.js";
+import { debounce, isTextField, uid } from "/inksync/util.js";
 import {
   boardView,
   loadFingerDraw,
@@ -29,21 +28,15 @@ import {
   saveFingerDraw,
   saveScrubber,
   saveShapeLines,
-  saveTextTool,
-  loadTextTool,
   prepareThumb,
   uploadThumb,
 } from "./boards.js";
-import { ExportDialog } from "./ui-export.js";
 import { reportError, reportUncaughtErrors, setReportURL } from "/inksync/report.js";
-import { ImportDialog } from "./ui-import.js";
-import { dialogOpen } from "./ui-dialogs.js";
-import { PageScrubber } from "./page-scrubber.js";
-import { Lasso } from "./lasso.js";
-import { MacHover } from "./mac-hover.js";
-import { TextTool } from "./text-tool.js";
+import { openOverlay, overlayOpen } from "./overlays.js";
+import { swallowLiftClick } from "./ui-common.js";
 import { shellCommand } from "/inksync/shell.js";
 import { EDIT_REPORT_MS, VIEW_REPORT_MS, deviceName, devicePlace, viewForRect } from "./devices.js";
+import { contentBounds } from "/inksync/exporter.js";
 import { MAX_SCALE, MIN_SCALE } from "/inksync/viewport.js";
 
 export { reportError };
@@ -88,6 +81,13 @@ async function macAnswers() {
 
 // 断线多久还没连上才提示（毫秒）：切一下后台、Mac 上重开应用这类一两秒就好的不打扰
 const LOST_NOTICE_MS = 3000;
+// 部分内容无法同步的提示显示多久（毫秒），这期间不再说第二次
+const NOT_SYNCED_MS = 10000;
+const NOT_SYNCED = {
+  denied: "在 Mac 上打开原来的白板后将自动重试",
+  locked: "白板解除只读后将自动重试",
+  deleted: "原来的白板已永久删除",
+};
 // 文档板上手指按住一页多久弹出页面菜单（毫秒），和白板库里长按卡片一样
 const PAGE_HOLD_MS = 500;
 class App extends InkPad {
@@ -96,7 +96,8 @@ class App extends InkPad {
     document.documentElement.dataset.role = role;
     super({
       role,
-      clientId: deviceClientId(),
+      // 每次打开页面都不一样：服务端一个 id 只留最新的那条连接，同一个浏览器的两个标签页不能共用
+      clientId: `${deviceClientId()}-${uid(6)}`,
       // 白板应用的页面跟随 Mac 上的当前白板
       target: { space: "", follow: true },
       fingerDraw: loadFingerDraw(),
@@ -113,16 +114,23 @@ class App extends InkPad {
       perms: resolvePerms(),
       actions: this.actions(),
     });
-    this.tool = this.ui.toolState();
+    this.tool = this.ui.tools.forPad();
     this.bindPad();
     // 套索：选区、拖动、菜单都在 lasso.js；上次停在套索上的话，这里接上它的输入
-    this.lasso = new Lasso(this);
+    this.lasso = build("lasso", ({ Lasso }) => new Lasso(this)) || NO_LASSO;
     // 文字：对角拖出文字框、打字，见 text-tool.js
-    this.text = new TextTool(this);
-    this.text.setEnabled(loadTextTool());
-    // Mac：指针指着的东西描一圈边
-    if (!this.ui.touchDevice) this.hover = new MacHover(this, this.lasso, this.text);
-    this.setTool(this.tool);
+    this.text = build("text", ({ TextTool }) => new TextTool(this)) || NO_TEXT;
+    this.text.setEnabled(this.ui.tools.textOn);
+    this.ui.tools.onChange((changed) => this.followTools(changed));
+    if (this.lasso.missing) this.ui.tools.setBroken("lasso", this.ui.touchDevice ? "套索" : "选择工具");
+    if (this.text.missing) this.ui.tools.setBroken("text", "文字工具");
+    // Mac：指针指着的东西描一圈边（画在套索那一层里）
+    if (!this.ui.touchDevice && !this.lasso.missing) {
+      this.hover = build("hover", ({ MacHover }) => new MacHover(this, this.lasso, this.text));
+    }
+    this.followTools({ tool: true });
+    // 提交反馈、拷贝日志（ui-feedback.js）
+    this.feedback = build("feedback", ({ Feedback }) => new Feedback(this)) || NO_FEEDBACK;
 
     this.uploadThumbSoon = debounce(() => {
       if (this.role === "mac") uploadThumb(this.state, this.state.id);
@@ -133,6 +141,24 @@ class App extends InkPad {
     this.watchZoom();
     this.watchNativeInfo();
     this.start();
+    this.sayBrokenParts();
+  }
+
+  /**
+   * 有附属模块坏了：记进日志，界面上说一次缺了什么（parts.js）。只有一条日志：上报有条数上限，
+   * 别让它们占满。之后再有坏的（对话框是用到时才建的）当场记。
+   */
+  sayBrokenParts() {
+    const { keys, names, details } = brokenParts(this.ui.touchDevice ? "touch" : "bar");
+    if (keys.length) {
+      reportError("app.sayBrokenParts 附属模块坏了", {
+        parts: keys.join(" "),
+        errors: details.map((one) => one.message).join("；"),
+        stack: details[0].stack,
+      });
+    }
+    if (names.length) this.ui.message([`无法载入${names.join(", ")}`, "书写和同步不受影响"], "close", 8000);
+    onBrokenPart((detail) => reportError("app.sayBrokenParts 附属模块坏了", detail));
   }
 
   /** 把手写板的事件接到界面上。 */
@@ -178,6 +204,19 @@ class App extends InkPad {
       else this.ui.hideLocked();
     });
     this.on("change", () => this.uploadThumbSoon());
+    this.on("rejected", (rejected) => this.sayNotSynced(rejected));
+  }
+
+  /** Mac 不收的内容还留在这台设备上：说一声。一次断线写了很多笔只说一次，再试还是不收时不再说。 */
+  sayNotSynced({ board, op, reason, held, again }) {
+    if (again) return;
+    reportError("app.sayNotSynced Mac 没有收下", { board, op: op && op.op, reason, held });
+    // 清空不留着再试（会清掉别人后来写的），所以要说清楚那块白板上的内容还在
+    const cleared = op && op.op === "clear" && board !== this.state.id;
+    if (!(held || cleared) || this.notSyncedTimer) return;
+    this.notSyncedTimer = setTimeout(() => (this.notSyncedTimer = 0), NOT_SYNCED_MS);
+    const detail = cleared ? "原来的白板没有清空" : NOT_SYNCED[reason] || "重新连接后将自动重试";
+    this.ui.message(["部分内容无法同步", detail], "info", NOT_SYNCED_MS);
   }
 
   /**
@@ -189,6 +228,7 @@ class App extends InkPad {
     const shown = connected ? "online" : "offline";
     const changed = shown !== this.ui.netStatus;
     this.ui.setStatus(shown);
+    this.feedback.setOnline(connected);
     if (changed && this.ui.panel && this.ui.panel.kind === "status") this.ui.refreshPanel();
     if (connected) {
       clearTimeout(this.lostTimer);
@@ -196,7 +236,7 @@ class App extends InkPad {
       if (this.lostMessage) this.lostMessage();
       this.lostMessage = null;
     } else if (!this.lostTimer) {
-      this.lostTimer = setTimeout(() => this.sayMacIsLost(["找不到 Mac", "写的内容会在连上后同步"]), LOST_NOTICE_MS);
+      this.lostTimer = setTimeout(() => this.sayMacIsLost(["找不到 Mac", "重新连接后将自动同步"]), LOST_NOTICE_MS);
     }
   }
 
@@ -223,6 +263,7 @@ class App extends InkPad {
     if (Array.isArray(msg.boards)) {
       this.ui.setBoards(msg.boards.map(boardView), this.state.id, msg.folders);
     }
+    if (msg.t === "feedback" || msg.t === "feedback-login") this.feedback.onMessage(msg);
     if (msg.t === "perms") this.ui.setPerms(new Set(msg.perms || []));
     // 打开着白板的设备（自己也在里面）：init / sync 里带着一份，之后有变化单独发 devices
     if (Array.isArray(msg.devices)) {
@@ -233,12 +274,19 @@ class App extends InkPad {
     }
   }
 
-  /** 换工具：选着套索或文字时白板上的单指输入交给它（导出时调整页框优先）。 */
-  setTool(tool) {
-    super.setTool(tool);
-    if (!this.lasso || !this.text) return; // 界面先建好、套索和文字工具还没建的那一下
-    const lasso = tool.tool === "lasso";
-    const text = tool.tool === "text";
+  /**
+   * 手里的工具、颜色、橡皮变了（tools-state.js）：推给手写板；选着套索或文字时白板上的单指输入交给它
+   * （导出时调整页框优先）。手写板的 tool 只在这里写。
+   */
+  followTools(changed) {
+    const { tools } = this.ui;
+    if (changed.textOn) {
+      this.text.setEnabled(tools.textOn);
+      if (tools.textOn && this.text.missing) this.ui.message("无法使用文字工具", "close");
+    }
+    this.setTool(tools.forPad());
+    const lasso = tools.current === "lasso";
+    const text = tools.current === "text";
     if (lasso === this.lasso.active && text === this.text.active) return;
     if (lasso !== this.lasso.active) this.lasso.setActive(lasso);
     // Mac：在选择和文字之间换，选中的那个文字框还选着；从选择换成笔、橡皮就收起来
@@ -282,9 +330,8 @@ class App extends InkPad {
 
   bindKeys() {
     addEventListener("keydown", (event) => {
-      // 白板被白板库、对话框盖着：看不见的笔迹不能动，快捷键都不收。已经有人处理过的也不收：
-      // 按 Esc 或回车关上白板库的那一下，到这里时白板库已经不在了
-      if (event.defaultPrevented || this.ui.gallery || dialogOpen() || this.appViewer) return;
+      // 上面开着东西（overlays.js）时快捷键都不收，已经有人处理过的也不收
+      if (event.defaultPrevented || overlayOpen()) return;
       // 在输入框里打字时这些键归输入框：⌘Z 撤销的是打的字，⌘+ ⌘- 也不该缩放白板
       if (isTextField(event.target)) return;
       // 套索的选区在：⌘X ⌘C ⌘D ⌫ Esc 归它；拷贝过东西时 ⌘V 也归它
@@ -299,7 +346,7 @@ class App extends InkPad {
         const tool = Object.keys(TOOL_KEYS).find((name) => TOOL_KEYS[name] === key) || (key === "V" ? "lasso" : null);
         if (tool) {
           event.preventDefault();
-          this.ui.selectTool(tool);
+          this.ui.tools.select(tool);
           return;
         }
       }
@@ -310,27 +357,23 @@ class App extends InkPad {
       } else if (meta && event.key.toLowerCase() === "y") {
         event.preventDefault();
         this.redo();
-      } else if (meta && (event.key === "0" || event.key === ")")) {
+      } else if (this.zoomKey(event)) {
         event.preventDefault();
-        this.actualSize(); // 和缩放菜单里「实际大小 ⌘0」一样
-      } else if (meta && (event.key === "=" || event.key === "+")) {
-        event.preventDefault();
-        this.zoom(1.25);
-        this.syncZoom();
-      } else if (meta && event.key === "-") {
-        event.preventDefault();
-        this.zoom(0.8);
-        this.syncZoom();
       }
     });
     addEventListener("pagehide", () => {
       if (this.role === "mac") uploadThumb(this.state, this.state.id);
     });
+    this.on("suspend", () => this.text.flush());
     if (this.role === "mac") this.bindDrop();
     this.bindPageMenu();
     // 文档白板右边的页码滑条（多于一页时才有）
-    this.scrubber = new PageScrubber(this);
-    this.scrubber.setEnabled(this.ui.scrubberOn);
+    this.scrubber =
+      build("scrubber", ({ PageScrubber }) => {
+        const scrubber = new PageScrubber(this);
+        scrubber.setEnabled(this.ui.scrubberOn);
+        return scrubber;
+      }) || NO_SCRUBBER;
     this.on("meta", () => this.scrubber.setBoard());
     this.on("view", () => this.scrubber.onView());
     addEventListener("resize", () => this.scrubber.place(), { passive: true });
@@ -373,7 +416,7 @@ class App extends InkPad {
 
   /** 插入或删除空白页（服务端整块换掉白板，所有设备马上看到）。 */
   async changePages(action, page) {
-    const failed = action === "delete" ? "没能删除空白页" : "没能插入空白页";
+    const failed = action === "delete" ? "无法删除空白页" : "无法插入空白页";
     try {
       const response = await fetch(`/api/board/${encodeURIComponent(this.state.id)}/pages`, {
         method: "POST",
@@ -395,19 +438,13 @@ class App extends InkPad {
    * 不认长按，用更多菜单里的那一项。
    */
   bindPageMenu() {
-    // 菜单开在手指底下：有的浏览器长按松手后还会补一下 click，它会落在菜单项上，不吞掉就等于
-    // 替用户选了一项（Chromium 不补，测试里看不出来；这里是保险）
-    const swallowLiftClick = (pointerId) => {
+    // 菜单开在手指底下：有的浏览器长按松手后还会补一下 click，它会落在菜单项上，不吞掉就等于替用户选了一项
+    const swallowAfterLift = (pointerId) => {
       const lifted = (event) => {
         if (event.pointerId !== pointerId) return;
         removeEventListener("pointerup", lifted, true);
         removeEventListener("pointercancel", lifted, true);
-        const eat = (click) => {
-          click.stopPropagation();
-          click.preventDefault();
-        };
-        addEventListener("click", eat, { capture: true, once: true });
-        setTimeout(() => removeEventListener("click", eat, true), 400);
+        swallowLiftClick();
       };
       addEventListener("pointerup", lifted, true);
       addEventListener("pointercancel", lifted, true);
@@ -460,7 +497,7 @@ class App extends InkPad {
         const { clientX, clientY, pointerId } = event;
         hold = { pointerId, x: clientX, y: clientY, timer: setTimeout(() => {
           hold = null;
-          if (open(clientX, clientY)) swallowLiftClick(pointerId);
+          if (open(clientX, clientY)) swallowAfterLift(pointerId);
         }, PAGE_HOLD_MS) };
       },
       true
@@ -481,16 +518,22 @@ class App extends InkPad {
 
   /**
    * 显示或收起尺子。第一次打开时才建：Mac 和别的设备没有尺子按钮，永远走不到这里。
-   * 尺子只在本机，不同步，也不记住（重新载入页面就收起）。
+   * 尺子只在本机，不同步，也不记住（重新载入页面就收起）。没能显示时说一句，返回 false。
    */
   showRuler(shown) {
     if (!this.ruler) {
-      if (!shown) return;
-      this.ruler = new Ruler();
-      this.rulerView = new RulerView(this.input.stage, this.ruler);
-      this.input.setRuler(this.ruler);
+      if (!shown) return true;
+      const ruler = new Ruler();
+      this.rulerView = build("ruler", ({ RulerView }) => new RulerView(this.input.stage, ruler));
+      if (!this.rulerView) {
+        this.ui.message("无法显示尺子", "close");
+        return false;
+      }
+      this.ruler = ruler;
+      this.input.setRuler(ruler);
     }
     this.ruler.show(shown);
+    return true;
   }
 
   /**
@@ -565,8 +608,47 @@ class App extends InkPad {
     else setTimeout(this.reportViewSoon, 1000); // 没发出去（连接正在重连）：过一会儿再报
   }
 
+  // ------------------------------------------------------------ 摆视野时让出顶栏
+
+  /** Mac 的顶栏盖住画布顶上多高（屏幕像素）。触摸设备没有顶栏，是 0。 */
+  barHeight() {
+    const bar = document.getElementById("topbar");
+    return bar ? bar.offsetHeight : 0;
+  }
+
   /**
-   * 跳到另一台设备正在看的地方：它看到的整块都放进自己的屏幕，居中。它在看别的白板时先打开那块，
+   * 打开一块白板时视野摆在哪。inksync 只知道画布有多大，不知道顶上盖着顶栏，所以摆好之后在这里让出来
+   * （docs/backlog/033-silent-data-loss.md 的 C10）。这台设备上看过的回到上次的地方，不动。
+   */
+  restoreView(boardId) {
+    super.restoreView(boardId);
+    if (this.views.get(boardId)) return;
+    if (this.state.limits || this.state.layers.length) this.viewport.y += this.barHeight(); // 停在页首
+    else if (this.role !== "ipad") this.fitBelowBar(contentBounds(this.state));
+  }
+
+  /** 回到内容。 */
+  fit(options = {}) {
+    super.fit(options);
+    const limits = this.state.limits;
+    if (!limits) this.fitBelowBar(contentBounds(this.state));
+    else if (limits.y1 !== undefined) this.fitBelowBar(limits); // 整份文档放进来
+    else {
+      this.viewport.y += this.barHeight(); // 停在页首
+      this.clampView();
+    }
+  }
+
+  /** 把一块地方整个放进顶栏下面那一截画布里。 */
+  fitBelowBar(bounds) {
+    const bar = this.barHeight();
+    if (!bar || !bounds) return;
+    this.viewport.fit(bounds, this.renderer.viewW, this.renderer.viewH - bar);
+    this.viewport.y += bar;
+  }
+
+  /**
+   * 跳到另一台设备正在看的地方：它看到的整块都放进自己的屏幕（Mac 上是顶栏下面那一截），居中。它在看别的白板时先打开那块，
    * 到了再跳；开着白板库（例如在设置里点的）时先关掉白板库。用户 2026-12-17：在设置里点「前往」没反应、
    * 浏览器在看别的白板时只显示「没有在看」，跳不过去。
    */
@@ -583,7 +665,9 @@ class App extends InkPad {
       this.jumpQueued = false;
       const latest = (this.devices.find((one) => one.id === id) || device).view || view;
       if (latest.board !== this.state.id) return;
-      this.animateView(viewForRect(latest, this.renderer.viewW, this.renderer.viewH, MIN_SCALE, MAX_SCALE));
+      const bar = this.barHeight();
+      const target = viewForRect(latest, this.renderer.viewW, this.renderer.viewH - bar, MIN_SCALE, MAX_SCALE);
+      this.animateView({ ...target, y: target.y + bar });
     };
     if (!this.ui.gallery && !this.justArrived) {
       go();
@@ -697,7 +781,7 @@ class App extends InkPad {
       reportError("app.importPdf 上传失败", { name: file.name, size: file.size, message: String(err) });
     }
     if (!staged) {
-      notice.update(`打不开 ${file.name}`, "close", 6000);
+      notice.update(`无法打开 ${file.name}`, "close", 6000);
       return;
     }
     await this.importStaged(staged, folder, notice);
@@ -712,7 +796,9 @@ class App extends InkPad {
     let choice = { pages: [0], blanks: false };
     if (staged.pages.length > 1) {
       notice();
-      choice = await new ImportDialog(this.ui, staged).open();
+      const dialog = build("import", ({ ImportDialog }) => new ImportDialog(this.ui, staged));
+      if (!dialog) this.ui.message(`无法打开 ${name}`, "close", 6000);
+      choice = dialog && (await dialog.open());
       if (!choice) {
         fetch(`/api/doc/stage/${encodeURIComponent(staged.stage)}`, { method: "DELETE" }).catch((err) =>
           reportError("app.importStaged 取消时没能删掉暂存", { message: String(err) })
@@ -728,17 +814,17 @@ class App extends InkPad {
       });
       if (!response.ok) {
         reportError("app.importStaged 建板没做成", { name, status: response.status, message: (await response.text()).slice(0, 200) });
-        this.ui.message(`打不开 ${name}`, "close", 6000);
+        this.ui.message(`无法打开 ${name}`, "close", 6000);
         return;
       }
     } catch (err) {
       reportError("app.importStaged 建板请求失败", { name, message: String(err) });
-      this.ui.message(`打不开 ${name}`, "close", 6000);
+      this.ui.message(`无法打开 ${name}`, "close", 6000);
       return;
     }
     notice();
     if (staged.total > staged.pages.length) {
-      this.ui.message([`只能从前 ${staged.pages.length} 页里选`, "把 PDF 拆成几份分别导入"], "info", 10000);
+      this.ui.message([`只能选择前 ${staged.pages.length} 页`, "将 PDF 拆分后分别导入"], "info", 10000);
     }
   }
 
@@ -768,8 +854,8 @@ class App extends InkPad {
       reportError("app.importDoc 上传文件失败", { name: file.name, size: file.size, message: String(err) });
       failed = true;
     }
-    if (failed) done.update(`打不开 ${file.name}`, "close", 6000);
-    else if (partial) done.update([`只导入了前 ${partial} 页`, "把 PDF 拆成几份分别导入"], "info", 10000);
+    if (failed) done.update(`无法打开 ${file.name}`, "close", 6000);
+    else if (partial) done.update([`只导入了前 ${partial} 页`, "将 PDF 拆分后分别导入"], "info", 10000);
     else done();
   }
 
@@ -777,14 +863,36 @@ class App extends InkPad {
   openExport() {
     if (!this.state.id) return;
     if (this.ui.exportDialog) this.ui.exportDialog.close();
-    this.ui.exportDialog = new ExportDialog(this);
-    this.ui.exportDialog.open();
+    const dialog = build("export", ({ ExportDialog }) => new ExportDialog(this));
+    if (!dialog) {
+      this.ui.message("无法导出", "close");
+      return;
+    }
+    this.ui.exportDialog = dialog;
+    dialog.open();
   }
 
   // 导出对话框要用的几样东西：本地接口、视口中心、屏幕坐标换白板坐标
 
   native() {
     return nativeApi();
+  }
+
+  /** 提交反馈的窗口。「帮助」菜单（whiteboard/app.py）、白板库的设置和触摸设备的「更多」都从这里打开。 */
+  openFeedback() {
+    if (this.feedback.missing) this.ui.message("无法提交反馈", "close");
+    else this.feedback.open();
+  }
+
+  copyLog() {
+    if (this.feedback.missing) this.ui.message("无法拷贝日志", "close");
+    else this.feedback.copyLog();
+  }
+
+  /** 「帮助」菜单里的那一项由应用自己拷贝，也到这里来说。 */
+  sayCopied(copied) {
+    if (copied) this.ui.message("已拷贝最近的日志", "tabler-check", 4000);
+    else this.ui.message("无法拷贝日志", "close");
   }
 
   viewSize() {
@@ -804,8 +912,7 @@ class App extends InkPad {
   showExportArea(bounds) {
     const saved = { scale: this.viewport.scale, x: this.viewport.x, y: this.viewport.y };
     // 上面有按钮条（Mac 上还有顶栏），四周多留一些，页框不会钻到它们底下
-    const bar = document.getElementById("topbar");
-    this.viewport.fit(bounds, this.renderer.viewW, this.renderer.viewH, 80 + (bar ? bar.offsetHeight : 0));
+    this.viewport.fit(bounds, this.renderer.viewW, this.renderer.viewH, 80 + this.barHeight());
     this.clampView();
     this.renderer.requestFull();
     return saved;
@@ -841,21 +948,36 @@ class App extends InkPad {
   }
 
 
+  /** ⌘+ ⌘− ⌘0：是就缩放，返回 true。调整页框时也用（ui-export.js）。 */
+  zoomKey(event) {
+    if (!event.metaKey && !event.ctrlKey) return false;
+    if (event.key === "0" || event.key === ")") {
+      this.actualSize(); // 和缩放菜单里「实际大小 ⌘0」一样
+      return true;
+    }
+    const factor = { "=": 1.25, "+": 1.25, "-": 0.8 }[event.key];
+    if (!factor) return false;
+    this.zoom(factor);
+    this.syncZoom();
+    return true;
+  }
+
   /** 只读查看某个应用空间里的一块白板：浮层里放一块只读的手写板，关掉就断开。 */
   async viewAppBoard(space, board) {
     this.ui.closeGallery();
-    const { createInkPad } = await import("/inksync/inkpad.js");
+    let createInkPad;
+    try {
+      ({ createInkPad } = await import("/inksync/inkpad.js"));
+    } catch (err) {
+      reportError("app.viewAppBoard 取不到只读手写板", { message: String(err) });
+      this.ui.message("无法打开这块白板", "close");
+      return;
+    }
     const close = () => {
       this.appViewer = null;
       pad.destroy();
+      uncover();
       overlay.remove();
-      removeEventListener("keydown", onKey, true);
-    };
-    const onKey = (event) => {
-      if (event.key === "Escape") {
-        event.stopPropagation();
-        close();
-      }
     };
     const title = document.createElement("span");
     title.className = "app-viewer-title";
@@ -874,12 +996,17 @@ class App extends InkPad {
     overlay.className = "app-viewer";
     overlay.append(head, body);
     document.body.append(overlay);
+    const uncover = openOverlay({
+      kind: "viewer",
+      node: overlay,
+      onEscape: close,
+      through: (event) => event.code === "Space", // 按住空格拖动里面那块板
+    });
     const pad = createInkPad(body, { space, board: board.id, readonly: true, role: this.role });
     pad.on("error", ({ reason }) => {
       reportError("app.viewAppBoard 打不开应用的白板", { space, board: board.id, reason: String(reason) });
-      title.textContent = "打不开这块白板";
+      title.textContent = "无法打开这块白板";
     });
-    addEventListener("keydown", onKey, true);
     this.appViewer = { pad, close };
   }
 
@@ -915,16 +1042,12 @@ class App extends InkPad {
       onScrubber: (enabled) => {
         saveScrubber(enabled);
         this.scrubber.setEnabled(enabled);
+        if (enabled && this.scrubber.missing) this.ui.message("无法显示页码滑条", "close");
       },
       onShapeLines: (enabled) => {
         this.input.setShapeLines(enabled);
         saveShapeLines(enabled);
       },
-      onTextTool: (enabled) => {
-        saveTextTool(enabled);
-        if (this.text) this.text.setEnabled(enabled);
-      },
-      onToolChange: (tool) => this.setTool(tool),
       onRuler: (shown) => this.showRuler(shown),
       onUndo: () => this.undo(),
       // Mac 选项条上「已选几项」旁边的复制、删除
@@ -1002,6 +1125,12 @@ class App extends InkPad {
       onNewDoc: (files, folder) => this.importDocs([].concat(files), folder),
       onViewAppBoard: (space, board) => this.viewAppBoard(space, board),
       onExport: () => this.openExport(),
+      onFeedback: () => this.openFeedback(),
+      onCopyLog: () => this.copyLog(),
+      // 拷贝日志的按钮跟着连接变灰、变回来
+      followCopy: (button) => this.feedback.followCopy(button),
+      // 白板库设置里「反馈」一组的内容，模块没载入时是 null
+      feedbackRows: () => (this.feedback.missing ? null : this.feedback.settingsRows()),
       onProfile: async () => {
         const api = nativeApi();
         if (api && api.save_profile) {
@@ -1038,23 +1167,68 @@ class App extends InkPad {
   }
 }
 
-window.whiteboard = new App();
-// 输入录制：平时只是挂着不花钱，诊断面板打开时（连点状态圆点三下，或者地址后面
-// 加 ?debug=1）才画出那个开始 / 停止的小面板。
-// 真笔才触发得了的问题（压感、倾角、同一个位置投两遍）靠它带回开发机。
-window.whiteboard.recorder = new Recorder(window.whiteboard);
-window.whiteboard.recorder.attach(window.whiteboard.input.stage);
-window.whiteboard.recorderPanel = mountRecorderPanel(window.whiteboard.recorder);
-window.whiteboard.recorderPanel.toggle(window.whiteboard.perf.enabled);
-// 切笔画的几何是纯函数，挂出来给端到端测试直接调
-window.whiteboard.splitStroke = splitStroke;
-window.whiteboard.buildPath = buildPath;
-window.whiteboard.maskSize = maskSize;
-window.whiteboard.simplifyMask = simplifyMask;
-window.whiteboard.Renderer = Renderer;
-window.whiteboard.strokeHit = strokeHit;
-window.whiteboard.strokeBBox = strokeBBox;
-window.whiteboard.strokeRadius = strokeRadius;
-window.whiteboard.strokeOutline = strokeOutline;
-window.whiteboard.pressureForFactor = pressureForFactor;
-window.whiteboard.penAltitude = penAltitude;
+// 附属模块有取不到的就重新载入一次页面，还是这样再缺着它打开：Wi-Fi 抖一下丢了一个文件，重来就好了
+const RELOADED_KEY = "whiteboard.parts.reloaded";
+
+/** 重新载入过没有；没有就记下来并重新载入，返回 true。 */
+function reloadOnce() {
+  try {
+    if (sessionStorage.getItem(RELOADED_KEY)) return false;
+    sessionStorage.setItem(RELOADED_KEY, "1");
+  } catch (err) {
+    console.warn("app.reloadOnce 用不了 sessionStorage，不重新载入", err);
+    return false;
+  }
+  location.reload();
+  return true;
+}
+
+function forgetReload() {
+  try {
+    sessionStorage.removeItem(RELOADED_KEY);
+  } catch (err) {
+    // 忽略：sessionStorage 用不了时本来就没有记
+  }
+}
+
+/** 附属模块都有了结果再建界面。index.html 里看着载入的那段把这段时间也算在内。 */
+async function start() {
+  const boot = window.whiteboardBoot;
+  boot.waiting = true;
+  if (!(await partsSettled)) forgetReload();
+  else if (!(await macAnswers())) {
+    // 不是模块坏了，是 Mac 在这中间没了：和核心的文件取不到一样处理
+    boot.failed();
+    return;
+  } else if (reloadOnce()) return;
+  boot.waiting = false;
+
+  installParts();
+  const app = new App();
+  window.whiteboard = app;
+  // 输入录制：平时只是挂着不花钱，诊断面板打开时（连点状态圆点三下，或者地址后面
+  // 加 ?debug=1）才画出那个开始 / 停止的小面板。
+  // 真笔才触发得了的问题（压感、倾角、同一个位置投两遍）靠它带回开发机。
+  build("recorder", ({ Recorder, mountRecorderPanel }) => {
+    app.recorder = new Recorder(app);
+    app.recorder.attach(app.input.stage);
+    app.recorderPanel = mountRecorderPanel(app.recorder);
+    app.recorderPanel.toggle(app.perf.enabled);
+  });
+  // 切笔画的几何是纯函数，挂出来给端到端测试直接调
+  Object.assign(app, {
+    splitStroke,
+    strokePaths,
+    maskSize,
+    simplifyMask,
+    Renderer,
+    strokeHit,
+    strokeBBox,
+    strokeRadius,
+    strokeOutline,
+    pressureForFactor,
+    penAltitude,
+  });
+}
+
+start();

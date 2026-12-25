@@ -10,8 +10,7 @@
 多跑几轮：``WB_FAULT_ROUNDS=5000 python -m pytest tests/fault/test_random_sessions.py``，从哪个种子开始用
 ``WB_FAULT_SEED``。失败时打印种子和缩到最短的步骤，照着用 :func:`replay` 重放。
 
-服务端已知的毛病由下面 ``xfail(strict=True)`` 的守着，步骤是缩短过的。修好一条，就把它的动作加进
-world.py 的 ``EVERYDAY``。
+找到服务端的新毛病：缩短过的步骤放进 ``FOUND``。
 """
 
 from __future__ import annotations
@@ -52,9 +51,15 @@ def test_everyone_ends_up_with_the_same_board(backend):
     many(backend, EVERYDAY)
 
 
+def test_lost_acks_make_no_difference_while_the_server_keeps_running(backend):
+    """回执丢了、操作会重发时，三条规则照样成立：同一条操作只做一次。"""
+    running = {kind: share for kind, share in EVERYDAY.items() if kind not in ("restart", "crash")}
+    many(backend, {**running, "cut-unheard": 4})
+
+
 def test_nothing_acknowledged_is_lost_when_acks_are_lost(backend):
-    """回执丢了、操作会重发时，前两条照样成立。第三条见下面的 xfail。"""
-    many(backend, {**EVERYDAY, "cut-unheard": 4, "restart-unheard": 1}, exact=False)
+    """回执丢了、服务端又重开过：做过哪些和内容一起存在盘上，三条照样成立。"""
+    many(backend, {**EVERYDAY, "cut-unheard": 4, "restart-unheard": 1})
 
 
 def test_resending_is_harmless_when_nobody_else_writes(backend):
@@ -65,52 +70,36 @@ def test_resending_is_harmless_when_nobody_else_writes(backend):
         replay(backend, steps)
 
 
-# ------------------------------------------------------------ 已知的毛病
+# ------------------------------------------------------------ 出过的毛病，最短的步骤
 
-RESEND = "033 的 A9：回执丢了，重发的又做一遍（claude/lost-ink 修不重启的情况）"
-RESEND_RESTART = "033 的 A9 剩下的：做过哪些 cid 只在内存里，服务端重开后重发的又做一遍（034 第 11 条）"
-STALLED = "033 的 A19：设备换了新连接，旧连接上迟到的操作照做，这台设备自己不知道（034 第 11 条）"
-
-KNOWN = {
+FOUND = {
     "clear-resent": (
-        RESEND,
         [("enter", 0), ("enter", 1), ("draw", 0), ("send", 0, 1), ("clear", 0), ("send", 0, 1), ("draw", 1)]
-        + [("send", 1, 1), ("cut-unheard", 0)],
-    ),
-    "drawing-resent-after-it-was-erased": (
-        RESEND,
-        [("enter", 0), ("enter", 1), ("draw", 0), ("send", 0, 1), ("recv", 1, 1), ("erase", 1), ("send", 1, 1)]
-        + [("cut-unheard", 0)],
+        + [("send", 1, 1), ("cut-unheard", 0)]
     ),
     "clear-resent-after-a-restart": (
-        RESEND_RESTART,
         [("enter", 0), ("enter", 1), ("draw", 0), ("send", 0, 1), ("clear", 0), ("send", 0, 1), ("draw", 1)]
-        + [("send", 1, 1), ("recv", 1, 9), ("restart-unheard",)],
+        + [("send", 1, 1), ("recv", 1, 9), ("restart-unheard",)]
+    ),
+    "drawing-resent-after-it-was-erased": (
+        [("enter", 0), ("enter", 1), ("draw", 0), ("send", 0, 1), ("recv", 1, 1), ("erase", 1), ("send", 1, 1)]
+        + [("cut-unheard", 0)]
     ),
     "clear-arrives-late": (
-        STALLED,
         [("enter", 0), ("draw", 0), ("send", 0, 1), ("recv", 0, 1), ("clear", 0), ("stall", 0), ("recv", 0, 1)]
-        + [("send", 0, 1), ("recv", 0, 1), ("draw", 0), ("send", 0, 1), ("recv", 0, 1), ("late",)],
+        + [("send", 0, 1), ("recv", 0, 1), ("draw", 0), ("send", 0, 1), ("recv", 0, 1), ("late",)]
     ),
     "drawing-arrives-late-after-undo": (
-        STALLED,
-        [("enter", 0), ("draw", 0), ("stall", 0), ("recv", 0, 1), ("undo", 0), ("send", 0, 2), ("late",)],
+        [("enter", 0), ("draw", 0), ("stall", 0), ("recv", 0, 1), ("undo", 0), ("send", 0, 2), ("late",)]
     ),
 }
 
 
-@pytest.mark.parametrize(
-    "steps",
-    [
-        pytest.param(steps, id=name, marks=pytest.mark.xfail(strict=True, reason=reason, raises=AssertionError))
-        for name, (reason, steps) in KNOWN.items()
-    ],
-)
-def test_known_problems_in_the_fewest_steps(backend, steps):
+@pytest.mark.parametrize("steps", FOUND.values(), ids=FOUND)
+def test_problems_found_before_in_the_fewest_steps(backend, steps):
     replay(backend, steps)
 
 
-@pytest.mark.xfail(strict=True, reason="033 的 C7：没有改动的回执抢在别人的改动前面发出去", raises=AssertionError)
 def test_an_ack_never_runs_ahead_of_the_ops_it_counts(backend, tmp_path):
     """回执里的 seq 说「到这一步你都有了」，设备拿它当下次补发的起点。它先到、那一步还在路上时断线，
     那一步就再也补不来了。要两台设备的消息同一刻到，所以多试几次。"""

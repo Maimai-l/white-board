@@ -17,6 +17,14 @@ export function boardLabel(board) {
   return KIND_NAMES[board.kind] || KIND_NAMES.board;
 }
 
+// 中文照拼音，数字按大小：「第 2 章」在「第 10 章」前面，和访达一样
+const names = new Intl.Collator("zh", { numeric: true });
+
+/** 按名称排两个名字：文件夹、白板，边栏、菜单、列表都用这一个。 */
+export function byName(a, b) {
+  return names.compare(a, b);
+}
+
 export function iconButton(name, title, onClick, extraClass = "") {
   return el("button", {
     class: `icon-btn ${extraClass}`.trim(),
@@ -27,6 +35,27 @@ export function iconButton(name, title, onClick, extraClass = "") {
   });
 }
 
+/**
+ * 吞掉松手时浏览器补的那个 click，免得它落到刚打开的菜单、刚露出来的按钮上。只吞这一下的：
+ * 补的 click 前面没有新的按下，有了新的按下就是用户又点了一次，要算数。
+ */
+export function swallowLiftClick() {
+  const eat = (event) => {
+    event.stopPropagation();
+    event.preventDefault();
+    stop();
+  };
+  const stop = () => {
+    removeEventListener("click", eat, true);
+    removeEventListener("pointerdown", stop, true);
+    clearTimeout(timer);
+  };
+  // 晚一拍再听 pointerdown：调用的地方可能正处在这一次的 pointerdown 里
+  setTimeout(() => addEventListener("pointerdown", stop, true), 0);
+  addEventListener("click", eat, true);
+  const timer = setTimeout(stop, 400);
+}
+
 // 导出和导入两个对话框共用的（ui-export.js、ui-import.js）。``desk`` 是 Mac 的界面
 
 /** 左栏上面那句：Mac 上写着一共几页，触摸设备只写选了几页。 */
@@ -34,7 +63,7 @@ export function countText(desk, count, total) {
   return desk ? `已选 ${count} / ${total} 页` : `已选 ${count} 页`;
 }
 
-/** 缩略图的大小：Mac 上占满一栏，只定比例（app.css）；触摸设备是定死的像素。 */
+/** 缩略图的大小：Mac 上占满一栏，比例写在这里；触摸设备是定死的像素。 */
 export function thumbSize(desk, width, height) {
   return desk ? { aspectRatio: `${width} / ${height}` } : { width: `${width}px`, height: `${height}px` };
 }

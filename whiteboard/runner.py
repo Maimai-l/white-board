@@ -5,21 +5,27 @@ from __future__ import annotations
 import asyncio
 import errno
 import logging
+import sqlite3
 import threading
+from concurrent.futures import CancelledError, Future
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional, Set
 
 from aiohttp import web
 
-from . import __version__, backup
+from . import __version__, backup, startup
 from .config import Config
 from .netinfo import BonjourService, MDNSAdvertiser, bonjour_default
-from .server import HUB_KEY, create_app
+from .server import HUB_KEY, SPACES_KEY, create_app
 from .store import BoardStore
 
 log = logging.getLogger(__name__)
 
 PORT_ATTEMPTS = 20
+
+
+class NotSaved(RuntimeError):
+    """有白板没存进文件，每一块的原因都在日志里。"""
 
 
 class ServerThread:
@@ -41,46 +47,102 @@ class ServerThread:
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._runner: Optional[web.AppRunner] = None
         self._thread: Optional[threading.Thread] = None
+        self._beginning = threading.Lock()  # 线程从存下到启动的那一下：这时 stop() 等不了它（join 会抛错）
+        self._locked = threading.Event()  # 存储目录归这个进程了，开始备份
+        self._prepared = threading.Event()  # 备份做完（或者没做成）
         self._ready = threading.Event()
+        self._stopping = threading.Event()
+        self._quit: Optional[asyncio.Event] = None  # 同一件事，服务端线程的事件循环等的是它
         self._error: Optional[BaseException] = None
+        self._waiting: Set[Future] = set()  # 别的线程正等着结果的协程，停下时让它们马上失败
+        self._closed = False
+        self._submitting = threading.Lock()
         self._mdns: Optional[MDNSAdvertiser] = None
         self._mdns_task: Optional[asyncio.Task] = None
         self._bonjour: Optional[BonjourService] = None
         self._bonjour_task: Optional[asyncio.Task] = None
         self.app: Optional[web.Application] = None
+        # 启动照常、但要让用户知道的事（备份没做成），窗口打开后显示
+        self.notices: List[str] = []
 
     # --------------------------------------------------------------- 生命周期
 
     def start(self, timeout: float = 20.0) -> int:
-        self._thread = threading.Thread(target=self._run, name="whiteboard-server", daemon=True)
-        self._thread.start()
+        """启动并等到就绪，返回端口。``timeout`` 从备份做完算起：备份要多久看白板库多大。"""
+        if self._thread is None:
+            self.begin()
+        self._prepared.wait()
         if not self._ready.wait(timeout):
             self.stop(timeout=2.0)
             raise RuntimeError("服务端启动超时")
+        self._raise_failure()
+        return self.port
+
+    def begin(self) -> None:
+        """在后台开始启动，不等它。"""
+        with self._beginning:
+            self._thread = threading.Thread(target=self._run, name="whiteboard-server", daemon=True)
+            self._thread.start()
+
+    def ready_within(self, seconds: float) -> bool:
+        """等一会儿，就绪了返回 True；启动失败时抛出原因。"""
+        if not self._ready.wait(seconds):
+            return False
+        self._raise_failure()
+        return True
+
+    @property
+    def backing_up(self) -> bool:
+        return self._locked.is_set() and not self._prepared.is_set()
+
+    def backing_up_after(self, seconds: float) -> bool:
+        """等到开始备份，再过 ``seconds`` 秒还没做完返回 True；不用备份、启动失败时返回 False。"""
+        self._locked.wait()
+        return not self._prepared.wait(seconds)
+
+    def _raise_failure(self) -> None:
         if self._error is not None:
             raise self._error
-        return self.port
 
     def _run(self) -> None:
         loop = asyncio.new_event_loop()
-        self._loop = loop
         asyncio.set_event_loop(loop)
+        self._quit = asyncio.Event()
+        self._loop = loop
+        error: Optional[BaseException] = None
         try:
             loop.run_until_complete(self._serve())
-            loop.run_forever()
+            # 不用 loop.stop() 停：它和启动的最后一步落在同一轮时不起作用，服务端就一直跑下去
+            loop.run_until_complete(self._quit.wait())
         except BaseException as exc:  # noqa: BLE001 - 交给主线程报告
-            self._error = exc
-            self._ready.set()
+            error = exc
         finally:
             try:
+                self._fail_waiting()
                 loop.run_until_complete(self._shutdown())
             finally:
                 loop.close()
+                # 失败时先收拾完再报告：换存储目录失败后，主线程马上会用原来的目录再起一个
+                self._error = error
+                self._prepared.set()
+                self._locked.set()
+                self._ready.set()
 
     async def _serve(self) -> None:
-        # 换了版本先备份一次白板，再让新代码碰任何文件
-        backup.backup_if_upgraded(self.config, __version__)
-        self.app = create_app(self.config, self.store)
+        self._give_up_if_stopping()
+        data_dir = self.config.data_dir
+        lock = startup.open_data_dir(data_dir)
+        self._locked.set()
+        try:
+            try:
+                # 换了版本先备份一次白板，再让新代码碰任何文件
+                backup.backup_if_upgraded(self.config, __version__, self.notices.append, self._stopping.is_set)
+                self._prepared.set()
+                self.app = create_app(self.config, self.store)
+            except (OSError, sqlite3.Error) as exc:
+                raise startup.storage_error(data_dir, exc) from exc
+        finally:
+            lock.release()  # 存储打开以后自己锁着
         # 兜底：万一还有连接没断干净，也不要让关闭卡在默认的 60 秒上
         self._runner = web.AppRunner(self.app, shutdown_timeout=2.0)
         await self._runner.setup()
@@ -104,8 +166,11 @@ class ServerThread:
             self.config.set_bound_port(port)
             break
         else:
-            raise last_error or OSError("没有可用端口")
+            log.error("runner._serve：端口 %s 到 %s 都用不了：%s", wanted, port, last_error)
+            taken = f"端口 {wanted} 到 {port} 都被占用"
+            raise startup.StartupError(f"{taken}\n退出占用它们的应用后重新打开白板", taken) from last_error
 
+        self._give_up_if_stopping()
         log.info("服务端已就绪：http://0.0.0.0:%s", self.port)
         self._ready.set()
 
@@ -119,6 +184,10 @@ class ServerThread:
         if self.bonjour:
             self._bonjour = BonjourService(self.port, __version__)
             self._bonjour_task = asyncio.create_task(self._register_bonjour())
+
+    def _give_up_if_stopping(self) -> None:
+        if self._stopping.is_set():
+            raise backup.BackupCancelled("还没有启动完就要退出")
 
     async def _advertise(self) -> None:
         try:
@@ -148,23 +217,49 @@ class ServerThread:
         if self._runner is not None:
             await self._runner.cleanup()  # 触发 on_cleanup：保存所有白板
             self._runner = None
+        if self.app is not None:
+            # 存完才关存储：放开存储目录，换了目录之后别的应用就能打开原来的
+            for name, space in self.app[SPACES_KEY].hubs().items():
+                try:
+                    space.storage.close()
+                except Exception:  # noqa: BLE001 - 一个关不掉不影响别的
+                    log.exception("runner._shutdown：空间 %r 的存储关不掉", name)
 
     def stop(self, timeout: float = 8.0) -> None:
-        loop = self._loop
-        if loop is None:
+        self._stopping.set()  # 还在备份的话，做完手上这个文件就停；还没有启动完的，启动到一半就停
+        with self._beginning:
+            thread, loop = self._thread, self._loop
+        if thread is None:
             return
-        loop.call_soon_threadsafe(loop.stop)
-        if self._thread is not None:
-            self._thread.join(timeout)
+        if loop is not None:
+            try:
+                loop.call_soon_threadsafe(self._quit.set)
+            except RuntimeError as exc:
+                log.debug("runner.stop：已经停了：%s", exc)  # 启动失败的，自己收拾过了
+        thread.join(timeout)
+        if thread.is_alive():
+            log.error("runner.stop：%s 秒还没有停下，最后的改动可能没有存上", timeout)
         self._loop = None
 
     # ------------------------------------------------------------------ 工具
 
     def run_coroutine(self, coro):
         """从主线程往服务端事件循环里丢一个协程。"""
-        if self._loop is None:
-            raise RuntimeError("服务端未启动")
-        return asyncio.run_coroutine_threadsafe(coro, self._loop)
+        with self._submitting:
+            if self._loop is None or self._closed:
+                coro.close()
+                raise RuntimeError("服务端未启动")
+            future = asyncio.run_coroutine_threadsafe(coro, self._loop)
+            self._waiting.add(future)
+        future.add_done_callback(self._waiting.discard)
+        return future
+
+    def _fail_waiting(self) -> None:
+        with self._submitting:
+            self._closed = True
+            waiting = list(self._waiting)
+        for future in waiting:
+            future.cancel()
 
     @property
     def hub(self):
@@ -195,18 +290,55 @@ class ServerThread:
         if self.app is not None:
             self.run_coroutine(refresh_permissions(self.app)).result(timeout=10)
 
+    def try_save(self, where: str) -> bool:
+        """马上保存，返回是不是都存好了。没存好只记日志：调用方还有别的事要做完。"""
+        try:
+            self.save_now()
+        except Exception:  # noqa: BLE001 - 不管什么原因
+            log.exception("%s保存失败", where)
+            return False
+        return True
+
     def save_now(self) -> None:
+        """马上保存全部白板。有没存上的抛 :class:`NotSaved`。"""
         hub = self.hub
         if hub is not None:
             from .server import SPACES_KEY  # noqa: WPS433
 
             spaces = self.app.get(SPACES_KEY) if self.app is not None else None
-            future = self.run_coroutine(_call_save(hub, spaces))
-            future.result(timeout=10)
+            try:
+                self.run_coroutine(_call_save(hub, spaces)).result(timeout=10)
+            except (RuntimeError, CancelledError):
+                if not self._closed or self._thread is None:
+                    raise
+                # 正在停：停的过程会保存，等它存完
+                self._thread.join(10)
+                if self._thread.is_alive():
+                    raise TimeoutError("10 秒还没有停下") from None
 
 
 async def _call_save(hub, spaces=None) -> None:
     hub.save_all()
+    # save_all 对存不上的白板只记日志。存完马上看，中间不能让别的协程又写进新的笔画
+    unsaved = _unsaved(hub.core)
     for name, space in spaces.hubs().items() if spaces is not None else ():
         if name:
-            await space.flush()
+            try:
+                await space.flush()
+            except Exception:  # noqa: BLE001 - 一个空间存不了不影响别的
+                log.exception("runner._call_save：空间 %r 没有存完", name)
+                unsaved.append(name)
+            else:
+                unsaved += _unsaved(space)
+    if unsaved:
+        raise NotSaved(f"{len(unsaved)} 块白板没有保存：{', '.join(unsaved)}")
+
+
+def _unsaved(core) -> List[str]:
+    """该存进文件、却还没存上的白板。只读的、临时的、删掉的本来就不存。"""
+    loaded = [(board_id, core.runtime(board_id)) for board_id in core.loaded()]
+    return [
+        board_id
+        for board_id, runtime in loaded
+        if runtime.dirty and not (runtime.locked or core.is_transient(board_id) or core.is_deleted(board_id))
+    ]

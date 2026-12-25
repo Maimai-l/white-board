@@ -1,0 +1,95 @@
+/* ----------------------------------------------------------------- 弹层 */
+
+.popover {
+  position: absolute;
+  padding: 10px;
+  border-radius: var(--radius-l);
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: .5px solid var(--glass-border);
+  box-shadow: var(--shadow-3);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  animation: pop var(--motion);
+}
+/*
+ * 弹窗进场。透明度只在开头那一小段里走完，剩下的时间只做位移和缩放：弹窗是
+ * 磨砂的，半透明的时候底下那层暗底会直接透过来，看着像弹窗自己也黑了一下。
+ */
+@keyframes pop {
+  from { opacity: 0; translate: 0 6px; scale: .96; }
+  30% { opacity: 1; }
+}
+
+.swatches { display: grid; grid-template-columns: repeat(5, 36px); gap: 8px; }
+.swatch {
+  width: 36px; height: 36px; border-radius: 50%;
+  border: 2px solid transparent; cursor: pointer; padding: 0;
+  transition: transform var(--motion), border-color var(--motion);
+}
+@media (hover: hover) {
+  .swatch:hover { transform: scale(1.08); }
+}
+.swatch.active { border-color: var(--primary); transform: scale(1.1); }
+
+.widths { display: flex; align-items: center; gap: 6px; }
+.width-opt {
+  width: 40px; height: 40px; border: 0; border-radius: 50%;
+  background: transparent; cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  transition: background var(--motion);
+}
+@media (hover: hover) {
+  .width-opt:hover { background: var(--fill); }
+}
+.width-opt.active { background: var(--primary-container); }
+.width-opt i { display: block; border-radius: 50%; background: var(--on-surface); }
+
+/* --------------------------------------------------------------- 侧板 */
+
+/*
+ * 压在全屏上的那层暗底。**只能淡入背景色，不能淡入 opacity**：opacity 小于 1 的
+ * 元素会成为子元素的 backdrop root，弹窗就变成两件事一起发生——它跟着这层一起
+ * 半透明（暗底直接透过来），而且它的磨砂只采样得到这层暗底、采样不到底下的画布。
+ * 结果就是弹窗自己先黑一下，动画结束才回到正常颜色。
+ */
+.scrim {
+  position: absolute; inset: 0; z-index: 3; background: var(--scrim);
+  animation: scrim-in var(--motion);
+}
+@keyframes scrim-in { from { background-color: transparent; } }
+@keyframes fade { from { opacity: 0; } }
+
+.group { display: flex; flex-direction: column; gap: 10px; }
+.row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* 设置面板：每段一个小标题，必要时下面跟一句说明 */
+.group-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .04em;
+  color: var(--on-surface-variant);
+  text-transform: none;
+}
+/* 权限：一项一行，名字在上、说明在下，开关靠右；整块是一张卡 */
+.perm-list {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-m);
+  background: var(--surface-1);
+  border: .5px solid var(--outline);
+  overflow: hidden;
+}
+.perm-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  cursor: pointer;
+}
+.perm-row + .perm-row { border-top: .5px solid var(--outline); }
+.perm-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.perm-title { font-size: 13.5px; color: var(--on-surface); }

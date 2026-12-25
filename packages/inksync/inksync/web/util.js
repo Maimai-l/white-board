@@ -53,6 +53,7 @@ export function plainStroke(stroke) {
   // 文字框的字段（docs/format.md「文字框」）
   if (stroke.x !== undefined) plain.x = stroke.x;
   if (stroke.fs !== undefined) plain.fs = stroke.fs;
+  if (stroke.lh) plain.lh = stroke.lh;
   if (stroke.b && stroke.b.length) plain.b = stroke.b.slice();
   if (stroke.br && stroke.br.length) plain.br = stroke.br.slice();
   if (stroke.aw) plain.aw = 1;

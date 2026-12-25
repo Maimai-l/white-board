@@ -113,7 +113,7 @@ def written(browser, server, tmp_path):
     forces = [0.01 + 0.5 * (1 - abs(i - 20) / 20) ** 2 for i in range(count_)]
     pressed_stroke(mac, points, forces)
     wait_strokes(mac, 1)
-    # 一条黑线，荧光笔横着盖在上面来回涂：半透明，底下的黑线透得出来，涂了几遍的地方不变深
+    # 一条黑线，荧光笔横着盖在上面来回涂：底下的黑线照样是黑的，涂了几遍的地方变深
     pick(mac, "马克笔")
     stroke(mac, [at(280, 230), at(290, 310)])
     pick(mac, "荧光笔")

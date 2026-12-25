@@ -1,30 +1,56 @@
 """文档板：导入（上传、暂存选页、Mac 上打开的本地文件）、加删空白页、渲染页面和封面。
 
-服务端读 PDF、渲染页面都从这里走，导出在 ``routes/export.py``：把它们挪进单独的进程时
-（docs/backlog/034-decoupling.md 第 13 条）只动这两个文件。
+服务端读 PDF、渲染页面都从这里走，导出在 ``routes/export.py``。用到 pdfium 的部分在子进程里（``docproc``）。
 """
 
 from __future__ import annotations
 
 import asyncio
+import threading
+from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Dict, Tuple
+from typing import Any, AsyncIterator, Dict, Optional, Tuple
+from weakref import WeakValueDictionary
 
 from aiohttp import web
 
-from .. import doc_pages, models
+from .. import doc_pages, docproc, models
 from ..hub import Hub
 from .access import require
 from .common import HUB_KEY, log, read_body
 
 MAX_DOC_BYTES = 256 * 1024 * 1024
-# 同时最多渲染两页：渲染走线程池，再多也只是互相抢 CPU。
+# 一份原件同时最多渲染两页：渲染走线程池，再多也只是互相抢 CPU。
 RENDER_LIMIT = 2
+# 所有原件加起来最多这么多页：一份 PDF 画不动、占满自己的两个，别的白板的页面照常画
+RENDER_TOTAL = 4
 
-# 渲染时占着的名额。只有这个文件用：页面、暂存的缩略图、封面、量字号共用这几个名额
-RENDER_KEY: "web.AppKey[asyncio.Semaphore]" = web.AppKey("render_lock")
+
+class RenderSlots:
+    """渲染时占着的名额：``async with slots.of(原件的路径, 哪一页)``。
+
+    同一页要好几种清晰度时一张一张来，只占一个名额：画不动的一页不会占满这份原件的，别的页照常画。
+    """
+
+    def __init__(self) -> None:
+        self._total = asyncio.Semaphore(RENDER_TOTAL)
+        self._files: "WeakValueDictionary[str, asyncio.Semaphore]" = WeakValueDictionary()
+        self._pages: "WeakValueDictionary[Tuple, asyncio.Semaphore]" = WeakValueDictionary()
+
+    @asynccontextmanager
+    async def of(self, path: Path, page: Optional[int] = None) -> AsyncIterator[None]:
+        one = self._pages.setdefault((str(path), page), asyncio.Semaphore(1))
+        mine = self._files.setdefault(str(path), asyncio.Semaphore(RENDER_LIMIT))
+        async with one, mine, self._total:
+            yield
+
+
+# 只有这个文件用：页面、暂存的缩略图、封面、量字号共用这几个名额
+RENDER_KEY: "web.AppKey[RenderSlots]" = web.AppKey("render_slots", RenderSlots)
 # 文档板每页正文字号的缓存（键里带着原件的修改时间和页的对应关系）。也只有这个文件用
 TEXT_SIZE_KEY: "web.AppKey[dict]" = web.AppKey("text_sizes")
+# docproc.reopen() 给的，停下时交回去
+READING_KEY: "web.AppKey[threading.Event]" = web.AppKey("reading", threading.Event)
 
 
 async def handle_doc_upload(request: web.Request) -> web.Response:
@@ -133,7 +159,7 @@ async def handle_doc_stage_page(request: web.Request) -> web.Response:
     except ValueError as exc:
         raise web.HTTPBadRequest(text="页码不对") from exc
     try:
-        async with request.app[RENDER_KEY]:
+        async with request.app[RENDER_KEY].of(path, index):
             body, content_type = await asyncio.to_thread(docs.render_page, path, index, width)
     except docs.DocError as exc:
         raise web.HTTPNotFound(text=str(exc)) from exc
@@ -246,10 +272,10 @@ async def open_local_file(hub: Hub, path: Path, folder: str = "") -> Dict[str, A
 
 
 async def handle_doc_text_sizes(request: web.Request) -> web.Response:
-    """``GET /api/doc/<id>/text-sizes``：文档板每一页正文的字号，新文字框照它定默认字号。
+    """``GET /api/doc/<id>/text-sizes``：文档板每一页正文的字号和右边缘，新文字框照它们定字号、换行。
 
-    回复 ``{"sizes": [每页的字号或 null]}``，顺序是白板上的页（空白页是 null）。原件不会变，
-    算一次记在内存里。量不出来不是错：那一页回 null，前端按缩放定字号。"""
+    回复 ``{"sizes": [每页的字号或 null], "rights": [正文写到离页面左边多远，或 null]}``，顺序是白板上的页
+    （空白页是 null）。原件不会变，算一次记在内存里。量不出来不是错：那一页回 null，前端按缩放定字号、写到页边。"""
     from .. import docs
 
     hub: Hub = request.app[HUB_KEY]
@@ -268,16 +294,47 @@ async def handle_doc_text_sizes(request: web.Request) -> web.Response:
     key = (board_id, str(path), path.stat().st_mtime, tuple(src))
     if key not in cache:
         try:
-            async with request.app[RENDER_KEY]:
-                cache[key] = await asyncio.to_thread(docs.page_text_sizes, path, src)
+            async with request.app[RENDER_KEY].of(path):
+                cache[key] = await asyncio.to_thread(docs.page_texts, path, src)
         except Exception:  # noqa: BLE001 - 量不出来不影响写字：每页都按 null 回
             log.exception("server.handle_doc_text_sizes：白板 %s 量正文字号失败", board_id)
-            cache[key] = [None] * len(src)
-    return web.json_response({"sizes": cache[key]})
+            cache[key] = [docs.PageText()] * len(src)
+    pages = cache[key]
+    return web.json_response({"sizes": [page.size for page in pages], "rights": [page.right for page in pages]})
+
+
+async def handle_doc_text_lines(request: web.Request) -> web.Response:
+    """``GET /api/doc/<id>/<原件的页>/text``：这一页上的字和答题横线在哪里，新文字框照点的地方旁边的字定字号、坐在线上。
+
+    回复 ``{"lines": [[左, 右, 基线, 字号], ...], "rules": [[左, 右, y, y, ...], ...]}``（docs.page_marks），单位和 ``text-sizes`` 一样，从页面左上角量。一页一页地要：
+    几百页的文档一次全给有几 MB，量完要十几秒。一页几十毫秒，页面自己记着，这里不缓存。"""
+    from .. import docs
+
+    hub: Hub = request.app[HUB_KEY]
+    board_id = request.match_info["board_id"]
+    if board_id != hub.current_id:
+        require(request, "manage")
+    meta = hub.store.get_meta(board_id)
+    if not meta or models.doc_of(meta) is None:
+        raise web.HTTPNotFound()
+    path = hub.store.doc_path(board_id)
+    if path is None:
+        raise web.HTTPNotFound(text="原件已丢失")
+    try:
+        index = int(request.match_info["index"])
+    except ValueError as exc:
+        raise web.HTTPBadRequest(text="页码不对") from exc
+    try:
+        async with request.app[RENDER_KEY].of(path, index):
+            marks = await asyncio.to_thread(docs.page_marks, path, index)
+    except Exception:  # noqa: BLE001 - 读不出来不影响写字：照整页的字号，不对齐横线
+        log.exception("server.handle_doc_text_lines：白板 %s 第 %s 页读字的位置失败", board_id, index + 1)
+        marks = {"lines": [], "rules": []}
+    return web.json_response(marks)
 
 
 async def handle_doc_page(request: web.Request) -> web.StreamResponse:
-    """渲染文档板的某一页。原件不会变，所以可以长期缓存。"""
+    """渲染文档板的某一页。原件不会变，画法变了地址里的版本也变（models.DOC_RENDER），所以可以长期缓存。"""
     from .. import docs
 
     hub: Hub = request.app[HUB_KEY]
@@ -298,12 +355,12 @@ async def handle_doc_page(request: web.Request) -> web.StreamResponse:
         raise web.HTTPBadRequest()
 
     width = max(docs.MIN_RENDER_WIDTH, min(docs.MAX_RENDER_WIDTH, width))
-    etag = f'"{board_id}-{index}-{width}"'
+    etag = f'"{board_id}-{index}-{width}-{models.DOC_RENDER}"'
     if request.headers.get("If-None-Match") == etag:
         return web.Response(status=304, headers={"ETag": etag})
 
     try:
-        async with request.app[RENDER_KEY]:
+        async with request.app[RENDER_KEY].of(path, index):
             body, content_type = await asyncio.to_thread(docs.cached_page, path, index, width)
     except docs.DocError as exc:
         raise web.HTTPNotFound(text=str(exc)) from exc
@@ -329,15 +386,21 @@ async def doc_thumb(app: web.Application, board_id: str):
     if path is None:
         return None
     try:
-        async with app[RENDER_KEY]:
+        async with app[RENDER_KEY].of(path, 0):
             return await asyncio.to_thread(docs.render_page, path, 0, 420)
     except Exception as exc:  # noqa: BLE001 - 封面画不出来不影响选板
         log.warning("文档板封面渲染失败 %s：%s", board_id, exc)
         return None
 
 
+async def stop_reading(app: web.Application) -> None:
+    docproc.close(app[READING_KEY])
+
+
 def setup(app: web.Application) -> None:
-    app[RENDER_KEY] = asyncio.Semaphore(RENDER_LIMIT)
+    app[READING_KEY] = docproc.reopen()  # 换存储目录时服务端在同一个进程里重开，上一次停下时关掉了
+    app.on_shutdown.append(stop_reading)
+    app[RENDER_KEY] = RenderSlots()
     app[TEXT_SIZE_KEY] = {}
     app.router.add_post("/api/doc", handle_doc_upload)
     app.router.add_post("/api/board/{board_id}/pages", handle_doc_pages_change)
@@ -348,3 +411,4 @@ def setup(app: web.Application) -> None:
     # 顺序不能换：后一条的 {index} 也匹配得上 text-sizes
     app.router.add_get("/api/doc/{board_id}/text-sizes", handle_doc_text_sizes)
     app.router.add_get("/api/doc/{board_id}/{index}", handle_doc_page)
+    app.router.add_get("/api/doc/{board_id}/{index}/text", handle_doc_text_lines)

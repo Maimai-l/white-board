@@ -21,7 +21,7 @@ const FADE_MS = 1500;
 const EDGE_PX = 28;
 // 指针离开右边之后，轨道再留多久
 const LEAVE_MS = 600;
-// 松手停在那一页顶上时，页上沿离屏幕上沿留多少（屏幕像素）
+// 松手停在那一页顶上时，页上沿离屏幕上沿（Mac 上是顶栏下沿）留多少（屏幕像素）
 const TOP_GAP = 16;
 
 export class PageScrubber {
@@ -260,11 +260,11 @@ export class PageScrubber {
     this.applyView();
   }
 
-  /** 这一页的上沿放到屏幕上沿往下一点。 */
+  /** 这一页的上沿放到屏幕上沿（Mac 上是顶栏下沿）往下一点。 */
   showTop(layer) {
     const app = this.app;
     const v = app.viewport;
-    v.y = TOP_GAP - layer.y * v.scale;
+    v.y = app.barHeight() + TOP_GAP - layer.y * v.scale;
     this.applyView();
   }
 

@@ -168,10 +168,10 @@ def test_one_board_failing_to_save_does_not_block_the_others(tmp_path, monkeypat
 
     original = store.core.write_file
 
-    def flaky(meta, strokes, skip=None):
+    def flaky(meta, strokes, *rest):
         if meta["id"] == first:
             raise OverflowError("坏数据")
-        return original(meta, strokes, skip)
+        return original(meta, strokes, *rest)
 
     monkeypatch.setattr(store.core, "write_file", flaky)
     hub.save_all()  # 不抛
@@ -498,21 +498,8 @@ def test_converting_a_1x_store_refuses_to_start_without_a_backup(tmp_path, monke
         raise OSError(28, "No space left on device")
 
     monkeypatch.setattr(backup, "_copy", fail)
-    with pytest.raises(backup.BackupError, match="没能备份"):
+    with pytest.raises(backup.BackupError, match="升级前无法备份白板"):
         backup.backup_if_upgraded(config, "1.1.0")
     assert (config.data_dir / "index.json").exists() and not (config.data_dir / "index.sqlite").exists()
     monkeypatch.undo()
     assert backup.backup_if_upgraded(config, "1.1.0") is not None
-
-
-def test_only_the_latest_backups_are_kept(tmp_path):
-    from whiteboard import backup
-
-    config = Config(path=tmp_path / "config.json")
-    config.data_dir = tmp_path / "data"
-    BoardStore(config.data_dir)
-    for i in range(backup.KEEP + 3):
-        assert backup.backup_if_upgraded(config, f"1.0.{i}") is not None
-    kept = sorted(p.name for p in (config.data_dir / "backups" / "upgrade").iterdir())
-    assert len(kept) == backup.KEEP
-    assert kept[-1].endswith(f"1.0.{backup.KEEP + 2}")

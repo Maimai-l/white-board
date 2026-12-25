@@ -1,10 +1,11 @@
-"""Mac 菜单栏：中文、应用菜单里的「检查更新…」、「关于白板」用系统的关于窗口。
+"""Mac 菜单栏：中文、应用菜单里的「检查更新…」、「帮助」菜单、「关于白板」用系统的关于窗口。
 
 菜单由 pywebview 建（webview.start 的 ``menu`` 和 ``localization``）：
 
 - 文字全部换成中文，和界面一致（pywebview 默认是英文）。
 - 应用菜单里「关于」下面加一项「检查更新…」，这是 Sparkle 应用的惯例位置。
   pywebview 把标题为 ``__app__`` 的菜单里的项放进应用菜单，位置在「关于」和「服务」之间。
+- 最右边加「帮助」菜单：提交反馈…、拷贝最近的日志（docs/backlog/030-feedback-and-logs.md）。
 - pywebview 在「关于」「隐藏」「退出」后面接应用名时会加一个空格（「关于 白板」），
   中文应用名不该有这个空格。菜单建好之后由 :func:`tidy_app_menu` 在主线程上改掉。
 - 「关于白板」是系统的关于窗口（真窗口、真红绿灯、Apple 的排版），pywebview 默认
@@ -49,6 +50,7 @@ LOCALIZATION: Dict[str, str] = {
 }
 
 CHECK_UPDATE = "检查更新…"
+HELP, FEEDBACK, COPY_LOG = "帮助", "提交反馈…", "拷贝最近的日志"
 ABOUT_ACTION = "whiteboard.about"
 
 
@@ -60,11 +62,16 @@ def tidy_title(title: str, app_name: str = APP_NAME) -> str:
     return title
 
 
-def build_menu(on_check_update: Callable[[], Any]) -> List[Any]:
-    """给 webview.start(menu=...) 的菜单：应用菜单里加「检查更新…」。"""
+def build_menu(
+    on_check_update: Callable[[], Any], on_feedback: Callable[[], Any], on_copy_log: Callable[[], Any]
+) -> List[Any]:
+    """给 webview.start(menu=...) 的菜单：应用菜单里加「检查更新…」，后面加「帮助」。"""
     from webview.menu import Menu, MenuAction
 
-    return [Menu("__app__", [MenuAction(CHECK_UPDATE, on_check_update)])]
+    return [
+        Menu("__app__", [MenuAction(CHECK_UPDATE, on_check_update)]),
+        Menu(HELP, [MenuAction(FEEDBACK, on_feedback), MenuAction(COPY_LOG, on_copy_log)]),
+    ]
 
 
 def about_options(version: str, build: str, releases_url: str, log_path: str) -> Dict[str, Any]:

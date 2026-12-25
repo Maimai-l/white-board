@@ -15,7 +15,7 @@ import io
 import math
 from typing import Any, Dict, List, Sequence, Tuple
 
-from . import inkpdf, textpdf
+from . import docproc, inkpdf, textpdf
 
 # 一次交给 pdfium 画的区域最大多少像素：再大就分块，免得一张位图吃掉几百 MB 内存
 MAX_TILE_PIXELS = 16_000_000
@@ -66,33 +66,17 @@ def _ink_bounds(strokes, origin, scale) -> Tuple[float, float, float, float]:
     return (x0 - ox) * scale, (y0 - oy) * scale, (x1 - ox) * scale, (y1 - oy) * scale
 
 
-def _render_ink(strokes, left: int, top: int, width: int, height: int, origin, scale):
+def _render_ink(strokes, left: int, top: int, width: int, height: int, origin, scale, dark: bool = False):
     """画布上 ``(left, top)`` 起 ``width × height`` 像素这一块的墨迹，返回透明底的 RGBA 图。"""
-    from . import docs  # noqa: WPS433 - docs 也引用本模块，用到时再取
-
     ox, oy = origin
     page_w, page_h = width / scale, height / scale  # pt，也就是白板单位
     corner = (ox + left / scale, oy + top / scale)
     # 页面显示坐标（左上原点、y 向下）→ PDF 用户坐标
-    ink = inkpdf.page_ink(strokes, origin=corner, matrix=[1, 0, 0, -1, 0, page_h])
+    ink = inkpdf.page_ink(strokes, origin=corner, matrix=[1, 0, 0, -1, 0, page_h], dark=dark)
     if not ink.content:
         return None
-    pdfium = docs._pdfium()
-    with docs._PDFIUM_LOCK:
-        pdf = pdfium.PdfDocument(_ink_pdf(ink, page_w, page_h))
-        try:
-            page = pdf[0]
-            try:
-                bitmap = page.render(scale=scale, fill_color=(0, 0, 0, 0), may_draw_forms=False)
-                try:
-                    # to_pil() 和 pdfium 的位图共享内存，必须复制一份再放掉位图
-                    image = bitmap.to_pil().convert("RGBA").copy()
-                finally:
-                    bitmap.close()
-            finally:
-                page.close()
-        finally:
-            pdf.close()
+    done = docproc.call("ink", blob=_ink_pdf(ink, page_w, page_h), limit=docproc.EXPORT_LIMIT, scale=scale)
+    image = done.pixels.image()
     if image.size != (width, height):  # pdfium 按页面尺寸乘比例取整，差一个像素时对齐画布
         image = image.resize((width, height), _pil().LANCZOS)
     return image
@@ -103,15 +87,57 @@ def paint_strokes(
     strokes: Sequence[Dict[str, Any]],
     origin: Tuple[float, float] = (0.0, 0.0),
     scale: float = 1.0,
+    dark: bool = False,
 ) -> None:
-    """把笔画按顺序叠到 RGBA 的 ``canvas`` 上。
+    """把笔画按顺序叠到 RGBA 的 ``canvas`` 上。``dark``：画在深色的纸上，见 ``inkpdf.is_dark``。
 
     白板坐标 ``(x, y)`` 落在画布的 ``((x - ox) * scale, (y - oy) * scale)``；
     画布之外的部分直接裁掉。笔画之间的先后、半透明叠加和 PDF 导出里一样。
     """
     strokes = [stroke for stroke in strokes if inkpdf.points_of(stroke) or textpdf.is_text(stroke)]
-    if not strokes:
-        return
+    # 荧光笔要和底下的画面混色，墨迹单独画成一张图之后就看不到底下了，所以挨着的、同一种颜色的荧光笔
+    # 自成一组，一组一组地叠
+    for marker, group in _groups(strokes):
+        _paint_group(canvas, group, origin, scale, dark, marker is not None)
+
+
+def _groups(strokes) -> List[Tuple[Any, List[Dict[str, Any]]]]:
+    """按能不能一起画分组：``(荧光笔的颜色，别的笔是 None, 笔画)``，从下往上。
+
+    每组都要调一次 pdfium。写几个字、涂一下、再写几个字这样交错着来，照先后分会有几百组；和上面几组都
+    不挨着的笔画挪到下面同类的那一组里，画出来一样。
+    """
+    groups: List[Tuple[Any, List[Dict[str, Any]], List[Tuple[float, float, float, float]]]] = []
+    for stroke in strokes:
+        marker = stroke.get("color") if stroke.get("tool") == "highlighter" else None
+        box = _box(stroke)
+        for kind, members, boxes in reversed(groups):
+            if kind == marker:
+                members.append(stroke)
+                boxes.append(box)
+                break
+            if any(b[0] < box[2] and box[0] < b[2] and b[1] < box[3] and box[1] < b[3] for b in boxes):
+                groups.append((marker, [stroke], [box]))
+                break
+        else:
+            groups.append((marker, [stroke], [box]))
+    return [(kind, members) for kind, members, _ in groups]
+
+
+def _box(stroke) -> Tuple[float, float, float, float]:
+    """一笔最多画到哪里（白板坐标）：每边多算一个单位，边缘的半透明像素也不会碰到。"""
+    if textpdf.is_text(stroke):
+        return _ink_bounds([stroke], (0.0, 0.0), 1.0)
+    points = inkpdf.points_of(stroke)
+    half = float(stroke.get("w", 3.0)) / 2
+    across = half
+    if stroke.get("tool") == "highlighter" and not inkpdf.drawn_shape(points)[1]:
+        across = half * inkpdf.NIB_THICKNESS  # 荧光笔的笔尖是竖的
+    xs, ys = [p[0] for p in points], [p[1] for p in points]
+    return min(xs) - across - 1, min(ys) - half - 1, max(xs) + across + 1, max(ys) + half + 1
+
+
+def _paint_group(canvas, strokes, origin, scale, dark: bool, highlighter: bool) -> None:
     bx0, by0, bx1, by1 = _ink_bounds(strokes, origin, scale)
     left, top = max(0, math.floor(bx0)), max(0, math.floor(by0))
     right, bottom = min(canvas.width, math.ceil(bx1)), min(canvas.height, math.ceil(by1))
@@ -122,6 +148,20 @@ def paint_strokes(
     step = math.ceil((bottom - top) / rows)
     for y in range(top, bottom, step):
         height = min(step, bottom - y)
-        ink = _render_ink(strokes, left, y, right - left, height, origin, scale)
-        if ink is not None:
-            canvas.alpha_composite(ink, (left, y))
+        ink = _render_ink(strokes, left, y, right - left, height, origin, scale, dark)
+        if ink is None:
+            continue
+        if highlighter:
+            ink = _blended(canvas.crop((left, y, right, y + height)), ink, dark)
+        canvas.alpha_composite(ink, (left, y))
+
+
+def _blended(under, ink, dark: bool):
+    """墨迹的颜色换成和 ``under`` 混过的，透明度不变；``under`` 透明的地方颜色照旧（PDF 的混色公式）。"""
+    from PIL import ImageChops  # noqa: WPS433
+
+    mix = ImageChops.lighter if dark else ImageChops.darker
+    color = ink.convert("RGB")
+    out = _pil().composite(mix(under.convert("RGB"), color), color, under.getchannel("A"))
+    out.putalpha(ink.getchannel("A"))
+    return out

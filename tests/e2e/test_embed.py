@@ -141,6 +141,41 @@ def test_an_embedded_pad_switches_questions_on_one_connection(browser, demo):
     assert pad.evaluate("() => document.getElementById('undo').disabled") is True
 
 
+@pytest.mark.parametrize("seen", [False, True])
+def test_switching_questions_in_the_middle_of_a_stroke_keeps_it_on_its_own(browser, demo, seen):
+    """笔还按着，页面自己换了题：已经写的那一段归第 1 题，之后的移动不会画到第 2 题上。
+    ``seen``：第 2 题打开过，本地有缓存，不等服务端就换过去。"""
+    pad = open_demo(browser, demo.port)
+    if seen:
+        for question in (2, 1):
+            pad.click(f"[data-question='{question}']")
+            pad.wait_for_function(f"() => pad.board.id === 'q{question}' && pad.status === 'online'")
+    for kind, x, y in (("down", 100, 300), ("move", 160, 340), ("move", 230, 300)):
+        pad.evaluate(EMBED_FIRE, [EMBED_STAGE, f"pointer{kind}", x, y, 1, 0.6])
+    pad.evaluate("() => document.querySelector(\"[data-question='2']\").click()")
+    # 按着笔也马上换：等满 3 秒才换的，是当成抬笔的信号丢了（pad.js 的 LIFT_LOST）
+    pad.wait_for_function("() => pad.board.id === 'q2' && pad.board.data.question === 2", timeout=2500)
+    for kind, x, y in (("move", 300, 360), ("up", 300, 360)):
+        pad.evaluate(EMBED_FIRE, [EMBED_STAGE, f"pointer{kind}", x, y, 1, 0.6])
+    pad.wait_for_function("() => pad.status === 'online'")
+    assert pad.evaluate("() => pad.snapshot().strokes.length") == 0
+    assert len(space_strokes(demo, "demo", "q1")) == 1
+    assert space_strokes(demo, "demo", "q2") == []
+
+
+def test_only_the_last_of_two_quick_switches_counts(browser, demo):
+    """题目点得快，前一次还没开始换就又换了：前一次以 superseded 失败，不说成功；停在后一题上，写的也是后一题的。"""
+    pad = open_demo(browser, demo.port)
+    answers = pad.evaluate("""() => Promise.all(['q2', 'q3'].map((id) => (
+      pad.open(id, { create: {} }).then(() => 'open', (err) => err.message)
+    )))""")
+    assert answers == ["superseded", "open"]
+    assert pad.evaluate("() => pad.board.id") == "q3"
+    draw_embedded(pad, [(100, 300), (160, 340), (230, 300)])
+    pad.wait_for_function("() => pad.status === 'online' && pad.snapshot().strokes.length === 1")
+    assert len(space_strokes(demo, "demo", "q3")) == 1
+
+
 def test_an_embedded_pad_leaves_the_rest_of_the_page_alone(browser, demo):
     """手写板只拦自己区域里的触摸：页面上的输入框照常点得中、打得了字。"""
     pad = open_demo(browser, demo.port)
@@ -231,8 +266,17 @@ def test_the_mac_views_app_boards_read_only(browser, demo):
     assert mac.evaluate("() => whiteboard.state.id") == mac.evaluate("() => whiteboard.ui.currentBoardId")
     listed = mac.evaluate("async () => (await (await fetch('/api/spaces/demo/boards')).json()).total")
     assert listed == 1
+    # 快捷键不动后面自己的白板，Esc 关掉以后照常
+    pen, eraser = (
+        '#toolbar button[aria-label="钢笔"][aria-checked="true"]',
+        '#toolbar button[aria-label="橡皮擦"][aria-checked="true"]',
+    )
+    mac.keyboard.press("e")
+    assert mac.locator(pen).count() == 1
     mac.keyboard.press("Escape")
     mac.wait_for_function("() => document.querySelector('.app-viewer') === null")
+    mac.keyboard.press("e")
+    mac.wait_for_selector(eraser)
 
 
 def test_a_pad_is_told_when_the_server_was_upgraded(browser, demo):

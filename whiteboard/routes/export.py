@@ -10,6 +10,8 @@ from pathlib import Path
 
 from aiohttp import web
 
+from inksync.storage import without_cids
+
 from .. import models
 from ..hub import Hub
 from .access import require
@@ -186,7 +188,7 @@ async def _raw_board_file(request: web.Request) -> web.Response:
     await hub.core.flush()
     path = hub.store.core.board_path(board_id)
     try:
-        body = await asyncio.to_thread(path.read_bytes)
+        body = await asyncio.to_thread(lambda: without_cids(path.read_bytes()))
     except FileNotFoundError as exc:
         log.warning("server._raw_board_file：白板 %s 没有文件 %s", board_id, path)
         raise web.HTTPNotFound(text="白板文件不存在") from exc

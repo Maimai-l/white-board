@@ -4,7 +4,7 @@ import { test } from "node:test";
 
 import { lassoPick, selectionBounds, transformStroke } from "../../packages/inksync/inksync/web/selection.js";
 import { strokeBBox, strokeHit, splitStroke } from "../../packages/inksync/inksync/web/stroke.js";
-import { LINE_HEIGHT, PAD_Y, runsOf, textBBox, textLayout, textLines } from "../../packages/inksync/inksync/web/text.js";
+import { LINE_HEIGHT, PAD_Y, baselineAt, runsOf, textBBox, textLayout, textLines, wellFormed } from "../../packages/inksync/inksync/web/text.js";
 
 const box = (extra = {}) => ({
   id: "t1",
@@ -78,6 +78,18 @@ test("the box grows downward to fit its lines but never shrinks below the drawn 
   assert.equal(strokeBBox(box()).x1, 300);
 });
 
+test("a box with its own line spacing uses it for its rows, its size and its first line", () => {
+  const ruled = box({ lh: 50 });
+  assert.equal(textLayout(ruled).lineHeight, 50);
+  assert.equal(textBBox(ruled).y1, 100 + 2 * 50 + 2 * 20 * PAD_Y);
+  assert.equal(baselineAt(ruled, 1) - baselineAt(ruled), 50);
+  // 多出来的上下平分
+  assert.ok(Math.abs(baselineAt(ruled) - baselineAt(box()) - (50 - 20 * LINE_HEIGHT) / 2) < 1e-9);
+  assert.equal(transformStroke(ruled, { scale: 0.5 }).lh, 25);
+  assert.equal(textLayout(box({ lh: 19 })).lineHeight, 20 * LINE_HEIGHT); // 比字号还小：放不下一行，照字号
+  assert.equal("lh" in transformStroke(box(), { scale: 0.5 }), false);
+});
+
 test("the eraser passes over text boxes", () => {
   assert.equal(strokeHit(box(), 150, 110, 10), false);
   assert.equal(splitStroke(box(), 90, 110, 320, 110, 10), null);
@@ -98,10 +110,16 @@ test("the lasso picks a text box by its area and scales its type", () => {
 
 test("copies made for undo, caching and the network keep the text fields", async () => {
   const { plainStroke } = await import("../../packages/inksync/inksync/web/util.js");
-  const plain = plainStroke({ ...box({ b: [0, 2], br: [3] }), _layout: {}, _bbox: {} });
+  const plain = plainStroke({ ...box({ b: [0, 2], br: [3], lh: 31 }), _layout: {}, _bbox: {} });
   assert.equal(plain.x, "牛顿第二定律\nF = ma");
   assert.equal(plain.fs, 20);
+  assert.equal(plain.lh, 31);
   assert.deepEqual(plain.b, [0, 2]);
   assert.deepEqual(plain.br, [3]);
   assert.equal(plain._layout, undefined);
+});
+
+test("半个表情换成「�」，长度不变；完整的不动", () => {
+  assert.equal(wellFormed("a\ud83db\ude00c😀\ud83d"), "a�b�c😀�");
+  assert.equal(wellFormed("\ud83d\ud83d\ude00"), "�😀");
 });

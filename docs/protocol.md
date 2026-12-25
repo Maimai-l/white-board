@@ -42,7 +42,7 @@ The first message on a connection must be `hello`; until then the server ignores
 | `hello` field | Type | Description |
 | --- | --- | --- |
 | `v` | integer | Protocol version, 2. |
-| `client` | string | Client ID, `^[A-Za-z0-9_-]{4,64}$`; otherwise the server assigns a new ID. |
+| `client` | string | Client ID, `^[A-Za-z0-9_-]{4,64}$`; otherwise the server assigns a new ID. Only the newest connection of an ID receives broadcasts, so every open page needs its own ID. |
 | `space` | string | Space name, `^[a-z0-9-]{0,32}$`, default the empty string. In the whiteboard app the empty string is the user's own boards, and each installed app's name is a space. |
 | `board` | string or null | ID of the board to open, `^[A-Za-z0-9_-]{1,64}$`. In follow mode, the board the client showed last. |
 | `since` | integer | The last `seq` the client received on this board. |
@@ -51,6 +51,7 @@ The first message on a connection must be `hello`; until then the server ignores
 | `readonly` | boolean | Optional. Open read-only: no writing and no live ink. |
 | `follow` | boolean | Optional. The server decides which board to open (the whiteboard app's pages use this to follow the current board). |
 | `device` | string | Optional. Device type, only for the server log, for example `mac` or `ipad`. |
+| `pending` | array | Optional. The `cid`s in the outbox without an acknowledgement. The snapshot's `applied` tells which of them were already applied. |
 
 The server replies with `init` or `sync`; see [Sequence numbers, epochs and reconnection](#sequence-numbers-epochs-and-reconnection). A second `hello` on the same connection is ignored.
 
@@ -95,7 +96,7 @@ Fields of `create`:
            "layers":[{"src":"/static/q3.png","x":0,"y":0,"width":800}],"data":{"question":3}}}
 ```
 
-A connection shows one board at a time. `open` switches to another board on the same connection; its fields are the `board`, `since`, `epoch`, `create` and `readonly` of `hello`. On success the reply is `init` or `sync`; on failure it is an `error` with `board`, and the connection stays open.
+A connection shows one board at a time. `open` switches to another board on the same connection; its fields are the `board`, `since`, `epoch`, `create`, `readonly` and `pending` of `hello`. On success the reply is `init` or `sync`; on failure it is an `error` with `board`, and the connection stays open. If reading the board fails unexpectedly, the server closes the connection with code 1011 and the client asks again after reconnecting; the same applies to `hello`. The client also treats the connection as dead when a `ping` sent after the request has its `pong` and the board has still not arrived.
 
 ### Client keepalive and reconnection
 
@@ -116,10 +117,21 @@ The page stays writable and pages can be turned while it is offline. After recon
 
 Every operation first goes into the outbox and leaves it only when the matching `ack` arrives.
 
-- Each item records `{cid, board, op}`: the board the operation belongs to. After switching boards, unsent operations of the previous board are still sent to that board.
-- `cid` has the form `<client id>-<time in base 36>-<counter in base 36>`.
-- The outbox is stored in the browser cache (IndexedDB) and restored after a reload.
-- After every `init`, `sync` or `switch`, the client resends the whole outbox in order, each item with its own `board`.
+- Each item records `{cid, board, op, epoch}`: the board the operation belongs to, and the `epoch` of that board when the operation was made. After switching boards, unsent operations of the previous board are still sent to that board.
+- `cid` has the form `<client id>-<time in base 36>-<counter in base 36>`. The server only remembers a `cid` of 1 to 128 visible ASCII characters; an operation with any other `cid` is applied but not recognised when it is sent again.
+- The outbox is stored in the browser cache (IndexedDB) and restored after a reload. Each operation is stored on its own when it is made, without waiting for the next save of the board's content. Operations not yet confirmed as stored when the page closes are also put in `localStorage` and read back the next time. Acknowledged operations are removed with the next save of the board's content; if the page is gone before that, `applied` removes them. If the browser cannot store anything, writing and sending continue, and the Mac's log gets one line.
+- Operations that cannot be delivered because the board was deleted for good (`deleted`) are removed from the browser cache after 30 days, the time the trash keeps a board.
+- After every `init`, `sync` or `switch`, the client sends, in order, the operations in the outbox that have not been sent on this connection, each with its own `board` and `epoch`. The `epoch` tells which board it was made on and proves that the device has opened that board; see [Operations](#operations).
+- Operations made between `hello` or `open` and the arrival of the board's content wait, and are sent together when it arrives. Pages up to 1.3 send them at once and then send the whole outbox again.
+- Ink operations that the server rejects are not dropped silently; see [Acknowledgements](#acknowledgements).
+- When a snapshot of another board arrives while the pen is down, the client finishes the stroke first and keeps the messages in order until then. The stroke, the erasing and the text being edited are sent with the `board` they were made on. After 3 seconds without a new sample the client assumes that the pen-up was lost and ends the stroke there.
+- `pending` in `hello` and `open` lists every `cid` in the outbox, including the ones being kept, and their `covers`, and `applied` in the snapshot names those the server has already applied although the acknowledgement never arrived. The client removes them from the outbox before sending the rest.
+- A board that was deleted and created again with the same ID is another board; the mark in its `epoch` differs. An `add`, `restore` or `update` made on the earlier one is not sent. It stays in the outbox and raises `rejected` (`deleted`, with `held` true); other operations are dropped. It is sent when the earlier board is open again. A board whose file was moved away and put back is the same board.
+- The server answers for the whole of `pending`, however long. Of the `cid`s it has not applied it reserves only the first 5000 for this connection (`hub.MAX_CLAIMS`), so that a long list does not push out what other clients reserved. The rest can still be sent and are still recognised if already applied, but lack the protection described under "Old connections". If the board of a `cid` exists but is not in memory, it is loaded first and the list in its file decides; if it cannot be read, the `cid` is left out of `applied`.
+- A connection opened with `readonly` does not send the outbox, its `pending` is an empty array, and the page does not read what was stored earlier: the server rejects everything on such a connection, so the content waits for one that may write. A board that is temporarily read-only (`locked`) is different: operations are sent, and rejected ones are kept and sent again when it is unlocked.
+- Before sending the rest, the client joins consecutive edits of the same text box into one: the state before the edit comes from the first, the result and the `cid` from the last, and `covers` lists the `cid`s that were joined. Edits sent to an earlier run of the server (`server.run` has changed) and never acknowledged are not joined: the server may also have been replaced by version 1.3 or earlier, which does not recognise a `cid` it has applied. Edits made on a board other than the one just opened are not joined either: after a restart the server has not read that board yet and cannot list in `applied` what it accepted there.
+- Once a `remove` or `clear` is accepted, its strokes are taken out of earlier changes that the server rejected and the client kept. A resend therefore does not bring back what was deleted later.
+- If the outbox holds an edit of a text box that was sent but not acknowledged, the client sends no usable `since` and `epoch` in `hello` and so gets the full board. The server may have accepted a delete and kept the box (see [Merging text boxes](#merging-text-boxes)), and then there is no operation to catch up with.
 - After a snapshot, the client reapplies the pending operations of that board to the local board.
 
 ## Client-to-server messages
@@ -129,8 +141,8 @@ Core messages:
 | `t` | Fields | Server response |
 | --- | --- | --- |
 | `hello` | See [Handshake](#handshake) | `init` or `sync` to the sender |
-| `open` | `board`, `since`, `epoch`, `create`, `readonly` | `init`, `sync` or `error` to the sender |
-| `op` | `cid`, `op`, `board` (default: the connection's current board) | `ack` to the sender; when accepted, `op` to the other connections showing the board |
+| `open` | `board`, `since`, `epoch`, `create`, `readonly`, `pending` | `init`, `sync` or `error` to the sender |
+| `op` | `cid`, `op`, `board` (default: the connection's current board), `epoch` (optional: the `epoch` the client held for that board when it made the operation), `base` (optional, see [Merging text boxes](#merging-text-boxes)), `covers` (optional, the `cid`s joined into this one, see [Outbox](#outbox)) | `ack` to the sender; when accepted, `op` to the other connections showing the board |
 | `live` | `id`, `phase` and the fields of each phase | Forwarded with `src` added to the other connections showing the same board |
 | `ping` | `ts` | `pong` with the same `ts` |
 | `unlock` | — | If the policy's `can_unlock` allows it, ends read-only and sends `locked` to the connections showing the board |
@@ -154,7 +166,7 @@ Other messages are registered by server extensions (the whiteboard app's: [The w
 
 | `phase` | Fields | Meaning |
 | --- | --- | --- |
-| `b` | `tool`, `color`, `w`, `p` (optional) | Stroke begins. A `b` for an `id` that is already shown replaces that live stroke with `p`; shape recognition uses this when it straightens a stroke before the pen lifts. |
+| `b` | `tool`, `color`, `w`, `p` (optional) | Stroke begins. A `b` for an `id` that is already shown replaces that live stroke with `p`; shape recognition uses this when it replaces a stroke with a clean shape before the pen lifts. |
 | `m` | `p`: `[x, y, pressure, ...]` | New sample points, appended |
 | `e` | `p` (optional) | Stroke ends. Receivers keep the live stroke for 5 s or until the matching `add` arrives. |
 | `x` | — | Stroke cancelled; receivers remove it |
@@ -169,7 +181,7 @@ The server does not validate or store `live` messages.
 | `sync` | Sender of `hello` or `open` | See [Snapshot fields](#snapshot-fields), with `ops` instead of `strokes` |
 | `switch` | A connection the server moved to another board (in the whiteboard app: following connections) | Same as `init` |
 | `op` | Other connections showing the same board | `op` (with `seq`), `src`, `board` |
-| `ack` | Sender of the `op` | `cid`, `board`, `seq`, `op` (when accepted), `rejected` (when rejected); see [Acknowledgements](#acknowledgements) |
+| `ack` | Sender of the `op` | `cid`, `board`, `seq`, `op` (when accepted), `rejected` (when rejected), `boxes` (when a text box was merged with other edits, see [Merging text boxes](#merging-text-boxes)); see [Acknowledgements](#acknowledgements) |
 | `live` | Other connections showing the same board | The fields of the `live` message plus `src` |
 | `pong` | Sender of the `ping` | `ts` |
 | `caps` | Connections whose permissions changed | `caps`: `{write, clear, meta, unlock}` |
@@ -178,7 +190,7 @@ The server does not validate or store `live` messages.
 | `error` | Sender of a handshake or `open` | `reason`, optionally `detail`, `board`, `supported` |
 
 ```jsonc
-{"t":"init","v":2,"server":{"name":"inksync","version":"0.2.0","protocol":2,"build":"1.1.0"},
+{"t":"init","v":2,"server":{"name":"inksync","version":"0.2.0","protocol":2,"build":"1.1.0","run":"9f2c41d07a3e"},
  "client":"k3m9x0a1b2c4","info":{...},"board":{...},"strokes":[...],"seq":42,"epoch":"a1b2c3d4e5f6",
  "locked":null,"caps":{"write":true,"clear":true,"meta":false,"unlock":false},"readonly":false}
 {"t":"sync","v":2,"server":{...},"client":"k3m9x0a1b2c4","info":{...},"board":{...},"ops":[...],
@@ -197,7 +209,7 @@ The server does not validate or store `live` messages.
 | Field | Type | Description |
 | --- | --- | --- |
 | `v` | integer | Protocol version (in the reply to `hello` only). |
-| `server` | object | `{name, version, protocol, build}` (in the reply to `hello` only). If the front end's build differs from `build`, the page is out of date (the `outdated` event). |
+| `server` | object | `{name, version, protocol, build, run}` (in the reply to `hello` only). `run` differs on every start; its presence means that the server merges text boxes. If the front end's build differs from `build`, the page is out of date (the `outdated` event). |
 | `client` | string | The client ID the server recorded for the connection (in the reply to `hello` only). |
 | `info` | object | Whatever the host's `info(request)` hook returns (in the reply to `hello` only). The whiteboard app's is below. |
 | `board` | object | The board's metadata; see [format.md](format.md#meta-fields). |
@@ -205,6 +217,7 @@ The server does not validate or store `live` messages.
 | `ops` | array | Operations with `seq` greater than `since`, in order. |
 | `seq` | integer | The board's current `seq`. |
 | `epoch` | string | The board's epoch. |
+| `applied` | array | Only when the request has `pending`: those of its `cid`s that were already applied. |
 | `locked` | object or null | `null` for a normal board; otherwise the read-only reason. See [Read-only boards](#read-only-boards). |
 | `caps` | object | What this connection may do on this board: `write`, `clear`, `meta` (edit metadata), `unlock`. |
 | `readonly` | boolean | Whether the connection is read-only. |
@@ -245,7 +258,7 @@ Client to server (all need `manage`; a message without permission or without eff
 | `restore` | `board` | Takes the board out of the trash (removes `data.trashed`) and sends `boards`. The board keeps its folder; if that folder is no longer in the folder list, it is added again. The current board does not change. Ignored for a board not in the trash. |
 | `purge` | `board` | Deletes a board in the trash permanently: the board file, its thumbnail and its document original. Sends `boards`. Ignored for a board not in the trash. |
 | `emptytrash` | — | Deletes every board in the trash permanently, as `purge`. Sends `boards`. Ignored when the trash is empty. |
-| `rename` | `board`, `name` | Renames any board and sends `boards`. Does not change `updated`. |
+| `rename` | `board`, `name` | Renames any board and sends `boards`. Does not change `updated`. If nothing was renamed (for example, the file is missing), `boards` goes only to the sender. |
 | `folder` | `board`, `folder` | Moves the board into a folder (`data.folder`); an empty string moves it out. A new name is added to the folder list. Sends `boards`; does not change `updated`. |
 | `order` | `ids` | `ids` is the order the sender sees at the current level (top level or inside a folder). The listed boards swap only among the positions they already occupy; other boards stay. Needs at least 2 known IDs. Sends `boards`. |
 | `newfolder` | `name` | Creates an empty folder. Ignored if the name is empty or exists. Sends `boards`. |
@@ -261,6 +274,8 @@ Server to following connections:
 | `boards` | `boards`, `folders`, `board` | Only the board list changed (for example after a rename); the client does not reload strokes. |
 | `perms` | `perms` | The permission list after a change; see [The whiteboard app's permissions](#the-whiteboard-apps-permissions). |
 | `devices` | `devices` | The device list changed: a device connected or left, or reported a new view. See [Connected devices](#connected-devices). |
+| `feedback` | `id`, `state`; on this Mac also `title`, `source`, `submitted_at` | The state of a feedback report changed; see [Feedback](#feedback). |
+| `feedback-login` | `ok` | The GitHub login started from this Mac finished. Sent only to pages on this Mac. |
 
 Without `manage`, a connection sees only its own board in `boards`, and `folders` is empty.
 
@@ -300,17 +315,29 @@ An operation is the `op` object inside an `op` message; every accepted operation
 
 If the operation's board is not the connection's current board, the policy's `can_open` must also allow it. Every operation from a read-only connection is rejected.
 
+When `can_open` refuses, ink that was written offline, or that was on its way when the board changed, is still accepted if all of these hold:
+
+- the policy's `can_deliver_late` allows it (off by default; the whiteboard app allows it);
+- the operation is `add`, `restore`, `update`, `remove` or `mask`, and `can_write` allows it. `clear` and `meta` are never accepted this way;
+- the device has opened the board: this connection showed it, or the `op`, or the `hello` naming that `board`, carries an `epoch` the server issued for the board within the last 30 days (`EPOCH_TTL`). The id of a temporary board is reused, so its `epoch` must be the current one.
+
+The client id is chosen by the client and is not used as evidence. An `epoch` is sent only in snapshots to connections that opened the board, and its second half is a signature by the server, so holding one shows that the board was opened. It stays valid after a server restart. After it expires, the ink stays on the device, and `rejected` has `held` true. See [Sequence numbers, epochs and reconnection](#sequence-numbers-epochs-and-reconnection).
+
 | `op` | Fields | Policy | Server behavior | Broadcast as |
 | --- | --- | --- | --- | --- |
-| `add` | `strokes` | `can_write` | Validates each stroke, ignores IDs that already exist, assigns a new `n` to each stroke. At most 2000 strokes per operation. | `add` |
+| `add` | `strokes` | `can_write` | Validates all strokes, ignores IDs that already exist, assigns a new `n` to each stroke. | `add` |
 | `restore` | `strokes` | `can_write` | Same as `add`, but keeps the `n` given in each stroke. | `add` |
-| `update` | `strokes` | `can_write` | Replaces existing strokes with the given full strokes (same `id`), keeping each stroke's `n`. Unknown IDs and unchanged strokes are ignored; invalid strokes are skipped, and an operation with no valid stroke is rejected. At most 2000 strokes. The operation carries the result, not a change, so applying it twice changes nothing; senders keep their local copy when their own `update` comes back. Used by the lasso to move and resize ink. | `update`, changed strokes only |
-| `remove` | `ids` | `can_write` | Removes the listed strokes; unknown IDs are ignored. At most 5000 IDs. | `remove` |
-| `mask` | `masks`: `[{id, m}]` | `can_write` | Replaces each stroke's mask with `m`; an empty `m` removes the mask. Unknown IDs and unchanged masks are ignored. At most 2000 entries. | `mask`, changed entries only |
+| `update` | `strokes` | `can_write` | Text boxes are merged first; see [Merging text boxes](#merging-text-boxes). Replaces existing strokes with the given full strokes (same `id`), keeping each stroke's `n`. Unknown IDs and unchanged strokes are ignored. The operation carries the result, not a change, so applying it twice changes nothing; senders keep their local copy when their own `update` comes back. Used by the lasso to move and resize ink. | `update`, changed strokes only |
+| `remove` | `ids` | `can_write` | Removes the listed strokes; unknown IDs are ignored. | `remove` |
+| `mask` | `masks`: `[{id, m}]` | `can_write` | Replaces each stroke's mask with `m`; an empty `m` removes the mask. Unknown IDs and unchanged masks are ignored. | `mask`, changed entries only |
 | `clear` | — | `can_write` and `can_clear` | Removes all strokes. Ignored on an empty board. | `clear` |
 | `meta` | `meta` | `can_edit_meta` | May change `name`, `background`, `layers` and `data`. `data` is merged by key (a key set to null is deleted); the others are replaced. `canvas` cannot change. If `data` contains a key in `protected_data_keys`, the whole operation is rejected. | `meta` with the full resulting `meta` |
 
 An operation that is invalid, rejected by the policy, or changes nothing is not recorded and gets an `ack` without `op`.
+
+An operation is accepted or rejected as a whole. If one stroke of an `add`, `restore` or `update`, or one entry of a `mask`, is invalid, the answer is `invalid` and nothing is applied (servers of version 1.3 and earlier silently skip the invalid strokes and accept the others). A coordinate or mask value above 10^15 in magnitude (`models.MAX_COORD`) is also invalid: beyond it, the page cannot tell neighboring cells apart and the file cannot store the position exactly. The limit is not checked when a file is read. When an operation with several strokes is rejected with `invalid`, the client sends it again as one operation per stroke (`_sendApart` in `net.js`): the valid strokes arrive, and only the invalid one is rejected and removed from this device.
+
+The server applies every stroke and id in an operation; only the 8 MB message limit applies. The front end sends at most 1000 strokes or 2000 ids and about 4 MB per operation (`splitOp` in `ops.js`). A larger step (undoing a clear, moving, pasting or deleting many strokes) is sent as several operations in order and is still undone as one step. Servers up to 1.3 take only the first 2000 strokes and 5000 ids of an operation, so splitting also protects content there.
 
 ```jsonc
 {"op":"add","strokes":[{"id":"c3f1-17","tool":"pen","color":"#1b1b1f","w":3,
@@ -329,13 +356,47 @@ Stroke fields and limits: [format.md](format.md#stroke-fields). Mask format: [fo
 
 - **Stacking order.** The server assigns `n` in increasing order; clients draw in ascending `n`. `restore` keeps the original `n`, so undoing an erase restores the previous stacking.
 - **Undo.** Undo and redo run on the client. The client applies the change locally at once and sends the equivalent `remove`, `restore` or `mask`. Undo therefore works offline. Undoing `clear` sends `restore`.
-- **Shape recognition.** A straightened stroke is committed as an ordinary `add` with the same `id` as its live ink; its points lie on the line from the first to the last sample and keep their pressure. The handwritten stroke is never sent unless the user undoes: the client records two undo steps, "added the handwritten stroke" and "replaced it with the line". The first undo sends `remove` for the line and `restore` for the handwritten stroke (new `id`, the line's `n`); the second sends `remove`. No new operation is needed, so older clients follow along.
-- **Order.** Each connection receives `ack` and `op` messages in increasing `seq` order. When an `update` or `mask` from another device arrives, local changes to the same stroke that have no `ack` yet are therefore later in the order: the client applies the received operation and then its own changes again, so that all devices end up equal.
-- **Duplicates.** `add` and `restore` ignore stroke IDs that already exist and still send `ack`, so resending after a reconnect is safe.
-- **Invalid data.** Invalid values are dropped or clamped (see [format.md](format.md#stroke-fields)). One invalid message never closes the connection.
+- **Shape recognition.** A recognized shape is committed as an ordinary `add` with the same `id` as its live ink; its points follow the outline of the shape and all carry the same pressure, the median of the handwritten stroke. The handwritten stroke is never sent unless the user undoes: the client records two undo steps, "added the handwritten stroke" and "replaced it with the shape". The first undo sends `remove` for the shape and `restore` for the handwritten stroke (new `id`, the shape's `n`); the second sends `remove`. An arrow joined from earlier strokes (a line and its head) sends `add` for the arrow and then `remove` for those strokes, so a connection lost in between leaves an extra stroke instead of a missing one. If another device erases the line meanwhile, the arrow stays, because it is a stroke of its own. The first undo removes the arrow and restores the strokes that it replaced along with the last handwritten one. No new operation is needed, so older clients follow along.
+- **Order.** Each connection receives `ack` and `op` messages in increasing `seq` order. When an operation from another device arrives, local changes that have no `ack` yet are therefore later in the order: the client applies the received operation and then its own changes again, in order (`settle` in `pad.js`), so that all devices end up equal. The client does not apply its own operations again when they return in an `ack`: the display already contains them, and only the stacking number `n` is taken from an `add`.
+- **Duplicates.** Each `cid` is applied once, also across a restart of the server; when it arrives again it is only acknowledged. Resending an `add` therefore does not bring back content deleted in the meantime, resending a `clear` does not clear what others wrote afterwards, and text that was typed and deleted does not appear twice. The last 5000 accepted on each board (`storage.MAX_CIDS`) are saved in the board file in the same write as the content (see `cids` in [format.md](format.md)), so after a power cut the file has both or neither. An operation that changed nothing counts as accepted; one rejected as `invalid`, `denied` and so on does not. The server also keeps the last 20000 (`APPLIED_HISTORY`) in memory, to answer `pending` for boards that are not loaded or are deleted. The `cid`s in `covers` count as accepted too, but only those made by this client (they start with its client ID) or listed in `pending` on this connection. Exception: on a connection that never sent `pending` (pages up to 1.3), a `cid` that arrives again on the same connection is applied again, because only their second pass is in order.
+- **Old connections.** Operations written to a connection just before the network failed can arrive after the client has moved to a new connection. From the moment a `hello` or `open` lists a `cid` in `pending` and the server has not applied it, only that new connection may deliver it; from any other it gets `"rejected":"stale"` and is not applied. After that connection closes, the `cid` must be delivered by a connection that lists it again. A client that receives `stale` on the connection it is using (for example because another tab listed the same item) keeps the item, reconnects once, lists it again and sends it. Broadcasts leave out the sending connection, not the device, so a device's new connection hears about changes applied from its old one.
+- **Invalid data.** Invalid values such as a color or a width become the default or are clamped; if points, text or an ID are invalid, the whole operation is rejected (see [format.md](format.md#stroke-fields)). One invalid message never closes the connection.
 - **Long strokes.** A stroke over 20000 points is dropped as a whole, not truncated. The client splits a longer stroke at commit (`stroke.js` `splitLongStroke`, `MAX_STROKE_POINTS` = 20000): adjacent pieces share one sample point, all ends are round, no `cut` is set, the pieces are sent in one `add` and undone as one step.
 - **Full masks.** `mask` carries the complete current mask of each stroke, not a delta. A full mask is correct after reconnection and under any delivery order.
 - **Erase batching.** During an erase drag the client collects operations and sends them once per animation frame, in the order `remove`, `restore`, `mask`.
+
+### Merging text boxes
+
+An `update` carries a whole text box. While devices are connected, the editing lock ensures that only one of them edits a box. It cannot hold back a device that is offline, or one that has not noticed yet that the network is gone. Every `update` and `remove` that touches text boxes therefore carries the whole box as it was before the edit:
+
+```jsonc
+{"t":"op","cid":"k3m9x0a1b2c4-m1x2y3-9",
+ "op":{"op":"update","strokes":[{"id":"t1","tool":"text","x":"Buy milk and eggs",...}]},
+ "base":{"t1":{"id":"t1","tool":"text","x":"Buy milk",...}}}
+```
+
+`base` holds only the boxes in this message. The server (`inksync/textmerge.py`) merges three versions: the one before the edit (`base`), the one now on the board, and the one in the message. The result is always in the original box:
+
+| Part | Rule |
+| --- | --- |
+| Text | Merged by character. Edits in different places are all kept. Insertions in the same place stand next to each other, the earlier arrival first. If both sides wrote the same, or one insertion begins with the other, it counts once and the longer one stays. Characters deleted by one side and untouched by the other are deleted |
+| Bold | Follows its characters, each merged on its own |
+| Position (`x0` and `y0` together), width, height, font size, line spacing (`lh`), colour, automatic width | Each merged on its own; if both sides changed one, the later arrival counts |
+| `br` | Kept when the layout equals one of the two versions; otherwise left out, and the editing device measures the text and sends it again |
+
+| On the board now | `update` | `remove` |
+| --- | --- | --- |
+| Same as `base` | Applied | Deleted |
+| Changed by someone else | Merged | The box stays |
+| Deleted | If the edit changed anything, the box stays, at its old place in the stacking order (broadcast as `add`); otherwise nothing happens | No change |
+
+- When the result differs from what was sent, the `ack` carries `boxes`: `{"t1":<the box as it is now, or null>}`. The client takes it over and applies its later unacknowledged edits on top.
+- One edit can become an `update` and an `add`, each with its own `seq`. The first is sent as an `op` message to every connection, the sender included; the second is in the `ack`.
+- When `board` is not the connection's current board, the `ack` has no `boxes`, and no `op` if the message carried `base`: what others wrote on that board is not revealed.
+- Typing in a text box stops at 20000 characters; only the device being typed on enforces this. Text from several devices that exceeds 20000 characters together is accepted, saved and shown. Above 200000 (`models.MAX_TEXT_CHARS`) the reply is `"rejected":"error"` and the content stays on the device. For what version 1.3 and earlier do with a box over 20000 characters, see [format.md](format.md#file-version-and-incomplete-reads).
+- When one message holds too much text to merge, or text that differs too much, the server does not compare it character by character: both versions of the changed part are kept, the one that arrived first in front. The comparison runs outside the event loop, so other messages are handled meanwhile; if a box changes on the board during it, the merge starts again.
+- The web page (`textmerge.js`) uses the same algorithm to compute the result in advance and to merge its unacknowledged edits into changes from others. `packages/inksync/tests/fixtures/textmerge.json` checks both implementations.
+- Without `base` (pages up to 1.3) the previous rules apply: existing boxes are replaced and unknown IDs are ignored. Servers up to 1.3 ignore `base`, `covers` and `pending`, and the later arrival replaces the earlier one.
 
 ## Acknowledgements
 
@@ -344,14 +405,18 @@ The server answers every `op` message with exactly one `ack` to the sender; `boa
 | Case | `ack` |
 | --- | --- |
 | Accepted | `{"t":"ack","cid":…,"board":…,"seq":<new seq>,"op":<normalized op with seq>}` |
-| Duplicate or no change | `{"t":"ack","cid":…,"board":…,"seq":<current seq>}` |
+| No change | `{"t":"ack","cid":…,"board":…,"seq":0}`; changes by others may still be on their way, so the client must not count them as received |
+| This `cid` was already applied | The same |
 | Invalid | The same plus `"rejected":"invalid"` |
 | Not allowed by the policy, or read-only connection | The same plus `"rejected":"denied"` |
 | Read-only board | The same plus `"rejected":"locked"` |
-| Deleted board | The same plus `"rejected":"deleted"`; the deleted board is not loaded or written back because of it |
+| Being resent by the client on another connection | The same plus `"rejected":"stale"` |
+| Deleted board, or an `epoch` of an earlier, deleted board with the same ID | The same plus `"rejected":"deleted"`; the deleted board is not loaded or written back because of it |
 | Server error while handling | The same plus `"rejected":"error"` |
 
-On `ack` the client removes `cid` from the outbox and applies the returned `op` (`net.js` `_ack`), so the sender's board matches the server's normalized result. On an `ack` with `rejected`, the client emits the `rejected` event with the operation and then fetches the whole current board again, so its display matches the server. A duplicate is not a rejection: resending after a reconnect is normal.
+On `ack` the client removes `cid` from the outbox and applies the returned `op` (`net.js` `_ack`), so the sender's board matches the server's normalized result.
+
+On an `ack` with `rejected`, the client emits the `rejected` event with the operation. An ink operation rejected with `locked` or `error`, or with `denied` on a board that is not the current one, stays in the outbox (`held` is true in the event) and is sent again after every snapshot and when the board stops being read-only. An `add`, `restore` or `update` rejected with `deleted` also stays, and is tried again when a snapshot of the same board arrives. A `clear` is never kept: arriving late, it would clear what others wrote afterwards. On a board that is not the current one it is always rejected, and the whiteboard app says that the board was not cleared. Any other rejected operation is removed, and the client fetches the whole current board again, so its display matches the server. A duplicate is not a rejection: resending after a reconnect is normal.
 
 > **Warning**
 > The client skips its own `mask` operations when they return in an `ack` (`pad.js` `applyOp`, `context.mine`). The local mask may already have grown since the operation was sent; applying the older full mask would undo the newer erasing. For this reason the server limit `MAX_MASK_SEGMENTS` (1024) must accept every mask the client can produce (`MASK_LIMIT` = 400); `tests/test_models.py` checks this.
@@ -367,11 +432,22 @@ The client records the last `seq` and `epoch` it received and sends them in `hel
 | The opened board is the requested `board`, `epoch` matches, `since` is an integer ≥ 0, and the history covers every operation after `since` | `sync` with the missing operations (empty if none) |
 | Any other case: different board, different `epoch`, missing `since`, or history no longer covers `since` | `init` with the full board |
 
-A new `epoch` is generated each time the server process loads a board into memory. `seq` restarts at 0 after a server restart; without `epoch`, a client with an older, larger `seq` would think the board had not changed. When `epoch` changes, the client receives a full snapshot.
+A new `epoch` is generated each time the server process loads a board into memory. Its form is `<random>.<time issued>.<board mark>-<signature>`: the mark is computed from the board ID and its creation time, and the signature from the key of the space (`epoch_key` in `space.json`) and the board id, so only the server can issue and check it. Apart from comparing the marks (`sameBoard` in `net.js`), clients treat it as an opaque string; one without a mark (issued by an older version) counts as the same board. For a board whose content was moved as a whole, a fourth part `.<layout>` comes before the signature; see [Moving the whole content](#moving-the-whole-content). `seq` restarts at 0 after a server restart; without `epoch`, a client with an older, larger `seq` would think the board had not changed. When `epoch` changes, the client receives a full snapshot. If a board stays loaded, opening it replaces an `epoch` older than one day, so the 30 days for late ink count from the last time the board was opened.
 
 A board with no connections and no unsaved changes for a while is unloaded from memory (120 s by default), keeping only `(epoch, seq)`. When it is loaded again it keeps that pair, so a client at the latest `seq` gets an empty `sync`, and a client behind gets `init` because the operation history is gone.
 
 The client updates its last `seq` from `seq` in `init`, `sync` and `switch`, from `op.seq` in `op`, and from `seq` in `ack`.
+
+### Moving the whole content
+
+When a page is inserted into or deleted from a document board, the pages after it move together with their ink (`Hub.replace_board`), the board gets a new `epoch`, and the connections showing it receive `switch`. A device that is offline does not know this, and the coordinates it writes are those before the move. Each move is therefore recorded in `moves` in the metadata (see [format.md](format.md#meta-fields)), and an `epoch` contains the layout at the time it was issued:
+
+- **Server:** if the `epoch` of an `op` belongs to an earlier layout, the moves made since then are applied to the operation in order, before it is merged and applied. Each stroke of an `add`, `restore` or `update` moves according to the center of its bounding box; a `mask` follows its stroke; a text box whose text changed but whose position did not moves according to its position in `base`. `remove`, `clear` and `meta` are unchanged.
+- **Client:** when a snapshot arrives, operations without an `ack` are converted to the new layout and get the new `epoch`, so they appear on their original page immediately (`_carryPending` in `net.js`).
+- Ink written on a page that was deleted is kept at the same place on the page that replaced it, or moves to the previous page if the last page was deleted.
+- Without an `epoch`, or with an unknown layout (older than the last 40 moves), coordinates are unchanged. An `epoch` without a fourth part counts as issued before any move. The server converts operations from older pages too, if they carry an `epoch`.
+
+The two implementations (`moves.py`, `web/moves.js`) are both checked against `packages/inksync/tests/fixtures/moves.json`.
 
 ## Read-only boards
 
@@ -393,8 +469,9 @@ Meaning of each reason: [format.md](format.md#file-version-and-incomplete-reads)
 
 - Every `op` on the board, including `meta`, receives an `ack` with `"rejected":"locked"` and does not change the board.
 - The client stops accepting input and shows a notice once per board.
-- `rename` and `folder` still work; they rewrite only `meta` in the file.
-- `unlock` applies to the connection's current board and must be allowed by the policy's `can_unlock` (in the whiteboard app: `manage`). The server first copies the file to `backups/locked/`; if the copy fails, or no content has been read yet (`missing`, `unreadable`), the board stays read-only and nothing is sent. Otherwise the server sends `{"t":"locked","board":…,"locked":null}` to every connection showing the board. The board ID and `epoch` are unchanged, so clients keep their view and undo history.
+- `rename` and `folder` still work; they rewrite only `meta` in the file. While the file is missing (`missing`) they have no effect, and neither has moving the board to the trash.
+- When the file returns or becomes readable, the server reads it again within seconds and sends `switch` to the connections showing the board, followed by `locked` with `locked: null` if the content is complete.
+- `unlock` applies to the connection's current board and must be allowed by the policy's `can_unlock` (in the whiteboard app: `manage`). If the file has changed since it was opened, the server first reads it again; if its content is now complete, the previous rule applies and nothing needs unlocking. Otherwise it copies the file to `backups/locked/`; if the copy fails, or no content has been read yet (`missing`, `unreadable`), the board stays read-only and nothing is sent. Otherwise the server sends `{"t":"locked","board":…,"locked":null}` to every connection showing the board. The board ID and `epoch` are unchanged, so clients keep their view and undo history.
 
 ## Error handling
 
@@ -422,6 +499,7 @@ Every inksync connection has an identity (`Principal`: `id`, `local`, `address`,
 | Method | Used for |
 | --- | --- |
 | `can_open`, `can_create`, `create_limit` | Opening and creating boards (`hello`, `open`, and an `op` for a board other than the current one) |
+| `can_deliver_late` | Late ink for a board that `can_open` refuses, asked only if the device opened it within 30 days (see [Operations](#operations)) |
 | `can_write` | `add`, `restore`, `remove`, `mask`, `live` |
 | `can_clear` | `clear` |
 | `can_edit_meta`, `protected_data_keys` | `meta` |
@@ -507,8 +585,14 @@ The role (`mac` or `ipad`) selects the interface layout.
 | GET | `/sketch` | — | The sketch page; see [sketch.md](sketch.md). |
 | POST | `/api/sketch` | `manage` | Start or continue a sketch: when there is no sketch board `sketch`, create a blank temporary board, and switch following connections to it. Response: `{"board": <meta>, "id": "sketch"}`. |
 | DELETE | `/api/sketch` | `manage` | End the sketch: discard the sketch board; following connections still on it return to the current board, other connections receive `deleted`. Response: `{"ended": <boolean>}`. |
+| POST | `/api/feedback?client=<client>` | connected device | Submit a feedback report. See [Feedback](#feedback). |
+| GET | `/api/feedback` | this Mac | Reports that have not been delivered yet |
+| GET | `/api/feedback/{id}?client=<client>` | connected device | State of one report |
+| GET | `/api/feedback/log?client=<client>` | connected device | The last 30 minutes of the Mac log, as text |
+| POST | `/api/feedback/screen` | this Mac | Picture of the Mac window |
+| POST | `/api/feedback/login` | this Mac | Start a GitHub login |
 
-A missing permission returns `403`.
+A missing permission returns `403`. "This Mac" means that no permission opens the endpoint to other devices. "Connected device" means that `client` is the client ID of a WebSocket connection that is open now and comes from the same address; requests from this Mac are always accepted.
 
 ### Endpoint details
 
@@ -520,13 +604,32 @@ A missing permission returns `403`.
 | `POST /api/doc/stage` | Same body rules and errors as `POST /api/doc`. Response: `{"stage", "name", "type", "total", "pages"}`: `total` is the page count of the PDF, `pages` the `[width, height]` of the first 5000 pages. Staged files live in `docs/staging/`, are dropped after an hour without a board, and are cleared when the server starts. |
 | `POST /api/doc/stage/{stage}` | Body: `{"pages": [original page indexes from 0], "blanks": bool, "folder": "…"}`. With `blanks`, every chosen page is followed by a blank page of the same size. At most 400 board pages. `400` when the stage is unknown or expired, or the pages are bad. Response: `{"board": <meta>}`; the server then sends `switch` to every following connection. |
 | `POST /api/board/{board}/pages` | Body: `{"action": "insert-after" \| "insert-before" \| "delete", "page": <board page index>}`. A blank page takes the size of the page it is inserted next to; `delete` only deletes blank pages and drops their ink. Later strokes move by the page height plus the gap. The board's meta and strokes are replaced with a new `epoch`, so every connection on the board gets `open` with `reply: "switch"` and clears its undo history. `400` for a bad action or page, at the 400-page limit, or on a board that is not a document board. Response: `{"board": <meta>}`. |
-| `GET /api/doc/{board}/{page}` | `w` defaults to 1200 and is clamped to 160–2600. PDF pages and opaque images return JPEG (quality 82); images with transparency return PNG. `ETag` is `"<board>-<page>-<width>"`; a matching `If-None-Match` returns `304`. `Cache-Control: private, max-age=31536000, immutable`, because the original never changes. `404` if the board is not a document board, the original is missing, or the page is out of range. |
+| `GET /api/doc/{board}/{page}` | `w` defaults to 1200 and is clamped to 160–2600. PDF pages and opaque images return JPEG (quality 82); images with transparency return PNG. `v` is the version of the drawing (`DOC_RENDER` in `whiteboard/models.py`) and is not read. `ETag` is `"<board>-<page>-<width>-<version>"`; a matching `If-None-Match` returns `304`. `Cache-Control: private, max-age=31536000, immutable`, because the original never changes and a new version changes the address. `404` if the board is not a document board, the original is missing, or the page is out of range. |
 | `GET /api/export/{board}` | Without `format`: document boards only (`404` otherwise). `Content-Type: application/octet-stream`, `Content-Disposition: attachment; filename*=UTF-8''<name>`, `Cache-Control: no-store`. File name: `<original name>-批注<ext>`. |
 | `POST /api/recording` | Saved as `recordings/<YYYYmmdd-HHMMSS>[-<name>].json`; `name` keeps letters, digits, `-` and `_`, up to 40 characters. Response: `{"ok": true, "path": ..., "events": <count>}`. |
 
 - The `src` of page image layers contains `{w}`, and the front end requests only the widths 640, 1024, 1600 and 2400 (see [format.md](format.md#meta-fields)), so the browser cache stays valid for a long time.
-- At most 2 pages render at the same time (`server.RENDER_LIMIT`). All pdfium calls are serialized by one lock (`docs._PDFIUM_LOCK`), because pdfium is not thread-safe and concurrent calls crash the process.
+- In messages to pages (`board`, `meta` operations), the server adds `&v=<version>` to the page image addresses of PDF boards, so that every device fetches new images after an update that draws pages differently. The version is not in board files, in the `boards` list or in responses of the HTTP API; the server removes it from `layers` that a client sends. 1.0.x pages build the address themselves, without `v`.
+- At most 2 pages of one original render at the same time (`RENDER_LIMIT`), and at most 4 pages of all originals together (`RENDER_TOTAL`, both in `whiteboard/routes/docs.py`).
+- pdfium runs only in child processes (`whiteboard/docworker.py`), which `whiteboard/docproc.py` starts and supervises, so a damaged PDF cannot make the application quit. pdfium is not thread-safe: in each child process a single thread calls it, one request at a time. Normally there is one child process; another one starts when it has been busy for more than 1 second while other calls are waiting, up to 3. Calls for the same page run one after another, and one original uses at most 2 child processes. A child process that has been idle for 10 minutes exits. A child process that exited or was ended by the system while idle is replaced, and the call waiting for it completes normally.
+- One step may take 90 seconds (300 seconds for an export, 10 seconds for measuring text sizes); the time starts again with each page. A child process may use half of the physical memory, but at least 1.5 GB and at most 3 GB. Exceeding either limit ends the child process. The log records the file, the page and the reason.
+  - Crash: the page is retried once at once in a new process; after two failures it is not tried again until the application restarts or the file changes.
+  - Memory limit: after two failures, the same page is not tried again at the same or a higher resolution. Lower resolutions are not affected.
+  - Time limit while displaying a page: the page is tried again after 1 minute, then after 4 and 16 minutes, and at most 1 hour; a successful rendering starts the count again. After 3 pages of one original have exceeded the limit, the limit for displaying its pages is 15 seconds for 5 minutes, or until one of its pages renders. Exports and text size measurements that take too long do not count, and the shorter limit does not apply to them.
+  - On failure, `GET /api/doc/{board}/{page}` returns `404`, and import and export return `400`. The body names the page: `PDF 第 N 页读不出来，可能已损坏` for a crash, `PDF 第 N 页太复杂，没有在时限内画完，可以过一会儿再试` for the time limit, and `PDF 第 N 页要用的内存太多，可以换低一些的清晰度再试` for the memory limit in a PNG export.
 - The page triggers downloads with an `<a download>` link, never by assigning `location.href`. In the iPad shell (WKWebView), assigning `location.href` navigates away and closes the WebSocket; see [ipad-shell.md](ipad-shell.md).
+
+### Feedback
+
+Implemented in `whiteboard/routes/feedback.py`, `whiteboard/feedback.py` (storage and retries) and `whiteboard/ghsend.py` (delivery with the `gh` that is logged in on the Mac).
+
+- `POST /api/feedback`: the body is `multipart/form-data` with `meta` (JSON) and optionally `screen` (PNG, at most 20 MB). `meta` has `id` (8–64 letters, digits and `-`, made by the page once per report), `text` (at most 20,000 characters), `log` (`false` leaves the log out), `device` (`model`, `os`, `shell`, all optional strings) and, for a report written while offline, `submitted_at` and `sent_at` (milliseconds on the device's own clock, always together). The log covers the 30 minutes before the report was submitted. The response, `{"id", "state"}`, is sent once the report is on disk. Submitting the same `id` again changes nothing and returns the current state. Errors: `400`, `413`, and `{"error": …}` with `507` (`full`), `500` (`unwritable`) or `429` (`too-many`) when the report was not stored.
+- `state` is `sending`, `network` (waiting for the network or for GitHub), `login` (waiting for a GitHub login) or `sent`.
+- `GET /api/feedback` returns `{"items": [{"id", "state", "title", "source", "submitted_at"}]}`, oldest first. `title` is the first line of the text; `source` is `mac`, `ipad` or `browser`.
+- `GET /api/feedback/{id}` returns `{"id", "state"}`, or `404` for an unknown report.
+- `GET /api/feedback/log` also takes `model`, `os` and `shell`. The text starts with the version, device and a summary of the board, then an empty line.
+- `POST /api/feedback/screen` returns a PNG, or `204` when there is no window to capture.
+- `POST /api/feedback/login` returns `{"code", "url"}`: the one-time code and the page where the user enters it. While a login is waiting, it returns the same code. `503` with `{"error": "no-gh"}` or `{"error": "network"}` if the login cannot start.
 
 ### Paged export
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import shutil
+import time
 
 import ink
 import pytest
@@ -16,9 +17,7 @@ from ink import CLEAR, add, by_id, mask, remove, rename, restore, stroke, text, 
 from seams import Events
 
 B = "b1"
-CID_ONCE = "033 的 A9 剩下的：服务端不按 cid 去重，同一条再送来一次就再做一次（034 第 11 条）"
 VALUES = "034 同步内核「只传值，不给活对象」：交出去的就是内存里那一份（第 11 条）"
-WHOLE = "033 的 A17、034 同步内核「整条接受或整条拒绝」：不合法的几笔悄悄丢掉，其余照收（第 11 条）"
 
 
 def todo(reason):
@@ -195,7 +194,6 @@ def test_the_same_op_sent_twice_in_a_row_changes_nothing_more(adapter, tmp_path,
     run(scenario())
 
 
-@todo(CID_ONCE)
 @pytest.mark.parametrize("name, op, between", RESENT)
 def test_an_op_resent_later_does_not_undo_what_others_did_since(adapter, tmp_path, name, op, between):
     async def scenario():
@@ -211,7 +209,6 @@ def test_an_op_resent_later_does_not_undo_what_others_did_since(adapter, tmp_pat
     run(scenario())
 
 
-@todo("033 的 A9 剩下的：做过哪些 cid 没和内容一起存盘，重开之后不认得（034 第 11 条）")
 def test_a_cid_is_still_known_after_the_program_restarts(adapter, tmp_path):
     async def scenario():
         kernel = await opened(adapter, tmp_path, stroke("a"))
@@ -232,6 +229,11 @@ def test_a_cid_is_still_known_after_the_program_restarts(adapter, tmp_path):
 
 BAD = stroke("bad")
 BAD["p"] = [0.0, float("nan"), 1.0]
+
+
+def at(where):
+    """写在很远的地方的一笔。"""
+    return {**stroke("far"), "p": [where, 0.0, 1.0, where, 9.0, 1.0]}
 
 
 async def all_or_nothing(kernel, op, landed):
@@ -256,6 +258,14 @@ async def all_or_nothing(kernel, op, landed):
         "不是操作",
         {"op": "meta", "meta": {"name": "新名字", "layers": [{"src": "http://elsewhere/x.png", "width": 5}]}},
         {"op": "meta", "meta": {"name": "新名字", "data": "不是对象"}},
+        add(at(1e19)),
+        add(at(-2e15)),
+        update({**at(1e19), "id": "a"}),
+        add({**text("far", "远"), "p": [1e19, 0, 0, 1e19, 9, 0]}),
+        add({**stroke("rubbed"), "m": [[5, 0, 0, 1e19, 0]]}),
+        mask("a", [5, 0, 0, 1e19, 0]),
+        {"op": "mask", "masks": [{"id": "a", "m": [[5, 0, 0, 9, 9]]}, {"id": "a", "m": [[5, 0]]}]},
+        {"op": "mask", "masks": [{"id": "a", "m": [[5, 0, 0, 9, 9], [-1, 0, 0, 9, 9]]}]},
     ],
 )
 def test_an_invalid_op_is_refused_and_changes_nothing(adapter, tmp_path, op):
@@ -270,14 +280,27 @@ def test_an_invalid_op_is_refused_and_changes_nothing(adapter, tmp_path, op):
     run(scenario())
 
 
-@todo(WHOLE)
+def test_ink_very_far_away_is_kept_exactly(adapter, tmp_path):
+    """上限只挡到不了的地方：再远一点，页面分不清相邻的格子会卡死，文件也读不回来（033 的 B5）。"""
+
+    async def scenario():
+        kernel = await opened(adapter, tmp_path, at(1e15), {**at(-123456789.125), "id": "near"})
+        await kernel.close()
+        again = adapter.open_kernel(tmp_path)
+        strokes = by_id((await again.open(B)).strokes)
+        await again.close()
+        assert strokes["far"]["p"][0] == 1e15 and strokes["near"]["p"][0] == -123456789.125
+
+    run(scenario())
+
+
 @pytest.mark.parametrize(
     "op, landed",
     [
         (add(stroke("new"), BAD), lambda strokes: {"new", "bad"} <= set(strokes)),
         (restore(stroke("new", n=5), {**BAD, "n": 6}), lambda strokes: {"new", "bad"} <= set(strokes)),
         (update(stroke("a", 100), {**BAD, "id": "b"}), lambda strokes: strokes["b"]["p"] == BAD["p"]),
-        (update(stroke("a", 100), text("b", "字" * 20001)), lambda strokes: "x" in strokes["b"]),
+        (update(stroke("a", 100), text("b", "字" * 200_001)), lambda strokes: "x" in strokes["b"]),
     ],
     ids=["add", "restore", "update", "text-too-long"],
 )
@@ -291,7 +314,6 @@ def test_one_bad_stroke_in_an_op_is_not_dropped_on_the_quiet(adapter, tmp_path, 
 MANY = [stroke(f"s{i}", i) for i in range(5001)]
 
 
-@todo("033 的 A3：一条操作里超过 2000 笔（删除是 5000）的部分悄悄截掉")
 @pytest.mark.parametrize("kind", ["add", "update", "mask", "remove"])
 def test_an_op_on_thousands_of_strokes_is_not_cut_short(adapter, tmp_path, kind):
     async def scenario():
@@ -364,10 +386,11 @@ def test_saved_is_only_said_for_what_is_on_the_disk_at_that_moment(adapter, tmp_
                 copies.append((seq, shutil.copytree(data, tmp_path / f"copy{len(copies)}")))
 
         kernel.on("saved", saved)
-        sent = 0
-        while len(copies) < 8 and sent < 3000:
+        sent, give_up = 0, time.monotonic() + 20  # 按时间等，不按笔数：慢的磁盘上写完三千笔也存不了八次
+        while len(copies) < 8 and time.monotonic() < give_up:
             sent += 1
             await kernel.apply(B, f"c{sent}", add(stroke(f"s{sent}", sent)))
+            await asyncio.sleep(0.001)
         await kernel.close()
         assert len(copies) == 8, "自动保存一直没有发生"
         for seq, copied in copies:
@@ -543,6 +566,7 @@ def test_the_list_and_the_board_agree_after_a_power_cut(adapter, tmp_path, quiet
         inside = (await again.open(B)).meta
         await again.close()
         assert (listed["name"], listed["data"]) == (inside["name"], inside["data"])
+        assert (inside["name"], inside["data"]) == ("新名字", {"folder": "数学"})
 
     run(scenario())
 
@@ -570,7 +594,7 @@ def test_replacing_a_board_starts_a_new_epoch(adapter, tmp_path):
 
 @pytest.mark.parametrize(
     "bad",
-    [{"canvas": {"mode": "fixed", "width": -1, "height": 5}}, pytest.param({"stroke": BAD}, marks=todo(WHOLE))],
+    [{"canvas": {"mode": "fixed", "width": -1, "height": 5}}, {"stroke": BAD}],
     ids=["canvas", "stroke"],
 )
 def test_replacing_with_something_invalid_changes_nothing(adapter, tmp_path, bad):
@@ -584,5 +608,47 @@ def test_replacing_with_something_invalid_changes_nothing(adapter, tmp_path, bad
         after = await content(kernel)
         await kernel.close()
         assert done is None and after == before
+
+    run(scenario())
+
+
+@pytest.mark.parametrize("way", ["edit_meta", "op"])
+def test_renaming_while_a_save_is_going_on_is_saved_right_after(adapter, tmp_path, way):
+    """上一次保存还没写完时又改了名字：写完接着就存，不等自动保存。那之前断电的话，改的名字就没了。"""
+
+    async def scenario():
+        kernel = await opened(adapter, tmp_path, stroke("a", points=60_000))  # 存一次要一会儿
+        events = Events.of(kernel)
+        for name in ("一", "二", "三"):
+            if way == "op":
+                assert (await kernel.apply(B, name, rename(name))).status == "applied"
+            else:
+                assert await kernel.edit_meta(B, {"name": name})
+            assert not events.named("saved"), "这一次存得太快，没有测到存到一半时改名"
+        last = (await kernel.snapshot(B)).seq
+        while events.saved_seq(B) < last:
+            await asyncio.sleep(0.002)
+        await kernel.crash()
+        again = adapter.open_kernel(tmp_path)
+        assert (await again.open(B)).meta["name"] == "三"
+        await again.close()
+
+    run(scenario())
+
+
+def test_a_board_replaced_whole_is_on_the_disk_without_waiting(adapter, tmp_path):
+    """文档板插了一页、马上断电：重开后页和挪过的笔迹都在，不等自动保存。"""
+
+    async def scenario():
+        kernel = await opened(adapter, tmp_path, stroke("a"))
+        assert await kernel.flush() == {}
+        canvas = {"mode": "fixed", "width": 800.0, "height": 1224.0}
+        now = await kernel.snapshot(B)
+        assert await kernel.replace(B, {**now.meta, "canvas": canvas}, [stroke("a", 500, n=0)])
+        await kernel.crash()
+        again = adapter.open_kernel(tmp_path)
+        after = await again.open(B)
+        await again.close()
+        assert after.meta["canvas"] == canvas and [one["p"][0] for one in after.strokes] == [500.0]
 
     run(scenario())

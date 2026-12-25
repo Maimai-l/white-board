@@ -8,8 +8,15 @@ python run.py --port 9000 --data-dir ~/Documents/白板
 
 from __future__ import annotations
 
-import argparse
 import sys
+
+if __name__ == "__main__" and "--pdf-worker" in sys.argv[1:2]:
+    # 应用自己开的子进程，专门读 PDF（whiteboard/docworker.py）：不加载应用的其余部分，不会返回
+    from whiteboard import docworker
+
+    docworker.main()
+
+import argparse
 
 from whiteboard import __version__, resources
 from whiteboard.config import Config
@@ -69,11 +76,25 @@ def main(argv: list[str] | None = None) -> int:
     bonjour = False if args.no_bonjour else None
 
     if args.headless:
+        from whiteboard import startup
         from whiteboard.netinfo import candidate_urls
         from whiteboard.runner import ServerThread
 
         server = ServerThread(config, advertise=advertise, bonjour=bonjour)
-        server.start()
+        server.begin()
+        try:
+            if not server.ready_within(1.0) and server.backing_up_after(1.0):
+                print("换了版本，正在备份白板…", flush=True)
+            server.start()
+        except KeyboardInterrupt:
+            print("\n正在停止…")
+            server.stop()
+            return 130
+        except Exception as exc:  # noqa: BLE001 - 不管什么原因，都说清楚
+            print("白板无法启动\n" + startup.explain("run.main", exc), file=sys.stderr)
+            return 1
+        for notice in server.notices:
+            print(notice, file=sys.stderr)
         print("白板服务已启动：")
         for url in candidate_urls(server.port):
             print(f"  {url}")
@@ -88,7 +109,7 @@ def main(argv: list[str] | None = None) -> int:
         except KeyboardInterrupt:
             print("\n正在保存白板…")
         finally:
-            server.save_now()
+            server.try_save("run.main：退出之前")
             server.stop()
         return 0
 

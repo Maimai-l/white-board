@@ -1,10 +1,10 @@
-// 形状识别（第一版只认直线）：一笔写完、笔尖停住约半秒，这一笔变成起点到终点的直线。
+// 形状识别里最先要回答的两件事：笔尖停住了没有，这一笔像不像直线。其余图形见 shape-fit.js。
 //
 // 这里只有纯计算，不碰事件和画布，node 里能直接测（tests/js/shape.test.mjs）。
-// 什么时候调用、变直之后怎么显示和同步，见 input.js 的 notePause / endDraw。
+// 什么时候调用、变规整之后怎么显示和同步，见 input-shape.js。
 //
-// 手感对齐 iPad 自带的「画完停住」：停顿是笔还按在屏幕上时判定的，停够了当场变直，
-// 之后不抬笔接着移动，直线的终点跟着笔走；抬笔时才提交。
+// 手感对齐 iPad 自带的「画完停住」：停顿是笔还按在屏幕上时判定的，停够了当场变规整，
+// 之后不抬笔接着移动就是拖它；抬笔时才提交。
 
 // 停多久算「停住」。iPad 备忘录里大约也是半秒；再短，写字中途稍一迟疑就会误触发。
 export const PAUSE_MS = 500;
@@ -22,6 +22,16 @@ export const LINE_SLACK_PX = 4;
 // 笔迹总长最多是起止距离的多少倍。挡掉沿一条线来回涂的那种：每一点都离连线很近，
 // 但不是一条线。手画直线的抖动只多出几个百分点。
 export const LINE_DETOUR = 1.25;
+// 故意画的波浪（着重线、近似号）离连线也很近，看的是在两侧来回几次：起伏明显的来回 3 次就算，
+// 起伏小的要 5 次。手抖也会来回，但又小又少。起伏按连线长度的比例，另有屏幕像素的下限。
+export const WAVES = [
+  { swing: 0.06, minPx: 8, turns: 3 },
+  { swing: 0.024, minPx: 6, turns: 5 },
+];
+
+// 一条线中间不会突然拐弯：大括号的尖、长线末尾很小的箭头，离连线都很近，拉直了就把它们抹掉了。
+// 每走 ``step``（连线长度的比例，另有屏幕像素的上下限）看一次方向，一下转过 ``turn`` 以上就不是线。
+export const LINE_BEND = { step: 0.05, minPx: 8, maxPx: 10, turn: Math.PI / 4 };
 
 /**
  * 跟踪笔尖是不是停住了。
@@ -68,6 +78,44 @@ export class PauseTracker {
   }
 }
 
+/** 一串离连线的距离（带正负）来回变向几次；变化不超过 ``swing`` 的当成手抖，不算。 */
+function countTurns(offsets, swing) {
+  let turns = 0;
+  let direction = 0;
+  let extreme = 0; // 起点就在连线上
+  for (const offset of offsets) {
+    const moved = offset - extreme;
+    if (!direction) {
+      if (Math.abs(moved) <= swing / 2) continue;
+      direction = Math.sign(moved);
+      extreme = offset;
+    } else if (moved * direction > 0) {
+      extreme = offset;
+    } else if (Math.abs(moved) > swing) {
+      turns++;
+      direction = -direction;
+      extreme = offset;
+    }
+  }
+  return turns;
+}
+
+/** 走着走着突然拐了弯没有，见 LINE_BEND。最后不到一步的那一截不看：停住时笔尖会晃。 */
+function bends(points, count, step) {
+  let [x, y] = points;
+  let dx = 0;
+  let dy = 0;
+  for (let i = 1; i < count; i++) {
+    const ex = points[i * 3] - x;
+    const ey = points[i * 3 + 1] - y;
+    const d = Math.hypot(ex, ey);
+    if (d < step) continue;
+    if ((dx * ex + dy * ey) < Math.hypot(dx, dy) * d * Math.cos(LINE_BEND.turn)) return true;
+    [x, y, dx, dy] = [points[i * 3], points[i * 3 + 1], ex, ey];
+  }
+  return false;
+}
+
 /**
  * 这串点（``[x, y, p, ...]``，世界坐标）像不像一条直线。
  *
@@ -86,58 +134,18 @@ export function isLine(points, scale = 1) {
   if (chord * scale < LINE_MIN_PX) return false;
   const limit = Math.max(chord * LINE_TOLERANCE, LINE_SLACK_PX / scale);
   let path = 0;
+  const offsets = [];
   for (let i = 0; i < count; i++) {
     const x = points[i * 3];
     const y = points[i * 3 + 1];
     // 到连线（线段所在直线）的垂直距离；投影落在线段外的部分由总长那一条挡住
-    if (Math.abs((x - x0) * dy - (y - y0) * dx) / chord > limit) return false;
+    const offset = ((x - x0) * dy - (y - y0) * dx) / chord;
+    if (Math.abs(offset) > limit) return false;
+    offsets.push(offset);
     if (i) path += Math.hypot(x - points[i * 3 - 3], y - points[i * 3 - 2]);
   }
-  return path <= chord * LINE_DETOUR;
-}
-
-/**
- * 把一笔拉直：起点、终点不动，中间每个点按它在原笔迹上走过的路程比例摆到连线上，
- * 压感原样保留——拉直的是形状，下笔轻重、起笔收笔的粗细变化都还在。
- *
- * 返回新数组，不改原来的点。
- */
-export function straighten(points) {
-  const count = (points.length / 3) | 0;
-  const out = points.slice(0, count * 3);
-  if (count < 2) return out;
-  let total = 0;
-  for (let i = 1; i < count; i++) {
-    total += Math.hypot(points[i * 3] - points[i * 3 - 3], points[i * 3 + 1] - points[i * 3 - 2]);
-  }
-  if (!(total > 0)) return out;
-  const x0 = points[0];
-  const y0 = points[1];
-  const dx = points[(count - 1) * 3] - x0;
-  const dy = points[(count - 1) * 3 + 1] - y0;
-  let walked = 0;
-  for (let i = 1; i < count - 1; i++) {
-    walked += Math.hypot(points[i * 3] - points[i * 3 - 3], points[i * 3 + 1] - points[i * 3 - 2]);
-    const f = walked / total;
-    out[i * 3] = x0 + dx * f;
-    out[i * 3 + 1] = y0 + dy * f;
-  }
-  return out;
-}
-
-/**
- * 均匀挑出最多 ``max`` 个点（首尾一定在），给实时笔迹用。
- *
- * 变直之后笔还按着、终点跟着笔走，每一帧都要把整条线重发给对端；直线用不着几百个点，
- * 留几十个足够把粗细变化画出来，提交时发的仍是完整的点列。
- */
-export function thinPoints(points, max = 48) {
-  const count = (points.length / 3) | 0;
-  if (count <= max) return points.slice(0, count * 3);
-  const out = [];
-  for (let k = 0; k < max; k++) {
-    const i = Math.round((k * (count - 1)) / (max - 1));
-    out.push(points[i * 3], points[i * 3 + 1], points[i * 3 + 2]);
-  }
-  return out;
+  if (path > chord * LINE_DETOUR) return false;
+  const { step, minPx, maxPx } = LINE_BEND;
+  if (bends(points, count, Math.max(minPx / scale, Math.min(maxPx / scale, chord * step)))) return false;
+  return !WAVES.some(({ swing, minPx, turns }) => countTurns(offsets, Math.max(chord * swing, minPx / scale)) >= turns);
 }

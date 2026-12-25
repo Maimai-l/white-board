@@ -112,7 +112,7 @@ def seen(text):
 
 
 def letters(text):
-    """去掉表情：Mac 上的彩色表情没有轮廓，导出是一块空白，取出来不是原来的字。"""
+    """去掉表情：Mac 上没有装 pyobjc 时画不出彩色表情，导出是一块空白，取出来没有它。"""
     return "".join(ch for ch in seen(text) if "\0" < ch <= "\uffff")
 
 

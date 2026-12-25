@@ -10,6 +10,7 @@ import { icon } from "./icons.js";
 import { formatPages, parsePages } from "./page-range.js";
 import { el } from "/inksync/util.js";
 import { leave } from "./motion.js";
+import { openOverlay } from "./overlays.js";
 import { countText, thumbSize } from "./ui-common.js";
 
 // 缩略图宽度（像素，两列）和从服务端要的图宽（高分屏上也清楚）
@@ -101,19 +102,6 @@ export class ImportDialog {
     this.dialog.addEventListener("click", (event) => event.stopPropagation());
     this.scrim = el("div", { class: "scrim export-scrim" }, [this.dialog]);
     this.scrim.addEventListener("click", () => this.finish(false));
-    this.keys = (event) => {
-      if (event.key === "Escape") {
-        event.stopPropagation();
-        event.preventDefault();
-        this.finish(false);
-      } else if (event.key === "Enter" && !this.primary.disabled && event.target !== this.pageField) {
-        event.preventDefault();
-        this.finish(true);
-      } else if (this.desk) {
-        // 和导出对话框一样：后面的白板不收快捷键
-        event.stopPropagation();
-      }
-    };
   }
 
   /** 两列缩略图：图按需加载（浏览器自己的懒加载），页下沿是勾选胶囊和页码。 */
@@ -212,7 +200,17 @@ export class ImportDialog {
 
   open() {
     this.ui.root.append(this.scrim);
-    addEventListener("keydown", this.keys, true);
+    this.uncover = openOverlay({
+      kind: "dialog",
+      node: this.scrim,
+      onEscape: () => this.finish(false),
+      // 回车就是「导入」，在页码框里除外
+      keys: (event) => {
+        if (event.key !== "Enter" || this.primary.disabled || event.target === this.pageField) return false;
+        this.finish(true);
+        return true;
+      },
+    });
     this.refresh();
     this.primary.focus();
     return new Promise((resolve) => {
@@ -222,7 +220,7 @@ export class ImportDialog {
 
   finish(ok) {
     if (!this.resolve) return;
-    removeEventListener("keydown", this.keys, true);
+    this.uncover();
     leave(this.scrim);
     const resolve = this.resolve;
     this.resolve = null;

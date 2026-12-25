@@ -22,8 +22,10 @@ A storage directory holds one space (inksync's `FileStorage`). The whiteboard ap
 ├── spaces/<app name>/           spaces of installed apps, with the same boards/, index.sqlite, space.json
 ├── apps/<app name>/             static files of installed apps; see embed.md
 ├── backups/upgrade/<...>/       data copied after a version change; see [Backups](#backups)
+├── backups/originals/           originals shared by the backups on disks without hard links
 ├── backups/locked/<id>-<time>.wbz   read-only board files copied before unlocking
 ├── recordings/<time>[-<name>].json  input recordings; see recording.md
+├── .last-version                version that last opened the directory; see [Backups](#backups)
 ├── .lock                        process ID and host name of the process that has the directory open
 └── index.v1.json                the 1.0.x index, renamed after migration and no longer read or written
 ```
@@ -52,10 +54,26 @@ A storage directory is open in one process at a time. The process holds an exclu
 
 A board file can change while the application runs, for example when a sync service replaces it or a backup is restored. Before replacing a file, `FileStorage` compares it with the version it last read or wrote. Only the content counts; a changed modification time alone is ignored.
 
-- Saving a board: the outside version is first stored as a new board named `<name> 在别处改过的版本 <MM-DD HH:MM>` (“version changed elsewhere”, with the modification time of that file). If it cannot be stored, nothing is written and the save is retried. A version that cannot be parsed is stored byte for byte. If the file changes again within 10 minutes, the new version is merged into the same board: the strokes of both are kept, and a stroke present in both takes the later form. A separate board is stored instead when that board has been opened or edited, when the metadata differs, or when text would be lost.
-- Renaming or filing a board that is not open: only the changed fields are applied to the metadata now in the file.
+- Saving a board: the outside version is first stored as a new board named `<name> 在别处改过的版本 <MM-DD HH:MM>` (“version changed elsewhere”, with the modification time of that file). If it cannot be stored, nothing is written and the save is retried. A version that cannot be parsed is stored byte for byte. Nothing is stored if the outside version is one that the current content continues from and every stroke and image in it is still present. If the file changes again within 10 minutes, the new version is merged into the same board: the strokes of both are kept, and a stroke present in both takes the later form. A separate board is stored instead when that board has been opened or edited, when the metadata differs, or when text would be lost.
+- Renaming or filing a board that is not open: only the changed fields are applied to the metadata now in the file. If the file is missing, nothing is changed.
 - Deleting a board permanently: the outside version is stored as a new board first. A file that cannot be read is moved to `backups/locked/`. For boards in the trash, the metadata is read again whenever the board list is built, so a board restored on another computer is not deleted when its time is up.
+- A board is open without unsaved changes and its file is replaced: this is noticed within seconds, and also checked before the board leaves memory and before the application quits. [Version numbers](#version-numbers), not times, decide which one is newer.
+  - The file continues from the content in memory: it is left alone. So is a file whose order cannot be determined but which has every stroke in memory, the same canvas and the same image layers.
+  - The file is an older version that the content in memory continues from: the content in memory is written back. If the older version has strokes that are no longer present, it is stored as a new board. This happens at most 3 times while the board stays open, then again at the next change, release or quit.
+  - The order cannot be determined: the file is left alone and the content in memory is stored as a new board, named as above. The same applies if the file still cannot be parsed when the application quits.
+  - When the file is left alone, devices showing the board keep showing the previous content until it is opened again. If someone writes on it before that, the save follows the first rule.
+  - A missing file is not written again; the content stays in memory until the file returns or the application quits.
+- A board is open read-only and its file returns or becomes readable: it is read again within seconds, and the devices showing it receive the new content.
+- An entry named like a board that is not a regular file, such as a pipe, is skipped and never read.
 - `space.json`: the file is read again, and only the key being set is changed. A file that cannot be read (for example, not downloaded yet) is left alone: changes stay in memory and are merged into the file once it can be read; if that never happens before the application quits, they are lost and the log names the keys. A file whose content is damaged is renamed to `space.unreadable-<time>.json` before a new one is written.
+
+### Version numbers
+
+Every write of a board file creates a version number, including changes without an operation ID such as renaming, filing or inserting pages. It consists of `@`, a digest of the content (8 characters) and 4 random characters, all from `A–Z a–z 0–9 - _`. The digest is the BLAKE2b hash (6 bytes, base64url) of the JSON text without `cids`.
+
+Version numbers are stored in `cids` after the operation IDs, oldest first, at most 1000. They name the versions this content continues from; the last one belongs to the file itself. If the last number does not match the digest (version 1.3.1 changed the file; it keeps these numbers as they are), or the file has none, the number of the file is the digest alone, and a file written after it records that number.
+
+When a version from another program or computer has been stored separately, its numbers are added to the newly written file, which marks those versions as handled. If neither file has version numbers, operation IDs decide: a file whose operation IDs are the beginning of the other's, and whose `updated` is not later, is the older version.
 
 ## Index (`index.sqlite`)
 
@@ -139,6 +157,7 @@ A `.wbz` file contains the result of `zlib.compress(json_utf8, 6)` applied to th
 | `v` | integer | File format version: 3 when the board has text boxes, otherwise 2. See [File version and incomplete reads](#file-version-and-incomplete-reads). |
 | `meta` | object | Board metadata. See [meta fields](#meta-fields). |
 | `strokes` | array | Strokes. See [Stroke fields](#stroke-fields). |
+| `cids` | array of strings | Optional. IDs of the operations most recently accepted on this board, at most 5000, newest last, followed by version numbers (see [Version numbers](#version-numbers)). The operation IDs identify an operation that is sent again; see [protocol.md](protocol.md#operation-rules). Saved in the same write as `strokes`. Not written for a new board that has accepted no operation, and removed when a board is duplicated, imported or exported as `.wbz`. Version 1.3 and earlier ignore it and leave it out when they save changed content. |
 
 ### meta fields
 
@@ -154,6 +173,7 @@ A `.wbz` file contains the result of `zlib.compress(json_utf8, 6)` applied to th
 | `background` | object | `pattern`: `blank`, `grid`, `lines` or `dots` (`grid` if invalid); `paper`: optional paper color `#rrggbb`. |
 | `layers` | array | Image layers, at most 1000, drawn in order. Each is `{src, x, y, width, height?, z?, sheet?}`: `src` is a same-origin path (starting with a single `/`, without `..`, `\` or a scheme), at most 512 characters, and may contain `{w}` (replaced by 640, 1024, 1600 or 2400 according to the displayed width); `x`, `y`, `width`, `height` are in board coordinates; without `height` the image's aspect ratio is used; `z: "above"` draws the layer above the ink; `sheet: true` draws it as a page with a shadow, and then `src` may be omitted: a blank sheet showing the board's background pattern. If any item is invalid, the whole array is treated as empty. |
 | `data` | object | The host's own fields, at most 16 KB as JSON. The whiteboard app uses `folder` (folder), `doc` (document board original; see [Document boards](#document-boards)) and `trashed` (see [Trash](#trash)); boards created by an app in 1.0.1 also have `app`. |
+| `moves` | array | Present only after pages were inserted into or deleted from a document board; the last 40 changes. Each is `{from, to, at, dy}`: ink whose center is below `at` moved by `dy`; `from` and `to` name the layout before and after (random; `"0"` is the original layout). It is used to place ink written offline on its original page; see [protocol.md](protocol.md#moving-the-whole-content). If the entries are invalid or do not form a chain, the whole array is ignored. Versions 1.3 and earlier ignore it and drop it when they write the file. |
 
 ### Stroke fields
 
@@ -188,11 +208,12 @@ A text box is stored as a stroke with `tool` set to `text`, so stacking order, a
 | --- | --- | --- |
 | `id`, `color`, `n`, `dev` | | Same as for strokes. `color` is the text color. |
 | `p` | points | Exactly two points: the box's top-left and bottom-right corners `[x0, y0, 0, x1, y1, 0]`. Corners are put in order, and the box is at least 1 unit wide and high. The text never gets clipped: when it needs more room the box is drawn taller than `y1`. |
-| `x` | string | The text, at most 20000 characters (counted as Unicode code points). `\n` is a line break; `\r\n` and `\r` become `\n`. An unpaired surrogate (half an emoji) becomes `U+FFFD`. |
+| `x` | string | The text, at most 200000 characters (counted as Unicode code points). Typing in one box stops at 20000; text merged from several devices can be longer. `\n` is a line break; `\r\n` and `\r` become `\n`. An unpaired surrogate (half an emoji) becomes `U+FFFD`. |
 | `fs` | number | Font size in world units, clamped to 1–4000. Default 18. |
+| `lh` | number | Optional. Line spacing: the distance between the baselines of two rows, in world units, 1–20000. Without it, or when it is smaller than `fs`, the spacing is 1.4 times `fs`; a value smaller than `fs` stays stored and applies again once the font size is reduced. Text typed on a row of answer lines of a PDF uses the spacing of those lines. What a row has beyond 1.4 times `fs` is split evenly above and below. A value that is not a number or out of range is dropped, not clamped. |
 | `b` | integer array | Optional. Bold ranges `[start, end, ...]` as [offsets](#text-offsets) into `x`, increasing and not overlapping. An invalid list is dropped as a whole. |
 | `br` | integer array | Optional. Where lines wrap automatically, as increasing [offsets](#text-offsets) into `x`, computed by the last device that laid the text out. Export follows these breaks so the page matches the screen. An invalid list is dropped. |
-| `aw` | 1 | Optional. Auto width: text started with a click. It wraps only at `\n`, the box is as wide as the longest line, and `br` is not stored. Dragging a side handle turns it into a fixed-width box. |
+| `aw` | 1 | Optional. Auto width: text started with a click. It wraps only at `\n`, the box is as wide as the longest line, and `br` is not stored. Dragging a side handle turns it into a fixed-width box. So does the web app when the text reaches the right edge of a page: it is stored without `aw`, with that width and `br`, and gets `aw` back once it fits on one line again. |
 | `w`, `m`, `cut` | | Not used. `w` is stored as 1. |
 
 ```jsonc
@@ -213,17 +234,22 @@ An offset inside an emoji counts as the offset before that emoji, both on screen
 
 ## Stroke outline
 
-Each stroke is rendered as one filled closed outline generated by perfect-freehand from the stroke's points, width and pressure.
+Each stroke is a filled shape computed from its points, width and pressure. The shapes follow Apple's PencilKit pens; `tools/pencilkit` draws both side by side.
+
+| Tool | Nib | Shape |
+| --- | --- | --- |
+| `pen`, `marker` | Round | One closed outline (`strokeOutline`) |
+| `highlighter` | Flat and upright, `w` tall and 0.26 `w` wide | The area the nib sweeps, as convex polygons (`strokeSweep`) |
 
 | Target | Implementation |
 | --- | --- |
-| Screen | `packages/inksync/inksync/web/vendor/perfect-freehand.js` (perfect-freehand 1.2.3, unmodified ESM build), called from `stroke.js` |
-| Export | `whiteboard/freehand.py`, a Python port used by `/api/export/{board_id}` on the server |
+| Screen | `packages/inksync/inksync/web/stroke.js` |
+| Export | `whiteboard/inkpdf.py`, used by `/api/export/{board_id}` on the server |
 
-Both implementations must produce identical outline points. `tests/test_outline_parity.py::test_python_outline_matches_perfect_freehand` compares them point by point with tolerance 1e-9 on recorded strokes.
+Both implementations must produce identical points. `tests/test_outline_parity.py` compares them with each other and with the samples in `tests/fixtures/outlines/samples.json`.
 
 > **Warning**
-> Run `test_python_outline_matches_perfect_freehand` after any change to the vendored perfect-freehand file or to `freehand.py`.
+> Run `tests/test_outline_parity.py` after any change to the outline code in `stroke.js` or `inkpdf.py`.
 
 ### Tool properties
 
@@ -231,19 +257,21 @@ Both implementations must produce identical outline points. `tests/test_outline_
 | --- | --- | --- | --- |
 | `pen` | 1 | 1 | Yes |
 | `marker` | 1 | 2.6 | No |
-| `highlighter` | 0.3 | 6 | No |
+| `highlighter` | 0.3–0.8 | 6 | No |
 
 The width multiplier is applied when the stroke starts; the stored `w` already includes it.
 
+The opacity of the highlighter depends on its colour: 0.8 for light colours, less for dark ones, 0.3 for black (`inkAlpha`, `ink_alpha`). The highlighter is mixed with what is under it by taking the darker colour of the two in each channel (`darken`, PDF `/Darken`), so black writing stays black. On dark paper it takes the lighter one (`lighten`, `/Lighten`). In a board with a PDF each page is treated by its own paper; PDF pages count as light.
+
 ### Pressure and width
 
-The radius at each point comes from the project's own pressure curve, not from perfect-freehand's `thinning`.
+The radius at each point comes from a pressure curve.
 
 ```text
 half   = max(0.3, w / 2)
 force  = p · (1 + KNEE) / (p + KNEE)                        p clamped to 0–1
 radius = half · (FLOOR + (1 − FLOOR) · force^GAMMA)          pen
-radius = half                                                marker, highlighter
+radius = half                                                marker
 ```
 
 | Constant | Value | Defined in |
@@ -254,41 +282,67 @@ radius = half                                                marker, highlighter
 
 The curve is shaped for iPad Safari, which reports pressure in roughly 0.003–0.13 rather than the full 0–1 range. Mouse and finger input have no pressure reading; the input layer converts speed into a pressure value (`input.js` `pressureFor`, `stroke.js` `pressureForFactor`).
 
-### Outline parameters
+### Path
 
-| Parameter | Value | Description |
+Both nibs move along the same path, built from the stored points (`pathOf`, `_path_of`):
+
+1. Points less than `START_NOISE` from the first point are dropped at the start of the stroke.
+2. Every point except the first and the last becomes the weighted average (1:2:1) of itself and its two neighbours, moved by at most `MAX_NUDGE`. The radius is averaged in the same way.
+
+| Constant | Value | Description |
 | --- | --- | --- |
-| `size` | `max(w, 0.6)` | Stroke width |
-| pressure passed in | `radius / w` | With `thinning` = 1 the perfect-freehand radius reduces to `size × pressure`, which equals `radius`. |
-| `thinning` | 1 | Hands width control to the pressure curve above. |
-| `smoothing` | 0.5 | Minimum spacing between outline points is `(size × smoothing)²`. |
-| `streamline` | 0.5 | Smoothing of input positions. |
-| `simulatePressure` | false | Speed is already folded into the pressure value. |
-| `start.cap` / `end.cap` | from `cut` | A cut end has no round cap. See [Cut ends](#cut-ends-cut). |
-| start noise (`START_NOISE`) | 1 world unit | Length discarded at the start of the stroke. |
-| coordinate scale (`INK_SCALE`) | 10 | Coordinates and lengths are multiplied by 10 before the call and divided by 10 afterwards. |
+| `START_NOISE` | 1 world unit | Length discarded at the start of the stroke. |
+| `MAX_NUDGE` | 0.5 world units | Farthest a point moves when smoothed. |
 
-`getStrokePoints` and `getStrokeOutlinePoints` are called separately instead of `getStroke`, so the start-noise length (1 world unit) is independent of the stroke width.
+### Round nib
 
-`INK_SCALE` reduces the effect of perfect-freehand's fixed `END_NOISE_THRESHOLD = 3` to 0.3 world units, so the end of a stroke keeps its outline points and does not narrow before the end cap.
+The outline is the area a circle of the point's radius covers along the path.
+
+- A point whose circle lies inside its neighbour's circle, or that is closer to it than `MIN_SPACING` (0.2 world units, or a tenth of the width for thin pens), is dropped.
+- Each point is offset to both sides by its radius, along the mean direction of the two segments that meet there.
+- Where the path turns by more than `TURN_STEP` (π/12), or where the offset points would run backwards, both segments are offset separately: the outer side gets an arc, the inner side passes through the point itself. Every part of the outline then winds the same way and the nonzero fill leaves no holes.
+- The ends are half circles, or flat where `cut` says so. See [Cut ends](#cut-ends-cut).
+
+### Flat nib
+
+The highlighter's nib is an upright rounded rectangle that does not turn with the pencil.
+
+| Constant | Value | Description |
+| --- | --- | --- |
+| `NIB_THICKNESS` | 0.26 | Width of the nib, as a part of `w`. |
+| `NIB_CORNER` | 0.07 | Radius of its corners, as a part of `w`. |
+| `SWEEP_TOLERANCE` | 1/250 | How far the thinned path may be from the full one, as a part of `w`. |
+| `EVEN_NIB` | 0.25 | Radius of the round nib used for closed shapes, as a part of `w` (see below). |
+| `EVEN_TOLERANCE` | 1/1000 | The same as `SWEEP_TOLERANCE`, for closed shapes. |
+
+Each segment of the path adds the convex hull of the nib at both ends. Where the stroke turns back horizontally a new layer starts and is filled separately, so going over the same place twice is darker, as with a real highlighter.
+
+Shapes made by shape recognition are ordinary strokes, recognized by their points (`drawnShape`, `drawn_shape`): every pressure is the same and some points are repeated, which never happens in handwriting because samples closer than a minimum distance are dropped.
+
+| Points | Drawn as |
+| --- | --- |
+| A point three times in a row (a corner) | One layer, so corners, joints and arrow tips are not darker |
+| Every point except the first and the last at least twice in a row (a closed shape) | One layer, with a round nib of radius 0.25 `w` (`EVEN_NIB`), so that all sides are equally thick |
+
+The rules look at points instead of at whether the ends meet, so a shape that is partly erased keeps its appearance. Pen and marker strokes are not affected.
 
 > **Note**
-> `START_NOISE`, `INK_SCALE`, `OUTLINE_SMOOTHING` and `OUTLINE_STREAMLINE` must have the same values in `stroke.js` and `inkpdf.py`.
+> The constants above must have the same values in `stroke.js` and `inkpdf.py`. `tests/test_docs.py` checks it.
 
 ### Input filtering
 
-The input layer drops samples that would distort the stroke end before the points reach the outline.
+The input layer drops samples that only carry jitter before the points reach the outline.
 
 | Rule | Value | Code |
 | --- | --- | --- |
-| Minimum distance between samples | 1.2 screen pixels **and** 12 % of the stroke half-width | `input.js` `MIN_STEP_PX`, `MIN_STEP_RATIO` |
-| Trailing samples removed at pen lift | Samples within 30 % of the half-width from the last point | `input.js` `TAIL_SETTLE`, `trimSettledTail` |
+| Minimum distance between samples | 1.2 screen pixels | `input.js` `MIN_STEP_PX` |
+| Trailing samples removed at pen lift | Samples within 30 % of the half-width from the last point, at most 1.5 screen pixels | `input.js` `TAIL_SETTLE`, `TAIL_SETTLE_PX`, `trimSettledTail` |
 
 ### Path construction
 
-The outline points form one closed path of quadratic Bézier curves through the midpoints of adjacent points, with each point as the control point.
+The outline points of a round nib form one closed path of quadratic Bézier curves through the midpoints of adjacent points, with each point as the control point.
 
-This is the `Q` + `T` path from the perfect-freehand README; segment *i* uses outline point *i* as its control point, so `stroke.js` calls `quadraticCurveTo` directly (`quadPath`).
+Segment *i* uses outline point *i* as its control point (`quadPath`).
 
 PDF has no quadratic curves. `inkpdf.py` converts each one to an exact cubic:
 
@@ -297,7 +351,7 @@ C1 = P0 + 2/3 · (Q − P0)
 C2 = P2 + 2/3 · (Q − P2)
 ```
 
-Each stroke is filled once with the nonzero rule. A single fill keeps overlapping parts of a semi-transparent highlighter stroke at uniform opacity.
+Pen and marker strokes are filled once with the nonzero rule. A highlighter stroke is filled once per layer.
 
 ## Cut ends (`cut`)
 
@@ -416,6 +470,15 @@ A stroke of 500 points is usually under 2 KB. The code is in `packages/inksync/i
 
 `v` is the file format version. The highest version this release reads is 3 (`inksync.storage.FILE_VERSION`). A board with at least one text box is written as 3; any other board is still written as 2 (`BASE_FILE_VERSION`), so older releases keep opening it normally. Older releases open a version 3 board read-only instead of saving its text boxes as ink. It changes only when the file format changes, not when the application version changes. A file without `v` is read as version 1.
 
+`lh` (line spacing) of text boxes is a later, optional field; `v` stays 3. Measured with the code of 1.3.2:
+
+| Case | Result |
+| --- | --- |
+| 1.3.2 opens a board with `lh` | It opens normally and can be edited. No text is missing, but rows are 1.4 times the font size apart, so on answer lines they are off from the second row on |
+| Only viewed in 1.3.2, then opened in the new version | `lh` is still there |
+| 1.3.2 changes the board and saves it | Every `lh` on that board is lost and all text stays; the new version then also uses 1.4 times |
+| A 1.3.2 page connected to a server of the new version | The page shows 1.4 times. After it edits a box, the server still has its `lh`, and new pages show it as before |
+
 `FileStorage.read_file` reports a board as not fully readable in the following cases:
 
 | `reason` | Condition | Extra field |
@@ -437,6 +500,7 @@ A board that is not fully readable opens as a read-only board.
 - Autosave does not write the file, so the partial content never overwrites the original.
 - Renaming and moving to a folder rewrite only `meta` in the file; the rest of the file, including fields this version does not recognize, is kept. If the file cannot be read, the change fails.
 - 1.0.x reads a file with `v` = 2 as `newer` and opens it read-only, but 1.0.x renaming and filing rewrite `meta` in such files and lose `canvas`, `layers` and `data`. Downgrading from 1.1 to 1.0.x is therefore not supported; restore from `backups/upgrade/` if needed.
+- Version 1.3 treats a text box of more than 20000 characters as an invalid stroke: the board is `partial` and opens read-only, its other content is shown and the file is not changed. If the user chooses to edit it in 1.3 anyway and it is saved, that text box is missing from the new file; the earlier file is in `backups/locked/`. Versions 1.1 and 1.2 treat every board with a text box as `newer`.
 - Selecting the board again reads the file again.
 - A board in the index whose file cannot be read stays in the board list and opens read-only.
 
@@ -454,14 +518,30 @@ The application writes two kinds of backups inside the storage directory.
 
 | Directory | When | Content | Retention |
 | --- | --- | --- | --- |
-| `backups/upgrade/<time>.<ns>_<old>_to_<new>/` | First start after a version change (upgrade or downgrade), before any board is opened | `boards/`, `index.json`, `index.sqlite`, `space.json` and `spaces/` (whichever exist) | Latest 5 |
+| `backups/upgrade/<time>.<ns>_<old>_to_<new>/` | First start after a version change (upgrade or downgrade), before any board is opened | `boards/`, `docs/`, `index.json`, `index.sqlite`, `space.json` and `spaces/` (whichever exist) | Latest 5, plus the first one of each of the last 7 days and the last 8 weeks that have backups |
 | `backups/locked/` | Before a read-only board is unlocked; when a board whose file cannot be read is deleted permanently | The original `.wbz` file | Not pruned |
 
-- `docs/` is not backed up: the application never modifies the originals.
-- `thumbs/` is not backed up: thumbnails are regenerated.
+- `thumbs/` and `apps/` are not backed up: thumbnails are regenerated, apps are installed again. `docs/staging/` is not backed up either.
+- `.wbz` files and originals whose size and modification time match the previous backup are shared with it through hard links. Other files are cloned on APFS. Where cloning is not possible, originals are hard-linked to the files in the storage directory and board files are copied.
+- On a disk without hard links and clones (for example exFAT), every backup holds a full copy of `boards/`, so only the latest 5 are kept, plus the first one of each of the last 3 weeks: 8 at most. Originals are stored once in `backups/originals/`, which all backups share, and each backup lists the ones it uses in `originals.json` (name in `docs/` → name in `backups/originals/`). Files in `backups/originals/` never change: an original with the same name and other content is stored beside it as `<id>~2.<ext>`. A file is deleted when no remaining backup lists it.
+- A finished backup is never changed, only deleted as a whole. The following are always kept: the latest backup with all originals; the one with the most boards (if several have as many, one that lacks no board is preferred, then the latest); and the latest one with at least half as many boards as that. Normally the last two are simply the latest backup. After boards have been deleted, or when the latest backups contain almost no boards, one or two more backups than stated above may remain. Files of 0 bytes do not count as boards.
+- Only size and modification time decide whether a file has changed, not its content. If a file in an earlier backup is damaged but has kept both, later backups share it through a hard link and contain the damaged content. The file in the storage directory is not affected.
 - No upgrade backup is taken when `boards/` is empty.
-- An upgrade backup is first written to `.partial-<name>` and renamed when complete.
-- If the upgrade backup fails, startup continues and the backup is retried at the next start. Exception: a storage directory still in the 1.0.x format (with `index.json` and without `index.sqlite`) must be converted first; then a failed backup stops the start and the reason is shown.
+- `.last-version` in the storage directory holds the version that last opened it. When it is missing (before 1.3.1), `last_version` in the app's configuration is used for the configured directory.
+- When several computers take turns opening one directory with different versions (for example in a synced folder), each version makes one backup: none is made if `last_version` in the app's configuration is already this version and a backup whose name ends in `_to_<this version>` exists.
+- An upgrade backup is first written to `.partial-<name>` and renamed after checking that every file is there. An old backup is renamed to `.deleting-<name>` before it is deleted. Neither is a usable backup. A `.partial-` directory is removed at the next backup if the process that wrote it has ended, or if nothing has changed in it for a day. Directories whose name does not start with a time are never removed.
+- The backup does not count towards the startup time limit; if it takes long, the Mac app first shows a window that says so. Boards come first: `boards/` and the other files are copied if 20 MB remain free afterwards, originals if 200 MB remain. On a disk without hard links, originals also leave room for the boards of all later backups, up to 8. Sizes are rounded up to the allocation unit of the disk (on large exFAT disks a file takes at least 128 KB); a unit above 256 KB reported by the disk is taken as 256 KB. When space is short, old backups that are due are deleted first. If the boards still do not fit, more backups are deleted, oldest first, until they do. None of these extra ones is deleted if that would not be enough, and deletion stops when removing a backup does not noticeably increase the free space. Backups that cannot be deleted, for example because they are locked in Finder, are skipped. Besides the ones listed above, the latest two backups that contain boards and lack none always stay and, on a disk with hard links, the previous one. A disk without hard links therefore needs room for at least three copies of the boards to make a backup at every upgrade, and for one or two more when the additional backups mentioned above are kept. Otherwise nothing is copied and a message states how much free space is needed; with that much free, the next backup succeeds. Originals of a backup that failed do not stay in `backups/originals/`.
+- If the upgrade backup fails, startup continues with a message and the backup is retried at the next start. If only the originals do not fit, the backup is kept without them and a message is shown; the same happens if none of the originals can be read. If single files cannot be read, the others are backed up, a message is shown, and `missing.json` in the backup lists the missing ones. Pipes, sockets and other special files are skipped with a message and are not listed in `missing.json`. Exception: a storage directory still in the 1.0.x format (with `index.json` and without `index.sqlite`) must be converted first; then all boards must be in the backup, otherwise the app does not start and shows the reason.
+
+### Restoring a backup
+
+1. Copy the whole content of the backup into an empty directory.
+2. The document boards need their originals in `docs/`:
+   - The backup has `docs/`: nothing to do, it contains all originals of that time.
+   - The backup has `originals.json`: create `docs/` in the new directory. For each entry `"<name>": "<stored name>"`, copy `backups/originals/<stored name>` from the original storage directory to `docs/<name>`. The two names are the same except for originals that were stored a second time.
+   - The backup has neither: it was written before 1.3.1, or the originals did not fit on the disk or could not be read. Copy `docs/` from the original storage directory or take the originals from another backup; otherwise document boards have no pages.
+3. If the backup has `missing.json`, the files listed there are not in it. Look for them in an earlier backup.
+4. Select the directory as the storage directory in the board settings, or open it with `run.py --data-dir`.
 
 ## Reading 1.0.x files
 
@@ -499,7 +579,7 @@ PDF and PNG files from 导出 (Export) in the interface are generated by the ser
 A document board (beta) is created from a PDF or image; the ink is stored in the `.wbz` file and the original is kept unchanged in `docs/`. A document board's metadata:
 
 - `canvas` is `fixed`, sized to the pages laid out;
-- one `sheet` image layer per page, with `src` `/api/doc/<board id>/<original page>?w={w}`; a blank page's layer has no `src`;
+- one `sheet` image layer per page, with `src` `/api/doc/<board id>/<original page>?w={w}`; a blank page's layer has no `src`. The version that pages see in the address is added when the board is sent (see [protocol.md](protocol.md)) and is never saved;
 - the original's information in `data.doc` (below), and `background.pattern` `blank` (the pattern drawn on blank pages, which board settings can change).
 
 ### data.doc fields
@@ -548,9 +628,12 @@ PDF export appends the ink to each page as a new content stream and leaves the o
 | Page assignment | By the center of the stroke's bounding box. Strokes in the gap between pages go to the nearest page. |
 | Outline | Same outline as the screen, built from every sampled point (no simplification, which would move the outline off the screen's), with `cut` and masks. One nonzero fill per stroke. |
 | Coordinates | Rounded to 1/4 pt integers and scaled back with `cm`. |
-| Opacity | `/ExtGState` entries `/WBa<percent>` with `ca` and `CA`. |
+| Opacity and blending | `/ExtGState` entries with `ca`, `CA` and `BM`: `/WBn<percent>` paints over what is below (`Normal`); the highlighter uses `/WBd<percent>` (`Darken`), or `/WBl<percent>` (`Lighten`) on dark paper. Versions up to 1.3.2 wrote `/WBa<percent>` with only `ca` and `CA`. |
 | Page contents | `/Contents` becomes an array: `q`, original streams, `Q`, ink stream. |
 | Unfinished original content | Whatever the original content leaves open is closed before the ink: `Q`, `ET`, `EMC`, and `n` for a path that is never painted. A surplus `Q` gets a matching `q` in front if nothing is drawn after it. If the end state is uncertain (a surplus `Q` followed by more drawing, an unterminated string, an inline image without a recognizable end, damaged compressed data), the original content is wrapped in a form XObject (`/WBpage`), the page keeps its resources, and the ink follows. Accessibility tags of a wrapped page no longer reach its text. Code: `whiteboard/pagecontent.py`. |
+| Annotations and form fields under the ink | Readers draw annotations above the page contents, so ink in the page contents would be covered. The appearance of each visible annotation that the ink touches (by its rendered shape, not its bounding box) is drawn into the page (`/WBan<object number>`, with `_` added when the page already uses the name) before the ink. Annotations that lie below such an annotation and overlap it by more than 1 pt are drawn too, in the original order; otherwise they would cover it. The annotation stays in the file with an empty appearance and the Hidden flag; one with a note (`/Contents`) or a reply is not hidden. Field values are kept. A form field without an appearance, or in a file with `/NeedAppearances`, gets the appearance that pdfium generates from its value. A form field that the screen does not show (Invisible flag, no AcroForm in the file, no field type, a check box or radio button without a valid `/AS`) is not drawn, only hidden, when the ink touches it. Links, sticky notes, attachments, other annotations without an appearance and all other annotations are unchanged; a reader that draws them itself still draws them above the ink. Code: `whiteboard/annots.py`. |
+| Form fields when only some pages are exported | Pages are copied one by one when some are chosen, or when the board has blank pages or only some pages of the original. The fields on the copied pages are connected again (`whiteboard/formfields.py`): their parents with name, value and font, and the AcroForm with its settings. The fields of other pages, the calculation order (`/CO`) and XFA are left out, because they describe the whole form. |
+| Other pages when only some pages are exported | The file contains nothing from the pages that were not selected, with the exceptions at the end of this row (`whiteboard/pdfpages.py`, `whiteboard/pdfresources.py`). A link to such a page keeps its look and loses its target; a link to a selected page points to the new page; web links do not change. Bookmarks, article threads, the structure tree, attachments of the whole file and private application data are left out. Resources that pages share are reduced to what the selected pages use, also inside form XObjects, patterns, annotation appearances, button icons and the default resources of the form. The on/off state of the layers on the selected pages is kept. Anything that a selected page may use stays, so four cases can leave something of other pages in the file: (1) if a content stream of a selected page cannot be decoded, the shared resources are kept whole, with the images and text of other pages, and the log has a warning; (2) a font that a selected page uses is kept whole, with its characters from other pages; (3) an unused entry stays if no other page lists it, for example an image of a page that was deleted earlier; (4) entries whose resource name contains the bytes 0x80 or 0xFF are always kept, because readers do not agree on where such a name ends. |
 | Compression | Ink stream compressed with Flate (zlib level 6). |
 | Rewrite | Each export writes a new file from the original with `PdfWriter(clone_from=...)`, which keeps only reachable objects. |
 

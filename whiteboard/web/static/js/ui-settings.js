@@ -9,6 +9,7 @@ import { inShell, shellCommand } from "/inksync/shell.js";
 import { macIcon } from "./mac-chrome.js";
 import { closeMenu, dropChromeFocus } from "./ui-menu.js";
 import { leave } from "./motion.js";
+import { openOverlay } from "./overlays.js";
 import { el } from "/inksync/util.js";
 import { reportError } from "/inksync/report.js";
 
@@ -70,19 +71,17 @@ const methods = {
     this.placePanel(state);
     // Mac 顶栏的按钮开着面板时是按下的样子、不出悬停提示，和开着菜单时一样（.tb.open）
     anchor.classList.add(this.touchDevice ? "active" : "open");
-    state.outside = (event) => {
-      if (panel.contains(event.target) || anchor.contains(event.target)) return;
-      this.closePanel();
-    };
-    state.keys = (event) => {
-      if (event.key !== "Escape") return;
-      event.stopPropagation();
-      this.closePanel();
-      dropChromeFocus();
-    };
-    // 面板是在按钮的 click 里打开的，按下已经过去了：马上开始听（见 ui-menu.js）
-    addEventListener("pointerdown", state.outside, true);
-    addEventListener("keydown", state.keys, true);
+    state.dismiss = openOverlay({
+      kind: "panel",
+      node: panel,
+      contains: (target) => panel.contains(target) || anchor.contains(target),
+      onOutside: () => this.closePanel(),
+      onEscape: () => {
+        this.closePanel();
+        dropChromeFocus();
+      },
+      ownFields: true, // 改名框（ui-touch.js）
+    });
   },
 
   placePanel(state) {
@@ -105,7 +104,7 @@ const methods = {
     // 放不下就在面板里滚，离窗口下边留 10 点
     node.style.maxHeight = `calc(100vh - ${top + 10}px)`;
     node.style.transformOrigin = `${box.left + box.width / 2 - left}px top`;
-    // 消息条排在面板左边：面板比消息条低一层（见 app.css 的层级），不让开就会被「iPad 已连接」盖住
+    // 消息条排在面板左边：面板比消息条低一层（见 picker.css 的层级），不让开就会被「iPad 已连接」盖住
     document.documentElement.style.setProperty("--notices-right", `${innerWidth - left + 8}px`);
   },
 
@@ -115,8 +114,7 @@ const methods = {
     // 正在里面改名：先算改完，再关
     if (state.node.contains(document.activeElement)) document.activeElement.blur();
     this.panel = null;
-    removeEventListener("pointerdown", state.outside, true);
-    removeEventListener("keydown", state.keys, true);
+    state.dismiss();
     state.anchor.classList.remove("active", "open");
     document.documentElement.style.removeProperty("--notices-right");
     leave(state.node);
@@ -435,6 +433,9 @@ const methods = {
       const status = this.statusContent();
       sections.push(section("连接", [card(status.children)]));
     }
+    // 触摸设备的在「更多」里（ui-touch.js）
+    const feedback = this.touchDevice && !this.native ? null : this.actions.feedbackRows();
+    if (feedback) sections.push(section("反馈", [feedback]));
     return el("div", { class: "lib-settings" }, sections);
   },
 

@@ -9,47 +9,25 @@
 //   （ui-touch.js）；工具栏是 pkpicker.js 接进来的那条 PencilKit 笔具盘（只给 iPad，
 //   见 isIPad），别的触摸设备用普通工具栏。
 //
-// 白板库、对话框、设置面板各放一个文件，方法装回 UI 上（见文件末尾）。
+// 白板库、对话框、设置面板各放一个文件，方法装回 UI 上（见文件末尾）。除了对话框都是附属模块
+// （parts.js）：没载入时装上替身，入口点了给提示。
 
 import { icon } from "./icons.js";
-import { loadFingerDraw, loadScrubber, loadShapeLines, loadTextTool } from "./boards.js";
-import { loadPicker } from "./pkpicker.js";
+import { loadFingerDraw, loadScrubber, loadShapeLines } from "./boards.js";
 import { inShell } from "/inksync/shell.js";
 import { boardLabel, iconButton } from "./ui-common.js";
 import { barButton, macIcon, penIcon, watchTips } from "./mac-chrome.js";
-import { SelectionStrip, TextStrip } from "./mac-strip.js";
-import { installBoards } from "./ui-boards.js";
 import { installDialogs } from "./ui-dialogs.js";
-import { installSettings } from "./ui-settings.js";
-import { installTouch } from "./ui-touch.js";
+import { UI_WITHOUT, build, part } from "./parts.js";
+import { ALL_TOOLS, COLORS, ERASER_MODES, INK_TOOLS, PICKABLE_TOOLS, ToolState, WIDTHS } from "./tools-state.js";
 import { closeMenu, dropChromeFocus, showMenu } from "./ui-menu.js";
 import { leave } from "./motion.js";
+import { openOverlay } from "./overlays.js";
+import { Notices } from "./notices.js";
 import { el, clamp } from "/inksync/util.js";
 import { reportError } from "/inksync/report.js";
 
-// 系统色：黑、灰、蓝、红、绿、橙、黄、紫。笔具盘的取色器能调出任意颜色，存下来的不限于这几个。
-export const COLORS = [
-  "#1c1c1e", "#8e8e93", "#007aff", "#ff3b30", "#34c759", "#ff9500", "#ffcc00", "#af52de",
-];
-// 五档粗细，和笔具盘的五档一一对应（每支笔记的是档位，见 sanitizeEntry）
-export const WIDTHS = [1.5, 3, 5, 8, 13];
 const WIDTH_TITLES = ["极细", "细", "中", "粗", "极粗"];
-// 两种橡皮。对象：碰到哪一笔就整笔删掉。像素：把笔画从扫过的地方切开，留下两头。
-// 笔迹始终是矢量的，「像素」指的是擦起来的手感，不是真去抹位图。
-export const ERASER_MODES = [
-  { key: "object", title: "对象橡皮擦" },
-  { key: "pixel", title: "像素橡皮擦" },
-];
-// 橡皮的粗细不用手动调：对象橡皮擦一直是笔尖，像素橡皮擦跟着笔身角度走，
-// 数值都在 input-erase.js 的 ERASER_* 里。
-
-const TOOL_KEY = "whiteboard.tool";
-
-export const INK_TOOLS = ["pen", "marker", "highlighter"];
-export const ALL_TOOLS = [...INK_TOOLS, "eraser"];
-// 工具栏上能选的：写字的几支笔、橡皮，再加套索（圈选写好的笔迹，没有颜色和粗细，见 lasso.js）
-// 和文字（文字框的字号、颜色在框上的格式条里改，见 text-tool.js）
-export const PICKABLE_TOOLS = [...ALL_TOOLS, "lasso", "text"];
 const TOOL_TITLES = { pen: "钢笔", marker: "马克笔", highlighter: "荧光笔", eraser: "橡皮擦", lasso: "套索", text: "文字" };
 // Mac 顶栏上工具的顺序和名字（重新设计：第一件是「选择」，现在由套索担当，V 和 L 都切到它）
 const DESK_TOOLS = ["lasso", "pen", "marker", "highlighter", "eraser", "text"];
@@ -58,50 +36,6 @@ const DESK_KEYS = { pen: "P", marker: "M", highlighter: "H", eraser: "E", lasso:
 const COLOR_NAMES = ["黑色", "灰色", "蓝色", "红色", "绿色", "橙色", "黄色", "紫色"];
 // 单个字母切工具（Mac 上，和 Excalidraw、Freeform 一样不用按 ⌘），工具按钮右下角标着这个字母
 export const TOOL_KEYS = { pen: "P", marker: "M", highlighter: "H", eraser: "E", lasso: "L", text: "T" };
-
-/** 每件工具各记一套颜色和粗细，换笔不会把上一支的设置带过去。 */
-function defaultTool() {
-  return {
-    tool: "pen",
-    pen: { color: COLORS[0], widthIndex: 1 },
-    marker: { color: COLORS[3], widthIndex: 2 },
-    highlighter: { color: COLORS[6], widthIndex: 3 },
-    eraser: { color: COLORS[0], widthIndex: 0 },
-    eraserMode: "object", // object：碰到哪一笔删哪一笔；pixel：把笔画切开
-  };
-}
-
-const HEX = /^#[0-9a-fA-F]{6}$/;
-
-function sanitizeEntry(raw, fallback) {
-  const entry = { ...fallback };
-  // 笔具盘的取色器能调出任意颜色，不限于面板上那几个
-  if (raw && typeof raw.color === "string" && HEX.test(raw.color)) entry.color = raw.color;
-  if (raw && raw.widthIndex >= 0 && raw.widthIndex < WIDTHS.length) {
-    entry.widthIndex = raw.widthIndex;
-  }
-  return entry;
-}
-
-function loadTool() {
-  const fallback = defaultTool();
-  try {
-    const saved = JSON.parse(localStorage.getItem(TOOL_KEY) || "null");
-    if (!saved) return fallback;
-    const state = { ...fallback };
-    state.tool = PICKABLE_TOOLS.includes(saved.tool) ? saved.tool : "pen";
-    state.eraserMode = ERASER_MODES.some((m) => m.key === saved.eraserMode)
-      ? saved.eraserMode
-      : fallback.eraserMode;
-    // 老版本只存了一套颜色 / 粗细，摊给每件工具，升级上来不会突然变样
-    const flat = saved.color !== undefined || saved.widthIndex !== undefined ? saved : null;
-    for (const key of ALL_TOOLS) state[key] = sanitizeEntry(saved[key] || flat, fallback[key]);
-    return state;
-  } catch (err) {
-    // 忽略：读不了 localStorage 或存的东西坏了，就从默认设置开始
-    return fallback;
-  }
-}
 
 /**
  * 是不是 iPad。笔具盘（PencilKit 那条工具盘，见 pkpicker.js）只给 iPad：它照着
@@ -117,12 +51,7 @@ function isIPad() {
   return /iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
 }
 
-/** 消息条里的文字：一句是一个 span，两句时每句一行。 */
-function noticeText(text) {
-  if (!Array.isArray(text)) return el("span", { text });
-  return el("span", { class: "notice-lines" }, text.map((line) => el("span", { text: line })));
-}
-
+const devicesText = ({ what, names }) => (names.length === 1 ? `${names[0]} ${what}` : `${names.length} 台设备${what}`);
 
 /** 连点三下：相邻两下之间最多隔这么久（毫秒）。 */
 const TRIPLE_TAP_MS = 300;
@@ -133,19 +62,21 @@ export class UI {
     this.perms = perms || new Set();
     this.actions = actions;
     this.root = document.getElementById("ui");
-    this.tool = loadTool();
     this.meta = null;
     this.boards = [];
     this.folders = [];
     this.boardQuery = "";
     this.info = null;
     this.popover = null;
-    this.sheet = null;
     this.panel = null;
     this.devices = [];
+    this.notices = new Notices(this.root);
+    this.deviceNotices = {};
     // 默认只认 Apple Pencil，手指负责平移缩放；没有 Pencil 的人在设置里打开手指书写。
     this.touchDevice = this.role === "ipad" || navigator.maxTouchPoints > 1;
     this.picker = isIPad();
+    this.tools = new ToolState({ picker: this.picker, reportError });
+    this.tools.onRefused = (name) => this.message(`无法使用${name}`, "close");
     this.undoEnabled = false;
     this.redoEnabled = false;
     this.netStatus = "offline";
@@ -195,8 +126,6 @@ export class UI {
     this.fingerDraw = loadFingerDraw();
     this.shapeLines = loadShapeLines();
     this.scrubberOn = loadScrubber();
-    this.textToolOn = loadTextTool();
-    if (!this.textToolOn && this.tool.tool === "text") this.tool.tool = "pen";
 
     this.toolbar = el("div", { id: "toolbar", class: "pill", role: "toolbar", "aria-label": "绘图工具" });
     this.root.append(this.toolbar);
@@ -210,19 +139,20 @@ export class UI {
 
     this.buildChrome();
     this.watchOverlays();
+    this.tools.onChange((changed) => this.showTool(changed));
   }
 
   /**
-   * 白板库或者设置面板开着的时候，把笔具盘藏起来。
+   * 白板库开着的时候，把笔具盘藏起来。
    *
    * 笔具盘自带 z-index 并且每帧都在画自己那层，盖在别的界面上就是一直闪。层级
-   * 已经排过（见 app.css），这里再断一刀：这两个界面开着的时候本来也不写字。
+   * 已经排过（见 picker.css），这里再断一刀：白板库开着的时候本来也不写字。
    * 对话框不算——它是半透明的一小块，底下该看见什么就看见什么。
    */
   watchOverlays() {
     const sync = () => {
       // 正在淡出的白板库不算：笔具盘在它底下先露出来，跟着它一起淡入
-      const open = !!this.root.querySelector(".gallery:not(.leaving), .sheet:not(.leaving)");
+      const open = !!this.root.querySelector(".gallery:not(.leaving)");
       this.root.dataset.overlay = open ? "1" : "";
     };
     new MutationObserver(sync).observe(this.root, { childList: true, subtree: true, attributeFilter: ["class"] });
@@ -237,7 +167,7 @@ export class UI {
    */
   buildChrome() {
     for (const node of this.root.querySelectorAll("#topbar, #topleft, #topright, #zoombar, #bottomleft, #status")) node.remove();
-    if (this.touchDevice) this.buildCorner();
+    if (this.touchDevice) build("touch", () => this.buildCorner());
     else this.buildBar();
     this.setUndoEnabled(this.undoEnabled);
     this.setRedoEnabled(this.redoEnabled);
@@ -381,7 +311,7 @@ export class UI {
     this.fillClassicBar(bar);
     this.setUndoEnabled(this.undoEnabled);
     this.setRedoEnabled(this.redoEnabled);
-    this.selectTool(this.tool.tool);
+    this.showTool();
     if (this.picker) this.mountPicker();
   }
 
@@ -409,7 +339,7 @@ export class UI {
           "data-tip": DESK_TITLES[key],
           "data-key": DESK_KEYS[key],
           html: this.toolIcon(key),
-          onclick: () => this.selectTool(key),
+          onclick: () => this.tools.select(key),
         });
         this.toolButtons[key] = button;
         if (key === "text") button.style.display = this.textToolOn ? "" : "none";
@@ -419,7 +349,7 @@ export class UI {
       return;
     }
     for (const key of PICKABLE_TOOLS) {
-      this.toolButtons[key] = iconButton(key, TOOL_TITLES[key], () => this.selectTool(key));
+      this.toolButtons[key] = iconButton(key, TOOL_TITLES[key], () => this.tools.select(key));
       if (key === "text") this.toolButtons[key].style.display = this.textToolOn ? "" : "none";
       bar.append(this.toolButtons[key]);
     }
@@ -430,7 +360,7 @@ export class UI {
       "aria-label": "颜色与粗细",
       onclick: (event) => this.togglePalette(event.currentTarget),
     });
-    this.colorDot = el("i", { class: "color-dot", style: { background: this.ink.color } });
+    this.colorDot = el("i", { class: "color-dot", style: { background: this.tools.ink.color } });
     this.colorButton.append(this.colorDot);
     bar.append(this.colorButton, el("div", { class: "sep" }));
     this.undoButton = iconButton("undo", "撤销", () => this.actions.onUndo());
@@ -480,48 +410,29 @@ export class UI {
     if (this.pk || this.pkLoading) return;
     this.pkLoading = true;
     try {
-      const Picker = await loadPicker();
+      const picker = part("picker");
+      if (!picker) throw new Error("pkpicker.js 没有载入");
+      const Picker = await picker.loadPicker();
       if (!this.picker) return; // 还没装好就被关掉了
       this.pkHost = el("div", { id: "pk-host" });
       this.root.append(this.pkHost);
-      const pk = new Picker(this.pkHost, { theme: "auto" });
-      pk.onChange = (state) => this.onPickerChange(state);
+      const pk = new Picker(this.pkHost, { theme: "auto" }, this.tools);
       pk.onUndo = () => this.actions.onUndo();
       pk.onRedo = () => this.actions.onRedo();
       pk.moreContent = () => this.moreContent();
       // 尺子只在笔具盘里有，也就是只在 iPad 上有（见 isIPad）
       pk.onRuler = (shown) => this.actions.onRuler(shown);
-      pk.applyState({
-        tool: this.tool.tool,
-        color: this.ink.color,
-        sizeIndex: this.ink.widthIndex,
-        textTool: this.textToolOn,
-        eraserMode: this.tool.eraserMode,
-      });
       this.pk = pk;
       pk.setHistory(this.undoEnabled, this.redoEnabled);
       this.toolbar.classList.add("hidden");
     } catch (err) {
       reportError("ui.mountPicker 笔具盘没能载入", { message: String(err) });
       this.picker = false;
+      if (this.pkHost) this.pkHost.remove(); // 装到一半的不留在屏幕上
       this.message("无法载入笔具盘", "close", 5000);
     } finally {
       this.pkLoading = false;
     }
-  }
-
-  /** 工具盘那边改了工具 / 颜色 / 粗细，同步到白板。 */
-  onPickerChange(state) {
-    const entry = this.tool[state.tool];
-    if (entry) {
-      entry.color = state.color;
-      entry.widthIndex = Math.max(0, Math.min(WIDTHS.length - 1, state.sizeIndex));
-    }
-    if (state.eraserMode && state.eraserMode !== this.tool.eraserMode) {
-      this.tool.eraserMode = state.eraserMode;
-      this.rememberTool();
-    }
-    this.selectTool(state.tool);
   }
 
   /** 落笔时通知工具盘（开了「自动最小化」就收起来）。 */
@@ -547,29 +458,30 @@ export class UI {
 
   // ------------------------------------------------------------- 工具
 
-  /** 当前这支笔自己的颜色与粗细。 */
-  get ink() {
-    return this.tool[this.tool.tool] || this.tool.pen;
+  /** 文字工具开没开（设置和「更多」里的开关）。 */
+  get textToolOn() {
+    return this.tools.textOn;
   }
 
   /** Mac 顶栏上一件工具的图标：笔是笔身加它现在颜色的笔尖，别的是线稿。 */
   toolIcon(key) {
-    if (INK_TOOLS.includes(key)) return penIcon(key, this.tool[key].color);
+    if (INK_TOOLS.includes(key)) return penIcon(key, this.tools.inks[key].color);
     return macIcon(key === "lasso" ? "select" : key);
   }
 
-  selectTool(tool) {
-    if (tool === "text" && !this.textToolOn) tool = this.tool.tool === "text" ? "pen" : this.tool.tool;
-    this.tool.tool = PICKABLE_TOOLS.includes(tool) ? tool : "pen";
-    this.rememberTool();
+  /** 手里的工具、颜色变了（tools-state.js），或者工具栏刚填好（不给 changed）：照着画一遍。 */
+  showTool(changed = { tool: true }) {
+    const { tools } = this;
+    if (changed.textOn && this.toolButtons.text) this.toolButtons.text.style.display = tools.textOn ? "" : "none";
+    if (!changed.tool && !changed.ink) return;
     for (const [key, button] of Object.entries(this.toolButtons)) {
-      const on = key === this.tool.tool;
+      const on = key === tools.current;
       button.classList.toggle("active", on);
       button.setAttribute(this.touchDevice ? "aria-pressed" : "aria-checked", String(on));
+      if (!this.touchDevice && changed.ink && changed.ink.includes(key)) button.innerHTML = this.toolIcon(key);
     }
-    if (this.colorDot) this.colorDot.style.background = this.ink.color;
+    if (this.colorDot) this.colorDot.style.background = tools.ink.color;
     this.renderProps();
-    this.actions.onToolChange(this.toolState());
   }
 
   /** Mac 工具下面的选项条：建一次，换工具时 renderProps 重填。 */
@@ -577,8 +489,9 @@ export class UI {
     for (const node of this.root.querySelectorAll("#props, #tool-hint")) node.remove();
     this.props = el("div", { id: "props", class: "strip", role: "toolbar", "aria-label": "选项", hidden: "" });
     this.root.append(this.props);
-    this.selectionStrip = new SelectionStrip({ duplicate: () => this.actions.onDuplicate(), remove: () => this.actions.onRemove() });
-    if (this.selectionCount) this.selectionStrip.update(this.selectionCount);
+    const selected = { duplicate: () => this.actions.onDuplicate(), remove: () => this.actions.onRemove() };
+    this.selectionStrip = build("strip", ({ SelectionStrip }) => new SelectionStrip(selected));
+    if (this.selectionCount && this.selectionStrip) this.selectionStrip.update(this.selectionCount);
     if (!this.stripResize) {
       this.stripResize = () => this.placeStrip();
       addEventListener("resize", this.stripResize);
@@ -592,13 +505,13 @@ export class UI {
    */
   renderProps() {
     if (!this.props) return;
-    const tool = this.tool.tool;
+    const tool = this.tools.current;
     let kids = [];
     let key = "";
     if (this.textState) {
       kids = [this.textStrip.node];
       key = "text";
-    } else if (this.selectionCount) {
+    } else if (this.selectionCount && this.selectionStrip) {
       kids = [this.selectionStrip.node];
       key = "selection";
     } else if (INK_TOOLS.includes(tool)) {
@@ -626,7 +539,8 @@ export class UI {
    * 框上方的格式条（TextFormatBar）一样：show(rect, state)、hide()、closeMenu()。
    */
   textOptions(actions) {
-    this.textStrip = new TextStrip(actions, () => ({ root: this.root }));
+    this.textStrip = build("strip", ({ TextStrip }) => new TextStrip(actions, () => ({ root: this.root })));
+    if (!this.textStrip) return { show() {}, hide() {}, closeMenu() {} }; // 选项条没有了，快捷键照样改字号、粗体
     return {
       show: (rect, state) => this.setTextState(state),
       hide: () => this.setTextState(null),
@@ -677,16 +591,9 @@ export class UI {
    * 普通工具栏仍然是一改全改，升级上来的人手感不变。
    */
   setInk(patch) {
-    // 套索没有自己的颜色和粗细：选着套索时改的是钢笔那一支（工具栏上的色点显示的也是它）
-    const own = this.tool[this.tool.tool] ? this.tool.tool : "pen";
     // 笔具盘和 Mac 顶栏：每支笔各记各的（顶栏上三支笔的笔尖各是各的颜色）；底部那条一改全改
-    const targets = this.picker || !this.touchDevice ? [own] : ALL_TOOLS;
-    for (const key of targets) Object.assign(this.tool[key], patch);
-    this.rememberTool();
-    if (!this.touchDevice && this.toolButtons[own]) this.toolButtons[own].innerHTML = this.toolIcon(own);
-    if (this.colorDot) this.colorDot.style.background = this.ink.color;
-    this.renderProps();
-    this.actions.onToolChange(this.toolState());
+    if (this.picker || !this.touchDevice) this.tools.setInk(patch);
+    else this.tools.setInk(patch, ALL_TOOLS);
   }
 
   // 「更多」里的几个开关（Mac 上文字工具、页码滑条在白板设置里）：每台设备自己开关
@@ -707,38 +614,14 @@ export class UI {
     this.actions.onScrubber(on);
   }
 
-  /** 文字工具开关：关掉时正在用文字工具就换回钢笔。 */
   setTextTool(on) {
-    this.textToolOn = !!on;
-    if (this.toolButtons && this.toolButtons.text) this.toolButtons.text.style.display = this.textToolOn ? "" : "none";
-    this.actions.onTextTool(this.textToolOn);
-    const fallback = !this.textToolOn && this.tool.tool === "text";
-    if (this.pk) this.pk.applyState(fallback ? { textTool: false, tool: "pen" } : { textTool: this.textToolOn });
-    if (fallback) this.selectTool("pen");
+    this.tools.setTextOn(on);
   }
 
   setShapeLines(on) {
     if (on === this.shapeLines) return;
     this.shapeLines = on;
     this.actions.onShapeLines(on);
-  }
-
-  rememberTool() {
-    try {
-      localStorage.setItem(TOOL_KEY, JSON.stringify(this.tool));
-    } catch (err) {
-      /* 忽略：存不下就每次从默认值开始 */
-    }
-  }
-
-  toolState() {
-    const ink = this.ink;
-    return {
-      tool: this.tool.tool,
-      color: ink.color,
-      width: WIDTHS[ink.widthIndex],
-      eraserMode: this.tool.eraserMode,
-    };
   }
 
   setUndoEnabled(enabled) {
@@ -759,8 +642,7 @@ export class UI {
     if (this.popover) {
       leave(this.popover);
       this.popover = null;
-      removeEventListener("pointerdown", this._popoverCloser, true);
-      removeEventListener("keydown", this._popoverKeys, true);
+      this._popoverDismiss();
     }
   }
 
@@ -780,19 +662,16 @@ export class UI {
     // 进场动画从按钮那头长出来：开在按钮下面时从上沿
     if (above < 12) popover.style.transformOrigin = "top center";
     this.popover = popover;
-    this._popoverCloser = (event) => {
-      if (!popover.contains(event.target) && !anchor.contains(event.target)) this.closePopover();
-    };
-    // Esc 也关上，和别的面板一样
-    this._popoverKeys = (event) => {
-      if (event.key !== "Escape") return;
-      event.stopPropagation();
-      this.closePopover();
-      dropChromeFocus();
-    };
-    // 在按钮的 click 里打开，按下已经过去了：马上开始听（见 ui-menu.js）
-    addEventListener("pointerdown", this._popoverCloser, true);
-    addEventListener("keydown", this._popoverKeys, true);
+    this._popoverDismiss = openOverlay({
+      kind: "popover",
+      node: popover,
+      contains: (target) => popover.contains(target) || anchor.contains(target),
+      onOutside: () => this.closePopover(),
+      onEscape: () => {
+        this.closePopover();
+        dropChromeFocus();
+      },
+    });
     return popover;
   }
 
@@ -801,7 +680,7 @@ export class UI {
     const desk = !this.touchDevice;
     const swatches = el("div", { class: "swatches", role: desk ? "radiogroup" : null, "aria-label": desk ? "颜色" : null });
     for (const [index, color] of COLORS.entries()) {
-      const on = color === this.ink.color.toLowerCase();
+      const on = color === this.tools.ink.color.toLowerCase();
       const button = el("button", {
         class: `swatch${on ? " active" : ""}`,
         style: desk ? null : { background: color },
@@ -838,19 +717,19 @@ export class UI {
     WIDTHS.forEach((width, index) => {
       // 一道横线，越粗越厚：和设计稿一样画成笔画的样子，不画圆点。Mac 上按这支笔真实的粗细画
       // （原型：荧光笔宽、半透明，马克笔比钢笔粗一些），最细 1.5、最粗 16
-      const tool = this.tool.tool;
+      const tool = this.tools.current;
       const real = tool === "highlighter" ? width * 2.6 + 6 : tool === "marker" ? width * 1.5 : width;
       const factor = tool === "highlighter" ? 0.42 : tool === "marker" ? 0.7 : 1;
       const size = this.touchDevice ? [2, 3, 4, 6, 8][index] : clamp(real * factor, 1.5, 16);
       const button = el(
         "button",
         {
-          class: `width-opt${index === this.ink.widthIndex ? " active" : ""}`,
+          class: `width-opt${index === this.tools.ink.widthIndex ? " active" : ""}`,
           title: desk ? null : WIDTH_TITLES[index],
           "data-tip": desk ? WIDTH_TITLES[index] : null,
           "aria-label": WIDTH_TITLES[index],
           role: desk ? "radio" : null,
-          "aria-checked": desk ? String(index === this.ink.widthIndex) : null,
+          "aria-checked": desk ? String(index === this.tools.ink.widthIndex) : null,
           onclick: () => {
             this.setInk({ widthIndex: index });
             for (const node of widths.querySelectorAll(".width-opt")) {
@@ -859,7 +738,7 @@ export class UI {
             }
           },
         },
-        [el("i", { style: { height: `${size}px`, background: this.ink.color, opacity: !this.touchDevice && tool === "highlighter" ? ".45" : "" } })]
+        [el("i", { style: { height: `${size}px`, background: this.tools.ink.color, opacity: !this.touchDevice && tool === "highlighter" ? ".8" : "" } })]
       );
       widths.append(button);
     });
@@ -871,19 +750,16 @@ export class UI {
     const row = el("div", { class: "seg", role: "radiogroup", "aria-label": "橡皮擦类型" });
     for (const mode of ERASER_MODES) {
       const button = el("button", {
-        class: this.tool.eraserMode === mode.key ? "is-on" : "",
+        class: this.tools.eraserMode === mode.key ? "is-on" : "",
         role: "radio",
-        "aria-checked": String(this.tool.eraserMode === mode.key),
+        "aria-checked": String(this.tools.eraserMode === mode.key),
         text: mode.title,
         onclick: () => {
-          this.tool.eraserMode = mode.key;
-          this.rememberTool();
+          this.tools.setEraserMode(mode.key);
           for (const node of row.children) {
             node.classList.toggle("is-on", node === button);
             node.setAttribute("aria-checked", String(node === button));
           }
-          this.actions.onToolChange(this.toolState());
-          if (this.pk) this.pk.setEraserMode(mode.key);
         },
       });
       row.append(button);
@@ -897,7 +773,7 @@ export class UI {
       return;
     }
     const parts = [];
-    if (this.tool.tool === "eraser") {
+    if (this.tools.current === "eraser") {
       parts.push(this.eraserModes());
     } else {
       parts.push(this.colorSwatches(), this.widthOptions());
@@ -911,43 +787,9 @@ export class UI {
     setTimeout(() => leave(node), 1600);
   }
 
-  /**
-   * 普通消息条：和 showNotice 不同，每次都会显示。``text`` 可以是一句，也可以是
-   * 两句的数组（各占一行，docs/ui-text.md）。
-   */
-  message(text, iconName = "info", ms = 4000) {
-    const node = el("div", { class: "notice", html: icon(iconName) });
-    node.append(noticeText(text));
-    node.addEventListener("click", () => leave(node));
-    this.noticeStack().append(node);
-    let timer = setTimeout(() => leave(node), ms);
-    const close = () => {
-      clearTimeout(timer);
-      leave(node);
-    };
-    /** 原地换成另一句（进行中的消息变成结果），重新计时；不另起一条。 */
-    close.update = (next, nextIcon = iconName, nextMs = ms) => {
-      if (!node.isConnected || node.classList.contains("leaving")) return this.message(next, nextIcon, nextMs);
-      clearTimeout(timer);
-      node.replaceChildren();
-      node.insertAdjacentHTML("afterbegin", icon(nextIcon));
-      node.append(noticeText(next));
-      timer = setTimeout(() => leave(node), nextMs);
-      return close;
-    };
-    return close;
-  }
-
-  /**
-   * 消息条都放进同一个竖排的容器：同时有几条就往下排开，不互相盖住（Mac 上在顶栏下面靠右，
-   * iPad 上居中）。
-   */
-  noticeStack() {
-    if (!this._notices || !this._notices.isConnected) {
-      this._notices = el("div", { id: "notices", role: "status", "aria-live": "polite" });
-      this.root.append(this._notices);
-    }
-    return this._notices;
+  /** 消息条（notices.js）。``text`` 可以是一句，也可以是两句的数组（各占一行，docs/ui-text.md）。 */
+  message(text, iconName = "info", ms = 4000, more = {}) {
+    return this.notices.show(text, iconName, ms, more);
   }
 
   /** 一条可点掉的提示，用于页面无能为力、只能让用户去改系统设置的情况。一天只提示一次。 */
@@ -959,36 +801,8 @@ export class UI {
     } catch (err) {
       /* 忽略：记不住就每次都提示 */
     }
-    const node = el("div", { class: "notice", html: icon(iconName) });
-    node.append(noticeText(text));
-    node.addEventListener("click", () => leave(node));
-    this.noticeStack().append(node);
-    setTimeout(() => leave(node), 15000);
+    this.message(text, iconName, 15000);
   }
-
-  // ------------------------------------------------------------- 侧板
-
-  closeSheet() {
-    if (this.sheet) {
-      leave(this.sheet);
-      this.sheet = null;
-    }
-  }
-
-  openSheet(groups) {
-    this.closeSheet();
-    const scrim = el("div", { class: "scrim", onclick: () => this.closeSheet() });
-    const sheet = el("div", { class: "sheet" }, [
-      el("div", { class: "sheet-head" }, [iconButton("close", "关闭", () => this.closeSheet())]),
-      ...groups,
-    ]);
-    sheet.addEventListener("click", (event) => event.stopPropagation());
-    scrim.append(sheet);
-    this.root.append(scrim);
-    this.sheet = scrim;
-    return sheet;
-  }
-
 
   // ------------------------------------------------------------- 状态
 
@@ -1019,12 +833,35 @@ export class UI {
     this.syncDevices();
     // 第一次拿到名单不算有人连上来
     if (this.devicesSeen) {
-      for (const device of joined) this.message(`${device.label} 已连接`, "connect", 3000);
-      for (const device of left) this.message(`${device.label} 已断开`, "connect", 3000);
+      this.sayDevices("已连接", joined);
+      this.sayDevices("已断开", left);
     }
     this.devicesSeen = true;
     if (this.panel && (this.panel.kind === "connect" || this.panel.kind === "status")) this.refreshPanel();
     if (this.gallery && this.libNav === "settings") this.renderMain();
+  }
+
+  /**
+   * 谁连上了、谁断开了。上一条还没收起又来几台，就并进那一条：「12 台设备已断开」（一间教室的 iPad
+   * 一起合上盖子、Wi-Fi 断一下）。断开又连回来的，从「已断开」那一条里去掉，全回来了就收起它；反过来也一样。
+   */
+  sayDevices(what, devices) {
+    if (!devices.length) return;
+    const other = this.deviceNotices[what === "已断开" ? "已连接" : "已断开"];
+    if (other && other.close.open()) {
+      // 每次连接的 id 都不一样，按名字认
+      for (const { label } of devices) {
+        const at = other.names.indexOf(label);
+        if (at >= 0) other.names.splice(at, 1);
+      }
+      if (other.names.length) other.close.update(devicesText(other));
+      else other.close();
+    }
+    let said = this.deviceNotices[what];
+    if (!said || !said.close.open()) said = this.deviceNotices[what] = { what, names: [], close: null };
+    said.names.push(...devices.map((device) => device.label));
+    if (said.close) said.close.update(devicesText(said));
+    else said.close = this.message(devicesText(said), "connect", 3000);
   }
 
   syncDevices() {
@@ -1063,10 +900,14 @@ export class UI {
   }
 }
 
-// 白板选择界面、对话框、设置抽屉各放一个文件，方法装回 UI 上。
-installBoards(UI.prototype);
 installDialogs(UI.prototype);
-installSettings(UI.prototype);
-installTouch(UI.prototype);
+
+/** 白板选择界面、设置、触摸设备的外框各放一个文件，方法装回 UI 上。没载入的装替身。附属模块都到了再调用。 */
+export function installParts() {
+  Object.assign(UI.prototype, ...Object.values(UI_WITHOUT));
+  build("library", ({ installBoards }) => installBoards(UI.prototype));
+  build("settings", ({ installSettings }) => installSettings(UI.prototype));
+  build("touch", ({ installTouch }) => installTouch(UI.prototype));
+}
 
 export { boardLabel };

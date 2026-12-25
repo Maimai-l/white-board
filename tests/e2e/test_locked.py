@@ -7,7 +7,18 @@ import zlib
 
 import pytest
 
-from e2e.support import draw, gone, open_pages, serve_with_perms, stroke_count, wait_strokes
+from e2e.support import (
+    draw,
+    go_offline,
+    go_online,
+    gone,
+    open_pages,
+    serve_with_perms,
+    stroke_count,
+    wait_delivered,
+    wait_strokes,
+)
+from e2e.test_lost_ink import UNSENT, current, write_lines
 from whiteboard.store import BoardStore
 
 
@@ -98,3 +109,54 @@ def test_a_device_without_manage_cannot_unlock(browser, make_server):
     ipad.wait_for_selector(".dialog.locked")
     assert ipad.query_selector(".dialog.locked button.danger") is None
     assert "可以在 Mac 上选择仍然编辑" in ipad.inner_text(".dialog.locked")
+
+
+def test_ink_written_offline_arrives_once_the_board_is_unlocked(browser, server, make_server):
+    """iPad 断线时写了三笔，这期间白板的文件坏了、成了只读：连上之后说解除只读后自动重试；
+    Mac 上点「仍然编辑」，三笔就到，不用重新连接。"""
+    mac, ipad = open_pages(browser, server.port)
+    board = current(mac)
+    go_offline(ipad)
+    write_lines(ipad)
+
+    server.stop()
+    path = server.config.data_dir / "boards" / f"{board}.wbz"
+    make_server(prepare=lambda _config: path.write_bytes(b"not a board"), port=server.port)
+    mac.wait_for_selector(".dialog.locked")
+    go_online(ipad)
+    ipad.wait_for_selector(f'{UNSENT}:has-text("白板解除只读后将自动重试")')
+    assert stroke_count(mac) == 0
+
+    mac.locator(".dialog.locked button.danger").click()
+    wait_strokes(mac, 3, timeout=8000)
+    wait_delivered(ipad)
+    wait_strokes(ipad, 3)
+
+
+@pytest.mark.webkit
+def test_a_board_becomes_writable_when_its_file_is_back(browser, server, make_server):
+    """文件只同步了一半，白板只读地开着：下载完之后不用点、不用重启，提示收起来，内容出来，能接着写；
+    iPad 断线时写的、只读期间没收下的也到了。"""
+    mac, ipad = open_pages(browser, server.port)
+    board = current(mac)
+    draw(mac, [(300, 500), (360, 540), (430, 500)], pointer_type="mouse")
+    wait_strokes(ipad, 1)
+    go_offline(ipad)
+    write_lines(ipad)
+
+    server.stop()
+    path = server.config.data_dir / "boards" / f"{board}.wbz"
+    whole = path.read_bytes()
+    make_server(prepare=lambda _config: path.write_bytes(whole[:-20]), port=server.port)
+    mac.wait_for_selector(".dialog.locked")
+    go_online(ipad)
+    ipad.wait_for_selector(f'{UNSENT}:has-text("白板解除只读后将自动重试")')
+
+    aside = path.with_suffix(".sync")
+    aside.write_bytes(whole)
+    aside.replace(path)
+    for page in (mac, ipad):
+        gone(page, ".dialog.locked", timeout=15_000)
+        wait_strokes(page, 4, timeout=15_000)
+    draw(mac, [(300, 600), (360, 640), (430, 600)], pointer_type="mouse")
+    wait_strokes(ipad, 5)

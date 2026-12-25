@@ -20,7 +20,8 @@ from whiteboard.store import BoardStore
 
 ROUTE_FILES = sorted((Path(__file__).resolve().parents[1] / "whiteboard" / "routes").glob("*.py"))
 
-# 方法、路径、处理函数、只有哪项权限的设备能用（None：谁都能用）
+# 方法、路径、处理函数、只有哪项权限的设备能用（None：谁都能用；connected：现在打开着白板的设备；
+# local：只有这台 Mac）
 ROUTES = [
     ("GET", "/", "handle_index", None),
     ("GET", "/ws", "handle", None),
@@ -45,6 +46,7 @@ ROUTES = [
     # 正在用的那块白板谁都能看，别的白板要「管理白板」
     ("GET", "/api/doc/{board_id}/text-sizes", "handle_doc_text_sizes", "manage"),
     ("GET", "/api/doc/{board_id}/{index}", "handle_doc_page", "manage"),
+    ("GET", "/api/doc/{board_id}/{index}/text", "handle_doc_text_lines", "manage"),
     ("GET", "/api/export/{board_id}", "handle_doc_export", "export"),
     ("POST", "/api/export/{board_id}", "handle_page_export", "export"),
     ("GET", "/api/export/{board_id}/pages", "handle_export_pages", "export"),
@@ -56,6 +58,12 @@ ROUTES = [
     ("GET", "/api/spaces/{name}/boards", "handle_space_boards", "manage"),
     ("GET", "/apps/{name}", "handle_app_file", None),
     ("GET", "/apps/{name}/{tail}", "handle_app_file", None),
+    ("GET", "/api/feedback", "handle_list", "local"),
+    ("POST", "/api/feedback", "handle_submit", "connected"),
+    ("GET", "/api/feedback/log", "handle_log", "connected"),
+    ("POST", "/api/feedback/screen", "handle_screen", "local"),
+    ("POST", "/api/feedback/login", "handle_login", "local"),
+    ("GET", "/api/feedback/{id}", "handle_state", "connected"),
     ("GET", "/static", "_handle", None),
     ("GET", "/inksync/version.js", "version_js", None),
     ("GET", "/inksync/{tail}", "handle", None),
@@ -87,6 +95,7 @@ def test_the_route_table(app):
         ("GET", "/api/doc/abc/text-sizes", "handle_doc_text_sizes"),
         ("GET", "/api/doc/abc/0", "handle_doc_page"),
         ("GET", "/api/doc/stage/text-sizes", "handle_doc_text_sizes"),
+        ("GET", "/api/feedback/log", "handle_log"),
         ("GET", "/inksync/version.js", "version_js"),
         ("GET", "/apps/demo", "handle_app_file"),
         ("GET", "/apps/demo/", "handle_app_file"),
@@ -110,7 +119,7 @@ def test_each_route_asks_for_its_own_permission(app, monkeypatch, granted):
     async def main():
         async with TestClient(TestServer(app)) as client:
             for method, path, _handler, needs in ROUTES:
-                url = path.format(board_id="other", stage_id="gone", index="0", name="demo", tail="x")
+                url = path.format(board_id="other", stage_id="gone", index="0", name="demo", tail="x", id="1")
                 response = await client.request(method, url, data=b"{}", allow_redirects=False)
                 refused = response.status == 403 and await response.text() == "这台设备没有这个权限"
                 assert refused == (needs is not None and needs != granted), (method, path, response.status)
@@ -136,6 +145,7 @@ def test_route_modules_depend_on_each_other_in_one_direction():
         "diagnostics": {".common", ".access"},
         "docs": {".common", ".access"},
         "export": {".common", ".access"},
+        "feedback": {".common", ".access"},
         "pages": {".common", ".access", ".apps", ".diagnostics", ".docs"},
     }
     found = {path.stem: set(imports_of(path)) for path in ROUTE_FILES if path.stem != "__init__"}

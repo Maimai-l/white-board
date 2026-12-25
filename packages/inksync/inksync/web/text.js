@@ -1,7 +1,8 @@
 // 文字框：排版、在画布上画、包围盒。
 //
 // 文字框是一笔 tool 为 "text" 的笔画（docs/format.md「文字框」）：p 是框的左上角和右下角，
-// x 是字，fs 是字号（世界单位），b 是粗体区间，br 是自动换行的位置。
+// x 是字，fs 是字号（世界单位），lh 是行距（世界单位，没有就是 LINE_HEIGHT 倍字号），b 是粗体区间，
+// br 是自动换行的位置。
 //
 // 换行位置以 br 为准：编辑器结束编辑、改框宽时由那台设备用 DOM 量出来（measureBreaks），
 // 跟着笔画一起同步、存盘、导出。别的设备照着 br 分行，所以各设备和导出的 PDF 分行一样，
@@ -14,7 +15,7 @@ export const TEXT_TOOL = "text";
 // 顺序必须和 whiteboard/textpdf.py 的 TEXT_FAMILIES 一致。
 export const TEXT_FONT =
   '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", sans-serif';
-export const LINE_HEIGHT = 1.4; // 行高 = 字号 × 1.4
+export const LINE_HEIGHT = 1.4; // 没有自己的行距时，行高 = 字号 × 1.4。要行高用 rowHeight，不直接乘它
 export const PAD_X = 0.4; // 框内左右留白 = 字号 × 0.4
 export const PAD_Y = 0.3; // 框内上下留白 = 字号 × 0.3
 export const BOLD_WEIGHT = 600;
@@ -26,6 +27,19 @@ export function isText(stroke) {
 
 export function fontFor(size, bold) {
   return `${bold ? BOLD_WEIGHT : 400} ${size}px ${TEXT_FONT}`;
+}
+
+/** 一行占多高（世界单位）：框自己的行距；没有，或者比字号还小（放不下一行字），就按字号。 */
+export function rowHeight(stroke) {
+  const fs = stroke.fs || 18;
+  return stroke.lh >= fs ? stroke.lh : fs * LINE_HEIGHT;
+}
+
+/** 第 row 行（从 0 数）的基线离框的上边多远。行高多出来的部分上下平分，和 CSS 的 line-height 一样。 */
+export function baselineAt(stroke, row = 0) {
+  const fs = stroke.fs || 18;
+  const height = rowHeight(stroke);
+  return fs * PAD_Y + row * height + (height - fs * LINE_HEIGHT) / 2 + baselineRatio(false) * fs;
 }
 
 /** 框的四边（世界坐标），不含为装下字而往下长出来的部分。 */
@@ -145,7 +159,7 @@ export function textLayout(stroke) {
   if (stroke._layout) return stroke._layout;
   const fs = stroke.fs || 18;
   const lines = textLines(stroke);
-  const lineHeight = fs * LINE_HEIGHT;
+  const lineHeight = rowHeight(stroke);
   const frame = textFrame(stroke);
   const contentHeight = lines.length * lineHeight + 2 * fs * PAD_Y;
   const layout = {
@@ -177,7 +191,7 @@ function measureCtx() {
 }
 
 /**
- * 基线在行内的位置（相对一行的顶边，按字号的比例）。和 CSS 一样：行高多出来的部分
+ * 行高是 LINE_HEIGHT 时基线在行内的位置（相对一行的顶边，按字号的比例）。和 CSS 一样：行高多出来的部分
  * 上下平分，字体的上伸部分之下是基线。编辑器（DOM）和画布这样对齐，切换时字不跳。
  */
 const baselineCache = new Map();
@@ -205,15 +219,14 @@ export function drawText(ctx, stroke) {
   if (!text) return;
   const layout = textLayout(stroke);
   const frame = textFrame(stroke);
-  const { fs, lineHeight, padX, padY } = layout;
-  const base = baselineRatio(false) * fs;
+  const { fs, padX } = layout;
   ctx.save();
   ctx.fillStyle = stroke.color || "#1b1b1f";
   ctx.textBaseline = "alphabetic";
   ctx.textAlign = "left";
   layout.lines.forEach((line, row) => {
     let x = frame.x0 + padX;
-    const y = frame.y0 + padY + row * lineHeight + base;
+    const y = frame.y0 + baselineAt(stroke, row);
     for (const run of runsOf(stroke, line.start, line.end, layout.bold)) {
       const piece = text.slice(run.start, run.end);
       ctx.font = fontFor(fs, run.bold);
@@ -281,8 +294,13 @@ export function measureAuto(stroke) {
   el.style.whiteSpace = "pre-wrap";
   el.textContent = "";
   const lines = (stroke.x || "").split("\n").length;
-  return { width: width + 2 * fs * PAD_X, height: lines * fs * LINE_HEIGHT + 2 * fs * PAD_Y };
+  return { width: width + 2 * fs * PAD_X, height: lines * rowHeight(stroke) + 2 * fs * PAD_Y };
 }
+
+/** 半个表情存不成 UTF-8，服务端收下时换成「�」（models.sanitize_text）。这里先换好，两边的字才一样。长度不变。 */
+export const wellFormed = (text) => (
+  text.replace(/[\ud800-\udbff][\udc00-\udfff]|[\ud800-\udfff]/g, (char) => (char.length === 2 ? char : "\ufffd"))
+);
 
 /** 把字填进 el：普通字和粗体分段放进 span，和编辑器里一样。 */
 export function fillRuns(el, stroke) {

@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>写字</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; }
+  #pad { position: absolute; inset: 0; }
+  #font { position: absolute; left: 16px; bottom: 12px; font-size: 24px; pointer-events: none; }
+</style>
+</head>
+<body>
+<div id="pad"></div>
+<div id="font"></div>
+<script>
+  // 放在模块前面：模块自己载入不了也要看得到原因
+  window.probeErrors = [];
+  addEventListener("error", (event) => probeErrors.push(event.message || `取不到 ${event.target.src}`), true);
+  addEventListener("unhandledrejection", (event) => probeErrors.push(String(event.reason)));
+</script>
+<script type="module" src="/write.js"></script>
+</body>
+</html>

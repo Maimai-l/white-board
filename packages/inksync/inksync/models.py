@@ -17,7 +17,8 @@
      "canvas": {"mode": "infinite" | "column" | "fixed", "width", "height"},
      "background": {"pattern": "grid", "paper": "#ffffff"},
      "layers": [{"src", "x", "y", "width", "height"?, "z"?, "sheet"?}],
-     "data": {...}}
+     "data": {...},
+     "moves": [...]}      # 整块挪过内容时才有，见 moves.py
 """
 
 from __future__ import annotations
@@ -27,7 +28,9 @@ import math
 import re
 import time
 import uuid
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from .moves import sanitize_moves
 
 CANVAS_MODES = ("infinite", "column", "fixed")
 PATTERNS = ("blank", "grid", "lines", "dots")
@@ -35,9 +38,12 @@ TOOLS = ("pen", "marker", "highlighter")
 # 文字框也存成一笔「笔画」（tool 为 text），这样层叠顺序、增删改、撤销、同步、套索、存盘都走
 # 同一条路。p 只放框的左上角和右下角两个点（压感位是 0），字在 x 字段里。见 docs/format.md。
 TEXT_TOOL = "text"
-MAX_TEXT_CHARS = 20000
+# 读文件、收操作时的上限。在页面里打字到 20000 个为止（text-tool.js），两边合起来可以更长：不能为了上限丢字
+MAX_TEXT_CHARS = 200_000
 MIN_FONT_SIZE = 1.0
 MAX_FONT_SIZE = 4000.0
+MIN_LINE_SPACING = 1.0
+MAX_LINE_SPACING = 20000.0
 MIN_TEXT_BOX = 1.0
 
 MAX_POINTS_PER_STROKE = 20000
@@ -60,6 +66,9 @@ MAX_NAME = 64
 # 最多 400 页，每页最高 14400 pt（PDF 允许的最大页面），加上页间距约 580 万，这里留到一千万。
 # 以前是 10 万，一百来页的 A4 就超了，教材导入时被当成不合法拒掉。
 MAX_CANVAS = 10_000_000.0
+# 收操作时坐标的上限。再远的页面分不清相邻的格子（浮点数的整数到 2^53 为止），循环停不下来，文件也存不准
+# （codec 按 1/8 取整）。手动缩小、平移到不了这么远。读文件时不查：旧文件里真有的话照常打开
+MAX_COORD = 1e15
 MAX_LAYERS = 1000
 MAX_SRC = 512
 MAX_DATA_BYTES = 16 * 1024
@@ -96,7 +105,17 @@ def clamp(value: float, low: float, high: float) -> float:
 def is_number(value: Any) -> bool:
     """有限的数。布尔值在 Python 里是 int 的子类，要单独排除；NaN 和无穷大
     存盘编码时会出错（codec 要把它们转成整数），发给浏览器时 JSON.parse 也读不了。"""
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:  # 忽略：当成不合格的数丢掉；JSON 里能写几百位的整数，放不进浮点数
+        return False
+
+
+def well_formed(text: str) -> str:
+    """半个表情（落单的代理项）写不成 UTF-8，留着它整块白板都存不下来：换成占同样长度的「�」，后面的位置不动。"""
+    return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
 
 
 def is_board_id(value: Any) -> bool:
@@ -167,7 +186,7 @@ def sanitize_layer(raw: Any, allow_src: Callable[[str], bool] = default_allow_sr
     else:
         if not isinstance(src, str) or not src or len(src) > MAX_SRC:
             return None
-        if any(ord(ch) < 32 for ch in src) or not allow_src(src):
+        if any(ord(ch) < 32 for ch in src) or well_formed(src) != src or not allow_src(src):
             return None
         out["src"] = src
     for key in ("x", "y"):
@@ -213,7 +232,7 @@ def sanitize_data(raw: Any) -> Optional[Dict[str, Any]]:
     if not isinstance(raw, dict):
         return None
     try:
-        text = json.dumps(raw, ensure_ascii=False, allow_nan=False)
+        text = well_formed(json.dumps(raw, ensure_ascii=False, allow_nan=False))
     except (TypeError, ValueError):  # 忽略：校验输入，返回 None 由调用方当作不合法拒掉
         return None
     if len(text.encode("utf-8")) > MAX_DATA_BYTES:
@@ -222,7 +241,7 @@ def sanitize_data(raw: Any) -> Optional[Dict[str, Any]]:
 
 
 def sanitize_name(raw: Any) -> str:
-    return raw.strip()[:MAX_NAME] if isinstance(raw, str) else ""
+    return well_formed(raw).strip()[:MAX_NAME] if isinstance(raw, str) else ""
 
 
 def merge_data(current: Dict[str, Any], patch: Dict[str, Any]) -> Dict[str, Any]:
@@ -269,6 +288,9 @@ def sanitize_meta(raw: Dict[str, Any], allow_src: Callable[[str], bool] = defaul
         "layers": sanitize_layers(raw.get("layers"), allow_src) or [],
         "data": sanitize_data(raw.get("data")) or {},
     }
+    moved = sanitize_moves(raw.get("moves"))
+    if moved:
+        meta["moves"] = moved
     return meta
 
 
@@ -431,7 +453,7 @@ def sanitize_stroke(raw: Any) -> Optional[Dict[str, Any]]:
         "color": color,
         "w": width,
         "p": points,
-        "dev": device[:16],
+        "dev": well_formed(device[:16]),
     }
     mask = sanitize_mask(raw.get("m"))
     if mask:
@@ -444,6 +466,53 @@ def sanitize_stroke(raw: Any) -> Optional[Dict[str, Any]]:
     if isinstance(n, int) and not isinstance(n, bool) and 0 <= n < 1 << 40:
         stroke["n"] = n
     return stroke
+
+
+def _too_far(values: Any) -> bool:
+    return any(abs(value) > MAX_COORD for value in values)
+
+
+def incoming_stroke(raw: Any) -> Optional[Dict[str, Any]]:
+    """收到的操作里的一笔：:func:`sanitize_stroke`，再加上坐标不能大得离谱。"""
+    stroke = sanitize_stroke(raw)
+    if stroke is None or _too_far(stroke["p"]) or any(_too_far(chain) for chain in stroke.get("m", ())):
+        return None
+    return stroke
+
+
+def incoming_strokes(raw: Any) -> Optional[List[Dict[str, Any]]]:
+    """收到的操作里的全部笔画；不是列表、有一笔不合法时返回 None，不悄悄丢掉其中几笔。"""
+    if not isinstance(raw, list):
+        return None
+    strokes = []
+    for item in raw:
+        stroke = incoming_stroke(item)
+        if stroke is None:
+            return None
+        strokes.append(stroke)
+    return strokes
+
+
+def incoming_masks(raw: Any) -> Optional[List[Tuple[str, List[List[float]]]]]:
+    """收到的 ``mask`` 操作里的 ``(编号, 遮罩)``；有一项不合法时返回 None。段数超过上限的照旧截断。"""
+    if not isinstance(raw, list):
+        return None
+    out = []
+    for item in raw:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+            return None
+        chains = item.get("m")
+        if chains is None:
+            chains = []
+        if not isinstance(chains, list):
+            return None
+        for chain in chains:
+            if not isinstance(chain, list) or len(chain) < 5 or len(chain) % 2 == 0:
+                return None
+            if not all(is_number(value) for value in chain) or chain[0] <= 0 or _too_far(chain):
+                return None
+        out.append((item["id"], sanitize_mask(chains)))
+    return out
 
 
 def utf16_length(text: str) -> int:
@@ -478,7 +547,8 @@ def sanitize_text(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """校验文字框。和笔画同样的原则：坏数据丢掉或换成默认值，不抛错。
 
     字段（docs/format.md「文字框」）：``p`` 是框的两个角 ``[x0, y0, 0, x1, y1, 0]``；
-    ``x`` 是字（换行符是硬换行）；``fs`` 是字号（世界单位）；``b`` 是粗体的区间
+    ``x`` 是字（换行符是硬换行）；``fs`` 是字号（世界单位）；``lh`` 是行距（世界单位），
+    没有就按字号；``b`` 是粗体的区间
     ``[起, 止, ...]``；``br`` 是最后排版的设备算出的自动换行位置，导出照它分行。
     ``b`` 和 ``br`` 按 UTF-16 数，不是 Python 的下标：要切 ``x`` 先换算（whiteboard/textpdf.py）。"""
     stroke_id = raw.get("id")
@@ -496,8 +566,7 @@ def sanitize_text(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     if not isinstance(text, str) or len(text) > MAX_TEXT_CHARS:
         return None
     text = text.replace("\r\n", "\n").replace("\r", "\n")
-    # 半个表情写不成 UTF-8，留着它整块白板都存不下来：换成占同样长度的「�」，后面的位置不动
-    text = text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
+    text = well_formed(text)
     color = raw.get("color", "#1b1b1f")
     if not isinstance(color, str) or not _COLOR_RE.match(color):
         color = "#1b1b1f"
@@ -513,10 +582,13 @@ def sanitize_text(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         "color": color,
         "w": 1.0,
         "p": [left, top, 0.0, right, bottom, 0.0],
-        "dev": device[:16],
+        "dev": well_formed(device[:16]),
         "x": text,
         "fs": clamp(float(size), MIN_FONT_SIZE, MAX_FONT_SIZE),
     }
+    spacing = raw.get("lh")
+    if is_number(spacing) and MIN_LINE_SPACING <= spacing <= MAX_LINE_SPACING:
+        stroke["lh"] = float(spacing)  # 不合法的不夹到范围里：行距错得离谱，不如照字号来
     length = utf16_length(text)
     bold = _offsets(raw.get("b"), length, pairs=True)
     if bold:
@@ -565,11 +637,11 @@ def sanitize_mask(raw: Any) -> List[List[float]]:
     return out
 
 
-def sanitize_ids(raw: Any, limit: int = 5000) -> List[str]:
+def sanitize_ids(raw: Any) -> List[str]:
     if not isinstance(raw, list):
         return []
     out: List[str] = []
-    for value in raw[:limit]:
+    for value in raw:
         if isinstance(value, str) and _ID_RE.match(value):
             out.append(value)
     return out

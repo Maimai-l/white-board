@@ -137,7 +137,7 @@ def test_right_clicking_a_page_inserts_and_deletes_blank_pages(browser, server):
 
 def test_a_blank_page_between_real_a4_pages_can_be_deleted(browser, server):
     """用户 2026-12-09 反馈：一份 11 页的 A4 讲义（595.28 × 841.89）加了一页空白之后删不掉，
-    提示「没能删除空白页」，那一页就一直留着。
+    提示「无法删除空白页」，那一页就一直留着。
 
     11 页 A4 的高度加起来是 9500.789999999999，服务端整块换白板时按两位小数检查画布，
     「不一样」就不换。整数尺寸的纸（上面几个测试用的 595 × 842）怎么加都是整数，测不出来。"""
@@ -159,7 +159,7 @@ def test_a_blank_page_between_real_a4_pages_can_be_deleted(browser, server):
     mac.wait_for_selector('.dialog.ask:has-text("删除这一空白页")')
     mac.click('.dialog.ask button[title="删除"]')
     mac.wait_for_function(f"() => JSON.stringify(({SOURCES})()) === '[0,1,2,3,4,5,6,7,8,9,10]'")
-    assert mac.locator('.notice:has-text("没能删除空白页")').count() == 0
+    assert mac.locator('.notice:has-text("无法删除空白页")').count() == 0
 
 
 def test_a_finger_held_on_a_page_opens_the_page_menu_on_a_tablet(browser, server):

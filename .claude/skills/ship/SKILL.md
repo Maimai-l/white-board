@@ -9,12 +9,15 @@ description: 把做好的工作分支合进 dev，需要时发一个 alpha，确
 
 ## 合并（每个分支都做）
 
-1. 把最新的 `origin/dev` 合进分支，推上去，等这个提交的 CI 全绿：`gh api "$R/commits/<sha>/check-runs"`，
+1. 把最新的 `origin/dev` 合进分支，推上去，后台跑 `tools/github/wait-ci.sh <提交号>` 等 CI 全绿（打包的机器排不上时它会重跑）。
    `checks completed` 要是 success：它对照计划核对，该跑的 job 没跑、被取消或失败了都是红的
    （CI 按整个分支和 `dev` 的分叉点比，后来只推文档也照样跑该跑的）。红了就修，不跳过、不放宽测试。
 2. 看一遍 diff。改了同步、存储、导出、更新这几处的，另找一个没参与的 agent 审（只给它代码，不给结论）。
-3. 开 PR 到 `dev` 并合并（merge，不 squash；云端会话里直接调 `merges` 接口会被代理拒绝）。合并的提交说明**默认不带** `[alpha]`。
-4. 盯合并后 `dev` 上的那次运行（`actions/runs?branch=dev&head_sha=<合并提交>`），那里失败没有人会收到通知。
+   最多审两轮；只有会丢数据、功能不能用的才拦合并，其余记进 backlog。
+3. `tools/github/merge-pr.sh <分支短名> <标题> <PR 正文文件> <合并说明文件>` 开 PR 到 `dev` 并合并（merge，不 squash；
+   云端会话里直接调 `merges` 接口会被代理拒绝）。CI 没全绿它不合并。合并的提交说明**默认不带** `[alpha]`。
+   几条做完的分支要一条条合时叠起来：第二条并入第一条，一起等 CI，依次合并，不用每合一条就重跑。
+4. 盯合并后 `dev` 上的那次运行（`tools/github/wait-ci.sh <合并提交号>`），那里失败没有人会收到通知。
 
 ## 发 alpha（攒一批再发）
 

@@ -127,7 +127,7 @@ A recording is a JSON object. Pointer event fields are stored with their origina
 | `stage` | array | Canvas `[left, top, width, height]` in CSS px, rounded to 0.01 |
 | `viewport` | object | `{scale, x, y}` at the start |
 | `fingerDraw` | boolean | Whether finger drawing is on |
-| `shapeLines` | boolean | Whether shape recognition (straight lines) is on; missing in older recordings, meaning off |
+| `shapeLines` | boolean | Whether shape recognition is on; missing in older recordings, meaning off |
 | `source` | string | `browser` or `shell` |
 | `shell` | object or null | `{version, bridge}` when `source` is `shell` |
 | `ids` | object | `{prefix, counter}` for new stroke ids |
@@ -212,7 +212,7 @@ Measured on iPad (eight recordings and panel readings):
 
 - MDN lists `getCoalescedEvents()` as limited availability, and discussion on the Apple Developer Forums (last post November 2023) states that Mobile Safari does not implement it.
 - At a writing speed of 1.6 px/ms, consecutive new positions are 26 screen px apart, while the pen line is 13 px wide.
-- Smoothing is therefore tuned for 60 Hz input. The `streamline` option of `perfect-freehand` smooths pen positions when the outline is built, so the input layer stores pen positions without additional smoothing.
+- Smoothing is therefore tuned for 60 Hz input. `stroke.js` smooths pen positions when the outline is built (`pathOf`), so the input layer stores pen positions without additional smoothing.
 
 The following settings do not change the number of new positions (about 64 per second):
 

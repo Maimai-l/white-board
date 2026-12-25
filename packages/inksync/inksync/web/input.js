@@ -17,7 +17,7 @@ import { installShellFallback } from "./shell-fallback.js";
 import { installErase } from "./input-erase.js";
 import { installGesture } from "./input-gesture.js";
 import { installRuler } from "./input-ruler.js";
-import { PAUSE_MS, PauseTracker, isLine, straighten, thinPoints } from "./shape.js";
+import { LIVE_STEP, installShape } from "./input-shape.js";
 import { reportError } from "./report.js";
 
 // Pencil 落笔期间以及抬笔后的这段时间里，手指 / 手掌一律不参与任何操作。
@@ -29,18 +29,15 @@ const SMOOTH_MOUSE = 0.6;
 // iPad 报的 clientX/clientY 是整数（八份真机录像里 100%），所以位移小于一个像素
 // 的那些采样点不带位置信息，只有量化噪声。笔停在原地、或者正在抬起来的时候，
 // 坐标就在相邻整数之间跳，方向每次翻 90°——真机录像里一笔的末尾有连着七个采样点
-// 都是这样。轮廓那边会把这些当成真的急转弯：偏移方向按 lrp(下一段, 这一段, 点积)
-// 取，转角一大长度就缩，笔画在那里被掐细到应有宽度的 62%，紧接着末端又扣一个
-// 整圆的帽子——看上去就是「细一下再鼓个球」。
+// 都是这样，留着只会让线抖。
 //
 // 门槛原来是 0.65 个屏幕像素，一个像素的抖动照样过得去。1.2 挡得住，同时慢慢写
 // 的时候也不丢细节：真正在动的笔累计走满 1.2 像素就会留下一个点。
 const MIN_STEP_PX = 1.2;
-// 也不能小于笔半宽的这个比例。笔停下来之前的那几个采样点位移只有零点几个世界
-// 单位，而笔本身有六七个单位宽——这种位移改变不了形状，只会给轮廓送去乱跳的方向。
-const MIN_STEP_RATIO = 0.12;
-// 抬笔前「已经停住」的判定半径，按笔半宽算。见 trimSettledTail。
+// 抬笔前「已经停住」的判定半径：笔半宽的三成，但不超过一个像素斜着跳一下的距离，
+// 不然粗笔的末尾会短掉一截。见 trimSettledTail。
 const TAIL_SETTLE = 0.3;
+const TAIL_SETTLE_PX = 1.5;
 const PRESSURE_SMOOTH = 0.25;
 
 // 没有压感读数的指针（鼠标、手指、不带压感的笔）该画多粗。粗细本身是按速度算的，
@@ -95,6 +92,11 @@ export function penAltitude(event) {
   return Math.PI / 2; // 什么都报不出来，按竖直算
 }
 
+/** 压感的平滑：从前一个采样的值往这一个的读数走一步。 */
+function smoothPressure(previous, target) {
+  return previous + (target - previous) * PRESSURE_SMOOTH;
+}
+
 /** 压感读数加上倾斜：笔身放平时笔迹变宽，模拟侧锋。 */
 function tiltedPressure(pressure, altitude) {
   const tilt = 1 - altitude / (Math.PI / 2);
@@ -142,18 +144,17 @@ export function shellEvent(sample, id, phase) {
  * 砍掉笔停下来之后那一小撮采样点。
  *
  * 抬笔之前笔通常已经停住了，但事件还在来：坐标在相邻整数之间游走，真机录像里
- * 一笔末尾常有四五个点挤在一两个世界单位之内，而且相对笔画的走向偏出去一点。
- * 轮廓那边会在最后一个点上扣一个整圆的笔帽，于是那一撮点把笔帽顶到笔画的轴线
- * 外面——看上去就是笔画的头上鼓一个球。
+ * 一笔末尾常有四五个点挤在一两个世界单位之内，而且相对笔画的走向偏出去一点，
+ * 看上去就是笔画的头上带个小钩。
  *
- * 所以从末尾往回走，凡是离终点不到 ``TAIL_SETTLE`` 倍笔半宽的点都砍掉，让笔画
- * 停在最后一个「还在动」的位置上。至少留两个点，点一下画个点的情形不受影响。
+ * 所以从末尾往回走，离终点不到判定半径的点都砍掉，让笔画停在最后一个「还在动」
+ * 的位置上。至少留两个点，点一下画个点的情形不受影响。
  */
-function trimSettledTail(stroke) {
+function trimSettledTail(stroke, scale) {
   const p = stroke.p;
   const count = (p.length / 3) | 0;
   if (count < 3) return;
-  const limit = (stroke.w / 2) * TAIL_SETTLE;
+  const limit = Math.min((stroke.w / 2) * TAIL_SETTLE, TAIL_SETTLE_PX / scale);
   const ex = p[(count - 1) * 3];
   const ey = p[(count - 1) * 3 + 1];
   let keep = count - 1;
@@ -229,8 +230,10 @@ export class InputController {
     this.liveRef = null;
     this.spaceHeld = false;
     this.fingerDraw = !!options.fingerDraw;
-    // 形状识别：一笔写完停住半秒变成直线（shape.js）
+    // 形状识别：一笔写完停住半秒变成规整的图形（input-shape.js）。trail 是最近写的几笔，补箭头的头时要找线
     this.shapeLines = !!options.shapeLines;
+    this.getStroke = options.getStroke || (() => null);
+    this.trail = [];
     this.pendingLive = [];
     this.lastPenAt = -Infinity;
     this.lastInputAt = -Infinity;
@@ -450,7 +453,7 @@ export class InputController {
     this.fingerDraw = !!enabled;
   }
 
-  /** 形状识别（停住变直线）是否打开。和手指书写一样只作用于这块手写板，由宿主保存。 */
+  /** 形状识别（停住变规整）是否打开。和手指书写一样只作用于这块手写板，由宿主保存。 */
   setShapeLines(enabled) {
     this.shapeLines = !!enabled;
   }
@@ -472,6 +475,23 @@ export class InputController {
     if (!limits) return true;
     if (wx < limits.x0 || wx > limits.x1 || wy < limits.y0) return false;
     return limits.y1 === undefined || wy <= limits.y1;
+  }
+
+  /** 正按着写、擦，或者宿主接管着这一下（拖选区、拖文字框）。 */
+  busy() {
+    return !!(this.draw || this.erase || this.claimed);
+  }
+
+  /** 不等抬笔，就地收尾：写了、擦了的都留下，接管的一下照常结束。 */
+  settle() {
+    this.dropClaim(false);
+    if (this.erase) this.endErase(null);
+    if (this.draw) this.endDraw(null, true);
+  }
+
+  /** 白板要换了：刚被系统打断的那一笔不再接着写（canResume），不然后半笔会写到新的那块上。 */
+  forget() {
+    this.canceled = null;
   }
 
   /** Pencil 正在写，或者刚抬起不久。 */
@@ -831,7 +851,7 @@ export class InputController {
     }
     this.traceShell(sample, false);
     if (phase === "move") {
-      const before = this.draw ? this.draw.stroke.p.length : 0;
+      const before = this.draw ? this.draw.forces.length : 0;
       this.onMove(event);
       this.noteEstimate(sample, event, before);
       return;
@@ -855,21 +875,28 @@ export class InputController {
     return !!target && this.stage.contains(target);
   }
 
-  /** 这个采样等着更新力度，而且真的落成了笔画上的一个点：记下是哪一个点。 */
+  /** 这个采样等着更新力度，而且算进了正在写的这一笔：记下是 `draw.forces` 里的哪一个。 */
   noteEstimate(sample, event, before) {
     const draw = this.draw;
     if (!draw || draw.pointerId !== event.pointerId) return;
     if (sample.ui === null || sample.ui === undefined) return;
     if (!Array.isArray(sample.est) || !sample.est.length) return;
-    const points = draw.stroke.p;
-    if (points.length <= before) return; // 位移太小没有落点，修不修都一样
-    this.shell.est.set(sample.ui, { stroke: draw.stroke, index: points.length / 3 - 1, sample });
+    if (draw.forces.length <= before) return;
+    const index = draw.forces.length - 1;
+    draw.forces[index].waiting = penAltitude(event);
+    this.shell.est.set(sample.ui, { stroke: draw.stroke, index, sample });
   }
 
   /**
    * 估计属性更新（通常是力度）。第一阶段只修还没提交的那一笔；笔画提交之后才到的
    * 只能丢掉，记个数。按 InkProbe 四份会话，更新在采样之后约 25 ms 到达，每一笔
    * 最后约 6 个采样的更新会落在抬笔之后（见 docs/ipad-shell.md 7.2 节）。
+   *
+   * 平滑是一个接一个往下算的，改了一个采样，后面的都要跟着重算。只改它自己那个点的话，
+   * 最后几个等不到更新的点还接着旧的力度，和改过的点之间粗细突然差一截，就是笔迹上的毛刺。
+   *
+   * 还在等更新的采样，自己带的力度是大约六个采样之前的（真机笔迹里量到的：改过的力度
+   * 0.50 0.38 0.32，后面没改的又是 0.50 0.38 0.32）。所以先按刚收到的这个力度算，等它们自己的到了再改。
    */
   shellUpdate(update) {
     const shell = this.shell;
@@ -881,21 +908,29 @@ export class InputController {
       this.stats.shellUpdLate += 1;
       return;
     }
-    const points = draw.stroke.p;
-    const i = entry.index;
-    if (i * 3 + 2 >= points.length) return;
     const sample = entry.sample;
     const force = typeof update.f === "number" ? update.f : sample.f;
     const altitude = typeof update.alt === "number" ? update.alt : sample.alt;
     if (!(sample.fmax > 0) || !(force > 0)) return;
-    const target = tiltedPressure(
-      clamp(force / sample.fmax, 0, 1),
+    const { forces } = draw;
+    const pressure = clamp(force / sample.fmax, 0, 1);
+    forces[entry.index].waiting = null;
+    forces[entry.index].target = tiltedPressure(
+      pressure,
       clamp(typeof altitude === "number" ? altitude : Math.PI / 2, 0, Math.PI / 2),
     );
-    // 和 addSample 里一样的平滑：从前一个点的压感往目标走一步
-    points[i * 3 + 2] = i === 0 ? target : points[i * 3 - 1] + (target - points[i * 3 - 1]) * PRESSURE_SMOOTH;
+    for (let i = entry.index; i < forces.length; i++) {
+      const step = forces[i];
+      if (step.waiting !== null) step.target = tiltedPressure(pressure, step.waiting);
+      step.sp = i === 0 ? step.target : smoothPressure(forces[i - 1].sp, step.target);
+      if (step.point !== null) draw.stroke.p[step.point + 2] = step.sp;
+    }
+    draw.sp = forces[forces.length - 1].sp;
     clearStrokeCache(draw.stroke);
-    if (draw.straight) draw.lineDirty = true;
+    if (draw.shape) {
+      draw.force = null; // 图形的粗细按力度的中位数，重算
+      draw.shapeDirty = true;
+    }
     this.stats.shellUpd += 1;
   }
 
@@ -905,7 +940,7 @@ export class InputController {
    */
   shellPredict(pred) {
     const draw = this.draw;
-    if (!draw || !draw.shell || draw.straight) return; // 变直之后实时层画的是直线，见 flushLive
+    if (!draw || !draw.shell || draw.shape) return; // 认出来以后实时层画的是图形，见 flushLive
     const samples = pred && Array.isArray(pred.samples) ? pred.samples : [];
     if (!samples.length || SHELL_POINTER_BASE + pred.id !== draw.pointerId) {
       this.renderer.setLive("local", draw.stroke);
@@ -927,7 +962,7 @@ export class InputController {
           : draw.lastPressure > 0
             ? draw.lastPressure
             : pressureForFactor(NO_PRESSURE_FACTOR);
-      sp += (tiltedPressure(raw, penAltitude(event)) - sp) * PRESSURE_SMOOTH;
+      sp = smoothPressure(sp, tiltedPressure(raw, penAltitude(event)));
       points.push(wx, wy, sp);
     }
     this.renderer.setLive("local", { ...draw.stroke, p: points, _pts: null, _path: null, _bbox: null });
@@ -1097,6 +1132,9 @@ export class InputController {
         event.pointerType === "pen" && event.pressure > 0
           ? event.pressure
           : pressureForFactor(NO_PRESSURE_FACTOR),
+      // 每个采样的力度、平滑之后的值、落成的点在 stroke.p 里的位置（没有落点是 null）、
+      // 还在等力度更新的话是笔身的角度（不等是 null）。更新到了要从那个采样起重算，见 shellUpdate
+      forces: [],
       // 这一笔里报过正压感没有：报过的话，后面的 0 就是掉读数而不是「没有压感」
       lastPressure: event.pointerType === "pen" && event.pressure > 0 ? event.pressure : 0,
       lastTime: event.timeStamp,
@@ -1104,16 +1142,8 @@ export class InputController {
       shell: !!event.fromShell,
       // 贴着尺边的话是尺边在白板坐标里的直线，这一笔的每个点都投影上去
       snap,
-      // 形状识别：笔尖停在哪、从什么时候起停在那里（见 notePause）。wall 是同一个
-      // 锚点按 performance.now() 记的时刻，笔停住不发事件时由每帧的 flushLive 判断
-      pause: new PauseTracker(),
-      pauseWall: performance.now(),
-      pauseChecked: null,
-      // 已经变直：显示和提交的都是起点到终点的直线，手写的点照样记着，撤销时放回去
-      straight: false,
-      lineDirty: false,
+      ...this.shapeState(event, wx, wy, this.toScreen(event)),
     };
-    this.draw.pause.reset(...this.draw.lastScreen, event.timeStamp);
     this.liveRef = stroke;
     this.addSample(event, wx, wy, true);
     this.renderer.setLive("local", stroke);
@@ -1124,7 +1154,7 @@ export class InputController {
   addSample(event, wx, wy, first = false) {
     const draw = this.draw;
     if (!draw) return;
-    // 笔的位置原样存，不预平滑：轮廓那边 perfect-freehand 的 streamline 已经在做
+    // 笔的位置原样存，不预平滑：轮廓那边（stroke.js 的 pathOf）已经在做
     // 同一件事，两层叠起来只是多一份延迟、把转角多削一道。鼠标和手指照旧要平滑
     // ——它们的坐标抖动来源不一样（轨迹球、手指接触面积），而且没有压感可参照。
     if (first || draw.type === "pen") {
@@ -1137,71 +1167,40 @@ export class InputController {
 
     const [screenX, screenY] = this.toScreen(event);
     // 先看停顿再落点：停够之后走开的那一下，判断用的还是走开之前的笔迹
-    if (!first && this.shapeLines) this.notePause(draw, screenX, screenY, event.timeStamp);
+    if (!first && this.shapeLines && !draw.shape) this.notePause(draw, screenX, screenY, event.timeStamp);
+    draw.penAt = this.inPaper(draw, wx, wy);
     const dt = Math.max(1, event.timeStamp - draw.lastTime);
     const speed = Math.hypot(screenX - draw.lastScreen[0], screenY - draw.lastScreen[1]) / dt;
     draw.lastTime = event.timeStamp;
     draw.lastScreen = [screenX, screenY];
 
     const target = this.pressureFor(event, { speed });
-    draw.sp = first ? target : draw.sp + (target - draw.sp) * PRESSURE_SMOOTH;
+    draw.sp = first ? target : smoothPressure(draw.sp, target);
+    const step = { target, sp: draw.sp, point: null, waiting: null };
+    draw.forces.push(step);
+    // 已经变成图形：笔接着移动就是拖它。手写的点照样记，撤销一次看到的是关着识别时会写出来的那一笔
+    if (draw.shape) this.dragShape(draw);
 
-    if (draw.limits) {
-      draw.sx = clamp(draw.sx, draw.limits.x0, draw.limits.x1);
-      if (draw.sy < draw.limits.y0) draw.sy = draw.limits.y0;
-      if (draw.limits.y1 !== undefined && draw.sy > draw.limits.y1) draw.sy = draw.limits.y1;
-    }
+    [draw.sx, draw.sy] = this.inPaper(draw, draw.sx, draw.sy);
 
     const points = draw.stroke.p;
     if (!first) {
       const dx = draw.sx - points[points.length - 3];
       const dy = draw.sy - points[points.length - 2];
-      const minDist = Math.max(
-        MIN_STEP_PX / this.viewport.scale,
-        (draw.stroke.w / 2) * MIN_STEP_RATIO,
-      );
+      const minDist = MIN_STEP_PX / this.viewport.scale;
       if (dx * dx + dy * dy < minDist * minDist) return;
     }
+    step.point = points.length;
     points.push(draw.sx, draw.sy, draw.sp);
     this.sampleCount += 1;
     this.pendingLive.push(draw.sx, draw.sy, draw.sp);
     clearStrokeCache(draw.stroke);
-    if (draw.straight) draw.lineDirty = true; // 变直之后接着移动：直线的终点跟着笔走
   }
 
-  /**
-   * 形状识别：送进一个采样（屏幕坐标、事件时间戳），笔尖停够半秒就试着把这一笔变直。
-   *
-   * 停顿按事件自己的时间戳算，所以「停住、抬笔」这件事只看抬笔那一下的时间戳就
-   * 判得出来，不依赖计时器；笔停着不发事件的那段时间由 flushLive 每帧按真实时间补判，
-   * 这样笔还按着的时候就能看到它变直（和 iPad 自带的一样）。
-   */
-  notePause(draw, screenX, screenY, time) {
-    const anchor = draw.pause.t;
-    const paused = draw.pause.feed(screenX, screenY, time);
-    if (draw.pause.t !== anchor) draw.pauseWall = performance.now();
-    if (paused) this.tryStraighten(draw, anchor);
-  }
-
-  /** 停住了：笔迹像直线就变直。同一次停顿只判一次。 */
-  tryStraighten(draw, anchor) {
-    if (draw.straight || draw.pauseChecked === anchor) return;
-    draw.pauseChecked = anchor;
-    if (!isLine(draw.stroke.p, this.viewport.scale)) return;
-    draw.straight = true;
-    draw.lineDirty = true;
-  }
-
-  /** 手写的这一笔拉直之后的样子：同一个 id，点按路程摆到起止连线上。 */
-  lineOf(stroke) {
-    return {
-      id: stroke.id,
-      tool: stroke.tool,
-      color: stroke.color,
-      w: stroke.w,
-      p: straighten(stroke.p),
-      dev: stroke.dev,
-    };
+  /** 有纸边的画布：点收回到纸里。 */
+  inPaper({ limits }, x, y) {
+    if (!limits) return [x, y];
+    return [clamp(x, limits.x0, limits.x1), clamp(y, limits.y0, limits.y1 === undefined ? Infinity : limits.y1)];
   }
 
   moveDraw(event) {
@@ -1224,39 +1223,43 @@ export class InputController {
     const draw = this.draw;
     if (!draw) return;
     if (!canceled) {
-      // 停住之后抬笔：抬笔那一下的时间戳减去笔停下的时刻，够半秒就变直
-      if (this.shapeLines && !draw.straight) this.notePause(draw, ...this.toScreen(event), event.timeStamp);
-      let [wx, wy] = this.snapToRuler(this.toWorld(event));
-      if (draw.limits) {
-        wx = clamp(wx, draw.limits.x0, draw.limits.x1);
-        if (wy < draw.limits.y0) wy = draw.limits.y0;
-        if (draw.limits.y1 !== undefined && wy > draw.limits.y1) wy = draw.limits.y1;
-      }
+      // 停住之后抬笔：抬笔那一下的时间戳减去笔停下的时刻，够半秒就认一次
+      if (this.shapeLines && !draw.shape) this.notePause(draw, ...this.toScreen(event), event.timeStamp);
+      const [wx, wy] = this.inPaper(draw, ...this.snapToRuler(this.toWorld(event)));
+      draw.penAt = [wx, wy];
+      if (draw.shape) this.dragShape(draw);
       draw.stroke.p.push(wx, wy, draw.sp);
       this.pendingLive.push(wx, wy, draw.sp);
-      trimSettledTail(draw.stroke);
+      trimSettledTail(draw.stroke, this.viewport.scale);
       clearStrokeCache(draw.stroke);
+      // 直线一端补的头，抬笔就合成，不用停住
+      if (this.shapeLines && !draw.shape && !draw.snap) this.joinLifted(draw);
     }
-    // 变直了：提交的是直线（沿用实时笔迹的 id，对端的实时笔迹被它替换），手写的那一笔
+    // 认出来了：提交的是图形（沿用实时笔迹的 id，对端的实时笔迹被它替换），手写的那一笔
     // 换个 id 交给宿主记进撤销历史。手写的点不再发给对端。
     let stroke = draw.stroke;
     let hand = null;
-    if (draw.straight) {
+    this.checkEaten(draw);
+    if (draw.shape) {
       hand = stroke;
-      stroke = this.lineOf(hand);
+      stroke = this.shapeStroke(draw);
       hand.id = this.newStrokeId();
       this.pendingLive = [];
+      this.showEaten(draw, true);
     }
     this.draw = null;
     this.renderer.setLive("local", null);
     this.flushLive();
     this.liveRef = null;
-    this.hooks.onStrokeEnd(stroke, hand);
+    this.hooks.onStrokeEnd(stroke, hand, draw.eaten.map((entry) => entry.stroke.id));
+    if (hand) this.remember(hand);
+    this.remember(stroke, hand ? draw : null);
   }
 
   cancelDraw() {
     if (!this.draw) return;
     const stroke = this.draw.stroke;
+    this.showEaten(this.draw, true);
     this.draw = null;
     this.pendingLive = [];
     this.liveRef = null;
@@ -1273,23 +1276,19 @@ export class InputController {
   /**
    * 每帧把新采样点推给对端；掉线时直接丢，笔画结束的正式操作会补齐。
    *
-   * 打开了形状识别时顺带判断停顿：笔停着不动时不一定有事件（鼠标停住就不发），
-   * 只能按真实时间看锚点停了多久。变直之后实时层和对端都换成直线：对端那边用
-   * 同一个 id 重新发一次 ``b``（带上直线的点），它会整条替换掉手写的实时笔迹。
+   * 打开了形状识别时顺带判断停顿（checkPause）。认出图形之后实时层和对端都换成图形：对端那边用
+   * 同一个 id 重新发一次 ``b``（带上图形的点），它会整条替换掉手写的实时笔迹。
    */
   flushLive() {
     const draw = this.draw;
-    if (draw && this.shapeLines && !draw.straight && !this.replaying &&
-        performance.now() - draw.pauseWall >= PAUSE_MS) {
-      this.tryStraighten(draw, draw.pause.t);
-    }
-    if (draw && draw.straight) {
+    if (draw) this.checkPause(draw);
+    if (draw && draw.shape) {
       this.pendingLive = [];
-      if (!draw.lineDirty) return;
-      draw.lineDirty = false;
-      const line = this.lineOf(draw.stroke);
-      this.renderer.setLive("local", line);
-      this.hooks.onLiveRestart?.({ ...line, p: thinPoints(line.p) });
+      if (!draw.shapeDirty) return;
+      draw.shapeDirty = false;
+      const shape = this.shapeStroke(draw, LIVE_STEP);
+      this.renderer.setLive("local", shape);
+      this.hooks.onLiveRestart?.(shape);
       return;
     }
     if (!this.pendingLive.length || !this.liveRef) return;
@@ -1304,7 +1303,8 @@ export class InputController {
 // shellStalled / shellFallback）单独放在 shell-fallback.js 里，见那边的说明。
 installShellFallback(InputController.prototype, { SHELL_BRIDGE, penAltitude });
 
-// 擦除、平移缩放、尺子各放一个文件，方法装回 InputController 上。
+// 擦除、平移缩放、尺子、形状识别各放一个文件，方法装回 InputController 上。
 installErase(InputController.prototype, { penAltitude });
 installGesture(InputController.prototype);
 installRuler(InputController.prototype);
+installShape(InputController.prototype);

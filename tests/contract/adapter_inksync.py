@@ -55,9 +55,9 @@ class InksyncKernel(Kernel):
         return Snapshot(message["board"], message["strokes"], message["seq"], message["epoch"], message["locked"])
 
     async def apply(self, board, cid, op, before=None):
-        # 现在的 handle_op 不收「改之前是什么」，后送到的整个盖掉（032「文字框怎么合」），before 用不上
         conn = self._conn(board)
-        await self.hub.handle_op(conn, board, op, cid)
+        conn.asks = True  # 和现在的页面一样：断线重连时会问哪些收过了（Hub._seen）
+        await self.hub.handle_op(conn, board, op, cid, base=before)
         self._mark(board)
         (ack,) = conn.ws.heard
         if ack.get("rejected"):

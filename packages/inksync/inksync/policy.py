@@ -47,6 +47,11 @@ class Policy:
     def can_write(self, who: Principal, meta: Dict[str, Any]) -> bool:
         return True
 
+    def can_deliver_late(self, who: Principal, board_id: str, meta: Dict[str, Any]) -> bool:
+        """``can_open`` 不许它打开这块白板了，但它确实打开过（服务端核对过）：断线时写的、还在路上的
+        笔迹还收不收。只管书写类操作，清空和改元数据一律不收；收之前照样再问 ``can_write``。"""
+        return False
+
     def can_clear(self, who: Principal, meta: Dict[str, Any]) -> bool:
         return True
 
