@@ -339,5 +339,20 @@
       if (near(gap)) say(`中线没对齐：${name(a.el)} / ${name(b.el)} 差 ${gap.toFixed(1)}`);
     });
   }
+  // 每一行最右边的按钮，和下一行最右边的比右边。左边或者正中对上了的，是按那边排的。只比同一种样子的：
+  // 没有底色的图标按钮，点按范围的边看不见，差两点也看不出来
+  const looks = (el) => String(el.className).trim().split(/\s+/)[0];
+  const stacks = new Map();
+  for (const x of shapes) if (x.el.tagName === "BUTTON") stacks.set(x.block, [...(stacks.get(x.block) || []), x]);
+  for (const list of stacks.values()) {
+    const sameRow = (a, b) => a.raw.top < b.raw.bottom - 1 && b.raw.top < a.raw.bottom - 1;
+    const last = list.filter((a) => !list.some((b) => b !== a && sameRow(a, b) && b.raw.right > a.raw.right)).sort((a, b) => a.raw.top - b.raw.top);
+    last.forEach((a, i) => {
+      const b = last[i + 1];
+      if (!b || looks(a.el) !== looks(b.el)) return;
+      const right = b.raw.right - a.raw.right, left = b.raw.left - a.raw.left;
+      if (near(right) && Math.abs(left) > 1 && Math.abs(right + left) > 2) say(`右边没对齐：${name(a.el)} / ${name(b.el)} 差 ${right.toFixed(1)}`);
+    });
+  }
   return problems;
 }
