@@ -14,7 +14,18 @@ import json
 import pytest
 
 from e2e.screen import is_letter, shot
-from e2e.support import ENGINE, draw, go_offline, go_online, open_mac, open_pages, reload, wait_delivered, wait_page_ms
+from e2e.support import (
+    ENGINE,
+    draw,
+    go_offline,
+    go_online,
+    open_mac,
+    open_pages,
+    open_touch,
+    reload,
+    wait_delivered,
+    wait_page_ms,
+)
 from e2e.test_export_dialog import EXPORT, download
 from e2e.test_text import EDITOR, SELECTION, TEXT_MAC, drop, texts, wait_text
 from lined_pdf import (
@@ -52,6 +63,32 @@ def open_paper(page, data=LINED, wait=True, zoom=2.0):
 
 def look(page, zoom=2.0):
     page.evaluate("(zoom) => __t.lookAt(297, 310, zoom)", zoom)
+
+
+def follow(page):
+    """触摸设备跟着 Mac 打开了作业，换成文字工具。"""
+    page.wait_for_function("() => __t.board().kind === 'doc'")
+    page.bring_to_front()
+    page.click(TEXT_MAC)
+    look(page)
+    page.wait_for_function("() => __t.bodySizesKnown() && __t.nearbyTextKnown()")
+
+
+def paper_on_mac(browser, server):
+    page = open_mac(browser, server.port)
+    open_paper(page)
+    return page
+
+
+def paper_on_tablet(browser, server):
+    mac, page = open_pages(browser, server.port)
+    open_paper(mac)
+    follow(page)
+    return page
+
+
+# Mac 上整排是一个输入框，触摸设备上每条线一个（text-lines.js）：用起来照一整段来，哪边都一样
+BOTH = pytest.mark.parametrize("open_page", [paper_on_mac, paper_on_tablet], ids=["mac", "tablet"])
 
 
 def window(page, x, y):
@@ -103,7 +140,11 @@ def written(page, top=195, bottom=480):
     area = (max(0, round(x0)), round(y0), round(x1), round(y1))
     scale = page.evaluate("() => __t.scale()")
     left, up = page.evaluate("([x, y]) => __t.toBoard(x, y)", [area[0], area[1]])
-    return [(up + low / scale, left + a / scale, left + b / scale) for _, low, a, b in bands(shot(page, area))]
+    show = "(on) => document.querySelectorAll('.text-format').forEach((bar) => { bar.style.opacity = on ? '' : 0; })"
+    page.evaluate(show, False)  # 触摸设备上的格式条浮在字的上面，不是字
+    image = shot(page, area)
+    page.evaluate(show, True)
+    return [(up + low / scale, left + a / scale, left + b / scale) for _, low, a, b in bands(image)]
 
 
 def assert_on_lines(rows, ys):
@@ -183,10 +224,10 @@ def test_exports_put_the_words_on_the_rules_too(browser, server):
 LONG = "THE ACCELERATION OF AN OBJECT DEPENDS ON THE NET FORCE ACTING UPON IT AND ON ITS MASS " * 3
 
 
-def test_a_long_answer_wraps_onto_the_next_rule(browser, server):
+@BOTH
+def test_a_long_answer_wraps_onto_the_next_rule(browser, server, open_page):
     """写到横线的右端换到下一条线；用完最后一条还接着写时，行距不变。"""
-    mac = open_mac(browser, server.port)
-    open_paper(mac)
+    mac = open_page(browser, server)
     click_line(mac, ROWS[5])
     mac.keyboard.type(LONG.strip())
     rows = written(mac)
@@ -224,10 +265,10 @@ def test_an_empty_rule_continues_the_same_answer(browser, server):
     mac.wait_for_function("() => __t.texts().length === 0")
 
 
-def test_moving_between_rules_while_typing(browser, server):
+@BOTH
+def test_moving_between_rules_while_typing(browser, server, open_page):
     """编辑中：点同一排的另一条线、按上下方向键，都是过去接着写；空着的线让位，下面的字不被推走。"""
-    mac = open_mac(browser, server.port)
-    open_paper(mac)
+    mac = open_page(browser, server)
     click_line(mac, ROWS[1])
     mac.keyboard.type("A")
     mac.mouse.click(*window(mac, 300, ROWS[4] - 6))
@@ -378,7 +419,7 @@ def test_a_click_before_the_rules_are_known(browser, server):
 
 
 def test_a_tablet_writes_on_the_rules(browser, server):
-    """触摸设备上用笔点一条线：随手写送进来的整句坐在线上，换行也是；编辑中点另一条线过去接着写。"""
+    """触摸设备上用笔点一条线：随手写送进来的整句坐在线上，停笔后换行也是；编辑中点另一条线过去接着写。"""
     mac, other = open_pages(browser, server.port)
     open_paper(mac)
     other.wait_for_function("() => __t.board().kind === 'doc'")
@@ -389,6 +430,8 @@ def test_a_tablet_writes_on_the_rules(browser, server):
     draw(other, [window(other, 300, ROWS[0] - 6)])
     other.wait_for_selector(EDITOR, state="visible")
     other.keyboard.insert_text(LONG[:86].strip())
+    # 写着的那个输入框先不动，停笔以后放不下的词才挪到下一条线
+    other.wait_for_function("() => document.querySelectorAll('.text-line')[1].textContent")
     assert_on_lines(written(other), ROWS[:2])
     assert other.is_hidden("#ui .text-frame")
     draw(other, [window(other, 300, ROWS[4] - 6)])
@@ -398,10 +441,10 @@ def test_a_tablet_writes_on_the_rules(browser, server):
     assert_on_lines(written(mac), [*ROWS[:2], ROWS[4]])
 
 
-def test_pinyin_being_composed_stays_on_its_rule(browser, server):
+@BOTH
+def test_pinyin_being_composed_stays_on_its_rule(browser, server, open_page):
     """拼音组字时下面的行不动，选好字以后才挪。"""
-    mac = open_mac(browser, server.port)
-    open_paper(mac)
+    mac = open_page(browser, server)
     click_line(mac, ROWS[0])
     mac.keyboard.type("A")
     mac.mouse.click(*window(mac, 300, ROWS[2] - 6))
@@ -416,6 +459,37 @@ def test_pinyin_being_composed_stays_on_its_rule(browser, server):
     close(mac)
     assert_on_lines(written(mac), ROWS[:3])
     assert [t["x"] for t in texts(mac)] == ["A\nHEN\nC"]
+
+
+def test_pinyin_on_another_line_before_the_words_move(browser, server):
+    """触摸设备上一条线写满多出一个词，马上到下面另一条线选拼音：选好以后两边的字都在自己的线上。"""
+    pad = paper_on_tablet(browser, server)
+    click_line(pad, ROWS[6])
+    pad.keyboard.type("LAST")
+    click_line(pad, ROWS[0])
+    pad.keyboard.insert_text(LONG[:86].strip())
+    click_line(pad, ROWS[3])
+    ime = pad.context.new_cdp_session(pad)
+    ime.send("Input.imeSetComposition", {"text": "HEN", "selectionStart": 3, "selectionEnd": 3})
+    pad.wait_for_timeout(1200)  # 选得慢：停笔的那一秒过去了，还在选
+    ime.send("Input.insertText", {"text": "HEN"})
+    close(pad)
+    assert_on_lines(written(pad), [ROWS[0], ROWS[1], ROWS[3], ROWS[6]])
+    assert [t["x"] for t in texts(pad)] == [LONG[:86].strip() + "\n\nHEN\n\n\nLAST"]
+
+
+def test_writing_is_kept_when_the_page_goes_away_while_choosing_pinyin(browser, server):
+    """触摸设备上一条线写满，马上到另一条线选拼音，还没选好页面就没了：写满的那些字一个不少。"""
+    pad = paper_on_tablet(browser, server)
+    click_line(pad, ROWS[0])
+    pad.keyboard.insert_text(LONG[:86].strip())
+    click_line(pad, ROWS[3])
+    ime = pad.context.new_cdp_session(pad)
+    ime.send("Input.imeSetComposition", {"text": "HEN", "selectionStart": 3, "selectionEnd": 3})
+    wait_page_ms(pad, 1200)  # 停笔的那一秒过去了，还在选
+    reload(pad)
+    pad.wait_for_function("() => __t.texts().length === 1")
+    assert texts(pad)[0]["x"].split("\n")[0] == LONG[:86].strip()
 
 
 def test_written_on_two_devices_while_one_is_offline(browser, server):
@@ -542,9 +616,9 @@ def test_undo_after_going_up_leaves_the_answer_alone(browser, server, how):
 
 
 @pytest.mark.webkit
-def test_undo_after_going_up_in_a_finished_answer(browser, server):
-    mac = open_mac(browser, server.port)
-    open_paper(mac)
+@BOTH
+def test_undo_after_going_up_in_a_finished_answer(browser, server, open_page):
+    mac = open_page(browser, server)
     click_line(mac, ROWS[4])
     mac.keyboard.type("OLD")
     close(mac)
@@ -561,10 +635,10 @@ def test_undo_after_going_up_in_a_finished_answer(browser, server):
 
 
 @pytest.mark.webkit
-def test_one_undo_takes_back_one_return(browser, server):
+@BOTH
+def test_one_undo_takes_back_one_return(browser, server, open_page):
     """回车让掉了下面的空行：撤销一次就回到按之前，重做一次又回来，下面的答案一直不动。"""
-    mac = open_mac(browser, server.port)
-    open_paper(mac)
+    mac = open_page(browser, server)
     click_line(mac, ROWS[4])
     mac.keyboard.type("LAST")
     mac.mouse.click(*window(mac, 300, ROWS[0] - 6))
@@ -618,10 +692,10 @@ def test_undo_after_a_line_filled_up(browser, server):
 
 
 @pytest.mark.webkit
-def test_each_kind_of_edit_is_one_undo(browser, server):
+@BOTH
+def test_each_kind_of_edit_is_one_undo(browser, server, open_page):
     """一步一步撤销：打的字、删的字、粗体各是一步；撤销以后又打了字，就没有可重做的了。"""
-    mac = open_mac(browser, server.port)
-    open_paper(mac)
+    mac = open_page(browser, server)
     click_line(mac, ROWS[1])
     mac.keyboard.type("ONE")
     mac.keyboard.press("Enter")
@@ -652,10 +726,10 @@ def test_each_kind_of_edit_is_one_undo(browser, server):
 
 
 @pytest.mark.webkit
-def test_undo_from_the_menu(browser, server):
+@BOTH
+def test_undo_from_the_menu(browser, server, open_page):
     """不按 ⌘Z，从菜单、iPad 的手势来的撤销：浏览器只发 beforeinput，照样是一步。"""
-    mac = open_mac(browser, server.port)
-    open_paper(mac)
+    mac = open_page(browser, server)
     click_line(mac, ROWS[4])
     mac.keyboard.type("LAST")
     mac.mouse.click(*window(mac, 300, ROWS[0] - 6))
@@ -684,16 +758,11 @@ def paste(page, text):
 
 @pytest.mark.webkit
 @pytest.mark.parametrize("ruled", [False, True])
-def test_bold_goes_on_across_pasted_rows(browser, server, ruled):
+@BOTH
+def test_bold_goes_on_across_pasted_rows(browser, server, open_page, ruled):
     """接着打粗体时粘贴几行：每一行都是粗的，换行的地方也不断。"""
-    mac = open_mac(browser, server.port)
-    if ruled:
-        open_paper(mac)
-        click_line(mac, ROWS[1])
-    else:
-        mac.click(TEXT_MAC)
-        mac.mouse.click(300, 300)
-        mac.wait_for_selector(EDITOR, state="visible")
+    mac = open_page(browser, server)
+    click_line(mac, ROWS[1] if ruled else 470)
     mac.keyboard.press("ControlOrMeta+b")
     mac.keyboard.type("ONE")
     paste(mac, "TWO\nTHREE\n")
@@ -709,10 +778,10 @@ def test_bold_goes_on_across_pasted_rows(browser, server, ruled):
 
 
 @pytest.mark.webkit
-def test_pasted_rows_take_the_empty_rules(browser, server):
+@BOTH
+def test_pasted_rows_take_the_empty_rules(browser, server, open_page):
     """粘贴几行：和回车、写满一样，先占下面的空线，下面的答案不动；撤销一次全退回去。"""
-    mac = open_mac(browser, server.port)
-    open_paper(mac)
+    mac = open_page(browser, server)
     click_line(mac, ROWS[5])
     mac.keyboard.type("LAST")
     mac.mouse.click(*window(mac, 300, ROWS[1] - 6))
@@ -911,10 +980,10 @@ def drag_over(page, top, bottom):
 @pytest.mark.webkit
 @pytest.mark.parametrize("how", ["打字", "删掉再打", "剪切再打", "粘贴"])
 @pytest.mark.parametrize("choose", SELECTIONS.values(), ids=SELECTIONS)
-def test_replacing_a_whole_answer(browser, server, choose, how):
+@BOTH
+def test_replacing_a_whole_answer(browser, server, open_page, choose, how):
     """选中整个答案（选到了上下的空线也一样）再换成别的：新的字还在原来那条线上，撤销以后原来的字也在。"""
-    mac = open_mac(browser, server.port)
-    open_paper(mac)
+    mac = open_page(browser, server)
     finished_answer(mac, 4)
     choose(mac)
     if how == "粘贴":
@@ -935,10 +1004,33 @@ def test_replacing_a_whole_answer(browser, server, choose, how):
 
 
 @pytest.mark.webkit
-def test_replacing_part_of_an_answer_and_the_empty_rules_above(browser, server):
+@pytest.mark.parametrize("on_lines", [True, False], ids=["横线", "普通的框"])
+@BOTH
+def test_dragging_selected_words_does_not_lose_them(browser, server, open_page, on_lines):
+    """选中一个词拖到下一行放手：不能挪过去，可也不能没了。"""
+    page = open_page(browser, server)
+    x, y, gap = (LEFT, ROWS[1], GAP) if on_lines else (100, 480, 1.4 * FS)
+    click_line(page, y, x=x + 5)
+    page.keyboard.type("ONE TWO THREE")
+    page.keyboard.press("Enter")
+    page.keyboard.type("FOUR FIVE")
+    start = window(page, x + 40, y - 6)
+    page.mouse.dblclick(*start)
+    page.wait_for_function("() => getSelection().toString().trim() === 'TWO'")
+    page.mouse.move(*start)
+    page.mouse.down()
+    page.mouse.move(*window(page, x + 50, y + gap - 6), steps=8)
+    page.mouse.up()
+    page.keyboard.press("Escape")
+    page.wait_for_selector(EDITOR, state="hidden")
+    assert [t["x"] for t in texts(page)] == ["ONE TWO THREE\nFOUR FIVE"]
+
+
+@pytest.mark.webkit
+@BOTH
+def test_replacing_part_of_an_answer_and_the_empty_rules_above(browser, server, open_page):
     """选中从上面的空线到答案中间的一段，换成别的；再只选空线打字：别的字都不换线。"""
-    mac = open_mac(browser, server.port)
-    open_paper(mac)
+    mac = open_page(browser, server)
     finished_answer(mac, 4, "OLDER")
     mac.keyboard.press("Home")
     for key in ["ArrowRight"] * 3 + ["Shift+ArrowUp"] * 2:
@@ -954,10 +1046,10 @@ def test_replacing_part_of_an_answer_and_the_empty_rules_above(browser, server):
     assert 0 <= ROWS[4] - written(mac)[-1][0] <= 4
 
 
-def test_replacing_a_whole_answer_with_pinyin(browser, server):
+@BOTH
+def test_replacing_a_whole_answer_with_pinyin(browser, server, open_page):
     """全选以后用输入法打字：组字的时候、选好以后都在原来那条线上。"""
-    mac = open_mac(browser, server.port)
-    open_paper(mac)
+    mac = open_page(browser, server)
     finished_answer(mac, 4)
     mac.keyboard.press("ControlOrMeta+a")
     ime = mac.context.new_cdp_session(mac)
@@ -972,10 +1064,10 @@ def test_replacing_a_whole_answer_with_pinyin(browser, server):
     assert [t["x"] for t in texts(mac)] == ["OLD"]
 
 
-def test_pinyin_over_the_empty_rules_too(browser, server):
+@BOTH
+def test_pinyin_over_the_empty_rules_too(browser, server, open_page):
     """用鼠标连上下的空线一起选中，再用输入法打字。"""
-    mac = open_mac(browser, server.port)
-    open_paper(mac)
+    mac = open_page(browser, server)
     finished_answer(mac, 4)
     drag_over(mac, ROWS[1] - 8, ROWS[6] - 8)
     ime = mac.context.new_cdp_session(mac)
@@ -988,10 +1080,10 @@ def test_pinyin_over_the_empty_rules_too(browser, server):
 
 @pytest.mark.parametrize("how", ["ControlOrMeta+c", "ControlOrMeta+x"])
 @pytest.mark.parametrize("choose", [SELECTIONS["全选"], SELECTIONS["鼠标从上往下拖"]], ids=["全选", "鼠标从上往下拖"])
-def test_copied_text_has_no_empty_rows_around_it(browser, server, choose, how):
-    mac = open_mac(browser, server.port)
+@BOTH
+def test_copied_text_has_no_empty_rows_around_it(browser, server, open_page, choose, how):
+    mac = open_page(browser, server)
     mac.context.grant_permissions(["clipboard-read", "clipboard-write"])
-    open_paper(mac)
     finished_answer(mac, 4, "ONE\n\nTWO")
     choose(mac)
     mac.keyboard.press(how)
