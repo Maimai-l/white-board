@@ -2,7 +2,7 @@ import CanvasCore
 import CanvasRender
 import UIKit
 
-/// 自动操作一遍并记下数字：启动参数 -replay，CI 的模拟器里用。走的是手指和 Pencil 的同一条路，
+/// 自动操作一遍并记下数字：启动参数 -replay。网页那边做一样动作的是 compare/page.js，改一边要改另一边。走的是手指和 Pencil 的同一条路，
 /// 只是采样由程序按时间生成，所以量到的延迟里没有触摸屏和系统那一段。
 final class Replay {
     struct Step {
@@ -19,6 +19,7 @@ final class Replay {
     private var began: Double?
     private var lines: [String] = []
     private var lastSample = 0.0
+    private var flicking = false
 
     init(_ view: CanvasView, open: @escaping (ViewController.Sample) -> Void) {
         (self.view, self.open) = (view, open)
@@ -37,10 +38,14 @@ final class Replay {
                 let half = 100 * (1 + 0.8 * sin(at * 3))
                 view.fingersMoved([(1, Point(600 - half, 400)), (2, Point(600 + half, 400))], time: now)
             },
-            Step(name: "翻页", sample: .paper, seconds: 4) { view, at, now in
-                view.fingerDown(1, at: Point(600, 500))
-                view.fingersMoved([(1, Point(600, 500 - 30))], time: now)
-                view.fingerUp(1, time: now)
+            // 四分之一秒划半屏，松手滑四分之一秒，再划
+            Step(name: "翻页", sample: .paper, seconds: 4) { [unowned self] view, at, now in
+                let phase = at.truncatingRemainder(dividingBy: 0.5) / 0.25
+                let p = Point(600, 700 - 500 * min(1, phase))
+                if phase < 1, !self.flicking { view.fingerDown(1, at: p) }
+                if phase < 1 || self.flicking { view.fingersMoved([(1, p)], time: now) }
+                if phase >= 1, self.flicking { view.fingerUp(1, time: now) }
+                self.flicking = phase < 1
             },
         ]
         next()
@@ -72,7 +77,8 @@ final class Replay {
         let meter = view.meter
         func ms(_ v: Double?) -> String { v.map { String(format: "%.1f", $0 * 1000) } ?? "无" }
         lines.append("\(step.name)：帧率 \(String(format: "%.0f", meter.framesPerSecond))，最长 \(ms(meter.longest)) ms，渲染 \(ms(meter.render)) ms，"
-            + "显卡 \(ms(meter.gpu)) ms，延迟 \(ms(meter.latency)) ms，内存 \(NumbersView.memory() >> 20) MB")
+            + "显卡 \(ms(meter.gpu)) ms，延迟 \(ms(meter.latency)) ms，内存 \(NumbersView.memory() >> 20) MB，"
+            + "停在 \(Int(view.canvas.view.offset.x)) \(Int(view.canvas.view.offset.y))")
         if step.name == "写字" { view.penUp(sample(at, now)) }
         for finger in [1, 2] { view.fingerUp(finger, time: now + 1) }
         steps.removeFirst()
@@ -97,7 +103,7 @@ final class Replay {
     }
 
     private func sample(_ at: Double, _ time: Double) -> PenSample {
-        PenSample(time: time, at: Point(60 + at.truncatingRemainder(dividingBy: 1) * 800, 200 + at * 40 + 60 * sin(at * 14)),
+        PenSample(time: time, at: Point(60 + at.truncatingRemainder(dividingBy: 1) * 700, 200 + at * 40 + 60 * sin(at * 14)),
                   pressure: 0.35 + 0.2 * sin(at * 9), altitude: 1)
     }
 }

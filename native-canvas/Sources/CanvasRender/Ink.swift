@@ -93,6 +93,8 @@ public final class InkLayer {
         var shine: MTLTexture?
         /// 前多少笔已经画进来了
         var drawn: Int
+        /// 从头画完过一遍，可以贴了。笔迹多的块分几帧画，没画完时先不贴
+        var ready: Bool
         var textures: [MTLTexture] { [texture, shine].compactMap { $0 } }
     }
 
@@ -101,6 +103,7 @@ public final class InkLayer {
         let pixels: Double
         var tiles: [TileKey: Tile] = [:]
         var textures: [MTLTexture] { tiles.values.flatMap(\.textures) }
+        func isReady(_ key: TileKey) -> Bool { tiles[key]?.ready == true }
     }
 
     let gpu: GPU
@@ -122,8 +125,8 @@ public final class InkLayer {
 
     /// 缩放还在动时，旧的一套放大缩小到这个范围里都不重画
     static let stretch = 0.6...1.7
-    /// 缩放后一帧最多补几块，别把一帧拖长
-    static let perFrame = 6
+    /// 有旧的那套顶着时，一帧最多往新的块里画多少笔，别把一帧拖长
+    static let perFrame = 600
 
     public init(_ gpu: GPU) {
         self.gpu = gpu
@@ -160,26 +163,24 @@ public final class InkLayer {
 
         let wanted = TileKey.covering(visible, pixels: now.pixels)
         var left = before == nil ? Int.max : InkLayer.perFrame
-        for key in wanted where now.tiles[key] == nil || now.tiles[key]!.drawn < strokes.count {
-            if now.tiles[key] == nil {
-                guard left > 0 else { continue }
-                left -= 1
-            }
-            try paint(key, &now, commands)
+        for key in wanted where left > 0 || now.isReady(key) {
+            // 画好的块只差刚写的几笔，马上补上；没画好的按这一帧还剩多少来
+            left -= try paint(key, &now, now.isReady(key) ? .max : left, commands)
         }
-        let missing = wanted.contains { now.tiles[$0] == nil }
+        let missing = wanted.contains { !now.isReady($0) }
         if !missing {
             spare += before?.textures ?? []
             before = nil
         }
 
-        // 外面多画一圈，拖过去时已经有了；一帧只画两块
+        // 外面多画一圈，拖过去时已经有了
         let side = Double(TileKey.size) / now.pixels
         var more = false
         if !missing && !zooming {
-            let ring = TileKey.covering(visible.grown(side), pixels: now.pixels).filter { now.tiles[$0] == nil }
-            for key in ring.prefix(2) { try paint(key, &now, commands) }
-            more = ring.count > 2
+            let ring = TileKey.covering(visible.grown(side), pixels: now.pixels).filter { !now.isReady($0) }
+            left = InkLayer.perFrame
+            for key in ring.prefix(2) where left > 0 { left -= try paint(key, &now, left, commands) }
+            more = ring.contains { !now.isReady($0) }
         }
         let keep = Set(TileKey.covering(visible.grown(side * 2), pixels: now.pixels))
         for (key, tile) in now.tiles where !keep.contains(key) {
@@ -191,21 +192,26 @@ public final class InkLayer {
     }
 
     private func isComplete(_ level: Level, _ visible: Box) -> Bool {
-        TileKey.covering(visible, pixels: level.pixels).allSatisfy { level.tiles[$0] != nil }
+        TileKey.covering(visible, pixels: level.pixels).allSatisfy(level.isReady)
     }
 
-    /// 把一块补到最新：没有就从头画，有就只画新添的几笔。
-    private func paint(_ key: TileKey, _ level: inout Level, _ commands: MTLCommandBuffer) throws {
+    /// 把一块补到最新：没有就从头画，有就只画新添的几笔。最多画 most 笔，返回画了几笔。
+    private func paint(_ key: TileKey, _ level: inout Level, _ most: Int, _ commands: MTLCommandBuffer) throws -> Int {
+        if let tile = level.tiles[key], tile.drawn == strokes.count { return 0 }
         let side = Double(TileKey.size), size = SIMD2<Float>(repeating: Float(side))
         let area = key.box(pixels: level.pixels)
         let origin = Point(-Double(key.x) * side, -Double(key.y) * side)
         let old = level.tiles[key]
         let texture = try old?.texture ?? spare.popLast() ?? gpu.texture(TileKey.size, TileKey.size)
         // 多留一个像素：边缘的抗锯齿会超出包围盒
-        let fresh = strokes[(old?.drawn ?? 0)...].filter { $0.shape.box.grown(1 / level.pixels).meets(area) }
-        var tile = Tile(texture: texture, shine: old?.shine, drawn: strokes.count)
+        var fresh: [Placed] = [], next = old?.drawn ?? 0
+        while next < strokes.count, fresh.count < most {
+            if strokes[next].shape.box.grown(1 / level.pixels).meets(area) { fresh.append(strokes[next]) }
+            next += 1
+        }
+        var tile = Tile(texture: texture, shine: old?.shine, drawn: next, ready: old?.ready == true || next == strokes.count)
         defer { level.tiles[key] = tile }
-        if old != nil && fresh.isEmpty { return }
+        if old != nil && fresh.isEmpty { return 0 }
         painted += 1
 
         // 荧光笔往回折得多，层数超过四就分几份，一份接一份地画
@@ -226,7 +232,7 @@ public final class InkLayer {
         if slots.isEmpty, let color = clear { wipe(texture, color) }
         for pass in 0..<((slots.map(\.pass).max() ?? -1) + 1) {
             let mine = slots.indices.filter { slots[$0].pass == pass }
-            guard let adding = commands.makeRenderCommandEncoder(descriptor: gpu.pass(coverage, clear: .some(.none))) else { return }
+            guard let adding = commands.makeRenderCommandEncoder(descriptor: gpu.pass(coverage, clear: .some(.none))) else { return fresh.count }
             adding.setRenderPipelineState(gpu.edges)
             for i in mine {
                 parts[i].stroke.accumulate(adding, parts[i].layers, slots[i].channels, scale: level.pixels, origin: origin, size: size)
@@ -244,13 +250,13 @@ public final class InkLayer {
                 }
                 let under = try self.under ?? (gpu.texture(TileKey.size, TileKey.size), gpu.texture(TileKey.size, TileKey.size))
                 self.under = under
-                guard let copying = commands.makeBlitCommandEncoder() else { return }
+                guard let copying = commands.makeBlitCommandEncoder() else { return fresh.count }
                 let part = marks.dropFirst().reduce(first) { $0.joined($1) }
                 for (from, to) in [(texture, under.ink), (tile.shine!, under.shine)] { copying.copy(from, to, part) }
                 copying.endEncoding()
             }
             let beside = marks.isEmpty ? nil : tile.shine
-            guard let colouring = commands.makeRenderCommandEncoder(descriptor: gpu.pass(texture, clear: clear, beside: beside)) else { return }
+            guard let colouring = commands.makeRenderCommandEncoder(descriptor: gpu.pass(texture, clear: clear, beside: beside)) else { return fresh.count }
             clear = nil
             let quads = Quads(gpu: gpu, encoder: colouring, size: size)
             for i in mine {
@@ -263,6 +269,7 @@ public final class InkLayer {
             }
             colouring.endEncoding()
         }
+        return fresh.count
     }
 
     /// 看得见的地方有没有荧光笔：有的话，贴之前要先把底色画好。
@@ -296,12 +303,12 @@ public final class InkLayer {
     private func eachTile(_ visible: Box, _ body: (Tile, TileKey, Level, Box?) -> Void) {
         guard let level = level else { return }
         for key in TileKey.covering(visible, pixels: level.pixels) {
-            if let tile = level.tiles[key] {
+            if let tile = level.tiles[key], tile.ready {
                 body(tile, key, level, nil)
             } else if let before = before {
                 let hole = key.box(pixels: level.pixels)
                 for old in TileKey.covering(hole, pixels: before.pixels) {
-                    if let tile = before.tiles[old] { body(tile, old, before, hole) }
+                    if let tile = before.tiles[old], tile.ready { body(tile, old, before, hole) }
                 }
             }
         }

@@ -56,7 +56,12 @@ final class CanvasUITests: XCTestCase {
         XCTAssertEqual(title, "空白白板")
         XCTAssertFalse(isDark(0.5, 0.5))
         drag(CGVector(dx: 0.2, dy: 0.5), CGVector(dx: 0.8, dy: 0.5))
-        wait("写的线显示出来") { [0.3, 0.5, 0.7].allSatisfy { isDark($0, 0.5) } }
+        var seen: [[Int]] = []
+        wait("写的线显示出来") {
+            seen = [0.3, 0.5, 0.7].map { color($0, 0.5) }
+            return seen.allSatisfy { $0.allSatisfy { $0 < 90 } }
+        }
+        print("线上的颜色 \(seen)")
         XCTAssertEqual(title, "空白白板 1 笔")
         keep("写了一笔")
     }
@@ -80,8 +85,11 @@ final class CanvasUITests: XCTestCase {
         // 第一页顶上「Page 1」的 P：从左边 48 pt、上面 40 到 70 pt（页宽 595 pt）
         wait("第一页画出来") { stride(from: 0.08, to: 0.1, by: 0.002).contains { isDark($0, 0.09) } }
         keep("论文第一页")
-        for _ in 0..<3 { canvas.swipeUp(velocity: .fast) }
-        wait("翻过几页") { (Int(title.split(separator: " ").dropLast(2).last ?? "") ?? 0) >= 3 }
+        // 横屏时一页比屏幕高一倍多，一次划不完
+        wait("一直往上划，翻到第三页") {
+            canvas.swipeUp(velocity: .fast)
+            return title.hasPrefix("40 页论文 3 /")
+        }
         canvas.pinch(withScale: 2.5, velocity: 2)
         keep("放大")
     }

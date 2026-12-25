@@ -123,7 +123,7 @@ final class RenderTests: XCTestCase {
         // 红笔迹里比黄色深的通道不动
         XCTAssertEqual(shown.at(400, 120), [0xfe, 0x3b, 0x30])
         let off = shown.difference(Reference.draw(strokes, width: shown.width, height: shown.height, pixels: 2, origin: Point(0, 0)))
-        XCTAssertLessThan(off.mean, 0.1, "\(off)")
+        XCTAssertLessThan(off.mean, 0.25, "\(off)") // iOS 15 的 CoreGraphics 取整差 1
         XCTAssertEqual(off.far, 0, "\(off)")
     }
 
@@ -206,6 +206,26 @@ final class RenderTests: XCTestCase {
         }
         try screen.settle()
         let fresh = try self.canvas([wall])
+        fresh.view = canvas.view
+        XCTAssertEqual(try picture(fresh), screen.picture())
+    }
+
+    /// 缩小到整块板都在眼前：几千笔挤在几块里，分几帧画，画完和一次画的一样。
+    func testZoomingOutOverManyStrokesIsSpreadOverFrames() throws {
+        let strokes = (0..<3000).map { i -> Stroke in
+            let x = Double(i % 60) * 40, y = Double(i / 60) * 40
+            return Stroke(points: (0..<6).map { InkPoint(x + Double($0) * 5, y + Double($0 * $0), 0.5) }, tool: i % 50 == 0 ? .highlighter : .pen,
+                          color: 0xfed031, width: 6)
+        }
+        let canvas = try canvas(strokes)
+        let screen = try Offscreen(canvas, size: size, density: 2)
+        try screen.settle()
+        canvas.view.scale = 0.15
+        var frames = 0
+        while try screen.frame(.zooming).more { frames += 1 }
+        XCTAssertGreaterThan(frames, 3)
+        XCTAssertLessThan(frames, 40)
+        let fresh = try self.canvas(strokes)
         fresh.view = canvas.view
         XCTAssertEqual(try picture(fresh), screen.picture())
     }
