@@ -638,8 +638,8 @@ def sanitize_text(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 
 # 不认识的种类里，一个字段最多套这么多层：套得太深的，存盘时 Python 会报错，整块白板都存不了
 MAX_DEPTH = 32
-# 收到的一样，自己的字段写成 JSON 最多这么多字节。页面超过 3 MB 就不带着发（ops.js 的 fitted）
-MAX_OWN_BYTES = 4_000_000
+# 收到的一样，自己的字段写成 JSON 最多这么多字节。页面超过 3.9 MB 就不带着发（ops.js 的 fitted）
+MAX_OWN_BYTES = 5_000_000
 
 
 def _storable(value: Any, depth: int = 0) -> Any:
@@ -699,12 +699,20 @@ def is_unknown(stroke: Mapping[str, Any]) -> bool:
 def with_own_fields(stroke: Dict[str, Any], known: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """收到的一笔要换掉（或者撤销清空时放回）``known``。
 
-    ``known`` 是这一版不认识的种类，发来的却没有那样的字段：发它的是 1.3.3 和更早的页面，或者读了那种页面
-    存的缓存，它只记得 ``p`` 和颜色，校验完就成了钢笔。位置照发来的，别的照 ``known``。"""
-    if known is None or not is_unknown(known) or is_unknown(stroke):
+    ``known`` 是这一版不认识的种类，发来的却缺字段：发它的是 1.3.3 和更早的页面，或者读了那种页面存的缓存，
+    它只记得笔迹和文字框也有的那几项（``x``、``fs`` 这样的）。缺哪个就照 ``known`` 补哪个：这一版的页面不会去掉
+    不认识的字段。一个自己的字段都没有的，校验完就成了钢笔，只取它的位置和颜色。"""
+    if known is None or not is_unknown(known):
         return stroke
+    if is_unknown(stroke):
+        return {**known, **stroke} if stroke["tool"] == known["tool"] else stroke
     log.warning("models.with_own_fields：%s %s 发来时没有自己的字段，照原来的留着", known["tool"], known["id"])
     return {**known, **{key: stroke[key] for key in ("p", "color", "dev", *COMMON) if key in stroke}}
+
+
+def lost_own_fields(raw: Any, stroke: Dict[str, Any]) -> bool:
+    """收到的 ``raw`` 是不认识的种类，自己的字段却都不在了，校验成了 ``stroke``（钢笔）。有原来的那份才补得回来。"""
+    return is_unknown(raw) and isinstance(raw.get("tool"), str) and not is_unknown(stroke)
 
 
 def sanitize_mask(raw: Any) -> List[List[float]]:

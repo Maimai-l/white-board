@@ -193,6 +193,59 @@ def test_the_fields_come_back_after_the_board_left_memory(tmp_path):
     asyncio.run(main())
 
 
+NOTE = {**PHOTO, "id": "note", "tool": "note", "x": "买牛奶", "fs": 18, "link": "https://example.com/a"}
+SHARED = ("id", "tool", "color", "w", "p", "n", "dev", "m", "cut", "x", "fs", "lh", "b", "br", "aw")
+
+
+@pytest.mark.parametrize("undo", [False, True])
+def test_a_kind_that_shares_names_with_text_keeps_its_other_fields(tmp_path, undo):
+    """便签这样的内容也用 ``x`` 存字。1.3.3 的页面只发笔迹和文字框有的字段：别的不能因此没了。"""
+
+    async def main():
+        async with serve(tmp_path) as (client, _):
+            mac, _ = await hello(client, "b1", client_id="mac-one")
+            ipad, _ = await hello(client, "b1", client_id="ipad-one")
+            await send_op(mac, "c1", {"op": "add", "strokes": [NOTE]})
+            [kept] = (await receive(ipad, "op"))["op"]["strokes"]
+            sent = {key: value for key, value in kept.items() if key in SHARED}
+            assert "link" not in sent and "x" in sent
+            moved = {**sent, "p": [110, 100, 0, 310, 200, 0], "w": 450}
+            if undo:
+                await send_op(ipad, "c2", {"op": "clear"})
+                await receive(mac, "op")
+            await send_op(ipad, "c3", {"op": "restore" if undo else "update", "strokes": [moved]})
+            assert (await receive(mac, "op"))["op"]["strokes"] == [{**kept, "p": moved["p"], "w": 450}]
+            await mac.close()
+            await ipad.close()
+
+    asyncio.run(main())
+
+
+def test_what_can_no_longer_be_completed_is_refused_and_not_saved_as_a_pen(tmp_path):
+    """清空、应用重启、撤销：服务端不记得原来的字段了。存成钢笔就再也找不回来；不收，页面留着完整的那份。"""
+
+    async def main():
+        async with serve(tmp_path) as (client, _):
+            ws, _ = await hello(client, "b1")
+            await send_op(ws, "c1", {"op": "add", "strokes": [PHOTO]})
+            await send_op(ws, "c2", {"op": "clear"})
+            await ws.close()
+        async with serve(tmp_path) as (client, hub):
+            ws, _ = await hello(client, "b1")
+            # 和别的一起发来时是 invalid：页面会拆成一样一条再发
+            both = await send_op(ws, "c3", {"op": "restore", "strokes": [INK, lossy(PHOTO)]})
+            assert both["rejected"] == "invalid" and await hub.strokes("b1") == []
+            assert "op" in await send_op(ws, "c4", {"op": "restore", "strokes": [INK]})
+            # 只有它自己时是 error：页面留着，不丢
+            assert (await send_op(ws, "c5", {"op": "restore", "strokes": [lossy(PHOTO)]}))["rejected"] == "error"
+            assert [s["id"] for s in await hub.strokes("b1")] == [INK["id"]]
+            assert "op" in await send_op(ws, "c6", {"op": "restore", "strokes": [PHOTO]})
+            assert (await hub.strokes("b1"))[-1]["src"] == PHOTO["src"]
+            await ws.close()
+
+    asyncio.run(main())
+
+
 # ------------------------------------------------- 太大的
 
 
@@ -202,14 +255,15 @@ def test_one_thing_that_would_not_fit_in_a_message_is_refused(tmp_path):
     async def main():
         async with serve(tmp_path) as (client, _):
             ws, _ = await hello(client, "b1")
-            for own in ({"src": "x" * 4_100_000}, {"edit": {"字" * 1_345_000: 1}}, {"crop": [0.5] * 1_050_000}):
-                await ws.send_json({"t": "op", "cid": "c1", "op": {"op": "add", "strokes": [{**PHOTO, **own}]}})
+            for own in ({"src": "x" * 5_100_000}, {"edit": {"字" * 1_680_000: 1}}, {"crop": [0.5] * 1_260_000}):
+                sent = {"t": "op", "cid": "c1", "op": {"op": "add", "strokes": [{**PHOTO, **own}]}}
+                await ws.send_str(json.dumps(sent, ensure_ascii=False))
                 ack = await receive(ws, "ack", timeout=10)
                 assert ack["rejected"] == "invalid", own.keys()
-            fits = {**PHOTO, "src": "x" * 3_500_000}
+            fits = {**PHOTO, "src": "x" * 4_100_000}
             await ws.send_json({"t": "op", "cid": "c2", "op": {"op": "add", "strokes": [fits]}})
             ack = await receive(ws, "ack", timeout=10)
-            assert len(ack["op"]["strokes"][0]["src"]) == 3_500_000
+            assert len(ack["op"]["strokes"][0]["src"]) == 4_100_000
             await ws.close()
 
     asyncio.run(main())

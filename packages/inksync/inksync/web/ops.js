@@ -10,9 +10,9 @@ const MAX_IDS = 2000;
 // 服务端一条消息最多 8 MB，超过就断开连接。大小按坐标的个数估计，每个最多 20 个字符
 const MAX_BYTES = 4_000_000;
 const NUMBER_BYTES = 20;
-// 一样不认识的内容，自己的字段最多这么多才发。服务端一样最多收 4 MB（models.py 的 MAX_OWN_BYTES），
-// 两边量出来的差一点，留了余地
-const MAX_OWN_BYTES = 3_000_000;
+// 一样不认识的内容，自己的字段最多这么多才发。服务端一样最多收 5 MB（models.py 的 MAX_OWN_BYTES），
+// 两边写成 JSON 的长短差一点，留了余地
+const MAX_OWN_BYTES = 3_900_000;
 // 每一笔都有的几项，算在固定的 200 里；点列另算
 const BASIC = new Set(["id", "tool", "color", "w", "p", "n", "dev"]);
 
@@ -39,6 +39,7 @@ function weigh(value) {
 /**
  * 真正发出去的样子。更新的版本写的内容自己就比一条消息还大时，不带它自己的字段：服务端有这一样（刚清空、删掉的
  * 也记着），照它的补上（models.py 的 with_own_fields）。带着发会断开连接，重连后又是同一条，后面的都送不到。
+ * 服务端重启过、补不出来时不收，这一项完整地留在队列里。
  */
 export function fitted(op) {
   if (!op.strokes || !op.strokes.some(tooLarge)) return op;

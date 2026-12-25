@@ -310,6 +310,37 @@ def test_undoing_a_clear_brings_back_large_content_from_a_newer_version(browser,
             assert fields == ["photo", len(stroke["src"]), stroke["edit"]]
 
 
+def test_undoing_a_clear_after_the_app_restarted_saves_nothing_as_a_pen(browser, make_server):
+    """清空之后应用重启过，服务端不记得清掉了什么。放得下一条消息的整份发回来；放不下的不存成钢笔线，
+    页面留着它并说出来。"""
+    sizes = {"fits": 3_500_000, "large": 6_000_000}
+    large = [{**PHOTO, "id": name, "n": 10 + n, "src": "x" * size} for n, (name, size) in enumerate(sizes.items())]
+    server = make_server(prepare=lambda config: newer_board(config, *large))
+    mac, other = open_pages(browser, server.port)
+    mac.wait_for_selector(".dialog.locked")
+    mac.locator(".dialog.locked button.danger").click()
+    for page in (mac, other):
+        gone(page, ".dialog.locked")
+    before = stroke_count(mac)
+    clear_board(mac)
+    wait_strokes(other, 0)
+    mac.wait_for_function("() => __t.allSent()")
+    server.stop()
+    server = make_server(port=server.port)
+    wait_online(mac)
+    wait_online(other)
+    mac.keyboard.press("Escape")
+    mac.keyboard.press("Meta+z")
+    wait_strokes(other, before - 1)
+    mac.wait_for_selector('.notice:not(.leaving):has-text("部分内容无法同步")')
+    assert mac.evaluate("() => __t.strokeFields('large').src.length") == sizes["large"]
+    server.stop()
+    store = BoardStore(server.config.data_dir)
+    payload = json.loads(zlib.decompress((store.boards_dir / f"{store.current_id}.wbz").read_bytes()))
+    saved = {s["id"]: (s["tool"], len(s.get("src", ""))) for s in payload["strokes"]}
+    assert saved["fits"] == ("photo", sizes["fits"]) and "large" not in saved
+
+
 @pytest.mark.webkit
 def test_a_mask_on_content_the_eraser_cannot_touch_leaves_no_hole(browser, make_server):
     """不认识的内容带着遮罩：那块挖的是它自己，下面的笔迹不能跟着断开（导出也不断）。"""

@@ -193,7 +193,7 @@ class BoardRuntime:
         以前只取前 2000 笔，多出来的不声不响就没了；有几笔不合法时也是，发来的设备一直显示着别人看不到的内容。
 
         返回 ``(规范化并带 seq 的操作, None)``；
-        没有产生改动时返回 ``(None, None)``；不合法时返回 ``(None, "invalid")``。"""
+        没有产生改动时返回 ``(None, None)``；不收时返回 ``(None, 原因)``，不合法是 ``"invalid"``。"""
         if not isinstance(raw, dict):
             return None, "invalid"
         if self.locked:
@@ -204,6 +204,16 @@ class BoardRuntime:
             strokes = models.incoming_strokes(raw.get("strokes"))
             if not strokes:
                 return None, "invalid"
+            for one, stroke in zip(raw["strokes"], strokes):
+                if stroke["id"] in self.strokes or stroke["id"] in self.gone:
+                    continue
+                if models.lost_own_fields(one, stroke):
+                    # 应用重启过，不记得原来的了。存成钢笔就再也找不回来；页面留着完整的那份（error 是「留着，
+                    # 以后再试」）。和别的一起发来的先回 invalid，页面会拆成一笔一条再发
+                    log.warning(
+                        "BoardRuntime.apply：%s %s 没有自己的字段，也没有原来的可补，不收", one["tool"], stroke["id"]
+                    )
+                    return None, "invalid" if len(strokes) > 1 else "error"
             keep_order = kind == "restore"
             accepted: List[Dict[str, Any]] = []
             for stroke in strokes:
