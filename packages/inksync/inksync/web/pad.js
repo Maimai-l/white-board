@@ -128,6 +128,8 @@ export class InkPad {
    * @param {string|object|Function} [options.transport]  同步方式：
    *     省略 —— 连本页所在服务的 /ws；"local" —— 不同步；{url} —— 连指定的 WebSocket 地址；
    *     函数 —— 自定义传输，参数与 Net 的构造参数相同，返回实现同一组成员的对象
+   * @param {string} [options.pictures]     图片的地址，以 / 结尾：上传到这里，也从这里取。不给就不能放图片，
+   *     板上有的画成灰框。整个页面共用一个
    * @param {{meta?: object, strokes?: object[]}} [options.initial]  不同步时的初始内容
    */
   constructor(options) {
@@ -180,6 +182,7 @@ export class InkPad {
       onStatus: (status) => this.onStatus(status),
     });
     // 贴到白板上的图片：pad.pictures.add(blob)
+    if (options.pictures) pictureFiles.base = options.pictures;
     this.pictures = new PictureUploads({
       cache: this.cache,
       clientId: this.clientId,

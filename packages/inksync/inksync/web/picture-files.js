@@ -1,7 +1,7 @@
 // 图片文件：按名字取来、解码、记住，画布要画哪张就来这里拿。
 //
 // 名字是文件内容的摘要（picture-upload.js 算，服务端核对），内容不会变，所以整个页面共用一份，几块手写板都用它。
-// 服务端按长边分几档给缩小版（GET /api/pictures/<名字>?w=<长边>），屏幕上多大就取哪一档；几千万像素的原图
+// 服务端按长边分几档给缩小版（GET <地址><名字>?w=<长边>），屏幕上多大就取哪一档；几千万像素的原图
 // iPad 解不起。
 //
 // 还没有的（文件还在路上、断线、读不出来）先画灰框，这里隔一会儿再取；取到了告诉听着的画布重画那一块。
@@ -45,8 +45,8 @@ export async function decoded(img) {
 const covers = (slot, level) => slot.level >= level || slot.whole;
 
 export class PictureFiles {
-  constructor({ base = "/api/pictures/", image = () => new Image() } = {}) {
-    this.base = base;
+  constructor({ base = "", image = () => new Image() } = {}) {
+    this.base = base; // 图片的地址，以 / 结尾，由使用者给（InkPad 的 pictures 选项）；空的是没有，只画灰框，不去取
     this.image = image;
     // 名字 → 长边 → {level, state, img, bytes, seen, tries, timer}。state：queued、loading、ready、failed。
     // 这台刚选的原图也在里面，长边是 Infinity，不扔
@@ -75,6 +75,7 @@ export class PictureFiles {
   }
 
   _want(src, level) {
+    if (!this.base) return;
     if (!this.entries.has(src)) this.entries.set(src, new Map());
     const slots = this.entries.get(src);
     const slot = slots.get(level);
@@ -255,6 +256,7 @@ export class PictureFiles {
    * 等这几张都能画，最多等 ``timeout`` 毫秒；到时候还没有的照样是灰框。离屏画（缩略图、导出 PNG）之前用。
    */
   ready(srcs, pixels, timeout, fits = () => true) {
+    if (!this.base) return Promise.resolve(false);
     const level = levelFor(pixels);
     const missing = () =>
       [...new Set(srcs)].filter((src) => {

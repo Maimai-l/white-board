@@ -102,6 +102,7 @@ class App extends InkPad {
       target: { space: "", follow: true },
       fingerDraw: loadFingerDraw(),
       shapeLines: loadShapeLines(),
+      pictures: "/api/pictures/",
       stage: document.getElementById("stage"),
       base: document.getElementById("base"),
       live: document.getElementById("live"),

@@ -59,6 +59,7 @@ export class PictureUploads {
    * 不能用的抛 PictureError。认识的格式断线时也能放；别的（HEIC）要连着，等服务端转换好。
    */
   async add(blob) {
+    if (!this.local && !this.files.base) throw new PictureError("无法在这里添加图片");
     if (!blob.size) throw new PictureError("图片文件为空");
     if (blob.size > MAX_BYTES) throw new PictureError(TOO_BIG);
     const data = await blob.arrayBuffer();
@@ -95,7 +96,7 @@ export class PictureUploads {
 
   /** 页面打开时：上次没传完的接着传，图也先就地画出来。 */
   async restore() {
-    if (this.local) return;
+    if (this.local || !this.files.base) return; // 没有地方传：留着，下次能传的页面打开时接着传
     for (const key of await this.cache.keys(KEY)) {
       const src = key.slice(KEY.length);
       if (this.waiting.has(src)) continue;

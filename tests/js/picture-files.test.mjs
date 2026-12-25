@@ -34,7 +34,7 @@ function shelf(size = [8000, 6000]) {
     return img;
   };
   const url = (img) => img.url;
-  return { files: new PictureFiles({ image }), asked, urls: () => asked.map(url) };
+  return { files: new PictureFiles({ base: "/api/pictures/", image }), asked, urls: () => asked.map(url) };
 }
 
 test("the size fetched follows the size on the screen, and the best one at hand is shown meanwhile", async () => {
@@ -249,16 +249,31 @@ test("a kind the page cannot measure goes through the server first", quietly(asy
   assert.deepEqual(await one.uploads.add(new Blob([HEIC])), { src: "f".repeat(40), width: 7, height: 5 });
   assert.equal(one.send.urls[0], "/api/pictures?client=me");
   one.state.online = false;
-  await assert.rejects(one.uploads.add(new Blob([HEIC])), /连上电脑/);
+  await assert.rejects(one.uploads.add(new Blob([HEIC])), /连接电脑后才能添加/);
   const other = device([422]);
   await assert.rejects(other.uploads.add(new Blob([HEIC])), /说明 422/);
 }));
 
 test("what cannot be used is refused before anything is put on the board", quietly(async () => {
-  await assert.rejects(device().uploads.add(new Blob([])), /空的/);
+  await assert.rejects(device().uploads.add(new Blob([])), /图片文件为空/);
   await assert.rejects(device([], { sizes: null }).uploads.add(new Blob([PNG])), /无法打开/);
   await assert.rejects(device([], { sizes: { width: 20000, height: 20000 } }).uploads.add(new Blob([PNG])), /图片超过 12000 万像素/);
   const one = device([], { sizes: null });
   await assert.rejects(one.uploads.add(new Blob([PNG])));
   assert.deepEqual([one.saved.size, one.send.urls.length], [0, 0]);
+}));
+
+test("a page without an address for pictures asks for nothing and keeps what waits to be sent", quietly(async () => {
+  const asked = [];
+  const files = new PictureFiles({ image: () => asked.push("image") });
+  assert.equal(files.get("a".repeat(40), 300), null);
+  assert.equal(await files.ready(["a".repeat(40)], 300, 1000), false);
+  assert.deepEqual(asked, []);
+
+  const one = device();
+  one.uploads.files = { ...one.uploads.files, base: "" };
+  one.saved.set(`pic:${"b".repeat(40)}`, { type: "image/png", data: PNG.buffer, at: 0 });
+  await one.uploads.restore();
+  await assert.rejects(one.uploads.add(new Blob([PNG])), /无法在这里添加图片/);
+  assert.deepEqual([one.saved.size, one.send.urls.length], [1, 0]);
 }));

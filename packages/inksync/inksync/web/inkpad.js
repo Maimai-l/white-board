@@ -90,6 +90,7 @@ export function createInkPad(container, options = {}) {
     undoLimit: options.undoLimit,
     embedded: true,
     transport: options.transport,
+    pictures: options.pictures,
     initial: options.initial,
   });
 
