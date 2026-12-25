@@ -15,6 +15,8 @@ import sys
 from pathlib import Path
 
 import pytest
+from packaging.specifiers import SpecifierSet
+from packaging.version import Version
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("lock_deps", ROOT / "tools" / "lock_deps.py")
@@ -89,3 +91,15 @@ def test_playwright_image_version_matches_the_locked_playwright():
     action = (ROOT / ".github/actions/playwright/action.yml").read_text(encoding="utf-8")
     assert "-r requirements-test.lock" in action
     assert re.search(r"version=.*playwright==.*requirements-test\.lock", action), "镜像版本要从锁文件读"
+
+
+def test_running_from_source_never_installs_a_pypdf_the_tests_have_not_seen():
+    """从源码启动装的是 requirements.txt 里最新的，不是锁文件里的。
+
+    pypdf 的内部接口随小版本变：2026-11 的 7.2 出来以后，源码装的导出全部失败，而 CI 一直是绿的。
+    """
+    line = re.search(r"^pypdf(\S+)", (ROOT / "requirements.txt").read_text(encoding="utf-8"), re.MULTILINE)
+    allowed = SpecifierSet(line.group(1))
+    tested = Version(lock_deps.pins(ROOT / "requirements.lock")["pypdf"])
+    assert tested in allowed
+    assert f"{tested.major}.{tested.minor + 1}.0" not in allowed
