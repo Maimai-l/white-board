@@ -492,7 +492,7 @@ def sanitize_ink(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     if isinstance(cut, int) and not isinstance(cut, bool) and 1 <= cut <= 3:
         stroke["cut"] = cut
     tip = raw.get("tip")
-    if tool == "pen" and isinstance(tip, int) and not isinstance(tip, bool) and 4 <= tip <= 7:
+    if isinstance(tip, int) and not isinstance(tip, bool) and 4 <= tip <= 15:
         stroke["tip"] = tip
     return stroke
 

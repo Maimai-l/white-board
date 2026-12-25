@@ -217,8 +217,7 @@ impl Draft {
         } else {
             let width = raw.get("w").and_then(Value::as_f64).unwrap_or(3.0).clamp(0.5, 96.0);
             let cut = raw.get("cut").and_then(Value::as_u64).filter(|cut| (1..=3).contains(cut)).unwrap_or(0) as u8;
-            // 只有钢笔有
-            let tip = raw.get("tip").and_then(Value::as_u64).filter(|tip| tool == TOOLS[0] && (4..=7).contains(tip));
+            let tip = raw.get("tip").and_then(Value::as_u64).filter(|tip| (4..=15).contains(tip));
             let tip = tip.unwrap_or(0) as u8;
             let chains = match mask(raw.get("m"), lenient) {
                 None if lenient => Vec::new(), // 整个 m 都不是列表

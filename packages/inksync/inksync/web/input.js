@@ -11,10 +11,9 @@
 // 所有笔迹先落在本地画布上，再通过网络发出去，本地书写不等待任何回包。
 
 import {
-  PEN_TIP,
+  newTip,
   TOOLS,
   clearStrokeCache,
-  penForce,
   pressureForFactor,
   startGrowing,
   stopGrowing,
@@ -49,9 +48,8 @@ const TAIL_SETTLE_PX = 1.5;
 // 压感的平滑：每来一个采样往新读数走几成。画的时候还会前后对称地再平滑一遍（stroke.js 的 WEIGHT），
 // 所以这里只挡单个的突跳；原来是 0.25，落后三四个采样，抬笔时线还没来得及变细就写完了
 const PRESSURE_SMOOTH = 0.35;
-// iPad 上的 Safari 报的笔压只有外壳的十分之一左右：一整段手写都在 0.007～0.125，外壳的中位数是 0.35。一笔里大半
-// 的读数比这重，说明这台设备（以后的系统、别的浏览器）报的是整个量程
-const SMALL_RANGE = 0.15;
+// iPad 上的 Safari 报的笔压比外壳小，怎么换算见 webForce
+const WEB_KNEE = 0.45;
 
 // 没有压感读数的指针（鼠标、手指、不带压感的笔）该画多粗。粗细本身是按速度算的，
 // 存进文件之前折回压感值，见 stroke.js 的 pressureForFactor。
@@ -110,8 +108,20 @@ function smoothPressure(previous, target) {
   return previous + (target - previous) * PRESSURE_SMOOTH;
 }
 
-/** 网页读到的笔压是不是 Safari 那种小读数。iPadOS 的 Safari 默认说自己是 Mac，只能靠有没有触摸点认出来。 */
-function readsSmall() {
+/**
+ * iPad 的 Safari 报的笔压换算到外壳的量程。
+ *
+ * 同一个人平常写字，外壳报的中位数是 0.35，Safari 里 564 笔的中位数是 0.153、最重 0.92（2026-12-25）。换算之后
+ * 0.153 变成 0.35，最重的还是 1，轻重的差别留着。以前按写得很轻的几份录像（最重 0.125）展开，平常写的就全到了顶，
+ * 又粗又没有轻重。
+ */
+export function webForce(pressure) {
+  const p = clamp(pressure, 0, 1);
+  return (p * (1 + WEB_KNEE)) / (p + WEB_KNEE);
+}
+
+/** iPadOS 的 Safari 默认说自己是 Mac，只能靠有没有触摸点认出来。 */
+function isPad() {
   const { userAgent, maxTouchPoints } = navigator;
   return /iPad|iPhone|iPod/.test(userAgent) || (/Macintosh/.test(userAgent) && maxTouchPoints > 1);
 }
@@ -127,7 +137,7 @@ function tiltedPressure(pressure, altitude) {
  *
  * 字段和浏览器的指针事件一一对应，之后的判定、平滑、提交都不区分来源：
  *
- * * 压力取 ``f / fmax``。外壳断流时补的 Safari 采样是小读数，在 penPressure 里换算；
+ * * 压力取 ``f / fmax``。外壳断流时补的 Safari 采样在 penPressure 里换算；
  * * 倾斜只给 ``altitudeAngle``，``tiltX`` / ``tiltY`` 置 0——``penAltitude`` 看到
  *   这两个都是 0 才会去读 altitude；
  * * 时间换成毫秒、保留小数。只在同一次落笔之内求时间差，不和 ``performance.now()``
@@ -253,9 +263,7 @@ export class InputController {
     this.getStroke = options.getStroke || (() => null);
     this.trail = [];
     this.pendingLive = [];
-    // 网页读到的笔压要不要换算（见 penPressure）
-    this.smallReader = readsSmall();
-    this.smallPressure = this.smallReader;
+    this.onPad = isPad(); // 网页读到的笔压要换算，见 penPressure
     this.lastPenAt = -Infinity;
     this.lastInputAt = -Infinity;
     this.sampleCount = 0;
@@ -1099,14 +1107,11 @@ export class InputController {
   }
 
   /**
-   * 这个采样的笔压，换算到笔的整个量程。外壳报的本来就是；iPad 的 Safari 报的小，要展开，不然同一支笔
-   * 在网页里写出来比在外壳里细得多。一笔用同一种换算，写到一半不会变；这一笔的读数大半是重是轻，决定下一笔
-   * 用哪种（见 endDraw）。只看一个读数不行：用力按一下就会让后面的字都变细。
+   * 这个采样的笔压，换算到外壳的量程：iPad 的 Safari 报的小，不换算的话同一支笔在网页里写出来比在外壳里细。
    */
   penPressure(event) {
     if (event.fromShell && !event.fallback) return event.pressure;
-    if (event.pressure > 0) this.draw.heavy += event.pressure > SMALL_RANGE ? 1 : -1;
-    return this.draw.small ? penForce(event.pressure) : event.pressure;
+    return this.onPad ? webForce(event.pressure) : event.pressure;
   }
 
   /**
@@ -1158,7 +1163,8 @@ export class InputController {
       dev: this.device,
     };
     startGrowing(stroke);
-    if (stroke.tool === "pen") stroke.tip = PEN_TIP;
+    // 不给合并事件的浏览器一帧只报一个点（iPadOS 15 的 Safari、Mac 的应用窗口）
+    stroke.tip = newTip(stroke.tool, !event.fromShell && !event.getCoalescedEvents);
     this.draw = {
       limits: this.getLimits(),
       pointerId: event.pointerId,
@@ -1167,8 +1173,6 @@ export class InputController {
       sx: wx,
       sy: wy,
       sp: 0, // 平滑到现在的压感，第一个采样就填上
-      small: this.smallPressure,
-      heavy: 0, // 网页读到的笔压，重的比轻的多几个
       // 每个采样的力度、平滑之后的值、落成的点在 stroke.p 里的位置（没有落点是 null）、
       // 还在等力度更新的话是笔身的角度（不等是 null）。更新到了要从那个采样起重算，见 shellUpdate
       forces: [],
@@ -1274,7 +1278,6 @@ export class InputController {
     // 认出来了：提交的是图形（沿用实时笔迹的 id，对端的实时笔迹被它替换），手写的那一笔
     // 换个 id 交给宿主记进撤销历史。手写的点不再发给对端。
     stopGrowing(draw.stroke);
-    if (draw.heavy) this.smallPressure = this.smallReader && draw.heavy < 0;
     let stroke = draw.stroke;
     let hand = null;
     this.checkEaten(draw);

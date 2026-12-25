@@ -329,7 +329,7 @@ impl<'a> Reader<'a> {
     fn ink(&mut self, masked: bool) -> Option<Ink> {
         let tool = Reg::new(self.stamp()?, self.byte()?);
         let at = self.stamp()?;
-        // 一个字节：低两位是 cut，上面三位是 tip
+        // 一个字节：低两位是 cut，上面四位是 tip
         let (width, ends, points) = (self.float()?, self.byte()?, self.bytes()?);
         decode(points)?;
         let shape = Reg::new(at, Shape { points: points.into(), width, cut: ends & 3, tip: ends >> 2 });

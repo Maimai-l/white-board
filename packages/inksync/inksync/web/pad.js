@@ -498,7 +498,7 @@ export class InkPad {
           tool: stroke.tool,
           color: stroke.color,
           w: stroke.w,
-          tip: stroke.tip, // 没有的（马克笔、荧光笔）JSON 里就没有这一项
+          tip: stroke.tip,
         });
       },
       onLivePoints: (stroke, points) => {

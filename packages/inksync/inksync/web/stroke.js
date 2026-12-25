@@ -99,16 +99,19 @@ export function evenPressure(pressure) {
   return clamp((force * PEN_KNEE) / (1 + PEN_KNEE - force), 0, 1);
 }
 
-// ``stroke.tip`` 的三位：起笔收尖、收笔收尖、粗细用新曲线（总是有，这样两头都不收的时候也不是 0）
+// ``stroke.tip`` 的四位：起笔收尖、收笔收尖、粗细用新曲线（总是有，这样两头都不收的时候也不是 0）、采样稀
 const TIP_START = 1;
 const TIP_END = 2;
 const TIP_CURVE = 4;
+const TIP_SPARSE = 8;
 /** 新写的钢笔笔画带的 ``tip``。 */
 export const PEN_TIP = TIP_START | TIP_END | TIP_CURVE;
 
-// 没有 ``tip`` 的旧笔画，最重的一下到这么重才算是外壳写的。iPad Safari 最重只报过 0.125，笔放平了再乘上
-// 1.45 也不到 0.19
-const SHELL_PRESSURE = 0.2;
+/** 新写的一笔的 ``tip``。``sparse``：设备一帧只报一个点，见 isSparse。 */
+export function newTip(tool, sparse) {
+  return (tool === "pen" ? PEN_TIP : TIP_CURVE) | (sparse ? TIP_SPARSE : 0);
+}
+
 // 比的时候先取整成存进文件的样子（一个字节），不然存一次再打开，刚好在边上的一笔会换样子
 const stored = (pressure) => Math.floor(clamp(pressure, 0, 1) * 255 + 0.5);
 
@@ -127,19 +130,37 @@ function isEven(stroke) {
  *
  * * 第一个点压感正好是 1：鼠标和手指写的，压感是从粗细折算来的；
  * * 压感处处一样：不带压感的笔，或者形状识别画的图形；
- * * 最重的一下都很轻：iPad Safari 写的；
  * * 起笔那头是切口：看不到第一个点了，说不准；
  *
- * 这些照旧。剩下的是 iPad 外壳写的，跟新写的一样画。
+ * 这些照旧。剩下的是 Apple Pencil 写的，跟新写的一样画。
  */
 export function strokeTip(stroke) {
   if (stroke.tool !== "pen") return 0;
   if (stroke.tip) return stroke.tip;
   const flat = stroke.p;
   if (stroke.cut & 1 || flat.length < 6) return 0;
-  if (stored(flat[2]) === 255 || isEven(stroke)) return 0;
-  for (let i = 2; i < flat.length; i += 3) if (stored(flat[i]) >= SHELL_PRESSURE * 255) return PEN_TIP;
-  return 0;
+  return stored(flat[2]) === 255 || isEven(stroke) ? 0 : PEN_TIP;
+}
+
+// 以前写的笔画，一半以上的点隔得比这远（世界单位）就算采样稀。用户在外壳里写的中位数是 1，在 Safari 里是 4.4
+const SPARSE_GAP = 1.8;
+
+/**
+ * 这一笔的采样点是不是很稀。
+ *
+ * 外壳一秒给 240 个点，iPadOS 15 的 Safari 只在每帧给一个：一个对钩只有十来个点，最远的隔 80 个单位。这样的一笔
+ * 画法不同，见 sparsePath。新写的自己记着，以前写的看点距。
+ */
+function isSparse(stroke) {
+  if (stroke.tip) return (stroke.tip & TIP_SPARSE) !== 0;
+  const flat = stroke.p;
+  let far = 0;
+  for (let i = 3; i + 2 < flat.length; i += 3) {
+    const dx = flat[i] - flat[i - 3];
+    const dy = flat[i + 1] - flat[i - 2];
+    if (dx * dx + dy * dy > SPARSE_GAP * SPARSE_GAP) far += 1;
+  }
+  return far * 2 > flat.length / 3 - 1;
 }
 
 // 起笔处先丢掉多长一段（世界单位），挡落笔时一两个像素的抖动。不能按笔宽算：13 宽的笔要走满
@@ -352,6 +373,166 @@ function inkPath(raw, dense, grown = null, firm = raw.length) {
   return out;
 }
 
+// ---------------------------------------------------------------- 采样稀的笔画
+//
+// 点隔得远的时候，曲线要是穿过每个点，几个像素的误差就成了波浪，弯的地方塌成折角（用户 2026-12-25 在 iPad 的
+// 网页上写的对钩）。这里用平滑样条：允许每个点挪开一点，换最平顺的曲线。拿外壳写的 233 笔每四个点留一个，画出来
+// 离原来的路径平均 0.18 个单位，穿过每个点的画法是 0.43。
+
+// 点能挪多开：越大越平顺，也越不贴着采样点；再多也不超过离得近的那个邻居的 SPARSE_NUDGE 倍远
+const SPARSE_LOOSE = 0.07;
+const SPARSE_NUDGE = 0.2;
+// 转角超过这么多的是写的人真的折返，两边各画各的（余弦，130°）
+const SPARSE_CORNER = -0.6427876096865394;
+// 起笔、收笔那一点往回勾的小钩：不到线宽的 HOOK 倍长、最多 MOST_HOOK，方向折了 70° 以上（余弦），去掉
+const HOOK = 0.6;
+const MOST_HOOK = 2;
+const HOOK_TURN = 0.3420201433256687;
+const SPARSE_STEPS = 100;
+
+/** 从 a 到 b 和从 b 到 c 两个方向夹角的余弦。 */
+function straightness(a, b, c) {
+  const [px, py, qx, qy] = [b[0] - a[0], b[1] - a[1], c[0] - b[0], c[1] - b[1]];
+  return (px * qx + py * qy) / (Math.sqrt((px * px + py * py) * (qx * qx + qy * qy)) || 1);
+}
+
+/** 起笔那头的小钩去掉，力度留重的。收笔那头倒过来再做一遍。 */
+function withoutHook(raw, w) {
+  const most = Math.min(HOOK * w, MOST_HOOK);
+  let from = 0;
+  while (raw.length - from > 3 && from < 2) {
+    const [a, b, c] = [raw[from], raw[from + 1], raw[from + 2]];
+    if (distance(a, b) >= most || straightness(a, b, c) > HOOK_TURN) break;
+    from += 1;
+  }
+  if (!from) return raw;
+  const out = raw.slice(from);
+  out[0] = [out[0][0], out[0][1], Math.max(...raw.slice(0, from + 1).map((p) => p[2]))];
+  return out;
+}
+
+/** 采样稀的一笔走过的路径，参数和结果同 inkPath。``ends``：起笔、收笔是不是真的，切口那头不去小钩。 */
+function sparsePath(given, w, dense, ends) {
+  let raw = given.filter((p, i) => i === 0 || distance(p, given[i - 1]) > 1e-6);
+  if (ends[0]) raw = withoutHook(raw, w);
+  if (ends[1]) raw = withoutHook(raw.reverse(), w).reverse();
+  const n = raw.length;
+  if (n < 2) return raw;
+  // 粗细只和前后两个点平均：隔得这么远，再多就把一笔里的轻重抹平了
+  const wide = WEIGHT.slice(0, 3);
+  const at = raw.map((p, i) => [p[0], p[1], blend(raw, i, 2, wide)]);
+  let left = 0;
+  for (let i = 0; i + 1 < n; i++) left += distance(at[i], at[i + 1]);
+  let gone = 0;
+  const out = [at[0]];
+  for (let from = 0; from + 1 < n; ) {
+    let to = from + 1;
+    while (to + 1 < n && straightness(at[to - 1], at[to], at[to + 1]) > SPARSE_CORNER) to += 1;
+    const { place, bend, h } = relax(at.slice(from, to + 1));
+    for (let i = 0; i + 1 < place.length; i++) {
+      const [a, b, p, q] = [place[i], place[i + 1], bend[i], bend[i + 1]];
+      const d = distance(at[from + i], at[from + i + 1]);
+      const k = (h[i] * h[i]) / 6;
+      const curl = 6 * k * (Math.sqrt(p[0] * p[0] + p[1] * p[1]) + Math.sqrt(q[0] * q[0] + q[1] * q[1]));
+      left -= d;
+      const gap = dense && (gone < dense[0] || left < dense[1]) ? dense[2] : Infinity;
+      gone += d;
+      let steps = 1;
+      while (
+        steps < SPARSE_STEPS && (curl > BEND * steps * steps || curl > VEER * d * steps || d > gap * steps)
+      ) steps += 1;
+      for (let j = 1; j <= steps; j++) {
+        const t = j / steps;
+        const u = 1 - t;
+        const pu = k * (u * u * u - u);
+        const qt = k * (t * t * t - t);
+        out.push([
+          u * a[0] + t * b[0] + pu * p[0] + qt * q[0],
+          u * a[1] + t * b[1] + pu * p[1] + qt * q[1],
+          u * a[2] + t * b[2],
+        ]);
+      }
+    }
+    from = to;
+  }
+  return out;
+}
+
+/**
+ * 平滑样条（Reinsch）：两头不动，中间的点挪一点，让整条曲线弯得最匀。返回挪好的点 ``place``、每个点上的二阶导数
+ * ``bend`` 和每一段的参数长度 ``h``（弦长的 0.75 次方，点疏密不匀时不会冲过头）。
+ *
+ * 解一个五对角的方程组，和点数成正比。
+ */
+function relax(points) {
+  const n = points.length;
+  const d = [];
+  const h = [];
+  for (let i = 0; i + 1 < n; i++) {
+    d.push(distance(points[i], points[i + 1]));
+    h.push(Math.sqrt(d[i]) * Math.sqrt(Math.sqrt(d[i])));
+  }
+  const place = points.map((p) => p.slice());
+  const bend = points.map(() => [0, 0]);
+  const m = n - 2; // 中间有几个点
+  if (m < 1) return { place, bend, h };
+  const loose = [0];
+  for (let i = 1; i <= m; i++) {
+    const near = Math.min(h[i - 1], h[i]);
+    loose.push(SPARSE_LOOSE * near * near * near);
+  }
+  loose.push(0);
+  const one = (i) => 1 / h[i]; // 第 i 个方程里前、中、后三个点的系数
+  const two = (i) => -1 / h[i] - 1 / h[i + 1];
+  const three = (i) => 1 / h[i + 1];
+  // 分解成 L·D·Lᵀ：first、second 是 L 离对角线一格、两格的系数
+  const first = [];
+  const second = [];
+  const diagonal = [];
+  const z = [];
+  for (let i = 0; i < m; i++) {
+    const l2 = i > 1 ? (three(i - 2) * one(i) * loose[i]) / diagonal[i - 2] : 0;
+    let l1 = 0;
+    if (i > 0) {
+      const beside = h[i] / 6 + two(i - 1) * one(i) * loose[i] + three(i - 1) * two(i) * loose[i + 1];
+      l1 = (beside - (i > 1 ? l2 * diagonal[i - 2] * first[i - 1] : 0)) / diagonal[i - 1];
+    }
+    let own = (h[i] + h[i + 1]) / 3;
+    own += one(i) * one(i) * loose[i] + two(i) * two(i) * loose[i + 1] + three(i) * three(i) * loose[i + 2];
+    if (i > 0) own -= l1 * l1 * diagonal[i - 1];
+    if (i > 1) own -= l2 * l2 * diagonal[i - 2];
+    first.push(l1);
+    second.push(l2);
+    diagonal.push(own);
+    const row = [0, 0];
+    for (const k of [0, 1]) {
+      const [a, b, c] = [points[i][k], points[i + 1][k], points[i + 2][k]];
+      row[k] = (c - b) / h[i + 1] - (b - a) / h[i];
+      if (i > 0) row[k] -= l1 * z[i - 1][k];
+      if (i > 1) row[k] -= l2 * z[i - 2][k];
+    }
+    z.push(row);
+  }
+  for (let i = m - 1; i >= 0; i--) {
+    for (const k of [0, 1]) {
+      let v = z[i][k] / diagonal[i];
+      if (i + 1 < m) v -= first[i + 1] * bend[i + 2][k];
+      if (i + 2 < m) v -= second[i + 2] * bend[i + 3][k];
+      bend[i + 1][k] = v;
+    }
+  }
+  for (let i = 1; i <= m; i++) {
+    const move = [0, 1].map(
+      (k) => -loose[i] * ((bend[i + 1][k] - bend[i][k]) / h[i] - (bend[i][k] - bend[i - 1][k]) / h[i - 1])
+    );
+    const most = SPARSE_NUDGE * Math.min(d[i - 1], d[i]);
+    const share = Math.min(1, most / (Math.sqrt(move[0] * move[0] + move[1] * move[1]) || 1));
+    place[i][0] += move[0] * share;
+    place[i][1] += move[1] * share;
+  }
+  return { place, bend, h };
+}
+
 /** 走了 ``total`` 长的一笔收多少：0 是算一个点，完全不收，1 是和长笔画一样。 */
 const fullness = (total, w) => clamp((total / w - TAP) / (SHORT - TAP), 0, 1);
 
@@ -420,9 +601,10 @@ function penPath(stroke) {
   const dense = tip ? [start ? START_TAPER * w : 0, end ? END_TAPER * w : 0, TAPER_STEP * w] : null;
   const merged = stroke.p.length / 3 - raw.length;
   if (stroke._grown) stroke._grown.merged = merged;
-  let smooth = isEven(stroke)
-    ? evenPath(raw)
-    : inkPath(raw, dense, stroke._grown, stroke._firm ? stroke._firm - merged : raw.length);
+  let smooth;
+  if (isEven(stroke)) smooth = evenPath(raw);
+  else if (isSparse(stroke)) smooth = sparsePath(raw, w, dense, [!(cut & 1), !(cut & 2 || stroke._open)]);
+  else smooth = inkPath(raw, dense, stroke._grown, stroke._firm ? stroke._firm - merged : raw.length);
   if (start || end) smooth = taper(smooth, w, start, end, cut === 0);
   const near = Math.min(w / 10, MIN_SPACING);
   const path = [];
@@ -447,13 +629,20 @@ function penPath(stroke) {
 }
 
 /**
- * 切开一笔之前，把它现在的样子记在点和 ``tip`` 上：切开之后只剩一截，下面两样都认不出来了。
+ * 切开一笔之前，把它现在的样子记在点和 ``tip`` 上：切开之后只剩一截，下面几样都认不出来了。
  *
+ * * 采样稀的一笔，曲线往哪弯要看前后好几个点。先把画出来的曲线取成密的点，切开后两截都还在原来的线上；
  * * 以前写的笔画没有 ``tip``，是从整笔的点认出来的；
  * * 很短的一笔少收尖、不细于一个点（见 taper），是按整笔的长度算的。不记的话，擦掉一头，剩下那头会忽然变尖。
  *   ``tip`` 记不下「收一半」，取近的那边。
  */
 export function keepLook(stroke) {
+  if (!isEven(stroke) && isSparse(stroke)) {
+    const raw = samplesOf(stroke.p, (pressure) => pressure);
+    const cut = stroke.cut | 0;
+    stroke.p = sparsePath(raw, Math.max(stroke.w, 0.6), [Infinity, 0, 1], [!(cut & 1), !(cut & 2)]).flat();
+    if (stroke.tip) stroke.tip &= ~TIP_SPARSE;
+  }
   const tip = strokeTip(stroke);
   if (!tip) return;
   stroke.tip = tip;
@@ -797,7 +986,11 @@ export function strokeSweep(stroke) {
   const nib = nibOf(stroke.w, even);
   const tol = w * (even ? EVEN_TOLERANCE : SWEEP_TOLERANCE);
   const raw = samplesOf(stroke.p, () => 0);
-  const pts = thinPath(isEven(stroke) ? bend(evenPath(raw), tol) : inkPath(raw), tol);
+  let way;
+  if (isEven(stroke)) way = bend(evenPath(raw), tol);
+  else if (isSparse(stroke)) way = sparsePath(raw, w, null, [!(stroke.cut & 1), !(stroke.cut & 2 || stroke._open)]);
+  else way = inkPath(raw);
+  const pts = thinPath(way, tol);
   let runs;
   if (pts.length < 2) runs = [[nib.map(([x, y]) => [pts[0][0] + x, pts[0][1] + y])]];
   else {
