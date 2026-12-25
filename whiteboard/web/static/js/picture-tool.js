@@ -454,6 +454,10 @@ export class PictureTool {
     else if (again.length && this.crop) this.preview(this.crop.now);
     else if (again.length) this.step();
     this.gather();
+    if (this.whole && !this.drag && !this.crop && !this.app.groups.lead(this.ids())) {
+      this.app.groups.choose(this.ids()); // 组里来了文字、别的图片：归套索管
+      return;
+    }
     this.render();
   }
 
@@ -905,7 +909,7 @@ export class PictureTool {
         { label: "剪切", onSelect: () => this.clip("cut") },
         { label: "拷贝", onSelect: () => this.clip("copy") },
         { label: "复制", onSelect: () => this.clip("duplicate") },
-        ...(this.whole ? ["-", { label: "取消分组", icon: "ungroup", onSelect: () => this.act("ungroup") }] : []),
+        ...(this.whole ? ["-", { label: "取消分组", icon: "ungroup", iconic: true, onSelect: () => this.act("ungroup") }] : []),
       ],
       button,
       "图片"

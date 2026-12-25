@@ -4,6 +4,7 @@
   "app.js：openExport 对话框 Export": {"look": "mac-min-hard-export-many", "shows": ".export-dialog"},
   "app.js：viewAppBoard 一层": {"look": "mac-min-viewer-app-board", "shows": ".app-viewer"},
   "dragsort.js：drag 一层": {"why": "正拎着的那张卡片，跟着手指走，不会停在哪里；拖动的样子由 test_gallery.py、test_motion.py 看"},
+  "groups.js：lock 一层": {"look": "mac-min-lock-flash", "shows": ".lock-flash"},
   "lasso.js：build 浮层 menu": {"look": "ipad-hard-lasso-paste", "shows": ".lasso-menu"},
   "mac-chrome.js：watchTips 浮层 tooltip": {"look": "mac-min-hard-tip-first", "shows": ".tipbox"},
   "mac-chrome.js：watchTips 一层": {"look": "mac-min-hard-tip-last", "shows": ".tipbox"},

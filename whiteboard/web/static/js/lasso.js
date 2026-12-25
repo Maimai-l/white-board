@@ -901,7 +901,7 @@ export class Lasso {
   /** 操作条上的更多：外面没有的那几项。 */
   moreMenu(button) {
     const whole = this.app.groups.grouping(this.selection.ids) === "ungroup";
-    const items = this.app.groups.menuItems();
+    const items = this.app.groups.menuItems().map((item) => ({ ...item, iconic: true }));
     const clips = ["cut", "copy", "duplicate"].map((action) => ({ label: LABELS[action], onSelect: () => this.run(action) }));
     this.ui.contextMenu(whole ? [...clips, "-", items[0]] : items, button, whole ? "组" : "笔迹");
   }

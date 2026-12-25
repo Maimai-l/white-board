@@ -62,7 +62,9 @@ def agree(pages, *strokes):
     read = "(ids) => ids.map((id) => { const { p, grp, lock } = __t.strokeFields(id); return JSON.stringify([p.map((v) => Math.round(v * 4)), grp, lock]); })"
     first, *rest = pages
     for other in rest:
-        until(other, lambda other=other: other.evaluate(read, list(strokes)) == first.evaluate(read, list(strokes)), 5000)
+        until(
+            other, lambda other=other: other.evaluate(read, list(strokes)) == first.evaluate(read, list(strokes)), 5000
+        )
     return [first.evaluate("(id) => __t.strokeFields(id)", one) for one in strokes]
 
 
@@ -103,7 +105,7 @@ def circle(page, picture, count, write):
 def pencil(page, points):
     page.click('#pk-host button[title="钢笔"]')
     pencil_stroke(page, points)
-    page.wait_for_function("() => __t.palmGone()")
+    page.wait_for_function("() => !__t.palmGuarded()")
 
 
 def pen(page, points):
@@ -332,7 +334,8 @@ def test_another_device_changes_the_group_under_the_finger(browser, server, what
         if what == "挪了圈":
             mouse_path(mac, [edge, (edge[0] - 50, edge[1])])
             ipad.wait_for_function(
-                "([id, x]) => __t.toWindow(...__t.strokeFields(id).p.slice(0, 2))[0] < x", arg=[ring, touch_ring[0] - 20]
+                "([id, x]) => __t.toWindow(...__t.strokeFields(id).p.slice(0, 2))[0] < x",
+                arg=[ring, touch_ring[0] - 20],
             )
         else:
             mac.click(BUTTON.format(what))
@@ -361,11 +364,12 @@ def test_a_group_survives_a_page_added_while_it_is_dragged(browser, server):
     picture = placed(mac)
     ring = circle(mac, picture, 2, pen)
     before = agree((mac, other), picture, ring)
-    box = ink_box(mac, picture)
+    box, ring_was = ink_box(mac, picture), ink_box(mac, ring)
     mac.mouse.click(box[0] + 40, box[1] + 20)
     mac.mouse.down()
     mac.mouse.move(box[0] + 90, box[1] + 60, steps=4)
     until(mac, lambda: ink_box(mac, picture)[0] > box[0] + 20, 5000)
+    assert ink_box(mac, ring)[0] > ring_was[0] + 20
     other.bring_to_front()
     other.mouse.click((left + right) / 2, top + 60, button="right")
     other.click(ITEM.format("在前面插入空白页"))

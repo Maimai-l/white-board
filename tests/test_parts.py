@@ -76,9 +76,22 @@ def test_the_stand_ins_have_everything_other_files_use():
     """套索、文字、滑条没建成时顶替它们的东西（NO_LASSO 等）缺一项，用到它的地方就会抛错。"""
     # 右边这几个只在它真的在的时候才走到：描边要画在套索那一层里，剪贴板先看 missing
     only_with_lasso = {"copyStrokes", "duplicateStrokes", "clipboard", "mouseAt", "pasteAt"}
-    lasso = used("lasso", ["app.js", "groups.js", "picture-tool.js", "text-tool.js"], {"app.js", "groups.js", "text-tool.js"}) - only_with_lasso
-    text = used("text", ["app.js", "groups.js", "lasso.js", "mac-hover.js", "picture-tool.js"], {"groups.js", "lasso.js", "mac-hover.js"})
-    pictures = used("pictureTool", ["app.js", "groups.js", "lasso.js", "mac-hover.js", "text-tool.js"], {"app.js", "groups.js", "mac-hover.js"})
+    lasso = (
+        used(
+            "lasso", ["app.js", "groups.js", "picture-tool.js", "text-tool.js"], {"app.js", "groups.js", "text-tool.js"}
+        )
+        - only_with_lasso
+    )
+    text = used(
+        "text",
+        ["app.js", "groups.js", "lasso.js", "mac-hover.js", "picture-tool.js"],
+        {"groups.js", "lasso.js", "mac-hover.js"},
+    )
+    pictures = used(
+        "pictureTool",
+        ["app.js", "groups.js", "lasso.js", "mac-hover.js", "text-tool.js"],
+        {"app.js", "groups.js", "mac-hover.js"},
+    )
     # 套索把按在文字框、图片上的那一下转交给它们，写的是 drag.tool
     lent = {"press", "onMove", "onEnd", "cancelDrag"}
     text |= lent

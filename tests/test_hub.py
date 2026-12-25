@@ -428,6 +428,25 @@ def test_a_copy_of_an_unnamed_board_is_named_after_its_kind(tmp_path):
     run(main())
 
 
+def test_groups_and_locks_stay_after_saving_and_copying(tmp_path):
+    """重启以后、复制出来的白板里，分组和锁定都还在。"""
+
+    async def main():
+        hub = Hub(BoardStore(tmp_path))
+        board = hub.current_id
+        hub.board().apply({"op": "add", "strokes": [stroke("a"), stroke("b")]})
+        hub.board().apply({"op": "tag", "tags": [{"id": "a", "grp": "g"}, {"id": "b", "grp": "g", "lock": 1}]})
+        hub.save_all()
+        copy = await hub.duplicate_board(board)
+        hub.save_all()
+        for one in (board, copy["id"]):
+            _, strokes = BoardStore(tmp_path).load_board(one)[:2]
+            marks = [(s.get("grp"), s.get("lock")) for s in strokes]
+            assert marks == [("g", None), ("g", 1)], one
+
+    run(main())
+
+
 def test_a_trashed_board_cannot_be_duplicated(tmp_path):
     async def main():
         hub = Hub(BoardStore(tmp_path))

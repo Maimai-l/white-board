@@ -188,6 +188,7 @@ def test_pasting_puts_the_picture_under_the_pointer_on_every_device(browser, mak
     assert mac.locator(f"{STRIP} button").evaluate_all("(all) => all.map((b) => b.ariaLabel)") == [
         "裁剪",
         "向右旋转",
+        "锁定",
         "复制",
         "删除",
     ]
@@ -611,7 +612,7 @@ def test_keys_and_the_right_click_menu(browser, server):
     mac.keyboard.press("Escape")
     mac.mouse.click(500, 600, button="right")
     mac.wait_for_selector(MENU)
-    assert mac.locator(LABEL).all_inner_texts() == ["裁剪", "向右旋转", "剪切", "拷贝", "复制", "删除", "粘贴"]
+    assert mac.locator(LABEL).all_inner_texts() == ["裁剪", "向右旋转", "锁定", "剪切", "拷贝", "复制", "删除", "粘贴"]
     choose(mac, "向右旋转")
     shows(mac, picture, (BLUE, RED, YELLOW, GREEN))
     mac.mouse.click(500, 600, button="right")
@@ -625,12 +626,15 @@ def test_keys_and_the_right_click_menu(browser, server):
 
 
 def test_ink_and_text_on_a_picture_are_picked_first(browser, server):
-    """点在写在图片上的字上选中的是字；点空的地方才是图片。圈到两样的归选区，不是单独的图片。"""
+    """和图片不在一组时，点在图片上面的字上选中的是字；点空的地方才是图片。圈到两样的归选区，不是单独的图片。"""
     mac = open_mac(browser, server.port)
     picked(mac)
     marker(mac)
     line(mac, 380, 650, 750)
     mac.click(TOOL.format("选择"))
+    mac.mouse.click(700, 380)
+    mac.click(f'{STRIP} button[aria-label="取消分组"]')
+    mac.wait_for_timeout(450)  # 隔得比点两下久
     mac.mouse.click(700, 380)
     mac.wait_for_function(f"() => document.querySelector('{STRIP}').innerText.includes('已选 1 项')")
     mac.mouse.click(700, 440)
@@ -713,7 +717,7 @@ def test_a_finger_turns_the_page_until_the_picture_is_picked(browser, server):
     cx, cy = middle(where(ipad, picture))
     finger_hold(ipad, cx, cy, 80)
     ipad.wait_for_selector(BAR, state="visible")
-    assert ipad.locator(f"{BAR} button").all_inner_texts() == ["裁剪", "旋转", "删除", "更多"]
+    assert ipad.locator(f"{BAR} button").all_inner_texts() == ["裁剪", "旋转", "锁定", "删除", "更多"]
     finger_drag(ipad, (cx, cy), (cx - 90, cy - 40))
     assert ipad.evaluate("() => __t.view()") == now, "选中以后手指拖的是图片"
     moved = ipad.evaluate("(id) => __t.strokeFields(id).p", picture)
