@@ -287,6 +287,24 @@ def test_the_copy_button_offers_to_copy_again(browser, server):
     panel.locator('button:text-is("拷贝")').wait_for(timeout=4000)
 
 
+def test_copied_stays_when_the_device_list_changes(browser, server):
+    """刚点了「拷贝」就有设备连上：还写着「已拷贝」，过一会儿才变回来。"""
+    mac = native_mac(browser, server.port)
+    mac.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    panel = open_devices(mac)
+    # 「已拷贝」只写 1.4 秒，机器忙时几趟往返就过了：在页面里一次做完
+    said = mac.evaluate("""async () => {
+      const copy = () => [...document.querySelectorAll('.panel-connect button')].find((b) => /拷贝$/.test(b.textContent));
+      const first = copy();
+      first.click();
+      while (first.textContent !== '已拷贝') await new Promise((done) => setTimeout(done, 5));
+      __t.devicesSeen([{ label: '小明的 iPad' }]);
+      return [copy() !== first, copy().textContent];
+    }""")
+    assert said == [True, "已拷贝"]
+    panel.locator('button:text-is("拷贝")').wait_for(timeout=8000)
+
+
 def test_the_install_code_stays_when_a_device_connects(browser, server):
     """正在给 iPad 看安装页的二维码时名单变了：还是安装页，说明也还是安装的那句。"""
     mac = native_mac(browser, server.port)

@@ -578,6 +578,9 @@
   /** 界面知道自己是 Mac 上的那个窗口了（版本号这些从本地接口取回来了）。 */
   const nativeReady = () => !!(whiteboard.ui.info && whiteboard.ui.info.native === true);
 
+  /** 服务端把地址、存储目录告诉界面了没有；界面还没建好是 null。 */
+  const toldByServer = () => (window.whiteboard ? !!whiteboard.ui.info : null);
+
   /** 界面上冒出一条消息，和应用自己说话走同一条路；数组是几句各占一行。 */
   const say = (text, icon = "info") => void saying(text, icon);
   /** 同上，返回应用给的那个对象：可以接着 update 成结果。 */
@@ -621,8 +624,8 @@
 
   const scale = () => whiteboard.viewport.scale;
 
-  /** 没有正在走的缓动（吸附到页宽、跳到别处）。 */
-  const viewStill = () => whiteboard.viewAnim === 0;
+  /** 没有正在走的缓动（吸附到页宽、跳到别处），松手之后的惯性也停了。 */
+  const viewStill = () => whiteboard.viewAnim === 0 && !whiteboard.input.momentum;
 
   /** 窗口坐标 → 白板坐标。 */
   const toBoard = (x, y) => whiteboard.toWorld(x, y);
@@ -718,7 +721,7 @@
     ...{ band, mask, maskChains, maskSizes, raster, render },
     ...{ textBoxes, changeTexts, holdTyping, watchSync, textsOnSync },
     ...{ texts, textRows, textOnScreen, watchTexts, textsSeen, bodySizesKnown, nearbyTextKnown, hideTexts, missingTexts },
-    ...{ tool, ink, eraserMode, eraserCircle, picker, minimizePicker, dockPicker, nativeReady, say, saying, feedbackSays, feedbackLogin, hush, newFolders, devicesSeen },
+    ...{ tool, ink, eraserMode, eraserCircle, picker, minimizePicker, dockPicker, nativeReady, toldByServer, say, saying, feedbackSays, feedbackLogin, hush, newFolders, devicesSeen },
     ...{ view, scale, viewStill, toBoard, toWindow, lookAt, fitAll, zoomTo, lookAtPage, paperEdges, turnRuler, drawn, fullRedraws, center },
     ...{ penSource, shellReport, record, stopRecording, replay },
   };

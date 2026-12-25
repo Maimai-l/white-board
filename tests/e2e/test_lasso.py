@@ -1,8 +1,8 @@
 """套索（docs/backlog/017-lasso.md）：圈住写好的笔迹，拖动、拉角放大缩小、剪切 / 拷贝 / 删除 / 复制、粘贴。
 
 黑盒测试：像用户一样在工具栏或笔具盘里选套索，用鼠标、Pencil、手指圈、拖、点菜单，
-看屏幕上的虚线轮廓、四角圆点、菜单，以及另一台设备上的笔迹（同步出去的结果）。
-墨迹在屏幕上画在哪里，见 test_lasso_on_screen.py。
+看屏幕上的框、四角圆点、操作条，以及另一台设备上的笔迹（同步出去的结果）。
+墨迹在屏幕上画在哪里，见 test_lasso_on_screen.py；选中的样子和操作条放在哪里，见 test_selection_look.py。
 """
 
 from __future__ import annotations
@@ -26,9 +26,10 @@ from e2e.support import (
 LASSO_MAC = '#toolbar button[aria-label="选择"]'
 LASSO_PK = '#pk-host button[title="套索"]'
 PEN_PK = '#pk-host [data-tool="pen"]'
-OUTLINE = "#ui .lasso-outline"
-HANDLES = "#ui .lasso-handle"
-BUBBLE = "#ui .lasso-menu"
+OUTLINE = "#ui .selection-box"
+HANDLES = "#ui .selection-dot"
+BUBBLE = "#ui .selection-bar"
+PASTE = "#ui .lasso-menu"
 
 FIRST_X = "() => whiteboard.state.strokes.length ? whiteboard.state.strokes[0].p[0] : null"
 WIDTHS = "() => whiteboard.state.strokes.map((s) => s.w)"
@@ -88,9 +89,9 @@ def mac_with_selection(browser, server):
 # ------------------------------------------------------------------- Mac
 
 
-def test_mac_lasso_shows_a_dashed_outline_and_four_corner_dots(browser, server):
+def test_mac_lasso_shows_a_solid_frame_and_four_corner_dots(browser, server):
     mac, _ = mac_with_selection(browser, server)
-    assert mac.locator(OUTLINE).evaluate("(n) => getComputedStyle(n).strokeDasharray") not in ("", "none")
+    assert mac.locator(OUTLINE).evaluate("(n) => getComputedStyle(n).strokeDasharray") == "none"
     assert mac.locator(HANDLES).count() == 4
     # 圆点在笔迹四周，不压在笔迹上
     (x0, y0), _, _, (x1, y1) = handle_centers(mac)
@@ -104,7 +105,7 @@ def test_mac_dragging_the_selection_moves_the_ink_on_every_device_and_undo_puts_
     mouse_drag(mac, (480, 315), (580, 415))
     wait_first_x(other, start + 100 / scale)
     assert other.evaluate("() => whiteboard.state.strokes.length") == 1
-    # 轮廓跟着笔迹走
+    # 框跟着笔迹走
     (x0, _), *_ = handle_centers(mac)
     assert x0 > 450
     mac.keyboard.press("Control+z")
@@ -197,10 +198,10 @@ def test_the_ipad_picker_has_the_lasso_between_eraser_and_ruler(browser, server)
     assert order == sorted(order)
 
 
-def test_ipad_pencil_lasso_shows_apples_menu_and_duplicates(browser, server):
+def test_ipad_pencil_lasso_shows_the_bar_and_duplicates(browser, server):
     mac, ipad = ipad_with_selection(browser, server)
     ipad.wait_for_selector(BUBBLE, state="visible")
-    assert ipad.locator(f"{BUBBLE} button").all_inner_texts() == ["剪切", "拷贝", "删除", "复制"]
+    assert ipad.locator(f"{BUBBLE} button").all_inner_texts() == ["剪切", "拷贝", "复制", "删除"]
     finger_tap(ipad, f'{BUBBLE} button:has-text("复制")', hold_ms=80)
     wait_strokes(mac, 2)
 
@@ -235,8 +236,8 @@ def test_ipad_tap_on_empty_paper_after_copy_offers_paste(browser, server):
     mac, ipad = ipad_with_selection(browser, server)
     finger_tap(ipad, f'{BUBBLE} button:has-text("拷贝")', hold_ms=80)
     pencil_stroke(ipad, [(800, 600)])
-    ipad.wait_for_selector(f'{BUBBLE} button:has-text("粘贴")')
-    finger_tap(ipad, f'{BUBBLE} button:has-text("粘贴")', hold_ms=80)
+    ipad.wait_for_selector(f'{PASTE} button:has-text("粘贴")')
+    finger_tap(ipad, f'{PASTE} button:has-text("粘贴")', hold_ms=80)
     wait_strokes(mac, 2)
     # 贴在点的地方：新的那一份的中心在 (800, 600) 附近
     center = ipad.evaluate(

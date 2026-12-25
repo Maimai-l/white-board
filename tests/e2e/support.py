@@ -65,6 +65,7 @@ def app_constant(path, name):
 
 # 笔具盘：松手前多少毫秒内的移动算进速度（pkpicker.js 的 TUNING）
 VELOCITY_WINDOW_MS = app_constant("whiteboard/web/static/js/pkpicker.js", "VELOCITY_WINDOW_MS")
+FLING_WINDOW = app_constant("packages/inksync/inksync/web/input-gesture.js", "FLING_WINDOW")
 
 
 # ----------------------------------------------------------------- 环境
@@ -625,11 +626,11 @@ def drag(page, x0, y0, x1, y1, steps=12):
 
 
 def hold_still(page):
-    """拖着不动，停过 VELOCITY_WINDOW_MS：松手时速度归零，算慢放。
+    """拖着不动，停过算速度的那段时间（工具盘的和白板的，取长的）：松手时速度归零，算慢放。
 
     「手停住了」本身就是一段时间，只能按时间等（按页面的时钟，见 :func:`wait_page_ms`）。
     """
-    wait_page_ms(page, VELOCITY_WINDOW_MS)
+    wait_page_ms(page, max(VELOCITY_WINDOW_MS, FLING_WINDOW))
 
 
 def fling(page, x0, y0, x1, y1, steps=5):
@@ -698,9 +699,25 @@ def serve_with_perms(page, perms):
     assert page.evaluate("() => document.documentElement.dataset.perms") == perms
 
 
+def arriving_late(script):
+    """``script`` 放好 ``window.pywebview``。真应用里 pywebview 等整页载入完才给接口，比界面建好还晚；
+    测试里提前放好的话，页面只在启动时看一眼接口在不在也照样通过（1.3.3 的 Mac 窗口就这样少了半个设置页）。
+
+    服务端也发地址和存储目录，真应用里两边一样；测试里给的是假的，所以等服务端的先到，免得被盖掉。"""
+    return (
+        "(() => { let ready = 0; const timer = setInterval(() => {"
+        " const told = document.readyState === 'complete' && window.__t ? __t.toldByServer() : null;"
+        " if (told === null) return;"
+        " ready = ready || Date.now();"
+        " if (!told && Date.now() - ready < 8000) return;"
+        f" clearInterval(timer); {script}"
+        " dispatchEvent(new CustomEvent('pywebviewready')); }, 5); })();"
+    )
+
+
 # 「关于」「连接其他设备」「存储目录」这几段只有本地进程里才有意义，界面按
-# window.pywebview 在不在来决定给不给，所以要在页面加载之前就把它放好。
-NATIVE_STUB = """
+# window.pywebview 在不在来决定给不给。
+NATIVE_STUB = arriving_late("""
   window.__perms = { manage: false, settings: false, clear: false, export: false };
   window.pywebview = { api: {
     info: async () => ({ native: true, version: '0.9.4', packaged: true,
@@ -712,7 +729,7 @@ NATIVE_STUB = """
       return Object.assign({}, window.__perms);
     },
   }};
-"""
+""")
 
 
 def as_native(page):

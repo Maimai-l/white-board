@@ -6,6 +6,8 @@
 // 改什么由 text-tool.js 决定：编辑中粗体只管选中的字，字号和颜色管整个框。
 
 import { el } from "/inksync/util.js";
+import { icon } from "./icons.js";
+import { chromeBoxes } from "./ui-common.js";
 
 // 字号的四档：在默认字号上乘这么多（text-tool.js 的 defaultSize 是「中」那一档）
 export const SIZE_STEPS = [0.75, 1, 1.5, 2.25];
@@ -23,13 +25,7 @@ export const TEXT_COLORS = [
 const PREVIEW_MAX_PX = 34;
 const PREVIEW_MIN_PX = 11;
 const GAP = 8;
-// 格式条不能盖住的东西：角上的两组按钮、工具栏、笔具盘
-const CHROME = "#topleft, #topright, #toolbar, #pk-host .pk-picker";
-
-const CHEVRON =
-  '<svg aria-hidden="true" width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.5l3 3 3-3"/></svg>';
-const SIZE_ICON =
-  '<svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 19L8 5l6 14M4.4 14h7.2"/><path d="M14.5 19l4-9 4 9M16 16h5"/></svg>';
+const CHEVRON = icon("down", 10, { weight: 3.2 });
 
 function keepFocus(node) {
   node.addEventListener("pointerdown", (event) => event.preventDefault());
@@ -41,11 +37,6 @@ function keepFocus(node) {
 export function sizeLabel(fs) {
   return fs >= 10 ? String(Math.round(fs)) : String(Math.round(fs * 10) / 10);
 }
-
-// 垃圾桶：和 SF Symbols 的 trash 一样的轮廓，线宽跟格式条上的其他图标一致
-const TRASH_ICON =
-  '<svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-  '<path d="M3 4.75h12M7.25 4.75V3.5a1 1 0 0 1 1-1h1.5a1 1 0 0 1 1 1v1.25M4.75 4.75l.7 9.6a1.25 1.25 0 0 0 1.25 1.15h4.6a1.25 1.25 0 0 0 1.25-1.15l.7-9.6M7.5 7.75v4.75M10.5 7.75v4.75"/></svg>';
 
 export class TextFormatBar {
   /**
@@ -59,7 +50,7 @@ export class TextFormatBar {
       el("button", { class: "tf-btn tf-size", type: "button", title: "字号", "aria-haspopup": "menu", onclick: () => this.toggleMenu("size") })
     );
     this.sizeNumber = el("span", { class: "tf-number" });
-    this.sizeButton.insertAdjacentHTML("afterbegin", SIZE_ICON);
+    this.sizeButton.insertAdjacentHTML("afterbegin", icon("size", 17, { weight: 1.7 }));
     this.sizeButton.append(this.sizeNumber);
     this.sizeButton.insertAdjacentHTML("beforeend", CHEVRON);
     this.boldButton = keepFocus(
@@ -75,7 +66,7 @@ export class TextFormatBar {
     this.removeButton = keepFocus(
       el("button", { class: "tf-btn tf-remove", type: "button", title: "删除 ⌫", "aria-label": "删除", onclick: () => this.actions.remove() })
     );
-    this.removeButton.insertAdjacentHTML("afterbegin", TRASH_ICON);
+    this.removeButton.insertAdjacentHTML("afterbegin", icon("trash", 18, { weight: 2 }));
     this.node = el("div", { class: `text-format${touch ? " is-touch" : ""}`, role: "toolbar", "aria-label": "文字格式", hidden: "" }, [
       this.sizeButton,
       el("span", { class: "tf-sep" }),
@@ -115,9 +106,8 @@ export class TextFormatBar {
    */
   clearTop(rect, left, width, height, parent) {
     const root = this.node.closest("#ui") || document;
-    const blocks = [...root.querySelectorAll(CHROME)]
-      .map((node) => node.getBoundingClientRect())
-      .filter((r) => r.width && r.height && r.left - parent.left < left + width && r.right - parent.left > left)
+    const blocks = chromeBoxes(root)
+      .filter((r) => r.left - parent.left < left + width && r.right - parent.left > left)
       .map((r) => ({ top: r.top - parent.top, bottom: r.bottom - parent.top }));
     const fits = (top) => top >= 8 && top + height <= parent.height - 8 && blocks.every((b) => top >= b.bottom || top + height <= b.top);
     const above = rect.top - GAP - height;

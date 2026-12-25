@@ -182,6 +182,24 @@ def test_mac_library_states(browser, make_server, size_name):
     assert not problems, "\n".join(problems)
 
 
+@pytest.mark.parametrize("size_name", list(MAC_SIZES))
+def test_browser_on_a_computer_library_settings(browser, server, size_name):
+    """电脑上的浏览器（没有本地接口）的设置，另有一台 iPad 连着：和 Mac 应用里的不是同一版。"""
+    w, h = MAC_SIZES[size_name]
+    page = new_page(browser, viewport=(w, h))
+    page.goto(f"http://127.0.0.1:{server.port}/?role=mac")
+    wait_online(page)
+    tablet = new_page(browser, viewport=(1024, 768), user_agent=TABLET_UA, touch=True)
+    tablet.goto(f"http://127.0.0.1:{server.port}/?role=ipad")
+    wait_online(tablet)
+    page.bring_to_front()
+    open_gallery(page)
+    page.click('.lib-side .lib-nav:has(.lib-nav-label:text-is("设置"))')
+    page.wait_for_selector(".lib-settings .device-go")
+    problems = check(page, f"{size_name}-browser-library-settings")
+    assert not problems, "\n".join(problems)
+
+
 @pytest.mark.webkit
 @pytest.mark.parametrize("size_name", list(TOUCH_SIZES))
 def test_ipad_states(browser, server, size_name):

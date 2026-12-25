@@ -405,7 +405,7 @@ def test_the_lasso_picks_up_text_boxes_with_ink_and_moves_them(browser, server):
     for point in ring[1:]:
         mac.mouse.move(*point, steps=4)
     mac.mouse.up()
-    mac.wait_for_selector("#ui .lasso-outline", state="visible")
+    mac.wait_for_selector("#ui .selection-box", state="visible")
     drag(mac, (450, 230), (450, 430))
     other.wait_for_function(
         "(want) => Math.abs(__t.texts()[0].p[1] - want) < 1",
