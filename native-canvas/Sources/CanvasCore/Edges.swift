@@ -155,7 +155,7 @@ public struct Stroke {
 
     public func shape() -> Shape? {
         if tool == .highlighter { return Shape(layers: Sweep.contours(points, width: width, cut: cut), straight: true) }
-        return Shape(layers: [[Outline.points(points, tool: tool, width: width, cut: cut)]], straight: false)
+        return Shape(layers: [[Outline.points(points, tool: tool, width: width, cut: cut, once: true)]], straight: false)
     }
 
     /// 墨迹的标准形状，每一层是几个闭合图形，按 nonzero 填。荧光笔的图形是折线，其余是 Shape 说的曲线。

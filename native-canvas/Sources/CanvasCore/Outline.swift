@@ -83,7 +83,8 @@ public enum Outline {
     }
 
     /// 轮廓点列。cut 的第 0、1 位：起笔、收笔是平口。
-    public static func points(_ stroke: [InkPoint], tool: Tool, width: Double, cut: Int = 0) -> [Point] {
+    /// once 是给显卡的那一种，见 Freehand.outline。
+    public static func points(_ stroke: [InkPoint], tool: Tool, width: Double, cut: Int = 0, once: Bool = false) -> [Point] {
         guard !stroke.isEmpty else { return [] }
         let size = max(width, 0.6), drawn = Sweep.drawn(stroke).one
         var input = [InkPoint]()
@@ -94,7 +95,7 @@ public enum Outline {
             input.append(InkPoint(p.at.x * inkScale, p.at.y * inkScale, radius(tool, width, p.pressure) / size))
         }
         let path = Freehand.path(input, noise: startNoise * inkScale, streamline: drawn ? 0 : streamline)
-        return Freehand.outline(path, size: size * inkScale, smoothing: smoothing, corner: drawn ? drawnCorner : 0, cut: cut)
+        return Freehand.outline(path, size: size * inkScale, smoothing: smoothing, corner: drawn ? drawnCorner : 0, cut: cut, once: once)
             .map { $0 / inkScale }
     }
 }

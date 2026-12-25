@@ -87,8 +87,18 @@ enum Freehand {
         return arc(center - unit(side(center - off)) * radius, around: center, by: pi * 2, startCap)
     }
 
+    /// 圆笔尖在 center 从 a 转到 b（都是半径那么长的方向），另一侧从 -a 穿过圆心到 -b。外侧是 a 那一边。
+    static func join(_ center: Point, _ a: Point, _ b: Point) -> (outer: [Point], inner: [Point]) {
+        let sweep = atan2(a.x * b.y - a.y * b.x, dot(a, b)), steps = max(1, Int((abs(sweep) / (Double.pi / 12)).rounded(.up)))
+        let outer = (0...steps).map { turn(center + a, around: center, by: sweep * Double($0) / Double(steps)) }
+        return (outer, [center - a, center, center, center - b])
+    }
+
     /// 库的 getStrokeOutlinePoints。cut 的第 0、1 位：起笔、收笔是平口。
-    static func outline(_ path: [Knot], size: Double, smoothing: Double, corner: Double, cut: Int) -> [Point] {
+    ///
+    /// once：给显卡的。库把收笔的圆绕一圈半，急转弯的半圆两侧各走一遍，按 nonzero 填没有分别；显卡是把每条边盖住的
+    /// 面积相加，同一段边走两遍，边上的像素就深一倍，成了锯齿。所以改成只走一遍，盖住的地方一样。
+    static func outline(_ path: [Knot], size: Double, smoothing: Double, corner: Double, cut: Int, once: Bool = false) -> [Point] {
         guard let first = path.first, let last = path.last, size > 0 else { return [] }
         let n = path.count, total = last.length
         // 白板改动 4：整笔都落在它最粗的那个圆里，就是一个点
@@ -121,6 +131,18 @@ enum Freehand {
             let ahead = isLast ? 1 : dot(knot.vector, next)
             let sharp = dot(knot.vector, before) < corner && !wasSharp
             let nextSharp = ahead < corner
+            if once && nextSharp {
+                let a = side(knot.vector) * radius, b = side(next) * radius
+                // 往哪边拐：右侧（+a）在外面，还是左侧（-a）在外面
+                let rightOut = knot.vector.x * next.y - knot.vector.y * next.x < 0
+                let (outer, inner) = join(knot.at, rightOut ? a : -a, rightOut ? b : -b)
+                left += rightOut ? inner : outer
+                right += rightOut ? outer : inner
+                (lastLeft, lastRight) = (knot.at - b, knot.at + b)
+                before = next
+                wasSharp = true
+                continue
+            }
             if sharp || nextSharp {
                 // 急转弯：画一个圆。白板改动 5：前一个点也是急弯时 before 还停在两个弯之前，两侧会对调
                 let off = side(wasSharp ? knot.vector : before) * radius
@@ -167,7 +189,7 @@ enum Freehand {
 
         if n == 1 { return dot(at: first.at, firstRadius ?? radius) }
         let way = side(-last.vector)
-        let end = cut & 2 == 0 ? arc(last.at + way * radius, around: last.at, by: pi * 3, endCap, closed: false)
+        let end = cut & 2 == 0 ? arc(last.at + way * radius, around: last.at, by: once ? pi : pi * 3, once ? endCap / 3 : endCap, closed: false)
             : [last.at + way * radius, last.at + way * (radius * 0.99), last.at - way * (radius * 0.99), last.at - way * radius]
         let across = left[0] - right[0]
         let start = cut & 1 == 0 ? arc(right[0], around: first.at, by: pi, startCap)
