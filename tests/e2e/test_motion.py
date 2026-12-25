@@ -153,7 +153,20 @@ WATCH = """(selector) => {
     t: performance.now(),
     anims: node.getAnimations({ subtree: true }).filter((a) => a instanceof CSSAnimation).length,
     pointer: getComputedStyle(node).pointerEvents,
+    left: what === 'leaving' ? leftovers(node) : [],
   });
+  // 退场走到最后一刻还看得见的：把动画拨到末尾读一遍，再拨回来（不靠赶上某一帧，机器忙也一样）
+  const leftovers = (node) => {
+    const running = node.getAnimations({ subtree: true });
+    const at = running.map((a) => a.currentTime);
+    for (const a of running) a.currentTime = Math.max(0, a.effect.getComputedTiming().endTime - 0.1);
+    const seen = [node, ...node.querySelectorAll('.menu, .dialog, .export-dialog')].filter((one) => {
+      const style = getComputedStyle(one);
+      return Number(style.opacity) > 0.05 && style.backgroundColor !== 'rgba(0, 0, 0, 0)' && !/, 0\\.0\\d*\\)$/.test(style.backgroundColor);
+    });
+    running.forEach((a, i) => (a.currentTime = at[i]));
+    return seen.map((one) => `${one.className} ${getComputedStyle(one).animationName}`);
+  };
   new MutationObserver((records) => {
     for (const r of records) {
       if (r.type === 'childList') {
@@ -192,6 +205,7 @@ def assert_enters_and_leaves(page, what):
     leaving = [e for e in log if e["what"] == "leaving"]
     assert leaving, f"{what}：关的时候一下子就没了，没有退场 {log}"
     assert leaving[-1]["anims"] > 0, f"{what}：退场时没有动画 {log}"
+    assert not leaving[-1]["left"], f"{what}：退场走完了还看得见，是一下子拿掉的 {log}"
     assert leaving[-1]["pointer"] == "none", f"{what}：退场时还挡着点击 {log}"
     removed = [e for e in log if e["what"] == "removed" and e["t"] >= leaving[-1]["t"]]
     assert removed and removed[0]["t"] - leaving[-1]["t"] >= 80, f"{what}：退场太快 {log}"
@@ -230,6 +244,16 @@ def test_menus_panels_and_dialogs_fade_out_instead_of_vanishing(browser, server)
     watch(mac, ".gallery.library")
     open_gallery(mac)
     mac.dblclick(".gallery.library .board-item")
+    assert_enters_and_leaves(mac, "白板库")
+
+
+@pytest.mark.webkit
+def test_the_library_fades_out_when_closed_right_after_opening(browser, server):
+    """白板库打开之后马上关上，这期间没有别的设备改名字、换缩略图（那样会重画一遍）：照样淡出。"""
+    mac = native_mac(browser, server.port)
+    watch(mac, ".gallery.library")
+    open_gallery(mac)
+    mac.click(".gallery.library .lib-back")
     assert_enters_and_leaves(mac, "白板库")
 
 

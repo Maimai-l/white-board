@@ -139,17 +139,19 @@ select { transition: border-color var(--t-hover) var(--ease-out), box-shadow var
 /* 退场时不再挡点击：淡出的那一下底下照样能点 */
 .leaving,
 #ui > .leaving { pointer-events: none !important; }
-.menu-layer.leaving .menu { animation: fade-out var(--t-leave) var(--ease-in) forwards; }
+/* 都写 !important：Mac 的样式在后面，给面板、对话框、刚打开的白板库指定了自己的进场，权重更高，
+   会一直压着这里，关上时就没有退场，停一下就没了 */
+.menu-layer.leaving .menu { animation: fade-out var(--t-leave) var(--ease-in) forwards !important; }
 .panel.leaving,
 .popover.leaving,
 .lib-new-panel.leaving,
 .notice.leaving,
-.toast.leaving { animation: shrink-out var(--t-leave) var(--ease-in) forwards; }
-.gallery.leaving { animation: fade-out var(--t-leave) var(--ease-in) forwards; }
+.toast.leaving { animation: shrink-out var(--t-leave) var(--ease-in) forwards !important; }
+.gallery.leaving { animation: fade-out var(--t-leave) var(--ease-in) forwards !important; }
 /* 暗底只淡背景色，不淡 opacity（见 .scrim 的说明）；里面的对话框自己缩着淡出 */
-.scrim.leaving { animation: scrim-out var(--t-leave) var(--ease-in) forwards; }
+.scrim.leaving { animation: scrim-out var(--t-leave) var(--ease-in) forwards !important; }
 .scrim.leaving > .dialog,
-.scrim.leaving > .export-dialog { animation: shrink-out var(--t-leave) var(--ease-in) forwards; }
+.scrim.leaving > .export-dialog { animation: shrink-out var(--t-leave) var(--ease-in) forwards !important; }
 @keyframes fade-out { to { opacity: 0; } }
 @keyframes shrink-out { to { opacity: 0; scale: .97; } }
 @keyframes scrim-out { to { background-color: transparent; } }
