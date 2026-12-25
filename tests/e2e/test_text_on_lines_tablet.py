@@ -332,6 +332,19 @@ def test_a_selection_across_lines_let_go(pad, how):
     assert saved(pad) == want
 
 
+@pytest.mark.parametrize("key", ["PageDown", "PageUp", "Alt+ArrowUp"])
+def test_keys_the_browser_handles_let_go_of_the_lines(pad, key):
+    """外接键盘：选中了几条线，按翻页键、Option 加上下键，光标去哪由浏览器定，接着打字不会换掉那几条线。"""
+    three_lines(pad)
+    pad.keyboard.press("Shift+ArrowUp")
+    assert marked(pad), "先要真的选中了几条线"
+    pad.keyboard.press(key)
+    assert marked(pad) == []
+    pad.keyboard.type("X")
+    close(pad)
+    assert saved(pad).replace("X", "") == "ONE\nTWO\nTHREE"
+
+
 def test_shift_and_end_keep_the_lines_selected(pad):
     """选中了几条线，Shift 加 Home、End 只挪末端，别的线照样选中。"""
     three_lines(pad)

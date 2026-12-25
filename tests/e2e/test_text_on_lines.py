@@ -478,6 +478,20 @@ def test_pinyin_on_another_line_before_the_words_move(browser, server):
     assert [t["x"] for t in texts(pad)] == [LONG[:86].strip() + "\n\nHEN\n\n\nLAST"]
 
 
+def test_writing_is_kept_when_the_page_goes_away_while_choosing_pinyin(browser, server):
+    """触摸设备上一条线写满，马上到另一条线选拼音，还没选好页面就没了：写满的那些字一个不少。"""
+    pad = paper_on_tablet(browser, server)
+    click_line(pad, ROWS[0])
+    pad.keyboard.insert_text(LONG[:86].strip())
+    click_line(pad, ROWS[3])
+    ime = pad.context.new_cdp_session(pad)
+    ime.send("Input.imeSetComposition", {"text": "HEN", "selectionStart": 3, "selectionEnd": 3})
+    wait_page_ms(pad, 1200)  # 停笔的那一秒过去了，还在选
+    reload(pad)
+    pad.wait_for_function("() => __t.texts().length === 1")
+    assert texts(pad)[0]["x"].split("\n")[0] == LONG[:86].strip()
+
+
 def test_written_on_two_devices_while_one_is_offline(browser, server):
     """一台断线时两边都在同一排上写：连上以后两边的字都在，行距还是横线的。"""
     mac, tablet = open_pages(browser, server.port)

@@ -289,6 +289,8 @@ export class TextTool {
     editor.addEventListener("compositionstart", () => {
       const range = this.trimmed();
       if (range) this.editor.select(...range);
+      // 组字时什么都不发：之前写的先发出去，不然这时页面没了，那些字就丢了
+      if (this.syncTimer || this.editor.pending) this.send();
       this.composing = true;
     });
     editor.addEventListener("compositionend", (event) => {
@@ -1778,6 +1780,13 @@ export class TextTool {
     this.rebase();
     const session = this.session;
     if (!session || this.composing || this.editor.pending) return;
+    this.send();
+  }
+
+  /** 编辑器里现在的字发出去，编辑器不动。 */
+  send() {
+    const { session } = this;
+    if (!session) return;
     // 笔还在写，别的设备的改动没合进来：先不发，不然就把它盖掉了。停笔合好再发
     if (this.editor.writing && session.base && !sameBox(session.base, this.app.state.byId.get(session.id) || session.base)) return;
     const stroke = this.laidOut(this.kept(), session.auto);

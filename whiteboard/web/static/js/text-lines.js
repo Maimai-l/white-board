@@ -560,7 +560,12 @@ export class LineEditor {
     if (isComposing(event)) return;
     this.settle();
     this.keyed = true;
-    if (!this.focused || !this.takeKey(event)) return;
+    if (!this.focused) return;
+    if (!this.takeKey(event)) {
+      // 光标挪去哪里由浏览器定，几行就不再选中；光标没挪动时浏览器不会说选中变了
+      if (this.wide && (/^Page/.test(event.key) || (event.altKey && /^Arrow/.test(event.key)))) this.narrow();
+      return;
+    }
     event.preventDefault();
     event.stopImmediatePropagation();
   }
