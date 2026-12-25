@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from e2e.screen import ink, ink_box
+from e2e.screen import ink, ink_box, is_red
 from e2e.support import draw, new_board, open_mac, open_pages, wait_delivered, wait_strokes
 from e2e.test_export_dialog import EXPORT, download
 from e2e.test_export_matches_screen import import_image
@@ -351,6 +351,59 @@ def test_a_tablet_wraps_too_and_shows_no_frame_while_typing(browser, server):
     assert other.is_hidden("#ui .text-frame")
     wait_text(mac, CHINESE)
     assert right_of_ink(mac) <= BODY_RIGHT + 1
+
+
+def test_text_being_typed_wraps_again_once_the_page_is_measured(browser, server):
+    """正文写到哪里还没量回来就开始打字：先写到页边；量回来了，光标还在就换到正文的右边缘。"""
+    mac = open_mac(browser, server.port)
+    held = []
+    mac.route("**/text-sizes", lambda route: held.append(route))
+    drop(mac, "讲义.pdf", "application/pdf", BODY)
+    mac.click(TEXT_MAC)
+    look(mac)
+    click_board(mac, 100, 380)
+    mac.keyboard.type(CHINESE)
+    assert right_of_ink(mac) > BODY_RIGHT + 30, "还没量回来，应该先写到页边"
+    assert held, "没有去量这份文档"
+    for route in held:
+        route.continue_()
+    mac.wait_for_function("() => __t.bodySizesKnown()")
+    assert mac.is_visible(EDITOR)
+    assert BODY_RIGHT - 12 <= right_of_ink(mac) <= BODY_RIGHT + 1
+
+
+def test_bigger_text_at_the_edge_moves_left_until_two_characters_fit(browser, server):
+    """贴着页边的字换成最大号：框往左挪，一行还放得下两个字，不会竖成一个字一行，也不写出页面。"""
+    mac = open_mac(browser, server.port)
+    open_pdf(mac)
+    click_board(mac, PAGE - 3, 380)
+    mac.keyboard.type("页边的字")
+    mac.keyboard.press("Escape")
+    mac.wait_for_selector(SELECTION, state="visible")
+    left = box_on_screen(mac)[0]
+    mac.click(f'{STRIP} button[aria-label^="字号"]')
+    mac.locator("[role=menu] [role=menuitemradio]").nth(3).click()
+    mac.wait_for_function("() => __t.texts()[0].fs > 14")
+    assert lines(mac) == ["页边", "的字"]
+    assert box_on_screen(mac)[0] < left - 5
+    assert right_of_ink(mac, paper(mac, 400, PAGE + 200, 360, 480)) < PAGE - 2
+
+
+def test_a_new_colour_does_not_wrap_text_stored_past_the_edge(browser, server):
+    """以前写出页面的字只换个颜色：一个字都没改，不重新换行。"""
+    mac, other = open_pages(browser, server.port)
+    open_pdf(mac)
+    p = [100, 370, 0, 100 + (len(CHINESE) + 0.8) * 11, 392, 0]
+    old = {"id": "old", "tool": "text", "color": "#1b1b1f", "w": 1, "p": p, "x": CHINESE, "fs": 11, "aw": 1}
+    mac.evaluate("(old) => __t.addStrokes([old])", old)
+    wait_text(other, CHINESE)
+    mac.mouse.click(*to_window(mac, 200, 381))
+    mac.wait_for_selector(SELECTION, state="visible")
+    mac.click(f'{STRIP} [aria-label="红色"]')
+    other.wait_for_function("() => __t.texts()[0].color === '#ff3b30'")
+    assert lines(mac) == [CHINESE] and lines(other) == [CHINESE]
+    look(other)
+    assert ink_box(other, around(other), is_red)[2] >= to_window(other, PAGE - 1, 0)[0]  # 还是写到页面外面
 
 
 def test_a_page_turned_sideways_wraps_at_the_edge_you_see(browser, server):
