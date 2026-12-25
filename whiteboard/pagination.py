@@ -32,6 +32,8 @@ from __future__ import annotations
 import math
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
+from inksync.models import MAX_COORD, is_unknown
+
 Box = Tuple[float, float, float, float]  # x0, y0, x1, y1
 Page = Dict[str, Any]
 
@@ -50,6 +52,9 @@ CONTENT_PAPER = "content"
 # 一页高度的最后这一段，一页的高宽比按竖放的 A4（用户看惯的页面形状）
 FLOW_PAD = 12.0
 FLOW_CUT_SEARCH = 0.4
+# 自动分页最多切成几页，再往下的都放在最后一页：一次最多导出 400 页（export.py），用不到这么多，
+# 只是保证很远处有一点墨迹时也分得完
+MAX_PAGES = 10_000
 _EPS = 1e-6
 
 
@@ -115,17 +120,28 @@ def _page(x: float, y: float, w: float, h: float, paper: Tuple[float, float], **
 
 
 def stroke_box(stroke: Dict[str, Any]) -> Optional[Box]:
-    """笔画的包围盒：中心线外扩半个笔宽（墨迹不会伸出更远）。没有点时返回 None。"""
+    """笔画的包围盒：中心线外扩半个笔宽（墨迹不会伸出更远）。没有点时返回 None。
+
+    这一版不认识的种类（kinds.py）只看 ``p``，和屏幕上一样：它的 ``w`` 不一定是笔宽，也没有夹到笔的范围里。
+    坐标夹到 ``MAX_COORD`` 以内：旧文件里可能有更大的，再大就加不动、算出无穷大。"""
     flat = stroke.get("p") or []
     if len(flat) < 3:
         return None
     xs = flat[0::3]
     ys = flat[1::3]
+    if is_unknown(stroke):
+        r = 0.0
+    else:
+        r = _half_width(stroke)
+    box = (min(xs) - r, min(ys) - r, max(xs) + r, max(ys) + r)
+    return tuple(max(-MAX_COORD, min(MAX_COORD, value)) for value in box)
+
+
+def _half_width(stroke: Dict[str, Any]) -> float:
     try:
-        r = max(0.3, float(stroke.get("w", 3.0)) / 2)
+        return max(0.3, float(stroke.get("w", 3.0)) / 2)
     except (TypeError, ValueError):  # 忽略：笔宽读进来时已经校验过，这里只给坏数据一个默认笔宽
-        r = 1.5
-    return (min(xs) - r, min(ys) - r, max(xs) + r, max(ys) + r)
+        return 1.5
 
 
 def boxes_of(strokes: Iterable[Dict[str, Any]]) -> List[Box]:
@@ -186,8 +202,11 @@ def column_pages(
     y = min([top] + [box[1] for box in boxes])
     while True:
         end = y + full
-        if end >= bottom - _EPS:
+        if not end < bottom - _EPS:
             pages.append(_page(0.0, y, width, full, sheet))
+            return pages
+        if len(pages) == MAX_PAGES - 1 or not end > y:
+            pages.append(_page(0.0, y, width, bottom - y, sheet))
             return pages
         lowest = y + full * (1 - NOTE_CUT_SEARCH)
         cut = end
@@ -258,7 +277,7 @@ def flow_pages(boxes: Sequence[Box], paper: Any = CONTENT_PAPER, margin: float =
                 break
             width = grown
         end = y + width * ratio
-        if end >= bottom:
+        if end >= bottom or len(pages) == MAX_PAGES - 1:
             cut = bottom + FLOW_PAD
         else:
             lowest = y + width * ratio * (1 - FLOW_CUT_SEARCH)
@@ -282,7 +301,10 @@ def flow_pages(boxes: Sequence[Box], paper: Any = CONTENT_PAPER, margin: float =
             pages.append(_page(x, y, w, h, sheet))
         below = [box[1] for box in boxes if box[1] >= cut]
         # 下一页从下一段墨迹的顶上开始，但不往回盖住这一页
-        y = max(cut, min(below) - FLOW_PAD) if below else bottom
+        after = max(cut, min(below) - FLOW_PAD) if below else bottom
+        if not after > y:
+            break  # 数大得加不动了，或者是无穷大：再切也往下走不了
+        y = after
     return pages
 
 
@@ -317,7 +339,7 @@ def whole_page(meta: Dict[str, Any], strokes: Sequence[Dict[str, Any]], margin: 
         width = float(canvas.get("width") or models.NOTE_WIDTH)
         box = (min(0.0, box[0]), box[1], max(width, box[2]), box[3])
     x0, y0 = math.floor(box[0]), math.floor(box[1])
-    w, h = math.ceil(box[2]) - x0, math.ceil(box[3]) - y0
+    w, h = max(1, math.ceil(box[2]) - x0), max(1, math.ceil(box[3]) - y0)
     pw, ph = w + 2 * margin, h + 2 * margin
     shrink = min(1.0, MAX_PAPER / max(pw, ph))
     return _page(x0, y0, w, h, (pw * shrink, ph * shrink), margin=round(margin * shrink, 3))

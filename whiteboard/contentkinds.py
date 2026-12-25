@@ -56,6 +56,10 @@ def _text_bounds(stroke: Dict[str, Any]) -> Box:
     return x0 - size, y0 - size, x1 + size, y1 + size
 
 
+def _unknown_bounds(stroke: Dict[str, Any]) -> Box:
+    return inkpdf.ink_bounds({**stroke, "w": 0.0})  # 只看 p，和屏幕上一样
+
+
 def _skip_unknown(strokes, origin, matrix, quant, dark) -> inkpdf.Ink:
     """以后的版本才有的内容：不知道怎么画，跳过，别的照样导出。"""
     tools = ", ".join(sorted({stroke["tool"] for stroke in strokes}))
@@ -65,4 +69,4 @@ def _skip_unknown(strokes, origin, matrix, quant, dark) -> inkpdf.Ink:
 
 register(models.INK, Export(_draw_ink, inkpdf.ink_bounds, inkpdf.ink_box))
 register(models.TEXT, Export(_draw_text, _text_bounds))
-register(models.UNKNOWN, Export(_skip_unknown, inkpdf.ink_bounds))
+register(models.UNKNOWN, Export(_skip_unknown, _unknown_bounds))
