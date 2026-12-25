@@ -234,6 +234,28 @@ test("an arrow whose shaft stops at the bottom of its head is an arrow", (t) => 
   assert.ok(counts.arrow >= 180, JSON.stringify(counts));
 });
 
+// 两撇画到同一侧去了：折出去一撇，几乎沿原路折回来。停在尖上，或者冲过尖再甩出去一截
+for (const [how, opens, past] of [["stops at the tip", [0.26, 0.4], [-0.1, 0.1]], ["swings past the tip", [0.32, 0.8], [0.7, 1.3]]]) {
+  test(`an arrow whose barbs lie on one side is an arrow when the pen ${how}`, (t) => {
+    const rng = random(13);
+    const n = 200;
+    const counts = tally(n, () => {
+      const shaft = rng.between(130, 420);
+      const long = shaft * rng.between(0.14, 0.32);
+      const side = rng.sign();
+      const [out, back] = [rng.between(...opens), rng.between(-0.08, 0.08)];
+      const at = (far, open) => [shaft - far * Math.cos(open), far * side * Math.sin(open)];
+      const path = [[0, 0], [shaft, 0], at(long, out), at(-long * rng.between(...past), out + back)];
+      const r = rng.between(-3, 3);
+      const placed = path.map(([x, y]) => [400 + x * Math.cos(r) - y * Math.sin(r), 400 + x * Math.sin(r) + y * Math.cos(r)]);
+      const found = recognize(draw(rng, placed, shaft * 0.01), { width: 3 });
+      return found?.type === "arrow" && !found.half && dist(found.b, placed[1]) < long * 0.4 ? "arrow" : (found?.type ?? "none");
+    });
+    t.diagnostic(JSON.stringify(counts));
+    assert.ok(counts.arrow >= n * 0.9, JSON.stringify(counts));
+  });
+}
+
 test("the tail a pen leaves at the end of a letter's stroke is not a barb", () => {
   // x、K、L 的一斜，收笔往回带一个小钩：写字的大小里不能变成箭头
   const rng = random(11);

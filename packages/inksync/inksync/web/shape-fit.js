@@ -25,6 +25,9 @@ const CAP = {
   from: 0.35, turn: 40 * DEGREE, bow: 0.1, sharp: 50 * DEGREE, closed: 12 * DEGREE, open: 65 * DEGREE, even: 0.4,
   longest: 0.6, bent: 0.25, aside: 0.4, base: 0.6, after: 1.6,
 };
+// 两撇都画在同一侧、几乎叠着的：杆子最多弯多少，那一撇占杆子多少、张开多少、最多弯多少，回来时离尖最多差多少，
+// 到了尖上还能往前甩多远（后面四个占那一撇的长度）
+const RETRACED = { bow: 0.04, shortest: 0.1, longest: 0.45, closed: 13 * DEGREE, open: 54 * DEGREE, bent: 0.15, miss: 0.25, past: 1.6 };
 // 一侧倒钩停住就算箭头：杆子至少多长、最多弯多少，倒钩张开多少
 const CLEAR_HOOK = { shaft: 150, bow: 0.03, closed: 20 * DEGREE, open: 50 * DEGREE };
 // 先画线、再补头：线至少这么长
@@ -623,6 +626,8 @@ function arrowAt(pts, tip, over, width) {
   // 杆子弯的，倒钩张开多少要按靠近尖的那一截的方向算
   const size = barbsOf(head, shaft, straight) || barbsOf(head, shaft, against(pts[Math.floor(tip * 0.6)], to));
   if (size) return arrow(size);
+  const both = bow <= shaft * RETRACED.bow && retraced(head, shaft, straight);
+  if (both) return arrow(both);
   const hook = bow <= shaft * 0.1 && hookSide(pts, tip, shaft, straight);
   return hook ? arrow(hook.size, hook.half) : null;
 }
@@ -672,6 +677,29 @@ function barbsOf(head, shaft, at) {
   // 字母 b、D 的肚子也收回来，但只鼓在一侧，边是弯的
   if (dist(last(head), tip) > reach * 0.6 || min(...long) < max(...long) * BARBS.triangle) return 0;
   return bent(i, j, BARBS.bent) || bent(j, head.length - 1, BARBS.bent) ? 0 : (long[0] + long[1]) / 2;
+}
+
+/**
+ * 两撇画在了同一侧：折出去一撇，几乎沿原路折回尖上，可能再甩过尖一截。返回那一撇有多长，不像返回 0。
+ * 只折出去不回来的不算，那是字母收笔的钩。
+ */
+function retraced(head, shaft, at) {
+  const tip = head[0];
+  const placed = head.map(at);
+  let out = 0;
+  placed.forEach(([back], k) => {
+    if (back > placed[out][0]) out = k;
+  });
+  const long = dist(tip, head[out]);
+  if (long < max(HEAD_MIN_PX, shaft * RETRACED.shortest) || long > shaft * RETRACED.longest) return 0;
+  const open = atan2(abs(placed[out][1]), placed[out][0]);
+  if (open < RETRACED.closed || open > RETRACED.open) return 0;
+  let home = out;
+  for (let k = out; k < head.length; k++) if (dist(head[k], tip) < dist(head[home], tip)) home = k;
+  if (dist(head[home], tip) > long * RETRACED.miss) return 0;
+  if (lengthOf(head.slice(home)) > long * RETRACED.past) return 0;
+  const most = max(long * RETRACED.bent, 3);
+  return bulge(head, 0, out, tip, head[out]) > most || bulge(head, out, home, head[out], head[home]) > most ? 0 : long;
 }
 
 /** 尖以后只往一侧折回来一小截，像画了一侧的倒钩：返回在哪一侧、多长。不像返回 null。 */
