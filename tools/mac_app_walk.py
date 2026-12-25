@@ -21,12 +21,12 @@ import time
 from pathlib import Path
 
 PORT = 8959
-# 点哪个按钮（依次），之后窗口里必须有这些内容
+# 点哪个按钮（依次），之后窗口里必须有这些内容。名字带「…」的点不了：agent-desktop 当成要抢到前台的对话框
 STEPS = (
     ("board", (), ("白板库", "导出", "白板设置", "连接其他设备", "钢笔", "荧光笔")),
     ("connect", ("连接其他设备",), ("连接二维码", "在 iPad 上安装白板")),
     ("panel", ("白板设置",), ("其他设备可以", "存储位置", "所有设置…")),
-    ("settings", ("所有设置…",), ("连接二维码", "其他设备可以", "管理白板", "存储位置", "更改…", "提交反馈…")),
+    ("settings", ("白板库", "设置"), ("连接二维码", "其他设备可以", "管理白板", "存储位置", "更改…", "提交反馈…")),
     ("library", ("最近",), ("新建文件夹", "回收站")),
 )
 
@@ -64,7 +64,7 @@ def click(window: str, label: str) -> str:
     def ref():
         found = ad("find", "--window-id", window, "--role", "button", "--name", label, "--exact")
         matches = (found.get("data") or {}).get("matches") or []
-        return next((match["ref"] for match in matches if match.get("ref")), None)
+        return next((match["ref_id"] for match in matches if match.get("ref_id")), None)
 
     target = until(ref, 10)
     if not target:
