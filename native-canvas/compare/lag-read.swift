@@ -21,14 +21,19 @@ while let sample = output.copyNextSampleBuffer(), let image = CMSampleBufferGetI
         let p = base + y * stride + x * 4
         return (Int(p[2]), Int(p[1]), Int(p[0]))
     }
-    var sum = (x: 0, y: 0, n: 0)
-    for y in Swift.stride(from: 0, to: height, by: 2) {
+    var sum = (x: 0, y: 0, n: 0), spread = (min: width, max: 0)
+    // 再往下是网页的笔具盘，取色器里也有品红
+    for y in Swift.stride(from: 0, to: min(height, 2000), by: 2) {
         for x in 0..<width {
             let p = pixel(x, y)
-            if p.r > 170 && p.b > 170 && p.g < 120 { sum = (sum.x + x, sum.y + y, sum.n + 1) }
+            if p.r > 170 && p.b > 170 && p.g < 120 {
+                sum = (sum.x + x, sum.y + y, sum.n + 1)
+                spread = (min(spread.min, x), max(spread.max, x))
+            }
         }
     }
-    guard sum.n > 100 else { continue }
+    // 打开白板之前，封面上也可能有品红：散开的不是竖条
+    guard sum.n > 100, spread.max - spread.min < 14 else { continue }
     let marker = Double(sum.x) / Double(sum.n) + 0.5, middle = sum.y / sum.n
     // 刚起笔和快写完的不算；录屏里重复的帧只算一次
     guard marker > 250 * density, marker < 680 * density, marker != seen else { continue }
@@ -41,4 +46,5 @@ while let sample = output.copyNextSampleBuffer(), let image = CMSampleBufferGetI
 lags.sort()
 guard lags.count > 100 else { fatalError("只认出 \(lags.count) 帧") }
 func at(_ part: Double) -> String { String(format: "%.0f", lags[Int(Double(lags.count - 1) * part)]) }
-print("\(lags.count) 帧，墨迹比竖条晚：5% \(at(0.05))，中位 \(at(0.5))，95% \(at(0.95)) ms")
+let mean = String(format: "%.1f", lags.reduce(0, +) / Double(lags.count))
+print("\(lags.count) 帧，墨迹比竖条晚：平均 \(mean)，5% \(at(0.05))，中位 \(at(0.5))，95% \(at(0.95)) ms")

@@ -31,7 +31,8 @@ final class Page: UIViewController, WKNavigationDelegate {
             const { boards } = await (await fetch("/api/boards")).json();
             await app.open(boards.find((board) => board.name.startsWith("写满笔迹")).id);
             await until(() => app.state.strokes.length >= 5000);
-            Object.assign(app.viewport, { x: 0, y: -1600, scale: 1 });
+            // 上几次写的存在板上，写到它们下面去
+            Object.assign(app.viewport, { x: 0, y: 400 - app.state.contentBounds().y1, scale: 1 });
             app.renderer.fullDirty = true;
             app.setTool({ tool: "pen", color: "#1c1c1e", width: 3 });
             app.input.setShell({ active: true, version: "lag", bridge: 1 });
