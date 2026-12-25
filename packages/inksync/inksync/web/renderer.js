@@ -164,10 +164,11 @@ function paintStrokes(ctx, strokes, repaintBackground, isDark) {
     box = null;
   };
   for (const stroke of strokes) {
-    const masked = stroke.m && stroke.m.length;
+    const { erase } = kindOf(stroke);
+    const masked = erase && stroke.m && stroke.m.length; // 擦不掉的带着遮罩：不是挖下面这些的
     if (box && !masked && overlaps(strokeBBox(stroke), box)) flush();
     drawStroke(ctx, stroke, inkBlend(stroke, isDark(stroke)));
-    if (!kindOf(stroke).erase) kept.push(stroke);
+    if (!erase) kept.push(stroke);
     if (!masked) continue;
     if (!path) path = new Path2D();
     addMaskPath(path, stroke);

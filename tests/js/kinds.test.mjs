@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { COMMON, kindOf, register, sameExtras } from "../../packages/inksync/inksync/web/kinds.js";
+import { carry } from "../../packages/inksync/inksync/web/moves.js";
 import { lassoPick, selectionBounds, transformStroke } from "../../packages/inksync/inksync/web/selection.js";
 import { drawStroke, eraseKind, strokeBBox, strokeHit } from "../../packages/inksync/inksync/web/stroke.js";
 import { plainStroke } from "../../packages/inksync/inksync/web/util.js";
@@ -95,4 +96,16 @@ test("a copy that lost its own fields is not the same as the whole one, whicheve
   assert.equal(sameExtras({ ...INK }, { ...TEXT }), false);
   assert.equal(sameExtras({ ...TEXT }, { ...INK }), false);
   assert.equal(sameExtras({ ...PHOTO }, { ...PHOTO, edit: { steps: [], light: 0.5 } }), true);
+});
+
+test("whatever a later version keeps in m and cut is sent back as it came", () => {
+  for (const m of [[[8, 1, 1, 2, 2]], [], "x", { soft: [1, 2] }, null]) {
+    const odd = { ...PHOTO, m, cut: 9 };
+    assert.deepEqual(plainStroke(odd), odd);
+    assert.equal(sameExtras(odd, { ...odd, m: [[9, 1, 1, 2, 2]] }), false);
+    const { op } = carry({ op: "restore", strokes: [odd] }, null, [{ from: "a", to: "b", at: -100, dy: 10 }], () => null);
+    assert.deepEqual(op.strokes[0].p, [0, 10, 0, 90, 100, 0]);
+    assert.deepEqual(op.strokes[0].cut, 9);
+    if (typeof m === "string" || !Array.isArray(m)) assert.deepEqual(op.strokes[0].m, m);
+  }
 });

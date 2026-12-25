@@ -329,7 +329,7 @@ The client id is chosen by the client and is not used as evidence. An `epoch` is
 | `restore` | `strokes` | `can_write` | Same as `add`, but keeps the `n` given in each stroke. | `add` |
 | `update` | `strokes` | `can_write` | Text boxes are merged first; see [Merging text boxes](#merging-text-boxes). Replaces existing strokes with the given full strokes (same `id`), keeping each stroke's `n`. Unknown IDs and unchanged strokes are ignored. The operation carries the result, not a change, so applying it twice changes nothing; senders keep their local copy when their own `update` comes back. Used by the lasso to move and resize ink. | `update`, changed strokes only |
 | `remove` | `ids` | `can_write` | Removes the listed strokes; unknown IDs are ignored. | `remove` |
-| `mask` | `masks`: `[{id, m}]` | `can_write` | Replaces each stroke's mask with `m`; an empty `m` removes the mask. Unknown IDs and unchanged masks are ignored. | `mask`, changed entries only |
+| `mask` | `masks`: `[{id, m}]` | `can_write` | Replaces each stroke's mask with `m`; an empty `m` removes the mask. Unknown IDs, unchanged masks and content the eraser cannot erase (text boxes, kinds this version does not know) are ignored. | `mask`, changed entries only |
 | `clear` | — | `can_write` and `can_clear` | Removes all strokes. Ignored on an empty board. | `clear` |
 | `meta` | `meta` | `can_edit_meta` | May change `name`, `background`, `layers` and `data`. `data` is merged by key (a key set to null is deleted); the others are replaced. `canvas` cannot change. If `data` contains a key in `protected_data_keys`, the whole operation is rejected. | `meta` with the full resulting `meta` |
 

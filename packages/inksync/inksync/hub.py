@@ -31,7 +31,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Deque, Dict, Iterable, List, NamedTuple, Optional, Set, Tuple
 
-from . import models, moves, textmerge
+from . import kinds, models, moves, textmerge
 from .policy import DefaultPolicy, Policy, Principal, RateLimiter
 from .storage import APART, AWAY, MARK_RE, NEWER, OLDER, BoardFileError, FileStorage, Look
 
@@ -251,8 +251,8 @@ class BoardRuntime:
             changed: List[Dict[str, Any]] = []
             for stroke_id, mask in masks:
                 stroke = self.strokes.get(stroke_id)
-                if stroke is None:
-                    continue
+                if stroke is None or not kinds.of(stroke).erasable:
+                    continue  # 文字框、不认识的内容擦不掉：1.3.3 的页面还会发
                 if mask == stroke.get("m", []):
                     continue
                 if mask:

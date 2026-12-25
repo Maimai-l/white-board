@@ -117,8 +117,8 @@ def test_half_an_emoji_in_an_unknown_field_does_not_stop_the_board_from_saving(t
 
 
 def test_fields_the_page_draws_with_are_checked_like_those_of_ink():
-    clean = models.sanitize_stroke({**PHOTO, "color": "red", "w": "wide", "m": "x", "cut": 9, "dev": 5})
-    assert clean == {**{k: v for k, v in PHOTO.items()}, "color": "#1b1b1f", "w": 3.0, "dev": ""}
+    clean = models.sanitize_stroke({**PHOTO, "color": "red", "w": "wide", "dev": 5})
+    assert clean == {**PHOTO, "color": "#1b1b1f", "w": 3.0, "dev": ""}
 
 
 def test_an_unknown_tool_with_nothing_of_its_own_is_still_a_pen():
@@ -203,9 +203,12 @@ def test_one_thing_that_would_not_fit_in_a_message_is_refused(tmp_path):
         async with serve(tmp_path) as (client, _):
             ws, _ = await hello(client, "b1")
             for own in ({"src": "x" * 4_100_000}, {"edit": {"字" * 1_345_000: 1}}, {"crop": [0.5] * 1_050_000}):
-                ack = await send_op(ws, "c1", {"op": "add", "strokes": [{**PHOTO, "id": "big", **own}]})
+                await ws.send_json({"t": "op", "cid": "c1", "op": {"op": "add", "strokes": [{**PHOTO, **own}]}})
+                ack = await receive(ws, "ack", timeout=10)
                 assert ack["rejected"] == "invalid", own.keys()
-            ack = await send_op(ws, "c2", {"op": "add", "strokes": [{**PHOTO, "src": "x" * 3_500_000}]})
+            fits = {**PHOTO, "src": "x" * 3_500_000}
+            await ws.send_json({"t": "op", "cid": "c2", "op": {"op": "add", "strokes": [fits]}})
+            ack = await receive(ws, "ack", timeout=10)
             assert len(ack["op"]["strokes"][0]["src"]) == 3_500_000
             await ws.close()
 
@@ -218,3 +221,42 @@ def test_a_file_may_hold_more_than_a_message(tmp_path):
     large = {**PHOTO, "src": "x" * 9_000_000}
     newer_file(store, "b1", INK, large)
     assert store.read_file("b1").strokes == [INK, large]
+
+
+# ------------------------------------------------- 遮罩
+
+MASKS = [[[8, 100, 100, 300, 200]], [], "x", {"soft": [1, 2]}, [[1, 2], None]]
+
+
+@pytest.mark.parametrize("mask", MASKS)
+def test_whatever_it_keeps_in_m_and_cut_is_left_alone(tmp_path, mask):
+    """这一版不知道它的 m、cut 是什么意思，按笔迹的遮罩校验会改掉、丢掉。"""
+    store = FileStorage(tmp_path)
+    odd = {**PHOTO, "m": mask, "cut": 9}
+    newer_file(store, "b1", INK, odd)
+    meta, strokes, _ = store.read_file("b1")
+    assert strokes == [INK, odd]
+    store.write_file(meta, strokes)
+    assert store.read_file("b1").strokes == [INK, odd]
+    assert models.incoming_stroke(odd) == odd
+
+
+def test_only_what_the_eraser_can_erase_takes_a_mask(tmp_path):
+    """1.3.3 的页面、升级前没送到的操作还会给文字框和不认识的内容发遮罩：收下的话，先后打开的两个页面画得不一样。"""
+    text = {"id": "text", "tool": "text", "color": "#1b1b1f", "p": [0, 0, 0, 90, 20, 0], "x": "a", "fs": 18}
+    bite = [[8.0, 5.0, 5.0, 9.0, 9.0]]
+
+    async def main():
+        async with serve(tmp_path) as (client, hub):
+            ws, _ = await hello(client, "b1")
+            await send_op(ws, "c1", {"op": "add", "strokes": [INK, text, {**PHOTO, "m": MASKS[0]}]})
+            before = await hub.strokes("b1")
+            for name in ("text", "photo"):
+                ack = await send_op(ws, f"to-{name}", {"op": "mask", "masks": [{"id": name, "m": bite}]})
+                assert "op" not in ack and "rejected" not in ack
+            assert await hub.strokes("b1") == before
+            masks = [{"id": name, "m": bite} for name in ("text", "ink", "photo")]
+            assert (await send_op(ws, "c2", {"op": "mask", "masks": masks}))["op"]["masks"] == [masks[1]]
+            await ws.close()
+
+    asyncio.run(main())

@@ -22,6 +22,11 @@ class Kind(NamedTuple):
     # None 是比这一版能读的还高一版
     file_version: Optional[int]
 
+    @property
+    def erasable(self) -> bool:
+        """像素橡皮擦得掉：擦掉的几块记在 ``m`` 里（页面那边是登记了 ``erase``）。"""
+        return self.fields is not None and "m" in self.fields
+
 
 # 登记在这个 ``tool`` 下的接住别的种类都不认的：以后的版本写的（models.py 的 UNKNOWN）
 ANY = "*"

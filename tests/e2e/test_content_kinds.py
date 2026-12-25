@@ -307,3 +307,19 @@ def test_undoing_a_clear_brings_back_large_content_from_a_newer_version(browser,
                 "(id) => { const s = __t.strokeFields(id); return [s.tool, s.src.length, s.edit]; }", stroke["id"]
             )
             assert fields == ["photo", len(stroke["src"]), stroke["edit"]]
+
+
+@pytest.mark.webkit
+def test_a_mask_on_content_the_eraser_cannot_touch_leaves_no_hole(browser, make_server):
+    """不认识的内容带着遮罩：那块挖的是它自己，下面的笔迹不能跟着断开（导出也不断）。"""
+    bite = {**PHOTO, "id": "bitten", "n": 5, "m": [[12, 0, -140, 0, 140]]}
+    server = make_server(prepare=lambda config: newer_board(config, bite))
+    mac, _ = open_pages(browser, server.port)
+    mac.wait_for_selector(".dialog.locked")
+    mac.locator(".dialog.locked button.danger").click()
+    gone(mac, ".dialog.locked")
+    mac.evaluate("() => __t.lookAt(0, 0, 1)")
+    mac.wait_for_function("() => __t.drawn()")
+    x, y = mac.evaluate("() => __t.toWindow(0, -100)")
+    ink = count(shot(mac, (x - 10, y - 6, x + 10, y + 6)), lambda r, g, b: r < 100 and g < 100 and b < 100)
+    assert ink > 40, "遮罩把下面那一笔挖断了"

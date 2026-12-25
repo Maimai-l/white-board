@@ -36,11 +36,12 @@ export function register(kind) {
 }
 
 // plainStroke 每一笔都带的，和笔迹自己的：不认识的种类多出来的才是它自己的
-const INK_FIELDS = new Set(["id", "tool", "color", "w", "p", "n", "dev", "cut", "m"]);
+const BASIC_FIELDS = new Set(["id", "tool", "color", "w", "p", "n", "dev"]);
+const INK_FIELDS = new Set([...BASIC_FIELDS, "cut", "m"]);
 
-/** 一笔里不是笔迹的字段。下划线开头的是页面算出来的缓存，不算。 */
-function ownFields(stroke) {
-  return Object.keys(stroke).filter((key) => !INK_FIELDS.has(key) && !key.startsWith("_") && !COMMON.includes(key));
+/** 一笔里 ``known`` 之外的字段。下划线开头的是页面算出来的缓存，不算。 */
+function fieldsBeyond(known, stroke) {
+  return Object.keys(stroke).filter((key) => !known.has(key) && !key.startsWith("_") && !COMMON.includes(key));
 }
 
 /**
@@ -48,7 +49,7 @@ function ownFields(stroke) {
  * 和服务端 models.py 的 sanitize_unknown 一样。
  */
 export function kindOf(stroke) {
-  return byTool.get(stroke.tool) || (ownFields(stroke).length ? UNKNOWN : byTool.get("pen"));
+  return byTool.get(stroke.tool) || (fieldsBeyond(INK_FIELDS, stroke).length ? UNKNOWN : byTool.get("pen"));
 }
 
 const empty = (value) => (Array.isArray(value) ? !value.length : !value && value !== "");
@@ -57,8 +58,7 @@ const empty = (value) => (Array.isArray(value) ? !value.length : !value && value
 export function copyExtras(out, stroke) {
   const kind = kindOf(stroke);
   if (kind.unknown) {
-    for (const key of ownFields(stroke)) out[key] = stroke[key]; // 空的也是它自己的，留着
-    copyFields(out, stroke, byTool.get("pen").fields);
+    for (const key of fieldsBeyond(BASIC_FIELDS, stroke)) out[key] = stroke[key]; // 空的也是它自己的，留着
   } else {
     copyFields(out, stroke, kind.fields);
   }

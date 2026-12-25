@@ -330,7 +330,7 @@ WebSocket 握手请求先检查来源，不符合的返回 403、不建立连接
 | `restore` | `strokes` | `can_write` | 与 `add` 相同，但保留每条笔画自带的 `n`。 | `add` |
 | `update` | `strokes` | `can_write` | 文字框先合并，见[合并文字框](#合并文字框)。用给出的整笔数据（`id` 相同）换掉已有的笔画，保留各自的 `n`。忽略未知的 id 和没有变化的笔画。操作带的是结果而不是增量，同一个操作应用两次不会有变化；发送方收到自己的 `update` 时保留本地的那份。套索移动、缩放笔迹用它。 | `update`，只含有变化的笔画 |
 | `remove` | `ids` | `can_write` | 删除所列笔画，忽略未知的 id。 | `remove` |
-| `mask` | `masks`：`[{id, m}]` | `can_write` | 用 `m` 替换各笔画的遮罩；`m` 为空时删除遮罩。忽略未知的 id 和未变化的遮罩。 | `mask`，只含发生变化的项 |
+| `mask` | `masks`：`[{id, m}]` | `can_write` | 用 `m` 替换各笔画的遮罩；`m` 为空时删除遮罩。忽略未知的 id、未变化的遮罩，和橡皮擦不掉的内容（文字框、这一版不认识的种类）。 | `mask`，只含发生变化的项 |
 | `clear` | — | `can_write` 与 `can_clear` | 删除全部笔画。白板为空时忽略。 | `clear` |
 | `meta` | `meta` | 规则 `can_edit_meta` | 可修改 `name`、`background`、`layers`、`data`；`data` 按键合并（值为 null 的键删除），其余整体替换。`canvas` 不可修改。`data` 中出现 `protected_data_keys` 的键时整个操作被拒绝。 | `meta`，附带修改后的完整 `meta` |
 

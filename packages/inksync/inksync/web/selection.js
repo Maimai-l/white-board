@@ -98,7 +98,7 @@ export function transformStroke(stroke, { dx = 0, dy = 0, scale = 1, ox = 0, oy 
   const next = { ...stroke, p };
   kindOf(stroke).resize(next, stroke, scale);
   dropCache(next);
-  if (stroke.m) {
+  if (stroke.m && kindOf(stroke).erase) {
     next.m = stroke.m.map((chain) => {
       const out = chain.slice();
       out[0] = chain[0] * scale;

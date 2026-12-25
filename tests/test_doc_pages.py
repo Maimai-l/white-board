@@ -45,6 +45,14 @@ def test_inserting_moves_ink_and_its_erased_parts_together():
     assert new_meta["canvas"] == {"mode": "fixed", "width": 600, "height": 3 * 800 + 2 * GAP}
 
 
+def test_content_of_a_later_version_moves_whatever_it_keeps_in_m():
+    """不认识的内容（inksync 的 kinds.py）的 m 不一定是遮罩：挪得动它，也不改它的 m。"""
+    for odd in ("x", {"soft": [1]}, [[1, 2], None]):
+        photo = {**ink("photo", 800 + GAP + 100), "tool": "photo", "src": "a.png", "m": odd}
+        _, [moved] = doc_pages.insert_blank(doc_meta([[600, 800]] * 2), [photo], 0, after=True)
+        assert moved["p"][1] == photo["p"][1] + 800 + GAP and moved["m"] == odd
+
+
 def test_the_blank_page_takes_the_size_of_the_page_it_was_added_next_to():
     meta = doc_meta([[600, 800], [842, 595]])
     new_meta, _ = doc_pages.insert_blank(meta, [], 1, after=False)

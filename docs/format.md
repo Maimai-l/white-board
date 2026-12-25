@@ -261,8 +261,8 @@ A stroke whose `tool` is not registered is handled by whether it has a field tha
 
 Content that is kept:
 
-- Its own fields are not changed, and empty ones (`null`, `false`, `0`, `[]`) stay. `id`, `color`, `p`, `n`, `dev`, `cut` and `m` are checked as for ink; `w` is not clamped to the range of the pens if it is a number.
-- The page does not draw it, and it cannot be clicked, lassoed or erased. Clearing the board removes it, and undo brings it back with every field. Moving the board and inserting pages move its `p`.
+- Its own fields are not changed, and empty ones (`null`, `false`, `0`, `[]`) stay. `id`, `color`, `p`, `n` and `dev` are checked as for ink; `w` is not clamped to the range of the pens if it is a number. `m` and `cut` are kept unchanged, because what they mean for that kind is not known.
+- The page does not draw it, and it cannot be clicked, lassoed or erased. Its `m` cuts nothing out of the ink below, on the page or in an export. Clearing the board removes it, and undo brings it back with every field. Moving the board and inserting pages move its `p`, and its `m` if it has the shape of an eraser mask.
 - PDF and PNG exports leave it out, and the log says how many were left out.
 - A board that has it is written with `v` one above the highest version this release reads. Versions 1.3.3 and earlier therefore open it read-only instead of saving it as pen ink. This release also opens it read-only again, and keeps it again if the user chooses to edit anyway.
 - It is refused like an invalid stroke if `id` or `p` is invalid, or if a field of its own cannot be saved (NaN, infinity, an integer too large for a double, more than 32 levels of nesting).

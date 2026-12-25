@@ -517,7 +517,8 @@ def incoming_stroke(raw: Any) -> Optional[Dict[str, Any]]:
     stroke = sanitize_stroke(raw)
     if stroke is None or _too_large(stroke):
         return None
-    if _too_far(stroke["p"]) or any(_too_far(chain) for chain in stroke.get("m", ())):
+    mask = stroke.get("m", ()) if kinds.of(stroke).erasable else ()
+    if _too_far(stroke["p"]) or any(_too_far(chain) for chain in mask):
         return None
     return stroke
 
@@ -655,21 +656,23 @@ def _storable(value: Any, depth: int = 0) -> Any:
 
 
 def sanitize_unknown(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    """以后的版本才有的种类：和笔迹同名的字段照笔迹校验（笔宽不夹到笔的范围里），别的原样留着。
+    """以后的版本才有的种类：每一种都有的字段照笔迹校验（笔宽不夹到笔的范围里），别的原样留着，``m`` 和
+    ``cut`` 也是：不知道它们在那一种里是什么意思。
 
     页面不画它，导出跳过它，但挪页面、撤销、存盘都带着，更新的版本再打开时一个字段不少。
     没有自己的字段的不算：那只是写错了的 ``tool``，当成钢笔。
     """
     stroke = sanitize_ink(raw)
     tool = raw.get("tool")
-    own = [key for key in raw if key not in _INK_FIELDS and key not in COMMON]
+    kept = [key for key in raw if key not in _BASIC_FIELDS and key not in COMMON]
+    own = [key for key in kept if key not in _INK_FIELDS]
     if stroke is None or not own or not isinstance(tool, str) or not _ID_RE.match(tool):
         return stroke
-    stroke["tool"] = tool
+    stroke = {**{key: value for key, value in stroke.items() if key in _BASIC_FIELDS}, "tool": tool}
     if is_number(raw.get("w")):
         stroke["w"] = float(raw["w"])
     try:
-        stroke.update(_storable({key: raw[key] for key in own}))
+        stroke.update(_storable({key: raw[key] for key in kept}))
     except ValueError as exc:
         log.warning("models.sanitize_unknown：%s %s 不收：%s", tool, raw["id"], exc)
         return None

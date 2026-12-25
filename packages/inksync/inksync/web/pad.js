@@ -39,7 +39,7 @@ import { Renderer } from "./renderer.js";
 import { Viewport } from "./viewport.js";
 import { clearStrokeCache, splitLongStroke, strokeHit } from "./stroke.js";
 import { isText } from "./text.js";
-import { sameExtras } from "./kinds.js";
+import { kindOf, sameExtras } from "./kinds.js";
 import { applyStep, mergeBox, sameBox } from "./textmerge.js";
 import { debounce, plainStroke, uid } from "./util.js";
 import { contentBounds } from "./exporter.js";
@@ -61,6 +61,7 @@ const LIFT_LOST = 3000;
 /** 一笔画到板上用的一份：和待发队列、和别的消息不共用遮罩（橡皮会原地改它）。 */
 function shownStroke(stroke) {
   const out = { ...stroke };
+  if (kindOf(out).unknown) return out; // 它的 m 是什么意思不知道，原样留着
   if (out.m && out.m.length) out.m = out.m.map((chain) => chain.slice());
   else delete out.m;
   return out;
