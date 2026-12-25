@@ -297,8 +297,8 @@ def test_ink_stays_on_top_while_a_picture_is_dragged(browser, server):
     mac.mouse.down()
     mac.mouse.move(720, 450, steps=4)
     mac.mouse.move(740, 460, steps=4)
-    held = shot(mac, (500, 300, 900, 540))  # 还没松手；取样避开选中的虚线框
-    assert all(black(*held.getpixel((x, 80))) for x in range(30, 380, 20)), "拖的时候笔迹被图片盖住了"
+    held = shot(mac, (500, 300, 900, 540))  # 还没松手；取样避开选中的框
+    assert all(black(*held.getpixel((x, 80))) for x in range(35, 380, 20)), "拖的时候笔迹被图片盖住了"
     assert near(held.getpixel((380, 120)), RED), "图片没有跟着走"
     mac.mouse.up()
     x0, _, x1, _ = shows(ipad, picture, (RED,) * 4)

@@ -1,14 +1,14 @@
 // 图片文件：按名字取来、解码、记住，画布要画哪张就来这里拿。
 //
 // 名字是文件内容的摘要（picture-upload.js 算，服务端核对），内容不会变，所以整个页面共用一份，几块手写板都用它。
-// 服务端按长边分几档给缩小版（GET <地址><名字>?w=<长边>），屏幕上多大就取哪一档；几千万像素的原图
-// iPad 解不起。
+// 服务端按尺码（picture-shrink.js 的 spanOf，一般就是长边）分几档给缩小版（GET <地址><名字>?w=<尺码>），屏幕上
+// 多大就取哪一档；几千万像素的原图 iPad 解不起。
 //
 // 还没有的（文件还在路上、断线、读不出来）先画灰框，这里隔一会儿再取；取到了告诉听着的画布重画那一块。
 
-import { shrunk } from "./picture-shrink.js";
+import { shrunk, spanOf } from "./picture-shrink.js";
 
-// 一档一档的长边。最大一档和服务端 picturefiles.py 的 MAX_VIEW 一样
+// 一档一档的尺码。最大一档和服务端 picturefiles.py 的 MAX_VIEW 一样
 export const LEVELS = [640, 1280, 2560, 4096];
 // 解码后一共最多占多少，超了从最久没画的扔起。页图另有 112 MB（layers.js），两样加起来不能把 iPad 撑爆
 const BUDGET = 96 * 1024 * 1024;
@@ -22,8 +22,8 @@ const MAX_TRIES = 8; // 之后不再自己试：文件真的没了的，不能�
 const DECODE_MAX_MS = 4000;
 // 这台刚选的图，传上去之前就地画；太大的解码要几百 MB，等服务端的缩小版
 const LOCAL_MAX_PIXELS = 24_000_000;
-// 就地画的那一份长边最多多少
-const LOCAL_SIDE = 1600;
+// 就地画的那一份尺码最多多少
+const LOCAL_SPAN = 1600;
 
 export function levelFor(pixels) {
   return LEVELS.find((level) => pixels <= level * 1.05) || LEVELS[LEVELS.length - 1];
@@ -45,7 +45,7 @@ export async function decoded(img) {
   }
 }
 
-/** 这一份够不够画长边 ``level`` 那么大：原图就这么小的，再要大的一档也是同一张。 */
+/** 这一份够不够画尺码 ``level`` 那么大：原图就这么小的，再要大的一档也是同一张。 */
 const covers = (slot, level) => slot.level >= level || slot.whole;
 
 function close({ img, url }) {
@@ -59,8 +59,8 @@ export class PictureFiles {
     this.base = base; // 图片的地址，以 / 结尾，由使用者给（InkPad 的 pictures 选项）；空的是没有，只画灰框，不去取
     this.image = image;
     this.shrink = shrink;
-    // 名字 → 长边 → {level, state, img, bytes, seen, tries, timer}。state：queued、loading、ready、failed。
-    // 这台刚选的原图也在里面，长边是 Infinity，不扔
+    // 名字 → 尺码 → {level, state, img, bytes, seen, tries, timer}。state：queued、loading、ready、failed。
+    // 这台刚选的原图也在里面，尺码是 Infinity，不扔
     this.entries = new Map();
     this.listeners = new Set();
     this.waiters = new Set(); // 等图片到齐的（ready），有一张取不到时也要问一遍
@@ -74,7 +74,7 @@ export class PictureFiles {
     return () => this.listeners.delete(listener);
   }
 
-  /** 要画这张图，长边 ``pixels`` 个屏幕像素：返回手上最合适的，没有就返回 null，同时去取。 */
+  /** 要画这张图，在屏幕上的尺码是 ``pixels``：返回手上最合适的，没有就返回 null，同时去取。 */
   get(src, pixels) {
     const level = levelFor(pixels);
     const slots = [...(this.entries.get(src)?.values() || [])];
@@ -141,7 +141,8 @@ export class PictureFiles {
   _ready(slot) {
     slot.state = "ready";
     slot.bytes = slot.img.naturalWidth * slot.img.naturalHeight * 4;
-    slot.whole = Math.max(slot.img.naturalWidth, slot.img.naturalHeight) < slot.level;
+    // 边长取整过，很长的图折算出来会差一点点；宁可多取一次，不能把没给够的当成给够了
+    slot.whole = spanOf(slot.img.naturalWidth, slot.img.naturalHeight) < slot.level * 0.98;
     slot.tries = 0;
     slot.seen = performance.now();
     this._evict();
@@ -247,7 +248,7 @@ export class PictureFiles {
       return size;
     }
     await decoded(kept.img);
-    const small = whole ? null : await this.shrink(kept.img, LOCAL_SIDE, blob.type);
+    const small = whole ? null : await this.shrink(kept.img, LOCAL_SPAN, blob.type);
     const lighter = small && (await this._open(small));
     if (lighter) {
       close(kept);

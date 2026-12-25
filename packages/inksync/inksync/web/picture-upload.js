@@ -6,6 +6,7 @@
 //
 // 事件（经 pad 发出，名字是 picture）：
 //   {src, state: "refused", reason}   服务端不收（格式不支持、坏的、太大），reason 是能给用户看的话；不再传了
+//   {src, state: "unsaved"}           这台设备存不下，又一时传不上去：传到之前关掉页面，图片就没了
 
 import { LEVELS, pictureFiles } from "./picture-files.js";
 import { unsureOfTurn } from "./picture-turn.js";
@@ -98,11 +99,20 @@ export class PictureUploads {
       const kept = await this.cache.keep(KEY + src, { type: blob.type, data, at: Date.now() });
       if (!kept) reportError("picture-upload.add 图片记不进这台设备，传上去之前关掉页面就没了", { src, bytes: blob.size });
       // 传的是读进来的这一份，不是用户选的那个文件：断线时放的要过很久才传，那时文件可能删了、改了
-      this.waiting.set(src, { src, blob: new Blob([data], { type: blob.type }), size, tries: 0 });
+      const item = { src, blob: new Blob([data], { type: blob.type }), size, tries: 0, unsaved: !kept };
+      this.waiting.set(src, item);
+      if (!this.online()) this._warn(item); // 连着的一会儿就传到了，传不上去再说
       this.pump();
     }
     const [width, height] = this.sizes.get(src) || [size.width, size.height];
     return { src, width, height };
+  }
+
+  /** 只在这个页面的内存里、又传不上去：告诉用户一次。 */
+  _warn(item) {
+    if (!item.unsaved) return;
+    item.unsaved = false;
+    this.tell({ src: item.src, state: "unsaved" });
   }
 
   async _addThroughServer(blob) {
@@ -163,6 +173,7 @@ export class PictureUploads {
     }
     // 排到最后：一张传不上去，不挡住后面的
     item.tries += 1;
+    this._warn(item);
     this.waiting.delete(item.src);
     this.waiting.set(item.src, item);
     this.timer = setTimeout(() => this.pump(), Math.min(RETRY_MAX_MS, RETRY_MS * 2 ** (item.tries - 1)));

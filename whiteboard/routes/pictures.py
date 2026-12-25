@@ -104,12 +104,12 @@ async def handle_picture(request: web.Request) -> web.Response:
     hub: Hub = request.app[HUB_KEY]
     src = request.match_info["src"]
     try:
-        longest = int(request.query.get("w", str(picturefiles.MAX_VIEW)))
+        span = int(request.query.get("w", str(picturefiles.MAX_VIEW)))
     except ValueError as exc:
         raise web.HTTPBadRequest(text="w 必须是整数") from exc
     try:
         async with request.app[VIEWS_KEY]:
-            body, content_type = await asyncio.to_thread(hub.store.pictures.view, src, longest)
+            body, content_type = await asyncio.to_thread(hub.store.pictures.view, src, span)
     except FileNotFoundError as exc:  # 忽略：还没传到是正常的，页面过一会儿再来
         raise web.HTTPNotFound(text="还没有这张图片", headers={"Cache-Control": "no-store"}) from exc
     except DocError as exc:

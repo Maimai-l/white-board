@@ -12,11 +12,13 @@
 //
 // Mac 上它就是「选择」工具（docs/backlog/025-mac-ui-excalidraw.md 第 2 步，deskDown）：点一下选中笔迹或
 // 文字，按住直接拖，按住 Shift 加选、减选，在空白处拖是圈选。复制、删除在工具下面的选项条上。
-// 只选中一个文字框时，选中的是 text-tool.js 的 selected（细框、文字的选项），这里没有选区。
+// 只选中一个文字框时，选中的是 text-tool.js 的 selected（细框、文字的选项），只选中一张图片时是 picture-tool.js 的，
+// 这里没有选区。按在它们上面的那一下转交给它们（drag.mode 是 "lent"，drag.tool 是谁）。
 // 拖动、缩放中只改本机的笔迹（每帧一次），松手时发一次 update，撤销一步回去（pad.js 的 updateStrokes）。
 //
 // 剪贴板只在这个页面里：可以贴到另一块白板；重新载入、换一台设备就没了。
 
+import { isPicture } from "/inksync/pictures.js";
 import { isText } from "/inksync/text.js";
 import { lassoPick, selectionBounds, transformStroke } from "/inksync/selection.js";
 import { el, plainStroke } from "/inksync/util.js";
@@ -88,6 +90,8 @@ export class Lasso {
     this.pasteSpot = null;
     this.boardId = null;
     this.mouseAt = null;
+    // 图片伸出页外的部分看不见，点不中（mac-hover.js 的 pickAt）
+    this.see = (picture, x, y) => app.pictureTool.sees(picture, x, y);
     this.frame = 0;
     this.build();
     this.handler = this.claimHandler();
@@ -191,6 +195,7 @@ export class Lasso {
       return;
     }
     if (this.desk && this.app.text.selected) this.app.text.select(null);
+    this.app.pictureTool.select(null);
     this.selection = { ids, bounds: null, bubble: !!bubble, menu: !!bubble };
     this.measure(this.strokes());
     this.render();
@@ -208,11 +213,20 @@ export class Lasso {
     this.render();
   }
 
-  /** 选中的都有哪些：选区里的，或者文字工具那边选中的那一个框（Mac）。 */
+  /** 选中的都有哪些：选区里的，或者文字工具、图片工具那边选中的那一个（Mac）。 */
   chosen() {
     if (this.selection) return this.selection.ids;
-    const text = this.app.text.selected;
-    return this.desk && text ? [text] : [];
+    const one = this.app.text.selected || this.app.pictureTool.selected;
+    return this.desk && one ? [one] : [];
+  }
+
+  /** 选中的只有一张图片：交给图片工具（四边能裁剪，选项里有旋转），返回 true。 */
+  handOver(ids) {
+    const only = ids.length === 1 ? this.app.state.byId.get(ids[0]) : null;
+    if (!only || !isPicture(only) || this.app.pictureTool.missing) return false;
+    this.clear();
+    this.app.pictureTool.select(only.id);
+    return true;
   }
 
   /**
@@ -228,6 +242,8 @@ export class Lasso {
       return;
     }
     text.select(null);
+    if (this.handOver(ids)) return;
+    this.app.pictureTool.select(null);
     this.select(this.withoutLocked(ids), false);
   }
 
@@ -429,7 +445,7 @@ export class Lasso {
   /** 窗口坐标 (x, y) 指着哪一笔或哪个文字框，没有就是 null。 */
   under(clientX, clientY) {
     const [x, y] = this.toWorld(clientX, clientY);
-    return pickAt(this.app.state, x, y, this.app.viewport.scale || 1);
+    return pickAt(this.app.state, x, y, this.app.viewport.scale || 1, { see: this.see });
   }
 
   /**
@@ -457,9 +473,10 @@ export class Lasso {
       this.drag.under = under;
       return true;
     }
-    if (text.press(event, under)) {
+    const tool = [text, this.app.pictureTool].find((one) => one.press(event, under));
+    if (tool) {
       this.clear();
-      this.drag = { mode: "text", from: at, under };
+      this.drag = { mode: "lent", tool, from: at, under };
       return true;
     }
     if (under) {
@@ -469,6 +486,7 @@ export class Lasso {
       return true;
     }
     text.select(null);
+    this.app.pictureTool.select(null);
     this.selection = null;
     this.startLoop(event, { keep: [], toggle: null });
     return true;
@@ -513,6 +531,7 @@ export class Lasso {
     if (under) this.choose([under.id]);
     else {
       this.app.text.select(null);
+      this.app.pictureTool.select(null);
       this.clear();
     }
   }
@@ -549,8 +568,8 @@ export class Lasso {
   onMove(event) {
     const drag = this.drag;
     if (!drag) return;
-    if (drag.mode === "text") {
-      this.app.text.onMove(event);
+    if (drag.mode === "lent") {
+      drag.tool.onMove(event);
       return;
     }
     const at = [event.clientX, event.clientY];
@@ -615,14 +634,15 @@ export class Lasso {
   onEnd(event) {
     const drag = this.drag;
     if (!drag) return;
-    if (drag.mode === "text") {
+    if (drag.mode === "lent") {
       this.drag = null;
       const still = !event || Math.hypot(event.clientX - drag.from[0], event.clientY - drag.from[1]) < TAP_PX;
-      if (still && drag.under && !isText(drag.under)) {
-        // 选中的文字框上面压着一笔，点的是那一笔：换成选中它
-        this.app.text.cancelDrag();
+      const own = drag.tool === this.app.text ? isText : isPicture;
+      if (still && drag.under && !own(drag.under)) {
+        // 选中的文字框、图片上面压着一笔，点的是那一笔：换成选中它
+        drag.tool.cancelDrag();
         this.choose([drag.under.id]);
-      } else this.app.text.onEnd(event);
+      } else drag.tool.onEnd(event);
       return;
     }
     if (event && drag.mode !== "loop") drag.points.set(event.pointerId, [event.clientX, event.clientY]);
@@ -643,8 +663,8 @@ export class Lasso {
         this.render();
         return;
       }
-      const picked = lassoPick(this.app.state.strokes, drag.trail).map((stroke) => stroke.id);
-      this.select(this.withoutLocked(picked), bubble);
+      const picked = this.withoutLocked(lassoPick(this.app.state.strokes, drag.trail).map((stroke) => stroke.id));
+      if (!this.handOver(picked)) this.select(picked, bubble);
       return;
     }
     if (!drag.moved && drag.mode !== "pinch") {
@@ -680,7 +700,7 @@ export class Lasso {
     cancelAnimationFrame(this.frame);
     this.frame = 0;
     this.drag = null;
-    if (drag.mode === "text") this.app.text.cancelDrag();
+    if (drag.mode === "lent") drag.tool.cancelDrag();
     if (drag.originals) {
       this.app.state.update(drag.originals);
       this.app.renderer.requestFull();
@@ -702,7 +722,7 @@ export class Lasso {
   copy() {
     const strokes = this.strokes();
     if (!strokes.length) return;
-    this.clipboard = { strokes: strokes.map(cloneStroke), bounds: this.selection.bounds };
+    this.copyStrokes(strokes);
     this.selection.menu = false;
     this.render();
   }
@@ -711,13 +731,14 @@ export class Lasso {
   copyStrokes(strokes) {
     if (!strokes.length) return;
     this.clipboard = { strokes: strokes.map(cloneStroke), bounds: selectionBounds(strokes) };
+    this.app.pictureTool.copied();
   }
 
   /** 在旁边复制一份这几笔，返回新的 id（文字框的右键和 ⌘D 用）。 */
   duplicateStrokes(strokes) {
     if (!strokes.length) return [];
     const offset = DUPLICATE_PX / (this.app.viewport.scale || 1);
-    const next = strokes.map((stroke) => ({ ...transformStroke(cloneStroke(stroke), { dx: offset, dy: offset }), id: this.input.newStrokeId() }));
+    const next = this.fresh(strokes.map(cloneStroke), { dx: offset, dy: offset });
     this.app.insertStrokes(next);
     this.render();
     return next.map((stroke) => stroke.id);
@@ -768,12 +789,18 @@ export class Lasso {
     this.pasteAt(this.mouseAt ? this.toWorld(...this.mouseAt) : this.app.viewCenter(), false);
   }
 
-  /** 加进白板（新 id，记一步撤销）；选着套索时选中新加的这些。 */
+  /** 挪开一点、换上新的 id。图片的中心留在页里。 */
+  fresh(strokes, move) {
+    return strokes.map((stroke) => ({ ...this.app.pictureTool.kept(transformStroke(stroke, move)), id: this.input.newStrokeId() }));
+  }
+
+  /** 加进白板（新 id，记一步撤销）；选着套索时选中新加的这些，只有一张图片时总是选中它。 */
   insert(strokes, move, bubble) {
-    const next = strokes.map((stroke) => ({ ...transformStroke(stroke, move), id: this.input.newStrokeId() }));
+    const next = this.fresh(strokes, move);
     this.app.insertStrokes(next);
     const ids = next.map((stroke) => stroke.id);
-    if (!this.active) this.render();
+    if (next.length === 1 && isPicture(next[0]) && !this.app.pictureTool.missing) this.app.pictureTool.show(ids[0]);
+    else if (!this.active) this.render();
     else if (this.desk) this.choose(ids);
     else this.select(ids, bubble);
   }
@@ -808,6 +835,11 @@ export class Lasso {
     const key = event.key.toLowerCase();
     if (this.drag) return false;
     if (meta && key === "v" && this.clipboard && this.canEdit()) {
+      // 离开过这个页面：系统剪贴板里可能是刚拷的图片，让浏览器去读，读到的来 picture-tool.js 的 onPaste
+      if (this.app.pictureTool.systemIsNewer()) {
+        this.app.pictureTool.awaitPaste();
+        return true;
+      }
       event.preventDefault();
       this.run("pasteHere");
       return true;

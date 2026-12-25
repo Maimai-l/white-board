@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import functools
 import logging
+import math
 import struct
 import traceback
 from pathlib import Path
@@ -22,6 +23,9 @@ log = logging.getLogger(__name__)
 # 原图每边、一共最多多少像素。和页面 picture-upload.js 的同名常数一致
 MAX_SIDE = 50_000
 MAX_PIXELS = 120_000_000
+# 给屏幕用的：尺码按 4:3 折算，最长的一边到显卡贴图的上限为止。和页面 picture-shrink.js 的一样
+VIEW_SHAPE = 3 / 4
+MAX_VIEW_SIDE = 16_384
 # Pillow 认的格式很多，有的（EPS）要另外起程序：只开这几种。手机拍的带附图的 JPEG 打开后叫 MPO
 FORMATS = ("JPEG", "PNG", "GIF", "WEBP", "BMP", "TIFF")
 # 解开之后每边最多 8 位的几种样子，别的先换成它们
@@ -142,12 +146,22 @@ def picture_check(task, path: str) -> Dict[str, Any]:
         return {"format": "JPEG" if image.format == "MPO" else image.format, "size": [width, height]}
 
 
+def view_scale(width: int, height: int, span: int) -> float:
+    """给屏幕用的一份缩到几倍，不放大。``span`` 是尺码：一般就是长边；很长的图（长边超过短边的 4/3）按总像素
+    折算，和同一档 4:3 的照片一样多。只按长边限制的话，1170×16000 的长截图只剩 300 宽。
+
+    页面 picture-shrink.js 的 spanOf、viewScale 是同一个算法：它按这个尺码挑要哪一档。
+    """
+    own = min(max(width, height), math.sqrt(width * height / VIEW_SHAPE))
+    return min(1.0, span / own, MAX_VIEW_SIDE / max(width, height))
+
+
 @_never_surprising
-def picture_view(task, path: str, out: str, longest: int) -> Dict[str, Any]:
-    """给屏幕用的一份，长边最多 ``longest`` 像素，写到 ``out``：已经转正，动图只有第一帧，不会比原图大。"""
+def picture_view(task, path: str, out: str, span: int) -> Dict[str, Any]:
+    """给屏幕用的一份，尺码最多 ``span``（view_scale），写到 ``out``：已经转正，动图只有第一帧，不会比原图大。"""
     task.at(0)
     image, size, turn = _open(path)
-    scale = min(1.0, longest / max(size))
+    scale = view_scale(*size, span)
     lossy = image.format in ("JPEG", "MPO")
     if lossy and scale < 1:
         # JPEG 能直接解成一半、四分之一大：几千万像素的照片省下大半时间和内存

@@ -191,8 +191,8 @@ def files(tmp_path):
     return PictureFiles(folder)
 
 
-def seen(files, src, longest=4096):
-    body, content_type = files.view(src, longest)
+def seen(files, src, span=4096):
+    body, content_type = files.view(src, span)
     image = Image.open(io.BytesIO(body))
     image.load()
     assert image.get_format_mimetype() == content_type
@@ -248,10 +248,10 @@ def test_a_photo_is_shown_the_way_it_was_taken(files, turn):
     stored = upright if back is None else upright.transpose(back)
     done = files.add(encoded(stored, "JPEG", exif=exif, quality=95))
     assert (done["width"], done["height"]) == (400, 200)
-    for longest in (4096, 200):
-        shown = seen(files, done["src"], longest).convert("RGB")
+    for span, size in ((4096, (400, 200)), (200, (245, 122))):  # 2:1 的和 200×150 的一样多像素
+        shown = seen(files, done["src"], span).convert("RGB")
         width, height = shown.size
-        assert (width, height) == ((400, 200) if longest == 4096 else (200, 100))
+        assert (width, height) == size
         assert near(shown.getpixel((width // 8, height // 8)), RED), turn
         assert near(shown.getpixel((width * 7 // 8, height // 8)), GREEN), turn
 
@@ -273,6 +273,32 @@ def test_a_photo_of_tens_of_megapixels_is_shown_smaller(files):
     assert files.path(done["src"]).read_bytes() == big, "原图一直留着"
     assert seen(files, done["src"], 1024).size == (1024, 768)
     assert seen(files, done["src"], 99999).size == (4096, 3072)
+
+
+def test_a_long_screenshot_is_shown_wide_enough_to_read(files):
+    # 以前只限制长边：1170×16000 缩到长边 4096，只剩 300 宽，屏幕上的字全是糊的
+    done = files.add(encoded(quarters(1170, 16000)))
+    width, height = seen(files, done["src"]).size
+    assert width > 900 and abs(width / height - 1170 / 16000) < 0.001
+    assert width * height <= 4096 * 4096 * 3 / 4 + 4096, "占的内存不超过一张 4:3 的照片"
+    # 再长也到显卡贴图的上限为止
+    assert seen(files, files.add(encoded(quarters(200, 50000)))["src"]).size == (66, 16384)
+
+
+# 页面按这个算法挑要哪一档，tests/js/picture-files.test.mjs 里是同一张表
+@pytest.mark.parametrize(
+    "size, span, scale",
+    [
+        ((8000, 6000), 1024, 0.128),
+        ((6000, 6000), 4096, 0.682667),
+        ((1170, 16000), 4096, 0.819856),
+        ((16000, 1170), 1280, 0.256205),
+        ((200, 50000), 4096, 0.32768),
+        ((400, 200), 4096, 1),
+    ],
+)
+def test_the_page_and_the_server_agree_on_the_size(size, span, scale):
+    assert pictureworker.view_scale(*size, span) == pytest.approx(scale, abs=1e-6)
 
 
 def test_sixteen_bit_and_cmyk_pictures_keep_their_brightness(files):
@@ -356,7 +382,7 @@ def test_a_picture_that_breaks_the_code_reading_it_is_refused_like_any_other(fil
     task = SimpleNamespace(at=lambda page: None)
     for work, args in (
         ("picture_check", {}),
-        ("picture_view", {"out": str(files.folder / "out"), "longest": 640}),
+        ("picture_view", {"out": str(files.folder / "out"), "span": 640}),
         ("picture_embed", {"folder": str(files.folder)}),
     ):
         with pytest.raises(DocError, match="无法打开这张图片"):

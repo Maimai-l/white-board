@@ -37,7 +37,8 @@ PREFIX = "picture-"
 MAX_BYTES = 64 * 1024 * 1024
 # 收下一张以后磁盘至少还要剩这么多：留给白板存盘
 MIN_FREE = 200 * 1024 * 1024
-# 给屏幕用的长边最多这么多像素；和页面 picture-files.js 的 LEVELS 最大一档一样
+# 给屏幕用的尺码（pictureworker.py 的 view_scale，一般就是长边）最多这么多；和页面 picture-files.js 的 LEVELS
+# 最大一档一样
 MAX_VIEW = 4096
 MIN_VIEW = 64
 VIEW_CACHE_BYTES = 64 * 1024 * 1024
@@ -189,23 +190,23 @@ class PictureFiles:
 
     # ------------------------------------------------------------ 看
 
-    def view(self, src: str, longest: int) -> Tuple[bytes, str]:
+    def view(self, src: str, span: int) -> Tuple[bytes, str]:
         """给屏幕用的一份 ``(内容, 类型)``（工作线程）。没有这张图抛 ``FileNotFoundError``。"""
-        longest = max(MIN_VIEW, min(MAX_VIEW, longest))
+        span = max(MIN_VIEW, min(MAX_VIEW, span))
         path = self.path(src)
         if path is None:
             raise FileNotFoundError(src)
         with self._guard:
-            found = self._views.get((src, longest))
+            found = self._views.get((src, span))
             if found is not None:
-                self._views.move_to_end((src, longest))
+                self._views.move_to_end((src, span))
                 return found
         with tempfile.TemporaryDirectory(prefix="whiteboard-picture-") as folder:
             out = Path(folder) / "view"
-            done = docproc.call("picture_view", path, out=str(out), longest=longest).value
+            done = docproc.call("picture_view", path, out=str(out), span=span).value
             made = out.read_bytes(), done["type"]
         with self._guard:
-            self._views[(src, longest)] = made
+            self._views[(src, span)] = made
             while len(self._views) > 1 and sum(len(body) for body, _ in self._views.values()) > VIEW_CACHE_BYTES:
                 self._views.popitem(last=False)
         return made
