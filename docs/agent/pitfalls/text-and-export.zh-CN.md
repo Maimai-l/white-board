@@ -118,6 +118,10 @@
 - **粘贴以后浏览器会另起 `<div>`**：在编辑器里定位要照 `readEditor` 的数法，不能只数 `\n`。
 - **Pillow 的 `formats` 不认 `MPO`**：手机拍的带附图的 JPEG 打开后叫 MPO，但登记的名字只有 `JPEG`，把 `MPO` 写进
   `Image.open(formats=…)` 会让所有格式都抛 `KeyError`。
+- **Pillow 解得开不等于换得了颜色**：灰度加预乘透明（`La`，macOS 存的 TIFF）解开了，`convert("RGBA")` 却抛 `ValueError`。
+  收下之前要把以后画的时候做的都做一遍；画的时候一张出错只能坏它自己。
+- **照片的方向，浏览器和 Pillow 认的地方不一样**：JPEG 的 EXIF 都认；PNG、WebP 的 EXIF 有的浏览器不认，XMP 只有 Pillow 认。
+  宽高以服务端的为准（`web/picture-turn.js`）。
 - **图片总在笔迹下面，次序只在两个地方定**：页面 `web/underlay.js`、导出 `contentkinds.layered`。新写一处画笔画的代码，
   要从这两个里走；橡皮擦掉笔迹后补的背景也包括图片。
 - **空白的文档页是另做一份 PDF 再拼进来的**：放在里面的图片每页各一份。要全文件只放一份的，拼好以后再登记

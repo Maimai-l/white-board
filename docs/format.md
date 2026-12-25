@@ -20,7 +20,7 @@ A storage directory holds one space (inksync's `FileStorage`). The whiteboard ap
 ├── thumbs/<board id>.png        thumbnails for the library (not content)
 ├── docs/<board id>.<ext>        originals of document boards (PDF or image), never modified
 ├── docs/picture-<name>.<ext>    pictures on boards; see [Picture files](#picture-files)
-├── unused-pictures.json         since when pictures that no board uses have been unused
+├── unused-pictures.json         pictures that no board uses, and for how long
 ├── spaces/<app name>/           spaces of installed apps, with the same boards/, index.sqlite, space.json
 ├── apps/<app name>/             static files of installed apps; see embed.md
 ├── backups/upgrade/<...>/       data copied after a version change; see [Backups](#backups)
@@ -309,15 +309,17 @@ A picture file is stored unchanged as `docs/picture-<src>.<ext>`. The same conte
 
 - JPEG, PNG, GIF, WebP, BMP and TIFF are accepted, judged by the first bytes and not by the file name. Only the first frame of an animation is used. A file is at most 64 MB.
 - On macOS, HEIC is converted to JPEG (quality 95) with the system's `sips` before it is stored, and `src` is the name of the converted file. Other systems have no `sips`; HEIC is refused there with the advice to convert it to JPEG first.
-- Pictures are decoded only in the worker process (`whiteboard/pictureworker.py`, the same process as pdfium). A file that is damaged or too large once decoded is refused and does not affect the app. Every file is decoded completely before it is accepted.
+- Pictures are decoded only in the worker process (`whiteboard/pictureworker.py`, the same process as pdfium). A file that is damaged or too large once decoded is refused and does not affect the app. Every file is decoded completely and its colors are converted before it is accepted, as for the screen and for exports. If one picture fails in an export, only that picture becomes a grey box.
+- When the same picture arrives again, it is compared with the stored file, which is rewritten if it differs (damaged on disk).
 - Pages never fetch the original. They fetch a version whose longer side is 640, 1280, 2560 or 4096 pixels, depending on its size on the screen.
 
-An exported `.wbz` (`"format": "wbz"`) carries the pictures it uses in an extra entry `"pictures": {"<src>": "<base64>"}`. Board files in the storage directory do not have it: when a file with this entry is opened or imported, the pictures are stored first and the entry is removed. If they cannot be stored, the board opens read-only or the import fails, and the file stays as it is. When `boards/<id>.wbz` is imported straight from a backup, its pictures are looked up in a `docs/` folder next to the file or one level up.
+An exported `.wbz` (`"format": "wbz"`) carries the pictures it uses in an extra entry `"pictures": {"<src>": "<base64>"}`. Board files in the storage directory do not have it: when a file with this entry is opened or imported, the pictures are stored first and the entry is removed. If they cannot be stored, the board opens read-only or the import fails, and the file stays as it is. When `boards/<id>.wbz` is imported straight from a backup, its pictures are looked up in a `docs/` folder up to four levels above the file; for a backup that has `originals.json` instead of `docs/`, they are looked up in `backups/originals/` through that list. Pictures that are still missing become grey boxes, and the Mac window says how many.
 
 A picture file that no board uses is deleted after 30 days at the earliest (`whiteboard/picturekeep.py`):
 
 - In use means: used in `boards/` of any space (the trash included), in `backups/locked/`, or in an open board, including pictures deleted there that can still be brought back by undo. Deleting a board permanently does not delete its pictures at once.
-- The server checks once an hour. `unused-pictures.json` records since when each picture has been unused and how often that was seen; below 12 checks nothing is deleted, so a clock that jumps cannot cause a loss.
+- The server checks once an hour. `unused-pictures.json` records the time of the last check (`at`) and for how many seconds each picture has been unused (`unused`). Each check adds the time since the last one, at least 0 and at most 2 hours: a clock that is wrong once cannot cause a loss, and time during which the app was closed hardly counts. An old file without `at` is ignored and counting starts from zero.
+- Pictures needed by a board that is being imported are held before the import, so a check already under way does not delete them.
 - While any board cannot be read, is missing or has not been downloaded from iCloud, nothing is deleted.
 
 ## Stroke outline
