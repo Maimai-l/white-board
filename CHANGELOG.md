@@ -4,7 +4,7 @@ This file lists the notable changes to the board app and to inksync. The section
 
 ## 1.3.4 (unreleased)
 
-## 1.3.3 (2026-12-24)
+## 1.3.3 (2026-12-25)
 
 This version draws the pens and the highlighter anew, adds a way to submit feedback, and fixes the loss of ink when board files are replaced or PDF files are damaged.
 
