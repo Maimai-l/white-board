@@ -378,19 +378,19 @@ Pictures lie on the page, below ink and text, so they can be written on. A newer
 | To add a picture | |
 | --- | --- |
 | `⌘V` (Mac) | Puts it at the pointer, or in the middle of the visible page when the pointer is not on a page. |
-| Drop picture files on the page (Mac) | Puts them where they are dropped. With the library open, they become document boards instead; see [Documents](#documents-pdf-and-images). |
+| Drop picture files on the page (Mac) | Puts them where they are dropped. With the library, a panel or a dialog open, they become document boards instead; see [Documents](#documents-pdf-and-images). |
 | Hold a finger on the page (touch devices) | The menu has 粘贴 (Paste) and 插入图片… (Insert picture: photos, camera, files). When the system does not allow reading the clipboard, use 插入图片…. |
 
 A picture keeps its own size unless it is wider than 60 % of the page or taller than the page, in which case it is scaled down. It is selected right away.
 
-To select a picture, click it with the select tool on the Mac, or tap it with a finger on a touch device, with any tool in hand (with 用手指绘图 (Draw with finger) on, fingers write, so use the lasso). A finger drag turns the page until the picture is selected, and moves the picture afterwards. The Pencil still writes on it.
+To select a picture, click it with the select tool on the Mac, or tap it with a finger on a touch device, with any tool in hand (with 用手指绘图 (Draw with finger) on, fingers write, so use the lasso). A finger drag turns the page until the picture is selected, and moves the picture afterwards. The Pencil still writes on it. Tap outside the picture, or tap the picture once more, to deselect it.
 
 | Action | Effect |
 | --- | --- |
 | Drag | Moves it. Near the middle of the page, the page margins and the edges of other pictures it catches, and a line appears; hold `⌘` on the Mac to prevent this. The middle of the picture stays on the page, and dragging across the gap moves it to the next page. |
 | Drag a corner | Scales it in proportion. |
 | Drag a side | Inward crops that side. Outward first shows what was cropped, then enlarges the picture in proportion. Very small pictures have only the corners. |
-| Double-click (on touch devices, tap again or tap 裁剪 (Crop)) | Crops: drag the frame to change the area, or drag the picture inside it. 完成 (Done), `return` or a click outside the picture finishes; 取消 (Cancel) or `Esc` discards. |
+| Double-click (on touch devices, double-tap or tap 裁剪 (Crop)) | Crops: drag the frame to change the area, or drag the picture inside it. 完成 (Done), `return` or a click outside the picture finishes; 取消 (Cancel) or `Esc` discards. |
 | 旋转 (Rotate) | Turns it 90° clockwise. |
 
 What reaches past the edge of the page is neither shown nor exported, but the picture is kept whole and shows again when it is dragged back. On the Mac the options strip has 裁剪 (Crop), 向右旋转 (Rotate right), 复制 (Duplicate) and 删除 (Delete), and the right-click menu and `⌘X`, `⌘C`, `⌘D` and `⌫` work too. Touch devices have a bar under the picture, with 剪切 (Cut), 拷贝 (Copy) and 复制 (Duplicate) under 更多 (More). The erasers do not erase pictures.

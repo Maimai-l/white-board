@@ -79,7 +79,10 @@ export function freeSpot({ at, size: [w, h], page, taken = [], step = 0 }) {
     const [x, y] = middleOf(box);
     return Math.hypot(x - cx, y - cy) < step / 2;
   });
-  for (let n = 0; step > 0 && n < 20 && crowded(); n++) [cx, cy] = place([cx + step, cy + step]);
+  // 先往右下，在页角上被页边挡住了就换个方向
+  for (const [sx, sy] of [[step, step], [-step, -step], [step, -step], [-step, step]]) {
+    for (let n = 0; step > 0 && n < 20 && crowded(); n++) [cx, cy] = place([cx + sx, cy + sy]);
+  }
   return [cx, cy];
 }
 
