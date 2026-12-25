@@ -617,7 +617,7 @@ def sanitize_text(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 
 
 INK = kinds.Kind("ink", TOOLS, sanitize_ink, fields=("cut", "m"), file_version=2)
-TEXT = kinds.Kind("text", (TEXT_TOOL,), sanitize_text, fields=("x", "fs", "lh", "b", "br", "aw"), file_version=3)
+TEXT = kinds.Kind("text", (TEXT_TOOL,), sanitize_text, fields=("m", "x", "fs", "lh", "b", "br", "aw"), file_version=3)
 kinds.register(INK)
 kinds.register(TEXT)
 
