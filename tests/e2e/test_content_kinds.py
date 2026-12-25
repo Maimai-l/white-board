@@ -30,6 +30,7 @@ from e2e.support import (  # noqa: E402
 )
 from e2e.test_export_dialog import EXPORT, download  # noqa: E402
 from e2e.test_mac_select import DOTS, OUTLINE, TOOL, mouse_path, note  # noqa: E402
+from e2e.test_text import EDITOR, TEXT_MAC  # noqa: E402
 from inksync import codec, models  # noqa: E402
 from inksync.storage import FILE_VERSION  # noqa: E402
 from whiteboard.store import BoardStore  # noqa: E402
@@ -323,3 +324,25 @@ def test_a_mask_on_content_the_eraser_cannot_touch_leaves_no_hole(browser, make_
     x, y = mac.evaluate("() => __t.toWindow(0, -100)")
     ink = count(shot(mac, (x - 10, y - 6, x + 10, y + 6)), lambda r, g, b: r < 100 and g < 100 and b < 100)
     assert ink > 40, "遮罩把下面那一笔挖断了"
+
+
+def test_text_typed_beside_unknown_content_does_not_take_its_height(browser, make_server):
+    """打字的字号跟着附近手写字的高度走；不认识的内容不是手写字，不能照它的外框量。"""
+    near = [{**PHOTO, "id": f"near{i}", "n": 10 + i, "p": [40 * i, 200, 0, 40 * i + 30, 245, 0]} for i in range(5)]
+    server = make_server(prepare=lambda config: newer_board(config, *near))
+    mac, _ = open_pages(browser, server.port)
+    mac.wait_for_selector(".dialog.locked")
+    mac.locator(".dialog.locked button.danger").click()
+    gone(mac, ".dialog.locked")
+    mac.evaluate("() => __t.lookAt(0, 200, 1)")
+    mac.wait_for_function("() => __t.drawn()")
+    for words, at in (("beside", (-20, 225)), ("far", (-300, 420))):
+        mac.click(TEXT_MAC)
+        mac.mouse.click(*mac.evaluate("([x, y]) => __t.toWindow(x, y)", list(at)))
+        mac.wait_for_selector(EDITOR, state="visible")
+        mac.keyboard.type(words)
+        mac.keyboard.press("Escape")
+        mac.keyboard.press("Escape")
+    mac.wait_for_function("() => __t.texts().length === 2")
+    sizes = {one["x"]: one["fs"] for one in mac.evaluate("() => __t.texts()")}
+    assert sizes["beside"] == sizes["far"]
