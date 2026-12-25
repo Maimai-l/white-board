@@ -25,12 +25,12 @@ from e2e.test_text_on_lines import (
     window,
     written,
 )
-from lined_pdf import GAP, LEFT, ROWS
+from lined_pdf import FS, GAP, LEFT, RIGHT, ROWS
 
 ImageChops = pytest.importorskip("PIL.ImageChops")
 pytestmark = pytest.mark.webkit
 
-FULL = "THE SOLUTION OF THE SYSTEM IS THE SAME BECAUSE THE DETERMINANT IS"  # 正好放得下一行
+SENTENCE = "SO WE CAN SAY THAT IN THIS CASE AS WELL THE SOLUTION OF THE SYSTEM IS THE SAME BECAUSE THE DETERMINANT IS"
 UNDO = "ControlOrMeta+z"
 # 焦点在的输入框里写着什么、在屏幕上的哪里
 WRITING_IN = """() => {
@@ -49,6 +49,25 @@ def tap_line(page, row, x=300):
     """点一条线。编辑中点的是输入框，光标由浏览器放；没在编辑时点的是白板。"""
     page.mouse.click(*window(page, x, ROWS[row] - 6))
     page.wait_for_selector(EDITOR, state="visible")
+
+
+def full_line(page):
+    """正好放得下一行、再加一个 NONZERO 就放不下的一句话。各台机器的字体宽窄不同，写死一句的话有的机器上还差一截。"""
+    line = page.evaluate(
+        """async ({ words, size, wide }) => {
+          const { TEXT_FONT } = await import(new URL('/inksync/text.js', location.href).href);
+          const pen = document.createElement('canvas').getContext('2d');
+          pen.font = `100px ${TEXT_FONT}`;
+          const width = (list) => (pen.measureText(list.join(' ')).width * size) / 100;
+          while (words.length && width(words) > wide - 1) words.shift();
+          // 再短也还放不下 NONZERO 的话就短一点：一行越长，网页和画布算的宽度差得越多
+          while (width([...words.slice(1), 'NONZERO']) > wide + 4) words.shift();
+          return words.join(' ');
+        }""",
+        {"words": SENTENCE.split(), "size": FS, "wide": RIGHT - LEFT},
+    )
+    assert line and line != SENTENCE  # 整句都放得下的话，要换一句更长的
+    return line
 
 
 def rows_shown(page):
@@ -86,19 +105,20 @@ def test_each_line_has_its_own_input(pad):
 
 def test_the_input_is_left_alone_while_the_pencil_writes(pad):
     """随手写写满一行：写的时候那个输入框里的字和位置都不动，停笔以后最后一个词才挪到下一条线，下面的答案不动。"""
+    full = full_line(pad)
     tap_line(pad, 3)
     pad.keyboard.type("LAST")
     tap_line(pad, 0)
-    pad.keyboard.insert_text(FULL)
+    pad.keyboard.insert_text(full)
     first = pad.evaluate(WRITING_IN)
     pad.keyboard.insert_text(" NONZERO")
-    assert pad.evaluate(WRITING_IN) == [FULL + " NONZERO", *first[1:]]
+    assert pad.evaluate(WRITING_IN) == [full + " NONZERO", *first[1:]]
     pad.wait_for_function("() => document.activeElement.textContent === 'NONZERO'")
     assert_on_lines(written(pad), [ROWS[0], ROWS[1], ROWS[3]])
     pad.keyboard.insert_text(" AND MORE")  # 光标跟着那个词，接着写
     close(pad)
     assert_on_lines(written(pad), [ROWS[0], ROWS[1], ROWS[3]])
-    assert saved(pad) == f"{FULL} NONZERO AND MORE\n\nLAST"
+    assert saved(pad) == f"{full} NONZERO AND MORE\n\nLAST"
 
 
 def test_writing_shows_up_elsewhere_right_away(browser, server):
@@ -109,39 +129,41 @@ def test_writing_shows_up_elsewhere_right_away(browser, server):
     draw(pad, [window(pad, 300, ROWS[2] - 6)])
     pad.wait_for_selector(EDITOR, state="visible")
     for end in range(1, 40):  # 一直有字进来，笔一直没停
-        pad.keyboard.insert_text(FULL[end - 1])
+        pad.keyboard.insert_text(SENTENCE[end - 1])
         if texts(mac):
             break
         pad.wait_for_timeout(100)
-    assert end < 39 and FULL.startswith(saved(mac))
+    assert end < 39 and SENTENCE.startswith(saved(mac))
 
 
 def test_writing_is_kept_when_the_page_goes_away(pad):
     """写满了、还没挪词，页面就没了：字一个不少。"""
+    full = full_line(pad)
     tap_line(pad, 0)
-    pad.keyboard.insert_text(f"{FULL} NONZERO")
+    pad.keyboard.insert_text(f"{full} NONZERO")
     reload(pad)
     pad.wait_for_function("() => __t.texts().length === 1")
-    assert saved(pad) == f"{FULL} NONZERO"
+    assert saved(pad) == f"{full} NONZERO"
 
 
 def test_words_move_down_and_back_up(pad):
     """在前面加字，后面的跟着往下挪；删掉又挪回来。"""
+    full = full_line(pad)
     tap_line(pad, 1)
-    pad.keyboard.type(f"{FULL} NONZERO")
+    pad.keyboard.type(f"{full} NONZERO")
     tap_line(pad, 1, LEFT + 1)
     pad.keyboard.press("Home")
     pad.keyboard.type("AS IT IS KNOWN ")
     assert_on_lines(written(pad), ROWS[1:3])
     first, second = rows_shown(pad)[1:3]
     assert (
-        first + second == f"AS IT IS KNOWN {FULL} NONZERO" and first[-1] == " " and len(second) > len("IS NONZERO") - 1
+        first + second == f"AS IT IS KNOWN {full} NONZERO" and first[-1] == " " and len(second) > len("IS NONZERO") - 1
     )
     for _ in range(len("AS IT IS KNOWN ")):
         pad.keyboard.press("Backspace")
-    assert rows_shown(pad)[1:3] == [f"{FULL} ", "NONZERO"]
+    assert rows_shown(pad)[1:3] == [f"{full} ", "NONZERO"]
     close(pad)
-    assert saved(pad) == f"{FULL} NONZERO"
+    assert saved(pad) == f"{full} NONZERO"
 
 
 def test_backspace_at_the_start_joins_the_line_above(pad):
@@ -340,9 +362,10 @@ def test_a_change_from_elsewhere_waits_for_the_pencil(browser, server):
 
 def test_editing_looks_the_same_as_the_finished_answer(pad):
     """编辑中和写完以后：字的位置、大小一样，也没有多出来的框线、底色。"""
+    full = full_line(pad)
     pad.add_style_tag(content=".text-editor { caret-color: transparent !important; } .text-format { opacity: 0; }")
     tap_line(pad, 0)
-    pad.keyboard.type(f"{FULL} NONZERO")
+    pad.keyboard.type(f"{full} NONZERO")
     pad.keyboard.press("Enter")
     pad.keyboard.press("ControlOrMeta+b")
     pad.keyboard.insert_text("行列式不为零")
@@ -376,8 +399,9 @@ def test_the_box_is_the_same_as_one_typed_on_the_mac(browser, server):
     found = []
     for open_page in (paper_on_mac, paper_on_tablet):
         page = open_page(browser, server)
+        full = full_line(page)
         click_line(page, ROWS[1])
-        page.keyboard.type(f"{FULL} NONZERO")
+        page.keyboard.type(f"{full} NONZERO")
         page.keyboard.press("Enter")
         page.keyboard.type("END")
         close(page)
