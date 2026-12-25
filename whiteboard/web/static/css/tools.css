@@ -127,7 +127,7 @@
 .picture-guides { fill: none; stroke: #ff2d55; stroke-width: 1; }
 .picture-shade { position: absolute; left: 0; top: 0; transform-origin: 0 0; opacity: .35; will-change: transform; }
 .picture-shade[hidden] { display: none; }
-.picture-chooser { position: absolute; width: 1px; height: 1px; opacity: 0; }
+#ui > .picture-chooser { position: absolute; left: 0; top: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 .crop-frame { fill: none; stroke-linecap: round; stroke-linejoin: round; }
 .crop-border { stroke: #1c1c1e; stroke-opacity: .5; stroke-width: 1; }
 .crop-thirds { stroke: #ffffff; stroke-opacity: .75; stroke-width: 1; }

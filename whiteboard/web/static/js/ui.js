@@ -15,7 +15,7 @@
 import { icon, penIcon } from "./icons.js";
 import { loadFingerDraw, loadScrubber, loadShapeLines } from "./boards.js";
 import { inShell } from "/inksync/shell.js";
-import { boardLabel, iconButton } from "./ui-common.js";
+import { boardLabel, chromeBoxes, iconButton } from "./ui-common.js";
 import { barButton, macIcon, watchTips } from "./mac-chrome.js";
 import { installDialogs } from "./ui-dialogs.js";
 import { UI_WITHOUT, build, part } from "./parts.js";
@@ -396,7 +396,12 @@ export class UI {
       });
     }
     this.closePopover();
-    showMenu(items, at, { root: this.root, label: `第 ${page.index + 1} 页`, held: this.touchDevice });
+    showMenu(items, at, { root: this.root, label: `第 ${page.index + 1} 页`, ...this.touchMenu(at) });
+  }
+
+  /** 触摸设备上的菜单不压住笔具盘和角上的按钮；手指长按出来的（``at`` 不是按钮）带图标。 */
+  touchMenu(at) {
+    return this.touchDevice ? { held: !(at instanceof Element), walls: chromeBoxes(this.root) } : {};
   }
 
   /**
@@ -404,7 +409,7 @@ export class UI {
    */
   contextMenu(items, at, label) {
     this.closePopover();
-    showMenu(items, at, { root: this.root, label, held: this.touchDevice && !(at instanceof Element) });
+    showMenu(items, at, { root: this.root, label, ...this.touchMenu(at) });
   }
 
   /* ---------------------------------------------------- 笔具盘 */

@@ -104,6 +104,7 @@ export class PictureTool {
   }
 
   build() {
+    // 选中图片时才放进页面
     this.layer = el("div", { class: "lasso-layer picture-layer" });
     this.look = new PictureLook(this.layer, this.desk);
     this.box = new SelectionFrame(this.layer, this.desk);
@@ -126,8 +127,7 @@ export class PictureTool {
       this.chooser.value = ""; // 同一张再选一次也要有反应
       this.place(files, this.chooseAt);
     });
-    this.layer.append(this.chooser);
-    this.ui.root.prepend(this.layer);
+    this.ui.root.prepend(this.chooser);
   }
 
   canEdit() {
@@ -816,8 +816,10 @@ export class PictureTool {
       this.look.showGuides([], pageBox({ x: 0, y: 0, w: 0, h: 0 }));
       this.box.hide();
       this.bar.hide();
+      this.layer.remove();
       return;
     }
+    if (!this.layer.isConnected) this.ui.root.prepend(this.layer);
     const box = this.onScreen(pictureBox(stroke));
     this.look.showCrop(crop ? box : null);
     if (crop) this.box.hide();

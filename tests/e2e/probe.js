@@ -351,7 +351,23 @@
   /** 文档板每一页的位置：``{ x, y }``，从上到下。 */
   const sheets = () => whiteboard.state.layers.filter((layer) => layer.sheet).map(({ x, y }) => ({ x, y }));
 
+  /** 第 ``number`` 页（从 1 数）在窗口上的 [左, 上, 右, 下]。 */
+  function pageOnScreen(number) {
+    const page = whiteboard.state.layers.filter((layer) => layer.sheet)[number - 1];
+    return [...toWindow(page.x, page.y), ...toWindow(page.x + page.width, page.y + (page.height || page.width))];
+  }
+
+  /** 第 ``number`` 页和下一页中间的那一点（白板坐标）。 */
+  function betweenPages(number) {
+    const pages = whiteboard.state.layers.filter((layer) => layer.sheet);
+    const [page, next] = [pages[number - 1], pages[number]];
+    return [page.x + page.width / 2, (page.y + (page.height || page.width) + next.y) / 2];
+  }
+
   const strokeCount = () => whiteboard.state.strokes.length;
+
+  /** 板上的图片，按放上去的先后：编号和用的是哪个文件。 */
+  const pictures = () => whiteboard.state.strokes.filter((s) => s.tool === "image").map(({ id, src }) => ({ id, src }));
 
   /** 每一笔的编号和起点，和上下顺序无关：两台设备逐个比。 */
   const strokePlaces = () =>
@@ -746,7 +762,7 @@
     ...{ online, offline, joined, allSent, unsentTexts, savedHeld, savedUnsent, savedStrokes, closeStore, viewerStatus, received, stayLocal, delayAcks },
     ...{ loseConnection, cutOff, reconnect, askAgain, loseReceipts, holdReceipts, deliverHeld, receiptsHeld, watchLive, liveBoards, breakNext, breakHeld, messagesHeld },
     ...{ board, setPaper, pageCount, inkPages, toldBoard, openBoard, chooseBoard, purgeBoard, boards, folders },
-    ...{ strokes, strokeFields, sheets, strokeCount, strokePlaces, strokeStart, putStrokes, addStrokes, putPicture, putPictureFile, giveUpUploadsAfter, editPicture, removeStrokes, shiftStrokes, recolor, undo, redo, clearBoard },
+    ...{ strokes, strokeFields, sheets, pageOnScreen, betweenPages, strokeCount, pictures, strokePlaces, strokeStart, putStrokes, addStrokes, putPicture, putPictureFile, giveUpUploadsAfter, editPicture, removeStrokes, shiftStrokes, recolor, undo, redo, clearBoard },
     ...{ band, mask, maskChains, maskSizes, raster, render },
     ...{ textBoxes, changeTexts, holdTyping, watchSync, textsOnSync },
     ...{ texts, textRows, textOnScreen, watchTexts, textsSeen, bodySizesKnown, nearbyTextKnown, hideTexts, missingTexts },

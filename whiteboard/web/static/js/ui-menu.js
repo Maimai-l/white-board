@@ -17,6 +17,8 @@ import { el } from "/inksync/util.js";
 // 手指长按的菜单离按的地方多远、上沿比它高多少（035 的设计稿）
 const HELD_GAP = 32;
 const HELD_RISE = 62;
+// 离窗口的边、离常驻的条多远
+const EDGE = 8;
 
 let open = null;
 
@@ -120,27 +122,38 @@ function place(panel, at, { flipX = null, avoid = null } = {}) {
   panel.style.top = `${Math.max(8, y)}px`;
 }
 
-/** 手指按着的地方画一个圈，菜单开在它旁边，不被手指挡住；两边都放不下就开在上面或者下面。 */
-function placeHeld(panel, at, layer) {
+const clear = (left, top, width, height, walls) =>
+  !walls.some((box) => left < box.right + EDGE && left + width > box.left - EDGE && top < box.bottom + EDGE && top + height > box.top - EDGE);
+
+/**
+ * 手指按着的地方画一个圈，菜单开在它右边，不被手指挡住；右边放不下放左边，再放不下开在下面或者上面。上下挪到不碰
+ * ``walls``（笔具盘、角上的按钮，窗口坐标的框）为止。
+ */
+function placeHeld(panel, at, layer, walls) {
   layer.prepend(el("span", { class: "menu-spot", "aria-hidden": "true", style: { left: `${at.x}px`, top: `${at.y}px` } }));
-  const width = panel.offsetWidth;
-  const height = panel.offsetHeight;
-  const beside = [at.x + HELD_GAP, at.x - HELD_GAP - width].find((x) => x >= 8 && x + width <= innerWidth - 8);
-  if (beside !== undefined) {
-    place(panel, { x: beside, y: at.y - HELD_RISE });
-    return;
-  }
-  const below = at.y + HELD_GAP + height <= innerHeight - 8;
-  place(panel, { x: at.x - width / 2, y: below ? at.y + HELD_GAP : at.y - HELD_GAP - height });
+  const [width, height] = [panel.offsetWidth, panel.offsetHeight];
+  const middle = Math.max(EDGE, Math.min(at.x - width / 2, innerWidth - EDGE - width));
+  const lowest = innerHeight - EDGE - height;
+  const ends = [EDGE, lowest, ...walls.flatMap((box) => [box.top - EDGE - height, box.bottom + EDGE])];
+  const spots = [
+    ...[at.x + HELD_GAP, at.x - HELD_GAP - width].flatMap((x) => {
+      const best = Math.max(EDGE, Math.min(at.y - HELD_RISE, lowest));
+      return [best, ...ends.sort((a, b) => Math.abs(a - best) - Math.abs(b - best))].map((y) => ({ x, y }));
+    }),
+    { x: middle, y: at.y + HELD_GAP },
+    { x: middle, y: at.y - HELD_GAP - height },
+  ];
+  const fits = ({ x, y }) => x >= EDGE && x + width <= innerWidth - EDGE && y >= EDGE && y <= lowest && clear(x, y, width, height, walls);
+  place(panel, spots.find(fits) || { x: middle, y: at.y + HELD_GAP });
 }
 
 /**
  * 弹出菜单。返回关掉它的函数。``at`` 是元素时，菜单开在它下面、左边对齐；
  * 下面放不下就开在上面（工具栏上的按钮）。``keepFocus``：点菜单时焦点留在原处（正在打的字不结束）。
  * ``toggle``：菜单开着时再点一次那个按钮就收起（Mac 顶栏和选项条）。``held``：手指长按出来的，按的地方有个圈，每项
- * 右边有图标。
+ * 右边有图标。``walls``：不能压住的几块（窗口坐标的框，ui-common.js 的 chromeBoxes）。
  */
-export function showMenu(items, at, { root = document.body, label = "", className = "", align = "left", avoid = null, keepFocus = false, toggle = false, held = false } = {}) {
+export function showMenu(items, at, { root = document.body, label = "", className = "", align = "left", avoid = null, keepFocus = false, toggle = false, held = false, walls = [] } = {}) {
   if (toggle && open && open.anchor === at) {
     closeMenu();
     return () => {};
@@ -160,7 +173,7 @@ export function showMenu(items, at, { root = document.body, label = "", classNam
   if (at instanceof Element) {
     const box = at.getBoundingClientRect();
     const below = box.bottom + 6;
-    const fitsBelow = below + panel.offsetHeight < innerHeight - 8;
+    const fitsBelow = below + panel.offsetHeight < innerHeight - 8 && clear(box.left, below, panel.offsetWidth, panel.offsetHeight, walls);
     // 左对齐（默认）、居中（缩放的百分比）或右对齐
     const x =
       align === "center" ? box.left + box.width / 2 - panel.offsetWidth / 2 : align === "right" ? box.right - panel.offsetWidth : box.left;
@@ -174,7 +187,7 @@ export function showMenu(items, at, { root = document.body, label = "", classNam
       panel.style.transformOrigin = `${origin}px ${fitsBelow ? "top" : "bottom"}`;
     } else if (!fitsBelow) panel.style.transformOrigin = "bottom left";
   } else if (held) {
-    placeHeld(panel, at, layer);
+    placeHeld(panel, at, layer, walls);
   } else {
     place(panel, at);
   }

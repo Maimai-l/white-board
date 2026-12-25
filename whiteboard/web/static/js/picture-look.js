@@ -74,7 +74,9 @@ export class PictureLook {
     const from = (value, low, high) => Math.min(Math.max(value, low), high);
     const [left, right] = [from(span.x0, 0, innerWidth), from(span.x1, 0, innerWidth)];
     const [top, bottom] = [from(span.y0, 0, innerHeight), from(span.y1, 0, innerHeight)];
-    const d = lines.map(({ x, y }) => (x !== undefined ? line([[x, top], [x, bottom]]) : line([[left, y], [right, y]]))).join("");
+    // 落在像素正中，一条线就是一个像素宽，不会糊成淡淡的两个
+    const crisp = (value) => Math.floor(value) + 0.5;
+    const d = lines.map(({ x, y }) => (x !== undefined ? line([[crisp(x), top], [crisp(x), bottom]]) : line([[left, crisp(y)], [right, crisp(y)]]))).join("");
     this.guides.setAttribute("d", d);
   }
 
