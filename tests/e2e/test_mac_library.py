@@ -16,6 +16,7 @@ from whiteboard import titlebar
 
 from e2e.screen import shot
 from e2e.support import LIBRARY, MENU, board_menu, folder_row, gone, menu_pick, open_gallery, prepare, wait_online
+from e2e.ui_check import still
 
 QUIET = "() => document.getAnimations().every((a) => a.playState !== 'running')"
 ZONE = "Asia/Shanghai"
@@ -556,6 +557,24 @@ def test_many_folders_go_into_a_submenu(browser, make_server):
 
 
 # ------------------------------------------------------------------- 回收站、空的、确认框
+
+
+def test_a_submenu_opened_at_once_sits_beside_its_row(browser, make_server):
+    """右键菜单还在展开就指到「移到文件夹」：子菜单开在它展开完以后的那一行旁边。"""
+    names = tuple(f"第{n:02d}章" for n in range(1, 13))
+    mac = library(browser, make_server(prepare=seeded(BOARDS[:1], folders=names)))
+    mac.add_style_tag(content=".menu { animation-duration: 1.5s !important; animation-timing-function: linear !important; }")
+    board_menu(mac)
+    row = mac.locator(f'{MENU} button:has-text("移到文件夹")')
+    box = row.bounding_box()
+    mac.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    child = mac.locator('.menu[data-depth="1"]')
+    child.wait_for()
+    assert mac.evaluate("() => document.getAnimations().some((a) => a.animationName === 'menu-in')"), "菜单已经展开完了，没有测到"
+    still(mac)
+    row, child = row.bounding_box(), child.bounding_box()
+    assert abs(child["x"] - (row["x"] + row["width"] - 4)) < 0.6
+    assert abs(child["y"] - (row["y"] - 5)) < 0.6
 
 
 def test_the_trash_has_its_note_and_button_above_the_boards(browser, make_server):
