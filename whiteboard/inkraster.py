@@ -15,7 +15,7 @@ import io
 import math
 from typing import Any, Dict, List, Sequence, Tuple
 
-from . import docproc, inkpdf, textpdf
+from . import contentkinds, docproc, inkpdf
 
 # 一次交给 pdfium 画的区域最大多少像素：再大就分块，免得一张位图吃掉几百 MB 内存
 MAX_TILE_PIXELS = 16_000_000
@@ -46,24 +46,10 @@ def _ink_pdf(ink: "inkpdf.Ink", width: float, height: float) -> bytes:
 
 
 def _ink_bounds(strokes, origin, scale) -> Tuple[float, float, float, float]:
-    """这些笔画在画布上的范围（像素）：中心线的包围盒往外放一个笔宽，圆头和压感都框得住。"""
+    """这些笔画在画布上的范围（像素）。"""
     ox, oy = origin
-    x0 = y0 = math.inf
-    x1 = y1 = -math.inf
-    for stroke in strokes:
-        if textpdf.is_text(stroke):
-            tx0, ty0, tx1, ty1 = textpdf.bbox(stroke)
-            fs = textpdf.font_size(stroke)  # 斜体、仿粗体和外伸的字形可能出框一点
-            x0, x1 = min(x0, tx0 - fs), max(x1, tx1 + fs)
-            y0, y1 = min(y0, ty0 - fs), max(y1, ty1 + fs)
-            continue
-        pad = float(stroke.get("w", 3.0))
-        points = inkpdf.points_of(stroke)
-        xs = [p[0] for p in points]
-        ys = [p[1] for p in points]
-        x0, x1 = min(x0, min(xs) - pad), max(x1, max(xs) + pad)
-        y0, y1 = min(y0, min(ys) - pad), max(y1, max(ys) + pad)
-    return (x0 - ox) * scale, (y0 - oy) * scale, (x1 - ox) * scale, (y1 - oy) * scale
+    x0, y0, x1, y1 = zip(*(contentkinds.export_of(stroke).bounds(stroke) for stroke in strokes))
+    return (min(x0) - ox) * scale, (min(y0) - oy) * scale, (max(x1) - ox) * scale, (max(y1) - oy) * scale
 
 
 def _render_ink(strokes, left: int, top: int, width: int, height: int, origin, scale, dark: bool = False):
@@ -94,7 +80,7 @@ def paint_strokes(
     白板坐标 ``(x, y)`` 落在画布的 ``((x - ox) * scale, (y - oy) * scale)``；
     画布之外的部分直接裁掉。笔画之间的先后、半透明叠加和 PDF 导出里一样。
     """
-    strokes = [stroke for stroke in strokes if inkpdf.points_of(stroke) or textpdf.is_text(stroke)]
+    strokes = [stroke for stroke in contentkinds.without_unknown(strokes) if inkpdf.points_of(stroke)]
     # 荧光笔要和底下的画面混色，墨迹单独画成一张图之后就看不到底下了，所以挨着的、同一种颜色的荧光笔
     # 自成一组，一组一组地叠
     for marker, group in _groups(strokes):
@@ -125,16 +111,9 @@ def _groups(strokes) -> List[Tuple[Any, List[Dict[str, Any]]]]:
 
 
 def _box(stroke) -> Tuple[float, float, float, float]:
-    """一笔最多画到哪里（白板坐标）：每边多算一个单位，边缘的半透明像素也不会碰到。"""
-    if textpdf.is_text(stroke):
-        return _ink_bounds([stroke], (0.0, 0.0), 1.0)
-    points = inkpdf.points_of(stroke)
-    half = float(stroke.get("w", 3.0)) / 2
-    across = half
-    if stroke.get("tool") == "highlighter" and not inkpdf.drawn_shape(points)[1]:
-        across = half * inkpdf.NIB_THICKNESS  # 荧光笔的笔尖是竖的
-    xs, ys = [p[0] for p in points], [p[1] for p in points]
-    return min(xs) - across - 1, min(ys) - half - 1, max(xs) + across + 1, max(ys) + half + 1
+    """一笔最多画到哪里（白板坐标），看它和别的挨不挨着用。"""
+    export = contentkinds.export_of(stroke)
+    return (export.tight or export.bounds)(stroke)
 
 
 def _paint_group(canvas, strokes, origin, scale, dark: bool, highlighter: bool) -> None:

@@ -8,7 +8,7 @@
 //
 // 形状在世界坐标里生成并缓存成 Path2D，缩放和平移时直接复用。
 
-import { drawText, isText, textBBox } from "./text.js";
+import { kindOf } from "./kinds.js";
 import { TAU, clamp } from "./util.js";
 
 export const TOOLS = {
@@ -576,9 +576,13 @@ export function strokePaths(stroke) {
   return stroke._path;
 }
 
+/** 外框（世界坐标）。算好的缓存在这一笔上，改了内容要 clearStrokeCache。 */
 export function strokeBBox(stroke) {
-  if (stroke._bbox) return stroke._bbox;
-  if (isText(stroke)) return (stroke._bbox = textBBox(stroke));
+  return stroke._bbox || (stroke._bbox = kindOf(stroke).box(stroke));
+}
+
+/** 笔迹的外框。 */
+export function inkBox(stroke) {
   // 直接用轮廓点算：二次贝塞尔回路落在轮廓点的凸包里，所以轮廓点的包围盒一定
   // 框得住墨迹。以前是「中心线包围盒外扩一个最大半径」，那是个偏大的估计。
   const pts = stroke.tool === "highlighter" ? strokeSweep(stroke).flat(2) : strokeOutline(stroke);
@@ -604,17 +608,19 @@ export function strokeBBox(stroke) {
     const r = strokeRadius(stroke.tool, stroke.w, flat[i]);
     if (r > maxR) maxR = r;
   }
-  const bbox = { x0, y0, x1, y1, r: maxR };
-  stroke._bbox = bbox;
-  return bbox;
+  return { x0, y0, x1, y1, r: maxR };
 }
 
 /**
- * 画一条笔画。遮罩不在这里处理——擦掉的地方由 renderer.js 在这一笔画完之后
+ * 画一笔。遮罩不在这里处理——擦掉的地方由 renderer.js 在这一笔画完之后
  * 把背景重新画回去，见 paintStrokes。``blend``：荧光笔怎么混色，见 inkBlend。
  */
 export function drawStroke(ctx, stroke, blend = "darken") {
-  if (isText(stroke)) return drawText(ctx, stroke);
+  kindOf(stroke).draw(ctx, stroke, blend);
+}
+
+/** 画一笔笔迹。 */
+export function drawInk(ctx, stroke, blend) {
   ctx.save();
   ctx.fillStyle = stroke.color;
   if (stroke.tool === "highlighter") {
@@ -654,13 +660,20 @@ export function maskCovers(stroke, x, y) {
 }
 
 /**
- * 橡皮擦命中判定：整笔擦除，判定用点到线段的距离。
+ * 橡皮擦命中判定（整笔擦除）。橡皮擦不掉的（文字框）总是 false：删字用文字框自己的删除。
+ */
+export function strokeHit(stroke, x, y, radius) {
+  const { erase } = kindOf(stroke);
+  return !!erase && erase(stroke, x, y, radius);
+}
+
+/**
+ * 橡皮碰没碰到一笔笔迹，判定用点到线段的距离。
  *
  * 点在已经被啃掉的地方不算命中——那里看着是空的，点下去却删掉一整条笔画
  * 会很突兀。
  */
-export function strokeHit(stroke, x, y, radius) {
-  if (isText(stroke)) return false; // 橡皮不擦文字框：删字用文字框自己的删除
+export function inkHit(stroke, x, y, radius) {
   if (stroke.m && stroke.m.length && maskCovers(stroke, x, y)) return false;
   const bbox = strokeBBox(stroke);
   if (x < bbox.x0 - radius || x > bbox.x1 + radius) return false;
@@ -705,7 +718,7 @@ export function strokeHit(stroke, x, y, radius) {
  * 那一类要靠遮罩，见 docs/format.md。
  */
 export function splitStroke(stroke, x0, y0, x1, y1, radius) {
-  if (isText(stroke)) return null;
+  if (!kindOf(stroke).erase) return null;
   const flat = stroke.p;
   const count = Math.floor(flat.length / 3);
   if (count < 1) return null;
@@ -890,7 +903,7 @@ function nibNear(stroke, count, x0, y0, x1, y1) {
 }
 
 /**
- * 这一下橡皮有没有碰到这条笔画的墨迹。
+ * 这一下橡皮有没有碰到这条笔画的墨迹。橡皮擦不掉的（文字框）总是没有。
  *
  * 像素橡皮只有一种处理方式：记进遮罩。曾经按「橡皮半径是否不小于笔画半宽」
  * 分成「切断」和「啃」两种走法，那是错的——压感沿笔画变化，局部半宽跟着变，
@@ -902,6 +915,7 @@ function nibNear(stroke, count, x0, y0, x1, y1) {
  * 两段各自还带着自己的遮罩。
  */
 export function eraseKind(stroke, x0, y0, x1, y1, radius) {
+  if (!kindOf(stroke).erase) return null; // 擦不掉的不记：记了会把后来挪到它下面的笔迹挖掉一块
   const bbox = strokeBBox(stroke);
   if (Math.max(x0, x1) + radius < bbox.x0 || Math.min(x0, x1) - radius > bbox.x1) return null;
   if (Math.max(y0, y1) + radius < bbox.y0 || Math.min(y0, y1) - radius > bbox.y1) return null;

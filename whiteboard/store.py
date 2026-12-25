@@ -30,7 +30,7 @@ from inksync.storage import (  # noqa: F401 - 白板应用和测试沿用这些�
     atomic_write,
 )
 
-from . import models
+from . import contentkinds, models  # noqa: F401 - 打开白板之前要把各种内容都登记好
 
 log = logging.getLogger(__name__)
 

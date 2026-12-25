@@ -116,12 +116,17 @@ def _mask_rows(chains: Any) -> Optional[List[Any]]:
     return [value for chain in chains for value in chain[2::2]]
 
 
+def is_mask(chains: Any) -> bool:
+    """能跟着挪的遮罩。不认识的内容（kinds.py）的 ``m`` 不一定是遮罩，不像的不动。"""
+    rows = _mask_rows(chains)
+    return bool(rows) and _span(rows) is not None
+
+
 def _shift(stroke: Any, dy: float) -> Any:
     if not dy:
         return stroke
     out = {**stroke, "p": [v + dy if i % 3 == 1 else v for i, v in enumerate(stroke["p"])]}
-    rows = _mask_rows(stroke.get("m"))
-    if rows and _span(rows):
+    if is_mask(stroke.get("m")):
         out["m"] = _shift_mask(stroke["m"], dy)
     return out
 

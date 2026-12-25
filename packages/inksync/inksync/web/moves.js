@@ -52,10 +52,14 @@ const rowsOf = (stroke) => span(stroke.p.filter((_, i) => i % 3 === 1));
 const middle = ([low, high]) => (low + high) / 2;
 const shiftMask = (chains, dy) => chains.map((chain) => chain.map((v, i) => (i && i % 2 === 0 ? v + dy : v)));
 
+/** 不认识的内容（kinds.js）的 m 不一定是遮罩：不像的不动。 */
+const isMask = (m) => Array.isArray(m) && m.length > 0
+  && m.every((chain) => Array.isArray(chain) && chain.every((value) => typeof value === "number"));
+
 function shift(stroke, dy) {
   if (!dy) return stroke;
   const out = { ...stroke, p: stroke.p.map((v, i) => (i % 3 === 1 ? v + dy : v)) };
-  if (stroke.m && stroke.m.length) out.m = shiftMask(stroke.m, dy);
+  if (isMask(stroke.m)) out.m = shiftMask(stroke.m, dy);
   return out;
 }
 

@@ -13,6 +13,7 @@ from __future__ import annotations
 import copy
 from typing import Any, Dict, List, Tuple
 
+from inksync import moves
 from inksync.models import MAX_COORD
 
 from . import docs, models
@@ -48,7 +49,7 @@ def _shift(stroke: Dict[str, Any], dy: float) -> Dict[str, Any]:
     for index in range(1, len(points), 3):
         points[index] = round(points[index] + dy, 3)
     moved["p"] = points
-    if stroke.get("m"):
+    if moves.is_mask(stroke.get("m")):
         chains = []
         for chain in stroke["m"]:
             chain = list(chain)

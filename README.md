@@ -725,6 +725,7 @@ packages/inksync/   sync component, installable on its own (interface in its REA
     policy.py   Principal, Policy, creation rate limits
     codec.py    quantization, delta coding and varint packing for points
     models.py   metadata v2, validation of strokes and operations
+    kinds.py    kinds of content (ink, text): checking and saved fields
     netinfo.py  .local host name, LAN addresses, Bonjour registration
     web/        the pad's front end (native ES modules, no build step)
       inkpad.js                    public entry point createInkPad
@@ -737,6 +738,8 @@ packages/inksync/   sync component, installable on its own (interface in its REA
       shape.js, shape-fit.js,      shape recognition: the pause and straight
         input-shape.js             lines; fitting the other shapes; when to
                                    judge, dragging, joining arrows
+      kinds.js                     kinds of content (ink, text): how each is drawn,
+                                   moved, erased and sent
       stroke.js, boardstate.js,    geometry, ordering and spatial index,
         renderer.js, layers.js,    rendering, image layers,
         net.js, cache.js, ...      sync, local cache, export
@@ -767,6 +770,7 @@ whiteboard/
   pagecontent.py  what a PDF page leaves unfinished, so that ink can follow it
   emoji.py      draws color emoji for exports, on a Mac
   textpdf.py    text boxes as selectable text in PDFs
+  contentkinds.py  kinds of content: how each is exported; new kinds register here
   inkraster.py  ink drawn into images (PNG export, image documents)
   pagination.py automatic page frames for export
   export.py     paged export: selected pages as PDF, a ZIP of PNG files or one PNG

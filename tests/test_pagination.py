@@ -1,6 +1,8 @@
 """导出分页（whiteboard/pagination.py）和导出参数（whiteboard/export.py）的白盒测试。"""
 
+import math
 import random
+import signal
 
 import pytest
 
@@ -286,3 +288,78 @@ def test_auto_pages_on_an_infinite_board_flows_top_to_bottom():
     strokes = [{"p": [x, y, 0.5, x + 300, y + 20, 0.5]} for x, y in ((0, 0), (0, 3000))]
     pages = pg.auto_pages({"canvas": {"mode": "infinite"}}, strokes, "content")
     assert len(pages) == 2 and pages[0]["y"] < pages[1]["y"]
+
+
+# ------------------------------------------------- 不管输入是什么都会结束
+
+
+@pytest.fixture
+def ends():
+    """5 秒内没有返回就算没完没了。"""
+
+    def late(_signum, _frame):
+        raise AssertionError("分页一直没有结束")
+
+    before = signal.signal(signal.SIGALRM, late)
+    signal.setitimer(signal.ITIMER_REAL, 5)
+    yield
+    signal.setitimer(signal.ITIMER_REAL, 0)
+    signal.signal(signal.SIGALRM, before)
+
+
+ODD_BOXES = [
+    [(-1e20, -1e20, 1e20, 1e20)],
+    [(0, 0, 1e308, 1e308), word(0, 0)],
+    [(-1e308, -1e308, 1e308, 1e308)],
+    [(0, 0, 10, 1e15)],
+    [word(0, 1e17), word(0, 1e17 + 4096)],
+    [(-math.inf, -math.inf, math.inf, math.inf)],
+    [(math.nan, math.nan, math.nan, math.nan), word(0, 0)],
+]
+
+
+@pytest.mark.parametrize("boxes", ODD_BOXES)
+@pytest.mark.parametrize("paper", ["content", "a4"])
+def test_the_pages_of_a_canvas_always_come_to_an_end(boxes, paper, ends):
+    assert len(pg.flow_pages(boxes, paper)) <= pg.MAX_PAGES
+
+
+@pytest.mark.parametrize("boxes", ODD_BOXES)
+def test_the_pages_of_a_note_always_come_to_an_end(boxes, ends):
+    assert len(pg.column_pages(800, boxes)) <= pg.MAX_PAGES
+
+
+def test_what_is_beyond_the_page_limit_goes_on_the_last_page(monkeypatch):
+    boxes = [word(0, 2000 * i) for i in range(12)]
+    assert len(pg.flow_pages(boxes)) == 12
+    monkeypatch.setattr(pg, "MAX_PAGES", 5)
+    for pages in (pg.flow_pages(boxes), pg.column_pages(800, boxes)):
+        assert len(pages) == 5
+        assert all(any(inside(box, page) for page in pages) for box in boxes[-3:])
+
+
+@pytest.mark.parametrize("width", [300, 1e20, 1e308])
+@pytest.mark.parametrize("mode", ["infinite", "column", "fixed"])
+def test_a_kind_this_version_does_not_know_is_as_large_as_the_page_shows_it(width, mode, ends):
+    """屏幕上它的外框只看 p。w 在那一种里不一定是笔宽。"""
+    line = {"id": "a", "tool": "pen", "w": 4, "p": [0, 0, 0.5, 200, 0, 0.5]}
+    photo = {"id": "b", "tool": "photo", "src": "x", "p": [20, 40, 0, 120, 90, 0]}
+    meta = {"canvas": {"mode": mode, "width": 800, "height": 1000}}
+    assert pg.stroke_box({**photo, "w": width}) == (20, 40, 120, 90)
+    alike = [line, {**photo, "w": width}], [line, {**line, "id": "b", "w": 0.6, "p": [20.3, 40.3, 0, 119.7, 89.7, 0]}]
+    for paper in ("content", "a4"):
+        assert pg.auto_pages(meta, alike[0], paper) == pg.auto_pages(meta, alike[1], paper)
+    assert pg.whole_page(meta, alike[0]) == pg.whole_page(meta, alike[1])
+
+
+def test_content_with_a_single_point_still_has_a_page():
+    dot = {"id": "b", "tool": "photo", "src": "x", "w": 1, "p": [20, 40, 0]}
+    page = pg.whole_page({}, [dot])
+    assert page["w"] >= 1 and page["h"] >= 1 and pg.placement(page)[0] > 0
+
+
+@pytest.mark.parametrize("far", [1e17, 1e308])
+def test_a_stroke_absurdly_far_away_still_gives_pages(far, ends):
+    strokes = [{"id": "a", "tool": "pen", "w": 4, "p": [-far, -far, 0.5, far, far, 0.5]}]
+    for page in [pg.whole_page({}, strokes), *pg.auto_pages({}, strokes, "content")]:
+        assert all(math.isfinite(page[key]) for key in ("x", "y", "w", "h"))

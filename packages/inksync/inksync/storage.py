@@ -42,12 +42,12 @@ from pathlib import Path
 from stat import S_ISREG
 from typing import Any, Callable, Deque, Dict, Iterable, List, NamedTuple, Optional, Sequence, Set, Tuple
 
-from . import codec, dirlock, models, reconcile, tempfiles
+from . import codec, dirlock, kinds, models, reconcile, tempfiles
 
 log = logging.getLogger(__name__)
 
-# 能读的最高版本。没有文字框的白板仍然写成 2，旧版应用照常打开；有文字框的写成 3，
-# 旧版应用把它当成「更新的版本写的」只读打开，不会把文字框当成笔画存坏。
+# inksync 自己能读的最高版本。每种内容登记了有它的白板写成几版（kinds.py 的 file_version）：只有笔迹的写成 2，
+# 旧版应用照常打开；有文字框的写成 3，旧版应用把它当成「更新的版本写的」只读打开，不会把文字框当成笔画存坏。
 FILE_VERSION = 3
 BASE_FILE_VERSION = 2
 BOARD_SUFFIX = ".wbz"
@@ -279,9 +279,42 @@ def _safe_id(board_id: str) -> str:
     return safe
 
 
+def _newest() -> int:
+    """能读的最高版本，算上另外登记的内容种类。"""
+    return max(FILE_VERSION, *(kind.file_version or 0 for kind in kinds.registered()))
+
+
+def _version_for(strokes: List[Dict[str, Any]]) -> int:
+    """有这些内容的白板写成几版。"""
+    versions = {kinds.of(stroke).file_version for stroke in strokes}
+    if None in versions:
+        return _newest() + 1  # 有不认识的内容：写成更新的版本，旧版应用照样只读打开，不会把它存成钢笔
+    return max(versions, default=BASE_FILE_VERSION)
+
+
 def _is_newer(version: Any) -> bool:
     """文件是更新版本的程序写的，里面可能有这一版不认识的字段。"""
-    return not isinstance(version, int) or version > FILE_VERSION
+    return not isinstance(version, int) or version > _newest()
+
+
+def _packed(stroke: Dict[str, Any], index: int) -> Dict[str, Any]:
+    """一笔存进文件的样子：每一种都有的几项，加上它那一种自己的（空的不写）。"""
+    packed = {
+        "id": stroke["id"],
+        "tool": stroke["tool"],
+        "color": stroke["color"],
+        "w": stroke["w"],
+        "n": stroke.get("n", index),
+        "dev": stroke.get("dev", ""),
+        "p": codec.encode_points_b64(stroke["p"]),
+    }
+    fields = kinds.of(stroke).fields
+    if fields is None:
+        return {**stroke, **packed}
+    for key in (*fields, *models.COMMON):
+        if key not in packed and stroke.get(key) not in (None, 0, []):
+            packed[key] = stroke[key]
+    return packed
 
 
 def outside_name(name: str, changed: float) -> str:
@@ -1076,8 +1109,8 @@ class FileStorage:
     def _decode(self, board_id: str, payload: Dict[str, Any]) -> Loaded:
         problem: Optional[Dict[str, Any]] = None
         version = payload.get("v", 1)
-        if not isinstance(version, int) or isinstance(version, bool) or version > FILE_VERSION:
-            log.warning("白板 %s 由更新的版本写入（v=%r，本版 %d）", board_id, version, FILE_VERSION)
+        if _is_newer(version) or isinstance(version, bool):
+            log.warning("白板 %s 由更新的版本写入（v=%r，本版 %d）", board_id, version, _newest())
             problem = {"reason": "newer", "version": version}
 
         raw_meta = payload.get("meta") if isinstance(payload.get("meta"), dict) else {}
@@ -1209,23 +1242,9 @@ class FileStorage:
     @staticmethod
     def _payload(meta: Dict[str, Any], strokes: List[Dict[str, Any]]) -> Dict[str, Any]:
         return {
-            "v": FILE_VERSION if models.has_text(strokes) else BASE_FILE_VERSION,
+            "v": _version_for(strokes),
             "meta": meta,
-            "strokes": [
-                {
-                    "id": s["id"],
-                    "tool": s["tool"],
-                    "color": s["color"],
-                    "w": s["w"],
-                    "n": s.get("n", i),
-                    "dev": s.get("dev", ""),
-                    "p": codec.encode_points_b64(s["p"]),
-                    **({"cut": s["cut"]} if s.get("cut") else {}),
-                    **({"m": s["m"]} if s.get("m") else {}),
-                    **({key: s[key] for key in ("x", "fs", "lh", "b", "br", "aw") if key in s}),
-                }
-                for i, s in enumerate(strokes)
-            ],
+            "strokes": [_packed(s, i) for i, s in enumerate(strokes)],
         }
 
     def write_file(
@@ -1376,7 +1395,7 @@ class FileStorage:
         raw_meta, versions = payload.get("meta"), (old.get("v"), payload.get("v"))
         if not isinstance(raw_meta, dict) or {**raw_meta, "updated": None} != kept.source:
             return False
-        if not all(isinstance(v, int) and BASE_FILE_VERSION <= v <= FILE_VERSION for v in versions):
+        if not all(isinstance(v, int) and BASE_FILE_VERSION <= v <= _newest() for v in versions):
             return False
         strokes = reconcile.merge_strokes(old.get("strokes"), payload.get("strokes"))
         if strokes is None or ((ours or kept.ours) and not _has_all({**old, "strokes": strokes}, old)):
@@ -1599,15 +1618,30 @@ class FileStorage:
             if board_id in self._gone or self._mtimes.get(board_id):
                 raise OSError(errno.ENOENT, f"白板 {board_id} 的文件不在，不能解锁")
             return None
+        before = sorted((self.root / "backups" / "locked").glob(f"{path.stem}-*{BOARD_SUFFIX}"))
         target = self._backup_path(path)
         _copy_whole(path, target)
+        data = target.read_bytes()
         if doubt is not None:
-            if _digest(target.read_bytes()) != doubt.stamp.digest:
+            if _digest(data) != doubt.stamp.digest:
                 target.unlink(missing_ok=True)
                 raise OSError(errno.EBUSY, f"白板 {board_id} 的文件变了，重新读过再说")
             with self._files:
                 self._seen[board_id] = doubt.stamp  # 备份的就是当时没读全的那份，可以换掉了
+        for copy in before:
+            if copy.stat().st_size == len(data) and copy.read_bytes() == data:
+                target.unlink(missing_ok=True)  # 重启应用之后又解除只读，内容没变：以前备份过
+                return copy
         return target
+
+    def still_unlocked(self, board_id: str, version: Optional[bytes]) -> bool:
+        """刚读出来的就是 ``version`` 那份内容（:meth:`version_of`）。这个进程里解除过它的只读，备份过，不用再问。"""
+        doubt = self._doubt.get(board_id)
+        if version is None or doubt is None or doubt.stamp is None or doubt.stamp.digest != version:
+            return False
+        with self._files:
+            self._seen[board_id] = self._doubt.pop(board_id).stamp
+        return True
 
     def owns(self, path: Path) -> Optional[str]:
         """``path`` 是本存储目录里某块白板自己的文件时返回它的 id，否则返回 None。"""

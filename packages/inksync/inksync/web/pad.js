@@ -39,6 +39,7 @@ import { Renderer } from "./renderer.js";
 import { Viewport } from "./viewport.js";
 import { clearStrokeCache, splitLongStroke, strokeHit } from "./stroke.js";
 import { isText } from "./text.js";
+import { kindOf, sameExtras } from "./kinds.js";
 import { applyStep, mergeBox, sameBox } from "./textmerge.js";
 import { debounce, plainStroke, uid } from "./util.js";
 import { contentBounds } from "./exporter.js";
@@ -60,6 +61,7 @@ const LIFT_LOST = 3000;
 /** 一笔画到板上用的一份：和待发队列、和别的消息不共用遮罩（橡皮会原地改它）。 */
 function shownStroke(stroke) {
   const out = { ...stroke };
+  if (kindOf(out).unknown) return out; // 它的 m 是什么意思不知道，原样留着
   if (out.m && out.m.length) out.m = out.m.map((chain) => chain.slice());
   else delete out.m;
   return out;
@@ -69,11 +71,8 @@ const sameList = (a, b) => a === b || (!!a && !!b && a.length === b.length && a.
 
 /** 两份画出来是不是一样（不看层叠序号）。 */
 function sameStroke(a, b) {
-  if (["tool", "color", "w", "x", "fs", "lh"].some((key) => a[key] !== b[key])) return false;
-  if ((a.cut || 0) !== (b.cut || 0) || !a.aw !== !b.aw) return false;
-  if (!sameList(a.p, b.p) || !sameList(a.b || [], b.b || []) || !sameList(a.br || [], b.br || [])) return false;
-  const [one, two] = [a.m || [], b.m || []];
-  return one.length === two.length && one.every((chain, i) => sameList(chain, two[i]));
+  if (["tool", "color", "w"].some((key) => a[key] !== b[key])) return false;
+  return sameList(a.p, b.p) && sameExtras(a, b);
 }
 
 /** 画布和各层（文档的每一页）摆得一样。 */
@@ -340,10 +339,7 @@ export class InkPad {
       if (cached && cached.meta) {
         this.applyBoard(cached.meta, cached.strokes || [], 0, { fromCache: true });
         this.net.boardId = cached.meta.id;
-        // epoch 对得上才能按序号续传；服务端重启过就会对不上，届时补整块白板。
-        this.net.epoch = cached.epoch || null;
-        this.boardEpoch = cached.opened || cached.epoch || null;
-        this.net.lastSeq = cached.epoch ? cached.seq || 0 : 0;
+        this.resumeFrom(cached);
       }
     }
     const pending = this.target.readonly ? [] : await this.restoreUnsent();
@@ -360,6 +356,17 @@ export class InkPad {
     // 预热：IndexedDB 的第一次写事务最慢，趁还没开始书写先把它跑掉。
     this.cache.set("warmup", Date.now());
     this.net.connect();
+  }
+
+  /**
+   * 从缓存接着：epoch 对得上才能按序号续传；服务端重启过就会对不上，届时补整块白板。别的版本的页面存的也取
+   * 整块：它不认识的字段没有存下来，照着补差量就一直少着。
+   */
+  resumeFrom(cached) {
+    const epoch = (cached.build === BUILD && cached.epoch) || null;
+    this.net.epoch = epoch;
+    this.net.lastSeq = epoch ? cached.seq || 0 : 0;
+    this.boardEpoch = cached.opened || cached.epoch || null;
   }
 
   /**
@@ -1485,9 +1492,7 @@ export class InkPad {
     this.syncHistory();
     if (cached && cached.meta) {
       this.applyBoard(cached.meta, cached.strokes || [], 0, { fromCache: true });
-      this.net.epoch = cached.epoch || null;
-      this.boardEpoch = cached.opened || cached.epoch || null;
-      this.net.lastSeq = cached.epoch ? cached.seq || 0 : 0;
+      this.resumeFrom(cached);
     } else {
       this.net.epoch = this.boardEpoch = null;
       this.net.lastSeq = 0;
@@ -1554,6 +1559,7 @@ export class InkPad {
       strokes: this.state.strokes.map(plainStroke),
       seq: behind ? 0 : this.net.lastSeq,
       epoch: behind ? null : this.net.epoch,
+      build: BUILD, // 哪个版本的页面存的，见 resumeFrom
       opened: this.boardEpoch, // 打开过这块白板的凭据：离线接着写的，连上之后靠它送到
     };
     const built = performance.now();
