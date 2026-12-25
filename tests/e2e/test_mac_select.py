@@ -17,8 +17,8 @@ from e2e.support import open_mac, open_pages, pick_pixel_eraser, wait_strokes
 
 TOOL = '#toolbar [role="radio"][aria-label="{}"]'
 STRIP = "#props"
-OUTLINE = "#ui .lasso-outline"
-DOTS = "#ui .lasso-handle"
+OUTLINE = "#ui .selection-box"
+DOTS = "#ui .selection-dot"
 FRAME = "#ui .text-selection"
 FRAME_DOTS = "#ui .text-selection .text-handle:visible"
 EDITOR = "#ui .text-editor"

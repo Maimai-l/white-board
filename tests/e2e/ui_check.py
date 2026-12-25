@@ -69,6 +69,7 @@ BLOCKS = [
     ".drop-zone-card",
     ".scrubber-bubble",
     ".lasso-menu",
+    ".selection-bar",
     ".text-lock",
     "#rec",
     "#mac-lost",

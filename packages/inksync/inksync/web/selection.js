@@ -10,7 +10,7 @@ export const PICK_FRACTION = 0.5;
 
 /**
  * 算几何用的点列。笔迹就是它自己；文字框这样只存了两个角的，换成整个外框（含往下长出来的部分）的
- * 四角、四边中点和中心，套索圈住框的一半以上才算选中，外框和轮廓也按整个框算。
+ * 四角、四边中点和中心，套索圈住框的一半以上才算选中，外框也按整个框算。
  */
 export function shapeOf(stroke) {
   const kind = kindOf(stroke);
@@ -110,73 +110,4 @@ export function transformStroke(stroke, { dx = 0, dy = 0, scale = 1, ox = 0, oy 
     });
   }
   return next;
-}
-
-// 轮廓最多从这么多个点里求：几千笔的选区每次都把所有点算一遍太慢，均匀抽一部分，轮廓差不出一个笔宽
-const HULL_SAMPLES = 6000;
-// 每个点按笔宽往外扩成这么多个方向上的点，凸包的角就是圆的
-const HULL_DIRS = 8;
-
-/**
- * 一组点的凸包，逆时针（y 朝下时屏幕上看是顺时针也无所谓，只用来画和判断里外）。
- * ``points`` 是 [x0, y0, x1, y1, …]，返回同样的格式。少于三个不同的点时原样返回。
- */
-export function convexHull(points) {
-  const list = [];
-  for (let i = 0; i + 1 < points.length; i += 2) list.push([points[i], points[i + 1]]);
-  list.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  if (list.length < 3) return list.flat();
-  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
-  const lower = [];
-  for (const p of list) {
-    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop();
-    lower.push(p);
-  }
-  const upper = [];
-  for (let i = list.length - 1; i >= 0; i--) {
-    const p = list[i];
-    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop();
-    upper.push(p);
-  }
-  lower.pop();
-  upper.pop();
-  return lower.concat(upper).flat();
-}
-
-/** 把多边形的每个角往外扩 ``pad``（各取 HULL_DIRS 个方向）再求凸包：外面留一圈，角是圆的。 */
-export function padHull(hull, pad) {
-  const out = [];
-  for (let i = 0; i + 1 < hull.length; i += 2) {
-    for (let k = 0; k < HULL_DIRS; k++) {
-      const a = (k / HULL_DIRS) * Math.PI * 2;
-      out.push(hull[i] + Math.cos(a) * pad, hull[i + 1] + Math.sin(a) * pad);
-    }
-  }
-  return convexHull(out);
-}
-
-/**
- * 选中笔画的轮廓（世界坐标的凸包，算上半个笔宽）：套索选中之后那圈虚线就沿着它画。
- * 没有笔画时返回空数组。
- */
-export function selectionHull(strokes) {
-  strokes = strokes.map(shapeOf);
-  let total = 0;
-  for (const stroke of strokes) total += Math.floor((stroke.p || []).length / 3);
-  const step = Math.max(1, Math.ceil(total / HULL_SAMPLES));
-  const points = [];
-  for (const stroke of strokes) {
-    const p = stroke.p || [];
-    const count = Math.floor(p.length / 3);
-    const half = (stroke.w || 0) / 2;
-    for (let i = 0; i < count; i += step) points.push(p[i * 3], p[i * 3 + 1], half);
-    // 每一笔的最后一个点一定要算上，抽样跳过它的话笔画的头会伸出轮廓
-    if (count && (count - 1) % step) points.push(p[(count - 1) * 3], p[(count - 1) * 3 + 1], half);
-  }
-  const hull = convexHull(points.filter((_, i) => i % 3 !== 2));
-  if (!hull.length) return [];
-  // 笔宽：各点按自己的半宽扩出去太费，取最粗那一笔的半宽一起扩，轮廓只会宽一点不会压到笔迹
-  let half = 0;
-  for (let i = 2; i < points.length; i += 3) if (points[i] > half) half = points[i];
-  return half > 0 ? padHull(hull, half) : hull;
 }
