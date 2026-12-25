@@ -286,7 +286,7 @@
 
 | 用途 | 实现 |
 | --- | --- |
-| 屏幕 | `packages/inksync/inksync/web/stroke.js`，调用 `web/vendor/perfect-freehand.js`（1.2.3，改动五处，列在文件开头） |
+| 屏幕 | `packages/inksync/inksync/web/stroke.js`，调用 `web/vendor/perfect-freehand.js`（1.2.3，改动七处，列在文件开头） |
 | 导出 | `whiteboard/inkpdf.py`，调用 `whiteboard/freehand.py`（同一份代码的 Python 移植）；供服务端的 `/api/export/{board_id}` 使用 |
 
 两份实现必须生成完全相同的点。`tests/test_outline_parity.py` 将两者互相比对，并与 `tests/fixtures/outlines/samples.json` 中的样例比对。

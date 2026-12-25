@@ -1,4 +1,4 @@
-// perfect-freehand 1.2.3，改过五处。
+// perfect-freehand 1.2.3，改过七处。
 // https://github.com/steveruizok/perfect-freehand
 //
 // 由官方 npm 包里的 TypeScript 源码（dist/esm/index.mjs.map）去掉类型、接成一个文件，改之前和发布的
@@ -8,7 +8,9 @@
 // 2. 起笔处丢掉的点：里面最重的压感留给起点，点一个点时两头轻、中间重，不然画得太小；
 // 3. 转弯处往两侧撑开的方向是前后两段插值出来的，没有归一，弯越急撑得越短，外侧缺一块；
 // 4. 点一下就抬起、后面的点都落在最粗的那个圆里：画成圆点，不然是半个圆；
-// 5. 选项 ``corner``：前后两段方向的点积比它小就补一个圆，圆后面接着下一段的两侧。默认 0（转过 90° 以上
+// 5. 连着两个急弯：第二个按紧前面那一段的方向画，不然左右两侧对调，笔迹拧成一个结；
+// 6. 长度为 0 的方向不除以 0（坐标大到加 1 都不变时）；
+// 7. 选项 ``corner``：前后两段方向的点积比它小就补一个圆，圆后面接着下一段的两侧。默认 0（转过 90° 以上
 //    才补，后面不接），和原来一样。
 //
 // ``whiteboard/freehand.py`` 是同一份的 Python 移植，导出用，改这里就要改那里，
@@ -254,7 +256,7 @@ function dist2(A, B) {
  * @internal
  */
 function uni(A) {
-    return div(A, len(A));
+    return div(A, len(A) || 1); // 白板改动 6
 }
 /**
  * Dist length from A to B
@@ -744,7 +746,8 @@ export function getStrokeOutlinePoints(points, options = {}) {
             // Considering saving these and drawing them later? So that we can avoid
             // crossing future points.
             // Use mutable operations for the offset calculation
-            perInto(_offset, prevVector);
+            // 白板改动 5：前一个点也是急弯时 prevVector 还停在两个弯之前，两侧会对调
+            perInto(_offset, isPrevPointSharpCorner ? vector : prevVector);
             mulInto(_offset, _offset, radius);
             const step = 1 / CORNER_CAP_SEGMENTS;
             for (let t = 0; t <= 1; t += step) {
@@ -759,7 +762,7 @@ export function getStrokeOutlinePoints(points, options = {}) {
                 tempRightPoint = [_tr[0], _tr[1]];
                 rightPts.push(tempRightPoint);
             }
-            // 白板改动 5：圆画完停在另一侧，下一个点离得远的话这一段会从尖慢慢变粗。先回到下一段的
+            // 白板改动 7：圆画完停在另一侧，下一个点离得远的话这一段会从尖慢慢变粗。先回到下一段的
             // 两侧；各放两次，轮廓连成穿过中点的曲线时才真的经过它
             if (corner && isNextPointSharpCorner) {
                 perInto(_offset, nextVector);

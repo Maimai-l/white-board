@@ -13,7 +13,7 @@ import math
 import pytest
 
 from e2e.screen import shot
-from e2e.support import IPAD_UA, prepare, wait_online, wait_strokes
+from e2e.support import IPAD_UA, draw, pick_pixel_eraser, prepare, wait_online, wait_strokes
 
 NO_MERGED = "delete PointerEvent.prototype.getCoalescedEvents;"
 WRITE = """(points) => {
@@ -107,3 +107,46 @@ def test_a_tick_is_round_at_the_bottom(page):
     middles = [cut[0] for cut in along]
     bends = [abs(a - 2 * b + c) for a, b, c in zip(middles, middles[2:], middles[4:])]
     assert max(bends) < 2, bends
+
+
+def pick_thin(page):
+    """换成细的笔：粗笔的墨宽，偏几个像素也碰得到。"""
+    page.locator('#props [role="radiogroup"][aria-label="粗细"] [role="radio"]').nth(1).click()
+
+
+def ink_on(dark, angle):
+    """写好的 C 在这个方向上，墨的中心在窗口的哪里。"""
+    ray = (math.cos(angle), math.sin(angle))
+    off = across(dark, CX + R * ray[0], CY + R * ray[1], *ray)[0]
+    return CX + (R + off) * ray[0], CY + (R + off) * ray[1]
+
+
+@pytest.mark.webkit
+def test_the_eraser_works_on_the_ink_itself(page):
+    """写得快的弯，墨在采样点连成的折线里面几个像素：橡皮点在墨上，哪里都能擦掉整笔。"""
+    pick_thin(page)
+    for angle in (1.3, 2.4, 3.6, 4.7):
+        page.click('#toolbar button[aria-label="钢笔"]')
+        write(page, arc(0.35))
+        wait_strokes(page, 1)
+        x, y = ink_on(darkness(page), angle)
+        page.click('#toolbar button[aria-label="橡皮擦"]')
+        draw(page, [(x, y), (x + 0.5, y)], pointer_id=3)
+        wait_strokes(page, 0)
+
+
+@pytest.mark.webkit
+def test_the_thinnest_pixel_eraser_bites_along_the_ink(page):
+    """最细的像素橡皮沿着弯描一段：描过的地方墨没了。"""
+    pick_thin(page)
+    write(page, arc(0.35))
+    wait_strokes(page, 1)
+    dark = darkness(page)
+    trail = [ink_on(dark, 2.4 + i / 40) for i in range(25)]
+    before = sum(dark(x, y) for x, y in trail)
+    page.click('#toolbar button[aria-label="橡皮擦"]')
+    pick_pixel_eraser(page)
+    draw(page, trail, pointer_id=4, pressure=0.05)
+    after = darkness(page)
+    assert before > 20
+    assert sum(after(x, y) for x, y in trail) < 0.2 * before

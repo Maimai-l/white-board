@@ -102,7 +102,8 @@ const START_NOISE = 1;
 // 弯会被削掉一大截
 const MAX_NUDGE = 0.5;
 
-// perfect-freehand 的两个参数，都是它的默认值：两侧轮廓点最少隔开笔宽的多少，路径跟着采样点走得多紧。
+// perfect-freehand 的两个参数：两侧轮廓点最少隔开笔宽的多少（它默认 0.5，急弯的外侧会缺一块），
+// 路径跟着采样点走得多紧（就是它的默认值）。
 const OUTLINE_SMOOTHING = 0.15;
 const OUTLINE_STREAMLINE = 0.5;
 // 送进 perfect-freehand 之前先把坐标放大这么多倍，出来再缩回去。它里面有一个写死的常数
@@ -143,7 +144,30 @@ function pathOf(flat) {
 }
 
 /**
- * 笔画的轮廓点列（钢笔和马克笔），结果缓存在 ``stroke._pts`` 上。
+ * 墨的中心线，``[x, y, 半径]`` 首尾相接。橡皮和指针按它判断碰没碰到，不能按采样点连成的折线：路径平滑过，
+ * 写得快时墨离采样点能有七八个单位，点在墨上却擦不掉。
+ *
+ * 轮廓连成穿过中点的曲线（quadPath），中心线也一样：每一段取两点的中点，和曲线上离这个点最近的地方。
+ * 图形（``drawn``）的转角是尖的，照着点走。
+ */
+function midOf(points, size, drawn) {
+  const at = ({ point: [x, y], pressure }) => [x / INK_SCALE, y / INK_SCALE, Math.max(0.35, pressure * size)];
+  const mid = at(points[0]);
+  for (let i = 1; i < points.length; i++) {
+    const a = at(points[i - 1]);
+    const b = at(points[i]);
+    mid.push((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, Math.max(a[2], b[2]));
+    if (drawn || i + 1 === points.length) mid.push(...b);
+    else {
+      const c = at(points[i + 1]);
+      mid.push((a[0] + 6 * b[0] + c[0]) / 8, (a[1] + 6 * b[1] + c[1]) / 8, b[2]);
+    }
+  }
+  return mid;
+}
+
+/**
+ * 笔画的轮廓点列（钢笔和马克笔），结果缓存在 ``stroke._pts`` 上，它的 ``mid`` 是墨的中心线（见 midOf）。
  *
  * 由 perfect-freehand 算（vendor/perfect-freehand.js，改过的地方写在那个文件开头）。发现它画得不对，
  * 改那个文件和 ``whiteboard/freehand.py``，不要在这里另写一套：1.3.3 换成过自己写的，用录下来的密笔画
@@ -186,6 +210,7 @@ export function strokeOutline(stroke) {
     q[0] /= INK_SCALE;
     q[1] /= INK_SCALE;
   }
+  out.mid = midOf(points, size, drawn);
   return (stroke._pts = out);
 }
 
@@ -598,11 +623,11 @@ export function inkHit(stroke, x, y, radius) {
   const bbox = strokeBBox(stroke);
   if (x < bbox.x0 - radius || x > bbox.x1 + radius) return false;
   if (y < bbox.y0 - radius || y > bbox.y1 + radius) return false;
-  const flat = stroke.p;
   if (stroke.tool === "highlighter") {
     const { half, dist } = halfWidthNear(stroke, x, y, x, y);
     return dist <= radius + half;
   }
+  const flat = strokeOutline(stroke).mid || [];
   const reach = radius + bbox.r;
   if (flat.length === 3) return Math.hypot(flat[0] - x, flat[1] - y) <= reach;
   for (let i = 0; i + 5 < flat.length; i += 3) {
@@ -766,10 +791,11 @@ function segmentDistance(ax, ay, bx, by, cx, cy, dx, dy) {
  * 橡皮从两点中间穿过去时，两个端点离它都很远，只看点会得出「没碰到」。
  */
 function halfWidthNear(stroke, x0, y0, x1, y1) {
-  const flat = stroke.p;
-  const count = (flat.length / 3) | 0;
-  if (stroke.tool === "highlighter") return nibNear(stroke, count, x0, y0, x1, y1);
-  const radiusAt = (i) => Math.max(0.35, strokeRadius(stroke.tool, stroke.w, flat[i * 3 + 2]));
+  if (stroke.tool === "highlighter") return nibNear(stroke, (stroke.p.length / 3) | 0, x0, y0, x1, y1);
+  const flat = strokeOutline(stroke).mid || [];
+  const count = flat.length / 3;
+  if (!count) return { half: 0, dist: Infinity };
+  const radiusAt = (i) => flat[i * 3 + 2];
   if (count === 1) {
     return {
       half: radiusAt(0),

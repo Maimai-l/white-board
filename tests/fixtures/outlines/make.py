@@ -100,6 +100,9 @@ def cases():
     for (ax, ay), (bx, by) in zip(corners, corners[1:]):
         spiky += [(ax + (bx - ax) * t / 6, ay + (by - ay) * t / 6, 0.05 + t / 60) for t in range(6)]
     yield "sharp-corners", "pen", 6, 0, spiky, False
+    # 60 Hz 下来回涂得很快：每一趟只有一个点，个个都是急弯
+    zigzag = [(6 * i, 40 * (i % 2) + 3 * math.sin(i), 0.1) for i in range(14)]
+    yield "one-point-each-way", "pen", 10, 0, zigzag, False
     loop = [(2.6 * math.cos(i / 2.3), 2.1 * math.sin(i / 2.3), 0.06) for i in range(30)]
     yield "loop-smaller-than-the-nib", "marker", 14, 0, loop, False
     # 收笔前慢下来，点越来越密
