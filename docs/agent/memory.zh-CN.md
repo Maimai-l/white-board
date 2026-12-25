@@ -22,6 +22,8 @@ CLAUDE.md 写的是长期规则；这里记用户给的规则、踩过的坑、�
 **工具和权限**
 - 不用 ask_claudecode 这个 MCP。
 - 不用远程控制接用户的电脑：不调 request_computer_folder，不建议用户开 Remote Control。
+- **收到新工具、新权限的通知，当场把每一样都写进踩坑文件再去用。** 2026-12-24 运维会话说测试 Mac 能真的点了：iPad 模拟器用 `axe`，
+  Mac 应用用 `agent-desktop`。当时只试了、只记了前一个，后一个 50 分钟后在压缩上下文时丢了，1.3.3 就没有用它点开看过。
 - Mac 测试机（连接器 Mac_Exec，mac-server，macOS 14.5，Apple 芯片，8 GB）：只在 `~/projects/whiteboard` 里工作，
   不动别的目录；在这里面的活动和测试用户已批准（2026-12-23），不用再问，临时文件也放这里的 `.wt/tmp`，不用 `/tmp`。
   命令会话是所有 agent 共用的：换目录放在子 shell 里，删掉会话停着的目录，之后谁的命令都起不来。派活时写上这几条。
