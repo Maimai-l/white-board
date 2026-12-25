@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Callable, Dict, NamedTuple, Optional, Tuple
+from typing import Any, Callable, Dict, NamedTuple, Optional, Sequence, Tuple
 
 from inksync import kinds, models
 
@@ -65,6 +65,15 @@ def _skip_unknown(strokes, origin, matrix, quant, dark) -> inkpdf.Ink:
     tools = ", ".join(sorted({stroke["tool"] for stroke in strokes}))
     log.warning("contentkinds：导出时跳过 %d 样这一版不认识的内容（%s）", len(strokes), tools)
     return inkpdf.Ink(b"", set(), [])
+
+
+def without_unknown(strokes: Sequence[Dict[str, Any]]) -> Sequence[Dict[str, Any]]:
+    """画成图时先去掉不认识的：留着的话，墨迹照它的外框分块，边缘的取整跟着变。"""
+    unknown = [stroke for stroke in strokes if models.is_unknown(stroke)]
+    if not unknown:
+        return strokes
+    _skip_unknown(unknown, None, None, None, None)
+    return [stroke for stroke in strokes if not models.is_unknown(stroke)]
 
 
 register(models.INK, Export(_draw_ink, inkpdf.ink_bounds, inkpdf.ink_box))
