@@ -1,4 +1,4 @@
 ### Fixed
 
-- Export: A stroke taller than a page, such as a margin line or a long brace, lost everything below its first page.
-- Export: Beside such a stroke, pages could be cut through a line of writing instead of between two lines.
+- Export: A stroke that crossed the end of a page, such as a long margin line or a brace, lost everything below that page.
+- Export: Beside a line that runs over several pages, a page could be cut through the writing instead of between two lines.

@@ -290,6 +290,39 @@ def test_a_stroke_taller_than_a_page_goes_on_over_the_next_pages(below, paper):
         assert upper["y"] + upper["h"] <= lower["y"] + 0.01  # 也不重复印
 
 
+@pytest.mark.parametrize(
+    "split", [pg.flow_pages, lambda boxes, paper: pg.column_pages(800, boxes)], ids=["flow", "note"]
+)
+@pytest.mark.parametrize("step", [47, 50, 61])
+def test_a_margin_line_does_not_get_the_writing_beside_it_cut(split, step):
+    """字旁边有一条贯穿的边线：页还是切在两行字之间，不从字中间切过去。"""
+    lines = [(40, y, 400, y + 24) for y in range(30, 5900, step)]
+    pages = split([(5, 0, 15, 6000), *lines], "a4")
+    assert len(pages) > 4
+    cuts = [page["y"] for page in pages[1:]]
+    assert not [(cut, box) for cut in cuts for box in lines if box[1] < cut < box[3]]
+
+
+@pytest.mark.parametrize("paper", ["letter", "a4", "content"])
+def test_nothing_is_left_out_of_a_real_board(paper):
+    """真实的笔记：每一笔从头到尾都有页盖着（切在一笔中间时，下一页接着画）。"""
+    pages = pg.flow_pages(LONG_NOTES, paper)
+    for x0, y0, x1, y1 in LONG_NOTES:
+        at = y0
+        for px0, py0, px1, py1 in map(frame, pages):
+            if at < y1 and py0 <= at + 0.01 and py1 > at:
+                assert px0 <= x0 and px1 >= x1
+                at = py1
+        assert at >= y1 - 0.01
+
+
+def test_a_sliver_of_ink_does_not_get_a_page_of_its_own():
+    height = pg.flow_pages([(0, 0, 20, 3000)], "a4")[0]["h"] - pg.FLOW_PAD
+    for extra in (0.001, 0.5, pg.FLOW_PAD - 1):
+        [page] = pg.flow_pages([(0, 0, 20, height + extra)], "a4")
+        assert page["y"] + page["h"] >= height + extra
+
+
 def test_content_paper_is_the_frame_plus_margins():
     page = pg.flow_pages([(0, 0, 500, 300)], "content")[0]
     assert page["paper"] == [round(page["w"] + 2 * pg.MARGIN, 2), round(page["h"] + 2 * pg.MARGIN, 2)]
