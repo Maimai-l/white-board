@@ -171,7 +171,16 @@ export class SelectionFrame {
     this.moved = `${x} ${y} ${k}`;
     this.halo.style.transform = `translate(${x}px, ${y}px) scale(${k})`;
     clearTimeout(this.timer);
-    this.timer = setTimeout(() => this.draw(), SETTLE_MS);
+    this.timer = setTimeout(() => this.settle(this.moved), SETTLE_MS);
+  }
+
+  /** 一帧比 SETTLE_MS 还久的时候，时间到了不等于停了：再过两帧位置没变才算，不然越卡越要重画。 */
+  settle(at) {
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        if (this.drawn && this.moved === at) this.draw();
+      })
+    );
   }
 
   draw() {

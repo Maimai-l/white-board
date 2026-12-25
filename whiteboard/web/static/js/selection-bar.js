@@ -57,13 +57,11 @@ export class SelectionBar {
     this.asked = null;
     this.items = null;
     layer.append(this.node);
-    // 笔具盘挪走、收起、展开：停稳以后重新找地方。关了动画的设备上没有过渡，松手之后就到位
+    // 笔具盘挪走、收起、展开：停稳以后重新找地方。关了动画的设备上没有过渡，松手之后、转屏之后就到位
     root.addEventListener("transitionend", (event) => {
       if (event.target.matches(".pk-picker")) this.place();
     });
-    addEventListener("pointerup", () => {
-      if (!this.node.hidden) requestAnimationFrame(() => this.place());
-    });
+    for (const type of ["pointerup", "resize"]) addEventListener(type, () => requestAnimationFrame(() => this.place()));
   }
 
   /**

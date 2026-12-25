@@ -223,17 +223,27 @@ def test_dragging_hundreds_of_strokes_does_not_trace_them_again_every_frame(brow
     page.wait_for_function("() => __t.strokeCount() === 400")
     choose(page, (280, 180, 830, 540))
     assert halo(page, (290, 190, 810, 520)) > 400 * 40
-    page.evaluate(
-        """() => { window.__traced = 0; const halo = document.querySelector('.selection-halo');
-          window.__watch = new MutationObserver((all) => { __traced += all.length; });
-          __watch.observe(halo, { subtree: true, childList: true, attributes: true, attributeFilter: ['d'] }); }"""
-    )
     pointer = "pen" if where == "ipad" else "mouse"
     fire(page, "down", 550, 350, pointer)
-    for step in range(1, 11):
-        fire(page, "move", 550 + step * 8, 350, pointer)
-        page.evaluate("() => new Promise((ok) => requestAnimationFrame(ok))")
-    assert page.evaluate("() => { __traced += __watch.takeRecords().length; return __traced; }") == 0
+    # 每一帧都挪一点，而且一帧要花 150 毫秒：机器越慢越不能重画
+    redrawn = page.evaluate(
+        """async (pointerType) => {
+          let changes = 0;
+          const watch = new MutationObserver((all) => { changes += all.length; });
+          watch.observe(document.querySelector('.selection-halo svg'), { subtree: true, childList: true, attributes: true });
+          for (let step = 1; step <= 10; step++) {
+            await new Promise(requestAnimationFrame);
+            __t.fire('pointermove', 550 + step * 8, 350, { pointerType });
+            const until = performance.now() + 150;
+            while (performance.now() < until);
+          }
+          changes += watch.takeRecords().length;
+          watch.disconnect();
+          return changes;
+        }""",
+        pointer,
+    )
+    assert redrawn == 0, "拖动中把描边重画了"
     # 描边照样跟着走：左边空出来，右边多出来
     assert halo(page, (290, 190, 350, 520)) == 0 and halo(page, (815, 190, 880, 520)) > 400
     fire(page, "up", 630, 350, pointer, pressure=0)
