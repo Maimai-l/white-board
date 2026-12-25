@@ -232,6 +232,24 @@ Offsets in `b` and `br` count UTF-16 code units from 0, like `length` and `slice
 
 An offset inside an emoji counts as the offset before that emoji, both on screen (`emojiStarts` in `text.js`) and in exports (`_emoji_starts` in `textpdf.py`). An emoji made of several characters (skin tone, zero-width joiner `U+200D`, variation selector, keycap, flag) counts as one.
 
+## Kinds of content
+
+Everything on a board is stored as a stroke, and `tool` says which kind it is. Each kind is registered once on the server and once on the page. Checking, saving, sending, selecting, moving, resizing, drawing and exporting all look it up there:
+
+| Kind | `tool` | Its own fields | `v` |
+| --- | --- | --- | --- |
+| Ink | `pen`, `marker`, `highlighter` | `cut`, `m` | 2 |
+| Text box | `text` | `x`, `fs`, `lh`, `b`, `br`, `aw` | 3 |
+
+`v` is the file version of a board that has this kind; with several kinds it is the highest of them. The tables are `inksync/kinds.py` (checking, saving), `whiteboard/contentkinds.py` (exports) and `inksync/web/kinds.js` (the page).
+
+When adding a kind:
+
+- Use a new `tool`, at least one field that ink does not have, and a `v` higher than every existing one.
+- `p` is required, as `[x, y, pressure, ...]` like ink. Moving, resizing and inserting pages change only the coordinates in `p`, so position and size must follow from `p`.
+- An optional field that any kind may carry (for example a group or a lock later on) is registered in `COMMON` on both sides, not once per kind. Older content without the field behaves as before; an invalid value drops only that field. `n` is such a field.
+- An optional field of a single kind (such as `lh` of text boxes) belongs to the fields of that kind.
+
 ## Stroke outline
 
 Each stroke is a filled shape computed from its points, width and pressure. The shapes follow Apple's PencilKit pens; `tools/pencilkit` draws both side by side.

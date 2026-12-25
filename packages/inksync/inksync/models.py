@@ -435,17 +435,17 @@ def sanitize_stroke(raw: Any) -> Optional[Dict[str, Any]]:
     return stroke
 
 
-def _color(raw: Dict[str, Any]) -> str:
+def clean_color(raw: Dict[str, Any]) -> str:
     color = raw.get("color", "#1b1b1f")
     return color if isinstance(color, str) and _COLOR_RE.match(color) else "#1b1b1f"
 
 
-def _device(raw: Dict[str, Any]) -> str:
+def clean_device(raw: Dict[str, Any]) -> str:
     device = raw.get("dev", "")
     return well_formed(device[:16]) if isinstance(device, str) else ""
 
 
-def _points(raw: Any) -> Optional[List[float]]:
+def clean_points(raw: Any) -> Optional[List[float]]:
     """点列 ``[x, y, 压感, ...]``；有一个数不合法就整个不要，返回 None。"""
     if not isinstance(raw, list) or len(raw) < 3:
         return None
@@ -461,7 +461,7 @@ def _points(raw: Any) -> Optional[List[float]]:
 
 def sanitize_ink(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """校验一笔笔迹（钢笔、马克笔、荧光笔）。"""
-    points = _points(raw.get("p"))
+    points = clean_points(raw.get("p"))
     if points is None:
         return None
     tool = raw.get("tool", "pen")
@@ -476,10 +476,10 @@ def sanitize_ink(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     stroke = {
         "id": raw["id"],
         "tool": tool,
-        "color": _color(raw),
+        "color": clean_color(raw),
         "w": clamp(width, MIN_WIDTH, MAX_WIDTH),
         "p": points,
-        "dev": _device(raw),
+        "dev": clean_device(raw),
     }
     mask = sanitize_mask(raw.get("m"))
     if mask:
@@ -593,10 +593,10 @@ def sanitize_text(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     stroke: Dict[str, Any] = {
         "id": raw["id"],
         "tool": TEXT_TOOL,
-        "color": _color(raw),
+        "color": clean_color(raw),
         "w": 1.0,
         "p": [left, top, 0.0, right, bottom, 0.0],
-        "dev": _device(raw),
+        "dev": clean_device(raw),
         "x": text,
         "fs": clamp(float(size), MIN_FONT_SIZE, MAX_FONT_SIZE),
     }

@@ -1,0 +1,62 @@
+// 内容种类登记表（kinds.js）：登记一种新内容，发送、存本机、套索、缩放、橡皮、比较就都认它。
+// 用只在测试里登记的「印章」（tests/stamp_kind.js）；浏览器里的同步、撤销、导出在 tests/e2e/test_content_kinds.py。
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { COMMON, kindOf, register, sameExtras } from "../../packages/inksync/inksync/web/kinds.js";
+import { lassoPick, selectionBounds, transformStroke } from "../../packages/inksync/inksync/web/selection.js";
+import { strokeBBox, strokeHit } from "../../packages/inksync/inksync/web/stroke.js";
+import { plainStroke } from "../../packages/inksync/inksync/web/util.js";
+import { stamp } from "../stamp_kind.js";
+
+register(stamp);
+
+const STAMP = { id: "s", tool: "stamp", color: "#e03131", w: 1, p: [100, 100, 0, 300, 200, 0], src: "one", n: 1, dev: "mac" };
+const INK = { id: "i", tool: "pen", color: "#000000", w: 4, p: [0, 0, 0.5, 50, 0, 0.5, 100, 0, 0.5], n: 2, dev: "mac" };
+const TEXT = { id: "t", tool: "text", color: "#000000", w: 1, p: [0, 0, 0, 100, 20, 0], x: "ab", fs: 18, lh: 25, n: 3, dev: "mac" };
+
+test("the fields of a new kind are sent, and what the page only draws with is not", () => {
+  assert.deepEqual(plainStroke({ ...STAMP, _bbox: {}, other: 1 }), STAMP);
+  assert.equal(sameExtras(STAMP, { ...STAMP }), true);
+  assert.equal(sameExtras(STAMP, { ...STAMP, src: "two" }), false);
+});
+
+test("the lasso takes a new kind by its box, and moving or resizing it moves its corners", () => {
+  assert.deepEqual(strokeBBox({ ...STAMP }), { x0: 100, y0: 100, x1: 300, y1: 200, r: 0 });
+  // 圈住左边六成：框的九个点里有六个在里面。只圈到左边一条的不算
+  assert.equal(lassoPick([{ ...STAMP }], [90, 90, 220, 90, 220, 210, 90, 210]).length, 1);
+  assert.equal(lassoPick([{ ...STAMP }], [90, 90, 120, 90, 120, 210, 90, 210]).length, 0);
+  const moved = transformStroke(STAMP, { dx: 10, dy: 20 });
+  assert.deepEqual(moved.p, [110, 120, 0, 310, 220, 0]);
+  const bigger = transformStroke(STAMP, { scale: 2, ox: 100, oy: 100 });
+  assert.deepEqual([bigger.p, bigger.w, bigger.src], [[100, 100, 0, 500, 300, 0], 1, "one"]);
+  assert.equal(selectionBounds([{ ...STAMP }]).x1, 300);
+});
+
+test("the stroke eraser leaves a kind that has no eraser of its own", () => {
+  assert.equal(strokeHit({ ...STAMP }, 100, 150, 20), false);
+});
+
+test("a field every kind may carry is sent, compared and kept when the thing is resized", () => {
+  COMMON.push("grp");
+  try {
+    for (const stroke of [INK, STAMP, TEXT]) {
+      const grouped = { ...stroke, grp: "g1" };
+      assert.equal(plainStroke(grouped).grp, "g1");
+      assert.equal("grp" in plainStroke(stroke), false);
+      assert.equal(sameExtras(stroke, grouped), false);
+      assert.equal(transformStroke(grouped, { scale: 2, ox: 0, oy: 0 }).grp, "g1");
+    }
+  } finally {
+    COMMON.pop();
+  }
+});
+
+test("ink and text keep their own fields and nothing of each other's", () => {
+  assert.equal(kindOf(INK).traced, true);
+  assert.deepEqual(Object.keys(plainStroke({ ...INK, cut: 1, m: [[8, 1, 1, 2, 2]], src: "no" })), [
+    "id", "tool", "color", "w", "p", "n", "dev", "cut", "m",
+  ]);
+  assert.deepEqual(plainStroke({ ...TEXT, src: "no" }), TEXT);
+});
