@@ -149,7 +149,10 @@ def away(x, y, corners):
 
 @pytest.mark.parametrize("name", ["钢笔", "马克笔"])
 def test_sharp_turns_leave_no_bump(sheet, name):
-    """写尖角、往回折：转折处的墨和圆笔尖走过的一样，既不缺一块（旁边就显得有个疙瘩），也不凸出来。"""
+    """写尖角、往回折：转折处不凸出来，也不缺一块（旁边就显得有个疙瘩）。
+
+    路径是平滑过的，尖端会磨圆一点，所以允许少掉笔尖半径的两成；1.3.2 少到四成。
+    """
     mac, at = sheet
     pick(mac, name, thickest=True)
     corners = [(80, 330), (150, 200), (220, 340), (290, 210), (560, 220), (380, 280), (560, 350)]
@@ -160,13 +163,12 @@ def test_sharp_turns_leave_no_bump(sheet, name):
     top = next(y for y in range(150, 230) if inked(image, 400, y))
     radius = away(400, top, corners)
     assert radius >= 4, radius
-    # 平滑会把尖角削掉一点点，屏幕像素本身也有误差
-    slack = 1.5
+    slack = 1.5  # 屏幕像素本身的误差
     missing, extra = [], []
     for y in range(150, 400):
         for x in range(40, 610):
             d = away(x, y, corners)
-            if d < radius - slack and not inked(image, x, y):
+            if d < 0.8 * radius - slack and not inked(image, x, y):
                 missing.append((x, y))
             if d > radius + slack and inked(image, x, y):
                 extra.append((x, y))

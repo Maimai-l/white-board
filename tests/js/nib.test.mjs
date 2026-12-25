@@ -15,6 +15,7 @@ import {
   strokeRadius,
   strokeSweep,
 } from "../../packages/inksync/inksync/web/stroke.js";
+import { getStrokePoints } from "../../packages/inksync/inksync/web/vendor/perfect-freehand.js";
 
 const file = new URL("../fixtures/outlines/samples.json", import.meta.url);
 const { cases } = JSON.parse(readFileSync(file, "utf8"));
@@ -58,13 +59,20 @@ for (const name of ROUND) {
     const { p, tool, w } = stroke;
     let missing = 0;
     let checked = 0;
-    // 平滑之后路径离采样点最多半个单位，所以看半径一半以内
-    for (let i = 0; i < p.length; i += 3) {
-      const r = strokeRadius(tool, w, p[i + 2]) / 2;
+    // 笔尖走的是平滑之后的路径，粗细是那里的压感；轮廓连成穿过中点的曲线，中心线也一样
+    const samples = [];
+    for (let i = 0; i < p.length; i += 3) samples.push([p[i], p[i + 1], strokeRadius(tool, w, p[i + 2])]);
+    const way = getStrokePoints(samples, { size: 1, streamline: 0.5, last: true });
+    for (let i = 0; i < way.length; i++) {
+      const before = way[Math.max(0, i - 1)].point;
+      const after = way[Math.min(way.length - 1, i + 1)].point;
+      const inner = i > 0 && i + 1 < way.length;
+      const point = way[i].point.map((v, k) => (inner ? (before[k] + 6 * v + after[k]) / 8 : v));
+      const r = way[i].pressure / 2;
       for (let k = 0; k < 12; k++) {
         const a = (k * Math.PI) / 6 + 0.01;
         checked += 1;
-        if (!winding(shape, p[i] + r * Math.cos(a), p[i + 1] + r * Math.sin(a))) missing += 1;
+        if (!winding(shape, point[0] + r * Math.cos(a), point[1] + r * Math.sin(a))) missing += 1;
       }
     }
     assert.ok(missing <= checked * 0.01, `${checked} 处里有 ${missing} 处没有墨`);

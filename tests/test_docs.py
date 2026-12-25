@@ -594,7 +594,15 @@ def test_the_pressure_curve_is_the_same_on_both_sides():
     assert constant("PEN_KNEE") == inkpdf.PEN_KNEE
     assert constant("PEN_FLOOR") == inkpdf.PEN_FLOOR
     assert constant("PEN_GAMMA") == inkpdf.PEN_GAMMA
-    for name in ("START_NOISE", "MAX_NUDGE", "MIN_SPACING", "NIB_THICKNESS", "NIB_CORNER"):
+    for name in (
+        "START_NOISE",
+        "MAX_NUDGE",
+        "OUTLINE_SMOOTHING",
+        "OUTLINE_STREAMLINE",
+        "INK_SCALE",
+        "NIB_THICKNESS",
+        "NIB_CORNER",
+    ):
         assert constant(name) == getattr(inkpdf, name), name
     # 曲线的两个端点：压感为 0 剩 PEN_FLOOR，用满力正好是设定的线宽
     assert inkpdf.radius("pen", 2.0, 0.0) == pytest.approx(inkpdf.PEN_FLOOR)

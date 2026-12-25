@@ -1157,7 +1157,7 @@ export class InputController {
   addSample(event, wx, wy, first = false) {
     const draw = this.draw;
     if (!draw) return;
-    // 笔的位置原样存，不预平滑：轮廓那边（stroke.js 的 pathOf）已经在做
+    // 笔的位置原样存，不预平滑：轮廓那边 perfect-freehand 的 streamline 已经在做
     // 同一件事，两层叠起来只是多一份延迟、把转角多削一道。鼠标和手指照旧要平滑
     // ——它们的坐标抖动来源不一样（轨迹球、手指接触面积），而且没有压感可参照。
     if (first || draw.type === "pen") {

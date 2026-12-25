@@ -2,7 +2,8 @@
 
 samples.json 是笔迹轮廓唯一的标准：屏幕（stroke.js）、导出（whiteboard/inkpdf.py）和以后的原生实现
 都对着它测。里面的轮廓是屏幕那边算出来的，2026-12-23 定下；2026-12-24 用户要笔迹向苹果的看齐
-（docs/backlog/039-sharp-turns.md），笔刷重做，全部换过一遍。
+（docs/backlog/039-sharp-turns.md），笔刷重做，全部换过一遍；2026-12-25 用户要求钢笔和马克笔换回
+perfect-freehand、毛病在库里改，这两种笔的又换过一遍，荧光笔的没动。
 
 ``samples.json``：``tolerance`` 是每个坐标最多差多少（白板单位）；``tools`` 是各种笔的不透明度；
 ``cases`` 一行一条：

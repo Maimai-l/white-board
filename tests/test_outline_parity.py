@@ -1,7 +1,8 @@
 """笔迹轮廓的标准样例：导出（Python）画的必须和屏幕（JS）一模一样。
 
 屏幕由 ``packages/inksync/inksync/web/stroke.js`` 画，导出由 ``whiteboard/inkpdf.py`` 画——因为导出在
-服务端跑，碰不到浏览器。两份实现一旦漂开，导出的 PDF 和屏幕就不是一个形状，而这种偏差只有把 PDF
+服务端跑，碰不到浏览器。钢笔和马克笔两边各有一份 perfect-freehand（``web/vendor/`` 里的和
+``whiteboard/freehand.py``）。两份实现一旦漂开，导出的 PDF 和屏幕就不是一个形状，而这种偏差只有把 PDF
 打开才看得见。
 
 标准只有一份：tests/fixtures/outlines/samples.json。这里拿它测 Python 那边，
@@ -29,7 +30,7 @@ CASES = SAMPLES["cases"]
 
 # samples.json 的校验值。只有添了新样例才改它；代码画得不一样了不要改这里，也不要重新生成样例，
 # 见 tests/fixtures/outlines/make.py 开头
-SAMPLES_SHA256 = "47814f5447bb6c77a4fe2ebf66d425b7101fdcf52694d9a6b7694b1e3e23d91f"
+SAMPLES_SHA256 = "383078810d58bb7b9da300785d7844e1fb6c86891b3a4f743c0e84623baad8ce"
 
 # 从标准输入读一组笔画，逐条算出形状，结果写到标准输出
 OUTLINE_SCRIPT = """

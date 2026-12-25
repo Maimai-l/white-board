@@ -21,7 +21,7 @@ Whiteboard is a Mac app that serves a handwriting board to the local network. Th
 ## Features
 
 - **Real-time sync over the LAN.** The Mac serves the page and stores the boards; any device on the network opens the page in a browser and writes.
-- **Vector ink.** Strokes are stored as points, not images. A 500-point stroke is usually under 2 KB.
+- **Vector ink.** Strokes are stored as points, not images. A 500-point stroke is usually under 2 KB. Outlines are drawn with [perfect-freehand](https://github.com/steveruizok/perfect-freehand).
 - **Apple Pencil input.** Pressure and tilt set the pen width, the palm is ignored while the Pencil is down, and fingers pan and zoom unless finger drawing is on.
 - **Ruler on the iPad.** Turn it on in the tool picker, move and rotate it with two fingers, and draw straight lines along its edge with the Pencil. The ruler stays on the iPad; the lines sync.
 - **Shape recognition.** With it turned on, a stroke whose pen stays still for half a second at the end becomes a straight line; one undo brings back the handwriting. It is off by default and turned on per device next to finger drawing.
@@ -753,6 +753,7 @@ whiteboard/
   docs.py       document boards: reading, rendering and exporting PDFs / images
   doc_pages.py  inserting and deleting blank pages in document boards
   inkpdf.py     ink as PDF vector paths
+  freehand.py   Python port of perfect-freehand, for export
   annots.py     annotations and form fields under the ink in exported PDFs
   formfields.py  form fields when a PDF is exported page by page
   pdfnames.py   keeps the names in a PDF byte for byte when it is written again
