@@ -1460,7 +1460,7 @@ const methods = {
 
   /**
    * 新建白板：弹出面板里三行，白板、笔记、导入。iPad 和 Mac 一样，只有大小不同（docs/backlog/042-shared-icons.md）。
-   * 挂在按钮下面，Mac 上离 10 点、右边比按钮宽出 4 点（和顶栏的面板一样，见 placeBarPanel），触摸设备上离 8 点、
+   * 挂在按钮下面，Mac 上离 10 点、右边比按钮宽出 4 点（和顶栏的面板一样，见 placeBarPanel），触摸设备上离 12 点、
    * 右边对齐；没有按钮可挂（右键菜单里选的）时在窗口中间偏上。
    */
   openNewBoard(anchor, folder = "") {
@@ -1491,7 +1491,7 @@ const methods = {
     // 回收站里按 ⌘N：新建按钮藏着，挂不上去
     const hangs = !!(box && box.width);
     if (hangs) {
-      const [below, beyond, edge] = desk ? [10, 4, 8] : [8, 0, 12];
+      const [below, beyond, edge] = desk ? [10, 4, 8] : [12, 0, 12];
       const left = Math.max(edge, Math.min(box.right + beyond - width, innerWidth - width - edge));
       panel.style.left = `${left}px`;
       panel.style.top = `${box.bottom + below}px`;

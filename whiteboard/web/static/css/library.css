@@ -335,6 +335,7 @@ input.board-name {
   backdrop-filter: var(--glass-blur);
   border-radius: 16px;
   box-shadow: 0 0 0 .5px var(--glass-border), 0 10px 32px rgba(0, 0, 0, .18);
+  font-weight: 400;
   line-height: 1.25;
   animation: pop var(--motion);
 }
