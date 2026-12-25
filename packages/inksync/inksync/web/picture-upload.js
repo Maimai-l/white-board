@@ -16,6 +16,7 @@ const KEY = "pic:";
 const MAX_BYTES = 64 * 1024 * 1024;
 const MAX_SIDE = 50_000;
 const MAX_PIXELS = 120_000_000;
+const TOO_BIG = `图片超过 ${MAX_BYTES >> 20} MB`;
 const RETRY_MS = 2000;
 const RETRY_MAX_MS = 60000;
 // 传一张最多等这么久没有结果：Mac 睡着时请求不报错，也没有回音
@@ -58,16 +59,16 @@ export class PictureUploads {
    * 不能用的抛 PictureError。认识的格式断线时也能放；别的（HEIC）要连着，等服务端转换好。
    */
   async add(blob) {
-    if (!blob.size) throw new PictureError("图片是空的");
-    if (blob.size > MAX_BYTES) throw new PictureError(`图片太大，最多 ${MAX_BYTES >> 20} MB`);
+    if (!blob.size) throw new PictureError("图片文件为空");
+    if (blob.size > MAX_BYTES) throw new PictureError(TOO_BIG);
     const data = await blob.arrayBuffer();
     const bytes = new Uint8Array(data);
     if (!sureOf(bytes)) return this._addThroughServer(blob);
     const src = (await sha256(bytes)).slice(0, 40);
     const size = await this.files.keepLocal(src, blob);
-    if (!size) throw new PictureError("无法打开这张图片，可能已损坏");
+    if (!size) throw new PictureError("无法打开这张图片");
     if (Math.max(size.width, size.height) > MAX_SIDE || size.width * size.height > MAX_PIXELS) {
-      throw new PictureError(`图片太大，最多 ${MAX_PIXELS / 10000} 万像素`);
+      throw new PictureError(`图片超过 ${MAX_PIXELS / 10000} 万像素`);
     }
     if (!this.local) {
       const kept = await this.cache.keep(KEY + src, { type: blob.type, data, at: Date.now() });
@@ -80,15 +81,15 @@ export class PictureUploads {
 
   async _addThroughServer(blob) {
     if (this.local) throw new PictureError("不支持这种图片");
-    if (!this.online()) throw new PictureError("这种图片要连上电脑才能放");
+    if (!this.online()) throw new PictureError("连接电脑后才能添加这种图片");
     let answer = null;
     try {
       answer = await this._post(blob, "");
     } catch (err) {
       console.warn("picture-upload._addThroughServer 没传上去", err);
-      throw new PictureError("图片没有传上去，请重试");
+      throw new PictureError("图片上传失败");
     }
-    if (!answer.ok) throw new PictureError((await answer.text()) || "图片没有传上去，请重试");
+    if (!answer.ok) throw new PictureError((await answer.text()) || "图片上传失败");
     return answer.json();
   }
 
@@ -159,7 +160,7 @@ export class PictureUploads {
     }
     reportError("picture-upload 服务端不收这张图片", { src, status: answer.status, reason, bytes: blob.size });
     await this.cache.remove(KEY + src);
-    this.tell({ src, state: "refused", reason: reason || "图片太大" });
+    this.tell({ src, state: "refused", reason: reason || TOO_BIG });
     return true;
   }
 

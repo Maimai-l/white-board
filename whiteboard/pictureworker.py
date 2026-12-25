@@ -46,15 +46,15 @@ def _open(path: str):
     try:
         image = Image.open(path, formats=FORMATS)
     except UnidentifiedImageError as exc:
-        raise _refuse("这个文件不是能用的图片") from exc
+        raise _refuse("不支持这种图片") from exc
     except Exception as exc:  # noqa: BLE001 - 坏文件什么异常都可能抛：struct.error、SyntaxError……
         log.warning("pictureworker：%s 打不开：%r", Path(path).name, exc)
-        raise _refuse("图片打不开，可能已损坏") from exc
+        raise _refuse("无法打开这张图片") from exc
     width, height = image.size
     if not (0 < width <= MAX_SIDE and 0 < height <= MAX_SIDE):
-        raise _refuse("图片太大，放不进白板")
+        raise _refuse(f"图片的边长超过 {MAX_SIDE} 像素")
     if width * height > MAX_PIXELS:
-        raise _refuse(f"图片太大，最多 {MAX_PIXELS // 10_000} 万像素")
+        raise _refuse(f"图片超过 {MAX_PIXELS // 10_000} 万像素")
     turn = _orientation(image)
     return image, (height, width) if turn >= 5 else (width, height), turn
 
@@ -73,7 +73,7 @@ def _load(image) -> None:
         image.load()
     except Exception as exc:  # noqa: BLE001 - 同上
         log.warning("pictureworker：图片解不开：%r", exc)
-        raise _refuse("图片打不开，可能已损坏") from exc
+        raise _refuse("无法打开这张图片") from exc
 
 
 def _see_through(image) -> bool:

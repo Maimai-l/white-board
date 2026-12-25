@@ -298,17 +298,17 @@ def png_claiming(width, height):
 @pytest.mark.parametrize(
     "body, why",
     [
-        (b"", "图片是空的"),
+        (b"", "图片文件为空"),
         (b"%PDF-1.4 not a picture", "不支持这种图片"),
         (b"%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 10 10\n", "不支持这种图片"),
         (b"<svg xmlns='http://www.w3.org/2000/svg'/>", "不支持这种图片"),
-        (b"\x89PNG\r\n\x1a\n" + b"rubbish" * 40, "可能已损坏|不是能用的图片"),
-        (b"\xff\xd8\xff" + b"rubbish" * 40, "可能已损坏|不是能用的图片"),
-        (encoded(quarters(), "JPEG")[:-900], "可能已损坏"),
-        (encoded(Image.effect_noise((300, 300), 90))[:5000], "可能已损坏"),
-        (png_claiming(50_000, 50_000), "图片太大"),
-        (png_claiming(2_000_000_000, 1), "图片太大"),
-        (png_claiming(3000, 3000), "可能已损坏"),
+        (b"\x89PNG\r\n\x1a\n" + b"rubbish" * 40, "无法打开这张图片|不支持这种图片"),
+        (b"\xff\xd8\xff" + b"rubbish" * 40, "无法打开这张图片|不支持这种图片"),
+        (encoded(quarters(), "JPEG")[:-900], "无法打开这张图片"),
+        (encoded(Image.effect_noise((300, 300), 90))[:5000], "无法打开这张图片"),
+        (png_claiming(50_000, 50_000), "超过 12000 万像素"),
+        (png_claiming(2_000_000_000, 1), "边长超过 50000 像素"),
+        (png_claiming(3000, 3000), "无法打开这张图片"),
     ],
 )
 def test_what_is_not_a_usable_picture_is_refused(files, body, why):
@@ -357,10 +357,10 @@ def test_heic_is_turned_into_jpeg_by_macos(files, tmp_path, monkeypatch):
 @pytest.mark.parametrize(
     "script, why",
     [
-        (None, "无法读取 HEIC"),
-        ("#!/bin/sh\nexit 1\n", "可能已损坏"),
-        ("#!/bin/sh\necho nothing\n", "可能已损坏"),
-        ('#!/bin/sh\necho "pixelWidth: 40000"; echo "pixelHeight: 40000"\n', "图片太大"),
+        (None, "请先将 HEIC 图片转换为 JPEG"),
+        ("#!/bin/sh\nexit 1\n", "无法打开这张图片"),
+        ("#!/bin/sh\necho nothing\n", "无法打开这张图片"),
+        ('#!/bin/sh\necho "pixelWidth: 40000"; echo "pixelHeight: 40000"\n', "超过 12000 万像素"),
     ],
 )
 def test_heic_that_cannot_be_turned_into_jpeg_is_refused(files, tmp_path, monkeypatch, script, why):

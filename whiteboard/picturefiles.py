@@ -114,7 +114,7 @@ class PictureFiles:
         ``expected`` 是页面算的名字：对不上就是只到了一半，或者路上坏了。
         """
         if not body:
-            raise DocError("图片是空的")
+            raise DocError("图片文件为空")
         if expected and expected != name_of(body):
             raise Incomplete("图片没有传完整")
         kind = kind_of(body)
@@ -263,22 +263,22 @@ def _from_heic(body: bytes) -> bytes:
     没有 sips 的（Linux、Windows）不收，说清楚怎么办。大小先问过再解：和别的图片同一个上限。
     """
     if not SIPS.exists():
-        raise DocError("这台电脑无法读取 HEIC 图片，请先转换成 JPEG")
+        raise DocError("请先将 HEIC 图片转换为 JPEG")
     with tempfile.TemporaryDirectory(prefix="whiteboard-heic-") as folder:
         source, out = Path(folder) / "in.heic", Path(folder) / "out.jpg"
         source.write_bytes(body)
         told = _sips("-g", "pixelWidth", "-g", "pixelHeight", str(source))
         sides = [int(value) for value in re.findall(rb"pixel(?:Width|Height): (\d+)", told)]
         if len(sides) != 2:
-            raise DocError("图片打不开，可能已损坏")
+            raise DocError("无法打开这张图片")
         if max(sides) > pictures.MAX_SIDE or sides[0] * sides[1] > pictures.MAX_PIXELS:
-            raise DocError(f"图片太大，最多 {pictures.MAX_PIXELS // 10_000} 万像素")
+            raise DocError(f"图片超过 {pictures.MAX_PIXELS // 10_000} 万像素")
         _sips("-s", "format", "jpeg", "-s", "formatOptions", "95", str(source), "--out", str(out))
         try:
             return out.read_bytes()
         except OSError as exc:
             log.warning("picturefiles._from_heic：sips 没有写出文件：%s", exc)
-            raise DocError("图片打不开，可能已损坏") from exc
+            raise DocError("无法打开这张图片") from exc
 
 
 def _sips(*args: str) -> bytes:
@@ -286,5 +286,5 @@ def _sips(*args: str) -> bytes:
         done = subprocess.run([str(SIPS), *args], capture_output=True, timeout=SIPS_SECONDS, check=True)
     except (OSError, subprocess.SubprocessError) as exc:
         log.warning("picturefiles._sips：换不成 JPEG：%s %s", exc, (getattr(exc, "stderr", b"") or b"")[-300:])
-        raise DocError("图片打不开，可能已损坏") from exc
+        raise DocError("无法打开这张图片") from exc
     return done.stdout

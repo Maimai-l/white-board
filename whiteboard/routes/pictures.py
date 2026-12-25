@@ -37,7 +37,7 @@ async def handle_picture_upload(request: web.Request) -> web.Response:
         raise web.HTTPUnprocessableEntity(text=str(exc)) from exc
     except OSError as exc:
         log.error("server.handle_picture_upload：图片存不下：%s", exc)
-        raise web.HTTPInsufficientStorage(text="图片存不下") from exc
+        raise web.HTTPInsufficientStorage(text="无法保存图片") from exc
     for conn in list(hub.core.connections()):
         await conn.send({"t": "picture", "src": done["src"]})
     return web.json_response(done)

@@ -257,7 +257,7 @@ test("a kind the page cannot measure goes through the server first", quietly(asy
 test("what cannot be used is refused before anything is put on the board", quietly(async () => {
   await assert.rejects(device().uploads.add(new Blob([])), /空的/);
   await assert.rejects(device([], { sizes: null }).uploads.add(new Blob([PNG])), /无法打开/);
-  await assert.rejects(device([], { sizes: { width: 20000, height: 20000 } }).uploads.add(new Blob([PNG])), /图片太大/);
+  await assert.rejects(device([], { sizes: { width: 20000, height: 20000 } }).uploads.add(new Blob([PNG])), /图片超过 12000 万像素/);
   const one = device([], { sizes: null });
   await assert.rejects(one.uploads.add(new Blob([PNG])));
   assert.deepEqual([one.saved.size, one.send.urls.length], [0, 0]);

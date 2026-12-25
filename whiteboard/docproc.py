@@ -103,7 +103,7 @@ def _told(why: str, page: Optional[int], op: str) -> str:
     if op == "ink":
         return "笔迹画不出来，可以重试一次"
     if op in PICTURE_OPS:
-        return "图片打不开，可能已损坏" if why == "crash" else "图片太大，打不开，可以缩小后再试"
+        return "无法打开这张图片" if why == "crash" else "图片太大无法打开"
     where = "PDF " if page is None else f"PDF 第 {page + 1} 页"
     if why == "timeout":
         return f"{where}太复杂，没有在时限内画完，可以过一会儿再试"
