@@ -69,7 +69,7 @@ const touch = (type, id, x, y) =>
 const lift = (...ids) => ids.forEach((id) => touch("pointerup", id, 600, 400));
 
 await app.open(named("写满笔迹"));
-await until("五千笔", () => app.state.strokes.length === 5000);
+await until("五千笔", () => app.state.strokes.length >= 5000); // 第二次起，上一次写的几笔也在
 view(0, 0, 1);
 
 // ---- 写字：每秒 240 个采样，走外壳交给网页的那条路，带四个预测的点
