@@ -136,8 +136,8 @@ enum Freehand {
                     right.append(r)
                     t += step
                 }
-                // 只走一遍：半圆留给左侧，右侧从圆心穿过去
-                if once { right.replaceSubrange(begin..., with: [knot.at + off, knot.at + off, knot.at, knot.at, r, r]) }
+                // 只走一遍：半圆留给左侧，右侧从圆心穿过去。两头各留两个点，进出的曲线和库一样
+                if once { right.replaceSubrange((begin + 2)..<(right.count - 2), with: [knot.at, knot.at]) }
                 // 白板改动 7：圆画完停在另一侧，先回到下一段的两侧，各放两次
                 if corner != 0 && nextSharp {
                     let off = side(next) * radius
@@ -172,7 +172,8 @@ enum Freehand {
 
         if n == 1 { return dot(at: first.at, firstRadius ?? radius) }
         let way = side(-last.vector), tip = last.at + way * radius
-        let round = once ? [tip] + arc(tip, around: last.at, by: Double.pi, endCap / 3 + 1, closed: false)
+        // 左侧只有这一个点时，轮廓就从它开始：多放一次，开头那段曲线才不会往里收
+        let round = once ? (left.count == 1 ? [tip] : []) + arc(tip, around: last.at, by: Double.pi, endCap / 3 + 1, closed: false)
             : arc(tip, around: last.at, by: pi * 3, endCap, closed: false)
         let end = cut & 2 == 0 ? round
             : [last.at + way * radius, last.at + way * (radius * 0.99), last.at - way * (radius * 0.99), last.at - way * radius]
