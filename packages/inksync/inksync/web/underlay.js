@@ -46,3 +46,38 @@ export function drawUnder(ctx, strokes, sheets, area = null) {
     ctx.restore();
   }
 }
+
+/**
+ * 橡皮擦过的地方补背景时用的另一张画布：纸和图片先在这里叠好，再一次贴过去。直接在擦过的形状里先画白纸、再画
+ * 图片的话，形状的边是半透明的，两层各盖一半，白纸透出来，图片上留一圈浅色的边。
+ */
+export class Spare {
+  /**
+   * ``ctx`` 已经裁成擦过的形状；``rect`` 是它的外框（画布像素 [x, y, 宽, 高]）；``paint(ctx)`` 照平常画，和原来的
+   * 画布同一个坐标。``opaque`` 为 false（透明背景的导出）时先把原来的清掉。
+   */
+  fill(ctx, rect, paint, opaque = true) {
+    const { width, height } = ctx.canvas;
+    const x = Math.max(0, Math.floor(rect[0]));
+    const y = Math.max(0, Math.floor(rect[1]));
+    const w = Math.min(width, Math.ceil(rect[0] + rect[2])) - x;
+    const h = Math.min(height, Math.ceil(rect[1] + rect[3])) - y;
+    if (w <= 0 || h <= 0) return;
+    if (!this.canvas) this.canvas = document.createElement("canvas");
+    if (this.canvas.width !== width || this.canvas.height !== height) Object.assign(this.canvas, { width, height });
+    const spare = this.canvas.getContext("2d");
+    spare.save();
+    spare.setTransform(1, 0, 0, 1, 0, 0);
+    spare.clearRect(x, y, w, h);
+    spare.beginPath();
+    spare.rect(x, y, w, h);
+    spare.clip();
+    paint(spare);
+    spare.restore();
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    if (!opaque) ctx.clearRect(x, y, w, h);
+    ctx.drawImage(this.canvas, x, y, w, h, x, y, w, h);
+    ctx.restore();
+  }
+}

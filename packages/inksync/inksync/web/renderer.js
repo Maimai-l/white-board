@@ -6,7 +6,7 @@
 import { ImageLayers, layerBox } from "./layers.js";
 import { pictureFiles } from "./picture-files.js";
 import { isPicture, pictureScale } from "./pictures.js";
-import { drawUnder, sheetAt, splitUnder } from "./underlay.js";
+import { Spare, drawUnder, sheetAt, splitUnder } from "./underlay.js";
 import { addMaskPath, drawStroke, inkBlend, maskBounds, strokeBBox } from "./stroke.js";
 import { kindOf } from "./kinds.js";
 import { TAU } from "./util.js";
@@ -157,7 +157,7 @@ function paintStrokes(ctx, strokes, repaintBackground, isDark) {
     ctx.save();
     ctx.clip(path);
     ctx.save();
-    repaintBackground(ctx);
+    repaintBackground(ctx, box);
     ctx.restore();
     for (const stroke of kept) if (overlaps(strokeBBox(stroke), box)) drawStroke(ctx, stroke);
     ctx.restore();
@@ -229,6 +229,7 @@ export class Renderer {
     });
     this.imagesDirty = false;
     this.plannedAt = 0;
+    this.spare = new Spare();
     // 刚能画、或者换成更清楚的图片（笔迹下面那种，不是图片层），等手停了重画它占的地方
     this.arrived = new Set();
     this.unlisten = pictureFiles.listen((src) => this.arrived.add(src));
@@ -632,11 +633,18 @@ export class Renderer {
     const [under, rest] = splitUnder(strokes);
     const sheets = under.length ? sheetBoxes(this.state.layers) : [];
     drawUnder(ctx, under, sheets, area);
-    const background = (target) => {
-      this.drawBackground(target);
-      if (!under.length) return;
-      this._applyTransform(target);
-      drawUnder(target, under, sheets, area);
+    const background = (target, box) => {
+      if (!under.some((stroke) => overlaps(strokeBBox(stroke), box))) {
+        this.drawBackground(target);
+        return;
+      }
+      const { scale, x, y } = this.viewport;
+      const pixels = [box.x0 * scale + x - 1, box.y0 * scale + y - 1, (box.x1 - box.x0) * scale + 2, (box.y1 - box.y0) * scale + 2];
+      this.spare.fill(target, pixels.map((value) => value * this.dpr), (spare) => {
+        this.drawBackground(spare);
+        this._applyTransform(spare);
+        drawUnder(spare, under, sheets, area);
+      });
     };
     paintStrokes(ctx, rest, background, paperUnder(this.state));
   }
@@ -1031,7 +1039,13 @@ export class Renderer {
     };
     paint(ctx);
     ctx.setTransform(scale, 0, 0, scale, -area.x0 * scale, -area.y0 * scale);
-    paintStrokes(ctx, rest, paint, paperUnder(state));
+    const spare = new Spare();
+    const repaint = (target, box) => {
+      if (!under.length) return paint(target);
+      const pixels = [box.x0 - area.x0, box.y0 - area.y0, box.x1 - box.x0, box.y1 - box.y0].map((value) => value * scale);
+      return spare.fill(target, pixels, paint, background || !!images);
+    };
+    paintStrokes(ctx, rest, repaint, paperUnder(state));
     drawLayers(ctx, true);
     return canvas;
   }

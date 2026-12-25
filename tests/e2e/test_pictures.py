@@ -24,10 +24,10 @@ from e2e.support import (  # noqa: E402
     open_mac,
     open_pages,
     pick_pixel_eraser,
-    poll_page,
     reload,
     wait_delivered,
     wait_online,
+    wait_seq,
     wait_strokes,
 )
 from e2e.test_mac_select import TOOL, mouse_path  # noqa: E402
@@ -84,8 +84,27 @@ def line(page, y, x0=500, x1=900):
     draw(page, [(x0 + (x1 - x0) * i / 20, y) for i in range(21)], "mouse")
 
 
+def marker(page):
+    """拿起黑色的马克笔。"""
+    page.click('#toolbar [aria-label^="马克笔"]')
+    page.click('#props .swatch[aria-label="黑色"]')
+
+
 def black(r, g, b):
     return r + g + b < 160
+
+
+def until(page, check, timeout=15000):
+    """等 Python 这边的条件成立，页面照常跑。"""
+    for _ in range(timeout // 100):
+        if value := check():
+            return value
+        page.wait_for_timeout(100)
+    raise AssertionError("等不到")
+
+
+def stored(server):
+    return server.hub.store.pictures.names()
 
 
 # ---------------------------------------------------------------- 两台设备、重启
@@ -137,7 +156,7 @@ def test_deleting_and_undoing_a_picture(browser, server):
 def test_pictures_stay_below_the_ink_however_the_screen_is_repainted(browser, server):
     """先写的笔迹也在图片上面，后放的图片盖住先放的；擦掉旁边的一笔、滚动、拖走再拖回来都不变。"""
     mac = open_mac(browser, server.port)
-    mac.click('#toolbar [aria-label^="马克笔"]')
+    marker(mac)
     line(mac, 380)
     wait_strokes(mac, 1)
     first = put(mac, encoded(quarters(colors=(RED,) * 4)), 700, 400, 300)
@@ -176,7 +195,7 @@ def test_pictures_stay_below_the_ink_however_the_screen_is_repainted(browser, se
 
 def test_ink_stays_on_top_while_a_picture_is_dragged(browser, server):
     mac, ipad = open_pages(browser, server.port)
-    mac.click('#toolbar [aria-label^="马克笔"]')
+    marker(mac)
     line(mac, 380)
     picture = put(mac, encoded(quarters(colors=(RED,) * 4)))
     shows(mac, picture, (RED,) * 4)
@@ -199,18 +218,19 @@ def test_erasing_ink_on_a_picture_shows_the_picture_again(browser, server):
     mac, ipad = open_pages(browser, server.port)
     picture = put(mac, encoded(quarters(colors=(RED,) * 4)))
     shows(mac, picture, (RED,) * 4)
-    mac.click('#toolbar [aria-label^="马克笔"]')
+    marker(mac)
     line(mac, 400, 600, 800)
     pick_pixel_eraser(mac)
     draw(mac, [(700, 370 + i * 6) for i in range(11)], "mouse")
     wait_delivered(mac)
-    ipad.wait_for_function("() => __t.maskChains() > 0")
+    wait_seq(mac, ipad)
     for page in (mac, ipad):
         x0, y0, x1, y1 = where(page, picture)
         image = shot(page, (x0, y0, x1, y1))
         assert count(image, lambda r, g, b: min(r, g, b) > 200) == 0, "擦过的地方露出了白纸"
         assert near(image.getpixel((round((x1 - x0) / 2), round((y1 - y0) / 2))), RED)
         assert count(image, black) > 100, "没擦的笔迹还在"
+        assert count(image, lambda r, g, b: g > 70 and b > 70) == 0, "擦过的边上有一圈浅色"
 
 
 # ---------------------------------------------------------------- 文件还没到、断线
@@ -225,7 +245,7 @@ def test_a_grey_box_waits_for_the_file_and_changes_by_itself(browser, server):
     shows(mac, picture)  # 这台自己选的图，不等服务端
     box = shows(ipad, picture, (GREY,) * 4)
     assert near(shot(ipad).getpixel((round(box[0] + 1.5), round(box[1] + 1.5))), GREY, 8)
-    poll_page(mac, lambda: held)
+    until(mac, lambda: held)
     held[0].continue_()
     shows(ipad, picture)
     shows(mac, picture)
@@ -278,7 +298,7 @@ def test_a_picture_put_down_offline_survives_closing_the_page(browser, server):
     assert len(sent) == 1
     # 传到了就不再留着、不再传
     wait_delivered(again)
-    poll_page(again, lambda: server.hub.store.pictures.names())
+    until(again, lambda: stored(server))
     reload(again)
     shows(again, picture)
     settle(again)
@@ -289,9 +309,9 @@ def test_a_picture_that_cannot_be_read_stays_a_grey_box(browser, server):
     """文件在 Mac 上坏了：画灰框，别的照常。"""
     mac = open_mac(browser, server.port)
     picture = put(mac, encoded(quarters()))
-    poll_page(mac, lambda: server.hub.store.pictures.names())
+    until(mac, lambda: stored(server))
     wait_delivered(mac)
-    [path] = server.hub.store.pictures.names().values()
+    [path] = stored(server).values()
     path.write_bytes(b"\x89PNG\r\n\x1a\nbroken")
     server.hub.store.pictures._views.clear()
     other = open_mac(browser, server.port)
@@ -308,7 +328,7 @@ def test_a_large_photo_is_sent_whole_and_fetched_small(browser, server):
     picture = put(mac, body)
     shows(mac, picture)
     shows(ipad, picture)
-    [path] = server.hub.store.pictures.names().values()
+    [path] = stored(server).values()
     assert path.read_bytes() == body, "原图完整地留着"
     good = [r for r in asked if r.ok]
     sizes = [Image.open(io.BytesIO(r.body())).size for r in good]
@@ -347,7 +367,7 @@ def exported(page, box, fmt):
 @pytest.mark.parametrize("fmt", ["png", "pdf"])
 def test_the_export_looks_like_the_screen(browser, server, fmt):
     mac = open_mac(browser, server.port)
-    mac.click('#toolbar [aria-label^="马克笔"]')
+    marker(mac)
     line(mac, 380)
     first = put(mac, encoded(quarters()), 640, 400, 260)
     second = put(mac, encoded(quarters(300, 500), "JPEG", quality=95), 800, 420, 120)
@@ -356,7 +376,7 @@ def test_the_export_looks_like_the_screen(browser, server, fmt):
     edit(mac, second, "dragEdge", 0, p[0] + (p[3] - p[0]) * 0.3)
     edit(mac, second, "dragEdge", 3, p[4] + (p[4] - p[1]) * 0.4)
     wait_delivered(mac)
-    poll_page(mac, lambda: len(server.hub.store.pictures.names()) == 2)
+    until(mac, lambda: len(stored(server)) == 2)
     shows(mac, first, (GREEN, YELLOW, RED, BLUE))
     box = (480, 240, 920, 640)
     at = exported(mac, box, fmt)
@@ -429,4 +449,4 @@ def test_the_thumbnail_in_the_library_shows_the_picture(browser, server):
         return count(image, lambda r, g, b: near((r, g, b), RED)) > 500
 
     mac.click('button[aria-label="白板库"]')
-    poll_page(mac, red_thumb, timeout=15000)
+    until(mac, red_thumb)
