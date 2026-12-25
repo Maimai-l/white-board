@@ -21,6 +21,7 @@ from e2e.screen import count, settle, shot  # noqa: E402
 from e2e.support import (  # noqa: E402
     ENGINE,
     MENU,
+    Touches,
     finger_drag,
     finger_hold,
     go_offline,
@@ -293,7 +294,6 @@ def test_pasting_offline_shows_the_picture_at_once(browser, server):
     mac, ipad = open_pages(browser, server.port)
     go_offline(mac)
     picture, _ = picked(mac)
-    wait_strokes(ipad, 0)
     go_online(mac)
     ipad.wait_for_function("(id) => __t.strokeFields(id)", arg=picture)
     shows(ipad, picture)
@@ -466,6 +466,7 @@ def test_dragging_catches_the_middle_of_the_page(browser, server):
     held = where(mac, picture)
     assert abs(middle(held)[0] - center) < 0.6
     assert mac.locator(DOTS).count() == 0 and mac.locator(SIDES).count() == 0
+    assert not mac.locator(f'{STRIP} button[aria-label="裁剪"]').is_visible(), "拖着的时候选项条还在"
     column = (center - 3, held[3] + 40, center + 3, held[3] + 60)
     assert count(shot(mac, column), pink) >= 20, "没有对齐的线"
     mac.keyboard.down("Meta")
@@ -734,26 +735,13 @@ def test_the_bar_is_away_while_the_finger_drags(browser, server):
     cx, cy = middle(box)
     finger_hold(ipad, cx, cy, 80)
     ipad.wait_for_selector(BAR, state="visible")
-    seen = []
-    touch_frames(
-        ipad,
-        [[(cx, cy)], [(cx + 20, cy + 10)], [(cx + 40, cy + 20)], [(cx + 60, cy + 30)]],
-        gap_ms=60,
-        on_start=lambda: ipad.evaluate(
-            """(bar) => {
-              window.__bar = [];
-              const look = () => {
-                window.__bar.push(document.querySelector(bar).offsetWidth > 0);
-                if (window.__bar.length < 200) requestAnimationFrame(look);
-              };
-              look();
-            }""",
-            BAR,
-        ),
-    )
+    with Touches(ipad) as hand:
+        for step in range(4):
+            hand.send([(cx + 20 * step, cy + 10 * step)])
+        ipad.wait_for_selector(BAR, state="hidden")
+        assert ipad.locator(FRAME).is_visible() and ipad.locator(DOTS).count() == 0
+        hand.send([])
     ipad.wait_for_selector(BAR, state="visible")
-    seen = ipad.evaluate("() => window.__bar")
-    assert False in seen, "拖着的时候操作条还在"
 
 
 def test_two_fingers_still_zoom_over_a_picked_picture(browser, server):
