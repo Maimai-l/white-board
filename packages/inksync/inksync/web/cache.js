@@ -10,6 +10,7 @@
 //   used         {<id>: 最后使用时间}：清理时按它挑最久没用的
 //   op:<cid>     {cid, n, board, op, …}：待发队列里的一项（net.js 的 outbox），n 是先后。写一笔记一条，
 //                见 Journal
+//   pic:<名字>   {type, data, at}：放到白板上、还没传给服务端的图片文件（picture-upload.js），传到了就删
 //   pending      1.3.0 和更早把整个待发队列存成一条；读出来之后换成上面那种
 //   last         跟随模式下上次显示的白板
 //
@@ -122,6 +123,33 @@ export class Cache {
     } catch (err) {
       console.warn(`cache.set 存不下 ${key}`, err);
       return false;
+    }
+  }
+
+  /** 存一项，确认真的存下了才返回 true：``set`` 请求成功之后，空间不够还可能整个撤回。 */
+  async keep(key, value) {
+    try {
+      const store = await this._tx("readwrite");
+      if (!store) return false;
+      const done = txDone(store.transaction);
+      store.put(value, key);
+      await done;
+      return true;
+    } catch (err) {
+      console.warn(`cache.keep 存不下 ${key}`, err);
+      return false;
+    }
+  }
+
+  /** ``prefix`` 开头的键。 */
+  async keys(prefix) {
+    try {
+      const store = await this._tx("readonly");
+      if (!store) return [];
+      return await idbRequest(store.getAllKeys(IDBKeyRange.bound(prefix, `${prefix}\uffff`)));
+    } catch (err) {
+      console.warn(`cache.keys 列不出 ${prefix}`, err);
+      return [];
     }
   }
 

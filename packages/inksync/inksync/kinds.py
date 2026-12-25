@@ -21,6 +21,11 @@ class Kind(NamedTuple):
     # 有这种内容的白板写成几版（storage.py）：只认识更早版本的程序会只读打开，不会存坏。
     # None 是比这一版能读的还高一版
     file_version: Optional[int]
+    # 垫在下面的（图片）：不管先后，总在没有这一项的那些下面，这几样之间再照先后（页面那边是 ``under``）
+    under: bool = False
+    # 一定有的几项。1.3.3 和更早的页面不认识这一种，挪一下、撤销清空时发来的没有它们，
+    # 服务端照原来的补齐（models.with_needed）
+    needs: Tuple[str, ...] = ()
 
     @property
     def erasable(self) -> bool:

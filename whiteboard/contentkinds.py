@@ -7,11 +7,11 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Callable, Dict, NamedTuple, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
 from inksync import kinds, models
 
-from . import inkpdf, textpdf
+from . import inkpdf, picturepdf, pictures, textpdf
 
 log = logging.getLogger(__name__)
 
@@ -67,6 +67,11 @@ def _skip_unknown(strokes, origin, matrix, quant, dark) -> inkpdf.Ink:
     return inkpdf.Ink(b"", set(), [])
 
 
+def layered(strokes: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """按画的次序排：垫在下面的（图片）先画，别的后画，各自照原来的先后。和页面 kinds.js 的 paintOrder 一样。"""
+    return sorted(strokes, key=lambda stroke: not kinds.of(stroke).under)
+
+
 def without_unknown(strokes: Sequence[Dict[str, Any]]) -> Sequence[Dict[str, Any]]:
     """画成图时先去掉不认识的：留着的话，墨迹照它的外框分块，边缘的取整跟着变。"""
     unknown = [stroke for stroke in strokes if models.is_unknown(stroke)]
@@ -78,4 +83,5 @@ def without_unknown(strokes: Sequence[Dict[str, Any]]) -> Sequence[Dict[str, Any
 
 register(models.INK, Export(_draw_ink, inkpdf.ink_bounds, inkpdf.ink_box))
 register(models.TEXT, Export(_draw_text, _text_bounds))
+register(pictures.PICTURE, Export(picturepdf.draw, pictures.bounds))
 register(models.UNKNOWN, Export(_skip_unknown, _unknown_bounds))

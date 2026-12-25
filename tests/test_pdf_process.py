@@ -513,6 +513,13 @@ def _render(path, index, width=200):
     return why, time.monotonic() - started
 
 
+def test_the_process_that_reads_files_does_not_load_the_app():
+    """每开一个子进程都要等它加载完：带上网页服务要多花半秒，翻 PDF 时看得出来。"""
+    told = "import sys; from whiteboard import docworker; print(*(name.partition('.')[0] for name in sys.modules))"
+    done = subprocess.run([sys.executable, "-c", told], cwd=ROOT, capture_output=True, text=True, check=True)
+    assert not {"aiohttp", "inksync", "asyncio"} & set(done.stdout.split())
+
+
 def test_a_file_that_keeps_hanging_gets_less_time(pool, faked, pages5, monkeypatch):
     monkeypatch.setattr(docproc, "LIMIT", 1.0)
     monkeypatch.setattr(docproc, "SHORT_LIMIT", 0.2)
