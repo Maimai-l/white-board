@@ -123,12 +123,17 @@ AS_IT_WAS = """() => {
 }"""
 
 
+# 悬停提示要停 0.6 秒才出来，鼠标正好停在按钮上的截图里时有时无：只在专门看它的几张（tip-first、tip-last）里留着
+NO_TIPS = ".tipbox { visibility: hidden !important; }"
+
+
 def picture(page, shot):
+    style = "" if "-tip-" in shot.name else NO_TIPS
     for _ in range(5):
         page.evaluate(STEADY)
         try:
             # 还在走的过渡直接到头：按钮的底色、阴影停在半路上，每次深浅不同
-            page.screenshot(path=str(shot), animations="disabled")
+            page.screenshot(path=str(shot), animations="disabled", style=style)
         finally:
             held = page.evaluate(AS_IT_WAS)
         if held:

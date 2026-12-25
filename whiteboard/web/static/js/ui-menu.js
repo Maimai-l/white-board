@@ -73,7 +73,7 @@ function buildPanel(items, layer, depth, close) {
         row.classList.add("open");
         child = buildPanel(item.submenu, layer, depth + 1, close);
         layer.append(child);
-        const box = row.getBoundingClientRect();
+        const box = restingBox(row, panel);
         place(child, { x: box.right - 4, y: box.top - 5 }, { flipX: box.left + 4 });
       };
       row.addEventListener("pointerenter", (event) => {
@@ -97,6 +97,13 @@ function buildPanel(items, layer, depth, close) {
     panel.append(row);
   }
   return panel;
+}
+
+/** ``row`` 在菜单展开完以后的位置。菜单从小往大展开（motion.css 的 menu-in），这时量到的会偏几个点。 */
+function restingBox(row, panel) {
+  const left = panel.offsetLeft + panel.clientLeft + row.offsetLeft;
+  const top = panel.offsetTop + panel.clientTop + row.offsetTop - panel.scrollTop;
+  return { left, top, right: left + row.offsetWidth };
 }
 
 /** 放在 at 处，超出窗口就往回挪；横向放不下而给了 flipX 就翻到另一边。 */
