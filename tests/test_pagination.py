@@ -272,6 +272,24 @@ def test_flow_cuts_a_long_section_in_the_gap_between_lines():
         assert not any(box[1] < cut < box[3] for box in lines)
 
 
+@pytest.mark.parametrize("paper", ["content", "a4"])
+@pytest.mark.parametrize("below", [[], [(0, 5000, 300, 5030)], [(0, 1500, 300, 1530), (0, 5000, 300, 5030)]])
+def test_a_stroke_taller_than_a_page_goes_on_over_the_next_pages(below, paper):
+    """整条边线、大括号、竖着的长箭头比一页高：下一页接着画，不能从下面的字才开始。"""
+    bar = (0, 0, 20, 3000)
+    pages = pg.flow_pages([bar, *below], paper)
+    covered = bar[1]
+    for page in pages:
+        x0, y0, x1, y1 = frame(page)
+        if covered < bar[3]:
+            assert y0 <= covered + 0.01 and x0 <= bar[0] and x1 >= bar[2], "漏了一段"
+            covered = y1
+    assert covered >= bar[3]
+    assert all(any(inside(box, page) for page in pages) for box in below)
+    for upper, lower in zip(pages, pages[1:]):
+        assert upper["y"] + upper["h"] <= lower["y"] + 0.01  # 也不重复印
+
+
 def test_content_paper_is_the_frame_plus_margins():
     page = pg.flow_pages([(0, 0, 500, 300)], "content")[0]
     assert page["paper"] == [round(page["w"] + 2 * pg.MARGIN, 2), round(page["h"] + 2 * pg.MARGIN, 2)]

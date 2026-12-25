@@ -26,6 +26,7 @@ from e2e.test_export_dialog import (
 )
 
 pypdf = pytest.importorskip("pypdf")
+pdfium = pytest.importorskip("pypdfium2")
 Image = pytest.importorskip("PIL.Image")
 
 FIELD = 'input[aria-label="页码"]'
@@ -167,6 +168,35 @@ def test_whole_board_pdf_is_one_page(browser, server):
     whole = auto_pages(mac, "content")["whole"]
     assert page_sizes(body)[0] == pytest.approx(tuple(whole["paper"]), abs=0.01)
     assert dark_pixels(body) > 20
+
+
+def ink_heights(body):
+    """每一页上深色墨迹从最上到最下有多高（点）；没有墨迹是 0。"""
+    heights = []
+    pdf = pdfium.PdfDocument(body)
+    try:
+        for page in pdf:
+            box = page.render(scale=2).to_pil().convert("L").point(lambda v: 255 if v < 100 else 0).getbbox()
+            heights.append((box[3] - box[1]) / 2 if box else 0)
+    finally:
+        pdf.close()
+    return heights
+
+
+def test_a_line_taller_than_a_page_is_exported_to_its_end(browser, server):
+    """从上到下画一条很长的竖线：以前只导出第一页那么长，下面的没有了。"""
+    mac = open_mac(browser, server.port)
+    zoomed_out(mac, 6)
+    ys = (80, 690)
+    draw(mac, [(600, y) for y in range(ys[0], ys[1] + 1, 10)], pointer_type="mouse")
+    wait_strokes(mac, 1)
+    top, bottom = (mac.evaluate("([x, y]) => __t.toBoard(x, y)[1]", [600, y]) for y in ys)
+    mac.click('#topright button[aria-label="导出"]')
+    mac.wait_for_selector(CARDS)
+    body, _ = export_with_request(mac, "导出 PDF")
+    heights = ink_heights(body)
+    assert len(heights) > 2 and all(heights)
+    assert sum(heights) == pytest.approx(bottom - top, abs=3 * len(heights))  # 纸和内容一比一
 
 
 # ------------------------------------------------------------------ 纸张跟随内容
