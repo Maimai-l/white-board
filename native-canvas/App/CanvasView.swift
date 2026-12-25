@@ -34,6 +34,7 @@ final class CanvasView: UIView {
     private var lastTick: CFTimeInterval = 0
 
     private var pen: Pen?
+    var isWriting: Bool { pen != nil }
     private var penTouch: UITouch?
     private var predicted: [PenSample] = []
     private var lastPen = -Double.infinity

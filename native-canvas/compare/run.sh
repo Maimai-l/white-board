@@ -23,6 +23,11 @@ xcodebuild build -project NativeCanvas.xcodeproj -scheme NativeCanvas -configura
 cp "$root/tools/ipad_sim/Info.plist" "$out/T.app/"
 xcrun -sdk iphonesimulator swiftc -target arm64-apple-ios15.0-simulator -o "$out/T.app/T" "$root/tools/ipad_sim/main.swift"
 codesign -s - -f "$out/T.app" 2>/dev/null
+mkdir -p "$out/L.app"
+sed 's/webtest/lagtest/; s/>T</>L</g' "$root/tools/ipad_sim/Info.plist" >"$out/L.app/Info.plist"
+xcrun -sdk iphonesimulator swiftc -parse-as-library -target arm64-apple-ios15.0-simulator -o "$out/L.app/L" "$here/lag-web.swift"
+codesign -s - -f "$out/L.app" 2>/dev/null
+swiftc -O -o "$out/lag-read" "$here/lag-read.swift"
 
 cp "$canvas/materials/写满笔迹.wbz" "$out/home/data/boards/canvas-comparison.wbz"
 cd "$root"
@@ -36,6 +41,7 @@ device=$(xcrun simctl create canvas-compare com.apple.CoreSimulator.SimDeviceTyp
 xcrun simctl bootstatus "$device" -b >/dev/null
 xcrun simctl install "$device" "$out/derived/Build/Products/Release-iphonesimulator/NativeCanvas.app"
 xcrun simctl install "$device" "$out/T.app"
+xcrun simctl install "$device" "$out/L.app"
 
 pids() { ps -axo pid,command | grep "$device\|RuntimeRoot" | grep -E "$processes" | grep -v grep | awk '{print $1}'; }
 # 这几个进程一共占多少内存（MB）、到现在一共用了多少处理器时间（秒）
@@ -75,4 +81,22 @@ for i in $(seq 1 "$times"); do
   echo "内存 $(memory) MB"
   xcrun simctl io "$device" screenshot "$out/web-$i.png" >/dev/null 2>&1
   xcrun simctl terminate "$device" local.whiteboard.webtest
+done
+
+# 延迟：录下两边匀速写的三条线，看墨迹比同时挪的竖条晚多少
+lag() { # <名字> <bundle id> [启动参数…]
+  local name=$1 app=$2 log=$out/lag-$1.txt recorder; shift 2
+  xcrun simctl io "$device" recordVideo --codec=h264 --force "$out/lag-$name.mp4" >/dev/null 2>&1 &
+  recorder=$!
+  SIMCTL_CHILD_WB_URL="http://127.0.0.1:$port/?role=ipad" \
+    xcrun simctl launch --console-pty --terminate-running-process "$device" "$app" "$@" >"$log" 2>&1 &
+  for _ in $(seq 1 240); do grep -qaE "Lag (写完|失败)" "$log" && break; sleep .25; done
+  grep -a "Lag 失败" "$log" || true
+  kill -INT "$recorder"; wait "$recorder" || true
+  xcrun simctl terminate "$device" "$app"
+  echo "延迟 $name $("$out/lag-read" "$out/lag-$name.mp4" 2>&1 | tail -1)"
+}
+for i in $(seq 1 "$times"); do
+  lag "原生-$i" local.whiteboard.native-canvas -lag
+  lag "网页-$i" local.whiteboard.lagtest
 done

@@ -21,6 +21,7 @@ final class ViewController: UIViewController, UIDocumentPickerDelegate {
     ]
     private var canvasView: CanvasView?
     private var replay: Replay?
+    private var lag: Lag?
 
     private let openButton = UIButton(type: .system)
     private let toolPicker = UISegmentedControl(items: ViewController.tools.map(\.name))
@@ -59,6 +60,7 @@ final class ViewController: UIViewController, UIDocumentPickerDelegate {
         canvasView?.fingerWrites = arguments.contains("-finger-writes")
         if arguments.contains("-blank") { openSample(.blank) }
         if arguments.contains("-paper") { openSample(.paper) }
+        if arguments.contains("-lag"), let canvasView = canvasView { lag = Lag(canvasView) }
         if arguments.contains("-replay"), let canvasView = canvasView {
             replay = Replay(canvasView) { [weak self] in self?.openSample($0) }
         }

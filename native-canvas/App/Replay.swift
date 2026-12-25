@@ -19,7 +19,7 @@ final class Replay {
     private var began: Double?
     private var lines: [String] = []
     private var lastSample = 0.0
-    private var flicking = false
+    private var touching = false
     private var started = false
     /// 正在写的话，笔走的路
     private var trace: ((Double) -> Point)?
@@ -36,15 +36,17 @@ final class Replay {
                 view.ink = CanvasView.Ink(tool: .highlighter, color: 0xfed031, width: 5)
                 self.write(view, at, now, every: 100) { p in Point(400 + 300 * sin(p * 9), 200 + p * 100) }
             },
-            Step(name: "拖动", sample: .board, seconds: 4) { view, at, now in
-                if at < 0.02 { view.fingerDown(1, at: Point(600, 400)) }
+            Step(name: "拖动", sample: .board, seconds: 4) { [unowned self] view, at, now in
+                if !self.touching { view.fingerDown(1, at: Point(600, 400)) }
+                self.touching = true
                 view.fingersMoved([(1, Point(600 - 300 * sin(at * 2), 400 - 200 * sin(at * 3)))], time: now)
             },
-            Step(name: "缩放", sample: .board, seconds: 4) { view, at, now in
-                if at < 0.02 {
+            Step(name: "缩放", sample: .board, seconds: 4) { [unowned self] view, at, now in
+                if !self.touching {
                     view.fingerDown(1, at: Point(500, 400))
                     view.fingerDown(2, at: Point(700, 400))
                 }
+                self.touching = true
                 let half = 100 * (1 + 0.8 * sin(at * 3))
                 view.fingersMoved([(1, Point(600 - half, 400)), (2, Point(600 + half, 400))], time: now)
             },
@@ -52,10 +54,10 @@ final class Replay {
             Step(name: "翻页", sample: .paper, seconds: 4) { [unowned self] view, at, now in
                 let phase = at.truncatingRemainder(dividingBy: 0.5) / 0.25
                 let p = Point(600, 700 - 500 * min(1, phase))
-                if phase < 1, !self.flicking { view.fingerDown(1, at: p) }
-                if phase < 1 || self.flicking { view.fingersMoved([(1, p)], time: now) }
-                if phase >= 1, self.flicking { view.fingerUp(1, time: now) }
-                self.flicking = phase < 1
+                if phase < 1, !self.touching { view.fingerDown(1, at: p) }
+                if phase < 1 || self.touching { view.fingersMoved([(1, p)], time: now) }
+                if phase >= 1, self.touching { view.fingerUp(1, time: now) }
+                self.touching = phase < 1
             },
         ]
         next()
@@ -95,6 +97,7 @@ final class Replay {
             + "停在 \(Int(view.canvas.view.offset.x)) \(Int(view.canvas.view.offset.y))")
         if let trace = trace { view.penUp(sample(at, now, trace(at))) }
         trace = nil
+        touching = false
         for finger in [1, 2] { view.fingerUp(finger, time: now + 1) }
         steps.removeFirst()
         next()
