@@ -281,7 +281,15 @@ def _safe_id(board_id: str) -> str:
 
 def _newest() -> int:
     """能读的最高版本，算上另外登记的内容种类。"""
-    return max(FILE_VERSION, *(kind.file_version for kind in kinds.registered()))
+    return max(FILE_VERSION, *(kind.file_version or 0 for kind in kinds.registered()))
+
+
+def _version_for(strokes: List[Dict[str, Any]]) -> int:
+    """有这些内容的白板写成几版。"""
+    versions = {kinds.of(stroke).file_version for stroke in strokes}
+    if None in versions:
+        return _newest() + 1  # 有不认识的内容：写成更新的版本，旧版应用照样只读打开，不会把它存成钢笔
+    return max(versions, default=BASE_FILE_VERSION)
 
 
 def _is_newer(version: Any) -> bool:
@@ -300,7 +308,10 @@ def _packed(stroke: Dict[str, Any], index: int) -> Dict[str, Any]:
         "dev": stroke.get("dev", ""),
         "p": codec.encode_points_b64(stroke["p"]),
     }
-    for key in (*kinds.of(stroke).fields, *models.COMMON):
+    fields = kinds.of(stroke).fields
+    if fields is None:
+        return {**stroke, **packed}
+    for key in (*fields, *models.COMMON):
         if key not in packed and stroke.get(key) not in (None, 0, []):
             packed[key] = stroke[key]
     return packed
@@ -1231,7 +1242,7 @@ class FileStorage:
     @staticmethod
     def _payload(meta: Dict[str, Any], strokes: List[Dict[str, Any]]) -> Dict[str, Any]:
         return {
-            "v": max((kinds.of(s).file_version for s in strokes), default=BASE_FILE_VERSION),
+            "v": _version_for(strokes),
             "meta": meta,
             "strokes": [_packed(s, i) for i, s in enumerate(strokes)],
         }

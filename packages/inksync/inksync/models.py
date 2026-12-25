@@ -24,6 +24,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 import re
 import time
@@ -32,6 +33,8 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from . import kinds
 from .moves import sanitize_moves
+
+log = logging.getLogger(__name__)
 
 CANVAS_MODES = ("infinite", "column", "fixed")
 PATTERNS = ("blank", "grid", "lines", "dots")
@@ -616,10 +619,53 @@ def sanitize_text(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     return stroke
 
 
+# 不认识的种类里，一个字段最多套这么多层：套得太深的，存盘时 Python 会报错，整块白板都存不了
+MAX_DEPTH = 32
+
+
+def _storable(value: Any, depth: int = 0) -> Any:
+    """不认识的字段：原样返回，只把不成对的代理项换掉。存不进文件的抛 ValueError。"""
+    if isinstance(value, str):
+        return well_formed(value)
+    if value is None or isinstance(value, bool) or is_number(value):
+        return value
+    if isinstance(value, (list, dict)) and depth < MAX_DEPTH:
+        if isinstance(value, list):
+            return [_storable(item, depth + 1) for item in value]
+        return {well_formed(str(key)): _storable(item, depth + 1) for key, item in value.items()}
+    raise ValueError("a field that cannot be saved")
+
+
+def sanitize_unknown(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """以后的版本才有的种类：和笔迹同名的字段照笔迹校验（笔宽不夹到笔的范围里），别的原样留着。
+
+    页面不画它，导出跳过它，但挪页面、撤销、存盘都带着，更新的版本再打开时一个字段不少。
+    没有自己的字段的不算：那只是写错了的 ``tool``，当成钢笔。
+    """
+    stroke = sanitize_ink(raw)
+    tool = raw.get("tool")
+    own = [key for key in raw if key not in _INK_FIELDS and key not in COMMON]
+    if stroke is None or not own or not isinstance(tool, str) or not _ID_RE.match(tool):
+        return stroke
+    stroke["tool"] = tool
+    if is_number(raw.get("w")):
+        stroke["w"] = float(raw["w"])
+    try:
+        stroke.update(_storable({key: raw[key] for key in own}))
+    except ValueError as exc:
+        log.warning("models.sanitize_unknown：%s %s 不收：%s", tool, raw["id"], exc)
+        return None
+    return stroke
+
+
+# 笔迹也有的字段；不认识的种类多出来的才是它自己的
+_INK_FIELDS = frozenset(("id", "tool", "color", "w", "p", "dev", "m", "cut"))
 INK = kinds.Kind("ink", TOOLS, sanitize_ink, fields=("cut", "m"), file_version=2)
 TEXT = kinds.Kind("text", (TEXT_TOOL,), sanitize_text, fields=("x", "fs", "lh", "b", "br", "aw"), file_version=3)
 kinds.register(INK)
 kinds.register(TEXT)
+UNKNOWN = kinds.Kind("unknown", (kinds.ANY,), sanitize_unknown, fields=None, file_version=None)
+kinds.register(UNKNOWN)
 
 
 def sanitize_mask(raw: Any) -> List[List[float]]:

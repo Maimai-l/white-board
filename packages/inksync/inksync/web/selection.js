@@ -36,8 +36,9 @@ export function insideLoop(loop, x, y) {
   return inside;
 }
 
-/** 这一笔有多大比例的点落在套索圈里（0 到 1）。 */
+/** 这一笔有多大比例的点落在套索圈里（0 到 1）。这一版不认识的看不见，圈不住。 */
 export function insideFraction(stroke, loop) {
+  if (kindOf(stroke).unknown) return 0;
   const p = shapeOf(stroke).p || [];
   const count = Math.floor(p.length / 3);
   if (!count || loop.length < 6) return 0;

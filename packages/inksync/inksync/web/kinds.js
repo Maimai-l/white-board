@@ -10,6 +10,7 @@
 //   draw       画到画布上：draw(ctx, stroke, blend)，blend 是荧光笔的混色
 //   resize     缩放时改自己的字段（点列 p 已经换算好了）：resize(next, stroke, scale)
 //   erase      橡皮碰没碰到：erase(stroke, x, y, radius)。不写就是橡皮擦不掉的
+//   unknown    true：这一版不认识，点不中、圈不住。只有最下面接住不认识的那一种有
 //   traced     true：套索、指着和选中的轮廓按点列 p 算（笔迹）；不写就按外框算
 
 import { clamp } from "./util.js";
@@ -34,9 +35,20 @@ export function register(kind) {
   for (const tool of kind.tools) byTool.set(tool, kind);
 }
 
-/** 这一笔是哪一种。tool 不认识的当成笔迹。 */
+// plainStroke 每一笔都带的，和笔迹自己的：不认识的种类多出来的才是它自己的
+const INK_FIELDS = new Set(["id", "tool", "color", "w", "p", "n", "dev", "cut", "m"]);
+
+/** 一笔里不是笔迹的字段。下划线开头的是页面算出来的缓存，不算。 */
+function ownFields(stroke) {
+  return Object.keys(stroke).filter((key) => !INK_FIELDS.has(key) && !key.startsWith("_") && !COMMON.includes(key));
+}
+
+/**
+ * 这一笔是哪一种。tool 没有登记的：有自己的字段就是以后的版本写的（UNKNOWN），没有就当成笔迹，
+ * 和服务端 models.py 的 sanitize_unknown 一样。
+ */
 export function kindOf(stroke) {
-  return byTool.get(stroke.tool) || byTool.get("pen");
+  return byTool.get(stroke.tool) || (ownFields(stroke).length ? UNKNOWN : byTool.get("pen"));
 }
 
 const empty = (value) => (Array.isArray(value) ? !value.length : !value && value !== "");
@@ -44,9 +56,11 @@ const empty = (value) => (Array.isArray(value) ? !value.length : !value && value
 /** 发送、存本机要带的可选字段：``[名字, 值]``，空的不算。数组是抄出来的（橡皮会原地改遮罩）。 */
 export function extrasOf(stroke) {
   const out = [];
-  for (const key of [...kindOf(stroke).fields, ...COMMON]) {
+  const kind = kindOf(stroke);
+  const keys = kind.unknown ? ["cut", "m", ...ownFields(stroke)] : kind.fields;
+  for (const key of [...keys, ...COMMON]) {
     const value = stroke[key];
-    if (empty(value)) continue;
+    if (kind.unknown ? value === undefined : empty(value)) continue;
     out.push([key, Array.isArray(value) ? value.map((v) => (Array.isArray(v) ? v.slice() : v)) : value]);
   }
   return out;
@@ -59,6 +73,7 @@ function same(a, b) {
 
 /** 两份的可选字段是不是一样。两份是同一种。 */
 export function sameExtras(a, b) {
+  if (kindOf(a).unknown) return JSON.stringify(extrasOf(a)) === JSON.stringify(extrasOf(b));
   return kindOf(a).fields.every((key) => same(a[key], b[key])) && COMMON.every((key) => same(a[key], b[key]));
 }
 
@@ -85,3 +100,18 @@ register({
     if (stroke.lh) next.lh = clamp(stroke.lh * scale, MIN_LINE_SPACING, MAX_LINE_SPACING);
   },
 });
+
+// 以后的版本才有的内容：不知道怎么画就不画（按笔迹画会是一条斜线），也点不中、擦不掉；字段原样带着，
+// 移页、撤销、存本机、发送都不丢，更新的版本再打开时完整。
+const UNKNOWN = {
+  unknown: true,
+  tools: [],
+  box({ p }) {
+    const [xs, ys] = [0, 1].map((at) => p.filter((_, i) => i % 3 === at));
+    const least = (list) => list.reduce((a, b) => Math.min(a, b), Infinity);
+    const most = (list) => list.reduce((a, b) => Math.max(a, b), -Infinity);
+    return { x0: least(xs), y0: least(ys), x1: most(xs), y1: most(ys), r: 0 };
+  },
+  draw() {},
+  resize() {},
+};

@@ -1,16 +1,19 @@
 """内容种类登记表（白板应用）：每种内容怎么校验、存盘（inksync 的 ``kinds.Kind``），怎么导出。
 
-加一种新内容：校验和导出写在它自己的文件里，在这个文件末尾加一行 ``register``；页面那边在 ``kinds.js`` 加一行。
+加一种新内容：校验和导出写在它自己的文件里，在下面加一行 ``register``；页面那边在 ``kinds.js`` 加一行。
 收操作、存盘、导出 PDF 和 PNG 都查表，别处不用改。各种内容共同的规矩见 docs/format.md「内容种类」。
 """
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Callable, Dict, NamedTuple, Optional, Tuple
 
 from inksync import kinds, models
 
 from . import inkpdf, textpdf
+
+log = logging.getLogger(__name__)
 
 Box = Tuple[float, float, float, float]
 
@@ -53,5 +56,13 @@ def _text_bounds(stroke: Dict[str, Any]) -> Box:
     return x0 - size, y0 - size, x1 + size, y1 + size
 
 
+def _skip_unknown(strokes, origin, matrix, quant, dark) -> inkpdf.Ink:
+    """以后的版本才有的内容：不知道怎么画，跳过，别的照样导出。"""
+    tools = ", ".join(sorted({stroke["tool"] for stroke in strokes}))
+    log.warning("contentkinds：导出时跳过 %d 样这一版不认识的内容（%s）", len(strokes), tools)
+    return inkpdf.Ink(b"", set(), [])
+
+
 register(models.INK, Export(_draw_ink, inkpdf.ink_bounds, inkpdf.ink_box))
 register(models.TEXT, Export(_draw_text, _text_bounds))
+register(models.UNKNOWN, Export(_skip_unknown, inkpdf.ink_bounds))

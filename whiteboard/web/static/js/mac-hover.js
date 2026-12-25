@@ -24,7 +24,9 @@ export function pickAt(state, x, y, scale, { ink = true, text = true } = {}) {
   let bestRank = 9;
   for (const stroke of state.near(x, y, x, y, reach)) {
     let rank = 9;
-    if (!kindOf(stroke).traced) {
+    const kind = kindOf(stroke);
+    if (kind.unknown) continue;
+    if (!kind.traced) {
       if (!(isText(stroke) ? text : ink)) continue;
       const b = strokeBBox(stroke);
       if (x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1) rank = 1;

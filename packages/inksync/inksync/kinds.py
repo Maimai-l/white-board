@@ -16,11 +16,15 @@ class Kind(NamedTuple):
     # 校验收到的、文件里读出来的一笔：返回规整后的，不合法返回 None。编号和 models.COMMON 里的字段
     # 由 models.sanitize_stroke 统一校验，这里不管。
     clean: Callable[[Dict[str, Any]], Optional[Dict[str, Any]]]
-    # 存进文件时，除了每一种都有的（id、tool、color、w、n、dev、p），还写哪几项，照这个顺序
-    fields: Tuple[str, ...]
-    # 有这种内容的白板写成几版（storage.py）：只认识更早版本的程序会只读打开，不会存坏
-    file_version: int
+    # 存进文件时，除了每一种都有的（id、tool、color、w、n、dev、p），还写哪几项，照这个顺序；None 是有什么写什么
+    fields: Optional[Tuple[str, ...]]
+    # 有这种内容的白板写成几版（storage.py）：只认识更早版本的程序会只读打开，不会存坏。
+    # None 是比这一版能读的还高一版
+    file_version: Optional[int]
 
+
+# 登记在这个 ``tool`` 下的接住别的种类都不认的：以后的版本写的（models.py 的 UNKNOWN）
+ANY = "*"
 
 _by_tool: Dict[str, Kind] = {}
 
@@ -35,6 +39,5 @@ def registered() -> List[Kind]:
 
 
 def of(stroke: Mapping[str, Any]) -> Kind:
-    """这一笔是哪一种。``tool`` 不认识的当成笔迹。"""
     tool = stroke.get("tool")
-    return (_by_tool.get(tool) if isinstance(tool, str) else None) or _by_tool["pen"]
+    return (_by_tool.get(tool) if isinstance(tool, str) else None) or _by_tool[ANY]

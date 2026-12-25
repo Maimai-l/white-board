@@ -6,7 +6,7 @@ import { test } from "node:test";
 
 import { COMMON, kindOf, register, sameExtras } from "../../packages/inksync/inksync/web/kinds.js";
 import { lassoPick, selectionBounds, transformStroke } from "../../packages/inksync/inksync/web/selection.js";
-import { eraseKind, strokeBBox, strokeHit } from "../../packages/inksync/inksync/web/stroke.js";
+import { drawStroke, eraseKind, strokeBBox, strokeHit } from "../../packages/inksync/inksync/web/stroke.js";
 import { plainStroke } from "../../packages/inksync/inksync/web/util.js";
 import { stamp } from "../stamp_kind.js";
 
@@ -64,4 +64,25 @@ test("ink and text keep their own fields and nothing of each other's", () => {
     "id", "tool", "color", "w", "p", "n", "dev", "cut", "m",
   ]);
   assert.deepEqual(plainStroke({ ...TEXT, src: "no" }), TEXT);
+});
+
+const PHOTO = {
+  id: "p", tool: "photo", color: "#e03131", w: 300, p: [0, 0, 0, 90, 90, 0], n: 4, dev: "ipad",
+  src: "assets/1.png", crop: [0, 0.25, 1, 1], alt: null, flip: false, turn: 0, edit: { light: 0.5, steps: [] },
+};
+
+test("a kind only a later version has keeps every field and cannot be picked or erased", () => {
+  assert.deepEqual(plainStroke({ ...PHOTO, _bbox: {}, _path: 1 }), PHOTO);
+  assert.deepEqual(plainStroke(transformStroke(PHOTO, { dx: 10, dy: 0 })), { ...PHOTO, p: [10, 0, 0, 100, 90, 0] });
+  assert.deepEqual(strokeBBox({ ...PHOTO }), { x0: 0, y0: 0, x1: 90, y1: 90, r: 0 });
+  assert.deepEqual(lassoPick([{ ...PHOTO }], [-10, -10, 200, -10, 200, 200, -10, 200]), []);
+  assert.equal(strokeHit({ ...PHOTO }, 45, 45, 20), false);
+  assert.equal(eraseKind({ ...PHOTO }, 45, 45, 50, 50, 20), null);
+  assert.equal(sameExtras(PHOTO, { ...PHOTO, _bbox: {} }), true);
+  assert.equal(sameExtras(PHOTO, { ...PHOTO, edit: { light: 0.6, steps: [] } }), false);
+  drawStroke(null, { ...PHOTO }); // 不碰画布
+});
+
+test("an unknown tool with no fields of its own is still a pen", () => {
+  assert.equal(kindOf({ ...INK, tool: "crayon", _bbox: {} }), kindOf(INK));
 });

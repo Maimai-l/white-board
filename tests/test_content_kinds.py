@@ -8,7 +8,7 @@ import json
 import zlib
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageChops
 from stamp_kind import a_stamp, registered
 
 from inksync import models
@@ -98,3 +98,15 @@ def test_a_field_every_kind_may_carry_is_checked_and_saved_for_all_of_them(tmp_p
     assert [stroke["grp"] for stroke in back] == ["g1"] * 3
     bad = cleaned(*({**stroke, "grp": 5} for stroke in (INK, a_stamp(), TEXT)))
     assert bad == cleaned(INK, a_stamp(), TEXT)
+
+
+@pytest.mark.parametrize("fmt", ["png", "pdf"])
+def test_a_kind_this_version_does_not_know_is_left_out_of_the_export(fmt, caplog):
+    """以后的版本写的内容不知道怎么画：跳过并记日志，别的照样导出，不会画成一条斜线。"""
+    photo = {**a_stamp(), "tool": "photo"}
+    assert exported(cleaned(INK, photo, TEXT), format=fmt, dpi=72)
+    assert "跳过 1 样这一版不认识的内容（photo）" in caplog.text
+    if fmt == "png":
+        with_photo, without = (exported(cleaned(*strokes), format=fmt) for strokes in ([INK, photo], [INK]))
+        images = [Image.open(io.BytesIO(body)).convert("RGBA") for body in (with_photo, without)]
+        assert max(high for _, high in ImageChops.difference(*images).getextrema()) <= 16  # 墨迹边缘的取整

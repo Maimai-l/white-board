@@ -1,0 +1,127 @@
+"""以后的版本写的、这一版不认识的内容：原样留着，不当成笔迹，不让整块白板打不开。"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import zlib
+
+import pytest
+from helpers import hello, receive, send_op, serve
+
+from inksync import codec, models
+from inksync.storage import FILE_VERSION, FileStorage
+
+INK = {"id": "ink", "tool": "pen", "color": "#000000", "w": 3.0, "p": [0.0, 0.0, 1.0, 9.0, 9.0, 1.0], "dev": "", "n": 0}
+PHOTO = {
+    "id": "photo",
+    "tool": "photo",
+    "color": "#e03131",
+    "w": 300,
+    "p": [100, 100, 0, 300, 200, 0],
+    "n": 1,
+    "dev": "ipad",
+    "src": "assets/1.png",
+    "crop": [0, 0.25, 1, 1],
+    "alt": None,
+    "flip": False,
+    "turn": 0,
+    "edit": {"light": 0.5, "steps": []},
+}
+
+
+def newer_file(store, board_id, *strokes):
+    """更新的版本写的文件：版本号比这一版高，里面有这一版没有的种类。"""
+    payload = {
+        "v": FILE_VERSION + 1,
+        "meta": models.new_board_meta(board_id, {}),
+        "strokes": [{**stroke, "p": codec.encode_points_b64(stroke["p"])} for stroke in strokes],
+    }
+    path = store.board_path(board_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(zlib.compress(json.dumps(payload).encode()))
+
+
+def test_a_kind_this_version_does_not_know_is_kept_with_every_field(tmp_path):
+    store = FileStorage(tmp_path)
+    newer_file(store, "b1", INK, PHOTO)
+    meta, strokes, problem = store.read_file("b1")
+    assert problem["reason"] == "newer"
+    assert strokes == [INK, PHOTO]
+    # 选了「仍然编辑」、写了一笔、存盘：不认识的那一样还是一个字段不少
+    store.write_file(meta, [*strokes, {**INK, "id": "ink2", "n": 2}])
+    _, again, problem = FileStorage(tmp_path).read_file("b1")
+    assert again[:2] == [INK, PHOTO]
+    # 文件仍然写成更新的版本：1.3 的程序会只读打开它，不会把这一样存成钢笔
+    assert problem["reason"] == "newer" and problem["version"] > FILE_VERSION
+
+
+def test_a_board_without_it_is_written_as_before(tmp_path):
+    store = FileStorage(tmp_path)
+    newer_file(store, "b1", INK, PHOTO)
+    meta, strokes, _ = store.read_file("b1")
+    store.write_file(meta, strokes[:1])
+    assert FileStorage(tmp_path).read_file("b1").problem is None
+
+
+def test_it_is_added_moved_removed_and_restored_like_ink(tmp_path):
+    async def main():
+        async with serve(tmp_path) as (client, hub):
+            mac, _ = await hello(client, "b1", client_id="mac-one")
+            ipad, _ = await hello(client, "b1", client_id="ipad-one")
+            await send_op(mac, "c1", {"op": "add", "strokes": [PHOTO]})
+            [added] = (await receive(ipad, "op"))["op"]["strokes"]
+            assert added == {**PHOTO, "n": added["n"]}
+            moved = {**added, "p": [110, 100, 0, 310, 200, 0]}
+            await send_op(mac, "c2", {"op": "update", "strokes": [moved]})
+            assert (await receive(ipad, "op"))["op"]["strokes"] == [moved]
+            await send_op(mac, "c3", {"op": "remove", "ids": ["photo"]})
+            await receive(ipad, "op")
+            await send_op(mac, "c4", {"op": "restore", "strokes": [moved]})
+            assert (await receive(ipad, "op"))["op"]["strokes"] == [moved]
+            await mac.close()
+            await ipad.close()
+
+    asyncio.run(main())
+
+
+def deep(levels):
+    value = 1
+    for _ in range(levels):
+        value = [value]
+    return value
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"p": [1, 2]},
+        {"p": "x"},
+        {"id": "no spaces"},
+        {"crop": float("nan")},
+        {"crop": [1, float("inf")]},
+        {"turn": 10**5000},
+        {"edit": deep(500)},
+    ],
+)
+def test_what_could_not_be_saved_is_refused(bad):
+    """存不进文件的不能收：收下了整块白板都存不了。"""
+    assert models.sanitize_stroke({**PHOTO, **bad}) is None
+
+
+def test_half_an_emoji_in_an_unknown_field_does_not_stop_the_board_from_saving(tmp_path):
+    store = FileStorage(tmp_path)
+    clean = models.sanitize_stroke({**PHOTO, "edit": {"\ud83d": ["好\ud83d"]}})
+    store.write_file(models.new_board_meta("b1", {}), [clean])
+    assert store.read_file("b1").strokes[0]["edit"] == {"\ufffd": ["好\ufffd"]}
+
+
+def test_fields_the_page_draws_with_are_checked_like_those_of_ink():
+    clean = models.sanitize_stroke({**PHOTO, "color": "red", "w": "wide", "m": "x", "cut": 9, "dev": 5})
+    assert clean == {**{k: v for k, v in PHOTO.items()}, "color": "#1b1b1f", "w": 3.0, "dev": ""}
+
+
+def test_an_unknown_tool_with_nothing_of_its_own_is_still_a_pen():
+    """没有自己的字段就没有要留的东西：和以前一样当成钢笔，画得出来。"""
+    clean = models.sanitize_stroke({**INK, "tool": "crayon"})
+    assert clean == INK
