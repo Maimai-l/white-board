@@ -15,7 +15,7 @@
 - 界面脚本（``whiteboard/web/static/js/*.js``）里：弹菜单 ``showMenu(``、确认框 ``.confirm(``、
   ``showLocked(``、``showPopover(``、``new XxxDialog(``、面板的种类（``panelContent`` 里的
   ``kind === "…"``）、白板库边栏上的每一处、挂到界面根节点或 ``document.body`` 上的一层、
-  写着 ``role: "menu" / "dialog" / "tooltip"`` 的元素；
+  写着 ``role: "menu" / "dialog" / "tooltip" / "toolbar"`` 的元素；
 - 页面：``whiteboard/web/*.html``，和 Python 里拼出 ``<!doctype html>`` 的函数。
 
 消息条共用一个组件（``message``），只登记组件，不登记每一句话。笔具盘自己的弹层（``pkpicker.js`` 继承
@@ -46,7 +46,7 @@ SHAPES = {
     "面板": r"""\bkind === "(\w+)"\) return (?:this\.|\{)""",
     "白板库": r"""\brow\(\{\s*key: ["`](\w+)""",
     "一层": r"""(?:\broot|\bdocument\.body)\)?\.append(?:Child)?\(""",
-    "浮层": r"""role: "(menu|dialog|tooltip)\"""",
+    "浮层": r"""role: "(menu|dialog|tooltip|toolbar)\"""",
 }
 COMMENT = re.compile(r"/\*.*?\*/|(?<![:\w\"'`])//[^\n]*", re.S)
 # 函数和方法的开头：``  name(…) {``、``function name(``、``const name = (…) =>``
