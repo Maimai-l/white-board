@@ -154,6 +154,122 @@ for (const name of Object.keys(DOODLES)) {
   });
 }
 
+// 下面几条是拿公开的真人笔画量的时候发现的，照着造出来
+
+const bowed = (p, q, k) => {
+  // 从 p 到 q 往一边鼓出去 k 倍边长
+  const list = [];
+  for (let i = 0; i < 20; i++) {
+    const f = i / 20;
+    const out = 4 * k * f * (1 - f);
+    list.push([p[0] + (q[0] - p[0]) * f + (q[1] - p[1]) * out, p[1] + (q[1] - p[1]) * f - (q[0] - p[0]) * out]);
+  }
+  return list;
+};
+const ringOf = (corners, k) => [...corners.flatMap((q, i) => bowed(q, corners[(i + 1) % corners.length], k)), corners[0]];
+
+test("a triangle and a square whose sides bow out are still what they are", () => {
+  const rng = random(4);
+  const triangle = [[0.5, 0], [1, 0.9], [0, 0.9]];
+  const square = [[0, 0], [1, 0], [1, 0.9], [0, 0.9]];
+  for (const size of [80, 160, 320]) {
+    for (const [want, corners, k] of [["triangle", triangle, 0.04], ["triangle", triangle, 0.06], ["rect", square, 0.04]]) {
+      const ring = ringOf(corners, k).map(([x, y]) => [200 + x * size, 200 + y * size]);
+      const counts = tally(50, () => kind(draw(rng, ring, 1)));
+      assert.ok(counts[want] >= 45, `${want}, ${size} px, ${k}: ${JSON.stringify(counts)}`);
+    }
+  }
+});
+
+test("a flat diamond is not a rectangle", () => {
+  const rng = random(6);
+  const counts = tally(200, () => {
+    const w = rng.between(120, 320);
+    const h = w * rng.between(0.18, 0.4);
+    return kind(draw(rng, [[0, h / 2], [w / 2, 0], [w, h / 2], [w / 2, h], [0, h / 2]].map(([x, y]) => [100 + x, 200 + y]), 2));
+  });
+  assert.equal(counts.rect ?? 0, 0, JSON.stringify(counts));
+});
+
+test("a loop around some words becomes an ellipse or stays, never a polygon", (t) => {
+  const rng = random(8);
+  const loop = (span) => {
+    const a = rng.between(60, 220);
+    const b = a * rng.between(0.25, 0.9);
+    const bumps = [2, 3, 4].map((f) => ({ f, at: rng.between(0, 7), size: rng.between(0.02, 0.06) }));
+    const [from, way, drift] = [rng.between(0, 7), rng.sign(), rng.between(-0.12, 0.12)];
+    const path = Array.from({ length: 100 }, (_, k) => {
+      const part = (k / 99) * span;
+      const angle = from + way * part * 2 * Math.PI;
+      const r = 1 + drift * part + bumps.reduce((sum, w) => sum + w.size * Math.sin(w.f * angle + w.at), 0);
+      return [300 + a * r * Math.cos(angle), 300 + b * r * Math.sin(angle)];
+    });
+    return draw(rng, path, 2);
+  };
+  // 口子留得大的不动；首尾接上了的、搭过一截的，停住就是要一个圆
+  for (const [span, closed] of [[0.67, 0], [0.8, 0.05], [1, 1], [1.1, 1], [1.2, 1]]) {
+    const counts = tally(200, () => kind(loop(span)));
+    t.diagnostic(`${span}: ${JSON.stringify(counts)}`);
+    const { ellipse = 0, none = 0, ...rest } = counts;
+    assert.deepEqual(rest, {}, `${span}`);
+    assert.ok(closed === 1 ? ellipse >= 180 : ellipse <= 200 * closed, `${span}: ${ellipse} ellipses, ${none} left`);
+  }
+});
+
+test("an arrow whose shaft stops at the bottom of its head is an arrow", (t) => {
+  // 杆子画到箭头的底边，拐到一侧的角、到尖、到另一侧，收回底边
+  const rng = random(10);
+  const counts = tally(200, () => {
+    const shaft = rng.between(90, 300);
+    const size = Math.min(60, shaft * rng.between(0.15, 0.35));
+    const [w, side] = [size * rng.between(0.45, 0.7), rng.sign()];
+    const path = [[0, 0], [shaft, 0], [shaft - 2, w * side], [shaft + size, 0], [shaft, -w * side], [shaft, 0]];
+    const r = rng.between(-3, 3);
+    const at = path.map(([x, y]) => [400 + x * Math.cos(r) - y * Math.sin(r), 400 + x * Math.sin(r) + y * Math.cos(r)]);
+    const points = draw(rng, at, shaft * 0.02);
+    const found = recognize(points, { width: 3 });
+    return found?.type === "arrow" && dist(found.b, at[3]) < size * 0.3 ? "arrow" : (found?.type ?? "none");
+  });
+  t.diagnostic(JSON.stringify(counts));
+  assert.ok(counts.arrow >= 180, JSON.stringify(counts));
+});
+
+// 两撇画到同一侧去了：折出去一撇，几乎沿原路折回来。停在尖上，或者冲过尖再甩出去一截
+for (const [how, opens, past] of [["stops at the tip", [0.26, 0.4], [-0.1, 0.1]], ["swings past the tip", [0.32, 0.8], [0.7, 1.3]]]) {
+  test(`an arrow whose barbs lie on one side is an arrow when the pen ${how}`, (t) => {
+    const rng = random(13);
+    const n = 200;
+    const counts = tally(n, () => {
+      const shaft = rng.between(130, 420);
+      const long = shaft * rng.between(0.14, 0.32);
+      const side = rng.sign();
+      const [out, back] = [rng.between(...opens), rng.between(-0.08, 0.08)];
+      const at = (far, open) => [shaft - far * Math.cos(open), far * side * Math.sin(open)];
+      const path = [[0, 0], [shaft, 0], at(long, out), at(-long * rng.between(...past), out + back)];
+      const r = rng.between(-3, 3);
+      const placed = path.map(([x, y]) => [400 + x * Math.cos(r) - y * Math.sin(r), 400 + x * Math.sin(r) + y * Math.cos(r)]);
+      const found = recognize(draw(rng, placed, shaft * 0.01), { width: 3 });
+      return found?.type === "arrow" && !found.half && dist(found.b, placed[1]) < long * 0.4 ? "arrow" : (found?.type ?? "none");
+    });
+    t.diagnostic(JSON.stringify(counts));
+    assert.ok(counts.arrow >= n * 0.9, JSON.stringify(counts));
+  });
+}
+
+test("the tail a pen leaves at the end of a letter's stroke is not a barb", () => {
+  // x、K、L 的一斜，收笔往回带一个小钩：写字的大小里不能变成箭头
+  const rng = random(11);
+  const counts = tally(400, () => {
+    const long = rng.between(95, 145);
+    const r = rng.between(0.9, 2.2);
+    const [x, y] = [long * Math.cos(r), long * Math.sin(r)];
+    const back = r + Math.PI + rng.sign() * rng.between(0.35, 1.1);
+    const tail = long * rng.between(0.16, 0.3);
+    return kind(draw(rng, [[300, 300], [300 + x, 300 + y], [300 + x + tail * Math.cos(back), 300 + y + tail * Math.sin(back)]], 2));
+  });
+  assert.equal(counts.arrow ?? 0, 0, JSON.stringify(counts));
+});
+
 test("a letter written next to a line does not make it an arrow", (t) => {
   const rng = random(12);
   const letters = Object.values(LETTERS);
