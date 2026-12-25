@@ -11,9 +11,9 @@ from ..config import Config
 from ..hub import Hub
 from .access import granted, require
 from .apps import list_apps
-from .common import CONFIG_KEY, HUB_KEY, WEB_DIR, read_body
-from .diagnostics import running_build
+from .common import CONFIG_KEY, HUB_KEY, read_body
 from .docs import doc_thumb
+from .interface import WATCH_KEY, WEB_KEY, page_kind
 
 MAX_THUMB_BYTES = 512 * 1024
 
@@ -37,12 +37,14 @@ async def handle_index(request: web.Request) -> web.Response:
     if role == "ipad" and home and "home" not in request.query and home in list_apps(config):
         raise web.HTTPFound(f"/apps/{home}/")
     # 界面按这份清单决定露出哪些管理入口；真正的拦截在服务端，这里只是别画出来。
-    html = (WEB_DIR / "index.html").read_text("utf-8")
+    files = request.app[WEB_KEY]
+    html = files.page("index.html").read_text("utf-8")
     html = html.replace("{{ROLE}}", role)
     html = html.replace("{{PERMS}}", " ".join(sorted(granted(request))))
     # 每个客户端都要拿得到，所以写在页面上而不是放进 /api/info——那个要 manage 权限，
     # iPad 通常没有
-    html = html.replace("{{BUILD}}", running_build())
+    html = html.replace("{{BUILD}}", files.build)
+    html = request.app[WATCH_KEY].into(html, page_kind(request, role))
     return web.Response(
         text=html,
         content_type="text/html",

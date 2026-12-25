@@ -12,7 +12,8 @@ from .. import models
 from ..config import Config
 from ..hub import SKETCH_ID, Hub, perms_of
 from .access import require
-from .common import CONFIG_KEY, HUB_KEY, SPACES_KEY, WEB_DIR, log
+from .common import CONFIG_KEY, HUB_KEY, SPACES_KEY, log
+from .interface import WEB_KEY
 
 
 class AppPolicy(DefaultPolicy):
@@ -70,7 +71,7 @@ async def handle_sdk(request: web.Request) -> web.Response:
 
 async def handle_sketch_page(request: web.Request) -> web.Response:
     """速写页面：Edge 插件的弹出页里嵌的就是它，也可以直接在浏览器里打开。"""
-    return web.FileResponse(WEB_DIR / "sketch.html", headers={"Cache-Control": "no-store"})
+    return web.FileResponse(request.app[WEB_KEY].page("sketch.html"), headers={"Cache-Control": "no-store"})
 
 
 async def handle_sketch_start(request: web.Request) -> web.Response:

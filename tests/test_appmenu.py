@@ -80,19 +80,22 @@ class FakeItem:
         self.items = self.function = content
 
 
-def test_the_help_menu_has_two_items(monkeypatch):
-    """「帮助」菜单：提交反馈…、拷贝最近的日志，各做各的。"""
+def test_the_help_menu(monkeypatch):
+    """「帮助」菜单：提交反馈…、拷贝最近的日志，一条分隔线，恢复上一版界面，各做各的。"""
     fake = types.ModuleType("webview.menu")
     fake.Menu = fake.MenuAction = FakeItem
+    fake.MenuSeparator = lambda: FakeItem("—", lambda: done.append("—"))
     monkeypatch.setitem(sys.modules, "webview", types.ModuleType("webview"))
     monkeypatch.setitem(sys.modules, "webview.menu", fake)
     done = []
-    menus = appmenu.build_menu(*[lambda name=name: done.append(name) for name in ("update", "feedback", "log")])
+    menus = appmenu.build_menu(
+        *[lambda name=name: done.append(name) for name in ("update", "feedback", "log", "restore")]
+    )
     items = {menu.title: [(item.title, item.function) for item in menu.items] for menu in menus}
-    assert [title for title, _ in items["帮助"]] == ["提交反馈…", "拷贝最近的日志"]
+    assert [title for title, _ in items["帮助"]] == ["提交反馈…", "拷贝最近的日志", "—", "恢复上一版界面"]
     for _title, run in items["帮助"]:
         run()
-    assert done == ["feedback", "log"]
+    assert done == ["feedback", "log", "—", "restore"]
 
 
 class ReadyPage(FakeWindow):

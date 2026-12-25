@@ -50,6 +50,7 @@ ROUTES = [
     ("GET", "/api/export/{board_id}", "handle_doc_export", "export"),
     ("POST", "/api/export/{board_id}", "handle_page_export", "export"),
     ("GET", "/api/export/{board_id}/pages", "handle_export_pages", "export"),
+    ("POST", "/api/web/watch", "handle_watch", None),
     ("GET", "/sdk/inkpad.js", "handle_sdk", None),
     ("GET", "/api/apps", "handle_apps", None),
     ("GET", "/sketch", "handle_sketch_page", None),
@@ -141,12 +142,13 @@ def test_route_modules_depend_on_each_other_in_one_direction():
         "common": set(),
         "access": {".common"},
         "shell": {".common"},
-        "apps": {".common", ".access"},
-        "diagnostics": {".common", ".access"},
+        "interface": {".access"},
+        "apps": {".common", ".access", ".interface"},
+        "diagnostics": {".common", ".access", ".interface"},
         "docs": {".common", ".access"},
         "export": {".common", ".access"},
         "feedback": {".common", ".access"},
-        "pages": {".common", ".access", ".apps", ".diagnostics", ".docs"},
+        "pages": {".common", ".access", ".apps", ".docs", ".interface"},
     }
     found = {path.stem: set(imports_of(path)) for path in ROUTE_FILES if path.stem != "__init__"}
     assert set(found) == set(allowed)

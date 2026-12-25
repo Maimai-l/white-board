@@ -127,6 +127,11 @@ export class Net {
     return this.ws && this.ws.readyState === WebSocket.OPEN;
   }
 
+  /** 连上过服务端、要过白板，它还一次都没有给。 */
+  get waiting() {
+    return this._link > 0 && !this.run;
+  }
+
   /** 服务端已经把白板给了这条连接，之后一直有回音。 */
   get joined() {
     return !!this.online && this._joined;

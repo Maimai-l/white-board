@@ -405,10 +405,14 @@ def mount(
 # ---------------------------------------------------------------------- 前端文件
 
 
-def serve_sdk(app: web.Application, prefix: str = "/inksync/") -> None:
+def serve_sdk(
+    app: web.Application, prefix: str = "/inksync/", find: Optional[Callable[[str], Optional[Path]]] = None
+) -> None:
     """在 ``prefix`` 下提供前端文件，入口为 ``<prefix>inkpad.js``。
 
-    ``version.js`` 由服务端生成，写入构建号，前端据此判断页面是否过期。"""
+    ``version.js`` 由服务端生成，写入构建号，前端据此判断页面是否过期。
+    ``find(路径)`` 每次请求时调用，返回换用的文件；返回 None 时用包里自带的。换用另一份前端文件时
+    把 ``inksync.server.BUILD`` 一起换掉。"""
     if not prefix.startswith("/") or not prefix.endswith("/"):
         raise ValueError("prefix 必须以 / 开头和结尾")
     root = WEB_DIR.resolve()
@@ -423,6 +427,9 @@ def serve_sdk(app: web.Application, prefix: str = "/inksync/") -> None:
 
     async def handle(request: web.Request) -> web.StreamResponse:
         tail = request.match_info.get("tail", "")
+        replaced = find(tail) if find is not None else None
+        if replaced is not None:
+            return web.FileResponse(replaced, headers={"Cache-Control": "no-cache"})
         target = (root / tail).resolve()
         if root not in target.parents or not target.is_file():
             raise web.HTTPNotFound()

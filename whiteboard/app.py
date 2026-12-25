@@ -111,6 +111,25 @@ class NativeApi:
         copied = "true" if self.copy_log() else "false"
         self._ask_page(f"app.sayCopied({copied})")
 
+    def _can_restore(self) -> bool:
+        """「恢复上一版界面」能不能点。菜单打开时在主线程上问，不能等：正在换存储目录时先不能点。"""
+        return not self._changing.locked() and self.server is not None and self.server.can_restore_interface
+
+    def _menu_restore(self) -> None:
+        """「帮助」菜单里的「恢复上一版界面」：服务端退回去，窗口直接重新载入，不靠网页。"""
+        try:
+            if not self._current_server().restore_interface():
+                log.info("app._menu_restore：没有可退回的界面")
+        except Exception:  # noqa: BLE001 - 退不回去也不能影响别的
+            log.exception("app._menu_restore：没能恢复上一版界面")
+
+    def _interface_switched(self, window: bool) -> None:
+        """服务端换了界面，在它的线程里调用。退回时窗口里的页面可能已经坏了，自己不会重新载入。"""
+        if window and self.window is not None:
+            threading.Thread(
+                target=self._page.load, args=(self.server.port,), name="reload-window", daemon=True
+            ).start()
+
     def _ask_page(self, expression: str) -> None:
         try:
             self._page.ask(f"({expression}, null)")
@@ -307,6 +326,7 @@ class NativeApi:
 
         def start() -> None:
             server = ServerThread(self.config, advertise=advertise, bonjour=bonjour)
+            server.on_interface = self._interface_switched
             self._start_server(server)
             self.server = server
             self._page.load(server.port)
@@ -611,6 +631,7 @@ def run(
         webview.start()
         return
     api = NativeApi(config, server)
+    server.on_interface = api._interface_switched
     page = api._page
     opener = FileOpener(api._current_server, page)
     install_open_files_handler(opener.open)
@@ -670,6 +691,7 @@ def run(
 
                 about = appmenu.about_options(__version__, running_build(), RELEASES_URL, str(resources.log_path()))
                 AppHelper.callAfter(appmenu.tidy_app_menu, about)
+                AppHelper.callAfter(appmenu.gray_out, appmenu.RESTORE, api._can_restore)
         except Exception:  # noqa: BLE001 - 菜单和更新器出错不能让白板打不开
             log.exception("app._on_started：菜单或更新器没有准备好")
         if not ready:
@@ -684,7 +706,7 @@ def run(
             _on_started,
             debug=debug,
             localization=appmenu.LOCALIZATION,
-            menu=appmenu.build_menu(api._menu_check_update, api._menu_feedback, api._menu_copy_log),
+            menu=appmenu.build_menu(api._menu_check_update, api._menu_feedback, api._menu_copy_log, api._menu_restore),
         )
     finally:
         capture.window = None

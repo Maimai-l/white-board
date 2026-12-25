@@ -5,24 +5,31 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Set
 
-from aiohttp import web
+from aiohttp import WSCloseCode, web
 from inksync import Spaces, guard_middleware, mount, serve_sdk
 from inksync import server as inksync_server
 
 from . import __version__, netinfo
 from .config import Config
 from .hub import Hub
-from .routes import access, apps, diagnostics, docs, export, feedback, pages, shell
+from .routes import access, apps, diagnostics, docs, export, feedback, interface, pages, shell
 from .routes.access import authenticate, permissions, refresh_permissions  # noqa: F401
 from .routes.apps import list_apps, space_factory  # noqa: F401
 from .routes.common import CONFIG_KEY, HUB_KEY, SPACES_KEY, WEB_DIR
 from .routes.diagnostics import running_build
+from .routes.interface import WATCH_KEY, WEB_KEY
 from .routes.docs import OpenFileError, open_local_file, stage_local_file  # noqa: F401
 from .routes.pages import detect_role  # noqa: F401
 from .store import BoardStore
+from .webbundle import FOLDER, WebFiles
+from .webwatch import Watch
+
+log = logging.getLogger(__name__)
 
 # recordings/ 里最多留几份、总共多大；超出时删掉最旧的
 MAX_RECORDINGS = 50
@@ -57,10 +64,31 @@ async def revalidate_static(request: web.Request, handler):
     否则 Safari 会按启发式规则把 js / css 缓存住，Mac 上更新了代码，
     iPad 的主屏图标点开还是旧的。局域网里多一次 304 的开销可以忽略。
     """
-    response = await handler(request)
+    # 装过界面包时用包里的那份（webbundle.py），平时是 None
+    replaced = interface.static_file(request) if request.path.startswith("/static/") else None
+    response = replaced or await handler(request)
     if request.path.startswith(("/static/", "/apps/")):
         response.headers.setdefault("Cache-Control", "no-cache")
     return response
+
+
+# 换界面时正在断开的连接，留着引用免得做到一半被回收
+_closing: Set[asyncio.Task] = set()
+
+
+def _reconnect(app: web.Application) -> None:
+    """换了界面：断开所有连接，页面马上会重新连上，那时看到构建号变了，自己重新载入。没送到的笔迹在页面那边留着。"""
+    for space in app[SPACES_KEY].hubs().values():
+        for conn in space.connections():
+            task = asyncio.ensure_future(conn.ws.close(code=WSCloseCode.SERVICE_RESTART, message=b"new interface"))
+            _closing.add(task)
+            task.add_done_callback(_closed)
+
+
+def _closed(task: asyncio.Task) -> None:
+    _closing.discard(task)
+    if not task.cancelled() and task.exception() is not None:
+        log.debug("server._reconnect：有一条连接关不掉：%r", task.exception())
 
 
 def create_app(config: Config, store: Optional[BoardStore] = None) -> web.Application:
@@ -71,8 +99,11 @@ def create_app(config: Config, store: Optional[BoardStore] = None) -> web.Applic
         middlewares=[guard_middleware(allowed_hosts=config.allowed_hosts), revalidate_static],
     )
     app[CONFIG_KEY] = config
-    # 前端据构建号判断页面是不是旧的（服务端升级之后 iPad 上还开着的页面会重新载入）
-    inksync_server.BUILD = running_build()
+    # 界面包和配置文件放在一起，不跟着存储目录走
+    files = app[WEB_KEY] = WebFiles(config.path.parent / FOLDER, running_build())
+    app[WATCH_KEY] = Watch(files)
+    # 前端据构建号判断页面是不是旧的（服务端升级、换了界面以后，开着的页面会重新载入）
+    inksync_server.BUILD = files.build
     hub = Hub(store)
     app[HUB_KEY] = hub
     # 每次按名字取，而不是在这里存下函数本身：测试会替换 permissions
@@ -81,10 +112,11 @@ def create_app(config: Config, store: Optional[BoardStore] = None) -> web.Applic
 
     spaces = mount(app, Spaces(space_factory(config, hub)), path="/ws", authenticate=authenticate, info=server_info)
     app[SPACES_KEY] = spaces
-    for module in (pages, shell, diagnostics, docs, export, apps, feedback):
+    for module in (pages, shell, diagnostics, docs, export, apps, feedback, interface):
         module.setup(app)
     app.router.add_static("/static/", WEB_DIR / "static", name="static")
-    serve_sdk(app, prefix="/inksync/")
+    serve_sdk(app, prefix="/inksync/", find=interface.sdk_file(files))
+    files.on_switch.append(lambda _window: _reconnect(app))
 
     async def _on_startup(_app: web.Application) -> None:
         spaces.get("")  # 用户空间一直开着

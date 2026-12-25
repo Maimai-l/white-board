@@ -123,9 +123,11 @@ from inksync.netinfo import advertise, is_local_request
 
 服务端其他会修改数据的 HTTP 路由应当做同样的检查：`app = web.Application(middlewares=[guard_middleware()])`，参数与 `mount` 的后两项相同。
 
-### 3.3 `serve_sdk(app, prefix="/inksync/")`
+### 3.3 `serve_sdk(app, prefix="/inksync/", find=None)`
 
 在 `prefix` 下提供前端文件，入口为 `<prefix>inkpad.js`。所有响应带 `Cache-Control: no-cache`。前端版本与服务端相同。
+
+`find(path)` 可选，每次请求时调用，参数是 `prefix` 后面的路径，返回换用的文件，返回 None 时用自带的。换用另一份前端文件时要同时改 `inksync.server.BUILD`，开着的页面才知道自己过期了。
 
 ### 3.4 `FileStorage(root, convert_meta=None, convert_copy=None, lock_wait=5.0)`
 

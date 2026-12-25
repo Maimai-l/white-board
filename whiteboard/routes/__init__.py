@@ -8,13 +8,14 @@
 ``docs``                  文档板：导入、加删页、渲染
 ``export``                导出和下载白板文件
 ``feedback``              拷贝日志、提交反馈、登录 GitHub
+``interface``             现在用哪一份界面（应用自带的或界面包里的），看新界面打不打得开
 ``access``                权限：每个接口都从这里问
 ``common``                共用的键、日志、读请求体
 ========================  ===========================================================
 
-谁引用谁只有一个方向：``common`` ← ``access`` ← ``shell`` / ``apps`` / ``diagnostics`` /
-``docs`` / ``export`` / ``feedback`` ← ``pages`` ← ``server``。``pages`` 还要用 ``apps`` 的应用列表、``diagnostics``
-的构建号、``docs`` 的封面；其余几个互不引用。这里不能引用 ``whiteboard.server``。
+谁引用谁只有一个方向：``common`` ← ``access`` ← ``interface`` ← ``shell`` / ``apps`` / ``diagnostics`` /
+``docs`` / ``export`` / ``feedback`` ← ``pages`` ← ``server``。``pages`` 还要用 ``apps`` 的应用列表、``docs`` 的封面；
+其余几个互不引用。这里不能引用 ``whiteboard.server``。
 
 每个模块的 ``setup(app)`` 登记自己的路由，也放好只有自己用的键：渲染的名额 ``RENDER_KEY`` 和
 字号缓存 ``TEXT_SIZE_KEY`` 在 ``docs``。加一个接口只改它所在的模块和 ``tests/test_routes.py`` 的表。

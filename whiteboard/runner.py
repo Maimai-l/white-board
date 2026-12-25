@@ -9,14 +9,14 @@ import sqlite3
 import threading
 from concurrent.futures import CancelledError, Future
 from pathlib import Path
-from typing import List, Optional, Set
+from typing import Callable, List, Optional, Set
 
 from aiohttp import web
 
 from . import __version__, backup, startup
 from .config import Config
 from .netinfo import BonjourService, MDNSAdvertiser, bonjour_default
-from .server import HUB_KEY, SPACES_KEY, create_app
+from .server import HUB_KEY, SPACES_KEY, WEB_KEY, create_app
 from .store import BoardStore
 
 log = logging.getLogger(__name__)
@@ -62,6 +62,8 @@ class ServerThread:
         self._bonjour: Optional[BonjourService] = None
         self._bonjour_task: Optional[asyncio.Task] = None
         self.app: Optional[web.Application] = None
+        # 换了界面（webbundle.py）时在服务端的线程里调用，参数是要不要把 Mac 窗口直接重新载入
+        self.on_interface: Optional[Callable[[bool], None]] = None
         # 启动照常、但要让用户知道的事（备份没做成），窗口打开后显示
         self.notices: List[str] = []
 
@@ -139,6 +141,7 @@ class ServerThread:
                 backup.backup_if_upgraded(self.config, __version__, self.notices.append, self._stopping.is_set)
                 self._prepared.set()
                 self.app = create_app(self.config, self.store)
+                self.app[WEB_KEY].on_switch.append(self._interface_switched)
             except (OSError, sqlite3.Error) as exc:
                 raise startup.storage_error(data_dir, exc) from exc
         finally:
@@ -282,6 +285,19 @@ class ServerThread:
         if hub is None:
             raise RuntimeError("服务端未启动")
         return self.run_coroutine(stage_local_file(hub, Path(path))).result(timeout)
+
+    def _interface_switched(self, window: bool) -> None:
+        if self.on_interface is not None:
+            self.on_interface(window)
+
+    @property
+    def can_restore_interface(self) -> bool:
+        """现在用的是界面包，能退回上一版界面。"""
+        return self.app is not None and self.app[WEB_KEY].can_restore
+
+    def restore_interface(self, timeout: float = 20.0) -> bool:
+        """恢复上一版界面（``webbundle.WebFiles.restore``）。没有可退回的时候返回 False。"""
+        return self.run_coroutine(self.app[WEB_KEY].restore()).result(timeout) if self.app is not None else False
 
     def refresh_permissions(self) -> None:
         """权限设置改了之后调用：已连接的设备立即按新设置生效。"""

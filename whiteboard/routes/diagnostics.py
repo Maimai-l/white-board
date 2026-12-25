@@ -15,6 +15,7 @@ from ..config import Config
 from ..hub import Hub
 from .access import require
 from .common import CONFIG_KEY, HUB_KEY, log, read_body
+from .interface import WEB_KEY
 
 # 一次录制几千条事件，一条一百来字节；给到 32 MB 足够长时间连续录
 MAX_RECORDING_BYTES = 32 * 1024 * 1024
@@ -48,7 +49,7 @@ async def handle_info(request: web.Request) -> web.Response:
     hub: Hub = request.app[HUB_KEY]
     return web.json_response(
         {
-            "build": running_build(),
+            "build": request.app[WEB_KEY].build,
             "hostname": netinfo.local_hostname(),
             "port": config.port,
             "urls": netinfo.candidate_urls(config.port),

@@ -5,7 +5,8 @@
 - 文字全部换成中文，和界面一致（pywebview 默认是英文）。
 - 应用菜单里「关于」下面加一项「检查更新…」，这是 Sparkle 应用的惯例位置。
   pywebview 把标题为 ``__app__`` 的菜单里的项放进应用菜单，位置在「关于」和「服务」之间。
-- 最右边加「帮助」菜单：提交反馈…、拷贝最近的日志（docs/backlog/030-feedback-and-logs.md）。
+- 最右边加「帮助」菜单：提交反馈…、拷贝最近的日志（docs/backlog/030-feedback-and-logs.md）、
+  恢复上一版界面（docs/backlog/045-web-hotfix.md），没有可退回的时候是灰的（:func:`gray_out`）。
 - pywebview 在「关于」「隐藏」「退出」后面接应用名时会加一个空格（「关于 白板」），
   中文应用名不该有这个空格。菜单建好之后由 :func:`tidy_app_menu` 在主线程上改掉。
 - 「关于白板」是系统的关于窗口（真窗口、真红绿灯、Apple 的排版），pywebview 默认
@@ -51,6 +52,7 @@ LOCALIZATION: Dict[str, str] = {
 
 CHECK_UPDATE = "检查更新…"
 HELP, FEEDBACK, COPY_LOG = "帮助", "提交反馈…", "拷贝最近的日志"
+RESTORE = "恢复上一版界面"
 ABOUT_ACTION = "whiteboard.about"
 
 
@@ -63,14 +65,25 @@ def tidy_title(title: str, app_name: str = APP_NAME) -> str:
 
 
 def build_menu(
-    on_check_update: Callable[[], Any], on_feedback: Callable[[], Any], on_copy_log: Callable[[], Any]
+    on_check_update: Callable[[], Any],
+    on_feedback: Callable[[], Any],
+    on_copy_log: Callable[[], Any],
+    on_restore: Callable[[], Any],
 ) -> List[Any]:
     """给 webview.start(menu=...) 的菜单：应用菜单里加「检查更新…」，后面加「帮助」。"""
-    from webview.menu import Menu, MenuAction
+    from webview.menu import Menu, MenuAction, MenuSeparator
 
     return [
         Menu("__app__", [MenuAction(CHECK_UPDATE, on_check_update)]),
-        Menu(HELP, [MenuAction(FEEDBACK, on_feedback), MenuAction(COPY_LOG, on_copy_log)]),
+        Menu(
+            HELP,
+            [
+                MenuAction(FEEDBACK, on_feedback),
+                MenuAction(COPY_LOG, on_copy_log),
+                MenuSeparator(),
+                MenuAction(RESTORE, on_restore),
+            ],
+        ),
     ]
 
 
@@ -172,3 +185,67 @@ def tidy_app_menu(about: Dict[str, Any]) -> bool:
     except Exception:  # noqa: BLE001 - 菜单改不了就保持 pywebview 的样子
         log.exception("appmenu.tidy_app_menu：改应用菜单失败")
         return False
+
+
+# NSMenuItem 不留住自己的 target
+_targets: List[Any] = []
+
+
+def gray_out(title: str, enabled: Callable[[], bool]) -> bool:
+    """在主线程调用：标题是 ``title`` 的菜单项，``enabled()`` 是假的时候变灰。
+
+    系统每次打开菜单都会问菜单项的 target 能不能点（``validateMenuItem:``），所以不用盯着什么时候变。pywebview 的 target
+    不是真正的 Objective-C 对象，答不了，这里换一个，点了照样交给它。出错只记日志：不变灰，点了什么也不做。
+    """
+    if sys.platform != "darwin":
+        return False
+    try:
+        import AppKit
+
+        item = _find_item(AppKit.NSApp.mainMenu(), title)
+        if item is None:
+            log.warning("appmenu.gray_out：菜单里没有 %s", title)
+            return False
+        target = _gray_target().alloc().init()
+        target.enabled, target.original = enabled, item.target()
+        _targets.append(target)
+        item.setTarget_(target)
+        return True
+    except Exception:  # noqa: BLE001 - 同上
+        log.exception("appmenu.gray_out：%s 不能变灰", title)
+        return False
+
+
+def _find_item(menu: Any, title: str) -> Any:
+    for index in range(menu.numberOfItems()):
+        item = menu.itemAtIndex_(index)
+        found = item if str(item.title() or "") == title else item.submenu() and _find_item(item.submenu(), title)
+        if found:
+            return found
+    return None
+
+
+def _gray_target() -> Any:
+    """Objective-C 的类一个名字只能建一次。"""
+    global _GrayTarget
+    if _GrayTarget is None:
+        import objc
+        from Foundation import NSObject
+
+        class WhiteboardMenuTarget(NSObject):
+            def handleMenuAction_(self, sender):  # noqa: N802 - Objective-C 方法名
+                self.original.handleMenuAction_(sender)
+
+            @objc.typedSelector(b"Z@:@")
+            def validateMenuItem_(self, _item):  # noqa: N802
+                try:
+                    return bool(self.enabled())
+                except Exception:  # noqa: BLE001 - 问不到就先不能点
+                    log.exception("appmenu.validateMenuItem_：问不到能不能点")
+                    return False
+
+        _GrayTarget = WhiteboardMenuTarget
+    return _GrayTarget
+
+
+_GrayTarget: Any = None

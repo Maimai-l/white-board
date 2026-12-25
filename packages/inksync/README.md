@@ -123,9 +123,11 @@ Before the handshake the request's source is checked (`inksync.guard`); a reques
 
 Other HTTP routes of the server that change data should be checked the same way: `app = web.Application(middlewares=[guard_middleware()])`, taking the same last two arguments as `mount`.
 
-### 3.3 `serve_sdk(app, prefix="/inksync/")`
+### 3.3 `serve_sdk(app, prefix="/inksync/", find=None)`
 
 Serves the front-end files under `prefix`; the entry point is `<prefix>inkpad.js`. Every response carries `Cache-Control: no-cache`. The front-end version equals the server version.
+
+`find(path)` is optional and is called for each request with the path below `prefix`. It returns the file to serve instead, or None for the bundled one. When you switch to another set of front-end files, change `inksync.server.BUILD` at the same time, so that open pages learn that they are out of date.
 
 ### 3.4 `FileStorage(root, convert_meta=None, convert_copy=None, lock_wait=5.0)`
 

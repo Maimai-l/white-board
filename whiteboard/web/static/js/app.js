@@ -36,6 +36,7 @@ import { openOverlay, overlayOpen } from "./overlays.js";
 import { swallowLiftClick } from "./ui-common.js";
 import { shellCommand } from "/inksync/shell.js";
 import { EDIT_REPORT_MS, VIEW_REPORT_MS, deviceName, devicePlace, viewForRect } from "./devices.js";
+import { BUILD } from "/inksync/version.js";
 import { contentBounds } from "/inksync/exporter.js";
 import { MAX_SCALE, MIN_SCALE } from "/inksync/viewport.js";
 
@@ -1193,6 +1194,7 @@ class App extends InkPad {
 
 // 附属模块有取不到的就重新载入一次页面，还是这样再缺着它打开：Wi-Fi 抖一下丢了一个文件，重来就好了
 const RELOADED_KEY = "whiteboard.parts.reloaded";
+const MIXED_KEY = "whiteboard.mixed.reloaded";
 
 /** 重新载入过没有；没有就记下来并重新载入，返回 true。 */
 function reloadOnce() {
@@ -1215,6 +1217,38 @@ function forgetReload() {
   }
 }
 
+/**
+ * 页面打开到一半，Mac 正好换了一份界面（whiteboard/webbundle.py）：首页是一份的，脚本是另一份的。重新载入一次，
+ * 整套都取现在的。同样的两份只重新载入一次。
+ */
+function reloadIfMixed() {
+  const { build } = document.documentElement.dataset;
+  if (!build || !BUILD || build === BUILD) return false;
+  const pair = `${build} ${BUILD}`;
+  try {
+    if (sessionStorage.getItem(MIXED_KEY) === pair) return false;
+    sessionStorage.setItem(MIXED_KEY, pair);
+  } catch (err) {
+    console.warn("app.reloadIfMixed 用不了 sessionStorage，不重新载入", err);
+    return false;
+  }
+  console.warn(`app.reloadIfMixed 首页是 ${build}，脚本是 ${BUILD}，重新载入`);
+  location.reload();
+  return true;
+}
+
+/**
+ * 告诉看守新界面的脚本（whiteboard/webwatch.py）页面起来了没有：白板画出来了是 "up"；连上过 Mac、它还没给白板
+ * 是 "waiting"。以后的界面都要有它，没有的会被当成打不开，退回上一版。
+ */
+function sayWhetherUp(app) {
+  let up = false;
+  const seen = () => (up = true);
+  app.on("synced", seen);
+  app.on("error", seen); // 要的白板打不开，界面照样在
+  window.whiteboardUp = () => (up ? "up" : app.net.waiting ? "waiting" : "");
+}
+
 /** 附属模块都有了结果再建界面。index.html 里看着载入的那段把这段时间也算在内。 */
 async function start() {
   const boot = window.whiteboardBoot;
@@ -1225,11 +1259,13 @@ async function start() {
     boot.failed();
     return;
   } else if (reloadOnce()) return;
+  if (reloadIfMixed()) return;
   boot.waiting = false;
 
   installParts();
   const app = new App();
   window.whiteboard = app;
+  sayWhetherUp(app);
   // 输入录制：平时只是挂着不花钱，诊断面板打开时（连点状态圆点三下，或者地址后面
   // 加 ?debug=1）才画出那个开始 / 停止的小面板。
   // 真笔才触发得了的问题（压感、倾角、同一个位置投两遍）靠它带回开发机。
