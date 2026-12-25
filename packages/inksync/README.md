@@ -272,6 +272,7 @@ Read-only properties:
 | `rejected` | `{board, op, reason, held, again}` | An operation of this device was rejected by the server (`denied`, `locked`, `deleted`, `invalid`, `error`). When `held` is true, the content stays in the outbox and is sent again later (except for `deleted`); `again` is true when the same operation was rejected before. When `held` is false, the pad reloads the server's content. |
 | `interrupted` | `{count}` | Strokes were repeatedly interrupted by the system. |
 | `outdated` | `{sdk, server}` | The server was upgraded while the page still runs the old front-end files. The host decides when to reload the page. |
+| `picture` | `{src, state: "refused", reason}` | The server refused a picture added with `pad.pictures.add`; `reason` can be shown to the user. Pictures need a server with `/api/pictures`, such as the whiteboard app. |
 | `shell` | the `shell` property | The shell handshake completed. |
 | `message` | message object | An extension message from the server. |
 
