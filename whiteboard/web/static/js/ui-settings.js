@@ -343,14 +343,21 @@ const methods = {
       onclick: async () => {
         try {
           await navigator.clipboard.writeText(url);
-          copy.textContent = "已拷贝";
-          setTimeout(() => (copy.textContent = "拷贝"), COPIED_MS);
+          this.copied = { url, until: performance.now() + COPIED_MS };
+          sayCopied();
         } catch (err) {
           reportError("ui-settings.connectParts 拷贝地址失败", { message: String(err) });
           this.message("无法拷贝", "close", 3000);
         }
       },
     });
+    // 名单变了这几样会重画：刚拷贝过的还写着「已拷贝」
+    const sayCopied = () => {
+      const left = this.copied && this.copied.url === url ? this.copied.until - performance.now() : 0;
+      copy.textContent = left > 0 ? "已拷贝" : "拷贝";
+      if (left > 0) setTimeout(sayCopied, left);
+    };
+    sayCopied();
     const rows = this.devices.map((device) => this.deviceRow(device, deviceIcon));
     const devices = rows.length ? rows : [el("p", { class: "panel-note", text: "没有连接的设备" })];
     // 说明的两半：有地方就连成一行，二维码旁边窄，分成两行

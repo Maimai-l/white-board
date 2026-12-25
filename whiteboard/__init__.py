@@ -3,7 +3,7 @@
 import sys as _sys
 from pathlib import Path as _Path
 
-__version__ = "1.3.4"
+__version__ = "1.3.5"
 # 打包时由 packaging/set_version.py 写入：构建时间（CFBundleVersion，Sparkle 只比它）和更新通道。
 # 从源码运行时两者为空 / "source"。见 docs/design/ci-and-updates.zh-CN.md 第 3.2 节。
 __build__ = ""
