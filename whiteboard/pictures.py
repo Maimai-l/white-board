@@ -14,12 +14,11 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from inksync import codec, kinds, models
 
+from .pictureworker import MAX_PIXELS, MAX_SIDE
+
 TOOL = "image"
 # 图片文件的名字：内容的 SHA-256 的前 40 个十六进制字符
 NAME_RE = re.compile(r"[0-9a-f]{40}")
-# 原图每边、一共最多多少像素。和页面 pictures.js 的同名常数一致
-MAX_SIDE = 50_000
-MAX_PIXELS = 120_000_000
 # 看得见的那一块每边至少这么大（白板坐标）：存盘时坐标取整到 1/8，再小就可能变成 0
 MIN_SHOWN = 0.5
 # 看得见的部分每边至少留这么多原图像素

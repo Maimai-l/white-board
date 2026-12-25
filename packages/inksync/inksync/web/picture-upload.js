@@ -12,7 +12,7 @@ import { reportError } from "./report.js";
 import { sha256 } from "./sha256.js";
 
 const KEY = "pic:";
-// 和服务端 picturefiles.py 的 MAX_BYTES、pictures.py 的 MAX_SIDE、MAX_PIXELS 一样
+// 和服务端 picturefiles.py 的 MAX_BYTES、pictureworker.py 的 MAX_SIDE、MAX_PIXELS 一样
 const MAX_BYTES = 64 * 1024 * 1024;
 const MAX_SIDE = 50_000;
 const MAX_PIXELS = 120_000_000;

@@ -2,6 +2,8 @@
 
 粘贴进来的文件可能是伪装的、坏的，或者很小一个文件解开几十 GB。应用自己的进程里不解码：崩溃、超时、吃光内存
 都只是这一次没做成（规矩见 ``docproc``）。看文件头就知道多大，超过上限的不解码。
+
+这里不能引用 inksync 和 ``pictures``：子进程会跟着加载整个网页服务，每开一个多花半秒，翻 PDF 也变慢。
 """
 
 from __future__ import annotations
@@ -11,10 +13,13 @@ import struct
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from . import inkpdf, pictures
+from . import inkpdf
 
 log = logging.getLogger(__name__)
 
+# 原图每边、一共最多多少像素。和页面 picture-upload.js 的同名常数一致
+MAX_SIDE = 50_000
+MAX_PIXELS = 120_000_000
 # Pillow 认的格式很多，有的（EPS）要另外起程序：只开这几种。手机拍的带附图的 JPEG 打开后叫 MPO
 FORMATS = ("JPEG", "PNG", "GIF", "WEBP", "BMP", "TIFF")
 # 解开之后每边最多 8 位的几种样子，别的先换成它们
@@ -46,10 +51,10 @@ def _open(path: str):
         log.warning("pictureworker：%s 打不开：%r", Path(path).name, exc)
         raise _refuse("图片打不开，可能已损坏") from exc
     width, height = image.size
-    if not (0 < width <= pictures.MAX_SIDE and 0 < height <= pictures.MAX_SIDE):
+    if not (0 < width <= MAX_SIDE and 0 < height <= MAX_SIDE):
         raise _refuse("图片太大，放不进白板")
-    if width * height > pictures.MAX_PIXELS:
-        raise _refuse(f"图片太大，最多 {pictures.MAX_PIXELS // 10_000} 万像素")
+    if width * height > MAX_PIXELS:
+        raise _refuse(f"图片太大，最多 {MAX_PIXELS // 10_000} 万像素")
     turn = _orientation(image)
     return image, (height, width) if turn >= 5 else (width, height), turn
 
