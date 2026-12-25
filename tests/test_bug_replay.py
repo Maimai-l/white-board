@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import importlib.util
+import subprocess
 import sys
 from pathlib import Path
 
@@ -69,11 +70,18 @@ def test_a_replay_written_wrong_is_an_error_that_names_the_file(tmp_path, name, 
 def test_part_of_an_id_picks_the_replays_that_contain_it(monkeypatch, capsys):
     ran = []
     monkeypatch.setattr(bug_replay, "run", lambda replay: ran.append(replay.id) or "抓住")
+    monkeypatch.setattr(bug_replay, "red_before", lambda replays: [])
     monkeypatch.setattr(bug_replay.subprocess, "run", lambda *a, **k: type("Clean", (), {"stdout": ""}))
     assert bug_replay.main(["text-side", "ruler-portrait"]) == 0
     assert ran == ["ruler-portrait", "text-side-east", "text-side-west"]
     assert bug_replay.main([]) == 0 and len(ran) == 3 + len(bug_replay.REPLAYS)
     capsys.readouterr()
+    # 分成几份跑：合起来正好是全部，一条不多一条不少
+    ran.clear()
+    for part in ("1/4", "2/4", "3/4", "4/4"):
+        assert bug_replay.main(["--shard", part]) == 0
+    assert sorted(ran) == sorted(replay.id for replay in bug_replay.REPLAYS)
+    assert bug_replay.main(["--shard", "5/4"]) == 2 and bug_replay.main(["--shard"]) == 2
     # 写错了 id 不能报成「0/0 条被抓住」
     assert bug_replay.main(["no-such-replay"]) == 2
     assert "no-such-replay" in capsys.readouterr().err
@@ -135,7 +143,41 @@ def test_only_a_test_that_fails_counts_as_caught(tmp_path, monkeypatch, capsys, 
 def test_a_broken_replay_makes_the_whole_run_fail(monkeypatch, capsys):
     verdicts = {"text-side-east": "坏了"}
     monkeypatch.setattr(bug_replay, "run", lambda replay: verdicts.get(replay.id, "抓住"))
+    monkeypatch.setattr(bug_replay, "red_before", lambda replays: [])
     monkeypatch.setattr(bug_replay.subprocess, "run", lambda *a, **k: type("Clean", (), {"stdout": ""}))
     assert bug_replay.main(["text-side"]) == 1
     out = capsys.readouterr().out
     assert "坏了\ttext-side-east" in out and "1/2 条被测试抓住" in out
+
+
+def test_a_test_that_already_fails_proves_nothing(tmp_path, monkeypatch, capsys):
+    """测试在没改坏的代码上就不过，改坏之后当然也不过：不能算「抓住」。别的重放不受它影响。"""
+    (tmp_path / "product.py").write_text("value = 1\n", "utf-8")
+    (tmp_path / "test_red.py").write_text("def test_it():\n    assert False\n", "utf-8")
+    (tmp_path / "test_good.py").write_text("import product\ndef test_it():\n    assert product.value == 1\n", "utf-8")
+    replays = [
+        bug_replay.Replay(name, "it broke", "product.py", "value = 1", "value = 2", [f"test_{name}.py::test_it"])
+        for name in ("good", "red")
+    ]
+    monkeypatch.setattr(bug_replay, "ROOT", tmp_path)
+    monkeypatch.setattr(bug_replay, "REPLAYS", replays)
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "x"], cwd=tmp_path, check=True
+    )
+    assert bug_replay.main([]) == 1
+    out = capsys.readouterr().out
+    assert "抓住\tgood" in out and "坏了\tred" in out and "没改坏的代码上测试就不过" in out, out
+
+
+@pytest.mark.parametrize("missing", ["test_gone.py", "test_good.py::test_gone"])
+def test_a_missing_test_does_not_hide_one_that_already_fails(tmp_path, monkeypatch, capsys, missing):
+    """有一条写的测试不在了，一起跑就跑不成：其余的单独跑，本来就红的照样认得出来。"""
+    (tmp_path / "test_red.py").write_text("def test_it():\n    assert False\n", "utf-8")
+    (tmp_path / "test_good.py").write_text("def test_it():\n    pass\n", "utf-8")
+    monkeypatch.setattr(bug_replay, "ROOT", tmp_path)
+    tests = {"gone": missing, "good": "test_good.py", "red": "test_red.py"}
+    replays = [bug_replay.Replay(name, "", "", "", "", [test]) for name, test in tests.items()]
+    assert bug_replay.red_before(replays) == ["red"]
+    capsys.readouterr()
