@@ -9,7 +9,7 @@
 /* 绿灯画到 78（titlebar.py），返回按钮和它留出 12：再往左就压着绿灯，点不到 */
 :root[data-chrome="bar"][data-window="inset"] .lib-side-top { padding-left: calc(var(--lights) + 18px); }
 :root[data-chrome="bar"] .lib-back { flex: 0 1 auto; min-width: 0; max-width: none; margin: 0; padding: 0 8px 0 3px; gap: 1px; color: var(--mac-text); }
-:root[data-chrome="bar"] .lib-back .mic { stroke-width: 1.8; color: var(--mac-text-2); }
+:root[data-chrome="bar"] .lib-back .mic { stroke-width: 2.16; color: var(--mac-text-2); }
 :root[data-chrome="bar"] :is(.lib-back, .lib-new) .lbl { font-size: 13px; }
 :root[data-chrome="bar"] .lib-back:active { opacity: 1; }
 :root[data-chrome="bar"] .lib-nav-list { gap: 0; margin: 0 -10px; padding: 0 10px; }
@@ -83,7 +83,6 @@
 :root[data-chrome="bar"] .board-item.selected > .board-meta > .board-name:not(input) { background: var(--primary); color: var(--on-primary); }
 :root[data-chrome="bar"] input.board-name { box-sizing: border-box; height: 20px; margin: 0 0 0 -1px; padding: 0 5px; background: var(--mac-field); color: var(--mac-text); }
 :root[data-chrome="bar"] .board-sub { gap: 5px; padding: 1px 5px 0; font-size: 11px; color: var(--mac-text-2); font-variant-numeric: tabular-nums; }
-:root[data-chrome="bar"] .board-kind { width: 12px; height: 12px; color: var(--mac-text-3); }
 @media (hover: hover) {
   :root[data-chrome="bar"] .board-item:hover .board-card:not(.mini) { transform: none; }
   :root[data-chrome="bar"] .board-item:not(.selected):hover > .board-card:not(.mini) { translate: 0 -1px; box-shadow: 0 0 0 .5px rgba(0, 0, 0, .16), 0 4px 12px rgba(0, 0, 0, .12); }
@@ -119,27 +118,20 @@
 .lib-trash-note { flex: none; display: flex; align-items: center; justify-content: space-between; margin-top: 14px; padding-bottom: 12px; border-bottom: 1px solid var(--mac-line-2); }
 :root[data-chrome="bar"] .lib-hint { margin: 0; color: var(--mac-text-2); }
 
-/* 新建白板：弹出面板里三行，左边一张小纸，右边名字和一句说明 */
+/* 新建白板：和 iPad 的一样三行，小一号，外框和别的弹出面板一样 */
 :root[data-chrome="bar"] .lib-new-panel {
-  box-sizing: border-box;
-  width: 236px;
-  padding: 6px;
-  gap: 0;
-  border: 0;
-  border-radius: 12px;
+  width: 216px;
+  border-radius: 10px;
   background: var(--mac-raised);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
   box-shadow: var(--mac-pop-shadow);
-  color: var(--mac-text);
-  line-height: 1.3;
 }
 :root[data-chrome="bar"] .lib-new-panel:not(.leaving) { animation-name: pop-in; }
-:root[data-chrome="bar"] .kind-tile { flex-direction: row; gap: 11px; padding: 7px 9px; border-radius: 7px; color: var(--mac-text); font-size: 13px; text-align: left; }
-.kind-pic { flex: none; width: 34px; height: 26px; border-radius: 4px; background: #fff; box-shadow: var(--mac-card); display: grid; place-items: center; color: #8e8e93; }
-.kind-text { display: flex; flex-direction: column; }
-.kind-note { font-size: 11px; color: var(--mac-text-2); }
-.kind-sep { height: 1px; margin: 5px 9px; background: var(--mac-line); }
+:root[data-chrome="bar"] .kind-tile { gap: 12px; height: 46px; padding: 0 12px; border-radius: 7px; color: var(--mac-text); font-size: 13px; }
+:root[data-chrome="bar"] .kind-text { gap: 1px; }
+:root[data-chrome="bar"] .kind-note { font-size: 11px; }
+:root[data-chrome="bar"] .kind-sep { margin: 4px 12px; background: var(--mac-line); }
 @media (hover: hover) {
   :root[data-chrome="bar"] .kind-tile:hover { background: var(--mac-fill); }
 }

@@ -73,18 +73,10 @@ function boardHaystack(board) {
   return `${boardLabel(board)} ${board.name || ""} ${board.folder || ""} ${doc}`.toLowerCase();
 }
 
-/** 卡片上那个小图标：向下延伸、四向延伸、文档。 */
-function kindIcon(board) {
-  if (board.kind === "doc") return "doc";
-  return board.kind === "note" ? "note" : "board";
-}
-
 /** 焦点在输入框、开关、下拉框上：按键归它。 */
 function formControl(node) {
   return !!(node && node.closest && node.closest("input, textarea, select"));
 }
-
-const KIND_TITLES = { note: "向下延伸", board: "四向延伸", doc: "文档" };
 
 export function installBoards(proto) {
   Object.assign(proto, methods);
@@ -391,8 +383,7 @@ const methods = {
     const nav = this.currentNav();
     const live = this.liveBoards();
     const desk = !this.touchDevice;
-    // 图标名两套：触摸设备用 icons.js 的，Mac 用 mac-chrome.js 的
-    const row = ({ key, label, iconName, mac = iconName, count, folder, onclick }) => {
+    const row = ({ key, label, iconName, count, folder, onclick }) => {
       const current = nav === key;
       const button = el(
         "button",
@@ -404,7 +395,7 @@ const methods = {
           onclick,
         },
         [
-          el("span", { class: "lib-nav-icon", html: desk ? macIcon(mac, 16) : icon(iconName, 18) }),
+          el("span", { class: "lib-nav-icon", html: desk ? macIcon(iconName, 16) : icon(iconName, 18) }),
           el("span", { class: "lib-nav-label", text: label }),
           el("span", { class: "lib-nav-count", text: count === undefined ? "" : String(count) }),
         ]
@@ -473,7 +464,7 @@ const methods = {
     if (this.apps && this.apps.length && this.may("manage")) {
       list.append(el("div", { class: "lib-side-head" }, [el("h2", { text: "应用" })]));
       for (const name of this.apps) {
-        list.append(row({ key: `app:${name}`, label: name, iconName: "tablet", mac: "ipad", onclick: () => this.setNav(`app:${name}`) }));
+        list.append(row({ key: `app:${name}`, label: name, iconName: "ipad", onclick: () => this.setNav(`app:${name}`) }));
       }
     }
 
@@ -489,7 +480,7 @@ const methods = {
     trash.dataset.dropRow = "";
     list.append(trash);
     // 整个应用的设置：连接其他设备、权限、存储位置（白板设置面板里是这块白板的快捷入口）
-    list.append(row({ key: "settings", label: "设置", iconName: "settings", mac: "sliders", onclick: () => this.setNav("settings") }));
+    list.append(row({ key: "settings", label: "设置", iconName: "sliders", onclick: () => this.setNav("settings") }));
 
     return el("nav", { class: "lib-side", "aria-label": "白板库" }, [top, list]);
   },
@@ -908,7 +899,7 @@ const methods = {
         type: "button",
         "aria-label": "新建白板",
         "aria-haspopup": "dialog",
-        html: icon("add", 15),
+        html: icon("plus", 15, { view: "2.95 2.95 18.1 18.1", weight: 1.43 }),
         onclick: (event) => {
           event.stopPropagation();
           this.openNewBoard(event.currentTarget, this.viewFolder());
@@ -985,7 +976,7 @@ const methods = {
     const sort = SORTS.find((one) => one.key === this.libSort) || SORTS[0];
     const says = this.canSort() ? [`显示方式 ${view.label}`, `排序方式 ${sort.label}`] : [`显示方式 ${view.label}`];
     this.libViewButton.setAttribute("aria-label", says.join(", "));
-    this.libViewButton.innerHTML = icon(view.icon, 18) + icon("chevronDown", 12);
+    this.libViewButton.innerHTML = icon(view.icon, 18) + icon("down", 12, { view: "-2.4 -2.88 28.8 28.8", weight: 2.28 });
   },
 
   fillContent(content) {
@@ -1068,28 +1059,13 @@ const methods = {
     node.dataset.focusKey = `board:${board.id}`;
   },
 
+  /** 名字下面一行：时间。种类看封面就知道，不画图标，给读屏留着字。 */
   boardSub(board, content) {
-    const kind = kindIcon(board);
-    const when = content && content.trash ? board.trashed : board.updated;
-    if (!this.touchDevice) {
-      // 时间和名字左边对齐，种类的小图标淡淡地跟在后面
-      return el("div", { class: "board-sub" }, [
-        el("span", { class: "board-date", text: boardDate(when || 0), "data-tip": new Date((when || 0) * 1000).toLocaleString("zh-CN") }),
-        el("span", { class: "board-kind", role: "img", "aria-label": KIND_TITLES[kind], "data-tip": KIND_TITLES[kind], html: macIcon(kind, 12) }),
-      ]);
-    }
+    const when = (content && content.trash ? board.trashed : board.updated) || 0;
+    const full = new Date(when * 1000).toLocaleString("zh-CN");
     return el("div", { class: "board-sub" }, [
-      el("span", {
-        class: "board-kind",
-        title: KIND_TITLES[kind],
-        "aria-label": KIND_TITLES[kind],
-        html: icon(kind, 14),
-      }),
-      el("span", {
-        class: "board-date",
-        text: boardDate(when || 0),
-        title: new Date((when || 0) * 1000).toLocaleString("zh-CN"),
-      }),
+      el("span", { class: "board-date", text: boardDate(when), [this.touchDevice ? "title" : "data-tip"]: full }),
+      el("span", { class: "board-kind", text: KIND_NAMES[board.kind] || KIND_NAMES.board }),
     ]);
   },
 
@@ -1482,54 +1458,63 @@ const methods = {
 
   // ------------------------------------------------------------ 新建
 
-  /** 新建白板：选向下延伸（笔记）或四向延伸（大白板）。 */
-  openNewBoard(anchor, folder) {
+  /**
+   * 新建白板：弹出面板里三行，白板、笔记、导入。iPad 和 Mac 一样，只有大小不同（docs/backlog/042-shared-icons.md）。
+   * 挂在按钮下面，Mac 上离 10 点、右边比按钮宽出 4 点（和顶栏的面板一样，见 placeBarPanel），触摸设备上离 8 点、
+   * 右边对齐；没有按钮可挂（右键菜单里选的）时在窗口中间偏上。
+   */
+  openNewBoard(anchor, folder = "") {
     closeMenu();
     this.closeNewBoard();
+    const desk = !this.touchDevice;
     const pick = (kind) => {
       this.closeNewBoard();
       this.closeGallery();
-      this.actions.onNewBoard(kind, folder || "");
+      this.actions.onNewBoard(kind, folder);
     };
-    if (!this.touchDevice) {
-      this.openDeskNewBoard(anchor, folder || "", pick);
-      return;
-    }
-    const tile = (kind, label, art) =>
-      el("button", { class: "kind-tile", type: "button", onclick: () => pick(kind) }, [
-        el("span", { class: "kind-art", html: art }),
-        el("span", { class: "kind-label", text: label }),
+    const row = (kind, title, note, run) =>
+      el("button", { class: "kind-tile", type: "button", html: icon(kind, desk ? 24 : 30, { weight: 1.5 }), onclick: run }, [
+        el("span", { class: "kind-text" }, [el("span", { text: title }), el("span", { class: "kind-note", text: note })]),
       ]);
     const panel = el("div", { class: "lib-new-panel", role: "dialog", "aria-label": "新建白板" }, [
-      el("h2", { text: "新建白板" }),
-      el("div", { class: "kind-tiles" }, [
-        tile("note", "向下延伸", NOTE_ART),
-        tile("board", "四向延伸", BOARD_ART),
-      ]),
-      // iPad 上没有右键菜单，导入就放在这里（Mac 上空白处右键或 ⌘I 也行）
-      el("button", {
-        class: "link lib-import",
-        type: "button",
-        text: "导入 PDF 或图片…",
-        onclick: () => {
-          this.closeNewBoard();
-          this.pickDoc(folder || "");
-        },
+      row("board", KIND_NAMES.board, "四向延伸", () => pick("board")),
+      row("note", KIND_NAMES.note, "向下延伸", () => pick("note")),
+      el("div", { class: "kind-sep", role: "separator" }),
+      row("doc", "导入 PDF 或图片…", "导入为新白板", () => {
+        this.closeNewBoard();
+        this.pickDoc(folder);
       }),
     ]);
-    panel.addEventListener("click", (event) => event.stopPropagation());
     this.root.append(panel);
     const box = anchor && anchor.isConnected ? anchor.getBoundingClientRect() : null;
-    if (box) {
-      panel.style.top = `${box.bottom + 8}px`;
-      panel.style.left = `${Math.max(12, Math.min(box.right - panel.offsetWidth, innerWidth - panel.offsetWidth - 12))}px`;
+    const width = panel.offsetWidth;
+    // 回收站里按 ⌘N：新建按钮藏着，挂不上去
+    const hangs = !!(box && box.width);
+    if (hangs) {
+      const [below, beyond, edge] = desk ? [10, 4, 8] : [8, 0, 12];
+      const left = Math.max(edge, Math.min(box.right + beyond - width, innerWidth - width - edge));
+      panel.style.left = `${left}px`;
+      panel.style.top = `${box.bottom + below}px`;
+      panel.style.transformOrigin = `${box.left + box.width / 2 - left}px top`;
     } else {
+      panel.style.left = `${(innerWidth - width) / 2}px`;
       panel.style.top = `${Math.max(12, (innerHeight - panel.offsetHeight) / 3)}px`;
-      panel.style.left = `${(innerWidth - panel.offsetWidth) / 2}px`;
+      panel.style.transformOrigin = "center";
     }
-    const close = () => this.closeNewBoard();
-    const uncover = openOverlay({ kind: "popover", node: panel, onOutside: close, onEscape: close });
-    this.newBoardPanel = { panel, uncover };
+    // Mac 上按钮保持按下的样子，再点一下收起
+    const state = { panel, anchor: desk && hangs ? anchor : null };
+    if (state.anchor) anchor.classList.add("open");
+    state.uncover = openOverlay({
+      kind: "popover",
+      node: panel,
+      contains: (target) => panel.contains(target) || !!(state.anchor && state.anchor.contains(target)),
+      onOutside: () => this.closeNewBoard(),
+      onEscape: () => {
+        this.closeNewBoard();
+        if (desk) dropChromeFocus();
+      },
+    });
+    this.newBoardPanel = state;
   },
 
   /** Mac：点按钮开，再点一下收起。 */
@@ -1547,55 +1532,6 @@ const methods = {
     if (!state || !state.anchor || state.anchor.isConnected) return;
     state.anchor = this.gallery.querySelector(".lib-new");
     if (state.anchor) state.anchor.classList.add("open");
-  },
-
-  /**
-   * Mac 的新建白板：弹出面板里三行，白板、笔记、导入。挂在按钮下面 10 点，右边比按钮宽出 4 点（和顶栏的
-   * 面板一样，见 placeBarPanel）；没有按钮可挂（右键菜单里选的）时在窗口中间偏上。
-   */
-  openDeskNewBoard(anchor, folder, pick) {
-    const row = (kind, title, note, run) =>
-      el("button", { class: "kind-tile", type: "button", onclick: run }, [
-        el("span", { class: "kind-pic", html: macIcon(kind, 18) }),
-        el("span", { class: "kind-text" }, [el("span", { text: title }), el("span", { class: "kind-note", text: note })]),
-      ]);
-    const panel = el("div", { class: "lib-new-panel", role: "dialog", "aria-label": "新建白板" }, [
-      row("board", KIND_NAMES.board, KIND_TITLES.board, () => pick("board")),
-      row("note", KIND_NAMES.note, KIND_TITLES.note, () => pick("note")),
-      el("div", { class: "kind-sep", role: "separator" }),
-      row("doc", "导入 PDF 或图片…", "导入为新白板", () => {
-        this.closeNewBoard();
-        this.pickDoc(folder);
-      }),
-    ]);
-    this.root.append(panel);
-    const box = anchor && anchor.isConnected ? anchor.getBoundingClientRect() : null;
-    const width = panel.offsetWidth;
-    // 回收站里按 ⌘N：新建按钮藏着，挂不上去
-    const hangs = !!(box && box.width);
-    if (hangs) {
-      const left = Math.max(8, Math.min(box.right + 4 - width, innerWidth - width - 8));
-      panel.style.left = `${left}px`;
-      panel.style.top = `${box.bottom + 10}px`;
-      panel.style.transformOrigin = `${box.left + box.width / 2 - left}px top`;
-      anchor.classList.add("open");
-    } else {
-      panel.style.left = `${(innerWidth - width) / 2}px`;
-      panel.style.top = `${Math.max(12, (innerHeight - panel.offsetHeight) / 3)}px`;
-      panel.style.transformOrigin = "center";
-    }
-    const state = { panel, anchor: hangs ? anchor : null };
-    state.uncover = openOverlay({
-      kind: "popover",
-      node: panel,
-      contains: (target) => panel.contains(target) || !!(state.anchor && state.anchor.contains(target)),
-      onOutside: () => this.closeNewBoard(),
-      onEscape: () => {
-        this.closeNewBoard();
-        dropChromeFocus();
-      },
-    });
-    this.newBoardPanel = state;
   },
 
   closeNewBoard() {
@@ -1868,13 +1804,3 @@ const methods = {
     });
   },
 };
-
-// 新建白板里两块大图：向下延伸是一页往下长，四向延伸是往四边长
-const NOTE_ART = `<svg width="64" height="72" viewBox="0 0 64 72" fill="none" stroke="currentColor" stroke-width="1.6"
-  stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 46V8a4 4 0 0 1 4-4h32a4 4 0 0 1 4 4v38"/>
-  <path class="faint" d="M20 16h24M20 24h24M20 32h16"/><path class="faint" d="M12 52v4M12 62v2M52 52v4M52 62v2"/>
-  <path d="M32 42v24M26 60l6 6 6-6"/></svg>`;
-const BOARD_ART = `<svg width="72" height="72" viewBox="0 0 72 72" fill="none" stroke="currentColor" stroke-width="1.6"
-  stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="24" y="24" width="24" height="24" rx="3"/>
-  <path class="faint" d="M30 32h12M30 38h8"/><path d="M36 18V4M31 9l5-5 5 5"/><path d="M36 54v14M31 63l5 5 5-5"/>
-  <path d="M18 36H4M9 31l-5 5 5 5"/><path d="M54 36h14M63 31l5 5-5 5"/></svg>`;
