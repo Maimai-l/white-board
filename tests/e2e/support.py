@@ -700,7 +700,7 @@ def serve_with_perms(page, perms):
 
 
 def arriving_late(script):
-    """``script`` 放好 ``window.pywebview``。真应用里 pywebview 等整页载入完才给接口，比界面建好还晚；
+    """``script`` 放好 ``window.pywebview``。真应用里 pywebview 给接口可能比界面建好还晚；
     测试里提前放好的话，页面只在启动时看一眼接口在不在也照样通过（1.3.3 的 Mac 窗口就这样少了半个设置页）。
 
     服务端也发地址和存储目录，真应用里两边一样；测试里给的是假的，所以等服务端的先到，免得被盖掉。"""
