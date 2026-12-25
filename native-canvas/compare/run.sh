@@ -49,7 +49,7 @@ one() { # <记到哪里> <bundle id> <做完的标志> [启动参数…]；每�
   : >"$log"
   xcrun simctl launch --console-pty --terminate-running-process "$device" "$app" "$@" >"$log" 2>&1 &
   for _ in $(seq 1 2400); do
-    line=$(grep -aoE "(开始|结束) [^ ：]+" "$log" | sed -n "$((seen + 1))p" | tr -d '\r')
+    line=$(grep -aoE "(开始|结束) [^ ：]+" "$log" | sed -n "$((seen + 1))p" | tr -d '\r' || true)
     if [ -n "$line" ]; then
       seen=$((seen + 1))
       if [[ $line == 开始* ]]; then start=$(cpu)
