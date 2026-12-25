@@ -187,6 +187,17 @@
   cursor: text;
 }
 .text-editor b { font-weight: 600; }
+/* 触摸设备上写答题横线（text-lines.js）：每条线一个输入框，一行接一行排在 .text-lines 里 */
+.text-lines { position: absolute; left: 0; top: 0; box-sizing: border-box; transform-origin: 0 0; }
+.text-lines[hidden] { display: none; }
+.text-editor.text-line {
+  position: relative;
+  height: var(--row);
+  padding: 0 var(--pad);
+  white-space: pre;
+  -webkit-tap-highlight-color: transparent;
+}
+.text-lines i { position: absolute; background: rgba(0, 122, 255, .2); }
 .text-frame {
   position: absolute;
   box-sizing: border-box;

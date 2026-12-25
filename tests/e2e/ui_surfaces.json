@@ -11,7 +11,7 @@
   "page-scrubber.js：build 一层": {"look": "mac-min-scrubber-drag", "shows": ".scrubber-bubble"},
   "recorder.js：mountRecorderPanel 一层": {"look": "mac-min-diagnostics-open", "shows": "#rec"},
   "text-format.js：constructor 浮层 menu": {"look": "ipad-text-size-menu", "shows": ".text-format-menu"},
-  "text-tool.js：shownBaseline 一层": {"why": "量编辑器里一行字的基线用的，看不见，量完马上拿掉"},
+  "text-editor.js：shownBaseline 一层": {"why": "量编辑器里一行字的基线用的，看不见，量完马上拿掉"},
   "ui-boards.js：renderBoards 一层": {"look": "mac-min-hard-library-recent", "shows": ".gallery.library"},
   "ui-boards.js：renderSidebar 白板库 recent": {"look": "mac-min-hard-library-recent", "shows": "[data-nav=\"recent\"].current"},
   "ui-boards.js：renderSidebar 白板库 all": {"look": "mac-min-hard-library-all-list", "shows": "[data-nav=\"all\"].current"},
