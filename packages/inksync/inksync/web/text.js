@@ -249,12 +249,13 @@ function canMeasure() {
   return typeof document !== "undefined" && !!document.body;
 }
 
-let measureBox = null;
+const measureBoxes = [];
 
-/** 一个看不见的、和编辑器同样排版规则的 DOM 元素。 */
-function measurer() {
-  if (measureBox && measureBox.isConnected) return measureBox;
-  measureBox = document.createElement("div");
+/** 一个看不见的、和编辑器同样排版规则的 DOM 元素。量很长的字要两个：``which`` 是 0 的放整段，1 的放其中几行。 */
+function measurer(which = 0) {
+  if (measureBoxes[which] && measureBoxes[which].isConnected) return measureBoxes[which];
+  const measureBox = document.createElement("div");
+  measureBoxes[which] = measureBox;
   measureBox.setAttribute("aria-hidden", "true");
   Object.assign(measureBox.style, {
     position: "fixed",
@@ -302,16 +303,148 @@ export const wellFormed = (text) => (
   text.replace(/[\ud800-\udbff][\udc00-\udfff]|[\ud800-\udfff]/g, (char) => (char.length === 2 ? char : "\ufffd"))
 );
 
-/** 把字填进 el：普通字和粗体分段放进 span，和编辑器里一样。 */
-export function fillRuns(el, stroke) {
+/** 把字（``[start, end)`` 这一段，不写就是全部）填进 el：普通字和粗体分段放进 span，和编辑器里一样。 */
+export function fillRuns(el, stroke, start = 0, end = (stroke.x || "").length, ranges = boldRanges(stroke)) {
   const text = stroke.x || "";
   el.textContent = "";
-  for (const run of runsOf(stroke, 0, text.length)) {
+  for (const run of runsOf(stroke, start, end, ranges)) {
     const span = document.createElement(run.bold ? "b" : "span");
     if (run.bold) span.style.fontWeight = String(BOLD_WEIGHT);
     span.textContent = text.slice(run.start, run.end);
     el.appendChild(span);
   }
+}
+
+// 上边差出这么多才算另一行：一行高 MEASURE_SIZE * LINE_HEIGHT，同一行里粗体和普通字的上边会差一点
+const ROW_STEP = MEASURE_SIZE * 0.5;
+const PIECE_ROWS = 24; // 很长的字一次取出大约这么多行来量
+const PIECE_LEAST = 200; // 一次至少取这么多个字
+const MAYBE_NO_WIDTH = /[\p{M}\p{Cf}]|(?![\n\t])\p{Cc}/u; // 可能没有宽度的字：组合记号、零宽连接符、控制字符
+
+/**
+ * 填进 ``el`` 排好的一段字，从 ``text`` 的第 ``from`` 个开始；下面的位置都从 ``text`` 的开头数。
+ *
+ * 问浏览器一个字在哪里，它要把那个 DOM 节点的每一行看一遍：节点越长，问一次越慢。
+ */
+class LaidText {
+  constructor(el, text, from) {
+    this.text = text;
+    this.range = document.createRange();
+    this.nodes = [];
+    this.starts = [];
+    this.end = from;
+    this.guess = 1; // 一行大概几个字：猜得准就少问几次
+    for (const span of el.childNodes) {
+      const node = span.firstChild;
+      if (!node) continue;
+      this.nodes.push(node);
+      this.starts.push(this.end);
+      this.end += node.length;
+    }
+  }
+
+  /** 第 ``at`` 个字的上边；没有框的（行首被吞掉的空格）是 null。一个字的框横跨两行时取后一个。 */
+  top(at) {
+    let low = 0;
+    let high = this.nodes.length - 1;
+    while (low < high) {
+      const middle = (low + high + 1) >> 1;
+      if (this.starts[middle] <= at) low = middle;
+      else high = middle - 1;
+    }
+    const i = at - this.starts[low];
+    this.range.setStart(this.nodes[low], i);
+    this.range.setEnd(this.nodes[low], i + 1);
+    const rects = this.range.getClientRects();
+    const rect = rects[rects.length - 1] || this.range.getBoundingClientRect();
+    return !rect || (!rect.width && !rect.height) ? null : rect.top;
+  }
+
+  /** ``[at, end)`` 里第一个有框的字 ``{ at, top }``；没有就是 null。 */
+  firstSeen(at, end) {
+    for (; at < end; at++) {
+      const top = this.top(at);
+      if (top !== null) return { at, top };
+    }
+    return null;
+  }
+
+  /** 从 ``from`` 开始的那一行。``end``：最近的换行符在哪里；``seen``：第一个有框的字，空行是 null。 */
+  rowAt(from) {
+    const newline = this.text.indexOf("\n", from);
+    const end = newline < 0 || newline > this.end ? this.end : newline;
+    return { from, end, seen: this.firstSeen(from, end), soft: false };
+  }
+
+  /** ``row`` 的下一行，``soft`` 说明是自动换的行；没有了返回 null。 */
+  nextRow({ from, end, seen: head }) {
+    if (head) {
+      let same = head.at; // 这个字还在这一行
+      let below = end; // 从这里起不在这一行了
+      let seen = null;
+      const isBelow = (at) => {
+        const first = this.firstSeen(at, end);
+        if (first && first.top <= head.top + ROW_STEP) {
+          same = first.at;
+          return false;
+        }
+        below = at;
+        seen = first;
+        return true;
+      };
+      // 往后的字只会往下走：先看猜的地方，再从那里往回或往后一步比一步大地找，最后对半找
+      const guess = Math.min(from + this.guess, end - 1);
+      const back = guess > same && isBelow(guess);
+      for (let step = 1; below - same > step; step *= 2) {
+        if (isBelow(back ? below - step : same + step) !== back) break;
+      }
+      while (below - same > 1) isBelow((same + below) >> 1);
+      if (seen) {
+        this.guess = below - from;
+        return { from: below, end, seen, soft: true };
+      }
+    }
+    return end < this.end ? this.rowAt(end + 1) : null;
+  }
+
+  /** ``row`` 是不是从上边在 ``top`` 的那一行开头：它的第一个字在这一行，前一个字不在。 */
+  startsRow({ from, seen }, top) {
+    const inRow = (at) => Math.abs((this.top(at) ?? -Infinity) - top) < ROW_STEP;
+    return inRow(seen.at) && !inRow(from - 1);
+  }
+
+  /** 每一行的上边和左右两头。一个节点只问一次，很长也快；但看不出一行是从哪个字开始的。 */
+  outline() {
+    const rows = [];
+    for (const node of this.nodes) {
+      this.range.selectNodeContents(node);
+      for (const { top, left, right, width, height } of this.range.getClientRects()) {
+        if (!width && !height) continue;
+        const last = rows[rows.length - 1];
+        if (!last || top > last.top + ROW_STEP) rows.push({ top, left, right });
+        else {
+          last.left = Math.min(last.left, left);
+          last.right = Math.max(last.right, right);
+        }
+      }
+    }
+    return rows;
+  }
+}
+
+/** ``rows`` 开头有几行和 ``all`` 从第 ``k`` 行起的一样：离第一行一样远，左右两头也一样。 */
+function rowsAlike(rows, all, k) {
+  const near = (a, b) => Math.abs(a - b) < 0.5;
+  const differs = rows.findIndex((row, i) => {
+    const same = all[k + i];
+    return !(
+      same &&
+      near(row.top - rows[0].top, same.top - all[k].top) &&
+      near(row.left, same.left) &&
+      near(row.right, same.right)
+    );
+  });
+  return differs < 0 ? rows.length : differs;
 }
 
 /**
@@ -325,40 +458,84 @@ export function measureBreaks(stroke, width) {
   const frame = textFrame(stroke);
   const inner = (width !== undefined ? width : frame.x1 - frame.x0) - 2 * fs * PAD_X;
   const scale = MEASURE_SIZE / fs;
-  const el = measurer();
-  el.style.width = `${Math.max(1, inner * scale)}px`;
-  fillRuns(el, stroke);
+  const ranges = boldRanges(stroke);
+  /** 把 [start, end) 排好。``which`` 不同的两段可以同时在。 */
+  const lay = (which, start, end) => {
+    const el = measurer(which);
+    el.style.width = `${Math.max(1, inner * scale)}px`;
+    fillRuns(el, stroke, start, end, ranges);
+    return new LaidText(el, text, start);
+  };
   const breaks = [];
   const startOf = emojiStarts(text);
-  const range = document.createRange();
-  let offset = 0;
-  let lastTop = null;
-  for (const span of el.childNodes) {
-    const node = span.firstChild;
-    if (!node) continue;
-    const length = node.textContent.length;
-    for (let i = 0; i < length; i++) {
-      const at = offset + i;
-      const ch = text[at];
-      if (ch === "\n") {
-        lastTop = null; // 硬换行后的第一个字不算自动换行
-        continue;
-      }
-      range.setStart(node, i);
-      range.setEnd(node, i + 1);
-      const rects = range.getClientRects();
-      const rect = rects[rects.length - 1] || range.getBoundingClientRect();
-      if (!rect || (!rect.width && !rect.height)) continue;
-      // 一个字的框横跨两行时取后一个；行首的空格被吞掉时没有框，跳过
-      const top = rect.top;
-      if (lastTop !== null && top > lastTop + MEASURE_SIZE * 0.5 && at > 0 && text[at - 1] !== "\n") {
-        const start = startOf(at);
-        if (start > (breaks[breaks.length - 1] || 0)) breaks.push(start);
-      }
-      lastTop = top;
-    }
-    offset += length;
-  }
-  el.textContent = "";
+  const add = ({ seen, soft }) => {
+    if (!soft) return; // 硬换行后的第一个字不算自动换行
+    const start = startOf(seen.at);
+    if (start > (breaks[breaks.length - 1] || 0)) breaks.push(start);
+  };
+  const whole = lay(0, 0, text.length);
+  if (text.length > PIECE_LEAST) readInPieces(whole, (start, end) => lay(1, start, end), startOf, add);
+  else for (let row = whole.rowAt(0); row; row = whole.nextRow(row)) add(row);
+  measureBoxes.forEach((el) => (el.textContent = ""));
   return breaks;
+}
+
+/**
+ * 很长的字，每一行交给 ``add``。以整段排出来的 ``whole`` 为准，可是在整段里问每个字太慢：从已经知道的一行起取出
+ * 二十几行用 ``lay`` 另外排一遍，在那里面问。取出来的看不到前面的字，偶尔会断在别处，所以每一行都和整段里的那一行
+ * 核对过才算数；对不上就回整段里问这一行，再接着取。
+ */
+function readInPieces(whole, lay, startOf, add) {
+  const { length } = whole.text;
+  const all = whole.outline();
+  const average = Math.ceil(length / (all.length || 1));
+  const usual = Math.max(PIECE_LEAST, PIECE_ROWS * average);
+  let size = usual;
+  let from = 0; // 前面的都量好了，这里是一行的开头
+  let k = 0; // 这一行是 all 的第几行
+  while (from < length) {
+    const to = startOf(Math.min(from + size, length)); // 不切开表情：剩下的一半会排成另外一个字
+    const piece = lay(from, to);
+    piece.guess = average;
+    const rows = piece.outline();
+    const alike = rowsAlike(rows, all, k);
+    const sure = []; // 核对过的行
+    let line = 0; // row 是 rows 的第几行
+    let row = to > from ? piece.rowAt(from) : null;
+    while (row && (row = piece.nextRow(row))) {
+      if (!row.seen) continue; // 空行没有字可以认，不从这里接着量
+      while (rows[line].top + ROW_STEP < row.seen.top) line += 1;
+      if (line >= alike) break;
+      sure.push({ ...row, line });
+    }
+    // 两边的行一样长，断的地方也可能差一个没有宽度的字：有这种字的行、还有最后一行，再到整段里看是不是从这个字开始
+    const wrong = sure.findIndex((each, i) => {
+      const nearby = whole.text.slice(i ? sure[i - 1].from : from, each.from + 2);
+      return (i === sure.length - 1 || MAYBE_NO_WIDTH.test(nearby)) && !whole.startsRow(each, all[k + each.line].top);
+    });
+    if (wrong >= 0) sure.length = wrong;
+    const finished = wrong < 0 && to === length && alike === rows.length && k + alike === all.length;
+    if (sure.length) {
+      const last = sure[sure.length - 1];
+      sure.forEach(add);
+      if (finished) return;
+      from = last.from;
+      k += last.line;
+      size = usual;
+      continue;
+    }
+    if (finished) return;
+    if (wrong < 0 && to < length && alike >= rows.length - 1) {
+      size *= 2; // 取出来的不够两行；后面还有字没取出来，最后一行在哪里断还不知道
+      continue;
+    }
+    size = usual;
+    whole.guess = average;
+    row = whole.nextRow(whole.rowAt(from));
+    while (row && !row.seen) row = whole.nextRow(row);
+    if (!row) return;
+    add(row);
+    from = row.from;
+    while (all[k].top + ROW_STEP < row.seen.top) k += 1;
+  }
 }

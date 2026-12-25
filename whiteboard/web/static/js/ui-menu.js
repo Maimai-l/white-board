@@ -8,6 +8,7 @@
 // 同一时间只有一张菜单：再开一张会先关掉上一张。点菜单外面、按 Esc、
 // 窗口失焦都会关上。
 
+import { icon } from "./icons.js";
 import { leave } from "./motion.js";
 import { openOverlay } from "./overlays.js";
 import { el } from "/inksync/util.js";
@@ -29,16 +30,6 @@ export function closeMenu() {
   const current = open;
   open = null;
   current.teardown();
-}
-
-function chevron() {
-  return `<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6"
-    stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 4.5 10 8l-3.5 3.5"/></svg>`;
-}
-
-function check() {
-  return `<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8"
-    stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.4 6.5 11.2 12.5 4.8"/></svg>`;
 }
 
 /** 一张菜单的 DOM。子菜单在指到（或点到）那一项时另开一张，挂在同一层。 */
@@ -70,12 +61,12 @@ function buildPanel(items, layer, depth, close) {
     });
     if (item.checked !== undefined) row.setAttribute("aria-checked", String(!!item.checked));
     if (item.disabled) row.disabled = true;
-    if (marked) row.append(el("span", { class: "menu-check", html: item.checked ? check() : "" }));
+    if (marked) row.append(el("span", { class: "menu-check", html: item.checked ? icon("check", 12, { weight: 2.7 }) : "" }));
     row.append(el("span", { class: "menu-label", text: item.node ? "" : item.label }, item.node ? [item.node] : []));
     if (item.shortcut) row.append(el("span", { class: "menu-shortcut", text: item.shortcut }));
     if (item.submenu) {
       row.setAttribute("aria-haspopup", "menu");
-      row.append(el("span", { class: "menu-more", html: chevron() }));
+      row.append(el("span", { class: "menu-more", html: icon("right", 12, { weight: 2.4 }) }));
       const openChild = () => {
         if (row.classList.contains("open")) return;
         closeChild();

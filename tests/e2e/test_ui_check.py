@@ -63,6 +63,7 @@ BROKEN = [
         '<div class="panel"><svg width="20" height="20" style="position:absolute; left:0; top:0"><path d="M0 0H20V20H0z"/></svg><p>一行字</p></div>',
         "字和图标叠在一起",
     ),
+    ("图标没有画出来", '<div class="panel"><svg width="20" height="20"></svg><p>一行字</p></div>', "图标是空的"),
     (
         "按钮叠按钮",
         '<div class="panel"><button>确定</button><button style="margin-left:-20px">取消</button></div>',

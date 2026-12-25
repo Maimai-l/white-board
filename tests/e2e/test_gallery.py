@@ -231,14 +231,14 @@ def test_command_click_selects_several_boards(browser, server):
 
 
 def test_board_cards_show_names_and_dates_and_rename_from_the_menu(browser, server):
-    """卡片下面有名字、延伸方式和时间；右键重命名，两端都跟着变。"""
+    """卡片下面有名字和时间，种类留给读屏；右键重命名，两端都跟着变。"""
     mac, ipad = open_pages(browser, server.port)
     board_id = new_board(mac, "笔记")
     open_gallery(mac)
 
     assert mac.evaluate(SHOWN_NAMES) == ["笔记", "白板"]  # 没名字就按延伸方式给默认
-    kinds = "() => [...document.querySelectorAll('.board-kind')].map(k => k.getAttribute('aria-label'))"
-    assert mac.evaluate(kinds) == ["向下延伸", "四向延伸"]
+    kinds = "() => [...document.querySelectorAll('.board-kind')].map(k => k.textContent)"
+    assert mac.evaluate(kinds) == ["笔记", "白板"]
     assert mac.evaluate("() => document.querySelectorAll('.board-date').length") == 2
 
     rename_from_menu(mac, board_id, "线性代数")

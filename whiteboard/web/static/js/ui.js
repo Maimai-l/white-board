@@ -12,11 +12,11 @@
 // 白板库、对话框、设置面板各放一个文件，方法装回 UI 上（见文件末尾）。除了对话框都是附属模块
 // （parts.js）：没载入时装上替身，入口点了给提示。
 
-import { icon } from "./icons.js";
+import { icon, penIcon } from "./icons.js";
 import { loadFingerDraw, loadScrubber, loadShapeLines } from "./boards.js";
 import { inShell } from "/inksync/shell.js";
 import { boardLabel, iconButton } from "./ui-common.js";
-import { barButton, macIcon, penIcon, watchTips } from "./mac-chrome.js";
+import { barButton, macIcon, watchTips } from "./mac-chrome.js";
 import { installDialogs } from "./ui-dialogs.js";
 import { UI_WITHOUT, build, part } from "./parts.js";
 import { ALL_TOOLS, COLORS, ERASER_MODES, INK_TOOLS, PICKABLE_TOOLS, ToolState, WIDTHS } from "./tools-state.js";

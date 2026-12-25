@@ -38,8 +38,7 @@
 .lib-btn,
 .bar-btn,
 .export-delete,
-.perm-row input[type="checkbox"],
-.kind-tile .kind-art {
+.perm-row input[type="checkbox"] {
   transition: filter var(--t-hover) var(--ease-out), background-color var(--t-hover) var(--ease-out),
     translate var(--t-hover) var(--ease-out), box-shadow var(--t-hover) var(--ease-out);
 }
