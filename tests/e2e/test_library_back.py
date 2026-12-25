@@ -236,6 +236,42 @@ def test_the_ipad_bar_follows_the_sidebar_and_the_window(browser, make_server):
 
 @pytest.mark.webkit
 @pytest.mark.parametrize("size", SPLITS.values(), ids=SPLITS)
+def test_the_boards_stay_in_sight_when_the_window_narrows(browser, make_server, size):
+    """全屏时开着边栏，进分屏后边栏会占满窗口：自己收起来，看得到白板。要看边栏照样打得开，别处改了名单也不收。"""
+    server = make_server(prepare=filled(SHORT))
+    page = ipad_library(browser, server.port, WINDOWS["横屏"])
+    card = f'{LIBRARY} main .board-item:has-text("第 2 讲")'
+    page.wait_for_selector(HIDE_SIDE)
+    page.set_viewport_size({"width": size[0], "height": size[1]})
+    page.wait_for_selector(card)
+    page.wait_for_function(STOPPED)
+    in_one_row(page, size[0])
+
+    side(page, True)
+    mac = open_mac(browser, server.port)
+    open_gallery(mac)
+    mac.click(f'{LIBRARY} .lib-nav:has-text("全部白板")')
+    mac.click(f'{LIBRARY} main .board-item:has-text("第 1 讲")', button="right")
+    menu_pick(mac, "重命名")
+    mac.keyboard.type("绪论")
+    mac.keyboard.press("Enter")
+    page.wait_for_selector(f'{LIBRARY} main .board-item:has-text("绪论")', state="attached")
+    assert page.locator(HIDE_SIDE).is_visible() and not page.locator(card).is_visible()
+
+
+def test_the_library_opens_on_the_boards_in_a_window_narrowed_since(browser, make_server):
+    """全屏时开着边栏，关掉白板库，进分屏再打开：看到的是白板，不是占满窗口的边栏。"""
+    page = ipad_library(browser, make_server(prepare=filled(SHORT)).port, WINDOWS["横屏"])
+    page.tap(BACK)
+    gone(page, ".gallery")
+    page.set_viewport_size({"width": 507, "height": 1024})
+    page.tap('#topleft button[aria-label="白板库"]')
+    page.wait_for_selector(f"{LIBRARY} main .board-item")
+    assert not page.locator(HIDE_SIDE).is_visible()
+
+
+@pytest.mark.webkit
+@pytest.mark.parametrize("size", SPLITS.values(), ids=SPLITS)
 def test_search_opens_across_the_bar_in_a_narrow_window(browser, make_server, size):
     """窄的时候点搜索图标，输入框占满这一行并且能直接打字；别处改了白板也不收起；取消就都回来。"""
     server = make_server(prepare=filled(SHORT))

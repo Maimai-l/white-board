@@ -212,6 +212,25 @@ def test_a_clear_that_arrives_after_the_mac_moved_on_is_said(browser, server):
     wait_strokes(mac, 3)
 
 
+def test_a_refused_clear_is_said_even_right_after_refused_ink(browser, server, monkeypatch):
+    """iPad 断线时写了三笔又清空，Mac 换了白板，两样都没收下：先说笔迹会再试，清空没有做成也要说，不能只说第一条。"""
+    from whiteboard.hub import WhiteboardPolicy
+
+    monkeypatch.setattr(WhiteboardPolicy, "can_deliver_late", lambda *_args: False)
+    server.config.set_remote_permission("clear", True)
+    mac, ipad = open_mac(browser, server.port), remote_ipad(browser, server.port)
+    go_offline(ipad)
+    write_lines(ipad)
+    ipad.evaluate("() => __t.clearBoard()")
+    wait_strokes(ipad, 0)
+    new = new_board(mac)
+    go_online(ipad)
+    wait_board(ipad, new)
+    ipad.wait_for_selector(f'{UNSENT}:has-text("将自动重试")')
+    ipad.wait_for_selector(f'{UNSENT}:has-text("原来的白板没有清空")')
+    assert ipad.locator(UNSENT).count() == 2, "三笔只说一次，清空说一次"
+
+
 def test_a_board_that_cannot_be_read_does_not_leave_the_page_waiting(browser, demo, monkeypatch):
     """换题时服务端读那道题的白板出了错：页面不能显示连着、写的却不发；那块读得出来了就自己换过去。"""
     pad = open_demo(browser, demo.port)

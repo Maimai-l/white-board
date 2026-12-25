@@ -12,13 +12,15 @@ from e2e.support import (
     go_offline,
     go_online,
     gone,
+    new_board,
+    open_mac,
     open_pages,
     serve_with_perms,
     stroke_count,
     wait_delivered,
     wait_strokes,
 )
-from e2e.test_lost_ink import UNSENT, current, write_lines
+from e2e.test_lost_ink import UNSENT, current, pick_board, write_lines
 from whiteboard.store import BoardStore
 
 
@@ -109,6 +111,40 @@ def test_a_device_without_manage_cannot_unlock(browser, make_server):
     ipad.wait_for_selector(".dialog.locked")
     assert ipad.query_selector(".dialog.locked button.danger") is None
     assert "可以在 Mac 上选择仍然编辑" in ipad.inner_text(".dialog.locked")
+
+
+@pytest.mark.parametrize("reason", ["missing", "unreadable"])
+def test_a_board_whose_file_is_not_there_yet_does_not_offer_to_edit(browser, server, make_server, reason):
+    """从白板库打开一块白板，它的文件被移走了，或者暂时读不了：没有内容可以改，点「仍然编辑」什么也不会发生，
+    所以不给这个按钮，也不说可以选它。文件回来以后自己就能写。"""
+    mac = open_mac(browser, server.port)
+    draw(mac, [(300, 500), (360, 540), (430, 500)], pointer_type="mouse")
+    wait_strokes(mac, 1)
+    wait_delivered(mac)
+    board = current(mac)
+    new_board(mac)
+    server.stop()  # 重新打开应用：这块白板还没有读进内存
+    again = make_server(port=server.port)
+    go_online(mac)
+    path = server.config.data_dir / "boards" / f"{board}.wbz"
+    away = path.with_suffix(".away")
+    path.rename(away)
+    if reason == "unreadable":
+        path.mkdir()
+    pick_board(mac, board)
+    mac.wait_for_selector(".dialog.locked")
+    assert again.hub.board().problem["reason"] == reason
+    assert mac.locator(".dialog.locked .ask-text").inner_text() == "无法完整读取这块白板"
+    assert mac.locator(".dialog.locked button").all_inner_texts() == ["保持只读"]
+    assert "仍然编辑" not in mac.inner_text(".dialog.locked")
+
+    if reason == "unreadable":
+        path.rmdir()
+    away.rename(path)
+    gone(mac, ".dialog.locked", timeout=15_000)
+    wait_strokes(mac, 1, timeout=15_000)
+    draw(mac, [(300, 600), (360, 640), (430, 600)], pointer_type="mouse")
+    wait_strokes(mac, 2)
 
 
 def test_ink_written_offline_arrives_once_the_board_is_unlocked(browser, server, make_server):

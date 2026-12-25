@@ -106,6 +106,7 @@ class App extends InkPad {
       base: document.getElementById("base"),
       live: document.getElementById("live"),
     });
+    this.notSynced = new Set(); // 刚说过哪几种没同步上（sayNotSynced）
     if (new URLSearchParams(location.search).get("debug") === "1") this.perf.toggle(true);
 
     this.ui = new UI({
@@ -207,14 +208,19 @@ class App extends InkPad {
     this.on("rejected", (rejected) => this.sayNotSynced(rejected));
   }
 
-  /** Mac 不收的内容还留在这台设备上：说一声。一次断线写了很多笔只说一次，再试还是不收时不再说。 */
+  /**
+   * Mac 不收的内容还留在这台设备上：说一声。一次断线写了很多笔只说一次，再试还是不收时不再说。
+   * 清空没有做成单独说：它不会自动重试，和「将自动重试」是两回事。
+   */
   sayNotSynced({ board, op, reason, held, again }) {
     if (again) return;
     reportError("app.sayNotSynced Mac 没有收下", { board, op: op && op.op, reason, held });
     // 清空不留着再试（会清掉别人后来写的），所以要说清楚那块白板上的内容还在
     const cleared = op && op.op === "clear" && board !== this.state.id;
-    if (!(held || cleared) || this.notSyncedTimer) return;
-    this.notSyncedTimer = setTimeout(() => (this.notSyncedTimer = 0), NOT_SYNCED_MS);
+    const kind = cleared ? "clear" : "ink";
+    if (!(held || cleared) || this.notSynced.has(kind)) return;
+    this.notSynced.add(kind);
+    setTimeout(() => this.notSynced.delete(kind), NOT_SYNCED_MS);
     const detail = cleared ? "原来的白板没有清空" : NOT_SYNCED[reason] || "重新连接后将自动重试";
     this.ui.message(["部分内容无法同步", detail], "info", NOT_SYNCED_MS);
   }

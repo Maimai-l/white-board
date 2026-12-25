@@ -144,6 +144,8 @@ def test_a_board_whose_file_was_swapped_is_not_forgotten(tmp_path):
             hub.forget("q")
             assert [one["id"] for one in await hub.strokes("q")] == ["s1", "s2"]
             await ticking(hub, lambda: on_disk(tmp_path)["q"] == ["s1", "s2"], "内存里的没有写回去")
+            # 文件先换好，保存线程再告诉 Hub 存完了：这之间还算在存，不放是对的
+            await ticking(hub, lambda: hub.runtime("q").saving is None, "写回去之后一直没有存完")
             hub.forget("q")
             assert hub.runtime("q") is None, "存好了、文件也没换过的照常放掉"
             await ws.close()
