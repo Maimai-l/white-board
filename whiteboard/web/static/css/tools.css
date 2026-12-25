@@ -210,6 +210,20 @@
 .text-editor b { font-weight: 600; }
 /* 里面的 <span>、<b> 也要开回来（base.css 里界面默认不让选字）：iPadOS 15 的光标进不去，字也打不进去 */
 .text-editor * { user-select: text; -webkit-user-select: text; }
+/* 触摸设备上写答题横线（text-lines.js）：每条线一个输入框，一行接一行排在 .text-lines 里 */
+.text-lines { position: absolute; left: 0; top: 0; box-sizing: border-box; transform-origin: 0 0; }
+.text-lines[hidden] { display: none; }
+.text-editor.text-line {
+  position: relative;
+  height: var(--row);
+  padding: 0 var(--pad);
+  white-space: pre;
+  font-weight: 400; /* 界面的字是 500，画布上画的是 400：不写明，改字时就比存下来的粗一点、宽一点 */
+  -webkit-tap-highlight-color: transparent;
+}
+/* 选中了几行：浏览器只画光标那一行的底色，别的行用 <i> 画，颜色一样 */
+.text-lines i { position: absolute; background: rgba(0, 122, 255, .2); }
+.text-line::selection, .text-line ::selection { background: rgba(0, 122, 255, .2); }
 .text-frame {
   position: absolute;
   box-sizing: border-box;

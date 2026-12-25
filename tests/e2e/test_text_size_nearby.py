@@ -9,7 +9,7 @@ from __future__ import annotations
 import pytest
 
 from e2e.screen import ink_box, is_letter
-from e2e.support import open_mac, open_pages
+from e2e.support import go_offline, go_online, open_mac, open_pages
 from e2e.test_text import EDITOR, SELECTION, STRIP, TEXT_MAC, drop, wait_text
 
 # 每一段：写在哪里（离纸的左边、上边多远，pt）、字号、字
@@ -165,6 +165,20 @@ def test_a_click_before_the_page_is_read_still_ends_up_with_the_right_size(brows
     assert mac.locator(EDITOR).bounding_box()["height"] > 2 * small
     mac.keyboard.type("Height")
     typed, beside = tall(mac, 258, 260 + 0.7 * size, y, size), tall(mac, x - 2, x + 0.7 * size, y, size)  # 只量 H
+    assert typed == as_tall(beside)
+
+
+def test_the_text_on_the_page_is_read_again_after_the_connection_comes_back(browser, server):
+    """打开时没连上，没读到旁边的字：连上以后再读，点一下打的字还是和旁边一样大。"""
+    mac = open_mac(browser, server.port)
+    mac.route("**/api/doc/*/*/text", lambda route: route.abort())
+    with mac.expect_event("requestfailed", lambda request: request.url.endswith("/text")):
+        open_paper(mac, wait=False)
+    mac.unroute("**/api/doc/*/*/text")
+    go_offline(mac)
+    go_online(mac)
+    mac.wait_for_function("() => __t.nearbyTextKnown()")
+    typed, beside = type_beside(mac, TITLE)
     assert typed == as_tall(beside)
 
 
