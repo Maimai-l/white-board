@@ -320,9 +320,9 @@ def _ink_path(raw: Path, dense: Tuple[float, float, float] | None = None) -> Pat
 
 
 # 采样稀的一笔怎么连成曲线，和 stroke.js 里「采样稀的笔画」那一节逐句对应，为什么这样做写在那边。
-SPARSE_LOOSE = 0.07
+SPARSE_LOOSE = 0.03
 SPARSE_NUDGE = 0.2
-SPARSE_CORNER = -0.6427876096865394
+SPARSE_CORNER = -0.42261826174069944
 HOOK = 0.6
 MOST_HOOK = 2
 HOOK_TURN = 0.3420201433256687
@@ -769,9 +769,7 @@ def _cut_sweep(runs: List[List[Poly]], pts: Poly, reach: float) -> None:
             i += 1
 
 
-def sweep(
-    points: Sequence[Tuple[float, float, float]], width: float, cut: int = 0, tip: int = 0
-) -> List[List[Poly]]:
+def sweep(points: Sequence[Tuple[float, float, float]], width: float, cut: int = 0, tip: int = 0) -> List[List[Poly]]:
     """荧光笔的一笔：几层，每层是一串凸多边形。和 stroke.js 的 strokeSweep 一样。"""
     w = max(width, 0.6)
     one, even = drawn_shape(points)

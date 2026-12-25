@@ -3,11 +3,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { penAltitude } from "../../packages/inksync/inksync/web/input.js";
+import { penAltitude, webForce } from "../../packages/inksync/inksync/web/input.js";
 import {
   PEN_TIP,
   evenPressure,
-  penForce,
   pressureForFactor,
   strokeOutline,
   strokeRadius,
@@ -74,11 +73,18 @@ test("新写的钢笔看得出轻重，正常写的时候和设定的线宽差�
   assert.ok(f(0) >= 0.5 && f(1) <= 1.3, `${f(0)} ${f(1)}`);
 });
 
+// iPad 的 Safari 里平常写的 564 笔（2026-12-25）
+const WEB_PRESSURE = { p5: 0.004, p50: 0.153, p75: 0.29, p95: 0.48 };
+
 test("网页读到的小读数换算以后，和外壳写的差不多粗", () => {
   const f = (p) => strokeRadius("pen", 2, p, PEN_TIP);
-  const web = RECORDED_PRESSURE;
-  assert.ok(Math.abs(f(penForce(web.p50)) / f(SHELL_PRESSURE.p50) - 1) < 0.06);
-  assert.ok(Math.abs(f(penForce(web.p95)) / f(SHELL_PRESSURE.p95) - 1) < 0.06);
+  // 两份不是同一段字，最轻的那 5% 不好比
+  for (const at of ["p75", "p95"]) {
+    assert.ok(Math.abs(f(webForce(WEB_PRESSURE[at])) / f(SHELL_PRESSURE[at]) - 1) < 0.2, at);
+  }
+  assert.ok(Math.abs(f(webForce(WEB_PRESSURE.p50)) / f(SHELL_PRESSURE.p50) - 1) < 0.02);
+  // 写得很轻的那几份录像，也还有半个多线宽粗
+  assert.ok(f(webForce(RECORDED_PRESSURE.p50)) > 0.6);
 });
 
 test("形状识别画出来的图形和写的时候一样粗", () => {

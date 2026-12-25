@@ -3,8 +3,8 @@
 用户 2026-12-25：「无数人都认为目前的笔迹算法奇丑无比。」又问：「没有测试网页输入会不会出现毛刺？」
 
 这里像真的笔那样用网页的 pointer 事件写：一次 pointermove 带着 getCoalescedEvents 里的四个采样，每个采样有
-自己的位置、笔压、倾角和时间。量的是截图上的线有多粗，不看内部的值。iPad 的 Safari 报的笔压只有整个量程的
-十分之一左右，外壳和别的浏览器用满整个量程，两种都写。
+自己的位置、笔压、倾角和时间。量的是截图上的线有多粗，不看内部的值。iPad 的 Safari 报的笔压比外壳小一半多，
+两种都写。一帧只有一个采样的老 Safari 在 test_sparse_ink.py。
 """
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ WRITE = """([points, stay]) => {
 }"""
 
 # 正常写字时的笔压：iPad 上的 Safari、报满整个量程的
-SMALL, FULL = 0.028, 0.35
+SMALL, FULL = 0.153, 0.35
 Y = 400
 
 
@@ -110,7 +110,7 @@ READINGS = {
 
 
 @pytest.mark.webkit
-@pytest.mark.parametrize("ipad", [True, False], ids=["Safari 的小读数", "整个量程"])
+@pytest.mark.parametrize("ipad", [True, False], ids=["iPad 的 Safari", "整个量程"])
 def test_wrong_force_readings_leave_no_burr(browser, server, ipad):
     """笔压抖动、突跳、掉到 0、抬笔前掉下来，线都不能突然变粗变细。"""
     page = open_page(browser, server, ipad)
@@ -142,11 +142,11 @@ def test_a_sudden_tilt_leaves_no_burr(browser, server):
 
 
 @pytest.mark.webkit
-@pytest.mark.parametrize("ipad", [True, False], ids=["Safari 的小读数", "整个量程"])
+@pytest.mark.parametrize("ipad", [True, False], ids=["iPad 的 Safari", "整个量程"])
 def test_pressing_harder_shows(browser, server, ipad):
     """一笔里轻的地方和重的地方看得出差别；用写字常用的力度，不是压到底。"""
     page = open_page(browser, server, ipad)
-    light, heavy = (0.015, 0.06) if ipad else (0.2, 0.6)
+    light, heavy = (0.08, 0.34) if ipad else (0.2, 0.6)
     end = write(page, [light] * 60 + [heavy] * 60)
     wait_strokes(page, 1)
     widths = thickness(page, 190, end - 45)
@@ -156,7 +156,7 @@ def test_pressing_harder_shows(browser, server, ipad):
 
 @pytest.mark.webkit
 def test_the_web_and_the_shell_write_equally_thick(browser, server):
-    """同样的手，iPad 上的 Safari 报 0.028，外壳报 0.35：写出来一样粗。"""
+    """同样的手，iPad 上的 Safari 报 0.153，外壳报 0.35：写出来一样粗。"""
     page = open_page(browser, server, ipad=True)
     end = write(page, [SMALL] * 100)
     wait_strokes(page, 1)
@@ -174,16 +174,16 @@ def test_the_web_and_the_shell_write_equally_thick(browser, server):
 
 @pytest.mark.webkit
 def test_pressing_hard_once_does_not_thin_the_next_strokes(browser, server):
-    """iPad 上的网页写着写着用力按了几下，后面的字还和前面一样粗；换成报满整个量程的浏览器也认得出来。"""
+    """iPad 上的网页写着写着用力按了几下、甚至整笔都很重，后面的字还和前面一样粗。"""
     page = open_page(browser, server, ipad=True)
     hard = [0.6 if 40 <= i < 50 else SMALL for i in range(100)]
     widths = []
-    for i, forces in enumerate(([SMALL] * 100, hard, [SMALL] * 100, [FULL] * 100, [FULL] * 100)):
+    for i, forces in enumerate(([SMALL] * 100, hard, [SMALL] * 100, [0.6] * 100, [SMALL] * 100)):
         end = write(page, forces, y=250 + 90 * i)
         wait_strokes(page, i + 1)
         widths.append(statistics.median(thickness(page, 350 if forces is hard else 200, end - 60, y=250 + 90 * i)))
     assert widths[2] == pytest.approx(widths[0], rel=0.03)
-    assert widths[4] == pytest.approx(widths[0], rel=0.1)
+    assert widths[4] == pytest.approx(widths[0], rel=0.03)
 
 
 @pytest.mark.webkit

@@ -49,7 +49,7 @@ const TAIL_SETTLE_PX = 1.5;
 // 所以这里只挡单个的突跳；原来是 0.25，落后三四个采样，抬笔时线还没来得及变细就写完了
 const PRESSURE_SMOOTH = 0.35;
 // iPad 上的 Safari 报的笔压比外壳小，怎么换算见 webForce
-const WEB_KNEE = 0.45;
+const WEB_KNEE = 0.52;
 
 // 没有压感读数的指针（鼠标、手指、不带压感的笔）该画多粗。粗细本身是按速度算的，
 // 存进文件之前折回压感值，见 stroke.js 的 pressureForFactor。

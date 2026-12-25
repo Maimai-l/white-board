@@ -13,6 +13,7 @@ import {
   stopGrowing,
   strokeHit,
   strokeOutline,
+  strokeRadius,
   strokeTip,
 } from "../../packages/inksync/inksync/web/stroke.js";
 
@@ -74,7 +75,7 @@ test("点一个点、很短的一笔不变小", () => {
 test("以前写的笔画没有记号，从点上认", () => {
   const old = (force, fields) => strokeTip(line(40, 4, force, { tip: undefined, ...fields }));
   assert.equal(old(wobble), PEN_TIP, "外壳写的");
-  assert.equal(old((i) => 0.03 + 0.02 * Math.sin(i / 3)), 0, "iPad Safari 写的，读数都很小");
+  assert.equal(old((i) => 0.03 + 0.02 * Math.sin(i / 3)), PEN_TIP, "iPad Safari 写的，读数小，也是笔写的");
   assert.equal(old((i) => (i ? wobble(i) : 1)), 0, "鼠标和手指写的，开头是整粗");
   assert.equal(old(() => 0.3), 0, "力度处处一样：形状识别画的，或者笔不带压感");
   assert.equal(old(wobble, { cut: 1 }), 0, "开头断过，看不出是哪种");
@@ -83,11 +84,9 @@ test("以前写的笔画没有记号，从点上认", () => {
   assert.equal(strokeTip(line(40, 4, () => 0.01)), PEN_TIP, "带着记号的不用认");
 });
 
-test("以前用鼠标和 Safari 写的笔画粗细没有变", () => {
+test("以前用鼠标写的笔画粗细没有变", () => {
   // 旧曲线：压感先按膝点展开，再算粗细
   const before = (p) => 10 * (0.2 + 0.8 * ((p * 1.05) / (p + 0.05)) ** 1.2);
-  const safari = line(40, 4, (i) => (i % 2 ? 0.03 : 0.0301), { tip: undefined });
-  assert.ok(Math.abs(thickness(safari, 78) - before(0.03)) < 0.05);
   const mouse = line(40, 4, (i) => (i ? 0.2 : 1), { tip: undefined });
   assert.ok(Math.abs(thickness(mouse, 78) - before(0.2)) < 0.01);
 });
@@ -207,4 +206,69 @@ test("长的一笔切完只剩一小截，收笔还是原来的样子", () => {
   // 再切一次也不变
   keepLook(rest);
   assert.equal(rest.tip, PEN_TIP);
+});
+
+// ---------------------------------------------------------------- 采样稀的笔画（iPadOS 15 的 Safari，一帧一个点）
+
+const SPARSE = PEN_TIP | 8;
+/** 一段圆弧，每隔 ``step`` 弧度一个点，位置取整到 1/8（白板存的精度）。 */
+const bow = (r, step, count) =>
+  Array.from({ length: count }, (_, i) => [
+    Math.round(8 * r * Math.cos(i * step)) / 8, Math.round(8 * r * Math.sin(i * step)) / 8, 0.35,
+  ]).flat();
+
+test("采样稀的弯是圆的：每个地方离真正的弧都很近，没有折角", () => {
+  // 半径 40，每个点隔 20 个单位；直线连起来，两点中间会塌进去 1.25
+  const stroke = line(0, 1, undefined, { w: 3, tip: SPARSE, p: bow(40, 0.5, 11) });
+  const half = strokeRadius("pen", 3, 0.35, SPARSE);
+  const inside = strokeOutline(stroke).map(([x, y]) => 40 - half - Math.hypot(x, y));
+  assert.ok(Math.max(...inside) < 0.85, String(Math.max(...inside)));
+  const middle = strokeOutline(stroke).filter(([x, y]) => Math.abs(Math.atan2(y, x) - 1.5) < 0.8);
+  assert.ok(middle.length > 20);
+  assert.ok(Math.max(...middle.map(([x, y]) => 40 - half - Math.hypot(x, y))) < 0.5);
+});
+
+test("采样稀不稀：新写的看记号，以前写的看点距", () => {
+  const shape = (fields) => JSON.stringify(strokeOutline(line(0, 1, undefined, { w: 3, ...fields })));
+  const far = bow(40, 0.5, 11).map((v, i) => (i % 3 === 2 ? 0.3 + i / 1000 : v));
+  assert.equal(shape({ p: far, tip: undefined }), shape({ p: far, tip: SPARSE }));
+  assert.notEqual(shape({ p: far, tip: undefined }), shape({ p: far, tip: PEN_TIP }));
+  const near = bow(40, 0.02, 60).map((v, i) => (i % 3 === 2 ? 0.3 + i / 1000 : v));
+  assert.equal(shape({ p: near, tip: undefined }), shape({ p: near, tip: PEN_TIP }));
+});
+
+test("采样稀的一笔，轻重没有被抹平", () => {
+  const p = bow(200, 0.1, 10).map((v, i) => (i % 3 === 2 ? 0.1 + (0.5 * i) / 30 : v));
+  const pts = strokeOutline(line(0, 1, undefined, { w: 3, tip: SPARSE, p }));
+  const at = (angle) => {
+    const r = pts.filter(([x, y]) => Math.abs(Math.atan2(y, x) - angle) < 0.03).map(([x, y]) => Math.hypot(x, y));
+    return Math.max(...r) - Math.min(...r);
+  };
+  assert.ok(at(0.75) / at(0.12) > 1.4, `${at(0.12)} ${at(0.75)}`);
+});
+
+test("采样稀的一笔擦断以后，剩下的还在原来的线上", () => {
+  const whole = line(0, 1, undefined, { w: 3, tip: SPARSE, p: bow(40, 0.5, 11) });
+  const kept = { ...whole, p: [...whole.p] };
+  keepLook(kept);
+  assert.equal(kept.tip, PEN_TIP);
+  const n = kept.p.length / 3;
+  const rest = line(0, 1, undefined, { w: 3, tip: kept.tip, cut: 1, p: kept.p.slice(Math.round(n / 3) * 3) });
+  const before = strokeOutline(whole);
+  for (const [x, y] of strokeOutline(rest).slice(5, -5)) {
+    const d = Math.min(...before.map(([a, b]) => Math.hypot(a - x, b - y)));
+    assert.ok(d < 1.2, `${x} ${y} ${d}`);
+  }
+});
+
+test("几千个稀的点也很快，重复的点、只有一两个点都不出错", () => {
+  const long = line(0, 1, undefined, { tip: SPARSE, p: bow(4000, 0.005, 5000) });
+  const start = performance.now();
+  assert.ok(strokeOutline(long).every((p) => p.every(Number.isFinite)));
+  assert.ok(performance.now() - start < 1000);
+  for (const p of [[1, 1, 0.3], [1, 1, 0.3, 1, 1, 0.4], [1, 1, 0.3, 9, 9, 0.4], [1, 1, 0.3, 9, 9, 0.3, 9, 9, 0.2, 1, 1, 0.1]]) {
+    for (const tool of ["pen", "marker"]) {
+      assert.ok(strokeOutline(line(0, 1, undefined, { tool, tip: SPARSE, p })).flat().every(Number.isFinite));
+    }
+  }
 });
