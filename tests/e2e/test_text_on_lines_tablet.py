@@ -304,7 +304,7 @@ def test_lines_below_another_box_are_not_covered(pad):
 
 
 def test_a_change_from_elsewhere_waits_for_the_pencil(browser, server):
-    """笔正在写时合进来别的设备的改动：正在写的输入框先不动，停笔以后两边的都在。"""
+    """笔正在写时，合进来别的设备在同一条线上的改动：正在写的输入框先不动，停笔以后两边的都在。"""
     mac, pad = open_pages(browser, server.port)
     open_paper(mac)
     click_line(mac, ROWS[3])
@@ -313,11 +313,12 @@ def test_a_change_from_elsewhere_waits_for_the_pencil(browser, server):
     wait_text(pad, "ABC")
     follow(pad)
     go_offline(pad)
-    draw(pad, [window(pad, 300, ROWS[5] - 6)])
-    pad.wait_for_selector(EDITOR, state="visible")
-    pad.keyboard.type("P")
-    click_line(mac, ROWS[1])
-    mac.keyboard.type("M")
+    for page, key, letter in ((pad, "End", "P"), (mac, "Home", "M")):
+        page.bring_to_front()
+        page.mouse.dblclick(*window(page, LEFT + 4, ROWS[3] - 4))
+        page.wait_for_selector(EDITOR, state="visible")
+        page.keyboard.press(key)
+        page.keyboard.type(letter)
     close(mac)
     wait_delivered(mac)
     pad.bring_to_front()
@@ -331,12 +332,10 @@ def test_a_change_from_elsewhere_waits_for_the_pencil(browser, server):
         pad.wait_for_timeout(200)
     pad.keyboard.insert_text("N")
     text, *at = pad.evaluate(WRITING_IN)
-    assert at == where[1:] and text.startswith("PE") and text.endswith("EN")
+    assert at == where[1:] and text.startswith("ABCPE") and text.endswith("EN")
     go_online(pad)
     for page in (mac, pad):
-        page.wait_for_function(
-            "(want) => __t.texts()[0].x.startsWith('M\\n\\nABC') && __t.texts()[0].x.includes(want)", arg=text
-        )
+        page.wait_for_function("(want) => __t.texts()[0].x === want", arg="M" + text)
 
 
 def test_editing_looks_the_same_as_the_finished_answer(pad):
