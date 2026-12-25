@@ -11,7 +11,7 @@ from __future__ import annotations
 import pytest
 
 from e2e.screen import is_letter, shot
-from e2e.support import draw, go_offline, go_online, open_pages, reload, wait_delivered
+from e2e.support import LINE_END, LINE_START, draw, go_offline, go_online, open_pages, reload, wait_delivered
 from e2e.test_text import EDITOR, texts, wait_text
 from e2e.test_text_on_lines import (
     assert_on_lines,
@@ -152,7 +152,7 @@ def test_words_move_down_and_back_up(pad):
     tap_line(pad, 1)
     pad.keyboard.type(f"{full} NONZERO")
     tap_line(pad, 1, LEFT + 1)
-    pad.keyboard.press("Home")
+    pad.keyboard.press(LINE_START)
     pad.keyboard.type("AS IT IS KNOWN ")
     assert_on_lines(written(pad), ROWS[1:3])
     first, second = rows_shown(pad)[1:3]
@@ -174,12 +174,12 @@ def test_backspace_at_the_start_joins_the_line_above(pad):
     pad.keyboard.type("TWO")
     pad.keyboard.press("Enter")
     pad.keyboard.type("THREE")
-    pad.keyboard.press("Home")
+    pad.keyboard.press(LINE_START)
     pad.keyboard.press("Backspace")
     pad.keyboard.type("+")
     assert rows_shown(pad) == ["", "ONE", "TWO+THREE", "", "", "", "", ""]
     tap_line(pad, 1)
-    pad.keyboard.press("End")
+    pad.keyboard.press(LINE_END)
     pad.keyboard.press("Delete")
     pad.keyboard.type("-")
     assert rows_shown(pad) == ["", "ONE-TWO+THREE", "", "", "", "", "", ""]
@@ -279,12 +279,12 @@ def test_shift_and_the_arrow_keys_select_across_lines(pad):
     pad.keyboard.type("TWO")
     pad.keyboard.press("Enter")
     pad.keyboard.type("THREE")
-    pad.keyboard.press("Home")
+    pad.keyboard.press(LINE_START)
     pad.keyboard.press("Shift+ArrowLeft")
     pad.keyboard.press("Shift+ArrowLeft")
     pad.keyboard.type("X")  # 选中的是「O 换行」
     assert rows_shown(pad)[1:4] == ["ONE", "TWXTHREE", ""]
-    pad.keyboard.press("Home")
+    pad.keyboard.press(LINE_START)
     pad.keyboard.press("ArrowRight")
     pad.keyboard.press("Shift+ArrowUp")
     pad.keyboard.press("Shift+ArrowRight")
@@ -317,7 +317,7 @@ def test_a_selection_across_lines_let_go(pad, how):
         pad.keyboard.press("Shift+ArrowUp")
         if how == "Home":  # 光标停在第二行开头
             want = "ONE\nXTWO\nTHREE"
-            pad.keyboard.press("Shift+Home")
+            pad.keyboard.press(f"Shift+{LINE_START}")
     assert marked(pad), "先要真的选中了几条线"
     if how in ("End", "Home"):
         pad.keyboard.press(how)
@@ -348,11 +348,11 @@ def test_keys_the_browser_handles_let_go_of_the_lines(pad, key):
 def test_shift_and_end_keep_the_lines_selected(pad):
     """选中了几条线，Shift 加 Home、End 只挪末端，别的线照样选中。"""
     three_lines(pad)
-    pad.keyboard.press("Home")
+    pad.keyboard.press(LINE_START)
     pad.keyboard.press("ArrowRight")
     pad.keyboard.press("ArrowRight")
     pad.keyboard.press("Shift+ArrowUp")  # 从 TH|REE 到 TW|O
-    pad.keyboard.press("Shift+Home")
+    pad.keyboard.press(f"Shift+{LINE_START}")
     pad.keyboard.type("X")
     close(pad)
     assert saved(pad) == "ONE\nXREE"
@@ -448,7 +448,7 @@ def test_a_change_from_elsewhere_waits_for_the_pencil(browser, server):
     pad.wait_for_selector("#ui .text-lock", state="detached")
     follow(pad)
     pad.evaluate("() => __t.cutOff()")  # WebKit 里 set_offline 拦不住重新连上
-    for page, key, letter in ((pad, "End", "P"), (mac, "Home", "M")):
+    for page, key, letter in ((pad, LINE_END, "P"), (mac, LINE_START, "M")):
         page.bring_to_front()
         page.mouse.dblclick(*window(page, LEFT + 4, ROWS[3] - 4))
         page.wait_for_selector(EDITOR, state="visible")
@@ -534,7 +534,7 @@ def test_undo_empties_the_line_the_caret_is_in(pad):
     top = "() => (__t.texts()[0] || { p: [] }).p[1]"
     pad.wait_for_function(top)
     third = pad.evaluate(top)
-    for key in ("ArrowUp", "Backspace", "ArrowDown", "End"):  # 去掉上面的空行，字上来一行
+    for key in ("ArrowUp", "Backspace", "ArrowDown", LINE_END):  # 去掉上面的空行，字上来一行
         pad.keyboard.press(key)
     assert rows_shown(pad)[:4] == ["", "ABCD", "", ""]
     pad.wait_for_function(f"(third) => ({top})() < third - 20", arg=third)

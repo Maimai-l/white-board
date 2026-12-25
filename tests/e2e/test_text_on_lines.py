@@ -16,6 +16,8 @@ import pytest
 from e2e.screen import is_letter, shot
 from e2e.support import (
     ENGINE,
+    LINE_END,
+    LINE_START,
     draw,
     go_offline,
     go_online,
@@ -282,7 +284,7 @@ def test_moving_between_rules_while_typing(browser, server, open_page):
     mac.keyboard.type("Z")
     assert_on_lines(written(mac), [ROWS[0], ROWS[1], ROWS[4], ROWS[5]])
     mac.keyboard.press("ArrowDown")
-    mac.keyboard.press("End")
+    mac.keyboard.press(LINE_END)
     mac.keyboard.press("Enter")  # 下面是空行：过去就行，D 和 E 不动
     mac.keyboard.type("B")
     assert_on_lines(written(mac), [ROWS[0], ROWS[1], ROWS[2], ROWS[4], ROWS[5]])
@@ -652,7 +654,7 @@ def test_one_undo_takes_back_one_return(browser, server, open_page):
     mac.keyboard.press(REDO)
     assert_on_lines(written(mac), [ROWS[0], ROWS[1], ROWS[4]])
     mac.keyboard.press(UNDO)
-    mac.keyboard.press("End")
+    mac.keyboard.press(LINE_END)
     mac.keyboard.press("Enter")
     mac.keyboard.type("B")
     assert_on_lines(written(mac), [ROWS[0], ROWS[1], ROWS[4]])
@@ -701,7 +703,7 @@ def test_each_kind_of_edit_is_one_undo(browser, server, open_page):
     mac.keyboard.press("Enter")
     mac.keyboard.type("TWO")
     mac.keyboard.press("Backspace")
-    mac.keyboard.press("Shift+Home")
+    mac.keyboard.press(f"Shift+{LINE_START}")
     mac.keyboard.press("ControlOrMeta+b")
     one, two, nothing = ["ONE", None], "ONE\nTW", ["", None]
     steps = [(None, [two, [4, 6]]), (UNDO, [two, None]), (UNDO, [two + "O", None]), (UNDO, one), (UNDO, one)]
@@ -963,8 +965,8 @@ def finished_answer(page, row, text="OLD"):
 
 SELECTIONS = {
     "全选": lambda page: page.keyboard.press("ControlOrMeta+a"),
-    "键盘往上选": lambda page: [page.keyboard.press(key) for key in ("End", *["Shift+ArrowUp"] * 3)],
-    "键盘往下选": lambda page: [page.keyboard.press(key) for key in ("Home", *["Shift+ArrowDown"] * 3)],
+    "键盘往上选": lambda page: [page.keyboard.press(key) for key in (LINE_END, *["Shift+ArrowUp"] * 3)],
+    "键盘往下选": lambda page: [page.keyboard.press(key) for key in (LINE_START, *["Shift+ArrowDown"] * 3)],
     "鼠标从上往下拖": lambda page: drag_over(page, ROWS[1] - 8, ROWS[6] - 8),
 }
 
@@ -1032,7 +1034,7 @@ def test_replacing_part_of_an_answer_and_the_empty_rules_above(browser, server, 
     """选中从上面的空线到答案中间的一段，换成别的；再只选空线打字：别的字都不换线。"""
     mac = open_page(browser, server)
     finished_answer(mac, 4, "OLDER")
-    mac.keyboard.press("Home")
+    mac.keyboard.press(LINE_START)
     for key in ["ArrowRight"] * 3 + ["Shift+ArrowUp"] * 2:
         mac.keyboard.press(key)
     mac.keyboard.type("N")
@@ -1129,14 +1131,14 @@ def test_the_caret_stays_between_the_same_letters_after_a_merge(browser, server,
     draw(tablet, [window(tablet, 300, ROWS[4] - 6)])
     tablet.wait_for_selector(EDITOR, state="visible")
     tablet.keyboard.press("ArrowUp")
-    tablet.keyboard.press("Home")
+    tablet.keyboard.press(LINE_START)
     for _ in range(at):
         tablet.keyboard.press("ArrowRight")
     go_offline(tablet)
     tablet.keyboard.type("x")
     click_line(mac, ROWS[1])  # 在上面的线、答案的后面各加一点
     mac.keyboard.type("UP")
-    for key in ("ArrowDown", "ArrowDown", "End"):
+    for key in ("ArrowDown", "ArrowDown", LINE_END):
         mac.keyboard.press(key)
     mac.keyboard.type("Z")
     close(mac)

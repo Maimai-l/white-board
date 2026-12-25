@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import re
 import socket
+import sys
 from pathlib import Path
 
 from whiteboard.config import Config
@@ -32,6 +33,8 @@ DESKTOP_SAFARI_UA = (
 # 用哪个浏览器内核跑，默认 Chromium。CI 另外用 WebKit（iPad 上的 Safari 就是它）
 # 跑一组冒烟用例：WB_BROWSER=webkit。
 ENGINE = os.environ.get("WB_BROWSER", "chromium")
+# 光标到一行的开头、末尾：macOS 的浏览器里 Home、End 不动光标
+LINE_START, LINE_END = ("Meta+ArrowLeft", "Meta+ArrowRight") if sys.platform == "darwin" else ("Home", "End")
 
 PROBE = (Path(__file__).with_name("probe.js")).read_text("utf-8")
 ROOT = Path(__file__).resolve().parents[2]
