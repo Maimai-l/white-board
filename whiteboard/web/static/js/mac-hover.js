@@ -5,9 +5,9 @@
 
 import { kindOf } from "/inksync/kinds.js";
 import { isText } from "/inksync/text.js";
-import { maskCovers, strokeBBox, strokeHit } from "/inksync/stroke.js";
+import { strokeBBox, strokeHit } from "/inksync/stroke.js";
+import { centreLine, svgNode } from "./selection-frame.js";
 
-const SVG = "http://www.w3.org/2000/svg";
 // 光晕比笔迹宽多少（屏幕像素，两边加起来）
 const HALO_PX = 7;
 // 指针离细笔迹这么近也算指着它（屏幕像素）
@@ -42,26 +42,6 @@ export function pickAt(state, x, y, scale, { ink = true, text = true } = {}) {
   return best;
 }
 
-/** 笔迹的中心线（世界坐标的 SVG 路径），擦掉的地方断开。 */
-function centreLine(stroke) {
-  const p = stroke.p;
-  let d = "";
-  let open = false;
-  let last = "";
-  for (let i = 0; i + 2 < p.length; i += 3) {
-    if (stroke.m && stroke.m.length && maskCovers(stroke, p[i], p[i + 1])) {
-      open = false;
-      continue;
-    }
-    const at = `${p[i].toFixed(2)} ${p[i + 1].toFixed(2)}`;
-    // 只有一个点的一笔（点了一下）：画一段零长的线，圆头就是一个圆点
-    d += open ? `L${at}` : `M${at}L${at}`;
-    open = true;
-    last = at;
-  }
-  return last ? d : "";
-}
-
 export class MacHover {
   constructor(app, lasso, text) {
     this.app = app;
@@ -70,8 +50,7 @@ export class MacHover {
     this.at = null; // 指针停在白板上的位置，按着、不在白板上时是 null
     this.id = null;
     this.frame = 0;
-    this.ring = document.createElementNS(SVG, "path");
-    this.ring.setAttribute("class", "hover-ring");
+    this.ring = svgNode("path", { class: "hover-ring" });
     lasso.svg.prepend(this.ring);
     this.clear();
     const stage = app.input.stage;

@@ -104,44 +104,63 @@
 
 /* ------------------------------------------------------------- 套索 */
 
-/* 套索（lasso.js）：圈的时候的虚线、选中之后贴着笔迹的灰色虚线和四角的圆点，照 iPadOS 的套索。
-   整层不接输入：圈、拖、拉圆点都是白板输入接管的（InputController.setClaim），只有那条菜单接点按。
+/* 套索（lasso.js）：圈的时候的虚线，选中之后的框、圆点和描边（selection-frame.js），触摸设备上的操作条（selection-bar.js）。
+   整层不接输入：圈、拖、拉圆点都是白板输入接管的（InputController.setClaim），只有操作条和「粘贴」接点按。
    选择器要带上 #ui：`#ui > *` 那条给了 pointer-events: auto，写成 `.lasso-layer` 会截走 Pencil。 */
 #ui > .lasso-layer { position: absolute; inset: 0; pointer-events: none; }
-.lasso-svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.lasso-svg, .selection-frame, .selection-halo svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
 .lasso-trail { fill: none; stroke: #8e8e93; stroke-width: 1.5; stroke-dasharray: 5 5; stroke-linecap: round; }
-.lasso-outline { fill: none; stroke: #636366; stroke-width: 1.5; stroke-dasharray: 6 6; stroke-linejoin: round; }
-.lasso-handle { fill: #ffffff; stroke: var(--primary); stroke-width: 1.6; }
+.selection-box { fill: none; stroke: var(--primary); stroke-width: 1.5; }
+.selection-dot { fill: #ffffff; stroke: var(--primary); stroke-width: 1.8; }
+/* 选中的每一笔描一层淡蓝。自己一个图层：拖动、平移时只挪它，不重画 */
+.selection-halo { position: absolute; inset: 0; overflow: hidden; transform-origin: 0 0; will-change: transform; }
+.selection-halo[hidden] { display: none; }
+.selection-halo g { fill: none; stroke: var(--primary); stroke-opacity: .22; stroke-linecap: round; stroke-linejoin: round; }
 
-/* 触摸设备上选区上方那条菜单（剪切 拷贝 删除 复制；空白处的粘贴），和 iPadOS 的编辑菜单一样深色 */
-.lasso-menu {
+/* 操作条（剪切、拷贝、复制，隔开，删除）和空白处的「粘贴」：和左上角一条一样，是浮着的一块实色，深色模式跟着变深 */
+.selection-bar, .lasso-menu {
+  --bar: #f8f8fa;
+  --bar-line: #dcdce0;
+  --bar-shadow: 0 0 0 .5px rgba(0, 0, 0, .10), 0 4px 16px rgba(0, 0, 0, .12);
   position: absolute;
   display: flex;
-  align-items: stretch;
-  height: 44px;
-  border-radius: 10px;
-  background: rgba(40, 40, 44, .94);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, .22);
+  background: var(--bar);
+  box-shadow: var(--bar-shadow);
+  color: var(--on-surface);
   pointer-events: auto;
   touch-action: manipulation;
   -webkit-user-select: none;
   user-select: none;
 }
-.lasso-menu[hidden] { display: none; }
-.lasso-menu button {
-  border: 0;
-  padding: 0 16px;
-  background: transparent;
-  color: #ffffff;
-  font: inherit;
-  font-size: 15px;
-  white-space: nowrap;
+@media (prefers-color-scheme: dark) {
+  .selection-bar, .lasso-menu { --bar: var(--panel-solid); --bar-line: var(--panel-line); --bar-shadow: var(--shadow-corner); }
 }
-.lasso-menu button:first-child { border-radius: 10px 0 0 10px; }
-.lasso-menu button:last-child { border-radius: 0 10px 10px 0; }
-.lasso-menu button:active { background: rgba(255, 255, 255, .14); }
-.lasso-menu button + button { box-shadow: inset 1px 0 rgba(255, 255, 255, .22); }
-/* 小三角指着选区 */
+.selection-bar[hidden], .lasso-menu[hidden] { display: none; }
+.selection-bar { padding: 0 8px; border-radius: 27px; }
+.selection-bar button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  width: 60px;
+  height: 54px;
+  padding: 2px 0 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 11px;
+  line-height: 14px;
+}
+.selection-bar button svg { flex: none; }
+.selection-bar button:active { opacity: .4; }
+.selection-bar i { align-self: center; width: 1px; height: 32px; margin: 0 5px; background: var(--bar-line); }
+
+.lasso-menu { height: 44px; border-radius: 10px; }
+.lasso-menu button { border: 0; border-radius: 10px; padding: 0 16px; background: transparent; color: inherit; font: inherit; font-size: 15px; white-space: nowrap; }
+.lasso-menu button:active { opacity: .4; }
+/* 小三角指着点的地方 */
 .lasso-menu::after {
   content: "";
   position: absolute;
@@ -149,10 +168,10 @@
   left: var(--arrow, 50%);
   margin-left: -7px;
   border: 7px solid transparent;
-  border-top-color: rgba(40, 40, 44, .94);
+  border-top-color: var(--bar);
   border-bottom: 0;
 }
-.lasso-menu.below::after { top: auto; bottom: 100%; border-top: 0; border-bottom: 7px solid rgba(40, 40, 44, .94); }
+.lasso-menu.below::after { top: auto; bottom: 100%; border-top: 0; border-bottom: 7px solid var(--bar); }
 
 /* ------------------------------------------------------------- 文字 */
 
