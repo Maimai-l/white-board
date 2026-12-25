@@ -37,6 +37,9 @@ jobs:
   plan:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      checks: read # 正式版：看这个提交在分支上通过了哪些
     outputs:
       checks: ${{ steps.plan.outputs.checks }}
       unit: ${{ steps.plan.outputs.unit }}
@@ -70,6 +73,7 @@ jobs:
           MESSAGE: ${{ github.event.head_commit.message }}
           JOBS_INPUT: ${{ github.event.inputs.jobs }}
           REPUBLISH: ${{ github.event.inputs.republish }}
+          GH_TOKEN: ${{ github.token }}
         run: python3 tools/ci_plan.py
 
   checks:

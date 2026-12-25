@@ -116,8 +116,7 @@ CLAUDE.md 写的是长期规则；这里记用户给的规则、踩过的坑、�
   合并时压成一个提交，两行提交正文超过 72 列）。
 - 原生画布的原型（backlog 032、034 第 7 条，`native-canvas/`）做完了，等用户在 iPad 上和网页的比：差别看得出来才换。
   安装包在「原生画布原型」工作流的 `NativeCanvas-tipa` 里，比法和数字在它的 README。
-  它的圆笔尖还是 1.3.3 的画法，要照 `whiteboard/freehand.py` 移植成 perfect-freehand：现在它的 `OutlineTests` 对着新样例会红，
-  而它的工作流只在动 `native-canvas/` 时跑，`dev` 的 CI 看不出来。
+  改笔迹画法时它的 `Freehand.swift` 一起改；标准样例变了，它的工作流会跑。
 - 界面骨架 9.3（叠层收成一份，带 C11）：`claude/overlays`，agent 在做。
 - iPad 白板库的顶栏排成一行：设计稿已发，界面骨架 9.4 合并后照着做（`claude/ipad-library-bar`）。
 - 等用户定：次要的灰字要不要调深（对照图已发，建议调深）。

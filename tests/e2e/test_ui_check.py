@@ -96,6 +96,12 @@ BROKEN = [
         '<div class="panel"><button style="vertical-align:top">确定</button> <button style="vertical-align:top; margin-top:3px">取消</button></div>',
         "中线没对齐",
     ),
+    (
+        "右边没对齐",
+        '<div class="panel"><div style="display:flex; padding-right:3px"><span style="flex:1">地址</span><button>拷贝</button></div>'
+        '<div style="display:flex; margin-top:4px"><span style="flex:1">平板</span><button>前往那里</button></div></div>',
+        "右边没对齐",
+    ),
 ]
 
 

@@ -57,7 +57,10 @@ final class OutlineTests: XCTestCase {
     /// 交给显卡的边：每一层绕着每个地方走的圈数，盖住的大于 0，没盖住的是 0。钢笔的圈数和轮廓一样多。
     func testTheEdgesGoAroundTheSamePlaces() throws {
         for one in try Self.samples().cases {
-            let shape = try XCTUnwrap(one.stroke.shape(), one.name), layers = one.stroke.outlines()
+            let shape = try XCTUnwrap(one.stroke.shape(), one.name)
+            // 钢笔的比「只走一遍」的那条；它和标准轮廓盖住的地方一不一样，由 RenderTests 对着画出来的图查
+            let layers = one.sweep != nil ? one.stroke.outlines()
+                : [[Outline.points(one.stroke.points, tool: one.stroke.tool, width: one.w, cut: one.cut, once: true)]]
             XCTAssertEqual(shape.layers.count, layers.count, one.name)
             for edge in shape.edges { XCTAssertLessThanOrEqual(max(edge.from.x, edge.to.x), edge.right) }
             for (range, layer) in zip(shape.layers, layers) {

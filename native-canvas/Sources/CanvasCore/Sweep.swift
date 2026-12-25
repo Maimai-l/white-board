@@ -28,7 +28,7 @@ enum Sweep {
         let (one, even) = drawn(stroke)
         let nib = self.nib(w, even: even)
         let tolerance = w * (even ? 1.0 / 1000 : 1.0 / 250)
-        let pts = thin(bend(Outline.path(stroke) { _ in 0 }.map(\.at), tolerance), tolerance)
+        let pts = thin(bend(Outline.path(stroke), tolerance), tolerance)
         if pts.count < 2 { return Plan(nib: nib, runs: [Run(path: pts, clip: [])], cuts: []) }
         var runs = (one ? [pts] : folds(pts, w * thickness)).map { Run(path: $0, clip: Array(repeating: 0, count: $0.count - 1)) }
         // 离切口超过一个笔宽的笔尖够不到切口，不用裁
@@ -122,6 +122,7 @@ enum Sweep {
 
     /// 是不是形状识别画出来的一笔：one 只涂一层，even 用圆笔尖。
     static func drawn(_ p: [InkPoint]) -> (one: Bool, even: Bool) {
+        if p.allSatisfy({ $0 == p[0] }) { return (false, false) } // 所有点都一样的是手点的一个点
         var one = false, even = p.count > 3
         for i in 1..<max(1, p.count) {
             if p[i].pressure != p[0].pressure { return (false, false) }
