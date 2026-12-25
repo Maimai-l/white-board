@@ -390,7 +390,9 @@ def test_a_file_lost_on_the_way_is_fetched_again_first(browser, server, tmp_path
 
 
 def feedback(page):
-    page.evaluate("() => whiteboard.feedback.open()")
+    open_gallery(page)
+    page.click('.lib-nav:has-text("设置")')
+    page.get_by_role("button", name="提交反馈…").click()
     page.fill(".feedback-dialog textarea", "写到一半")
     return lambda: page.locator(".feedback-dialog textarea").input_value(), lambda: page.keyboard.press("Escape")
 

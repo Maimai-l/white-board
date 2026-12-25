@@ -727,6 +727,20 @@ def test_signatures_are_checked_on_the_bytes_that_are_used(start, tmp_path):
     assert webbundle.WebFiles(tmp_path / FOLDER, "x", verify=verify).current is None
 
 
+def test_any_error_while_checking_only_costs_that_bundle(start, tmp_path, caplog):
+    """核对时出了想不到的错（例如验签名的库自己抛的）：只是这一份不能用，接着看上一份。"""
+    server = start()
+    for patch in (1, 2):
+        install(server, make(tmp_path / f"b{patch}", patch))
+
+    def verify(manifest, _signature):
+        if json.loads(manifest)["patch"] == 2:
+            raise RuntimeError("库里的错")
+
+    assert webbundle.WebFiles(tmp_path / FOLDER, "x", verify=verify).current.patch == 1
+    assert any("库里的错" in record.getMessage() for record in caplog.records)
+
+
 def test_paths_never_leave_the_two_folders():
     for name in ("whiteboard/web/a.js", "packages/inksync/inksync/web/vendor/x-1.2.js", "whiteboard/web/_x.css"):
         assert webbundle._NAME.fullmatch(name)
