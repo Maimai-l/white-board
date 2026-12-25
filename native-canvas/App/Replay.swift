@@ -20,12 +20,22 @@ final class Replay {
     private var lines: [String] = []
     private var lastSample = 0.0
     private var flicking = false
+    private var started = false
+    /// 正在写的话，笔走的路
+    private var trace: ((Double) -> Point)?
 
     init(_ view: CanvasView, open: @escaping (ViewController.Sample) -> Void) {
         (self.view, self.open) = (view, open)
         steps = []
         steps = [
-            Step(name: "写字", sample: .board, seconds: 4) { [unowned self] in self.write($0, $1, $2) },
+            Step(name: "写字", sample: .board, seconds: 4) { [unowned self] view, at, now in self.write(view, at, now, every: 1) { p in
+                Point(60 + p.truncatingRemainder(dividingBy: 1) * 700, 200 + p * 40 + 60 * sin(p * 14))
+            } },
+            // 不抬笔来回涂：往回折一次叠一层，这一笔越来越长
+            Step(name: "荧光笔", sample: .board, seconds: 4) { [unowned self] view, at, now in
+                view.ink = CanvasView.Ink(tool: .highlighter, color: 0xfed031, width: 5)
+                self.write(view, at, now, every: 100) { p in Point(400 + 300 * sin(p * 9), 200 + p * 100) }
+            },
             Step(name: "拖动", sample: .board, seconds: 4) { view, at, now in
                 if at < 0.02 { view.fingerDown(1, at: Point(600, 400)) }
                 view.fingersMoved([(1, Point(600 - 300 * sin(at * 2), 400 - 200 * sin(at * 3)))], time: now)
@@ -73,25 +83,33 @@ final class Replay {
         let at = now - began!
         view.redraw()
         guard at >= 0 else { return view.resetMeter() }
+        if !started { NSLog("Replay 开始 %@", step.name) } // compare/run.sh 看着这两行量处理器时间
+        started = true
         if at < step.seconds { return step.run(view, at, now) }
+        NSLog("Replay 结束 %@", step.name)
+        started = false
         let meter = view.meter
         func ms(_ v: Double?) -> String { v.map { String(format: "%.1f", $0 * 1000) } ?? "无" }
         lines.append("\(step.name)：帧率 \(String(format: "%.0f", meter.framesPerSecond))，最长 \(ms(meter.longest)) ms，渲染 \(ms(meter.render)) ms，"
             + "显卡 \(ms(meter.gpu)) ms，延迟 \(ms(meter.latency)) ms，内存 \(NumbersView.memory() >> 20) MB，"
             + "停在 \(Int(view.canvas.view.offset.x)) \(Int(view.canvas.view.offset.y))")
-        if step.name == "写字" { view.penUp(sample(at, now)) }
+        if let trace = trace { view.penUp(sample(at, now, trace(at))) }
+        trace = nil
         for finger in [1, 2] { view.fingerUp(finger, time: now + 1) }
         steps.removeFirst()
         next()
     }
 
-    /// 一笔每秒 240 个采样的长线，每一秒抬一次笔。
-    private func write(_ view: CanvasView, _ at: Double, _ now: Double) {
-        let stroke = at.rounded(.down)
-        if lastSample < stroke || lastSample == 0 {
+    /// 每秒 240 个采样，每隔 every 秒抬一次笔。path 是第几秒笔在哪里。
+    private func write(_ view: CanvasView, _ at: Double, _ now: Double, every: Double, _ path: @escaping (Double) -> Point) {
+        trace = path
+        func sample(_ at: Double, _ time: Double) -> PenSample {
+            self.sample(at, time, path(at))
+        }
+        if lastSample == 0 || (lastSample / every).rounded(.down) < (at / every).rounded(.down) {
             if lastSample > 0 { view.penUp(sample(lastSample, now - at + lastSample)) }
-            _ = view.penDown(sample(max(at, 0.001), now))
             lastSample = max(at, 0.001)
+            _ = view.penDown(sample(lastSample, now))
             return
         }
         var samples: [PenSample] = []
@@ -102,8 +120,7 @@ final class Replay {
         view.penMove(samples, predicted: (1...4).map { sample(at + Double($0) / 240, now + Double($0) / 240) })
     }
 
-    private func sample(_ at: Double, _ time: Double) -> PenSample {
-        PenSample(time: time, at: Point(60 + at.truncatingRemainder(dividingBy: 1) * 700, 200 + at * 40 + 60 * sin(at * 14)),
-                  pressure: 0.35 + 0.2 * sin(at * 9), altitude: 1)
+    private func sample(_ at: Double, _ time: Double, _ p: Point) -> PenSample {
+        PenSample(time: time, at: p, pressure: 0.35 + 0.2 * sin(at * 9), altitude: 1)
     }
 }

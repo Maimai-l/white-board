@@ -38,6 +38,7 @@ const run = async (name, step) => {
   await new Promise((done, fail) => {
     act = (now) => {
       if (began === null) {
+        webkit.messageHandlers.shot.postMessage(`开始 ${name}`); // run.sh 看着这两行量处理器时间
         began = now;
         perf.frames = [];
         perf.renderMs = 0;
@@ -49,6 +50,7 @@ const run = async (name, step) => {
         fail(err);
       }
       act = null;
+      webkit.messageHandlers.shot.postMessage(`结束 ${name}`);
       done();
     };
   });
@@ -72,25 +74,28 @@ view(0, 0, 1);
 
 // ---- 写字：每秒 240 个采样，走外壳交给网页的那条路，带四个预测的点
 input.setShell({ active: true, version: "compare", bridge: 1 });
-const sample = (at, now, ph) => ({
-  id: 1, ph, k: "real", t: now / 1000, x: 60 + (at % 1) * 700, y: 200 + at * 40 + 60 * Math.sin(at * 14),
-  f: (0.35 + 0.2 * Math.sin(at * 9)) * 4, fmax: 4, alt: 1, az: 0, ui: null, est: [],
-});
-let last = 0;
-let start = 0;
-await run("写字", (at, now) => {
-  start = now - at * 1000;
-  if (!last || last < Math.floor(at)) {
-    if (last) input.receiveShell({ samples: [sample(last, now, "up")], updates: [], pred: null });
-    last = Math.max(at, 0.001);
-    input.receiveShell({ samples: [sample(last, now, "down")], updates: [], pred: null });
-    return;
-  }
-  const samples = [];
-  while (last + 1 / 240 <= at) samples.push(sample((last += 1 / 240), start + last * 1000, "move"));
-  input.receiveShell({ samples, updates: [], pred: { id: 1, samples: [1, 2, 3, 4].map((i) => sample(at + i / 240, now + i * 4, "move")) } });
-});
-input.receiveShell({ samples: [sample(last, performance.now(), "up")], updates: [], pred: null });
+const write = async (name, tool, every, path) => {
+  app.setTool(tool);
+  const sample = (at, now, ph) => {
+    const [x, y] = path(at);
+    return { id: 1, ph, k: "real", t: now / 1000, x, y, f: (0.35 + 0.2 * Math.sin(at * 9)) * 4, fmax: 4, alt: 1, az: 0, ui: null, est: [] };
+  };
+  const send = (samples, pred) => input.receiveShell({ samples, updates: [], pred });
+  let last = 0;
+  await run(name, (at, now) => {
+    if (!last || Math.floor(last / every) < Math.floor(at / every)) {
+      if (last) send([sample(last, now, "up")], null);
+      last = Math.max(at, 0.001);
+      return send([sample(last, now, "down")], null);
+    }
+    const samples = [];
+    while (last + 1 / 240 <= at) samples.push(sample((last += 1 / 240), now - at * 1000 + last * 1000, "move"));
+    send(samples, { id: 1, samples: [1, 2, 3, 4].map((i) => sample(at + i / 240, now + i * 4, "move")) });
+  });
+  send([sample(4, performance.now(), "up")], null);
+};
+await write("写字", { tool: "pen", color: "#1c1c1e", width: 3 }, 1, (p) => [60 + (p % 1) * 700, 200 + p * 40 + 60 * Math.sin(p * 14)]);
+await write("荧光笔", { tool: "highlighter", color: "#fed031", width: 5 }, 100, (p) => [400 + 300 * Math.sin(p * 9), 200 + p * 100]);
 
 // ---- 拖动
 view(0, 0, 1);

@@ -35,7 +35,9 @@ final class CanvasUITests: XCTestCase {
 
     /// 画布里某处的颜色，(x, y) 是 0 到 1。
     func color(_ x: Double, _ y: Double) -> [Int] {
-        let image = canvas.screenshot().image.cgImage!
+        // 横屏时截图的像素是竖着放的，按它自己标的方向转正
+        let shot = canvas.screenshot().image
+        let image = UIGraphicsImageRenderer(size: shot.size).image { _ in shot.draw(at: .zero) }.cgImage!
         var bytes = [UInt8](repeating: 0, count: 4)
         let context = CGContext(data: &bytes, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
                                 space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
@@ -56,12 +58,7 @@ final class CanvasUITests: XCTestCase {
         XCTAssertEqual(title, "空白白板")
         XCTAssertFalse(isDark(0.5, 0.5))
         drag(CGVector(dx: 0.2, dy: 0.5), CGVector(dx: 0.8, dy: 0.5))
-        var seen: [[Int]] = []
-        wait("写的线显示出来") {
-            seen = [0.3, 0.5, 0.7].map { color($0, 0.5) }
-            return seen.allSatisfy { $0.allSatisfy { $0 < 90 } }
-        }
-        print("线上的颜色 \(seen)")
+        wait("写的线显示出来") { [0.3, 0.5, 0.7].allSatisfy { isDark($0, 0.5) } }
         XCTAssertEqual(title, "空白白板 1 笔")
         keep("写了一笔")
     }
@@ -82,8 +79,8 @@ final class CanvasUITests: XCTestCase {
         app.buttons["打开"].tap()
         app.buttons["40 页论文"].tap()
         wait("论文打开") { title == "40 页论文 1 / 40" }
-        // 第一页顶上「Page 1」的 P：从左边 48 pt、上面 40 到 70 pt（页宽 595 pt）
-        wait("第一页画出来") { stride(from: 0.08, to: 0.1, by: 0.002).contains { isDark($0, 0.09) } }
+        // 第一页顶上「Page 1」的 P 的那一竖
+        wait("第一页画出来") { stride(from: 0.08, to: 0.1, by: 0.002).contains { isDark($0, 0.14) } }
         keep("论文第一页")
         // 横屏时一页比屏幕高一倍多，一次划不完
         wait("一直往上划，翻到第三页") {
@@ -106,9 +103,9 @@ final class CanvasUITests: XCTestCase {
     /// 自动写字、拖动、缩放、翻页各几秒，把数字留在结果里。只记录，不按快慢判对错：CI 的机器忙闲不一。
     func testMeasuringEachAction() {
         launch("-replay")
-        wait("四个动作都做完", seconds: 90) { ((canvas.value as? String) ?? "").contains("翻页") }
+        wait("五个动作都做完", seconds: 90) { ((canvas.value as? String) ?? "").contains("翻页") }
         let numbers = canvas.value as! String
-        XCTAssertEqual(numbers.split(separator: "\n").count, 4)
+        XCTAssertEqual(numbers.split(separator: "\n").count, 5)
         let text = XCTAttachment(string: numbers)
         text.name = "数字"
         text.lifetime = .keepAlways

@@ -37,31 +37,42 @@ xcrun simctl bootstatus "$device" -b >/dev/null
 xcrun simctl install "$device" "$out/derived/Build/Products/Release-iphonesimulator/NativeCanvas.app"
 xcrun simctl install "$device" "$out/T.app"
 
-# 占多少内存：这个模拟器里几个进程的 footprint（MB）
-memory() { # <进程名的正则>
-  ps -axo pid,command | grep "$device\|RuntimeRoot" | grep -E "$1" | grep -v grep | awk '{print $1}' \
-    | while read -r pid; do footprint -p "$pid" 2>/dev/null | sed -nE 's/.*Footprint: ([0-9.]+) ([KMG]B).*/\1 \2/p'; done \
+pids() { ps -axo pid,command | grep "$device\|RuntimeRoot" | grep -E "$processes" | grep -v grep | awk '{print $1}'; }
+# 这几个进程一共占多少内存（MB）、到现在一共用了多少处理器时间（秒）
+memory() {
+  pids | while read -r pid; do footprint -p "$pid" 2>/dev/null | sed -nE 's/.*Footprint: ([0-9.]+) ([KMG]B).*/\1 \2/p'; done \
     | awk '{ sum += $2 == "KB" ? $1 / 1024 : $2 == "GB" ? $1 * 1024 : $1 } END { printf "%.0f", sum }'
 }
-one() { # <记到哪里> <bundle id> <做完的标志> [启动参数…]
-  local log=$1 app=$2 mark=$3; shift 3
+cpu() { ps -o time= -p "$(pids | paste -sd, -)" | awk -F: '{ for (s = i = 0; ++i <= NF;) s = s * 60 + $i; sum += s } END { print sum }'; }
+one() { # <记到哪里> <bundle id> <做完的标志> [启动参数…]；每个动作开始和结束时各看一次处理器时间
+  local log=$1 app=$2 mark=$3 seen=0 line start=0; shift 3
   : >"$log"
   xcrun simctl launch --console-pty --terminate-running-process "$device" "$app" "$@" >"$log" 2>&1 &
-  local launched=$!
-  for _ in $(seq 1 480); do grep -qE "$mark" "$log" && break; sleep .25; done
+  for _ in $(seq 1 2400); do
+    line=$(grep -aoE "(开始|结束) [^ ：]+" "$log" | sed -n "$((seen + 1))p" | tr -d '\r')
+    if [ -n "$line" ]; then
+      seen=$((seen + 1))
+      if [[ $line == 开始* ]]; then start=$(cpu)
+      else echo "${line#* } 用处理器 $(echo "$(cpu) $start" | awk '{ printf "%.0f", ($1 - $2) / 4 * 100 }')%"; fi
+    else
+      grep -qaE "$mark" "$log" && break; sleep .05
+    fi
+  done
 }
 for i in $(seq 1 "$times"); do
   echo "== 原生 第 $i 次"
-  one "$out/native-$i.txt" local.whiteboard.native-canvas "Replay 翻页" -replay
-  grep -aoE "(写字|拖动|缩放|翻页)：.*" "$out/native-$i.txt" || tail -5 "$out/native-$i.txt"
-  echo "内存 $(memory 'NativeCanvas.app') MB"
+  processes='NativeCanvas.app'
+  one "$out/native-$i.txt" local.whiteboard.native-canvas "Replay 翻页：" -replay
+  grep -aoE "(写字|荧光笔|拖动|缩放|翻页)：.*" "$out/native-$i.txt" || tail -5 "$out/native-$i.txt"
+  echo "内存 $(memory) MB"
   xcrun simctl terminate "$device" local.whiteboard.native-canvas
   echo "== 网页 第 $i 次"
+  processes='T.app/T|WebKit.(WebContent|GPU|Networking)'
   SIMCTL_CHILD_WB_URL="http://127.0.0.1:$port/?role=ipad" SIMCTL_CHILD_WB_JS="$(base64 <"$here/page.js" | tr -d '\n')" \
     one "$out/web-$i.txt" local.whiteboard.webtest "^@@ (OK|FAIL)"
   sleep 1
   grep -aE "FAIL|：" "$out/web-$i.txt" || tail -5 "$out/web-$i.txt"
-  echo "内存 $(memory 'T.app/T|WebKit.(WebContent|GPU|Networking)') MB"
+  echo "内存 $(memory) MB"
   xcrun simctl io "$device" screenshot "$out/web-$i.png" >/dev/null 2>&1
   xcrun simctl terminate "$device" local.whiteboard.webtest
 done
