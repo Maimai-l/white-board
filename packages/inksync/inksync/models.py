@@ -664,7 +664,8 @@ def sanitize_unknown(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """
     stroke = sanitize_ink(raw)
     tool = raw.get("tool")
-    kept = [key for key in raw if key not in _BASIC_FIELDS and key not in COMMON]
+    # 下划线开头的名字留给页面记自己算出来的东西（外框、路径），不收
+    kept = [key for key in raw if key not in _BASIC_FIELDS and key not in COMMON and not str(key).startswith("_")]
     own = [key for key in kept if key not in _INK_FIELDS]
     if stroke is None or not own or not isinstance(tool, str) or not _ID_RE.match(tool):
         return stroke

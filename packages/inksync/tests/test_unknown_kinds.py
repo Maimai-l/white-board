@@ -260,3 +260,9 @@ def test_only_what_the_eraser_can_erase_takes_a_mask(tmp_path):
             await ws.close()
 
     asyncio.run(main())
+
+
+def test_names_starting_with_an_underscore_are_not_taken():
+    """页面把算出来的外框、路径记在这样的名字下：别处来的 ``_bbox`` 会被它当成自己算的。"""
+    assert models.sanitize_stroke({**PHOTO, "_bbox": {"x0": 0}, "_": 1}) == PHOTO
+    assert models.sanitize_stroke({**INK, "tool": "crayon", "_bbox": {"x0": 0}}) == INK
