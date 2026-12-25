@@ -35,7 +35,7 @@ const DAY_CHECK_MS = 30000;
 const TRASH_TARGET = "\u0000trash";
 const VIEW_KEY = "whiteboard.library.view";
 const SORT_KEY = "whiteboard.library.sort";
-// 触摸设备上右边这一块窄过它，顶上那一行就收起搜索框和「新建白板」的字
+// 触摸设备上右边这一块窄过它，顶上那一行就收起搜索框和「新建白板」的字；整个窗口窄过它，边栏占满（css/narrow.css）
 const TIGHT_WIDTH = 600;
 // 手动排列就是服务端记的顺序，只有这时候拖卡片能调顺序（和访达的排序方式「无」一样）
 const SORTS = [
@@ -146,6 +146,8 @@ const methods = {
     this.renaming = null;
     this.folderEdit = null;
     if (this.sidebarHidden === undefined) this.sidebarHidden = this.touchDevice && innerWidth < 900;
+    this.narrow = this.touchDevice && innerWidth <= TIGHT_WIDTH;
+    if (this.narrow) this.sidebarHidden = true; // 上次在宽的窗口里开着边栏，这次打开时窄了
     if (this.actions.onBoardsOpen) await this.actions.onBoardsOpen();
     await this.loadApps();
     this.renderBoards();
@@ -806,12 +808,16 @@ const methods = {
   /**
    * 触摸设备按右边这一块现在的宽度排顶上那一行：边栏开合、转屏、分屏都会变，iPadOS 15 没有容器查询。
    * 搜着的时候变窄了，输入框留着，不然看不出为什么只剩几块。
+   * 窗口窄到边栏占满时把边栏收起来，和窄的时候打开一样，不然看不到白板。
    */
   watchWidth() {
     if (!this.touchDevice) return;
     const { gallery, libMain } = this;
     const measure = () => {
       if (gallery !== this.gallery) return;
+      const narrow = innerWidth <= TIGHT_WIDTH;
+      if (narrow && !this.narrow && !this.sidebarHidden && !this.folderEdit) this.toggleSidebar();
+      this.narrow = narrow;
       const tight = libMain.clientWidth < TIGHT_WIDTH;
       if (tight === this.tight) return;
       const search = gallery.querySelector(".board-search");
@@ -822,6 +828,7 @@ const methods = {
     if (this._widthWatch) this._widthWatch.disconnect();
     this._widthWatch = new ResizeObserver(measure);
     this._widthWatch.observe(libMain);
+    this._widthWatch.observe(gallery);
     measure();
     this.syncWidth(); // 广播来了整个重画，宽度没变也要给新的这份写上
   },

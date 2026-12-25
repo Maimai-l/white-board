@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import pytest
 
-from e2e.support import LIBRARY, open_gallery, open_mac, open_pages, open_touch, wait_strokes
+from e2e.support import LIBRARY, gone, open_gallery, open_mac, open_pages, open_touch, wait_strokes
+from e2e.test_doc_pages import SOURCES, drop_pdf, wait_doc
+from e2e.test_feedback_ui import DIALOG as FEEDBACK
+from e2e.test_feedback_ui import open_dialog
 from e2e.test_mac_library import PANEL, card, go, library, open_at, row, seeded
 from e2e.test_mac_select import EDITOR, FIRST, ON_FIRST, OUTLINE, STRIP, TOOL, mouse_path, note, text_box, two_strokes
 
@@ -124,6 +127,66 @@ def test_the_buttons_of_a_question_work_from_the_keyboard(browser, make_server):
     mac.keyboard.press("Enter")
     mac.wait_for_selector(ASK, state="detached")
     mac.wait_for_selector(card("苯的硝化"), state="detached")
+
+
+def tab_to(page, label):
+    """按 Tab 一直走到写着 ``label`` 的按钮上。"""
+    for _ in range(40):
+        page.keyboard.press("Tab")
+        if page.evaluate("() => document.activeElement.textContent.trim()") == label:
+            return
+    raise AssertionError(f"按 Tab 走不到「{label}」")
+
+
+IMPORT = ".import-dialog"
+EXPORT = '.export-dialog[aria-label="导出"]'
+
+
+def show_dialog(mac, dialog):
+    if dialog == IMPORT:
+        drop_pdf(mac, "教材.pdf", 3)
+        mac.fill(f"{IMPORT} .export-range-field", "1-2")
+    elif dialog == EXPORT:
+        mac.click('#topbar button[aria-label="导出"]')
+    else:
+        open_dialog(mac)
+        mac.keyboard.type("写不上字")
+    mac.wait_for_selector(dialog)
+
+
+@pytest.mark.parametrize("dialog", [IMPORT, EXPORT, FEEDBACK], ids=["import", "export", "feedback"])
+def test_return_on_cancel_cancels(browser, server, dialog):
+    """用 Tab 走到「取消」再按回车：取消，不是做对话框要做的那件事。"""
+    mac = open_mac(browser, server.port)
+    show_dialog(mac, dialog)
+    sent = []
+    mac.on("request", lambda r: sent.append(r.method) if r.method != "GET" and "/api/" in r.url else None)
+    tab_to(mac, "取消")
+    if dialog == IMPORT:  # 取消时把暂存在 Mac 上的原件删掉，导入是 POST
+        with mac.expect_request(lambda r: r.method != "GET" and "/api/doc/stage/" in r.url):
+            mac.keyboard.press("Enter")
+    else:
+        mac.keyboard.press("Enter")
+    gone(mac, dialog)
+    mac.wait_for_function(SETTLED)
+    assert sent == (["DELETE"] if dialog == IMPORT else [])
+
+
+def test_return_presses_the_other_buttons_of_the_import_dialog_too(browser, server):
+    """导入对话框：焦点在「取消全选」、某一页上时回车就是按它；不在按钮上时回车是「导入」。"""
+    mac = open_mac(browser, server.port)
+    board = mac.evaluate("() => __t.board().id")
+    drop_pdf(mac, "教材.pdf", 3)
+    mac.wait_for_selector(IMPORT)
+    count = mac.locator(f"{IMPORT} .export-count")
+    for button, chosen in [(".text-btn", 0), ('[aria-label="第 2 页"]', 1)]:
+        mac.focus(f"{IMPORT} {button}")
+        mac.keyboard.press("Enter")
+        assert count.inner_text() == f"已选 {chosen} / 3 页"
+    mac.focus(f'{IMPORT} .export-radio:has-text("每页后面加一页空白") input')
+    mac.keyboard.press("Enter")
+    wait_doc(mac, board)
+    assert mac.evaluate(SOURCES) == [1]
 
 
 def test_undo_does_nothing_while_the_question_to_clear_the_board_is_open(browser, server):

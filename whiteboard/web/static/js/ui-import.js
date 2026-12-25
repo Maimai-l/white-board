@@ -204,9 +204,10 @@ export class ImportDialog {
       kind: "dialog",
       node: this.scrim,
       onEscape: () => this.finish(false),
-      // 回车就是「导入」，在页码框里除外
+      // 回车就是「导入」，在页码框里除外。焦点在按钮上（用 Tab 走到取消、取消全选、某一页）时是按那个按钮，浏览器自己会按
       keys: (event) => {
         if (event.key !== "Enter" || this.primary.disabled || event.target === this.pageField) return false;
+        if (event.target instanceof HTMLButtonElement) return false;
         this.finish(true);
         return true;
       },

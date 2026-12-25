@@ -650,6 +650,7 @@ A board whose file cannot be read completely (damaged, partly unreadable, or wri
 
 - The readable content is shown, and the file is never overwritten. The warning appears once per board each time it opens.
 - A device with the manage boards permission can choose 仍然编辑 (Edit anyway) after a warning. The original file is first copied to `backups/locked/`.
+- When the file is missing or cannot be opened for the moment, 仍然编辑 is not offered. The board becomes editable within seconds once the file is back.
 
 Details: [docs/format.md](docs/format.md).
 

@@ -78,7 +78,8 @@ def send(page, batches):
 
 # 外壳 50 毫秒没送采样就算断流，网页改用 Safari 的事件。要测「没有断流」的，这几步之间一毫秒都不能花：
 # 分几次调用的话，机器一忙就过了 50 毫秒，走的是另一条路。所以在一次调用里做完，这期间页面的钟停着。
-AT_ONCE = """(steps) => {
+AT_ONCE = (
+    """(steps) => {
   const now = performance.now();
   performance.now = () => now;
   try {
@@ -95,7 +96,9 @@ AT_ONCE = """(steps) => {
   } finally {
     delete performance.now;
   }
-}""" % FIRE
+}"""
+    % FIRE
+)
 
 
 def test_web_page_says_hello_to_the_shell(browser, server):
