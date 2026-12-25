@@ -17,6 +17,7 @@ pdfium = pytest.importorskip("pypdfium2")
 from PIL import Image, ImageChops  # noqa: E402
 from picture_help import BLUE, GREEN, RED, YELLOW, encoded, near, quarters  # noqa: E402
 
+from e2e.more import more_pick  # noqa: E402
 from e2e.screen import count, settle, shot  # noqa: E402
 from e2e.support import (  # noqa: E402
     ENGINE,
@@ -27,6 +28,7 @@ from e2e.support import (  # noqa: E402
     go_offline,
     go_online,
     gone,
+    new_board,
     open_gallery,
     open_mac,
     open_pages,
@@ -60,6 +62,14 @@ PICTURE = "(n) => __t.pictures()[n].id"
 COPY = """async (data) => {
   const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
   await navigator.clipboard.write([new ClipboardItem({ "image/png": new Blob([bytes], { type: "image/png" }) })]);
+}"""
+
+
+# 拖着一个文件经过白板，还没松手
+HOVER_FILE = """([name, type]) => {
+  const data = new DataTransfer();
+  data.items.add(new File([new Uint8Array(9)], name, { type }));
+  dispatchEvent(new DragEvent("dragover", { dataTransfer: data, bubbles: true, cancelable: true }));
 }"""
 
 
@@ -243,13 +253,7 @@ def test_dropping_picture_files_on_the_page(browser, server):
     """拖图片文件到页上：放在松手的地方，不新建白板；拖着的时候说会放到白板上。两张一起放，错开。"""
     mac = doc(browser, server)
     board = mac.evaluate("() => __t.board().id")
-    mac.evaluate(
-        """() => {
-          const data = new DataTransfer();
-          data.items.add(new File([new Uint8Array(9)], "图.png", { type: "image/png" }));
-          dispatchEvent(new DragEvent("dragover", { dataTransfer: data, bubbles: true, cancelable: true }));
-        }"""
-    )
+    mac.evaluate(HOVER_FILE, ["图.png", "image/png"])
     assert "放到白板上" in mac.locator(".drop-zone").inner_text()
     drop(mac, encoded(quarters(200, 100)), 600, 300)
     first = shows(mac, placed(mac))
@@ -886,3 +890,332 @@ def test_the_library_still_makes_boards_from_pictures(browser, server):
     drop(mac, encoded(quarters()), 600, 400)
     wait_doc(mac, before)
     assert mac.evaluate("() => __t.pictures().length") == 0
+
+
+# ---------------------------------------------------------------- 手上正做着，内容从外面变了
+
+
+SIZES = "() => __t.pictures().map(({ id }) => __t.strokeFields(id).size[0])"
+LOOK = "(id) => { const s = __t.strokeFields(id); return s && [s.p.map(Math.round), s.crop || 0, s.rot || 0]; }"
+ON_PAGE = """([id, n]) => {
+  const { p } = __t.strokeFields(id);
+  const { x, y } = __t.sheets()[n];
+  return [p[0] - x, p[1] - y].map(Math.round);
+}"""
+
+
+def wait_agree(pages, picture):
+    """几台设备上这张图片摆得一样，重新载入（看服务端存的）以后还是。返回它的位置、裁剪、方向。"""
+    for page in pages:
+        wait_delivered(page)
+    first = pages[0].evaluate(LOOK, picture)
+    for page in pages[1:]:
+        assert page.evaluate(LOOK, picture) == first, "两台设备上不一样"
+    reload(pages[-1])
+    pages[-1].wait_for_function("(id) => __t.strokeFields(id)", arg=picture)
+    assert pages[-1].evaluate(LOOK, picture) == first, "和服务端存的不一样"
+    return first
+
+
+def insert_after_first(page):
+    """Mac 上右键第一页，在它后面插一页空白的。"""
+    left, top, right, bottom = page.evaluate("() => __t.pageOnScreen(1)")
+    page.mouse.click((left + right) / 2, (max(top, 60) + min(bottom, 700)) / 2, button="right")
+    choose(page, "在后面插入空白页")
+
+
+def second_page(page, scale, below=0):
+    """两页的交界处放在屏幕中间（再往下 ``below``），第二页的上半页看得见。"""
+    page.evaluate(
+        "([k, below]) => { const [x, y] = __t.betweenPages(1); __t.lookAt(x, y - below, k); }", [scale, below]
+    )
+
+
+@pytest.mark.parametrize("end", ["完成", "取消"])
+@pytest.mark.parametrize("who", ["这台", "另一台"])
+def test_a_page_is_added_while_cropping(browser, server, who, end):
+    """裁到一半，前面插进来一页：图片还在原来那一页的同一处，裁剪接着做；两台一样。"""
+    mac = doc(browser, server)
+    ipad = open_touch(browser, server.port, picker=True)
+    mac.bring_to_front()
+    second_page(mac, 0.7)
+    left, top, right, _ = mac.evaluate("() => __t.pageOnScreen(2)")
+    drop(mac, encoded(quarters(300, 200)), (left + right) / 2, top + 120)
+    picture = placed(mac)
+    wait_delivered(mac)
+    at = mac.evaluate(ON_PAGE, [picture, 1])
+    whole = mac.evaluate(LOOK, picture)
+    ipad.wait_for_function("(id) => __t.strokeFields(id)", arg=picture)
+    ipad.bring_to_front()
+    second_page(ipad, 0.8, 30)  # 屏幕正中是第一页：在这一页后面插，就插在图片前面
+    box = shows(ipad, picture)
+    finger_hold(ipad, *middle(box), 80)
+    ipad.tap(f'{BAR} button:has-text("裁剪")')
+    ipad.wait_for_selector(CROP, state="attached")
+    finger_drag(ipad, (box[2], middle(box)[1]), (box[2] - 60, middle(box)[1]))
+    if who == "这台":
+        more_pick(ipad, "在这一页后面插入空白页")
+    else:
+        insert_after_first(mac)
+    for page in (mac, ipad):
+        page.wait_for_function("() => __t.sheets().length === 3")
+    ipad.evaluate("() => { const [x, y] = __t.betweenPages(2); __t.lookAt(x, y + 200, 0.8); }")
+    ipad.wait_for_selector(CROP, state="attached")
+    ipad.tap(f'{BAR} button:has-text("{end}")')
+    ipad.wait_for_selector(CROP, state="detached")
+    assert ipad.evaluate(ON_PAGE, [picture, 2]) == at, "图片离开了原来那一页"
+    now = wait_agree((ipad, mac), picture)
+    width = now[0][3] - now[0][0]
+    assert (width < whole[0][3] - whole[0][0] - 40) == (end == "完成")
+
+
+@pytest.mark.parametrize("end", ["松手", "第二根手指"])
+def test_another_device_turns_the_picture_under_the_finger(browser, server, end):
+    """手指按着挪到一半，另一台把它转了：以转了的为准，这一下作废；怎么松手两台都一样。"""
+    mac, ipad = open_pages(browser, server.port, picker=True)
+    picture, _ = picked(mac, at=(600, 400))
+    ipad.wait_for_function("(id) => __t.strokeFields(id)", arg=picture)
+    cx, cy = middle(shows(ipad, picture))
+    finger_hold(ipad, cx, cy, 80)
+    ipad.wait_for_selector(BAR, state="visible")
+    with Touches(ipad) as hand:
+        for i in range(5):
+            hand.send([(cx + 12 * i, cy + 5 * i)])
+        mac.click(f'{STRIP} button[aria-label="向右旋转"]')
+        ipad.wait_for_function("(id) => __t.strokeFields(id).rot", arg=picture)
+        hand.send([(cx + 60, cy + 25)])
+        if end == "第二根手指":
+            hand.send([(cx + 60, cy + 25), (cx + 160, cy + 25)])
+        hand.send([])
+    ipad.wait_for_selector(BAR, state="visible")
+    shows(ipad, picture, (BLUE, RED, YELLOW, GREEN))
+    wait_agree((mac, ipad), picture)
+
+
+def test_another_device_turns_the_picture_while_the_crop_is_dragged(browser, server):
+    """裁剪框拖到一半，另一台把它转了：裁剪收起来，两台都是转了的、没裁的。"""
+    mac, ipad = open_pages(browser, server.port, picker=True)
+    picture, _ = picked(mac, at=(600, 400))
+    ipad.wait_for_function("(id) => __t.strokeFields(id)", arg=picture)
+    box = shows(ipad, picture)
+    cy = middle(box)[1]
+    finger_hold(ipad, *middle(box), 80)
+    ipad.tap(f'{BAR} button:has-text("裁剪")')
+    ipad.wait_for_selector(CROP, state="attached")
+    with Touches(ipad) as hand:
+        for i in range(5):
+            hand.send([(box[2] - 12 * i, cy)])
+        mac.click(f'{STRIP} button[aria-label="向右旋转"]')
+        ipad.wait_for_selector(CROP, state="detached")
+        hand.send([(box[2] - 70, cy)])
+        hand.send([])
+    shows(ipad, picture, (BLUE, RED, YELLOW, GREEN))
+    assert wait_agree((mac, ipad), picture)[1] == 0
+
+
+@pytest.mark.parametrize("kind", ["笔迹", "文字", "图片"])
+def test_a_page_is_added_while_something_is_dragged(browser, server, kind):
+    """Mac 上按着一样东西拖到一半，另一台在前面插了一页：它还在原来那一页的同一处，两台一样。"""
+    mac = doc(browser, server)
+    other = open_mac(browser, server.port)
+    mac.bring_to_front()
+    second_page(mac, 0.8)
+    left, top, right, _ = mac.evaluate("() => __t.pageOnScreen(2)")
+    x, y = (left + right) / 2, top + 100
+    if kind == "图片":
+        drop(mac, encoded(quarters(200, 100)), x, y)
+    elif kind == "笔迹":
+        mouse_path(mac, [(x - 60, y), (x + 60, y + 2)])
+    else:
+        mac.keyboard.press("t")
+        mac.mouse.click(x, y)
+        mac.wait_for_selector("#ui .text-editor")
+        mac.keyboard.type("特征值")
+        mac.keyboard.press("Escape")
+        mac.wait_for_selector("#ui .text-editor", state="hidden")
+    mac.click(TOOL.format("选择"))
+    wait_strokes(mac, 1)
+    wait_delivered(mac)
+    one = mac.evaluate("() => __t.strokes()[0].id")
+    at = mac.evaluate(ON_PAGE, [one, 1])
+    grip = mac.evaluate(
+        "(id) => { const { p } = __t.strokeFields(id); const n = p.length; "
+        "return __t.toWindow((p[0] + p[n - 3]) / 2, (p[1] + p[n - 2]) / 2); }",
+        one,
+    )
+    mac.mouse.move(*grip)
+    mac.mouse.down()
+    mac.mouse.move(grip[0] + 80, grip[1] + 60, steps=4)
+    mac.wait_for_function(
+        "([id, x]) => Math.abs(__t.strokeFields(id).p[0] - __t.sheets()[1].x - x) > 20", arg=[one, at[0]]
+    )
+    other.wait_for_function("(id) => __t.strokeFields(id)", arg=one)
+    insert_after_first(other)
+    for page in (mac, other):
+        page.wait_for_function("() => __t.sheets().length === 3")
+    mac.mouse.move(grip[0] + 90, grip[1] + 70, steps=2)
+    mac.mouse.up()
+    assert mac.evaluate(ON_PAGE, [one, 2]) == at, "离开了原来的位置"
+    wait_agree((mac, other), one)
+
+
+def test_switching_boards_finishes_the_crop(browser, server):
+    """裁到一半换到别的白板：裁的算数，回来还在。"""
+    ipad, picture, box = tablet(browser, server)
+    first = ipad.evaluate("() => __t.board().id")
+    finger_hold(ipad, *middle(box), 80)
+    ipad.tap(f'{BAR} button:has-text("裁剪")')
+    ipad.wait_for_selector(CROP, state="attached")
+    finger_drag(ipad, (box[2], middle(box)[1]), (box[0] + 180, middle(box)[1]))
+    open_gallery(ipad)
+    new_board(ipad)
+    ipad.wait_for_function("(id) => __t.board().id !== id", arg=first)
+    ipad.evaluate("(id) => __t.openBoard(id)", first)
+    ipad.wait_for_function("([b, id]) => __t.board().id === b && __t.strokeFields(id)", arg=[first, picture])
+    shows(ipad, picture, (RED, RED, BLUE, BLUE))
+    assert ipad.locator(CROP).count() == 0
+
+
+def cropping(browser, server, mac=None):
+    """Mac 上裁到一半（右半边裁掉了，还没点完成）。返回页面、编号、裁之前的外框。"""
+    mac = mac or open_mac(browser, server.port)
+    picture, box = picked(mac, at=(600, 400))
+    wait_delivered(mac)
+    mac.click(f'{STRIP} button[aria-label="裁剪"]')
+    cy = middle(box)[1]
+    mouse_path(mac, [(box[2], cy), (box[0] + 150, cy)])
+    mac.wait_for_selector(CROP, state="attached")
+    return mac, picture, box
+
+
+def test_a_board_turning_read_only_drops_the_crop(browser, server):
+    """裁到一半白板变成只读：没裁完的不算，画面和存着的一样。"""
+    mac, picture, box = cropping(browser, server)
+    mac.evaluate("() => __t.lockBoard()")
+    mac.wait_for_selector(CROP, state="detached")
+    assert same(where(mac, picture), box)
+
+
+def test_clearing_the_board_while_cropping(browser, server):
+    """裁到一半清空白板：先裁完再清；撤销一步回来裁好的，再撤销一步是没裁的。"""
+    mac, picture, box = cropping(browser, server)
+    mac.click('#topright button[aria-label="白板设置"]')
+    mac.click('.panel-settings button:has-text("清空白板…")')
+    mac.click('.dialog button[title="清空"]')
+    wait_strokes(mac, 0)
+    gone(mac, ".dialog")
+    mac.click('button[aria-label="撤销"]')
+    wait_strokes(mac, 1)
+    shows(mac, picture, (RED, RED, BLUE, BLUE))
+    mac.click('button[aria-label="撤销"]')
+    wait_box(mac, picture, box)
+
+
+def test_exporting_while_cropping_exports_what_is_on_screen(browser, server):
+    """裁到一半就导出：裁剪算完成，导出的和屏幕上一样。"""
+    mac = doc(browser, server, 1)
+    mac.evaluate("() => __t.lookAt(...__t.toBoard(600, 400), 1)")
+    _, picture, _ = cropping(browser, server, mac)
+    mac.click('#topright button[aria-label="导出"]')
+    mac.wait_for_selector(".export-dialog")
+    gone(mac, CROP)
+    wait_delivered(mac)
+    page = first_page(mac, "png")
+    assert count(page, lambda r, g, b: near((r, g, b), RED)) > 1000
+    assert count(page, lambda r, g, b: near((r, g, b), GREEN)) == 0
+
+
+# ---------------------------------------------------------------- 选中和放进来的几处小毛病
+
+
+def test_drawing_with_fingers_drops_the_selected_picture(browser, server):
+    """选中图片以后打开「用手指绘图」：手指归写字了，选中框和操作条都收起来。"""
+    ipad, _, box = tablet(browser, server)
+    finger_hold(ipad, *middle(box), 80)
+    ipad.wait_for_selector(BAR, state="visible")
+    more_pick(ipad, "用手指绘图")
+    ipad.wait_for_selector(FRAME, state="detached")
+    assert ipad.locator(BAR).count() == 0
+
+
+def test_a_picture_filling_the_screen_can_be_let_go(browser, server):
+    """图片占满屏幕、又选着：点它一下取消选中，手指又能翻页。"""
+    ipad, picture, _ = tablet(browser, server)
+    ipad.evaluate(
+        "(id) => { const { p } = __t.strokeFields(id); __t.lookAt((p[0] + p[3]) / 2, (p[1] + p[4]) / 2, 5); }", picture
+    )
+    settle(ipad)
+    x0, y0, x1, y1 = where(ipad, picture)
+    assert x0 < 0 and y0 < 0 and x1 > 1180 and y1 > 820, "图片要占满屏幕"
+    fields = ipad.evaluate(LOOK, picture)
+    finger_hold(ipad, 590, 300, 80)
+    ipad.wait_for_selector(FRAME, state="attached")
+    finger_hold(ipad, 500, 300, 80)
+    ipad.wait_for_selector(FRAME, state="detached")
+    before = ipad.evaluate("() => __t.view()")
+    finger_drag(ipad, (590, 300), (650, 360))
+    ipad.wait_for_function("() => __t.viewStill()")
+    assert ipad.evaluate("() => __t.view()") != before
+    assert ipad.evaluate(LOOK, picture) == fields
+
+
+@pytest.mark.parametrize(
+    "button, panel",
+    [("白板设置", ".panel-settings"), ("导出", ".export-dialog")],
+    ids=["settings", "export"],
+)
+def test_nothing_lands_behind_an_open_panel(browser, server, button, panel):
+    """面板、对话框开着时拖图片进来：不会放到后面看不清的白板上，提示说的是新建白板，也确实是。"""
+    mac = doc(browser, server, 1)
+    first = mac.evaluate("() => __t.board().id")
+    mac.click(f'#topright button[aria-label="{button}"]')
+    mac.wait_for_selector(panel)
+    mac.evaluate(HOVER_FILE, ["图.png", "image/png"])
+    assert "导入为新白板" in mac.locator(".drop-zone").inner_text()
+    drop(mac, encoded(quarters()), 600, 400)
+    wait_doc(mac, first)
+    assert mac.evaluate("() => __t.pictures().length") == 0
+    mac.evaluate("(id) => __t.openBoard(id)", first)
+    mac.wait_for_function("(id) => __t.board().id === id", arg=first)
+    assert mac.evaluate("() => __t.pictures().length") == 0
+
+
+def test_a_file_without_a_type_goes_where_the_hint_says(browser, server):
+    """访达里拖出来的 HEIC 没有类型：提示放到白板上，松手就放到白板上。"""
+    mac = open_mac(browser, server.port)
+    mac.evaluate(HOVER_FILE, ["照片.heic", ""])
+    assert "放到白板上" in mac.locator(".drop-zone").inner_text()
+    drop(mac, encoded(quarters()), 600, 400, kind="")
+    shows(mac, placed(mac))
+
+
+def test_a_late_paste_is_not_a_second_one(browser, server):
+    """浏览器的粘贴事件来晚了，页面里拷的已经贴了：不再贴一次。之后再按 ⌘V 照常。"""
+    mac = open_mac(browser, server.port)
+    picked(mac)
+    mac.keyboard.press("Meta+c")
+    mac.evaluate("() => dispatchEvent(new Event('blur'))")
+    mac.mouse.move(500, 300)
+    mac.keyboard.press("Meta+v")  # 这台浏览器的 ⌘V 不给粘贴事件，等不到就贴页面里拷的
+    wait_strokes(mac, 2)
+    paste_event(mac, encoded(quarters(120, 60)))
+    mac.mouse.move(900, 600)
+    mac.keyboard.press("Meta+v")
+    paste_event(mac, encoded(quarters(100, 50)))
+    until(mac, lambda: 100 in mac.evaluate(SIZES), 5000)
+    settle(mac)
+    assert sorted(mac.evaluate(SIZES)) == [100, 400, 400]
+
+
+def test_pasting_a_picture_over_itself_shows_a_second_one(browser, server):
+    """拷一张图片，指针就在它正中间，连着贴两次：错开，看得出多了两张。"""
+    mac = open_mac(browser, server.port)
+    _, box = picked(mac)
+    mac.mouse.move(*middle(box))
+    mac.keyboard.press("Meta+c")
+    for n in (1, 2):
+        mac.keyboard.press("Meta+v")
+        wait_strokes(mac, n + 1)
+    centres = [middle(where(mac, placed(mac, n))) for n in range(3)]
+    for a, b in zip(centres, centres[1:]):
+        assert b[0] - a[0] > 10 and b[1] - a[1] > 10, centres

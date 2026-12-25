@@ -312,6 +312,9 @@
     whiteboard.open(id);
   }
 
+  /** 服务端说这块白板现在只读，内容没有变。 */
+  const lockBoard = () => whiteboard.receive({ t: "locked", board: whiteboard.state.id, locked: { reason: "corrupt" } });
+
   /** 不经过白板库，直接让所有设备换到这块白板。 */
   const chooseBoard = (id) => whiteboard.net.send({ t: "sel", board: id, id });
 
@@ -761,7 +764,7 @@
     ...{ fire, stroke, timedPen, sample, feed, drive, penAlong, writing, palmGuarded, liveStroke, fingersDown, dropCapture },
     ...{ online, offline, joined, allSent, unsentTexts, savedHeld, savedUnsent, savedStrokes, closeStore, viewerStatus, received, stayLocal, delayAcks },
     ...{ loseConnection, cutOff, reconnect, askAgain, loseReceipts, holdReceipts, deliverHeld, receiptsHeld, watchLive, liveBoards, breakNext, breakHeld, messagesHeld },
-    ...{ board, setPaper, pageCount, inkPages, toldBoard, openBoard, chooseBoard, purgeBoard, boards, folders },
+    ...{ board, setPaper, pageCount, inkPages, toldBoard, openBoard, lockBoard, chooseBoard, purgeBoard, boards, folders },
     ...{ strokes, strokeFields, sheets, pageOnScreen, betweenPages, strokeCount, pictures, strokePlaces, strokeStart, putStrokes, addStrokes, putPicture, putPictureFile, giveUpUploadsAfter, editPicture, removeStrokes, shiftStrokes, recolor, undo, redo, clearBoard },
     ...{ band, mask, maskChains, maskSizes, raster, render },
     ...{ textBoxes, changeTexts, holdTyping, watchSync, textsOnSync },

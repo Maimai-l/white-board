@@ -61,6 +61,7 @@ def open_ipad(browser, server, size=(1180, 820)):
     page.goto(f"http://127.0.0.1:{server.port}/?role=ipad")
     wait_online(page)
     enable_pk_picker(page)
+    wait_still(page)  # 笔具盘还在滑进来时点工具，点不中
     return page
 
 
