@@ -10,13 +10,14 @@
   急弯短一截，最多偏出三十个单位（用户 2026-12-06 反馈导出和屏幕对不上）。抽稀
   轮廓本身也不行：轮廓点是二次贝塞尔的控制点，删掉一个曲线就变形。不抽稀体积大
   一半，每笔也就一千字节上下；
-* 坐标按 1/4 pt 取整，靠 ``cm`` 缩放回去，整数比小数好压得多；
+* 坐标按 1/16 pt 取整，靠 ``cm`` 缩放回去，整数比小数好压得多。原来是 1/4 pt：细笔只有 1.5 pt 宽，放大了看
+  边上全是锯齿，笔锋更画不出来；
 * 钢笔和马克笔的每一笔都是「一次填充闭合轮廓」，和屏幕上的画法逐段对应：两侧是穿过中点的
   曲线，笔尖是半圆；
 * 荧光笔是扁笔尖扫过的一串凸多边形，往回折一次多填一层；和底下的
   东西取深的那个（/BM /Darken），不把字盖淡。
 
-结果是每笔几百字节，和自家 .wbz 的矢量存储在同一量级。
+结果是压缩后每笔一千多字节。
 """
 
 from __future__ import annotations
@@ -33,7 +34,7 @@ ALPHA = {"pen": 1.0, "marker": 1.0, "highlighter": 0.8}
 # 荧光笔最少的浓度，和 stroke.js 的 HIGHLIGHT_MIN_ALPHA 一致
 HIGHLIGHT_MIN_ALPHA = 0.3
 
-QUANT = 4  # 坐标网格：1/4 pt
+QUANT = 16  # 坐标网格：1/16 pt
 
 
 # 轮廓的几个常数，必须和 stroke.js 的同名常数一致，为什么这么取写在那边。
@@ -64,8 +65,11 @@ _ROUND = (
 )
 
 
-# 压感曲线的三个常数，必须和 stroke.js 里的 PEN_KNEE / PEN_FLOOR / PEN_GAMMA 一致，
-# 那边有为什么这么取的说明；tests/test_docs.py 会把两边对起来。
+# 压感变成粗细的常数，必须和 stroke.js 的同名常数一致，那边有为什么这么取的说明；tests/test_docs.py
+# 会把两边对起来。前三个是新曲线，后三个是旧曲线。
+PEN_LEAST = 0.55
+PEN_GAIN = 1.1
+PEN_MOST = 1.3
 PEN_KNEE = 0.05
 PEN_FLOOR = 0.2
 PEN_GAMMA = 1.2
@@ -77,12 +81,42 @@ def pen_force(pressure: float) -> float:
     return p * (1 + PEN_KNEE) / (p + PEN_KNEE)
 
 
-def radius(tool: str, width: float, pressure: float) -> float:
+def radius(tool: str, width: float, pressure: float, tip: int = 0) -> float:
     """单点半径，公式与 stroke.js 的 strokeRadius 相同。"""
     half = max(0.3, width / 2)
     if tool != "pen":
         return half
+    if tip:
+        p = 0.0 if pressure < 0 else (1.0 if pressure > 1 else pressure)
+        return half * min(PEN_MOST, PEN_LEAST + PEN_GAIN * p)
     return half * (PEN_FLOOR + (1 - PEN_FLOOR) * pen_force(pressure) ** PEN_GAMMA)
+
+
+# stroke.tip 的三位：起笔收尖、收笔收尖、粗细用新曲线
+TIP_START = 1
+TIP_END = 2
+PEN_TIP = 7
+SHELL_PRESSURE = 0.2
+
+
+def _stored(pressure: float) -> int:
+    p = 0.0 if pressure < 0 else (1.0 if pressure > 1 else pressure)
+    return math.floor(p * 255 + 0.5)
+
+
+def _is_even(points: Sequence[Tuple[float, float, float]], tip: int) -> bool:
+    return not tip and all(_stored(p[2]) == _stored(points[0][2]) for p in points)
+
+
+def stroke_tip(points: Sequence[Tuple[float, float, float]], tool: str, cut: int = 0, tip: int = 0) -> int:
+    """这一笔用哪条粗细曲线、哪几头收尖，和 stroke.js 的 strokeTip 相同，旧笔画怎么认写在那边。"""
+    if tool != "pen":
+        return 0
+    if tip:
+        return tip
+    if cut & 1 or len(points) < 2 or _stored(points[0][2]) == 255 or _is_even(points, 0):
+        return 0
+    return PEN_TIP if any(_stored(p[2]) >= SHELL_PRESSURE * 255 for p in points) else 0
 
 
 def ink_alpha(tool: str, color: str) -> float:
@@ -134,9 +168,41 @@ def simplify(points: Sequence[Tuple[float, float, float]], eps: float):
     return [p for p, k in zip(points, keep) if k]
 
 
-def _path_of(points: Sequence[Tuple[float, float, float]]) -> List[Tuple[float, float, float]]:
-    """笔走过的路径：起笔的抖动去掉，每个点和前后两个点取加权平均。和 stroke.js 的 pathOf 相同。"""
-    raw: List[Tuple[float, float, float]] = []
+# 手写的点怎么平滑、怎么连成曲线、两头怎么收尖，必须和 stroke.js 的同名常数一致，为什么这么取写在那边。
+PLACE = (
+    ((1,), 1),
+    ((2, 1), 4),
+    ((6, 4, 1), 16),
+    ((58, 38, 6, -3), 140),
+    ((26, 22, 10, -1, -2), 84),
+    ((148, 124, 61, 4, -9, -2), 504),
+)
+WEIGHT = (
+    ((1,), 1),
+    ((2, 1), 4),
+    ((6, 4, 1), 16),
+    ((20, 15, 6, 1), 64),
+    ((70, 56, 28, 8, 1), 256),
+    ((252, 210, 120, 45, 10, 1), 1024),
+    ((924, 792, 495, 220, 66, 12, 1), 4096),
+)
+BEND = 0.2
+VEER = 0.2
+MOST_STEPS = 8
+START_TAPER = 1.5
+END_TAPER = 2.4
+START_TIP = 0.65
+END_TIP = 0.5
+TAPER_STEP = 0.4
+SHORT = 2
+DOT = 0.85
+
+Path = List[Tuple[float, float, float]]
+
+
+def _samples_of(points: Sequence[Tuple[float, float, float]]) -> Path:
+    """起笔的抖动去掉，和 stroke.js 的 samplesOf 相同。"""
+    raw: Path = []
     for i, (x, y, third) in enumerate(points):
         if len(raw) == 1 and i + 1 < len(points):
             dx, dy = x - raw[0][0], y - raw[0][1]
@@ -144,6 +210,11 @@ def _path_of(points: Sequence[Tuple[float, float, float]]) -> List[Tuple[float, 
                 raw[0] = (raw[0][0], raw[0][1], max(raw[0][2], third))
                 continue
         raw.append((x, y, third))
+    return raw
+
+
+def _even_path(raw: Path) -> Path:
+    """形状识别画的图形走过的路径，和 stroke.js 的 evenPath 相同。"""
     out = []
     for i, b in enumerate(raw):
         if i == 0 or i + 1 == len(raw):
@@ -157,13 +228,127 @@ def _path_of(points: Sequence[Tuple[float, float, float]]) -> List[Tuple[float, 
     return out
 
 
+def _blend(values: Sequence[float], i: int, windows) -> float:
+    reach = min(len(windows) - 1, i, len(values) - 1 - i)
+    weights, total = windows[reach]
+    out = weights[0] * values[i]
+    for j in range(1, reach + 1):
+        out += weights[j] * (values[i - j] + values[i + j])
+    return out / total
+
+
+def _headings(ahead: List[Tuple[float, float, float, float]]) -> List[Tuple[float, ...]]:
+    out: List[Tuple[float, ...]] = [ahead[0]]
+    for (ax, ay, ar, a), (bx, by, br, b) in zip(ahead, ahead[1:]):
+        wa = wb = 0.0
+        if a and b:
+            sharp = (1 + (ax * bx + ay * by) / (a * b)) / 2
+            wa = (sharp * sharp * b) / (a * (a + b))
+            wb = (sharp * sharp * a) / (b * (a + b))
+        out.append((ax * wa + bx * wb, ay * wa + by * wb, (ar + br) / 2))
+    out.append(ahead[-1])
+    return out
+
+
+def _ink_path(raw: Path, dense: Tuple[float, float, float] | None = None) -> Path:
+    """手写的笔走过的路径：平滑以后连成曲线，和 stroke.js 的 inkPath 逐句对应。"""
+    n = len(raw)
+    if n < 2 or (n < 3 and not dense):
+        return raw
+    xs, ys, rs = ([p[k] for p in raw] for k in range(3))
+    at: Path = []
+    for i in range(n):
+        dx = _blend(xs, i, PLACE) - xs[i]
+        dy = _blend(ys, i, PLACE) - ys[i]
+        k = min(1.0, MAX_NUDGE / (math.sqrt(dx * dx + dy * dy) or 1.0))
+        at.append((xs[i] + dx * k, ys[i] + dy * k, _blend(rs, i, WEIGHT)))
+    ahead = []
+    left = 0.0 if dense and dense[1] else math.inf  # 末尾不收尖就不用知道离终点多远
+    for a, b in zip(at, at[1:]):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        d = math.sqrt(dx * dx + dy * dy)
+        ahead.append((dx, dy, b[2] - a[2], d))
+        left += d
+    heading = _headings(ahead)
+    out = [at[0]]
+    gone = 0.0
+    for i, (dx, dy, dr, d) in enumerate(ahead):
+        ux, uy, ur = (heading[i][0] * d, heading[i][1] * d, heading[i][2]) if i else (dx, dy, dr)
+        after = heading[i + 1]
+        vx, vy, vr = (after[0] * d, after[1] * d, after[2]) if i + 2 < n else (dx, dy, dr)
+        off = math.sqrt((ux - dx) * (ux - dx) + (uy - dy) * (uy - dy))
+        end = math.sqrt((vx - dx) * (vx - dx) + (vy - dy) * (vy - dy))
+        bend = off + end + max(off, end)
+        left -= d
+        gap = dense[2] if dense and (gone < dense[0] or left < dense[1]) else math.inf
+        gone += d
+        steps = 1
+        while steps < MOST_STEPS and (
+            2 * bend > BEND * steps * steps or off + end > VEER * d * steps or d > gap * steps
+        ):
+            steps += 1
+        x, y, r = at[i]
+        for k in range(1, steps):
+            t = k / steps
+            u = 1 - t
+            far = t * t * (3 - 2 * t)
+            lead = t * u * u
+            lag = t * t * u
+            out.append(
+                (
+                    x + dx * far + ux * lead - vx * lag,
+                    y + dy * far + uy * lead - vy * lag,
+                    r + dr * far + ur * lead - vr * lag,
+                )
+            )
+        out.append(at[i + 1])
+    return out
+
+
+def _taper(path: Path, w: float, start: bool, end: bool, whole: bool) -> Path:
+    """起笔、收笔收尖，和 stroke.js 的 taper 相同。"""
+    along = [0.0]
+    for a, b in zip(path, path[1:]):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        along.append(along[-1] + math.sqrt(dx * dx + dy * dy))
+    total = along[-1]
+    full = min(1.0, total / (SHORT * w)) if whole else 1.0
+    dot = (w / 2) * DOT * (1 - full)
+
+    def ease(tip: float, x: float) -> float:
+        return 1.0 if x >= 1 else tip + (1 - tip) * x * (2 - x)
+
+    out = []
+    for (x, y, r), s in zip(path, along):
+        keep = 1.0
+        if start:
+            keep = ease(START_TIP, s / (START_TAPER * w))
+        if end:
+            keep = min(keep, ease(END_TIP, (total - s) / (END_TAPER * w)))
+        out.append((x, y, max(r * (1 - full + full * keep), dot)))
+    return out
+
+
 def outline_points(
-    points: Sequence[Tuple[float, float, float]], tool: str, width: float, cut: int = 0
+    points: Sequence[Tuple[float, float, float]], tool: str, width: float, cut: int = 0, tip: int = 0
 ) -> List[Tuple[float, float]]:
     """笔画的轮廓点列，和 stroke.js 的 strokeOutline 一样；两边都对着 tests/fixtures/outlines/ 的标准样例测。"""
-    near = min(max(width, 0.6) / 10, MIN_SPACING)
-    smooth = _path_of([(x, y, radius(tool, width, pr)) for x, y, pr in points])
-    path: List[Tuple[float, float, float]] = []
+    return _round_outline(pen_path(points, tool, width, cut, tip), cut)
+
+
+def pen_path(points: Sequence[Tuple[float, float, float]], tool: str, width: float, cut: int = 0, tip: int = 0) -> Path:
+    """圆笔尖走过的路径 ``(x, y, 半径)``，和 stroke.js 的 penPath 相同。"""
+    tip = stroke_tip(points, tool, cut, tip)
+    w = max(width, 0.6)
+    raw = _samples_of([(x, y, radius(tool, width, pr, tip)) for x, y, pr in points])
+    start = bool(tip & TIP_START and not cut & 1)
+    end = bool(tip & TIP_END and not cut & 2)
+    dense = (START_TAPER * w if start else 0.0, END_TAPER * w if end else 0.0, TAPER_STEP * w) if tip else None
+    smooth = _even_path(raw) if _is_even(points, tip) else _ink_path(raw, dense)
+    if start or end:
+        smooth = _taper(smooth, w, start, end, cut == 0)
+    near = min(w / 10, MIN_SPACING)
+    path: Path = []
     for i, (x, y, r) in enumerate(smooth):
         last = i + 1 == len(smooth)
         keep = True
@@ -182,7 +367,7 @@ def outline_points(
             path.pop()
         if keep:
             path.append((x, y, r))
-    return _round_outline(path, cut)
+    return path
 
 
 def _outline_arc(out: List, point, normal, sweep_by: float) -> None:
@@ -420,9 +605,13 @@ def sweep(points: Sequence[Tuple[float, float, float]], width: float, cut: int =
     w = max(width, 0.6)
     one, even = drawn_shape(points)
     nib = _nib(width, even)
-    pts: Poly = [(x, y) for x, y, _ in _path_of([(x, y, 0.0) for x, y, _ in points])]
+    raw = _samples_of([(x, y, 0.0) for x, y, _ in points])
     tol = w * (EVEN_TOLERANCE if even else SWEEP_TOLERANCE)
-    pts = _thin_path(_bend(pts, tol), tol)
+    if _is_even(points, 0):
+        pts: Poly = _bend([(x, y) for x, y, _ in _even_path(raw)], tol)
+    else:
+        pts = [(x, y) for x, y, _ in _ink_path(raw)]
+    pts = _thin_path(pts, tol)
     if len(pts) < 2:
         return [[[(pts[0][0] + x, pts[0][1] + y) for x, y in nib]]]
     layers = [pts] if one else _fold_runs(pts, w * NIB_THICKNESS)
@@ -436,10 +625,12 @@ def sweep(points: Sequence[Tuple[float, float, float]], width: float, cut: int =
     return [[poly for poly in run if len(poly) > 2] for run in runs]
 
 
-def ink_paths(points: Sequence[Tuple[float, float, float]], tool: str, width: float, cut: int = 0) -> List[List[Tuple]]:
+def ink_paths(
+    points: Sequence[Tuple[float, float, float]], tool: str, width: float, cut: int = 0, tip: int = 0
+) -> List[List[Tuple]]:
     """一笔的路径，每条各填一次，和 stroke.js 的 strokePaths 一样。"""
     if tool != "highlighter":
-        return [outline_path(points, tool, width, cut)]
+        return [outline_path(points, tool, width, cut, tip)]
     paths = []
     for run in sweep(points, width, cut):
         cmds: List[Tuple] = []
@@ -451,7 +642,7 @@ def ink_paths(points: Sequence[Tuple[float, float, float]], tool: str, width: fl
     return paths
 
 
-def outline_path(points: Sequence[Tuple[float, float, float]], tool: str, width: float, cut: int = 0):
+def outline_path(points: Sequence[Tuple[float, float, float]], tool: str, width: float, cut: int = 0, tip: int = 0):
     """笔画的形状，和 stroke.js 的 strokePaths 画同一个东西。
 
     返回一串路径指令：``('m', x, y)`` / ``('l', x, y)`` /
@@ -464,7 +655,7 @@ def outline_path(points: Sequence[Tuple[float, float, float]], tool: str, width:
     """
     if not points:
         return []
-    return quad_commands(outline_points(points, tool, width, cut))
+    return quad_commands(outline_points(points, tool, width, cut, tip))
 
 
 def quad_commands(pts: Sequence[Tuple[float, float]]) -> List[Tuple]:
@@ -770,7 +961,7 @@ def content_stream(
         shift = lambda path: [
             (cmd[0],) + tuple(v - (ox if i % 2 == 0 else oy) for i, v in enumerate(cmd[1:])) for cmd in path
         ]
-        paths = ink_paths(points, tool, width, int(stroke.get("cut") or 0))
+        paths = ink_paths(points, tool, width, int(stroke.get("cut") or 0), int(stroke.get("tip") or 0))
         if not paths:
             continue  # 荧光笔切碎以后，有的碎段两头一切什么都不剩
         moved = [shift(path) for path in paths]
@@ -806,6 +997,8 @@ def ink_box(stroke: Dict) -> Tuple[float, float, float, float]:
     """比 ``ink_bounds`` 准：按笔尖的形状算。每边多算一个单位，边缘的半透明像素也不会碰到。"""
     points = points_of(stroke)
     half = float(stroke.get("w", 3.0)) / 2
+    if stroke.get("tool") == "pen":
+        half *= PEN_MOST
     across = half
     if stroke.get("tool") == "highlighter" and not drawn_shape(points)[1]:
         across = half * NIB_THICKNESS  # 荧光笔的笔尖是竖的

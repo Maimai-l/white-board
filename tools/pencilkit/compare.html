@@ -16,7 +16,7 @@
 <script type="module">
   const query = new URLSearchParams(location.search);
   const versions = (query.get("ours") || "").split(",").map((one) => one.split("="));
-  const show = new RegExp(query.get("show") || "^(pen|monoline|real)-|^text-");
+  const show = new RegExp(query.get("show") || "^(pen|monoline|real|hand)-|^text-");
   const specs = (await (await fetch(query.get("specs"))).json()).filter((spec) => show.test(spec.name));
   const table = document.querySelector("table");
   const row = (cells) => {
@@ -55,6 +55,8 @@
         const stroke = strokeOf(js, ink, rgb, p);
         js.drawStroke(ctx, stroke, js.inkBlend?.(stroke, !!spec.dark)); // 旧版本没有 inkBlend
       };
+      // 用自己的粗细：和苹果默认粗细的钢笔看着差不多粗
+      for (const p of spec.hand || []) js.drawStroke(ctx, { id: "x", tool: "pen", color, w: 3.4, p: p.flat(), tip: 7 });
       for (const p of spec.under || []) draw("pen", "#000000", p);
       for (const p of spec.strokes) draw(spec.ink, color, p);
       for (const p of spec.over || []) draw("pen", "#000000", p);

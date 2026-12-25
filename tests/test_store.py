@@ -253,6 +253,17 @@ def test_cut_ends_survive_a_save_and_load(tmp_path):
     assert [s.get("cut") for s in loaded] == [2, 3, None]
 
 
+def test_the_look_of_the_pen_survives_a_save_and_load(tmp_path):
+    """钢笔的 tip 跟着笔画落盘，不然重开一次板，断口会收尖、粗细会换一条曲线。"""
+    store = BoardStore(tmp_path)
+    meta = store.create_board()
+    strokes = [{**make_strokes()[0], "tool": "pen", "id": f"s{tip}", "tip": tip} for tip in (7, 5, 4)]
+    store.save_board(meta, strokes)
+
+    _, loaded = store.load_board(meta["id"])
+    assert [s.get("tip") for s in loaded] == [7, 5, 4]
+
+
 # ------------------------------------------------------------ 回收站
 
 

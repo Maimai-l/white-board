@@ -7,6 +7,7 @@
 
 import { drag, hookOf, joinArrow, keepInside, outline, recognize, shaftOf } from "./shape-fit.js";
 import { PAUSE_MS, PAUSE_RADIUS_PX, PauseTracker } from "./shape.js";
+import { evenPressure, strokeTip } from "./stroke.js";
 
 // 记住最近写的几笔：画好几条线再一条条补头，也要找得到那条线
 const TRAIL = 12;
@@ -19,12 +20,13 @@ const pairs = (flat) => {
   return out;
 };
 
-/** 一笔力度的中位数：起笔、收笔轻的那几个点不会把整个图形带细。 */
-function usualForce(flat) {
+/** 一笔力度的中位数：起笔、收笔轻的那几个点不会把整个图形带细。图形没有 ``tip``，换成它那条曲线上的值。 */
+function usualForce(stroke, flat = stroke.p) {
   const forces = [];
   for (let i = 2; i < flat.length; i += 3) forces.push(flat[i]);
   forces.sort((a, b) => a - b);
-  return forces.length ? forces[forces.length >> 1] : 0.5;
+  const force = forces.length ? forces[forces.length >> 1] : 0.5;
+  return strokeTip(stroke) ? evenPressure(force) : force;
 }
 
 /**
@@ -133,7 +135,7 @@ const methods = {
     const { id, tool, color, w, dev } = draw.stroke;
     if (draw.force === null) {
       const shaft = draw.eaten.find((entry) => entry.shaft);
-      draw.force = usualForce(shaft ? shaft.stroke.p : draw.stroke.p.slice(0, draw.drawn));
+      draw.force = shaft ? usualForce(shaft.stroke) : usualForce(draw.stroke, draw.stroke.p.slice(0, draw.drawn));
     }
     const p = outline(draw.shape, { step, flat: tool === "highlighter" }).flatMap((q) => [...draw.frame.out(q), draw.force]);
     return { id, tool, color, w, p, dev };

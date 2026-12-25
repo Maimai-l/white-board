@@ -12,7 +12,7 @@ import { TOOLS, strokeOutline, strokePaths, strokeSweep } from "../../packages/i
 const file = new URL("../fixtures/outlines/samples.json", import.meta.url);
 const { cases, tolerance, tools } = JSON.parse(readFileSync(file, "utf8"));
 
-const strokeOf = ({ tool, w, cut, p }) => ({ id: "x", color: "#000000", tool, w, cut, p });
+const strokeOf = ({ tool, w, cut, tip, p }) => ({ id: "x", color: "#000000", tool, w, cut, tip, p });
 
 function assertClose(got, want, what) {
   assert.equal(got.length, want.length, `${what}：${got.length} 个数，应该是 ${want.length} 个`);

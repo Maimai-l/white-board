@@ -29,7 +29,7 @@ CASES = SAMPLES["cases"]
 
 # samples.json 的校验值。只有添了新样例才改它；代码画得不一样了不要改这里，也不要重新生成样例，
 # 见 tests/fixtures/outlines/make.py 开头
-SAMPLES_SHA256 = "224bfbad2f9b12e7d62c87faa12b757f282de44ec8f88b4d0dba17d8d1a57ba9"
+SAMPLES_SHA256 = "32fa38fa4746e32bb0c780257018b57fe22d60b8507838a99a61929bad11158c"
 
 # 从标准输入读一组笔画，逐条算出形状，结果写到标准输出
 OUTLINE_SCRIPT = """
@@ -48,7 +48,9 @@ def js_outlines(cases):
         pytest.skip("没有 node")
     done = subprocess.run(
         [node, "--input-type=module", "-e", OUTLINE_SCRIPT, STROKE_JS.as_uri()],
-        input=json.dumps([{key: case[key] for key in ("tool", "w", "cut", "p")} for case in cases]),
+        input=json.dumps(
+            [{key: case[key] for key in ("tool", "w", "cut", "tip", "p") if key in case} for case in cases]
+        ),
         capture_output=True,
         text=True,
         check=True,
@@ -61,7 +63,7 @@ def py_outline(case):
     """导出用的那一段代码算出来的形状。"""
     if case["tool"] == "highlighter":
         return inkpdf.sweep(inkpdf.points_of(case), case["w"], case["cut"])
-    return inkpdf.outline_points(inkpdf.points_of(case), case["tool"], case["w"], case["cut"])
+    return inkpdf.outline_points(inkpdf.points_of(case), case["tool"], case["w"], case["cut"], case.get("tip", 0))
 
 
 def assert_same_points(got, want, tolerance, what):
@@ -110,7 +112,7 @@ def test_the_export_joins_the_outline_like_the_samples():
                     )
                 )
             cursor = v[-2:]
-        got = inkpdf.outline_path(inkpdf.points_of(case), case["tool"], case["w"], case["cut"])
+        got = inkpdf.outline_path(inkpdf.points_of(case), case["tool"], case["w"], case["cut"], case.get("tip", 0))
         assert [cmd[0] for cmd in got] == [cmd[0] for cmd in want], case["name"]
         assert_same_points([c[1:] for c in got], [c[1:] for c in want], SAMPLES["tolerance"], case["name"])
 

@@ -85,9 +85,7 @@ def measure(stroke: dict, outline: list) -> tuple[float, float]:
     """``(缺墨有多深, 边缘差占半径多少)``。"""
     poly = inkpdf.flatten(inkpdf.quad_commands(outline), 4)
     radius = max(stroke["w"], 0.6) / 2
-    path = inkpdf._path_of(
-        [(x, y, inkpdf.radius(stroke["tool"], stroke["w"], p)) for x, y, p in inkpdf.points_of(stroke)]
-    )
+    path = inkpdf.pen_path(inkpdf.points_of(stroke), stroke["tool"], stroke["w"], 0, stroke["tip"])
     hole = edge = 0.0
     for x, y, r in path[:: max(1, len(path) // SPOTS)]:
         for k in range(16):
@@ -115,7 +113,10 @@ def main(argv: list[str]) -> int:
     print(f"{len(strokes)} 笔")
     bad = False
     for width in WIDTHS:
-        sized = [{**{k: s[k] for k in ("tool", "p")}, "color": "#000000", "w": width, "cut": 0} for s in strokes]
+        sized = [
+            {**{k: s[k] for k in ("tool", "p")}, "color": "#000000", "w": width, "cut": 0, "tip": s.get("tip") or 0}
+            for s in strokes
+        ]
         screen = screen_outlines(sized)
         apart = 0.0
         holes = rough = 0
@@ -123,7 +124,7 @@ def main(argv: list[str]) -> int:
         with ProcessPoolExecutor() as pool:
             measured = list(pool.map(measure, sized, screen, chunksize=8))
         for stroke, outline, (hole, edge) in zip(sized, screen, measured):
-            export = inkpdf.outline_points(inkpdf.points_of(stroke), stroke["tool"], width, 0)
+            export = inkpdf.outline_points(inkpdf.points_of(stroke), stroke["tool"], width, 0, stroke["tip"])
             if len(export) != len(outline):
                 apart = math.inf
             else:

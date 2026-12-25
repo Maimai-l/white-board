@@ -577,6 +577,27 @@ def test_repeated_exports_do_not_grow(tmp_path):
     assert len(set(sizes)) == 1, sizes
 
 
+def test_thin_ink_in_the_pdf_has_smooth_edges(tmp_path):
+    """细笔写的字导出成 PDF，放大看边缘是光滑的，不是一节一节的台阶。
+
+    坐标取整到 1/4 pt 时，1.5 宽的线一处粗一处细，差两成。
+    """
+    import pypdfium2 as pdfium
+
+    arc = stroke([(40 + i * 3, 200 + 30 * math.sin(i / 25)) for i in range(120)], width=1.5)
+    out = tmp_path / "out.pdf"
+    docs.export_pdf(make_pdf(tmp_path / "src.pdf", sizes=((595, 842),)), [arc], out)
+    scale = 16
+    page = pdfium.PdfDocument(str(out))[0].render(scale=scale, crop=(60, 580, 200, 160)).to_pil().convert("L")
+    widths = []
+    for x in range(0, page.width, 7):
+        column = page.crop((x, 0, x + 1, page.height)).tobytes()
+        slope = 30 / 75 * math.cos((60 + x / scale - 40) / 75)  # 竖着量的，按这里的斜度折成垂直于线的粗细
+        widths.append(sum(255 - v for v in column) / (255 - 27) / scale / math.hypot(1, slope))
+    assert len(widths) > 500
+    assert max(widths) - min(widths) < 0.12, (min(widths), max(widths))
+
+
 def test_the_pressure_curve_is_the_same_on_both_sides():
     """屏幕和导出必须用同一条压感曲线，常数抄错一个导出就和屏幕不一样粗。
 
@@ -594,11 +615,22 @@ def test_the_pressure_curve_is_the_same_on_both_sides():
     assert constant("PEN_KNEE") == inkpdf.PEN_KNEE
     assert constant("PEN_FLOOR") == inkpdf.PEN_FLOOR
     assert constant("PEN_GAMMA") == inkpdf.PEN_GAMMA
-    for name in ("START_NOISE", "MAX_NUDGE", "MIN_SPACING", "NIB_THICKNESS", "NIB_CORNER"):
+    names = "PEN_LEAST PEN_GAIN PEN_MOST SHELL_PRESSURE START_NOISE MAX_NUDGE MIN_SPACING NIB_THICKNESS NIB_CORNER BEND VEER "
+    names += "MOST_STEPS START_TAPER END_TAPER START_TIP END_TIP TAPER_STEP SHORT DOT"
+    for name in names.split():
         assert constant(name) == getattr(inkpdf, name), name
-    # 曲线的两个端点：压感为 0 剩 PEN_FLOOR，用满力正好是设定的线宽
+    # 平滑用的两张权重表
+    for name in ("PLACE", "WEIGHT"):
+        table = re.search(rf"^const {name} = (\[.*?^\]);", src, re.M | re.S)
+        assert table, name
+        rows = json.loads(re.sub(r",\s*\]", "]", table.group(1)))
+        assert [(tuple(weights), total) for weights, total in rows] == list(getattr(inkpdf, name)), name
+    # 以前写的笔画用的曲线，两个端点：压感为 0 剩 PEN_FLOOR，用满力正好是设定的线宽
     assert inkpdf.radius("pen", 2.0, 0.0) == pytest.approx(inkpdf.PEN_FLOOR)
     assert inkpdf.radius("pen", 2.0, 1.0) == pytest.approx(1.0)
+    # 新写的：压感为 0 剩 PEN_LEAST，最粗 PEN_MOST
+    assert inkpdf.radius("pen", 2.0, 0.0, inkpdf.PEN_TIP) == pytest.approx(inkpdf.PEN_LEAST)
+    assert inkpdf.radius("pen", 2.0, 1.0, inkpdf.PEN_TIP) == pytest.approx(inkpdf.PEN_MOST)
 
 
 def test_cut_ends_are_flat_in_the_pdf_too(tmp_path):

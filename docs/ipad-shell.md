@@ -349,14 +349,18 @@ Rules:
 
 Shell pressure is `f / fmax`, without conversion.
 
-In the four InkProbe sessions, the median of `force / maximumPossibleForce` is 0.017 to 0.084 and the 95th percentile is 0.129 to 0.398. Safari recordings report pressure between 0.007 and 0.125. The two are of the same magnitude, so Safari's pressure is assumed to be `force / maximumPossibleForce` (section 12, Q1).
+Safari's pressure is a different quantity. On 2026-12-24 one page of normal writing was recorded in the user's shell (233 strokes, 7573 samples): the median of `f / fmax` is 0.35, the 5th to 95th percentile is 0.12 to 0.59 and the highest value is about 0.96. Safari recordings, also of normal writing, have a median of only 0.028 and a maximum of 0.125.
 
-The four sessions are eraser tests, not normal writing, so the assumption requires verification: write the same content in InkProbe and in the board (Safari) on the same iPad and compare the pressure distributions.
+The input layer therefore converts Safari's readings to the full range of the Pencil before storing them (`input.js` `penPressure`):
 
-| Result | Action |
+| Source | Handling |
 |---|---|
-| Assumption holds | No conversion. The stroke format and the pressure curve (`PEN_KNEE`, `PEN_FLOOR`, `PEN_GAMMA` in `stroke.js`) stay unchanged. |
-| Assumption fails | The input layer converts `f / fmax` to Safari's range before storing it. The stroke format stays unchanged; the conversion is derived from the comparison. |
+| Shell | No conversion. |
+| Browser on the iPad | Expanded with `force = p · 1.05 / (p + 0.05)`; the median 0.028 becomes 0.38. The handling does not change within a stroke. |
+| Safari samples that the page uses while the shell is silent | As above. |
+| Browser in which most readings of a stroke are above 0.15 | Assumed to report the full range: no conversion from the next stroke on, until most readings of a stroke are below 0.15 again. |
+
+Pressure is smoothed by 0.35 per sample (`PRESSURE_SMOOTH`), and once more, symmetrically, when it is drawn ([format.md](format.md#path)).
 
 Estimated property updates (phase 1):
 
@@ -374,7 +378,7 @@ Statistics from the four InkProbe sessions (80 Pencil strokes; 19,139 samples ex
 | test3-drag | 7191 | 101 | 1.4% | 25.3 / 39.0 ms | −0.090 |
 | test4-contrast | 4698 | 43 | 0.9% | 26.1 / 41.3 ms | −0.016 |
 
-In total, 475 updates (2.5%) arrive after pen up. In every stroke they belong to the last 6 or so samples (about 25 ms), and all of them reduce the force. With their own `f`, these samples would be 0.02 to 0.09 (in `f / fmax`) too high; the page uses the last force received before pen up instead. `trimSettledTail` in the input layer usually removes the settled end points of a stroke, so the remaining effect is a slightly thicker stroke end.
+In total, 475 updates (2.5%) arrive after pen up. In every stroke they belong to the last 6 or so samples (about 25 ms), and all of them reduce the force. With their own `f`, these samples would be 0.02 to 0.09 (in `f / fmax`) too high; the page uses the last force received before pen up instead. `trimSettledTail` in the input layer usually removes the settled end points of a stroke, and the taper at the end of the stroke covers the remaining effect ([format.md](format.md#stroke-ends)).
 
 ### 7.3 Recording
 
@@ -591,7 +595,7 @@ Measurement: record writing in the shell and in InkProbe with 240 fps slow-motio
 
 | ID | Question | Method | Impact and status |
 |---|---|---|---|
-| Q1 | Is Safari's pressure equal to `force / maximumPossibleForce`? | See section 7.2. | Decides whether shell pressure needs conversion. Open. |
+| Q1 | Whether Safari's pressure equals `force / maximumPossibleForce` | No, it is about ten times smaller (section 7.2) | Safari's readings are converted in the input layer. |
 | Q2 | Does a gesture recognizer on the WKWebView receive all Pencil touches without affecting the page's pointer events? | Print the sample counts on both sides in a shell prototype. | **Answered: no.** See below. |
 | Q3 | How long does each `evaluateJavaScript` call take, and does one call per frame drop frames? | Frame interval in the diagnostics panel; the shell logs the call duration. | If too slow, send fewer batches or use another transport. Open. The shell logs the count, average and maximum duration every 5 s (`EvalStats`); read them in Console.app on the Mac. |
 | Q4 | Can TrollStore download the IPA from a local http address? | Install once from the install page (section 8.2). | If not: first installation downloads the IPA in Safari and opens it with TrollStore; updates download the IPA in the shell and pass it to TrollStore through the share sheet. Open. |

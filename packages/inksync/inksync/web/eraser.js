@@ -13,6 +13,7 @@ import {
   simplifyMask,
   splitStroke,
   strokeBBox,
+  strokeTip,
 } from "./stroke.js";
 import { plainStroke, uid } from "./util.js";
 
@@ -168,6 +169,9 @@ const methods = {
   bakeMask(stroke) {
     const base = plainStroke(stroke);
     if (!base.m || !base.m.length) return null;
+    // 旧笔画的样子是从整笔的点认出来的，切开之后就认不出来了：先记下来
+    const tip = strokeTip(base);
+    if (tip) base.tip = tip;
     let pieces = [{ p: base.p, cut: base.cut | 0 }];
     for (const chain of base.m) {
       const radius = chain[0];
@@ -195,7 +199,7 @@ const methods = {
     }
     delete base.m;
     return {
-      removed: { ...base, m: stroke.m },
+      removed: { ...plainStroke(stroke), m: stroke.m },
       added: pieces.map((piece) => ({
         ...base,
         id: uid(12),

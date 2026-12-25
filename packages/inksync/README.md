@@ -338,6 +338,7 @@ Read-only properties:
 | `n` | Stacking order, drawn from low to high. |
 | `m` | Optional, parts removed by the pixel eraser: `[[radius, x0, y0, x1, y1, …], …]`. |
 | `cut` | Optional. 1 means the start is a cut, 2 the end, 3 both. |
+| `tip` | Optional, pen only: 4 to 7. Tapered ends and the width curve; see `docs/format.md` of the whiteboard project. Without it the look is derived from the points. |
 
 The stroke outline algorithm is in the whiteboard project's `stroke.js` (front end) and `whiteboard/inkpdf.py` (Python); server-side rendering can follow them.
 

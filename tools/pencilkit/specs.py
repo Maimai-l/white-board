@@ -1,10 +1,12 @@
 """写出给 main.swift 和 compare.html 画的一组笔迹（JSON）：python3 tools/pencilkit/specs.py > specs.json
 
-每点是 [x, y, 宽, 高, 不透明度, 力度, 方向, 倾角]，和 PKStrokePoint 的字段一一对应。
+每点是 [x, y, 宽, 高, 不透明度, 力度, 方向, 倾角]，和 PKStrokePoint 的字段一一对应。``hand`` 里的是笔的采样
+[x, y, 力度 0～1]，当成 Pencil 的触摸送给 PKCanvasView，粗细由苹果自己按力度算。
 """
 
 import json
 import math
+import random
 
 BLACK, YELLOW, BLUE, RED = [0, 0, 0], [0.996, 0.816, 0.192], [0.082, 0.494, 0.98], [1, 0.23, 0.19]
 INKS = ["pen", "marker", "pencil", "monoline", "fountainPen"]
@@ -26,6 +28,43 @@ def path(points, w, h=None, width=None, az=0.8, alt=1.0, opacity=1.0, force=1.0)
 
 def curve(n=120):
     return [(20 + 260 * i / n, 60 + 34 * math.sin(i / n * 4 * math.pi)) for i in range(n + 1)]
+
+
+def written(points):
+    """拿手写的样子：每 1/120 秒一个点，往下重、往上轻，起笔收笔轻，位置带一点抖动。每点是 [x, y, 力度 0～1]。"""
+    rng = random.Random(7)
+    out = []
+    force = 0.12
+    for i, (x, y) in enumerate(points):
+        down = y - points[i - 1][1] if i else 0
+        left = len(points) - 1 - i
+        want = min(0.37 + 0.07 * max(-2.5, min(2.5, down)), 0.1 + 0.08 * i, 0.08 + 0.07 * left)
+        force += (want - force) * 0.4 + rng.uniform(-0.012, 0.012)
+        out.append((x + rng.uniform(-0.3, 0.3), y + rng.uniform(-0.3, 0.3), max(0.02, force)))
+    return out
+
+
+def loops():
+    """连着的几个圈，像写 lelel。"""
+    out = []
+    for i in range(170):
+        t = i / 170 * 5 * 2 * math.pi
+        tall = 32 if int(t / (2 * math.pi)) % 2 == 0 else 16
+        out.append((30 + 7.4 * t + 15 * math.sin(t), 82 - tall * (1 - math.cos(t))))
+    return out
+
+
+def letters():
+    """不连的几笔：一竖、一个弯、一个圆、一撇一捺、一个点。"""
+    ring = [(150 - 20 * math.cos(i / 6.5 - 1.2), 56 - 22 * math.sin(i / 6.5 - 1.2)) for i in range(44)]
+    return [
+        written([(30 - i * 0.15, 14 + 1.9 * i) for i in range(38)]),
+        written([(50 + 20 * math.sin(i / 11) + i * 0.7, 26 + 1.4 * i) for i in range(42)]),
+        written(ring),
+        written([(222 - 1.3 * i, 20 + 1.7 * i + i * i * 0.01) for i in range(34)]),
+        written([(198 + 1.6 * i, 30 + 1.6 * i) for i in range(32)]),
+        [(268, 80, 0.12), (268.3, 80.2, 0.3), (268.4, 80.4, 0.34), (268.5, 80.4, 0.2)],
+    ]
 
 
 def main():
@@ -102,6 +141,12 @@ def main():
     pen = [path([(20 + 40 * i, 20), (50 + 40 * i, 150)], 6) for i in range(6)]
     for name, color in (("yellow", YELLOW), ("blue", BLUE)):
         add(f"text-{name}", "marker", color, 20, lines, [0, 0, 300, 180], under=pen[:3], over=pen[3:])
+    for name, strokes, rect in (
+        ("loops", [written(loops())], [0, 0, 300, 100]),
+        ("letters", letters(), [0, 0, 300, 100]),
+        ("small", [[(x / 3, y / 3, force) for x, y, force in one] for one in letters()], [0, 0, 100, 34]),
+    ):
+        add(f"hand-{name}", "pen", BLACK, 0, [], rect, hand=strokes)
     print(json.dumps(specs))
 
 

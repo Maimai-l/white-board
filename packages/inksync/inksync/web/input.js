@@ -10,7 +10,15 @@
 //
 // 所有笔迹先落在本地画布上，再通过网络发出去，本地书写不等待任何回包。
 
-import { clearStrokeCache, TOOLS, pressureForFactor } from "./stroke.js";
+import {
+  PEN_TIP,
+  TOOLS,
+  clearStrokeCache,
+  penForce,
+  pressureForFactor,
+  startGrowing,
+  stopGrowing,
+} from "./stroke.js";
 import { clamp, isTextField } from "./util.js";
 import { projectOntoLine } from "./ruler.js";
 import { installShellFallback } from "./shell-fallback.js";
@@ -38,7 +46,12 @@ const MIN_STEP_PX = 1.2;
 // 不然粗笔的末尾会短掉一截。见 trimSettledTail。
 const TAIL_SETTLE = 0.3;
 const TAIL_SETTLE_PX = 1.5;
-const PRESSURE_SMOOTH = 0.25;
+// 压感的平滑：每来一个采样往新读数走几成。画的时候还会前后对称地再平滑一遍（stroke.js 的 WEIGHT），
+// 所以这里只挡单个的突跳；原来是 0.25，落后三四个采样，抬笔时线还没来得及变细就写完了
+const PRESSURE_SMOOTH = 0.35;
+// iPad 上的 Safari 报的笔压只有外壳的十分之一左右：一整段手写都在 0.007～0.125，外壳的中位数是 0.35。一笔里大半
+// 的读数比这重，说明这台设备（以后的系统、别的浏览器）报的是整个量程
+const SMALL_RANGE = 0.15;
 
 // 没有压感读数的指针（鼠标、手指、不带压感的笔）该画多粗。粗细本身是按速度算的，
 // 存进文件之前折回压感值，见 stroke.js 的 pressureForFactor。
@@ -97,6 +110,12 @@ function smoothPressure(previous, target) {
   return previous + (target - previous) * PRESSURE_SMOOTH;
 }
 
+/** 网页读到的笔压是不是 Safari 那种小读数。iPadOS 的 Safari 默认说自己是 Mac，只能靠有没有触摸点认出来。 */
+function readsSmall() {
+  const { userAgent, maxTouchPoints } = navigator;
+  return /iPad|iPhone|iPod/.test(userAgent) || (/Macintosh/.test(userAgent) && maxTouchPoints > 1);
+}
+
 /** 压感读数加上倾斜：笔身放平时笔迹变宽，模拟侧锋。 */
 function tiltedPressure(pressure, altitude) {
   const tilt = 1 - altitude / (Math.PI / 2);
@@ -108,8 +127,7 @@ function tiltedPressure(pressure, altitude) {
  *
  * 字段和浏览器的指针事件一一对应，之后的判定、平滑、提交都不区分来源：
  *
- * * 压力取 ``f / fmax``。Safari 报的压力和它在同一量级，按文档 7.2 节推测就是
- *   同一个量，所以不做换算；
+ * * 压力取 ``f / fmax``。外壳断流时补的 Safari 采样是小读数，在 penPressure 里换算；
  * * 倾斜只给 ``altitudeAngle``，``tiltX`` / ``tiltY`` 置 0——``penAltitude`` 看到
  *   这两个都是 0 才会去读 altitude；
  * * 时间换成毫秒、保留小数。只在同一次落笔之内求时间差，不和 ``performance.now()``
@@ -235,6 +253,9 @@ export class InputController {
     this.getStroke = options.getStroke || (() => null);
     this.trail = [];
     this.pendingLive = [];
+    // 网页读到的笔压要不要换算（见 penPressure）
+    this.smallReader = readsSmall();
+    this.smallPressure = this.smallReader;
     this.lastPenAt = -Infinity;
     this.lastInputAt = -Infinity;
     this.sampleCount = 0;
@@ -926,7 +947,9 @@ export class InputController {
       if (step.point !== null) draw.stroke.p[step.point + 2] = step.sp;
     }
     draw.sp = forces[forces.length - 1].sp;
-    clearStrokeCache(draw.stroke);
+    // 从这个采样之后的第一个点起变了
+    const changed = forces.findIndex((step, i) => i >= entry.index && step.point !== null);
+    if (changed >= 0) clearStrokeCache(draw.stroke, forces[changed].point / 3);
     if (draw.shape) {
       draw.force = null; // 图形的粗细按力度的中位数，重算
       draw.shapeDirty = true;
@@ -965,7 +988,9 @@ export class InputController {
       sp = smoothPressure(sp, tiltedPressure(raw, penAltitude(event)));
       points.push(wx, wy, sp);
     }
-    this.renderer.setLive("local", { ...draw.stroke, p: points, _pts: null, _path: null, _bbox: null });
+    this.renderer.setLive("local", {
+      ...draw.stroke, p: points, _firm: draw.stroke.p.length / 3, _pts: null, _path: null, _bbox: null,
+    });
   }
 
   /**
@@ -1074,6 +1099,17 @@ export class InputController {
   }
 
   /**
+   * 这个采样的笔压，换算到笔的整个量程。外壳报的本来就是；iPad 的 Safari 报的小，要展开，不然同一支笔
+   * 在网页里写出来比在外壳里细得多。一笔用同一种换算，写到一半不会变；这一笔的读数大半是重是轻，决定下一笔
+   * 用哪种（见 endDraw）。只看一个读数不行：用力按一下就会让后面的字都变细。
+   */
+  penPressure(event) {
+    if (event.fromShell && !event.fallback) return event.pressure;
+    if (event.pressure > 0) this.draw.heavy += event.pressure > SMALL_RANGE ? 1 : -1;
+    return this.draw.small ? penForce(event.pressure) : event.pressure;
+  }
+
+  /**
    * 这一个采样点该用多大的压感。
    *
    * ``pressure === 0`` 有两种含义，必须分开：设备根本报不了压感（那就得给个
@@ -1084,18 +1120,18 @@ export class InputController {
    * 所以只要这一笔里报过一次正压感，后面的 0 就按「掉读数」处理，沿用上一次的
    * 值；一次都没报过才算这支笔没有压感。
    *
-   * 返回的是压感通道的值，不是粗细。压感读数原样返回（粗细曲线在 stroke.js 里
-   * 按 iPad 实际的量程展开），没有读数的时候返回「想要的粗细」折回来的那个值。
+   * 返回的是压感通道的值，不是粗细（粗细曲线在 stroke.js 里），没有读数的时候返回「想要的粗细」折回来的
+   * 那个值。
    */
   pressureFor(event, sample) {
     if (event.pointerType === "pen") {
       const draw = this.draw;
-      const raw = event.pressure;
+      const raw = this.penPressure(event);
       let pressure;
       if (raw > 0) {
         pressure = raw;
-        if (draw) draw.lastPressure = raw;
-      } else if (draw && draw.lastPressure > 0) {
+        draw.lastPressure = raw;
+      } else if (draw.lastPressure > 0) {
         pressure = draw.lastPressure;
       } else {
         pressure = pressureForFactor(NO_PRESSURE_FACTOR);
@@ -1121,6 +1157,8 @@ export class InputController {
       p: [],
       dev: this.device,
     };
+    startGrowing(stroke);
+    if (stroke.tool === "pen") stroke.tip = PEN_TIP;
     this.draw = {
       limits: this.getLimits(),
       pointerId: event.pointerId,
@@ -1128,15 +1166,14 @@ export class InputController {
       stroke,
       sx: wx,
       sy: wy,
-      sp:
-        event.pointerType === "pen" && event.pressure > 0
-          ? event.pressure
-          : pressureForFactor(NO_PRESSURE_FACTOR),
+      sp: 0, // 平滑到现在的压感，第一个采样就填上
+      small: this.smallPressure,
+      heavy: 0, // 网页读到的笔压，重的比轻的多几个
       // 每个采样的力度、平滑之后的值、落成的点在 stroke.p 里的位置（没有落点是 null）、
       // 还在等力度更新的话是笔身的角度（不等是 null）。更新到了要从那个采样起重算，见 shellUpdate
       forces: [],
       // 这一笔里报过正压感没有：报过的话，后面的 0 就是掉读数而不是「没有压感」
-      lastPressure: event.pointerType === "pen" && event.pressure > 0 ? event.pressure : 0,
+      lastPressure: 0,
       lastTime: event.timeStamp,
       lastScreen: this.toScreen(event),
       shell: !!event.fromShell,
@@ -1154,7 +1191,7 @@ export class InputController {
   addSample(event, wx, wy, first = false) {
     const draw = this.draw;
     if (!draw) return;
-    // 笔的位置原样存，不预平滑：轮廓那边（stroke.js 的 pathOf）已经在做
+    // 笔的位置原样存，不预平滑：轮廓那边（stroke.js 的 inkPath）已经在做
     // 同一件事，两层叠起来只是多一份延迟、把转角多削一道。鼠标和手指照旧要平滑
     // ——它们的坐标抖动来源不一样（轨迹球、手指接触面积），而且没有压感可参照。
     if (first || draw.type === "pen") {
@@ -1194,7 +1231,7 @@ export class InputController {
     points.push(draw.sx, draw.sy, draw.sp);
     this.sampleCount += 1;
     this.pendingLive.push(draw.sx, draw.sy, draw.sp);
-    clearStrokeCache(draw.stroke);
+    clearStrokeCache(draw.stroke, step.point / 3);
   }
 
   /** 有纸边的画布：点收回到纸里。 */
@@ -1231,12 +1268,13 @@ export class InputController {
       draw.stroke.p.push(wx, wy, draw.sp);
       this.pendingLive.push(wx, wy, draw.sp);
       trimSettledTail(draw.stroke, this.viewport.scale);
-      clearStrokeCache(draw.stroke);
       // 直线一端补的头，抬笔就合成，不用停住
       if (this.shapeLines && !draw.shape && !draw.snap) this.joinLifted(draw);
     }
     // 认出来了：提交的是图形（沿用实时笔迹的 id，对端的实时笔迹被它替换），手写的那一笔
     // 换个 id 交给宿主记进撤销历史。手写的点不再发给对端。
+    stopGrowing(draw.stroke);
+    if (draw.heavy) this.smallPressure = this.smallReader && draw.heavy < 0;
     let stroke = draw.stroke;
     let hand = null;
     this.checkEaten(draw);

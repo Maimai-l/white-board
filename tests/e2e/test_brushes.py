@@ -152,19 +152,24 @@ def test_highlighting_a_white_page_on_dark_paper(sheet):
     assert marked[0] > 200 and marked[2] < 130, f"涂的看不见：{marked}"
 
 
-def away(x, y, corners):
-    """离折线多远。"""
-    best = math.inf
+def depth(x, y, corners, radius):
+    """在墨迹里面多深：圆笔尖沿折线走过，``radius(走了多远)`` 是那里的半径。负数是在外面多远。"""
+    best, gone = -math.inf, 0.0
     for (ax, ay), (bx, by) in zip(corners, corners[1:]):
         dx, dy = bx - ax, by - ay
-        t = max(0, min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)))
-        best = min(best, math.dist((x, y), (ax + dx * t, ay + dy * t)))
+        length = math.hypot(dx, dy)
+        t = max(0, min(1, ((x - ax) * dx + (y - ay) * dy) / length**2))
+        best = max(best, radius(gone + t * length) - math.dist((x, y), (ax + dx * t, ay + dy * t)))
+        gone += length
     return best
 
 
 @pytest.mark.parametrize("name", ["钢笔", "马克笔"])
 def test_sharp_turns_leave_no_bump(sheet, name):
-    """写尖角、往回折：转折处的墨和圆笔尖走过的一样，既不缺一块（旁边就显得有个疙瘩），也不凸出来。"""
+    """写尖角、往回折：转折处的墨和圆笔尖走过的一样，既不缺一块（旁边就显得有个疙瘩），也不凸出来。
+
+    钢笔两头收尖（docs/format.zh-CN.md 的「起笔和收笔」），那里照收尖以后的半径比。
+    """
     mac, at = sheet
     pick(mac, name, thickest=True)
     corners = [(80, 330), (150, 200), (220, 340), (290, 210), (560, 220), (380, 280), (560, 350)]
@@ -173,16 +178,24 @@ def test_sharp_turns_leave_no_bump(sheet, name):
     mac.mouse.move(*at(700, 560))
     image = on_screen(mac, at)
     top = next(y for y in range(150, 230) if inked(image, 400, y))
-    radius = away(400, top, corners)
+    radius = -depth(400, top, corners, lambda _: 0)
     assert radius >= 4, radius
+    total = sum(math.dist(a, b) for a, b in zip(corners, corners[1:]))
+
+    def nib(gone):
+        if name == "马克笔":
+            return radius
+        start, end = min(1, gone / (1.5 * 13)), min(1, (total - gone) / (2.4 * 13))
+        return radius * min(0.65 + 0.35 * start * (2 - start), 0.5 + 0.5 * end * (2 - end))
+
     # 平滑会把尖角削掉一点点，屏幕像素本身也有误差
     slack = 1.5
     missing, extra = [], []
     for y in range(150, 400):
         for x in range(40, 610):
-            d = away(x, y, corners)
-            if d < radius - slack and not inked(image, x, y):
+            deep = depth(x, y, corners, nib)
+            if deep > slack and not inked(image, x, y):
                 missing.append((x, y))
-            if d > radius + slack and inked(image, x, y):
+            if deep < -slack and inked(image, x, y):
                 extra.append((x, y))
     assert len(missing) + len(extra) <= 3, (radius, len(missing), len(extra), missing[:8], extra[:8])

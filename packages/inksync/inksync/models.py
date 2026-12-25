@@ -491,6 +491,9 @@ def sanitize_ink(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     cut = raw.get("cut")
     if isinstance(cut, int) and not isinstance(cut, bool) and 1 <= cut <= 3:
         stroke["cut"] = cut
+    tip = raw.get("tip")
+    if tool == "pen" and isinstance(tip, int) and not isinstance(tip, bool) and 4 <= tip <= 7:
+        stroke["tip"] = tip
     return stroke
 
 
@@ -682,8 +685,8 @@ def sanitize_unknown(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 
 # 每一种都有的字段，和笔迹也有的字段；不认识的种类多出来的才是它自己的
 _BASIC_FIELDS = frozenset(("id", "tool", "color", "w", "p", "dev", "n"))
-_INK_FIELDS = _BASIC_FIELDS | {"m", "cut"}
-INK = kinds.Kind("ink", TOOLS, sanitize_ink, fields=("cut", "m"), file_version=2)
+_INK_FIELDS = _BASIC_FIELDS | {"m", "cut", "tip"}
+INK = kinds.Kind("ink", TOOLS, sanitize_ink, fields=("cut", "m", "tip"), file_version=2)
 TEXT = kinds.Kind("text", (TEXT_TOOL,), sanitize_text, fields=("x", "fs", "lh", "b", "br", "aw"), file_version=3)
 kinds.register(INK)
 kinds.register(TEXT)

@@ -5,13 +5,16 @@
 
 1. 写出笔迹：`python3 tools/pencilkit/specs.py > specs.json`。
 2. 编译 `main.swift` 成一个模拟器应用，装进模拟器打开，`SPECS` 指向 `specs.json`，`OUT` 指向放图的文件夹。
-   它给每条笔迹存一张 PNG。
+   它给每条笔迹存一张 PNG。`SPECS`、`OUT` 要放在应用自己的数据目录里（`simctl get_app_container … data`），
+   指到「文稿」这类目录下应用读不到。
 3. 在仓库根目录起一个静态服务（`python3 -m http.server`），用 Chromium 打开
    `compare.html?specs=…&apple=…&ours=新的=…,以前=…&show=正则`，截图。参数的意思写在 `compare.html` 开头。
 
 怎么看：
 
 - 每行是一条笔迹，第一列是苹果的。看转角、折返、交叉、点一下，还有荧光笔压在黑字上。
-- 有意不一样的：荧光笔的边缘没有苹果那样虚、不随方向变浓；马克笔不随压感变细；钢笔的压感曲线用自己的。
+- `hand-` 开头的几条是带力度的假手写：`main.swift` 用假的 Pencil 触摸在 PKCanvasView 上用默认粗细写一遍，不是直接拼笔迹，
+  所以苹果自己的平滑和压感都在里面。钢笔的样子看这几条。
+- 有意不一样的：荧光笔的边缘没有苹果那样虚、不随方向变浓；马克笔不随压感变细；钢笔的手抖比苹果平得多，两头收得尖一点。
 
 真手写的笔迹用 `tools/ink_check.py` 查。

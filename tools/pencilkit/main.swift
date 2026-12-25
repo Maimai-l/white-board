@@ -13,6 +13,7 @@ struct Spec: Decodable {
     let dark: Bool?
     let under: [[[CGFloat]]]?  // 先用黑色钢笔画在下面的
     let over: [[[CGFloat]]]?  // 再用黑色钢笔画在上面的
+    let hand: [[[CGFloat]]]?  // 当成 Pencil 的触摸写：每点 x y 力度（0～1）
 }
 
 func inkType(_ s: String) -> PKInk.InkType {
@@ -84,7 +85,8 @@ final class Main: UIViewController {
     func run() async {
         if let path = env["SPECS"] {
             let specs = try! JSONDecoder().decode([Spec].self, from: Data(contentsOf: URL(fileURLWithPath: path)))
-            for s in specs { render(s) }
+            for s in specs where s.hand == nil { render(s) }
+            for s in specs where s.hand != nil { await write(s) }
         }
         if env["PROBE"] != nil { await probe() }
         if env["TOUCH"] != nil { await touches() }
@@ -108,6 +110,23 @@ final class Main: UIViewController {
             save(drawing.image(from: r, scale: 4), s.name)
         }
         say("SPEC \(s.name) bounds \(drawing.bounds)")
+    }
+
+    /// 用默认粗细的钢笔写，每 1/120 秒一个采样。
+    func write(_ s: Spec) async {
+        let type = inkType(s.ink)
+        canvas.tool = PKInkingTool(type, color: color(s.color), width: type.defaultWidth)
+        canvas.drawing = PKDrawing()
+        for points in s.hand! {
+            await draw(points.count - 1, 1.0 / 120) { u in
+                let v = points[Int((u * Double(points.count - 1)).rounded())]
+                return (CGPoint(x: v[0] + 100, y: v[1] + 100), v[2] * 4.1666, 0.8, 1.0)
+            }
+        }
+        let sizes = canvas.drawing.strokes.flatMap { stroke in stroke.path.map { $0.size.height } }
+        say("HAND \(s.name) \(canvas.drawing.strokes.count) 笔 粗细 \(sizes.min() ?? 0)～\(sizes.max() ?? 0) 默认 \(type.defaultWidth)")
+        let r = CGRect(x: s.rect[0] + 100, y: s.rect[1] + 100, width: s.rect[2], height: s.rect[3])
+        save(canvas.drawing.image(from: r, scale: 8), s.name)
     }
 
     /// 走一条直线，力度、倾角、方向按 f 给。

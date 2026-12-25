@@ -1,8 +1,9 @@
 // 笔画几何：把采样点变成可填充的轮廓。
 //
-// 两种笔尖，都照着苹果的 PencilKit 对过（tools/pencilkit，docs/backlog/039-sharp-turns.md）：
+// 两种笔尖，都照着苹果的 PencilKit 对过（tools/pencilkit，docs/backlog/039-sharp-turns.md、043-pen-look.md）：
 //
-// * 钢笔和马克笔是圆的：一条笔画是一条闭合轮廓（strokeOutline），一次 fill；
+// * 钢笔和马克笔是圆的：一条笔画是一条闭合轮廓（strokeOutline），一次 fill。钢笔压得重就粗，起笔和
+//   收笔收尖（strokeTip）；
 // * 荧光笔是竖着拿的扁笔尖：笔尖沿路径扫过的地方就是墨（strokeSweep），横着画宽、竖着画细，
 //   往回折的地方叠第二层，颜色更深。
 //
@@ -46,52 +47,99 @@ export function inkBlend(stroke, dark) {
   return dark ? "lighten" : "darken";
 }
 
-// 压感通道的膝点。iPad Safari 报的 `event.pressure` 不是铺满 0～1 的：真机录像里
-// 一整段手写都挤在 0.007～0.125（中位数 0.028），也就是说有用的量程只有八分之一。
-// 所以先把读数按膝点展开再算粗细，`KNEE` 取 0.05——正好让「放松写字」的 0.028 落在
-// 0.38 左右，往上还留着加力的余量。
-const PEN_KNEE = 0.05;
+// 钢笔的压感怎么变成粗细，有新旧两条曲线，一笔用哪条看 strokeTip。
+//
+// 新的：压感 0～1 是笔的整个量程（外壳报的 force / maximumPossibleForce，网页读到的在 input.js 里换算到
+// 同一个量程），粗细是线宽的 LEAST + GAIN · 压感 倍，最多 MOST 倍。用户手写的 233 笔里压感的中位数是
+// 0.35，从轻到重（5%～95%）是 0.12～0.59，画出来是 0.68～1.2 倍，中位 0.93 倍。GAIN 再大，一笔里的轻重
+// 更明显，但字和字之间也差得多了，整页看着有深有浅。
+const PEN_LEAST = 0.55;
+const PEN_GAIN = 1.1;
+const PEN_MOST = 1.3;
 
-// 展开之后的曲线。`FLOOR` 是压感趋零时还剩多少（不能真收到 0，中途一次低读数会
-// 把线掐断），`FLOOR + (1 - FLOOR) = 1` 保证「用满力就是设定的线宽」——这一条和
-// 以前一样，线宽滑块的含义没变。指数 1.2 是按「0.028 仍然画出设定线宽的 0.45 倍」
-// 定的，所以这次改动不会让已经写好的字整体变粗或变细，只是把粗细的动态范围拉开：
-// 真机常用的 0.023～0.080 一段，以前是 0.448～0.497（差 11%），现在是 0.41～0.67
-// （差 63%）。
+// 旧的：按 iPad Safari 报的数定的，一整段手写都挤在 0.007～0.125（中位数 0.028），所以先按膝点展开再算粗细。
+// 外壳报的数全落在这条曲线的顶上，九成的点粗细只差两成，写出来像一根等粗的铁丝（用户 2026-12-25）。
+// 现在只给以前写的、和形状识别画的用：它们的粗细不能变。
+const PEN_KNEE = 0.05;
+// 压感趋零时还剩多少，不能真收到 0：中途一次低读数会把线掐断
 const PEN_FLOOR = 0.2;
 const PEN_GAMMA = 1.2;
 
-/**
- * 压感读数展开成 0～1 的「力度」。
- *
- * 顺带说明为什么没有直接照搬 atrament：它的 `#getWeightWithPressure` 以 0.5 为轴，
- * 0.5 以下是 `weight * 2p`。这支笔报的是 0.028，照它算出来是设定线宽的 5.6%，
- * 一条头发丝。那条曲线假设设备把 0～1 用满，而 iPad Safari 并没有。
- */
+/** 把 iPad Safari 那样的小读数展开成 0～1 的「力度」：0.028 变成 0.38，和外壳报的中位数差不多。 */
 export function penForce(pressure) {
   const p = clamp(pressure, 0, 1);
   return (p * (1 + PEN_KNEE)) / (p + PEN_KNEE);
 }
 
-/** 单点半径：钢笔跟随压感，马克笔等宽。荧光笔是扁笔尖，这里是它长边的一半。 */
-export function strokeRadius(tool, width, pressure) {
+/**
+ * 单点半径：钢笔跟随压感，马克笔等宽。荧光笔是扁笔尖，这里是它长边的一半。``tip`` 是 strokeTip 的结果，
+ * 不是 0 就用新曲线。
+ */
+export function strokeRadius(tool, width, pressure, tip = 0) {
   const half = Math.max(0.3, width / 2);
   if (tool !== "pen") return half;
-  const force = penForce(pressure);
-  return half * (PEN_FLOOR + (1 - PEN_FLOOR) * Math.pow(force, PEN_GAMMA));
+  if (tip) return half * Math.min(PEN_MOST, PEN_LEAST + PEN_GAIN * clamp(pressure, 0, 1));
+  return half * (PEN_FLOOR + (1 - PEN_FLOOR) * Math.pow(penForce(pressure), PEN_GAMMA));
 }
 
 /**
- * 反解：想让笔迹粗到设定线宽的 `factor` 倍，压感通道该存什么值。
+ * 反解：想让新写的笔迹粗到设定线宽的 ``factor`` 倍，压感通道该存什么值。
  *
  * 鼠标、手指和不带压感的笔都没有压感读数，它们的粗细是另外算出来的（走得快就细），
- * 但文件里每个点只有一个压感字段，所以得把想要的粗细折回压感值再存。这样
- * `strokeRadius` 始终只是「压感 → 粗细」一个函数，导出 PDF 和重新打开文件都对得上。
+ * 但文件里每个点只有一个压感字段，所以得把想要的粗细折回压感值再存。
  */
 export function pressureForFactor(factor) {
-  const f = clamp(factor, PEN_FLOOR, 1);
+  return clamp((factor - PEN_LEAST) / PEN_GAIN, 0, 1);
+}
+
+/** 形状识别画出来的图形用旧曲线（没有 ``tip``）：粗细和写的时候力度是 ``pressure`` 的地方一样，该存什么值。 */
+export function evenPressure(pressure) {
+  const f = clamp(PEN_LEAST + PEN_GAIN * clamp(pressure, 0, 1), PEN_FLOOR, 1);
   const force = Math.pow((f - PEN_FLOOR) / (1 - PEN_FLOOR), 1 / PEN_GAMMA);
   return clamp((force * PEN_KNEE) / (1 + PEN_KNEE - force), 0, 1);
+}
+
+// ``stroke.tip`` 的三位：起笔收尖、收笔收尖、粗细用新曲线（总是有，这样两头都不收的时候也不是 0）
+const TIP_START = 1;
+const TIP_END = 2;
+const TIP_CURVE = 4;
+/** 新写的钢笔笔画带的 ``tip``。 */
+export const PEN_TIP = TIP_START | TIP_END | TIP_CURVE;
+
+// 没有 ``tip`` 的旧笔画，最重的一下到这么重才算是外壳写的。iPad Safari 最重只报过 0.125，笔放平了再乘上
+// 1.45 也不到 0.19
+const SHELL_PRESSURE = 0.2;
+// 比的时候先取整成存进文件的样子（一个字节），不然存一次再打开，刚好在边上的一笔会换样子
+const stored = (pressure) => Math.floor(clamp(pressure, 0, 1) * 255 + 0.5);
+
+/** 力度处处一样、又没有 ``tip`` 的：形状识别画的图形。直线、尖角都是算好的，不能再平滑、收尖。 */
+function isEven(stroke) {
+  const flat = stroke.p;
+  if (stroke.tip) return false;
+  for (let i = 5; i < flat.length; i += 3) if (stored(flat[i]) !== stored(flat[2])) return false;
+  return true;
+}
+
+/**
+ * 这一笔用哪条粗细曲线、哪几头收尖：0 是旧曲线、不收尖，其余见 TIP_START 那几个。
+ *
+ * 新写的笔画自己记着（``stroke.tip``）。以前写的没有记，从点上认：
+ *
+ * * 第一个点压感正好是 1：鼠标和手指写的，压感是从粗细折算来的；
+ * * 压感处处一样：不带压感的笔，或者形状识别画的图形；
+ * * 最重的一下都很轻：iPad Safari 写的；
+ * * 起笔那头是切口：看不到第一个点了，说不准；
+ *
+ * 这些照旧。剩下的是 iPad 外壳写的，跟新写的一样画。
+ */
+export function strokeTip(stroke) {
+  if (stroke.tool !== "pen") return 0;
+  if (stroke.tip) return stroke.tip;
+  const flat = stroke.p;
+  if (stroke.cut & 1 || flat.length < 6) return 0;
+  if (stored(flat[2]) === 255 || isEven(stroke)) return 0;
+  for (let i = 2; i < flat.length; i += 3) if (stored(flat[i]) >= SHELL_PRESSURE * 255) return PEN_TIP;
+  return 0;
 }
 
 // 起笔处先丢掉多长一段（世界单位），挡落笔时一两个像素的抖动。不能按笔宽算：13 宽的笔要走满
@@ -107,13 +155,48 @@ const MIN_SPACING = 0.2;
 const TURN_STEP = Math.PI / 12;
 const TURN_COS = Math.cos(TURN_STEP);
 
-/**
- * 笔走过的路径（``[x, y, 第三个值]``）：起笔的抖动去掉，每个点和前后两个点取加权平均（1:2:1）。
- *
- * 前后对称地取，路径才不会往弯的内侧偏。以前用 perfect-freehand 的 streamline，只看前面的点：同样
- * 一批 iPad 上写的字，它离笔尖实际经过的地方远一倍，抖动反而更大。
- */
-function pathOf(flat, third) {
+// 手写的点怎么平滑：每个点和前后各几个点加权平均，权重左右对称，下面写的是中间那个和一侧的。离笔画
+// 两端近的点两边够不到那么远，用短一些的，端点自己不动。
+//
+// 位置用的是二次的 Savitzky–Golay（7 个点）再接 1:2:1 和 1:4:1：同样多的抖动，1:2:1 多做几遍会把弯削小，这个
+// 几乎不削。
+const PLACE = [
+  [[1], 1],
+  [[2, 1], 4],
+  [[6, 4, 1], 16],
+  [[58, 38, 6, -3], 140],
+  [[26, 22, 10, -1, -2], 84],
+  [[148, 124, 61, 4, -9, -2], 504],
+];
+// 粗细用的窗口宽得多：读数抖、突跳一下、掉到 0，都不能变成线上的一个包
+const WEIGHT = [
+  [[1], 1],
+  [[2, 1], 4],
+  [[6, 4, 1], 16],
+  [[20, 15, 6, 1], 64],
+  [[70, 56, 28, 8, 1], 256],
+  [[252, 210, 120, 45, 10, 1], 1024],
+  [[924, 792, 495, 220, 66, 12, 1], 4096],
+];
+
+// 两个点之间插多少个：曲线离折线不超过 BEND / 8（世界单位），相邻两小段的转角不超过 VEER（弧度），最多 MOST_STEPS 个
+const BEND = 0.2;
+const VEER = 0.2;
+const MOST_STEPS = 8;
+
+// 起笔、收笔收尖：多长一段（线宽的几倍），尖上剩多粗
+const START_TAPER = 1.5;
+const END_TAPER = 2.4;
+const START_TIP = 0.65;
+const END_TIP = 0.5;
+// 收尖的地方每隔这么远（线宽的几倍）至少有一个点，不然走得快时画不出尖
+const TAPER_STEP = 0.4;
+// 比这短（线宽的几倍）的笔画收得少，短到只是一个点时完全不收，而且至少 DOT 倍线宽粗：不然句号、i 上的点会变小
+const SHORT = 2;
+const DOT = 0.85;
+
+/** 采样点换成 ``[x, y, 第三个值]``，起笔的抖动去掉。 */
+function samplesOf(flat, third) {
   const raw = [];
   for (let i = 0; i + 2 < flat.length; i += 3) {
     const x = flat[i];
@@ -129,6 +212,11 @@ function pathOf(flat, third) {
     }
     raw.push([x, y, third(flat[i + 2])]);
   }
+  return raw;
+}
+
+/** 图形走过的路径：每个点和前后两个点取加权平均（1:2:1）。转角是连着三个一样的点，挪不动。 */
+function evenPath(raw) {
   return raw.map((b, i) => {
     if (i === 0 || i + 1 === raw.length) return b;
     const a = raw[i - 1];
@@ -140,11 +228,158 @@ function pathOf(flat, third) {
   });
 }
 
+const distance = (a, b) => Math.sqrt((b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1]));
+
+/** 按对称的权重平均第 ``k`` 个分量，窗口碰到两端就缩短。 */
+function blend(raw, i, k, windows) {
+  const reach = Math.min(windows.length - 1, i, raw.length - 1 - i);
+  const weights = windows[reach][0];
+  let sum = weights[0] * raw[i][k];
+  for (let j = 1; j <= reach; j++) sum += weights[j] * (raw[i - j][k] + raw[i + j][k]);
+  return sum / windows[reach][1];
+}
+
+/** 平滑之后的第 ``i`` 个点。 */
+function smoothed(raw, i) {
+  const x = raw[i][0];
+  const y = raw[i][1];
+  const dx = blend(raw, i, 0, PLACE) - x;
+  const dy = blend(raw, i, 1, PLACE) - y;
+  const k = Math.min(1, MAX_NUDGE / (Math.sqrt(dx * dx + dy * dy) || 1));
+  return [x + dx * k, y + dy * k, blend(raw, i, 2, WEIGHT)];
+}
+
+/**
+ * 曲线经过第 ``i`` 个点时每走一个单位长度挪多少（``[x, y]``）。前后两段的方向按远近加权，近的那一段说了算；
+ * 拐得越急走得越慢，折返的地方停下来，不然尖角两边会鼓出去。
+ */
+function heading(a, b, c) {
+  const px = b[0] - a[0];
+  const py = b[1] - a[1];
+  const qx = c[0] - b[0];
+  const qy = c[1] - b[1];
+  const p = Math.sqrt(px * px + py * py);
+  const q = Math.sqrt(qx * qx + qy * qy);
+  if (!p || !q) return [0, 0];
+  const slow = (1 + (px * qx + py * qy) / (p * q)) / 2;
+  const wp = (slow * slow * q) / (p * (p + q));
+  const wq = (slow * slow * p) / (q * (p + q));
+  return [px * wp + qx * wq, py * wp + qy * wq];
+}
+
+/**
+ * 手写的笔走过的路径（``[x, y, 第三个值]``）：先平滑，再把点连成曲线，弯的地方点插密一些。
+ *
+ * 采样点直接连起来，放大了看是一段段折线，还带着手抖和取整的锯齿。曲线经过平滑后的每个点，方向是连续的。
+ * 平滑前后对称地取，路径才不会往弯的内侧偏，也不会拖后。
+ *
+ * ``dense``：``[离起点多远以内, 离终点多远以内, 间隔]``，这两头点至少隔这么密，收尖用。
+ *
+ * ``grown``：还在写的一笔，已经不会再变的前半段留在里面，下一帧接着往后算（见 startGrowing）。前 ``firm`` 个点
+ * 是写好的，后面的是预测。
+ */
+function inkPath(raw, dense, grown = null, firm = raw.length) {
+  const n = raw.length;
+  if (n < 2 || (n < 3 && !dense)) return raw;
+  const at = grown ? grown.at.slice() : [];
+  for (let i = at.length; i < n; i++) at.push(smoothed(raw, i));
+  let left = Infinity; // 到终点还有多远，末尾不收尖就不用知道
+  if (dense && dense[1]) {
+    left = 0;
+    for (let i = 0; i + 1 < n; i++) {
+      const [dx, dy] = [at[i + 1][0] - at[i][0], at[i + 1][1] - at[i][1]];
+      left += Math.sqrt(dx * dx + dy * dy);
+    }
+  }
+  const out = grown && grown.ends.length ? grown.out.slice() : [at[0]];
+  const ends = grown ? grown.ends.slice() : []; // 每一段画完时 out 有几个点、走了多远
+  const from = ends.length;
+  let gone = from ? ends[from - 1][1] : 0;
+  let before = from ? heading(at[from - 1], at[from], at[from + 1]) : null;
+  for (let i = from; i + 1 < n; i++) {
+    const x = at[i][0];
+    const y = at[i][1];
+    const r = at[i][2];
+    const dx = at[i + 1][0] - x;
+    const dy = at[i + 1][1] - y;
+    const dr = at[i + 1][2] - r;
+    const d = Math.sqrt(dx * dx + dy * dy);
+    const after = i + 2 < n ? heading(at[i], at[i + 1], at[i + 2]) : null;
+    // 起点、终点的速度，这一段算一个单位时间
+    const ux = before ? before[0] * d : dx;
+    const uy = before ? before[1] * d : dy;
+    const ur = before ? (at[i + 1][2] - at[i - 1][2]) / 2 : dr;
+    const vx = after ? after[0] * d : dx;
+    const vy = after ? after[1] * d : dy;
+    const vr = after ? (at[i + 2][2] - r) / 2 : dr;
+    before = after;
+    const off = Math.sqrt((ux - dx) * (ux - dx) + (uy - dy) * (uy - dy));
+    const end = Math.sqrt((vx - dx) * (vx - dx) + (vy - dy) * (vy - dy));
+    const bend = off + end + Math.max(off, end);
+    left -= d;
+    const gap = dense && (gone < dense[0] || left < dense[1]) ? dense[2] : Infinity;
+    gone += d;
+    let steps = 1;
+    while (
+      steps < MOST_STEPS &&
+      (2 * bend > BEND * steps * steps || off + end > VEER * d * steps || d > gap * steps)
+    ) steps += 1;
+    for (let k = 1; k < steps; k++) {
+      const t = k / steps;
+      const u = 1 - t;
+      const far = t * t * (3 - 2 * t);
+      const lead = t * u * u;
+      const lag = t * t * u;
+      out.push([
+        x + dx * far + ux * lead - vx * lag,
+        y + dy * far + uy * lead - vy * lag,
+        r + dr * far + ur * lead - vr * lag,
+      ]);
+    }
+    out.push(at[i + 1]);
+    if (grown) ends.push([out.length, gone]);
+  }
+  if (grown) {
+    // 平滑看得到后面 WEIGHT.length - 1 个点，一段曲线还要看后面一个点
+    const done = Math.max(0, Math.min(firm, n) - WEIGHT.length + 1);
+    grown.at = at.slice(0, done);
+    grown.ends = ends.slice(0, Math.max(0, done - 2));
+    grown.out = grown.ends.length ? out.slice(0, grown.ends[grown.ends.length - 1][0]) : [];
+  }
+  return out;
+}
+
+/**
+ * 起笔、收笔收尖，返回新的路径。只动离端点几个线宽以内的，写的时候再多写一个点，前面的不会变。
+ *
+ * 不靠压感自己变轻：抬笔前最后几个采样的力度更新要等抬笔以后才到（docs/ipad-shell.zh-CN.md 7.2 节）。
+ */
+function taper(path, w, start, end, whole) {
+  const along = [0];
+  for (let i = 1; i < path.length; i++) {
+    const dx = path[i][0] - path[i - 1][0];
+    const dy = path[i][1] - path[i - 1][1];
+    along.push(along[i - 1] + Math.sqrt(dx * dx + dy * dy));
+  }
+  const total = along[along.length - 1];
+  const full = whole ? Math.min(1, total / (SHORT * w)) : 1; // 收多少：短笔画少收，切出来的不算短
+  const dot = (w / 2) * DOT * (1 - full);
+  const ease = (from, x) => (x >= 1 ? 1 : from + (1 - from) * x * (2 - x));
+  return path.map((point, i) => {
+    let keep = 1;
+    if (start) keep = ease(START_TIP, along[i] / (START_TAPER * w));
+    if (end) keep = Math.min(keep, ease(END_TIP, (total - along[i]) / (END_TAPER * w)));
+    const r = Math.max(point[2] * (1 - full + full * keep), dot);
+    return r === point[2] ? point : [point[0], point[1], r];
+  });
+}
+
 /**
  * 笔画的轮廓点列（钢笔和马克笔），结果缓存在 ``stroke._pts`` 上。
  *
  * 就是圆笔尖沿路径扫过的地方：每一段往两侧各撑开一个半径，转弯的外侧补一段圆弧，两头是半圆。
- * ``cut`` 的两位是像素橡皮切出来的平口。
+ * ``cut`` 的两位是像素橡皮切出来的平口，那一头不收尖：那里不是收笔。``_open``：还在写，末尾照实际的
+ * 粗细画，抬笔才收尖，不然笔尖走到哪尖就跟到哪，看着一直在闪。
  *
  * 轮廓以前由 perfect-freehand 算。它在转弯处往两侧撑开的距离是前后两个方向插值出来的，没有归一：
  * 弯越急撑得越短，超过 90° 时补的那个圆就从旁边凸出来，看上去是一个疙瘩（用户 2026-12-24 说的
@@ -157,10 +392,28 @@ function pathOf(flat, third) {
 export function strokeOutline(stroke) {
   if (stroke._pts) return stroke._pts;
   if (stroke.p.length < 3) return []; // 对端刚落笔，点还没到
-  const near = Math.min(Math.max(stroke.w, 0.6) / 10, MIN_SPACING);
+  return (stroke._pts = roundOutline(penPath(stroke), stroke.cut | 0));
+}
+
+/** 圆笔尖走过的路径，每个点是 ``[x, y, 半径]``：平滑、收尖都做完了。画的和点中没有都按它。 */
+function penPath(stroke) {
+  const cut = stroke.cut | 0;
+  const tip = strokeTip(stroke);
+  const w = Math.max(stroke.w, 0.6);
+  const raw = samplesOf(stroke.p, (pressure) => strokeRadius(stroke.tool, stroke.w, pressure, tip));
+  const start = tip & TIP_START && !(cut & 1);
+  const end = tip & TIP_END && !(cut & 2) && !stroke._open;
+  const dense = tip ? [start ? START_TAPER * w : 0, end ? END_TAPER * w : 0, TAPER_STEP * w] : null;
+  const merged = stroke.p.length / 3 - raw.length;
+  if (stroke._grown) stroke._grown.merged = merged;
+  let smooth = isEven(stroke)
+    ? evenPath(raw)
+    : inkPath(raw, dense, stroke._grown, stroke._firm ? stroke._firm - merged : raw.length);
+  if (start || end) smooth = taper(smooth, w, start, end, cut === 0);
+  const near = Math.min(w / 10, MIN_SPACING);
   const path = [];
-  const smooth = pathOf(stroke.p, (pressure) => strokeRadius(stroke.tool, stroke.w, pressure));
-  smooth.forEach(([x, y, r], i) => {
+  smooth.forEach((point, i) => {
+    const [x, y, r] = point;
     while (path.length) {
       const [px, py, pr] = path[path.length - 1];
       const d = Math.sqrt((x - px) * (x - px) + (y - py) * (y - py));
@@ -174,9 +427,9 @@ export function strokeOutline(stroke) {
       }
       path.pop();
     }
-    path.push([x, y, r]);
+    path.push(point);
   });
-  return (stroke._pts = roundOutline(path, stroke.cut | 0));
+  return path;
 }
 
 /** 从 ``(x, y)`` 往 ``normal`` 方向撑开 r，再转过 ``sweep`` 弧度，一路上的点（含两头）。 */
@@ -507,7 +760,8 @@ export function strokeSweep(stroke) {
   const { one, even } = drawnShape(stroke.p);
   const nib = nibOf(stroke.w, even);
   const tol = w * (even ? EVEN_TOLERANCE : SWEEP_TOLERANCE);
-  const pts = thinPath(bend(pathOf(stroke.p, () => 0), tol), tol);
+  const raw = samplesOf(stroke.p, () => 0);
+  const pts = thinPath(isEven(stroke) ? bend(evenPath(raw), tol) : inkPath(raw), tol);
   let runs;
   if (pts.length < 2) runs = [[nib.map(([x, y]) => [pts[0][0] + x, pts[0][1] + y])]];
   else {
@@ -542,8 +796,34 @@ function cutSweep(runs, pts, reach) {
   }
 }
 
-/** 清掉一条笔画的几何缓存。点列一变就得整条清掉，三个缓存是一套。 */
-export function clearStrokeCache(stroke) {
+/**
+ * 这一笔开始写：``_open`` 表示末尾还不收尖，``_grown`` 是算好了不会再变的前半段。写长笔画时每来一个点都从头算，
+ * 几千个点就跟不上了。抬笔用 stopGrowing。
+ */
+export function startGrowing(stroke) {
+  stroke._open = true;
+  stroke._grown = { at: [], ends: [], out: [], merged: 0 };
+  return stroke;
+}
+
+export function stopGrowing(stroke) {
+  stroke._open = false;
+  stroke._grown = null;
+  clearStrokeCache(stroke);
+  return stroke;
+}
+
+/** 点变了，算好的形状作废。``from``：第几个点开始变的，还在写的一笔前面的留着用。 */
+export function clearStrokeCache(stroke, from = 0) {
+  const grown = stroke._grown;
+  if (grown) {
+    const done = Math.max(0, from - grown.merged - WEIGHT.length + 1);
+    if (done < grown.at.length) {
+      grown.at = grown.at.slice(0, done);
+      grown.ends = grown.ends.slice(0, Math.max(0, done - 2));
+      grown.out = grown.ends.length ? grown.out.slice(0, grown.ends[grown.ends.length - 1][0]) : [];
+    }
+  }
   stroke._layout = null;
   stroke._pts = null;
   stroke._path = null;
@@ -602,10 +882,11 @@ export function inkBox(stroke) {
     y0 = y1 = flat[1] || 0;
   }
   // r 是「墨迹最远伸出中心线多少」，命中判定拿它当作用范围
-  let maxR = 0;
   const flat = stroke.p;
+  const tip = strokeTip(stroke);
+  let maxR = tip ? (Math.max(stroke.w, 0.6) / 2) * DOT : 0; // 点一个点至少有这么粗，见 taper
   for (let i = 2; i < flat.length; i += 3) {
-    const r = strokeRadius(stroke.tool, stroke.w, flat[i]);
+    const r = strokeRadius(stroke.tool, stroke.w, flat[i], tip);
     if (r > maxR) maxR = r;
   }
   return { x0, y0, x1, y1, r: maxR };
@@ -678,19 +959,8 @@ export function inkHit(stroke, x, y, radius) {
   const bbox = strokeBBox(stroke);
   if (x < bbox.x0 - radius || x > bbox.x1 + radius) return false;
   if (y < bbox.y0 - radius || y > bbox.y1 + radius) return false;
-  const flat = stroke.p;
-  if (stroke.tool === "highlighter") {
-    const { half, dist } = halfWidthNear(stroke, x, y, x, y);
-    return dist <= radius + half;
-  }
-  const reach = radius + bbox.r;
-  if (flat.length === 3) return Math.hypot(flat[0] - x, flat[1] - y) <= reach;
-  for (let i = 0; i + 5 < flat.length; i += 3) {
-    if (pointSegmentDistance(x, y, flat[i], flat[i + 1], flat[i + 3], flat[i + 4]) <= reach) {
-      return true;
-    }
-  }
-  return false;
+  const { half, dist } = halfWidthNear(stroke, x, y, x, y);
+  return dist <= radius + half;
 }
 
 // ------------------------------------------------------- 像素橡皮擦（切笔画）
@@ -849,20 +1119,14 @@ function halfWidthNear(stroke, x0, y0, x1, y1) {
   const flat = stroke.p;
   const count = (flat.length / 3) | 0;
   if (stroke.tool === "highlighter") return nibNear(stroke, count, x0, y0, x1, y1);
-  const radiusAt = (i) => Math.max(0.35, strokeRadius(stroke.tool, stroke.w, flat[i * 3 + 2]));
-  if (count === 1) {
-    return {
-      half: radiusAt(0),
-      dist: pointSegmentDistance(flat[0], flat[1], x0, y0, x1, y1),
-    };
-  }
-  let best = Infinity;
+  const path = penPath(stroke);
+  const radiusAt = (i) => Math.max(0.35, path[i][2]);
   let half = radiusAt(0);
-  for (let i = 0; i + 1 < count; i++) {
-    const d = segmentDistance(
-      flat[i * 3], flat[i * 3 + 1], flat[i * 3 + 3], flat[i * 3 + 4],
-      x0, y0, x1, y1
-    );
+  if (path.length === 1) return { half, dist: pointSegmentDistance(path[0][0], path[0][1], x0, y0, x1, y1) };
+  let best = Infinity;
+  for (let i = 0; i + 1 < path.length; i++) {
+    const [a, b] = [path[i], path[i + 1]];
+    const d = segmentDistance(a[0], a[1], b[0], b[1], x0, y0, x1, y1);
     if (d < best) {
       best = d;
       half = Math.max(radiusAt(i), radiusAt(i + 1));
@@ -978,6 +1242,9 @@ export function splitLongStroke(stroke, makeId) {
     const end = Math.min(start + MAX_STROKE_POINTS, count);
     const piece = { ...stroke, p: flat.slice(start * 3, end * 3) };
     if (out.length) piece.id = makeId();
+    // 接缝不是起笔、收笔，不收尖
+    if (stroke.tip && start > 0) piece.tip &= ~TIP_START;
+    if (stroke.tip && end < count) piece.tip &= ~TIP_END;
     out.push(piece);
   }
   return out;

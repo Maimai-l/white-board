@@ -37,7 +37,7 @@ export function register(kind) {
 
 // plainStroke 每一笔都带的，和笔迹自己的：不认识的种类多出来的才是它自己的
 const BASIC_FIELDS = new Set(["id", "tool", "color", "w", "p", "n", "dev"]);
-const INK_FIELDS = new Set([...BASIC_FIELDS, "cut", "m"]);
+const INK_FIELDS = new Set([...BASIC_FIELDS, "cut", "m", "tip"]);
 
 /** 一笔里 ``known`` 之外的字段。下划线开头的是页面算出来的缓存，不算。 */
 function fieldsBeyond(known, stroke) {
@@ -96,7 +96,7 @@ export function sameExtras(a, b) {
 
 register({
   tools: ["pen", "marker", "highlighter"],
-  fields: ["cut", "m"],
+  fields: ["cut", "m", "tip"],
   box: inkBox,
   draw: drawInk,
   resize(next, stroke, scale) {

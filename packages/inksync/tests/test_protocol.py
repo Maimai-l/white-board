@@ -113,6 +113,25 @@ def test_ops_are_acked_broadcast_and_resynced(tmp_path):
     run(main())
 
 
+def test_the_look_of_a_pen_stroke_reaches_other_devices(tmp_path):
+    """钢笔的 ``tip`` 原样发给别的设备；写坏的、别的笔上的不留。"""
+
+    async def main():
+        async with serve(tmp_path) as (client, _hub):
+            a, _ = await hello(client, "q", {}, client_id="pad-aaa")
+            b, _ = await hello(client, "q", {}, client_id="pad-bbb")
+            given = [7, 5, 4, None, 0, 3, 8, True, "7", 6.0]
+            strokes = [{**stroke(f"s{i}"), "tip": tip} for i, tip in enumerate(given)]
+            strokes.append({**stroke("m"), "tool": "marker", "tip": 7})
+            await send_op(a, "c1", {"op": "add", "strokes": strokes})
+            got = (await receive(b, "op"))["op"]["strokes"]
+            assert [one.get("tip") for one in got] == [7, 5, 4] + [None] * 8
+            await a.close()
+            await b.close()
+
+    run(main())
+
+
 def test_invalid_ops_are_rejected_with_a_reason(tmp_path):
     async def main():
         async with serve(tmp_path) as (client, _hub):

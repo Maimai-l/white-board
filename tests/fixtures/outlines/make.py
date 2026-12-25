@@ -2,13 +2,16 @@
 
 samples.json 是笔迹轮廓唯一的标准：屏幕（stroke.js）、导出（whiteboard/inkpdf.py）和以后的原生实现
 都对着它测。里面的轮廓是屏幕那边算出来的，2026-12-23 定下；2026-12-24 用户要笔迹向苹果的看齐
-（docs/backlog/039-sharp-turns.md），笔刷重做，全部换过一遍。
+（docs/backlog/039-sharp-turns.md），笔刷重做，全部换过一遍；2026-12-25 用户说笔迹还是难看
+（docs/backlog/043-pen-look.md），路径换成平滑曲线，钢笔有了轻重和笔锋，手写的样例又换过一遍
+（形状识别画出来的那几条没变）。
 
 ``samples.json``：``tolerance`` 是每个坐标最多差多少（白板单位）；``tools`` 是各种笔的不透明度；
 ``cases`` 一行一条：
 
-* ``tool``、``w``、``cut``、``p``：输入，和白板文件里存的笔画一样（``p`` 是压平的 x、y、压感；
-  ``cut`` 的第 0、1 位是起笔、收笔画成平口）；
+* ``tool``、``w``、``cut``、``p``，有的还有 ``tip``：输入，和白板文件里存的笔画一样（``p`` 是压平的
+  x、y、压感；``cut`` 的第 0、1 位是起笔、收笔画成平口；``tip`` 的第 0、1 位是起笔、收笔收尖，第 2 位是
+  新的粗细曲线）。没有 ``tip`` 的由代码自己认，见 docs/format.zh-CN.md 的「笔画轮廓」；
 * ``outline``：钢笔和马克笔期望的轮廓点列。点数必须一样，每个坐标差不超过 ``tolerance``；
 * ``sweep``：荧光笔期望的形状，几层、每层几个凸多边形。每层按 nonzero 填一次，层与层叠起来颜色加深；
 * ``path``（只有几条有）：轮廓点怎样连成闭合路径，``M`` 起点、``Q`` 控制点和终点、``Z`` 闭合，按 nonzero 填充。
@@ -70,7 +73,7 @@ def flat(points):
 
 
 def cases():
-    """``(名字, 笔, 线宽, 切口, 点列, 要不要连路径一起存)``。点列是压平的 x、y、压感。"""
+    """``(名字, 笔, 线宽, 切口, 点列, 要不要连路径一起存[, tip])``。点列是压平的 x、y、压感。"""
     wave = [(4 * i, 30 * math.sin(i / 4) + 3 * math.sin(i * 1.7), 0.02 + 0.1 * (i / 40)) for i in range(41)]
     sweep = [(5 * i, 8 * math.sin(i / 3), i / 40) for i in range(41)]
     out_of_range = [(6 * i, 2 * i, [-0.5, 0, 0.4, 1, 1.7][i % 5]) for i in range(20)]
@@ -149,6 +152,28 @@ def cases():
         long.append((x, y, 0.05 + 0.04 * math.sin(i / 30)))
     yield "long-1500-points", "pen", 5, 0, long, False
     yield "far-from-the-origin", "pen", 5, 0, [(x + 81234.5, y - 45678.25, p) for x, y, p in wave], False
+    # 新写的钢笔（带 tip）：两头收尖、只收一头、都不收
+    full = [(4 * i, 30 * math.sin(i / 4) + 3 * math.sin(i * 1.7), 0.35 + 0.2 * math.sin(i / 3)) for i in range(41)]
+    for tip in (7, 6, 5, 4):
+        yield f"tip-{tip}", "pen", 5, 0, full, tip == 7, tip
+    yield "tip-thin", "pen", 0.8, 0, full, False, 7
+    yield "tip-thick", "pen", 26, 0, full, False, 7
+    yield "tip-pressure-out-of-range", "pen", 9, 0, out_of_range, False, 7
+    yield "tip-sharp-corners", "pen", 6, 0, [(x, y, 6 * p) for x, y, p in spiky], False, 7
+    yield "tip-turn-back", "pen", 8, 0, [(x, y, 0.35) for x, y, _ in back], False, 7
+    yield "tip-fast", "pen", 5, 0, [(37 * i, 9 * i - i * i, 0.4 - 0.03 * i) for i in range(9)], False, 7
+    yield "tip-dot", "pen", 13, 0, [(5, 5, 0.03)], True, 7
+    yield "tip-tap", "pen", 13, 0, [(0, 0, 0.2), (0.6, 0.9, 0.0)], False, 7
+    yield "tip-comma", "pen", 6, 0, [(0, 0, 0.2), (1.1, 1.4, 0.36), (0.6, 3.9, 0.3), (-1.3, 6.2, 0.1)], False, 7
+    yield "tip-held-at-both-ends", "pen", 6, 0, [full[0]] * 6 + full + [full[-1]] * 6, False, 7
+    # 橡皮擦掉一头以后剩下的：断口是平的、不收尖，另一头照旧
+    yield "tip-cut-start", "pen", 8, 1, full[9:], False, 6
+    yield "tip-cut-end", "pen", 8, 2, full[:30], False, 5
+    yield "tip-cut-both", "pen", 8, 3, full[9:30], False, 4
+    # 没有 tip 的：外壳写的（到过 0.2）按新的样子画，鼠标和手指写的（开头是 1）、断过开头的照旧
+    yield "unmarked-shell", "pen", 5, 0, full, False
+    yield "unmarked-mouse", "pen", 5, 0, [(x, y, 1 if i == 0 else p) for i, (x, y, p) in enumerate(full)], False
+    yield "unmarked-cut-start", "pen", 5, 1, full, False
     # 真机录的
     yield "recorded-fast", "pen", 13, 0, REAL_FAST_STROKE, False
     yield "recorded-hook", "pen", 13, 0, REAL_HOOK_STROKE, False
@@ -197,7 +222,10 @@ def main() -> int:
     kept = json.loads(SAMPLES.read_text(encoding="utf-8")) if SAMPLES.exists() else {"cases": []}
     old = {case["name"]: case for case in kept["cases"]}
     wanted = list(cases())
-    inputs = [{"tool": t, "w": w, "cut": cut, "p": flat(pts)} for _, t, w, cut, pts, _ in wanted]
+    inputs = [
+        {"tool": t, "w": w, "cut": cut, **({"tip": tip[0]} if tip else {}), "p": flat(pts)}
+        for _, t, w, cut, pts, _, *tip in wanted
+    ]
     result = from_screen(inputs)
     if kept.get("tools", result["tools"]) != result["tools"]:
         print("各种笔的透明度和标准样例里的不一样：改回代码，不要改样例", file=sys.stderr)
@@ -213,14 +241,14 @@ def main() -> int:
             return 1
 
     changed, added = [], []
-    for (name, *_, with_path), stroke, made in zip(wanted, inputs, result["outlines"]):
+    for (name, _, _, _, _, with_path, *_), stroke, made in zip(wanted, inputs, result["outlines"]):
         kind = "sweep" if "sweep" in made else "outline"
         case = {"name": name, **stroke, kind: rounded(made[kind])}
         if with_path:
             case["path"] = rounded(made["path"])
         if name not in old:
             added.append(case)
-        elif any(old[name].get(k) != case.get(k) for k in ("tool", "w", "cut", "p")):
+        elif any(old[name].get(k) != case.get(k) for k in ("tool", "w", "cut", "tip", "p")):
             changed.append(f"{name}（输入）")
         elif far(old[name].get(kind, []), made[kind]) > TOLERANCE:
             changed.append(name)

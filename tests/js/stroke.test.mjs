@@ -9,6 +9,7 @@ import { test } from "node:test";
 import {
   MASK_LIMIT,
   MAX_STROKE_POINTS,
+  PEN_TIP,
   addMask,
   eraseKind,
   maskSize,
@@ -43,9 +44,9 @@ test("penForce 把压感展开到 0～1，单调递增", () => {
 });
 
 test("pressureForFactor 反解出来的压感正好给出想要的粗细", () => {
-  for (const factor of [0.3, 0.5, 0.75, 1]) {
+  for (const factor of [0.55, 0.69, 0.75, 1, 1.2]) {
     const pressure = pressureForFactor(factor);
-    const r = strokeRadius("pen", 10, pressure);
+    const r = strokeRadius("pen", 10, pressure, PEN_TIP);
     assert.ok(Math.abs(r - 5 * factor) < 1e-9, `factor ${factor} → ${r}`);
   }
 });
@@ -84,6 +85,14 @@ test("没超长的笔画原样返回；超长的切成几段，接缝共用一�
   }
   assert.deepEqual(joined, long.p);
   assert.equal(new Set(pieces.map((p) => p.id)).size, pieces.length);
+});
+
+test("超长的笔画切开以后，接缝处不收尖，两头照旧", () => {
+  const long = { ...line("b", 0, 0, 1000, 0, MAX_STROKE_POINTS * 2 + 10), tip: PEN_TIP };
+  let serial = 0;
+  const tips = splitLongStroke(long, () => `b${serial++}`).map((piece) => piece.tip);
+  assert.deepEqual(tips, [5, ...tips.slice(1, -1).map(() => 4), 6]);
+  assert.ok(tips.length >= 3);
 });
 
 test("eraseKind：离得远就不碰，擦过笔画就是记遮罩", () => {

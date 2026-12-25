@@ -188,6 +188,7 @@ A stroke is one continuous pen, marker or highlighter line; memory, WebSocket an
 | `n` | integer | Stacking order, 0 ≤ `n` < 2^40. Strokes are drawn in ascending `n`. Assigned by the server. If missing in a file, the stroke's array index is used. |
 | `dev` | string | Device that drew the stroke, at most 16 characters. |
 | `cut` | integer | Optional. Cut ends, 1–3. Omitted when 0. See [Cut ends](#cut-ends-cut). |
+| `tip` | integer | Optional, pen only. Tapered ends and width curve, 4–7. See [Look of the pen](#look-of-the-pen-tip). |
 | `m` | array | Optional. Eraser mask. Omitted when empty. See [Masks](#masks-m). |
 | `p` | string | Points. In the file: base64 of the [point encoding](#point-encoding-p). In memory and on the WebSocket: flat array `[x, y, pressure, ...]`. |
 
@@ -238,7 +239,7 @@ Everything on a board is stored as a stroke, and `tool` says which kind it is. E
 
 | Kind | `tool` | Its own fields | `v` |
 | --- | --- | --- | --- |
-| Ink | `pen`, `marker`, `highlighter` | `cut`, `m` | 2 |
+| Ink | `pen`, `marker`, `highlighter` | `cut`, `m`, `tip` | 2 |
 | Text box | `text` | `x`, `fs`, `lh`, `b`, `br`, `aw` | 3 |
 
 `v` is the file version of a board that has this kind; with several kinds it is the highest of them. The tables are `inksync/kinds.py` (checking, saving), `whiteboard/contentkinds.py` (exports) and `inksync/web/kinds.js` (the page).
@@ -308,34 +309,92 @@ The opacity of the highlighter depends on its colour: 0.8 for light colours, les
 
 ### Pressure and width
 
-The radius at each point comes from a pressure curve.
+The radius at each point comes from a pressure curve. The pen has a new and an old curve; [Look of the pen](#look-of-the-pen-tip) says which one a stroke uses.
 
 ```text
-half   = max(0.3, w / 2)
-force  = p · (1 + KNEE) / (p + KNEE)                        p clamped to 0–1
-radius = half · (FLOOR + (1 − FLOOR) · force^GAMMA)          pen
+half   = max(0.3, w / 2)                                    p clamped to 0–1
+radius = half · min(MOST, LEAST + GAIN · p)                  pen, new curve
+force  = p · (1 + KNEE) / (p + KNEE)
+radius = half · (FLOOR + (1 − FLOOR) · force^GAMMA)          pen, old curve
 radius = half                                                marker
 ```
 
-| Constant | Value | Defined in |
+| Constant | Value | Used by |
 | --- | --- | --- |
-| `PEN_KNEE` | 0.05 | `stroke.js`, `inkpdf.py` |
-| `PEN_FLOOR` | 0.2 | `stroke.js`, `inkpdf.py` |
-| `PEN_GAMMA` | 1.2 | `stroke.js`, `inkpdf.py` |
+| `PEN_LEAST` | 0.55 | new curve |
+| `PEN_GAIN` | 1.1 | new curve |
+| `PEN_MOST` | 1.3 | new curve |
+| `PEN_KNEE` | 0.05 | old curve |
+| `PEN_FLOOR` | 0.2 | old curve |
+| `PEN_GAMMA` | 1.2 | old curve |
 
-The curve is shaped for iPad Safari, which reports pressure in roughly 0.003–0.13 rather than the full 0–1 range. Mouse and finger input have no pressure reading; the input layer converts speed into a pressure value (`input.js` `pressureFor`, `stroke.js` `pressureForFactor`).
+For the new curve, pressure covers the full range of the Pencil. The iPad shell reports it as `force / maximumPossibleForce`: in normal writing the median is about 0.35 and the 5th to 95th percentile is 0.12–0.59, which gives 0.68–1.2 times the set width.
+
+iPad Safari reports much smaller values (0.003–0.13, median about 0.03), and the old curve was shaped for them. The input layer now converts them to the full range before storing them (`input.js` `penPressure`, the same formula as `force` above), so both sources write equally thick lines.
+
+Mouse and finger input have no pressure reading; the input layer converts speed into a pressure value (`input.js` `pressureFor`, `stroke.js` `pressureForFactor`).
+
+### Look of the pen (`tip`)
+
+`tip` says how a pen stroke is drawn. Its three bits are:
+
+| Bit | Value | Meaning |
+| --- | --- | --- |
+| 0 | 1 | The start tapers |
+| 1 | 2 | The end tapers |
+| 2 | 4 | The new width curve is used. Always set when `tip` is present |
+
+New pen strokes have 7. When `splitLongStroke` splits an oversized stroke, it clears the bits at the seams. An end marked by `cut` never tapers, whatever `tip` says.
+
+Strokes written earlier have no `tip`. Drawing decides from the points (`strokeTip`, `stroke_tip`) and the stored data stays as it is. A stroke uses the old curve without tapered ends if any of these is true, and is drawn like `tip` = 7 otherwise:
+
+- the pressure of the first point, stored as one byte, is 255: written with a mouse or a finger, whose pressure is derived from the width;
+- all points have the same pressure: a shape drawn by shape recognition, or a pen without pressure;
+- every pressure is below `SHELL_PRESSURE` (0.2): written in iPad Safari;
+- the start is a cut, or there is only one point: not enough to decide.
+
+The remaining strokes were written in the iPad shell. When the eraser splits such a stroke, the whole stroke is classified first and the result is stored in the `tip` of each piece.
+
+Versions up to 1.3.3 do not know `tip` and drop it when they save. A newer version then applies the rules above, and nearly all strokes keep their look.
 
 ### Path
 
-Both nibs move along the same path, built from the stored points (`pathOf`, `_path_of`):
+Both nibs move along the same path, built from the stored points (`inkPath`, `_ink_path`):
 
-1. Points less than `START_NOISE` from the first point are dropped at the start of the stroke.
-2. Every point except the first and the last becomes the weighted average (1:2:1) of itself and its two neighbours, moved by at most `MAX_NUDGE`. The radius is averaged in the same way.
+1. Points less than `START_NOISE` from the first point are dropped at the start of the stroke; the highest pressure among them is kept.
+2. The position of each point becomes the weighted average of itself and 5 points on each side (weights `PLACE`, a quadratic Savitzky–Golay filter combined with two short averages), moved by at most `MAX_NUDGE`. The radius becomes the weighted average over 6 points on each side (weights `WEIGHT`, binomial), so one wrong pressure reading does not make the line jump in width. Near the ends fewer points are available and shorter weights are used; the end points do not move.
+3. A cubic Hermite curve joins neighbouring points. Its direction at each point is the distance-weighted mean of the two segments; the sharper the turn, the lower the speed, down to 0 where the stroke reverses, so corners stay sharp.
+4. Each segment is split into 1 to `MOST_STEPS` parts according to its curvature: the curve deviates from the polyline by about `BEND` / 8 at most, and neighbouring parts turn by at most `VEER`.
+
+Shapes drawn by shape recognition (no `tip`, equal pressure at all points) stay exact: only the 1:2:1 average with the two neighbours applies (`evenPath`, `_even_path`), without curves.
+
+The calculation uses only addition, subtraction, multiplication, division and square roots, so the screen and the exports agree to about 10⁻¹³.
 
 | Constant | Value | Description |
 | --- | --- | --- |
 | `START_NOISE` | 1 world unit | Length discarded at the start of the stroke. |
 | `MAX_NUDGE` | 0.5 world units | Farthest a point moves when smoothed. |
+| `BEND` | 0.2 | See step 4, in world units. |
+| `VEER` | 0.2 | See step 4, in radians. |
+| `MOST_STEPS` | 8 | Most parts between two sample points. |
+
+### Stroke ends
+
+At an end that `tip` marks, the radius is multiplied by a factor that falls from 1 to `TIP`; `x` is the distance to the end divided by the length of the taper:
+
+```text
+keep = TIP + (1 − TIP) · x · (2 − x)        x < 1
+```
+
+| Constant | Value | Description |
+| --- | --- | --- |
+| `START_TAPER`, `END_TAPER` | 1.5, 2.4 | Length of the taper at the start and the end, in line widths. |
+| `START_TIP`, `END_TIP` | 0.65, 0.5 | Width left at the very end. |
+| `TAPER_STEP` | 0.4 | Largest gap between points inside the taper, in line widths. |
+| `SHORT` | 2 | Strokes shorter than this many line widths taper less, in proportion to their length. |
+| `DOT` | 0.85 | Smallest diameter of a tap, in line widths. |
+
+While a stroke is being written, its end keeps the actual width and tapers only when the pen lifts. Lifting changes nothing farther than `END_TAPER` line widths from the end.
 
 ### Round nib
 
@@ -344,7 +403,7 @@ The outline is the area a circle of the point's radius covers along the path.
 - A point whose circle lies inside its neighbour's circle, or that is closer to it than `MIN_SPACING` (0.2 world units, or a tenth of the width for thin pens), is dropped.
 - Each point is offset to both sides by its radius, along the mean direction of the two segments that meet there.
 - Where the path turns by more than `TURN_STEP` (π/12), or where the offset points would run backwards, both segments are offset separately: the outer side gets an arc, the inner side passes through the point itself. Every part of the outline then winds the same way and the nonzero fill leaves no holes.
-- The ends are half circles, or flat where `cut` says so. See [Cut ends](#cut-ends-cut).
+- The ends are half circles, with the tapered radius for the pen, or flat where `cut` says so. See [Cut ends](#cut-ends-cut).
 
 ### Flat nib
 
@@ -415,7 +474,7 @@ A round cap at a cut end would refill part of the erased gap.
 | PDF export (`inkpdf.py` `outline_path`) | Yes |
 | Image export (`docs.py` `export_image`) | No, always round caps |
 
-Strokes split by `splitLongStroke` (see [protocol.md](protocol.md#operation-rules)) do not set `cut`.
+Strokes split by `splitLongStroke` (see [protocol.md](protocol.md#operation-rules)) do not set `cut` and do not taper at the seams.
 
 ## Masks (`m`)
 
@@ -673,7 +732,7 @@ PDF export appends the ink to each page as a new content stream and leaves the o
 | --- | --- |
 | Page assignment | By the center of the stroke's bounding box. Strokes in the gap between pages go to the nearest page. |
 | Outline | Same outline as the screen, built from every sampled point (no simplification, which would move the outline off the screen's), with `cut` and masks. One nonzero fill per stroke. |
-| Coordinates | Rounded to 1/4 pt integers and scaled back with `cm`. |
+| Coordinates | Rounded to 1/16 pt integers (1/4 pt up to 1.3.3, which left visible steps along the edges of thin strokes) and scaled back with `cm`. |
 | Opacity and blending | `/ExtGState` entries with `ca`, `CA` and `BM`: `/WBn<percent>` paints over what is below (`Normal`); the highlighter uses `/WBd<percent>` (`Darken`), or `/WBl<percent>` (`Lighten`) on dark paper. Versions up to 1.3.2 wrote `/WBa<percent>` with only `ca` and `CA`. |
 | Page contents | `/Contents` becomes an array: `q`, original streams, `Q`, ink stream. |
 | Unfinished original content | Whatever the original content leaves open is closed before the ink: `Q`, `ET`, `EMC`, and `n` for a path that is never painted. A surplus `Q` gets a matching `q` in front if nothing is drawn after it. If the end state is uncertain (a surplus `Q` followed by more drawing, an unterminated string, an inline image without a recognizable end, damaged compressed data), the original content is wrapped in a form XObject (`/WBpage`), the page keeps its resources, and the ink follows. Accessibility tags of a wrapped page no longer reach its text. Code: `whiteboard/pagecontent.py`. |
@@ -683,7 +742,7 @@ PDF export appends the ink to each page as a new content stream and leaves the o
 | Compression | Ink stream compressed with Flate (zlib level 6). |
 | Rewrite | Each export writes a new file from the original with `PdfWriter(clone_from=...)`, which keeps only reachable objects. |
 
-Measured size: about 1,000 bytes per stroke (a board of 106 marker strokes: 970). Exporting the same board repeatedly gives the same size, because the original is never modified. Code: `whiteboard/inkpdf.py`, `whiteboard/docs.py`.
+Measured size: about 1,600 bytes per handwritten stroke (233 strokes). Exporting the same board repeatedly gives the same size, because the original is never modified. Code: `whiteboard/inkpdf.py`, `whiteboard/docs.py`.
 
 `inkpdf.page_matrix` returns the `cm` matrix from display coordinates (top-left origin, y down) to PDF user space for each `/Rotate` value (0, 90, 180, 270), including the CropBox offset; `page_geometry` reads the inherited `/Rotate` and page box.
 

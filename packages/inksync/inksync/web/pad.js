@@ -37,7 +37,7 @@ import { PerfMonitor } from "./perf.js";
 import { connectShell, disconnectShell } from "./shell.js";
 import { Renderer } from "./renderer.js";
 import { Viewport } from "./viewport.js";
-import { clearStrokeCache, splitLongStroke, strokeHit } from "./stroke.js";
+import { clearStrokeCache, splitLongStroke, startGrowing, stopGrowing, strokeHit } from "./stroke.js";
 import { isText } from "./text.js";
 import { kindOf, sameExtras } from "./kinds.js";
 import { applyStep, mergeBox, sameBox } from "./textmerge.js";
@@ -498,6 +498,7 @@ export class InkPad {
           tool: stroke.tool,
           color: stroke.color,
           w: stroke.w,
+          tip: stroke.tip, // 没有的（马克笔、荧光笔）JSON 里就没有这一项
         });
       },
       onLivePoints: (stroke, points) => {
@@ -1390,6 +1391,8 @@ export class InkPad {
         w: msg.w,
         p: msg.p ? [...msg.p] : [],
       };
+      if (msg.tip) stroke.tip = msg.tip;
+      startGrowing(stroke);
       this.remoteLive.set(msg.id, stroke);
       this.renderer.setLive(key, stroke);
       return;
@@ -1397,11 +1400,12 @@ export class InkPad {
     const stroke = this.remoteLive.get(msg.id);
     if (!stroke) return;
     if (msg.phase === "m" && msg.p) {
+      const known = stroke.p.length / 3;
       stroke.p.push(...msg.p);
-      clearStrokeCache(stroke);
+      clearStrokeCache(stroke, known);
     } else if (msg.phase === "e") {
       if (msg.p) stroke.p.push(...msg.p);
-      clearStrokeCache(stroke);
+      stopGrowing(stroke);
       // 正式操作到达前先留着，避免笔迹闪一下消失。
       setTimeout(() => this.dropRemoteLive(msg.id), REMOTE_LIVE_TTL);
     } else if (msg.phase === "x") {

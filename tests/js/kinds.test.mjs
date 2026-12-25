@@ -61,8 +61,8 @@ test("a field every kind may carry is sent, compared and kept when the thing is 
 
 test("ink and text keep their own fields and nothing of each other's", () => {
   assert.equal(kindOf(INK).traced, true);
-  assert.deepEqual(Object.keys(plainStroke({ ...INK, cut: 1, m: [[8, 1, 1, 2, 2]], src: "no" })), [
-    "id", "tool", "color", "w", "p", "n", "dev", "cut", "m",
+  assert.deepEqual(Object.keys(plainStroke({ ...INK, cut: 1, m: [[8, 1, 1, 2, 2]], tip: 6, src: "no" })), [
+    "id", "tool", "color", "w", "p", "n", "dev", "cut", "m", "tip",
   ]);
   assert.deepEqual(plainStroke({ ...TEXT, src: "no" }), TEXT);
 });

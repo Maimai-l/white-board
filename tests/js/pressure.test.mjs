@@ -4,7 +4,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { penAltitude } from "../../packages/inksync/inksync/web/input.js";
-import { pressureForFactor, strokeOutline, strokeRadius } from "../../packages/inksync/inksync/web/stroke.js";
+import {
+  PEN_TIP,
+  evenPressure,
+  penForce,
+  pressureForFactor,
+  strokeOutline,
+  strokeRadius,
+} from "../../packages/inksync/inksync/web/stroke.js";
 
 const degrees = (event) => Math.round((penAltitude(event) * 180) / Math.PI);
 
@@ -33,7 +40,7 @@ test("pen_altitude_reads_both_tilt_apis：tiltX / tiltY 优先，altitudeAngle �
 // 录像，2124 个非零采样）分位数。iPad Safari 根本不把 0～1 用满。
 const RECORDED_PRESSURE = { p1: 0.0092, p25: 0.0229, p50: 0.0282, p75: 0.0365, p95: 0.08, max: 0.1253 };
 
-test("pressure_actually_changes_how_thick_the_pen_is：粗细曲线照真机的压感量程来", () => {
+test("pressure_actually_changes_how_thick_the_pen_is：以前写的笔画，粗细曲线照 iPad Safari 的压感量程来", () => {
   // 这条曲线以前是 `0.42 + 0.58 * p^0.8`，假设设备把 0～1 用满。真机上常用的
   // 0.023～0.080 一段算出来是 0.448～0.497——差 11%，看不出来有压感。
   // 直接照搬 atrament 的 `#getWeightWithPressure` 更糟：它以 0.5 为轴，0.5 以下
@@ -54,6 +61,33 @@ test("pressure_actually_changes_how_thick_the_pen_is：粗细曲线照真机的�
   assert.ok(Math.abs(f(1) - 1) < 1e-6, String(f(1)));
 });
 
+// iPad 外壳报的 force / maximumPossibleForce：一页手写（7573 个采样）的分位数
+const SHELL_PRESSURE = { p5: 0.123, p25: 0.254, p50: 0.346, p75: 0.441, p95: 0.592 };
+
+test("新写的钢笔看得出轻重，正常写的时候和设定的线宽差不多粗", () => {
+  const f = (p) => strokeRadius("pen", 2, p, PEN_TIP);
+  const at = Object.fromEntries(Object.entries(SHELL_PRESSURE).map(([k, p]) => [k, f(p)]));
+  // 从轻到重差六成以上，但到不了两倍：再多整页就有深有浅
+  assert.ok(at.p95 / at.p5 > 1.6 && at.p95 / at.p5 < 2, JSON.stringify(at));
+  assert.ok(at.p50 > 0.88 && at.p50 < 1, String(at.p50));
+  // 读数掉到 0 也还有半个线宽粗，按死了也不会粗成一团
+  assert.ok(f(0) >= 0.5 && f(1) <= 1.3, `${f(0)} ${f(1)}`);
+});
+
+test("网页读到的小读数换算以后，和外壳写的差不多粗", () => {
+  const f = (p) => strokeRadius("pen", 2, p, PEN_TIP);
+  const web = RECORDED_PRESSURE;
+  assert.ok(Math.abs(f(penForce(web.p50)) / f(SHELL_PRESSURE.p50) - 1) < 0.06);
+  assert.ok(Math.abs(f(penForce(web.p95)) / f(SHELL_PRESSURE.p95) - 1) < 0.06);
+});
+
+test("形状识别画出来的图形和写的时候一样粗", () => {
+  for (const pressure of [0.1, 0.2, 0.3, 0.4]) {
+    const drawn = strokeRadius("pen", 2, evenPressure(pressure));
+    assert.ok(Math.abs(drawn - strokeRadius("pen", 2, pressure, PEN_TIP)) < 1e-9, String(pressure));
+  }
+});
+
 test("a_pointer_without_pressure_keeps_the_width_it_had：没有压感的输入粗细不跟着曲线变", () => {
   // 鼠标、手指和不带压感的笔的粗细是按速度算的（走得快就细），可是文件里每个点
   // 只有一个压感字段，所以粗细得折回压感值再存。曲线一换，折算也得跟着换，不然
@@ -63,7 +97,7 @@ test("a_pointer_without_pressure_keeps_the_width_it_had：没有压感的输入�
   for (const speed of [0, 0.25, 0.5, 0.75, 1, 1.5, 1.984, 3, 6]) {
     const before = 0.42 + 0.58 * Math.pow(clamp(1 - speed / 3.2, 0.38, 1), 0.8);
     const stored = pressureForFactor(clamp(1 - speed * 0.157, 0.69, 1));
-    const after = strokeRadius("pen", 2, stored);
+    const after = strokeRadius("pen", 2, stored, PEN_TIP);
     assert.ok(Math.abs(after / before - 1) < 0.02, `速度 ${speed}：${before} → ${after}`);
   }
 });
