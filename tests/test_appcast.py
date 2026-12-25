@@ -263,3 +263,49 @@ def test_a_large_batch_of_commits_still_gets_update_notes(tmp_path):
     lines = (tmp_path / "site" / "Whiteboard-1.md").read_text("utf-8").splitlines()
     assert len(lines) == 60
     assert lines[0].startswith("- Change 1499 ") and lines[-1].startswith("- Change 1440 ")
+
+
+# ---------------------------------------------------------------- 部署前后和线上核对
+
+OLD_FEED = FEED[: FEED.index("    <item>")] + FEED[FEED.rindex("    <item>") :]
+
+
+def online(monkeypatch, *feeds, archive=b"zip"):
+    """线上每被问一次 appcast 就换到下一份，停在最后一份；None 是 404。"""
+    left = list(feeds)
+
+    def fake_get(url, timeout=60.0):
+        if "/appcast.xml" not in url:
+            return archive
+        feed = left.pop(0) if len(left) > 1 else left[0]
+        return feed.encode() if feed else None
+
+    monkeypatch.setattr(appcast, "_get", fake_get)
+
+
+def test_a_deployment_counts_only_when_the_live_feed_has_it(tmp_path, monkeypatch, capsys):
+    """1.3.3：Pages 报部署成功，线上还是旧的 appcast，那次运行却是绿的，还发了 Release。"""
+    (tmp_path / "appcast.xml").write_text(FEED, "utf-8")
+    waits = []
+    online(monkeypatch, OLD_FEED, OLD_FEED, FEED)
+    assert appcast.live(SITE, tmp_path, sleep=waits.append) == 0
+    assert len(waits) == 2
+    online(monkeypatch, OLD_FEED)
+    assert appcast.live(SITE, tmp_path, sleep=waits.append) == 1
+    assert "::error::" in capsys.readouterr().out and sum(waits) > 600
+
+
+@pytest.mark.parametrize("archive", [None, b"half of it"])
+def test_a_feed_whose_archive_cannot_be_downloaded_is_not_live(tmp_path, monkeypatch, archive):
+    (tmp_path / "appcast.xml").write_text(FEED, "utf-8")
+    online(monkeypatch, FEED, archive=archive)
+    assert appcast.live(SITE, tmp_path, sleep=lambda _: None) == 1
+
+
+@pytest.mark.parametrize("theirs, code", [(OLD_FEED, 0), (None, 0), (FEED, 1)])
+def test_an_older_or_equal_build_never_replaces_the_live_one(tmp_path, monkeypatch, theirs, code):
+    (tmp_path / "appcast.xml").write_text(FEED, "utf-8")
+    online(monkeypatch, theirs)
+    assert appcast.main(["appcast.py", "ahead", SITE, str(tmp_path)]) == code
+    (tmp_path / "appcast.xml").write_text(OLD_FEED, "utf-8")
+    assert theirs is None or appcast.main(["appcast.py", "ahead", SITE, str(tmp_path)]) == 1

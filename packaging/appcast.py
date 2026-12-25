@@ -7,6 +7,8 @@
     appcast.py index  <目录>                写一个列出各通道最新版本下载链接的 index.html
     appcast.py keygen <目录>                演练用：生成一对临时 EdDSA 密钥（private.key / public.key）
     appcast.py verify <目录> <公钥>          核对 appcast 里每个包和增量包的 EdDSA 签名
+    appcast.py ahead  <站点> <目录>          重新部署之前核对：目录里的最新版本要比线上的新
+    appcast.py live   <站点> <目录>          部署之后等线上换成目录里的内容，等不到就失败
     appcast.py treediff <甲> <乙>           演练用：两个应用包逐项比较（不跟随符号链接）
 
 站点上的文件名只接受字母、数字、点、- 和 _（不以点开头），其余一律跳过：文件名来自网络。
@@ -28,7 +30,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence
+from typing import Callable, Dict, List, Optional, Sequence
 
 SPARKLE_NS = "http://www.andymatuschak.org/xml-namespaces/sparkle"
 NS = {"sparkle": SPARKLE_NS}
@@ -284,6 +286,61 @@ def verify(folder: Path, public_key: str) -> int:
     return 1 if problems or not checked else 0
 
 
+def _newest(items: Sequence[Item]) -> Optional[Item]:
+    """构建号最大的条目。构建号是 ``YYYYMMDD.HHMMSS``，位数固定，按字符串比就是按时间比。"""
+    return max(items, key=lambda item: item.version, default=None)
+
+
+def ahead(site: str, folder: Path) -> int:
+    ours = _newest(parse((folder / "appcast.xml").read_text("utf-8")))
+    data = _get(f"{site.rstrip('/')}/appcast.xml?t={int(time.time())}")
+    theirs = _newest(parse(data.decode("utf-8"))) if data else None
+    if ours is None or (theirs is not None and ours.version <= theirs.version):
+        print(
+            f"::error::不部署：线上最新的是 {theirs and theirs.display}，要部署的是 {ours and ours.display}，不比它新"
+        )
+        return 1
+    print(f"要部署的 {ours.display} 比线上的 {theirs and theirs.display} 新")
+    return 0
+
+
+def _on_line(site: str, item: Item) -> str:
+    """线上还差什么；空串表示这个版本已经能更新到。"""
+    data = _get(f"{site}/appcast.xml?t={int(time.time())}")
+    if data is None or item.version not in [other.version for other in parse(data.decode("utf-8"))]:
+        return f"appcast 里没有 {item.display}"
+    body = _get(item.archive.url, timeout=300) if item.archive else b""
+    if body is None:
+        return f"{item.archive.url} 不存在"
+    if item.archive and len(body) != item.archive.length:
+        return f"{item.archive.url} 长度是 {len(body)}，应该是 {item.archive.length}"
+    return ""
+
+
+def live(site: str, folder: Path, minutes: float = 12, sleep: Callable[[float], None] = time.sleep) -> int:
+    """等线上换成 ``folder`` 里的内容。CDN 缓存最长 10 分钟，所以等 12 分钟。"""
+    item = _newest(parse((folder / "appcast.xml").read_text("utf-8")))
+    if item is None:
+        print("::error::目录里的 appcast 是空的")
+        return 1
+    missing = ""
+    for _ in range(int(minutes * 4)):
+        try:
+            missing = _on_line(site.rstrip("/"), item)
+        except (OSError, ET.ParseError) as exc:
+            missing = f"取不到：{exc}"
+        if not missing:
+            print(f"线上已经是 {item.display}（{item.version}）")
+            return 0
+        print(f"还没换：{missing}", flush=True)
+        sleep(15)
+    print(
+        f"::error::部署报了成功，线上没有换：{missing}。同一个提交部署过两次会这样；"
+        "在 dev 的新提交上手动运行 ci.yml，republish 填这次运行的编号"
+    )
+    return 1
+
+
 def _tree(root: Path) -> Dict[str, str]:
     """目录树里每一项的样子：符号链接记指向，文件记可执行位和 SHA-256，目录只记存在。不跟随链接。"""
     entries: Dict[str, str] = {}
@@ -335,6 +392,10 @@ def main(argv: Sequence[str]) -> int:
         return index(Path(args[0]))
     if command == "keygen" and len(args) == 1:
         return keygen(Path(args[0]))
+    if command == "ahead" and len(args) == 2:
+        return ahead(args[0], Path(args[1]))
+    if command == "live" and len(args) == 2:
+        return live(args[0], Path(args[1]))
     if command == "treediff" and len(args) == 2:
         return treediff(Path(args[0]), Path(args[1]))
     if command == "verify" and len(args) == 2:
