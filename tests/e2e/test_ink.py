@@ -95,8 +95,10 @@ def test_the_outline_is_drawn_as_curves_not_chords(browser, server):
     相邻两点的中点、顶点当控制点」。直接 lineTo 连那串点也能出形状，但笔走得快、
     轮廓点隔得开的时候边上就是一段段直线——正是当初那个「直线拼出来的曲线」。
 
-    判据：同一串轮廓点，一份按 strokePaths 画，一份 lineTo 连起来，两份填出来的
-    像素要明显不一样。用真机录的那一笔量，它的采样点隔开几十个单位，差别最明显。
+    判据：同一串轮廓点，这里自己按二次贝塞尔画一份，strokePaths 画出来的要和它一个
+    像素都不差；再用 lineTo 连一份，要量得出不一样，说明换成直线这个测试会红。
+    043 以后轮廓点密得多（路径先连成曲线再取点），直线和曲线只差千分之几，不能再按
+    面积的百分之几比。用真机录的那一笔量，它的采样点隔开几十个单位，差别最明显。
     """
     mac = open_mac(browser, server.port)
     out = mac.evaluate(
@@ -112,17 +114,27 @@ def test_the_outline_is_drawn_as_curves_not_chords(browser, server):
       chords.moveTo(pts[0][0], pts[0][1]);
       for (let i = 1; i < pts.length; i++) chords.lineTo(pts[i][0], pts[i][1]);
       chords.closePath();
-      const curve = __t.raster(whiteboard.strokePaths(stroke)[0], box).ink;
-      const lines = __t.raster(chords, box).ink;
-      let area = 0, diff = 0;
-      for (let i = 0; i < curve.length; i++) { area += curve[i]; diff += curve[i] !== lines[i]; }
-      return { area, diff, n: pts.length };
+      const curves = new Path2D();
+      curves.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length - 1; i++) {
+        const [a, b] = [pts[i], pts[i + 1]];
+        curves.quadraticCurveTo(a[0], a[1], (a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+      }
+      curves.closePath();
+      const drawn = __t.raster(whiteboard.strokePaths(stroke)[0], box).ink;
+      const count = (other) => drawn.reduce((sum, ink, i) => sum + (ink !== other[i]), 0);
+      return {
+        fromCurves: count(__t.raster(curves, box).ink),
+        fromChords: count(__t.raster(chords, box).ink),
+        n: pts.length,
+      };
     }""",
         [flat(REAL_FAST_STROKE), 13.0],
     )
     assert out["n"] > 50, out
-    # 两份形状必须真的不一样：换成 lineTo 的话这个数会是 0
-    assert out["diff"] > out["area"] * 0.02, out
+    assert out["fromCurves"] == 0, out
+    # 换成 lineTo 的话这个数会是 0，上面那个会是几百
+    assert out["fromChords"] > 300, out
 
 
 def test_a_stroke_never_has_holes_in_it(browser, server):
