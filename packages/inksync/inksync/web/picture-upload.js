@@ -20,8 +20,26 @@ const MAX_PIXELS = 120_000_000;
 const TOO_BIG = `图片超过 ${MAX_BYTES >> 20} MB`;
 const RETRY_MS = 2000;
 const RETRY_MAX_MS = 60000;
-// 传一张最多等这么久没有结果：Mac 睡着时请求不报错，也没有回音
+// 这么久没有动静就不等了：Mac 睡着时请求不报错，也没有回音。限的是没有动静，不是总共多久：网慢时大图要传好几分钟
 const STALLED_MS = 120000;
+
+/** 发出去，``moved()`` 在每传出一段时叫一次。fetch 不报上传到哪里了，所以用 XMLHttpRequest。 */
+function sendWatched(url, { body, signal, moved }) {
+  return new Promise((ok, fail) => {
+    const request = new XMLHttpRequest();
+    request.open("POST", url);
+    request.responseType = "text";
+    request.upload.onprogress = moved;
+    request.onload = () => {
+      const { status, responseText } = request;
+      ok({ ok: status >= 200 && status < 300, status, text: async () => responseText, json: async () => JSON.parse(responseText) });
+    };
+    request.onerror = () => fail(new TypeError("图片没传出去"));
+    request.onabort = () => fail(new DOMException("没有动静，不等了", "AbortError"));
+    signal.addEventListener("abort", () => request.abort());
+    request.send(body);
+  });
+}
 
 /** 服务端也认识的格式：量得出大小就能先放上去。HEIC、AVIF、SVG 这些要等服务端看过才知道收不收。 */
 function sureOf(bytes) {
@@ -47,9 +65,10 @@ export class PictureUploads {
    * @param {boolean} [options.local]   不同步的手写板：只在这个页面里用，不传
    * @param {(detail: object) => void} options.tell   发事件
    * @param {(src: string) => void} [options.resized]  服务端量的大小和这台的不一样，记在 sizes 里了
+   * @param {number} [options.stalled]  传的时候这么多毫秒没有动静就放下，之后再试
    */
-  constructor({ cache, clientId, online, local = false, tell = () => {}, resized = () => {}, files = pictureFiles, send = fetch.bind(globalThis) }) {
-    Object.assign(this, { cache, clientId, online, local, tell, resized, files, send });
+  constructor({ cache, clientId, online, local = false, tell = () => {}, resized = () => {}, files = pictureFiles, send = sendWatched, stalled = STALLED_MS }) {
+    Object.assign(this, { cache, clientId, online, local, tell, resized, files, send, stalled });
     this.waiting = new Map(); // 名字 → {src, blob, size, tries, sent}：还没传上去的，按放的先后。sent 是服务端的答复
     this.sizes = new Map(); // 名字 → [宽, 高]：这台量错了的，服务端说的
     this.busy = false;
@@ -78,7 +97,8 @@ export class PictureUploads {
     if (!this.local) {
       const kept = await this.cache.keep(KEY + src, { type: blob.type, data, at: Date.now() });
       if (!kept) reportError("picture-upload.add 图片记不进这台设备，传上去之前关掉页面就没了", { src, bytes: blob.size });
-      this.waiting.set(src, { src, blob, size, tries: 0 });
+      // 传的是读进来的这一份，不是用户选的那个文件：断线时放的要过很久才传，那时文件可能删了、改了
+      this.waiting.set(src, { src, blob: new Blob([data], { type: blob.type }), size, tries: 0 });
       this.pump();
     }
     const [width, height] = this.sizes.get(src) || [size.width, size.height];
@@ -198,10 +218,15 @@ export class PictureUploads {
 
   async _post(blob, src) {
     const abort = new AbortController();
-    const timer = setTimeout(() => abort.abort(), STALLED_MS);
+    let timer = 0;
+    const moved = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => abort.abort(), this.stalled);
+    };
+    moved();
     const query = `client=${encodeURIComponent(this.clientId)}${src ? `&src=${src}` : ""}`;
     try {
-      return await this.send(`${this.files.base.replace(/\/$/, "")}?${query}`, { method: "POST", body: blob, signal: abort.signal });
+      return await this.send(`${this.files.base.replace(/\/$/, "")}?${query}`, { body: blob, signal: abort.signal, moved });
     } finally {
       clearTimeout(timer);
     }

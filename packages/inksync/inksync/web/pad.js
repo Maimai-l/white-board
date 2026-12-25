@@ -836,6 +836,7 @@ export class InkPad {
       return;
     }
     this.applyHistory(action, true);
+    this.correctPictures(); // 记下这一步的时候大小可能还没改正，别把错的带回来
     this.input.afterHistory();
     this.redoStack.push(action);
     this.syncHistory();
@@ -848,6 +849,7 @@ export class InkPad {
       return;
     }
     this.applyHistory(action, false);
+    this.correctPictures();
     this.input.afterHistory();
     this.undoStack.push(action);
     this.syncHistory();

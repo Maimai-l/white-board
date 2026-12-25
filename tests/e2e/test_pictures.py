@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import io
+import random
 
 import pytest
 
@@ -184,6 +185,28 @@ def test_a_picture_the_server_measures_differently_is_put_right(browser, server,
     wait_strokes(ipad, 0)
 
 
+def test_undoing_does_not_bring_a_wrong_size_back(browser, server, monkeypatch):
+    """放上去时量错的大小已经改正，撤销那之前的一步：退回的是外框，不是错的大小。"""
+    mac, ipad = open_pages(browser, server.port)
+    pictures = server.hub.store.pictures
+    add = pictures.add
+    monkeypatch.setattr(pictures, "add", lambda *args: {**add(*args), "width": 200, "height": 400})
+    go_offline(mac)
+    picture = put(mac, encoded(quarters()))
+    edit(mac, picture, "dragCorner", 2, 500, 500)
+    go_online(mac)
+    right = "(id) => String(__t.strokeFields(id)?.size) === '200,400'"
+    ipad.wait_for_function(right, arg=picture)
+    dragged = ipad.evaluate("(id) => String(__t.strokeFields(id).p)", picture)
+    mac.keyboard.press("Meta+z")
+    ipad.wait_for_function("([id, p]) => String(__t.strokeFields(id).p) !== p", arg=[picture, dragged])
+    wait_delivered(mac)
+    for page in (mac, ipad):
+        page.wait_for_function(right, arg=picture)
+        x0, y0, _, x1, y1, _ = page.evaluate("(id) => __t.strokeFields(id).p", picture)
+        assert abs((x1 - x0) * 2 - (y1 - y0)) < 1
+
+
 def test_dragging_the_edge_of_a_very_thin_picture_past_the_other_edge(browser, server):
     """已经薄到不能再薄，拖过头也还是那么薄。以前算出负的裁剪，服务端不收，这一步就没了。"""
     mac, ipad = open_pages(browser, server.port)
@@ -342,6 +365,44 @@ def test_a_picture_put_down_while_offline_is_sent_later(browser, server):
     shows(mac, picture)
     go_online(mac)
     shows(ipad, picture)
+
+
+@pytest.mark.parametrize("since", ["deleted", "changed"])
+def test_a_chosen_file_that_is_gone_by_the_time_it_is_sent(browser, server, tmp_path, since):
+    """断线时从文件里选的一张，连上之前文件删了、改了：传的是选的那时候的样子。"""
+    mac, ipad = open_pages(browser, server.port)
+    chosen = tmp_path / "shot.png"
+    chosen.write_bytes(encoded(quarters()))
+    mac.evaluate(
+        "() => document.body.append(Object.assign(document.createElement('input'), { type: 'file', id: 'choose' }))"
+    )
+    go_offline(mac)
+    mac.set_input_files("#choose", str(chosen))
+    picture = mac.evaluate("() => __t.putPictureFile(document.querySelector('#choose').files[0], 700, 400, 300)")
+    mac.evaluate("() => document.querySelector('#choose').remove()")
+    if since == "deleted":
+        chosen.unlink()
+    else:
+        chosen.write_bytes(encoded(quarters(500, 300)) + b"x")
+    go_online(mac)
+    shows(ipad, picture, timeout=15000)
+
+
+def test_a_large_picture_on_a_slow_network_is_sent_in_one_go(browser, server):
+    """总共要传很久，可是一直在传：不能到点就掐断从头再来，那样永远传不完。"""
+    mac = open_mac(browser, server.port)
+    noise = Image.frombytes("RGB", (400, 400), random.Random(1).randbytes(400 * 400 * 3))
+    sent = uploads(mac)
+    slow = mac.context.new_cdp_session(mac)
+    slow.send("Network.enable")
+    slow.send(
+        "Network.emulateNetworkConditions",
+        {"offline": False, "latency": 0, "downloadThroughput": -1, "uploadThroughput": 100_000},
+    )
+    mac.evaluate("() => __t.giveUpUploadsAfter(2000)")  # 480 KB 要传将近 5 秒
+    put(mac, encoded(noise))
+    until(mac, lambda: stored(server), timeout=20000)
+    assert len(sent) == 1, f"传了 {len(sent)} 次"
 
 
 def test_a_picture_put_down_offline_survives_closing_the_page(browser, server):

@@ -381,6 +381,32 @@ test("when the server measures another size, that is the one used", quietly(asyn
   assert.deepEqual(same, []);
 }));
 
+test("an upload is given up when nothing moves, however long one that moves takes", quietly(async () => {
+  const tries = [];
+  const send = (url, { signal, moved }) =>
+    new Promise((ok, fail) => {
+      tries.push({ moved, done: () => ok({ ok: true, status: 200, json: async () => ({}), text: async () => "" }) });
+      signal.addEventListener("abort", () => fail(new Error("放下了")));
+    });
+  const one = device([], { pad: { send, stalled: 1000 } });
+  await one.uploads.add(new Blob([PNG]));
+  await settle();
+  for (let i = 0; i < 20; i += 1) {
+    mock.timers.tick(900);
+    tries[0].moved();
+  }
+  await settle();
+  assert.equal(tries.length, 1);
+  mock.timers.tick(1000); // 不动了
+  await settle();
+  mock.timers.tick(2000); // 过一会儿再试
+  await settle();
+  assert.equal(tries.length, 2);
+  tries[1].done();
+  await settle();
+  assert.equal(one.saved.size, 0);
+}));
+
 test("what cannot be used is refused before anything is put on the board", quietly(async () => {
   await assert.rejects(device().uploads.add(new Blob([])), /图片文件为空/);
   await assert.rejects(device([], { sizes: null }).uploads.add(new Blob([PNG])), /无法打开/);
