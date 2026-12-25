@@ -387,6 +387,26 @@ def test_the_box_is_the_same_as_one_typed_on_the_mac(browser, server):
     assert found[0] == found[1]
 
 
+def test_undo_empties_the_line_the_caret_is_in(pad):
+    """光标在这一行的粗体里，撤销把这一行清空：WebKit 报的光标还是清空以前的位置，照着找就出错，撤销只做了一半，没有发出去。"""
+    errors = []
+    pad.on("pageerror", lambda error: errors.append(str(error)))
+    tap_line(pad, 2)
+    pad.keyboard.type("AB")
+    pad.keyboard.press("ControlOrMeta+b")
+    pad.keyboard.type("CD")
+    top = "() => (__t.texts()[0] || { p: [] }).p[1]"
+    pad.wait_for_function(top)
+    third = pad.evaluate(top)
+    for key in ("ArrowUp", "Backspace", "ArrowDown", "End"):  # 去掉上面的空行，字上来一行
+        pad.keyboard.press(key)
+    assert rows_shown(pad)[:4] == ["", "ABCD", "", ""]
+    pad.wait_for_function(f"(third) => ({top})() < third - 20", arg=third)
+    pad.keyboard.press(UNDO)
+    assert rows_shown(pad)[:4] == ["", "", "ABCD", ""] and errors == []
+    pad.wait_for_function(f"(third) => Math.abs(({top})() - third) < 1", arg=third)
+
+
 def test_the_letters_weigh_the_same_while_editing(pad):
     """界面的字是 500，画布上画的是 400：iPad 上编辑时比存下来的粗、宽，点一下「完成」字就缩一下。
 

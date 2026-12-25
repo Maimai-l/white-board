@@ -365,7 +365,9 @@ export class LineEditor {
     const selection = getSelection();
     const row = selection.rangeCount ? this.rows.find((one) => one.el.contains(selection.anchorNode)) : null;
     if (!row || !row.el.contains(selection.focusNode)) return null;
-    const at = (node, offset) => Math.min(row.start + offsetIn(row.el, node, offset), row.end);
+    // 刚清空的一行，WebKit 报的还是清空以前的位置
+    const inside = (node, offset) => Math.min(offset, (node.nodeType === 3 ? node.nodeValue : node.childNodes).length);
+    const at = (node, offset) => Math.min(row.start + offsetIn(row.el, node, inside(node, offset)), row.end);
     return { anchor: at(selection.anchorNode, selection.anchorOffset), focus: at(selection.focusNode, selection.focusOffset) };
   }
 
