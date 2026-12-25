@@ -197,7 +197,9 @@
   white-space: pre;
   -webkit-tap-highlight-color: transparent;
 }
+/* 选中了几行：浏览器只画光标那一行的底色，别的行用 <i> 画，颜色一样 */
 .text-lines i { position: absolute; background: rgba(0, 122, 255, .2); }
+.text-line::selection, .text-line ::selection { background: rgba(0, 122, 255, .2); }
 .text-frame {
   position: absolute;
   box-sizing: border-box;
