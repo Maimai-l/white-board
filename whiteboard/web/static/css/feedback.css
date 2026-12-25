@@ -20,7 +20,7 @@
   color: var(--link);
   cursor: default;
 }
-:root[data-chrome="touch"] .notice:has(> svg.tabler) { font-size: 15px; }
+:root[data-chrome="touch"] .notice:has(> svg.tabler) { font-size: 15px; line-height: 22px; }
 
 /* 用不了的一行（没有连着 Mac 时的拷贝日志）。正在取日志时很快就好，过一会儿还没好才变灰 */
 #ui .more-row:disabled .more-label { opacity: .42; }
