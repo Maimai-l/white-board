@@ -40,6 +40,10 @@ test("没回执的一步算上去之后的样子", () => {
   assert.equal(applyStep(box("旧"), remove, "t"), null);
   assert.equal(applyStep(box("旧二"), remove, "t").x, "旧二");
   assert.equal(applyStep(box("旧"), { op: { op: "clear" } }, "t"), null);
+  const tag = { op: { op: "tag", tags: [{ id: "t", grp: "g" }] } };
+  assert.equal(applyStep(box("旧"), tag, "t").grp, "g");
+  assert.equal(applyStep({ ...box("旧"), grp: "g" }, update, "t").grp, "g");
+  assert.equal(applyStep({ ...box("旧"), grp: "g" }, { ...update, base: null }, "t").grp, "g");
   assert.equal(applyStep(null, { op: { op: "restore", strokes: [box("回来")] } }, "t").x, "回来");
   assert.equal(applyStep(box("旧"), { op: { op: "mask", masks: [] } }, "t").x, "旧");
   // 旧的服务端不会合并：后送到的盖掉先送到的

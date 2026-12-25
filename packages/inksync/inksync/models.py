@@ -416,9 +416,20 @@ def _layer_number(value: Any) -> Optional[int]:
     return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value < 1 << 40 else None
 
 
-# 每种内容都能有的可选字段：名字 → 校验，返回要存的值，不要这一项时返回 None。以后「属于哪个组」「是否锁定」
-# 加在这里（页面那边是 web/kinds.js 的 COMMON），各种内容的校验和存盘都不用改；只有某一种才有的写在那一种里。
-COMMON: Dict[str, Callable[[Any], Any]] = {"n": _layer_number}
+def _group(value: Any) -> Optional[str]:
+    return value if isinstance(value, str) and _ID_RE.match(value) else None
+
+
+def _lock(value: Any) -> Optional[int]:
+    return 1 if value in (1, True) else None
+
+
+# 分组和锁定：``grp`` 是组的编号，编号一样的是一组；``lock`` 是 1 表示锁定。只有 ``tag`` 操作改它们，``update``
+# 不改：一台挪、另一台同时取消分组，谁先到结果都一样；旧版本的页面不认识这两项，发来的 ``update`` 里没有，也不会丢。
+MARKS: Dict[str, Callable[[Any], Any]] = {"grp": _group, "lock": _lock}
+# 每种内容都能有的可选字段：名字 → 校验，返回要存的值，不要这一项时返回 None。加一项只改这里和页面那边的
+# web/kinds.js，各种内容的校验和存盘都不用改；只有某一种才有的写在那一种里。
+COMMON: Dict[str, Callable[[Any], Any]] = {"n": _layer_number, **MARKS}
 
 
 def sanitize_stroke(raw: Any) -> Optional[Dict[str, Any]]:
@@ -556,6 +567,42 @@ def incoming_masks(raw: Any) -> Optional[List[Tuple[str, List[List[float]]]]]:
                 return None
         out.append((item["id"], sanitize_mask(chains)))
     return out
+
+
+def incoming_tags(raw: Any) -> Optional[List[Dict[str, Any]]]:
+    """收到的 ``tag`` 操作里的每一项 ``{"id", "grp"?, "lock"?}``，只有给了的才改，``None`` 是去掉；有一项不合法时
+    返回 None。"""
+    if not isinstance(raw, list) or not raw:
+        return None
+    out = []
+    for item in raw:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str) or not _ID_RE.match(item["id"]):
+            return None
+        tag = {"id": item["id"]}
+        for key, check in MARKS.items():
+            if key not in item:
+                continue
+            tag[key] = check(item[key])
+            if tag[key] is None and item[key] is not None:
+                return None
+        out.append(tag)
+    return out
+
+
+def with_tag(stroke: Dict[str, Any], tag: Mapping[str, Any]) -> Dict[str, Any]:
+    """``stroke`` 的分组和锁定照 ``tag`` 改；返回新的一份，``tag`` 里没有的照旧。"""
+    out = dict(stroke)
+    for key in MARKS:
+        if tag.get(key, out.get(key)) is None:
+            out.pop(key, None)
+        else:
+            out[key] = tag.get(key, out.get(key))
+    return out
+
+
+def with_marks_of(stroke: Dict[str, Any], old: Mapping[str, Any]) -> Dict[str, Any]:
+    """``stroke`` 的分组和锁定照 ``old`` 的，不管它自己带了什么。"""
+    return with_tag(stroke, {key: old.get(key) for key in MARKS})
 
 
 def utf16_length(text: str) -> int:

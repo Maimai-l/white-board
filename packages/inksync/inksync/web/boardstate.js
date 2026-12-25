@@ -1,5 +1,6 @@
 // 当前白板的内容（元数据 + 笔画），按层叠序号 n 升序保存。
 
+import { marksOf, setMarks } from "./kinds.js";
 import { strokeBBox } from "./stroke.js";
 
 // 空间索引的网格边长（世界坐标）。橡皮和命中判定只看扫过的那几格，
@@ -188,15 +189,15 @@ export class BoardState {
   }
 
   /**
-   * 换掉已有的笔画（套索移动、缩放之后的新数据），层叠顺序 n 不变；不存在的 id 不管。
-   * 返回换上的那些。
+   * 换掉已有的笔画（套索移动、缩放之后的新数据），层叠顺序 n、分组和锁定不变（那两样只有 mark 改）；
+   * 不存在的 id 不管。返回换上的那些。
    */
   update(strokes) {
     const next = [];
     for (const stroke of strokes) {
       const existing = stroke && this.byId.get(stroke.id);
       if (!existing) continue;
-      const copy = { ...stroke, n: existing.n };
+      const copy = setMarks({ ...stroke, n: existing.n }, marksOf(existing));
       // 传进来的可能是本地笔画对象的展开（带着 stroke.js 缓存的旧轮廓），新的点要重新算轮廓
       for (const key of Object.keys(copy)) if (key.startsWith("_")) delete copy[key];
       next.push(copy);
@@ -205,6 +206,14 @@ export class BoardState {
     this.remove(next.map((stroke) => stroke.id));
     this.add(next);
     return next;
+  }
+
+  /** 改分组和锁定（``[{id, grp?, lock?}]``，见 kinds.js 的 setMarks）。笔画还是那一个，画出来的不变。 */
+  mark(tags) {
+    for (const tag of tags) {
+      const stroke = this.byId.get(tag.id);
+      if (stroke) setMarks(stroke, tag);
+    }
   }
 
   remove(ids) {

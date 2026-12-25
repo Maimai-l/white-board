@@ -92,6 +92,10 @@ class Device {
     this.pad.sendOp({ op: "mask", masks: [{ id, m: chains }] });
   }
 
+  tag(tags) {
+    this.pad.tagStrokes(tags);
+  }
+
   clear() {
     this.pad.clearBoard();
   }

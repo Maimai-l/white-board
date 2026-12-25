@@ -26,6 +26,10 @@ test("a stroke is picked when more than half of its points are inside the loop",
   assert.deepEqual(lassoPick([inside, half, out], square).map((s) => s.id), ["in", "half"]);
 });
 
+test("what is locked is not picked", () => {
+  assert.deepEqual(lassoPick([line("in", 10, 10, 90, 90, { lock: 1 })], square), []);
+});
+
 test("a loop with fewer than three corners picks nothing", () => {
   assert.deepEqual(lassoPick([line("a", 1, 1, 2, 2)], [0, 0, 10, 10]), []);
 });

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { fitted, splitOp } from "../../packages/inksync/inksync/web/ops.js";
+import { fitted, replaySteps, splitOp, withoutStrokes } from "../../packages/inksync/inksync/web/ops.js";
 
 const ids = (count) => [...Array(count)].map((_, i) => `s${i}`);
 const strokes = (count, points = 2) => ids(count).map((id) => ({ id, tool: "pen", p: Array(points * 3).fill(0.12345678901234) }));
@@ -82,4 +82,19 @@ test("一样东西自己就太大：发送时不带它自己的字段，由服�
   for (const plain of [{ op: "clear" }, { op: "remove", ids: ["a"] }, { op: "add", strokes: strokes(3) }]) {
     assert.equal(fitted(plain), plain);
   }
+});
+
+test("分组和锁定只有 tag 改：挪动、改字不动它们，不管带没带", () => {
+  const now = new Map([["a", { id: "a", tool: "pen", p: [0, 0, 1], n: 3, grp: "g1", lock: 1 }]]);
+  replaySteps(now, [{ op: "update", strokes: [{ id: "a", tool: "pen", p: [9, 0, 1], grp: "old" }] }]);
+  assert.deepEqual(now.get("a"), { id: "a", tool: "pen", p: [9, 0, 1], n: 3, grp: "g1", lock: 1 });
+  replaySteps(now, [{ op: "tag", tags: [{ id: "a", grp: null }, { id: "gone", grp: "g2" }] }]);
+  assert.deepEqual(now.get("a"), { id: "a", tool: "pen", p: [9, 0, 1], n: 3, lock: 1 });
+  assert.equal(now.has("gone"), false);
+});
+
+test("删掉的笔画从还没发出去的 tag 里去掉", () => {
+  const op = { op: "tag", tags: [{ id: "a", grp: "g" }, { id: "b", grp: "g" }] };
+  assert.deepEqual(withoutStrokes(op, new Set(["a"])).tags, [{ id: "b", grp: "g" }]);
+  assert.equal(withoutStrokes(op, null), null);
 });

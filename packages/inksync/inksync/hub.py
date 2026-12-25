@@ -51,7 +51,7 @@ READ_AGAIN = 3
 # 一台设备收得慢时，别的设备最多等它这么久（秒）
 SLOW_SEND = 1.0
 # 书写类操作：换了白板之后才送到的也收（见 Hub._late_ink），清空和改元数据不收
-INK_OPS = frozenset({"add", "restore", "update", "remove", "mask"})
+INK_OPS = frozenset({"add", "restore", "update", "remove", "mask", "tag"})
 # epoch 的签名密钥在 space.json 里的键（见 Hub.new_epoch）
 EPOCH_KEY = "epoch_key"
 # epoch 签发 30 天之后不再是「打开过这块白板」的凭据；签发超过一天的，再打开时换一个新的
@@ -127,6 +127,8 @@ class BoardRuntime:
         self.next_n = max((s.get("n", 0) for s in strokes), default=-1) + 1
         # 删掉、清空的里面，旧版本的页面不认识的那些：撤销时发来的可能缺字段，见 models.with_own_fields、with_needed
         self.gone: Dict[str, Dict[str, Any]] = {}
+        # 删掉、清空的每一样，那一刻的分组和锁定：撤销放回来时照它的，发来的可能是更早的，旧版本的页面发来的根本没有
+        self.gone_marks: Dict[str, Tuple[Any, ...]] = {}
         self.unlocked = False  # 选过「仍然编辑」
         self.version = 0  # 每次改动加一
         self.saved_version = 0  # 已写盘的版本
@@ -169,6 +171,7 @@ class BoardRuntime:
         return op
 
     def _forget_stroke(self, stroke: Dict[str, Any]) -> None:
+        self.gone_marks[stroke["id"]] = tuple(stroke.get(key) for key in models.MARKS)
         if models.is_unknown(stroke) or kinds.of(stroke).needs:
             self.gone[stroke["id"]] = stroke
 
@@ -185,6 +188,9 @@ class BoardRuntime:
 
     def _insert(self, stroke: Dict[str, Any], keep_order: bool) -> Dict[str, Any]:
         stroke = models.with_own_fields(stroke, self.gone.pop(stroke["id"], None))
+        marks = self.gone_marks.pop(stroke["id"], None)
+        if marks is not None:
+            stroke = models.with_tag(stroke, dict(zip(models.MARKS, marks)))
         if keep_order and "n" in stroke:
             self.next_n = max(self.next_n, stroke["n"] + 1)
         else:
@@ -252,7 +258,7 @@ class BoardRuntime:
                 old = self.strokes.get(stroke["id"])
                 if old is None:
                     continue
-                stroke = models.with_own_fields({**stroke, "n": old["n"]}, old)
+                stroke = models.with_marks_of(models.with_own_fields({**stroke, "n": old["n"]}, old), old)
                 if stroke == old:
                     continue
                 self.strokes[stroke["id"]] = stroke
@@ -292,6 +298,22 @@ class BoardRuntime:
             if not changed:
                 return None, None
             return self._record({"op": "mask", "masks": changed}), None
+
+        if kind == "tag":
+            tags = models.incoming_tags(raw.get("tags"))
+            if tags is None:
+                return None, "invalid"
+            done = []
+            for tag in tags:
+                old = self.strokes.get(tag["id"])
+                stroke = None if old is None else models.with_tag(old, tag)
+                if stroke == old:
+                    continue
+                self.strokes[tag["id"]] = stroke
+                done.append(tag)
+            if not done:
+                return None, None
+            return self._record({"op": "tag", "tags": done}), None
 
         if kind == "clear":
             if not self.strokes:

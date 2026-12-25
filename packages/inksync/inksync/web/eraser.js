@@ -39,7 +39,7 @@ const methods = {
     const candidates = this.state.near(fromX, fromY, x, y, radius);
     for (const stroke of candidates) {
       // 像素橡皮只有一种处理方式：记进遮罩（见 stroke.js 的 eraseKind）
-      if (eraseKind(stroke, fromX, fromY, x, y, radius) === null) continue;
+      if (stroke.lock || eraseKind(stroke, fromX, fromY, x, y, radius) === null) continue; // 锁定的擦不掉
       const before = stroke.m ? stroke.m.map((c) => c.slice()) : null;
       addMask(stroke, fromX, fromY, x, y, radius);
       if (maskSize(stroke) > MASK_LIMIT) {

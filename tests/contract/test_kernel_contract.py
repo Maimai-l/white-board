@@ -13,7 +13,7 @@ import time
 
 import ink
 import pytest
-from ink import CLEAR, add, by_id, mask, remove, rename, restore, stroke, text, update
+from ink import CLEAR, add, by_id, mask, remove, rename, restore, stroke, tag, text, update
 from seams import Events
 
 B = "b1"
@@ -51,6 +51,8 @@ EVERY_KIND = [
     add(stroke("c", 30), text("t", "买牛奶")),
     update(stroke("a", 100)),
     mask("b", [5, 0, 0, 20, 0]),
+    tag({"id": "a", "grp": "g1"}, {"id": "b", "grp": "g1", "lock": 1}),
+    tag({"id": "b", "lock": None}),
     remove("c"),
     restore(stroke("c", 30, n=2)),
     rename("线性代数"),
@@ -172,6 +174,7 @@ RESENT = [
     ("restore", restore(stroke("new", n=7)), remove("new")),
     ("update", update(stroke("a", 100)), update(stroke("a", 200))),
     ("mask", mask("a", [5, 0, 0, 20, 0]), mask("a", [5, 0, 0, 20, 0, 40, 0])),
+    ("tag", tag({"id": "a", "grp": "g1"}), tag({"id": "a", "grp": None})),
     ("remove", remove("a"), restore(stroke("a", n=0))),
     ("clear", CLEAR, add(stroke("theirs"))),
     ("meta", rename("我的"), rename("别人的")),
@@ -266,6 +269,10 @@ async def all_or_nothing(kernel, op, landed):
         mask("a", [5, 0, 0, 1e19, 0]),
         {"op": "mask", "masks": [{"id": "a", "m": [[5, 0, 0, 9, 9]]}, {"id": "a", "m": [[5, 0]]}]},
         {"op": "mask", "masks": [{"id": "a", "m": [[5, 0, 0, 9, 9], [-1, 0, 0, 9, 9]]}]},
+        {"op": "tag"},
+        tag({"id": "a", "grp": 5}),
+        tag({"id": "a", "grp": "g1"}, {"id": "a", "lock": "yes"}),
+        tag({"id": "a", "grp": "g1"}, {"grp": "g1"}),
     ],
 )
 def test_an_invalid_op_is_refused_and_changes_nothing(adapter, tmp_path, op):
@@ -276,6 +283,29 @@ def test_an_invalid_op_is_refused_and_changes_nothing(adapter, tmp_path, op):
         assert receipt.status == "rejected" and receipt.reason and receipt.op is None
         assert await content(kernel) == before
         await kernel.close()
+
+    run(scenario())
+
+
+def test_only_a_tag_changes_the_group_and_the_lock(adapter, tmp_path):
+    """挪动、改字、擦、删了又撤销都不动它们，也不会带回更早的；重开以后还在。"""
+
+    async def scenario():
+        kernel = await opened(adapter, tmp_path, stroke("a"), text("t", "字"))
+        await kernel.apply(B, "c1", tag({"id": "a", "grp": "g1"}, {"id": "t", "grp": "g1", "lock": 1}, {"id": "no"}))
+        await kernel.apply(B, "c2", update(stroke("a", 100, grp="old", lock=1), text("t", "改过的字")))
+        now = by_id((await content(kernel))[1])
+        assert now["a"]["p"][0] == 100 and (now["a"].get("grp"), now["a"].get("lock")) == ("g1", None)
+        assert now["t"]["x"] == "改过的字" and (now["t"].get("grp"), now["t"].get("lock")) == ("g1", 1)
+        # 旧版本的页面不认识这两项：撤销放回来的没有它们；没跟上别人取消分组的那台，放回来的还带着
+        await kernel.apply(B, "c3", tag({"id": "a", "grp": None}))
+        await kernel.apply(B, "c4", remove("a", "t"))
+        await kernel.apply(B, "c5", restore(stroke("a", 100, n=0, grp="g1"), {**text("t", "改过的字"), "n": 1}))
+        await kernel.close()
+        again = adapter.open_kernel(tmp_path)
+        now = by_id((await again.open(B)).strokes)
+        await again.close()
+        assert "grp" not in now["a"] and (now["t"]["grp"], now["t"]["lock"]) == ("g1", 1)
 
     run(scenario())
 

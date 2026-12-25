@@ -1,6 +1,6 @@
 // 正式操作（docs/protocol.md「操作」）里和网络、界面都无关的部分。
 
-import { copyExtras, kindOf } from "./kinds.js";
+import { copyExtras, kindOf, marksOf, setMarks } from "./kinds.js";
 import { sameBox } from "./textmerge.js";
 
 // 一条操作最多带这么多笔、这么多个编号。1.3 和更早的服务端一条只收前 2000 笔、前 5000 个编号，
@@ -16,7 +16,7 @@ const MAX_OWN_BYTES = 3_900_000;
 // 每一笔都有的几项，算在固定的 200 里；点列另算
 const BASIC = new Set(["id", "tool", "color", "w", "p", "n", "dev"]);
 
-const LISTS = { add: "strokes", restore: "strokes", update: "strokes", mask: "masks", remove: "ids" };
+const LISTS = { add: "strokes", restore: "strokes", update: "strokes", mask: "masks", tag: "tags", remove: "ids" };
 
 function bytesOf(item, base) {
   if (typeof item === "string") return base && base.has(item) ? bytesOf(base.get(item)) : 0;
@@ -123,8 +123,11 @@ export function replaySteps(now, ops) {
     if (op.op === "update") {
       for (const stroke of op.strokes || []) {
         const old = now.get(stroke.id);
-        if (old) now.set(stroke.id, { ...stroke, n: old.n });
+        if (old) now.set(stroke.id, setMarks({ ...stroke, n: old.n }, marksOf(old)));
       }
+    }
+    if (op.op === "tag") {
+      for (const tag of op.tags || []) if (now.get(tag.id)) now.set(tag.id, setMarks({ ...now.get(tag.id) }, tag));
     }
     if (op.op === "mask") {
       for (const { id, m } of op.masks || []) if (now.get(id)) now.set(id, { ...now.get(id), m });

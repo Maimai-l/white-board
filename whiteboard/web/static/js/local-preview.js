@@ -15,10 +15,14 @@
 //
 // 白板内容的每次变化（change、synced 两个事件；整块换掉只有 synced）之后，用它的一方都要问一次 disturbed。
 
+import { COMMON } from "/inksync/kinds.js";
 import { plainStroke } from "/inksync/util.js";
 
-/** 层叠序号不算：自己放上去的东西，回执到了会换成正式的。下划线开头的是画的时候算出来的缓存。 */
-const counts = (key) => key !== "n" && !key.startsWith("_");
+/**
+ * 层叠序号不算：自己放上去的东西，回执到了会换成正式的。分组和锁定也不算：别的设备改了它们，手上的接着做，写回去的
+ * 也不带它们（boardstate.js 的 update）。下划线开头的是画的时候算出来的缓存。
+ */
+const counts = (key) => key !== "n" && !COMMON.includes(key) && !key.startsWith("_");
 
 /** 现在放着的 ``now`` 还是当初放上去的那一份吗。遮罩会直接换在同一个对象上，所以逐项看。 */
 function untouched(now, seen) {
@@ -38,7 +42,7 @@ const near = (a, b) =>
 /** 两份内容一样吗。位置（``p``）和擦掉的地方（``m``）差一点点取整的零头不算。 */
 export function sameStroke(a, b) {
   const [one, other] = [plainStroke(a), plainStroke(b)];
-  const text = (stroke) => JSON.stringify({ ...stroke, n: 0, dev: 0, p: 0, m: 0 });
+  const text = (stroke) => JSON.stringify({ ...stroke, n: 0, dev: 0, p: 0, m: 0, ...Object.fromEntries(COMMON.map((key) => [key, 0])) });
   return near(one.p, other.p) && near(one.m || 0, other.m || 0) && text(one) === text(other);
 }
 
@@ -79,7 +83,12 @@ export class LocalPreview {
     const found = { gone: [], changed: [], again: [] };
     for (const [id, one] of [...this.held]) {
       if (this.intact(id)) continue;
-      const now = this.state.byId.get(id);
+      let now = this.state.byId.get(id);
+      if (now && now.p === one.seen.p) {
+        // 别的设备只是擦了它一块，位置还是这里放上去的：擦掉的留着，位置退回去
+        this.state.update([{ ...one.base, m: now.m }]);
+        now = this.state.byId.get(id);
+      }
       if (now && sameStroke(now, one.base)) {
         this.held.set(id, { base: plainStroke(now), seen: look(now) });
         found.again.push(id);
