@@ -157,7 +157,7 @@ def test_the_tracing_moves_with_the_ink_and_the_ink_left_out_stays(browser, serv
     around = (540, 380, 700, 420)
     rest = ink_box(page, around)
     grab = "touch" if where == "ipad" else "mouse"
-    page.wait_for_function("() => !whiteboard.input.penActive()")  # Pencil 刚抬起时手指算手掌
+    page.wait_for_function("() => !__t.palmGuarded()")  # Pencil 刚抬起时手指算手掌
     x0, y0, x1, y1 = frame(page)
     for kind, x, y in [("down", 560, 200), ("move", 560, 220), ("move", 560, 240), ("move", 560, 260)]:
         fire(page, kind, x, y, grab)
@@ -366,7 +366,7 @@ def test_the_bar_fits_in_every_window(browser, server, size, spot):
 def test_the_bar_follows_the_ink_when_the_board_moves(browser, server):
     page = open_ipad(browser, server)
     select(page, [FIRST])
-    page.wait_for_function("() => !whiteboard.input.penActive()")
+    page.wait_for_function("() => !__t.palmGuarded()")
     for kind, y in [("down", 300), ("move", 340), ("move", 400), ("move", 450)]:
         fire(page, kind, 900, y, "touch")
     hold_still(page)  # 停住再松手，不然白板还会滑一段
