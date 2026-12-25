@@ -119,6 +119,21 @@
 .selection-halo g { fill: none; stroke: var(--primary); stroke-linecap: round; stroke-linejoin: round; opacity: .22; }
 .selection-halo .area { fill: var(--primary); }
 
+/* 图片（picture-tool.js）：四边中点的把手、对齐的线、裁剪框，和露在外面的淡影（一层画布，用 clip-path 挖掉看得见的部分）。
+   裁剪框是黑的、外面一圈白，深色浅色的图上都看得清 */
+.selection-side, .picture-layer .selection-dot { stroke-width: 1.2; }
+:root[data-chrome="touch"] .selection-side, :root[data-chrome="touch"] .picture-layer .selection-dot { stroke-width: 1.8; }
+.picture-svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+.picture-guides { fill: none; stroke: #ff2d55; stroke-width: 1; }
+.picture-shade { position: absolute; left: 0; top: 0; transform-origin: 0 0; opacity: .35; will-change: transform; }
+.picture-shade[hidden] { display: none; }
+.picture-chooser { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.crop-frame { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.crop-border { stroke: #1c1c1e; stroke-opacity: .5; stroke-width: 1; }
+.crop-thirds { stroke: #ffffff; stroke-opacity: .75; stroke-width: 1; }
+.crop-hold-edge { stroke: #ffffff; }
+.crop-hold { stroke: #1c1c1e; }
+
 /* 操作条（剪切、拷贝、复制，隔开，删除）和空白处的「粘贴」：和左上角一条一样，是浮着的一块实色，深色模式跟着变深 */
 .selection-bar, .lasso-menu {
   --bar: #f8f8fa;

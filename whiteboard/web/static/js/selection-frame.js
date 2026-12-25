@@ -11,6 +11,8 @@ import { el } from "/inksync/util.js";
 const SVG = "http://www.w3.org/2000/svg";
 // 圆点画多大（半径）
 const DOT_R = { desk: 5, touch: 7 };
+// 四边中点的把手：长、粗（两头是圆的）
+const BAR = { desk: [18, 6], touch: [27, 9] };
 // 圆点的命中半径：手指粗，鼠标准
 const DOT_HIT = { mouse: 10, pen: 16, touch: 26 };
 // 框离里面的东西多远
@@ -94,6 +96,7 @@ export class SelectionFrame {
   /** ``layer``：盖满窗口、不接输入的一层；``desk``：Mac 的样子（圆点小一点）。 */
   constructor(layer, desk) {
     this.dotR = desk ? DOT_R.desk : DOT_R.touch;
+    this.barSize = desk ? BAR.desk : BAR.touch;
     this.marks = svgNode("g");
     const marks = svgNode("svg");
     marks.append(this.marks);
@@ -101,16 +104,20 @@ export class SelectionFrame {
     this.halo.append(marks);
     this.box = svgNode("rect", { class: "selection-box" });
     this.dots = svgNode("g");
+    this.bars = svgNode("g");
     this.frame = svgNode("svg", { class: "selection-frame", "aria-hidden": "true" });
-    this.frame.append(this.box, this.dots);
+    this.frame.append(this.box, this.bars, this.dots);
     layer.append(this.halo);
     this.drawn = null; // 描边是按哪个位置画的 {x, y, scale}
     this.view = null; // 现在该在哪个位置
     this.timer = 0;
   }
 
-  /** 框和圆点（窗口坐标）。``dots`` 是每个圆点的中心，不给就是四个角。 */
-  show(box, dots = cornersOf(box)) {
+  /**
+   * 框和圆点（窗口坐标）。``dots`` 是每个圆点的中心，不给就是四个角；``bars`` 是四边中点的把手（只有图片有），
+   * 每个是 {x, y, upright}，upright 是竖着的。
+   */
+  show(box, dots = cornersOf(box), bars = []) {
     if (!this.frame.isConnected) this.halo.after(this.frame);
     for (const [key, value] of [["x", box.x0], ["y", box.y0], ["width", box.x1 - box.x0], ["height", box.y1 - box.y0]]) {
       this.box.setAttribute(key, value.toFixed(1));
@@ -120,6 +127,14 @@ export class SelectionFrame {
     dots.forEach(([x, y], index) => {
       this.dots.children[index].setAttribute("cx", x.toFixed(1));
       this.dots.children[index].setAttribute("cy", y.toFixed(1));
+    });
+    while (this.bars.childElementCount > bars.length) this.bars.lastChild.remove();
+    while (this.bars.childElementCount < bars.length) this.bars.append(svgNode("rect", { class: "selection-dot selection-side", rx: this.barSize[1] / 2 }));
+    bars.forEach(({ x, y, upright }, index) => {
+      const [w, h] = upright ? [this.barSize[1], this.barSize[0]] : this.barSize;
+      for (const [key, value] of [["x", x - w / 2], ["y", y - h / 2], ["width", w], ["height", h]]) {
+        this.bars.children[index].setAttribute(key, value.toFixed(1));
+      }
     });
   }
 

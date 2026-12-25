@@ -1,9 +1,10 @@
 // Mac 选项条上随选中的东西变的两种内容（docs/backlog/025-mac-ui-excalidraw.md 第 2 步，照用户给的原型）：
 //
 //   * 文字：字号（菜单里四档各用自己的大小写着，下面是放大、缩小）、粗体、六种颜色、删除；
-//   * 选中笔迹或好几件东西：已选几项、复制、删除。
+//   * 选中笔迹或好几件东西：已选几项、复制、删除；
+//   * 选中一张图片：裁剪、向右旋转、复制、删除；裁剪时换成取消、完成。
 //
-// 两种都只建一次，之后在原地改：打字、平移白板时状态一直在变，每次重建的话，按到一半的按钮会被换掉。
+// 都只建一次，之后在原地改：打字、平移白板时状态一直在变，每次重建的话，按到一半的按钮会被换掉。
 // 选项条是哪一种由 ui.js 的 renderProps 决定。触摸设备上文字的选项还是框上方的格式条（text-format.js）。
 
 import { el } from "/inksync/util.js";
@@ -125,5 +126,31 @@ export class SelectionStrip {
 
   update(count) {
     this.note.textContent = `已选 ${count} 项`;
+  }
+}
+
+export class PictureStrip {
+  /** ``act(动作)``：startCrop、turn、duplicate、remove。锁定（第 4 步）排在旋转后面，取消分组排在最前面。 */
+  constructor(act) {
+    this.node = el("div", { class: "strip-part" }, [
+      barButton("crop", "裁剪", () => act("startCrop")),
+      barButton("turn", "向右旋转", () => act("turn")),
+      el("i", { class: "strip-sep" }),
+      barButton("dup", "复制", () => act("duplicate"), { key: "⌘D" }),
+      barButton("trash", "删除", () => act("remove"), { key: "⌫" }),
+    ]);
+  }
+}
+
+export class CropStrip {
+  /** ``act(动作)``：cancelCrop、finishCrop。 */
+  constructor(act) {
+    const button = (text, action, cls) => el("button", { type: "button", class: `strip-word ${cls}`.trim(), text, onclick: () => act(action) });
+    this.node = el("div", { class: "strip-part" }, [
+      el("span", { class: "strip-note strip-name", text: "裁剪" }),
+      el("i", { class: "strip-sep" }),
+      button("取消", "cancelCrop", ""),
+      button("完成", "finishCrop", "is-main"),
+    ]);
   }
 }

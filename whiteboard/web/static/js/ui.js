@@ -381,26 +381,30 @@ export class UI {
    */
   pageMenu(page, at, run, extra = null) {
     const items = [
-      ...(extra ? [...extra, "-"] : []),
-      { label: "在后面插入空白页", onSelect: () => run("insert-after") },
-      { label: "在前面插入空白页", onSelect: () => run("insert-before") },
+      // 触摸设备上是一张连着的单子（035 的设计稿），Mac 上隔开
+      ...(extra ? [...extra, ...(this.touchDevice ? [] : ["-"])] : []),
+      { label: "在后面插入空白页", icon: "tabler-file-plus", onSelect: () => run("insert-after") },
+      { label: "在前面插入空白页", icon: "tabler-file-plus", onSelect: () => run("insert-before") },
     ];
     if (page.blank) {
       items.push("-", {
         label: "删除这一空白页",
+        icon: "trash",
         danger: true,
         onSelect: () =>
           this.confirm("trash", "删除这一空白页", () => run("delete"), { verb: "删除", note: "页面上的内容会一并删除" }),
       });
     }
     this.closePopover();
-    showMenu(items, at, { root: this.root, label: `第 ${page.index + 1} 页` });
+    showMenu(items, at, { root: this.root, label: `第 ${page.index + 1} 页`, held: this.touchDevice });
   }
 
-  /** 右键菜单（套索的选区菜单、粘贴）：``items`` 的格式见 ui-menu.js。 */
+  /**
+   * 右键、长按的菜单（选区、文字、图片、粘贴）：``items`` 的格式见 ui-menu.js。``at`` 是一个按钮时开在它旁边。
+   */
   contextMenu(items, at, label) {
     this.closePopover();
-    showMenu(items, at, { root: this.root, label });
+    showMenu(items, at, { root: this.root, label, held: this.touchDevice && !(at instanceof Element) });
   }
 
   /* ---------------------------------------------------- 笔具盘 */
@@ -492,6 +496,11 @@ export class UI {
     const selected = { duplicate: () => this.actions.onDuplicate(), remove: () => this.actions.onRemove() };
     this.selectionStrip = build("strip", ({ SelectionStrip }) => new SelectionStrip(selected));
     if (this.selectionCount && this.selectionStrip) this.selectionStrip.update(this.selectionCount);
+    const act = (action) => this.actions.onPicture(action);
+    this.pictureStrips = {
+      picture: build("strip", ({ PictureStrip }) => new PictureStrip(act)),
+      crop: build("strip", ({ CropStrip }) => new CropStrip(act)),
+    };
     if (!this.stripResize) {
       this.stripResize = () => this.placeStrip();
       addEventListener("resize", this.stripResize);
@@ -500,7 +509,8 @@ export class UI {
 
   /**
    * 选项条：手里的工具有什么可改都在这一条上，浮在工具下面、和工具居中对齐（原型的 .strip）。
-   * 选中了东西先管选中的：文字是字号、粗体、颜色，笔迹是已选几项和复制、删除（mac-strip.js）。
+   * 选中了东西先管选中的：文字是字号、粗体、颜色，图片是裁剪、旋转、复制、删除，笔迹是已选几项和复制、删除
+   * （mac-strip.js）。
    * 没选中时，笔是八种颜色和五档粗细，橡皮是两种擦法，文字是下一个新框的样子，选择什么都没有。
    */
   renderProps() {
@@ -511,6 +521,9 @@ export class UI {
     if (this.textState) {
       kids = [this.textStrip.node];
       key = "text";
+    } else if (this.pictureShown && this.pictureStrips[this.pictureShown]) {
+      kids = [this.pictureStrips[this.pictureShown].node];
+      key = this.pictureShown;
     } else if (this.selectionCount && this.selectionStrip) {
       kids = [this.selectionStrip.node];
       key = "selection";
@@ -565,6 +578,13 @@ export class UI {
     if (count === (this.selectionCount || 0)) return;
     this.selectionCount = count;
     if (count && this.selectionStrip) this.selectionStrip.update(count);
+    this.renderProps();
+  }
+
+  /** 选中了一张图片（"picture"）、正在裁剪它（"crop"），或者都没有（""）。 */
+  setPicture(shown) {
+    if (shown === (this.pictureShown || "")) return;
+    this.pictureShown = shown;
     this.renderProps();
   }
 

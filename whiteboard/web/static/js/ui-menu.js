@@ -2,6 +2,7 @@
 //
 // showMenu(items, at) 在 at 处弹出一张菜单。items 的每一项：
 //   { label, onSelect, shortcut, danger, disabled, checked, submenu: [...] }
+//   icon 是右边的图标（icons.js 的名字），只有手指长按出来的菜单（held）画
 //   radio: true 时 checked 是几选一（字号）；node 代替文字画在那一项里（label 仍给读屏）
 //   { caption } 是一行灰色的小标题，不能点；"-" 是分隔线
 // at 可以是 {x, y}（窗口坐标）或者一个元素（菜单贴着它开）。
@@ -12,6 +13,10 @@ import { icon } from "./icons.js";
 import { leave } from "./motion.js";
 import { openOverlay } from "./overlays.js";
 import { el } from "/inksync/util.js";
+
+// 手指长按的菜单离按的地方多远、上沿比它高多少（035 的设计稿）
+const HELD_GAP = 32;
+const HELD_RISE = 62;
 
 let open = null;
 
@@ -33,7 +38,7 @@ export function closeMenu() {
 }
 
 /** 一张菜单的 DOM。子菜单在指到（或点到）那一项时另开一张，挂在同一层。 */
-function buildPanel(items, layer, depth, close) {
+function buildPanel(items, layer, depth, close, held = false) {
   const panel = el("div", { class: "menu", role: "menu" });
   panel.dataset.depth = String(depth);
   let child = null;
@@ -63,6 +68,7 @@ function buildPanel(items, layer, depth, close) {
     if (item.disabled) row.disabled = true;
     if (marked) row.append(el("span", { class: "menu-check", html: item.checked ? icon("check", 12, { weight: 2.7 }) : "" }));
     row.append(el("span", { class: "menu-label", text: item.node ? "" : item.label }, item.node ? [item.node] : []));
+    if (held && item.icon) row.append(el("span", { class: "menu-icon", html: icon(item.icon, 20, { weight: 1.6 }) }));
     if (item.shortcut) row.append(el("span", { class: "menu-shortcut", text: item.shortcut }));
     if (item.submenu) {
       row.setAttribute("aria-haspopup", "menu");
@@ -71,7 +77,7 @@ function buildPanel(items, layer, depth, close) {
         if (row.classList.contains("open")) return;
         closeChild();
         row.classList.add("open");
-        child = buildPanel(item.submenu, layer, depth + 1, close);
+        child = buildPanel(item.submenu, layer, depth + 1, close, held);
         layer.append(child);
         const box = row.getBoundingClientRect();
         place(child, { x: box.right - 4, y: box.top - 5 }, { flipX: box.left + 4 });
@@ -114,23 +120,38 @@ function place(panel, at, { flipX = null, avoid = null } = {}) {
   panel.style.top = `${Math.max(8, y)}px`;
 }
 
+/** 手指按着的地方画一个圈，菜单开在它旁边，不被手指挡住；两边都放不下就开在上面或者下面。 */
+function placeHeld(panel, at, layer) {
+  layer.prepend(el("span", { class: "menu-spot", "aria-hidden": "true", style: { left: `${at.x}px`, top: `${at.y}px` } }));
+  const width = panel.offsetWidth;
+  const height = panel.offsetHeight;
+  const beside = [at.x + HELD_GAP, at.x - HELD_GAP - width].find((x) => x >= 8 && x + width <= innerWidth - 8);
+  if (beside !== undefined) {
+    place(panel, { x: beside, y: at.y - HELD_RISE });
+    return;
+  }
+  const below = at.y + HELD_GAP + height <= innerHeight - 8;
+  place(panel, { x: at.x - width / 2, y: below ? at.y + HELD_GAP : at.y - HELD_GAP - height });
+}
+
 /**
  * 弹出菜单。返回关掉它的函数。``at`` 是元素时，菜单开在它下面、左边对齐；
  * 下面放不下就开在上面（工具栏上的按钮）。``keepFocus``：点菜单时焦点留在原处（正在打的字不结束）。
- * ``toggle``：菜单开着时再点一次那个按钮就收起（Mac 顶栏和选项条）。
+ * ``toggle``：菜单开着时再点一次那个按钮就收起（Mac 顶栏和选项条）。``held``：手指长按出来的，按的地方有个圈，每项
+ * 右边有图标。
  */
-export function showMenu(items, at, { root = document.body, label = "", className = "", align = "left", avoid = null, keepFocus = false, toggle = false } = {}) {
+export function showMenu(items, at, { root = document.body, label = "", className = "", align = "left", avoid = null, keepFocus = false, toggle = false, held = false } = {}) {
   if (toggle && open && open.anchor === at) {
     closeMenu();
     return () => {};
   }
   closeMenu();
-  const layer = el("div", { class: `menu-layer${className ? ` ${className}` : ""}` });
+  const layer = el("div", { class: `menu-layer${className ? ` ${className}` : ""}${held ? " held" : ""}` });
   const close = () => {
     if (open && open.layer === layer) closeMenu();
   };
   if (keepFocus) layer.addEventListener("mousedown", (event) => event.preventDefault());
-  const panel = buildPanel(items, layer, 0, close);
+  const panel = buildPanel(items, layer, 0, close, held);
   let anchor = null;
   if (label) panel.setAttribute("aria-label", label);
   layer.append(panel);
@@ -152,6 +173,8 @@ export function showMenu(items, at, { root = document.body, label = "", classNam
       const origin = box.left + box.width / 2 - parseFloat(panel.style.left);
       panel.style.transformOrigin = `${origin}px ${fitsBelow ? "top" : "bottom"}`;
     } else if (!fitsBelow) panel.style.transformOrigin = "bottom left";
+  } else if (held) {
+    placeHeld(panel, at, layer);
   } else {
     place(panel, at);
   }
