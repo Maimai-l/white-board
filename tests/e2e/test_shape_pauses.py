@@ -233,6 +233,31 @@ def test_undoing_the_line_while_the_head_is_held_leaves_the_head(two, times):
     assert_mirrored(mac, tablet, *left)
 
 
+def test_the_other_screen_keeps_the_look_of_a_head_that_falls_apart(two):
+    """箭头散开以后，头还按着笔：对端看到的那一笔和抬笔以后一样粗，不会先细一圈、抬笔再变回来（043）。"""
+    mac, tablet = two
+    pen(tablet, LINE_BY_HAND, hold=HOLD)
+    wait_strokes(mac, 1)
+    head = vee((600, 300), size=80)
+    start_holding(tablet, head)
+    assert_arrow(tablet, *LINE, sizes=(24, 110))
+    undo(tablet)
+    wait_drawn(tablet)
+    # 放大了看上面那一撇的正中间，离两头都远
+    middle = carry(tablet, mac, (560, 278, 560, 278))[:2]
+    mac.evaluate("([x, y]) => __t.lookAt(...__t.toBoard(x, y), 6)", list(middle))
+    x, y = carry(tablet, mac, (560, 278, 560, 278))[:2]
+    around = (x - 60, y - 60, x + 60, y + 60)
+    mac.wait_for_function("() => __t.othersWriting() > 30")
+    wait_drawn(mac)
+    writing = count(shot(mac, around))
+    lift(tablet, head[-1])
+    wait_strokes(mac, 2)
+    wait_drawn(mac)
+    done = count(shot(mac, around))
+    assert writing > 1000 and abs(writing - done) < 0.04 * done, (writing, done)
+
+
 @pytest.mark.parametrize("change", ["pen", "colour"])
 def test_a_head_in_another_ink_stays_apart(tablet, change):
     """换了笔或者换了颜色再画的 V：不是给那条线补的，两笔都留着，颜色各是各的。"""

@@ -17,6 +17,8 @@ from typing import Any, Dict, List, Sequence, Tuple
 
 from . import contentkinds, docproc, inkpdf
 
+Box = Tuple[float, float, float, float]
+
 # 一次交给 pdfium 画的区域最大多少像素：再大就分块，免得一张位图吃掉几百 MB 内存
 MAX_TILE_PIXELS = 16_000_000
 
@@ -45,10 +47,15 @@ def _ink_pdf(ink: "inkpdf.Ink", width: float, height: float) -> bytes:
     return buffer.getvalue()
 
 
-def _ink_bounds(strokes, origin, scale) -> Tuple[float, float, float, float]:
+def _ink_bounds(strokes, origin, scale) -> Box:
     """这些笔画在画布上的范围（像素）。"""
+    return _pixels([contentkinds.export_of(stroke).bounds(stroke) for stroke in strokes], origin, scale)
+
+
+def _pixels(boxes: Sequence[Box], origin, scale) -> Box:
+    """框住所有这些外框（白板坐标）的范围，换成画布上的像素。"""
     ox, oy = origin
-    x0, y0, x1, y1 = zip(*(contentkinds.export_of(stroke).bounds(stroke) for stroke in strokes))
+    x0, y0, x1, y1 = zip(*boxes)
     return (min(x0) - ox) * scale, (min(y0) - oy) * scale, (max(x1) - ox) * scale, (max(y1) - oy) * scale
 
 
@@ -83,17 +90,17 @@ def paint_strokes(
     strokes = [stroke for stroke in contentkinds.without_unknown(strokes) if inkpdf.points_of(stroke)]
     # 荧光笔要和底下的画面混色，墨迹单独画成一张图之后就看不到底下了，所以挨着的、同一种颜色的荧光笔
     # 自成一组，一组一组地叠
-    for marker, group in _groups(strokes):
-        _paint_group(canvas, group, origin, scale, dark, marker is not None)
+    for marker, group, boxes in _groups(strokes):
+        _paint_group(canvas, group, _pixels(boxes, origin, scale), origin, scale, dark, marker is not None)
 
 
-def _groups(strokes) -> List[Tuple[Any, List[Dict[str, Any]]]]:
-    """按能不能一起画分组：``(荧光笔的颜色，别的笔是 None, 笔画)``，从下往上。
+def _groups(strokes) -> List[Tuple[Any, List[Dict[str, Any]], List[Box]]]:
+    """按能不能一起画分组：``(荧光笔的颜色，别的笔是 None, 笔画, 每一笔最多画到哪里)``，从下往上。
 
     每组都要调一次 pdfium。写几个字、涂一下、再写几个字这样交错着来，照先后分会有几百组；和上面几组都
     不挨着的笔画挪到下面同类的那一组里，画出来一样。
     """
-    groups: List[Tuple[Any, List[Dict[str, Any]], List[Tuple[float, float, float, float]]]] = []
+    groups: List[Tuple[Any, List[Dict[str, Any]], List[Box]]] = []
     for stroke in strokes:
         marker = stroke.get("color") if stroke.get("tool") == "highlighter" else None
         box = _box(stroke)
@@ -107,17 +114,17 @@ def _groups(strokes) -> List[Tuple[Any, List[Dict[str, Any]]]]:
                 break
         else:
             groups.append((marker, [stroke], [box]))
-    return [(kind, members) for kind, members, _ in groups]
+    return groups
 
 
-def _box(stroke) -> Tuple[float, float, float, float]:
-    """一笔最多画到哪里（白板坐标），看它和别的挨不挨着用。"""
+def _box(stroke) -> Box:
+    """一笔最多画到哪里（白板坐标）：看它和别的挨不挨着，也决定要画多大一块。"""
     export = contentkinds.export_of(stroke)
     return (export.tight or export.bounds)(stroke)
 
 
-def _paint_group(canvas, strokes, origin, scale, dark: bool, highlighter: bool) -> None:
-    bx0, by0, bx1, by1 = _ink_bounds(strokes, origin, scale)
+def _paint_group(canvas, strokes, pixels: Box, origin, scale, dark: bool, highlighter: bool) -> None:
+    bx0, by0, bx1, by1 = pixels
     left, top = max(0, math.floor(bx0)), max(0, math.floor(by0))
     right, bottom = min(canvas.width, math.ceil(bx1)), min(canvas.height, math.ceil(by1))
     if right <= left or bottom <= top:

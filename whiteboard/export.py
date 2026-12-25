@@ -61,6 +61,8 @@ MIN_PATTERN_PX = 8.0
 # 点阵一页最多这么多个点，再多就把点距加倍：页框很大时 PDF 不至于有几百万个点
 MAX_PATTERN_DOTS = 40_000
 DOT_RADIUS = 1.2
+# 笔迹最多伸出 pagination.stroke_box 这么远（白板单位），见 strokes_in
+INK_REACH = 8.0
 PAPER_COLOR = "#ffffff"
 PATTERNS = ("blank", "grid", "lines", "dots")
 
@@ -267,8 +269,11 @@ def boxed(strokes: Sequence[Dict[str, Any]]) -> List[Tuple[Any, Dict[str, Any]]]
 
 
 def strokes_in(pairs: Sequence[Tuple[Any, Dict[str, Any]]], page: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """和页框有交叠的笔画（``pairs`` 来自 :func:`boxed`），保持原来的层叠顺序。"""
-    frame = (page["x"], page["y"], page["x"] + page["w"], page["y"] + page["h"])
+    """和页框有交叠的笔画（``pairs`` 来自 :func:`boxed`），保持原来的层叠顺序。
+
+    挨着页框的也算：包围盒按半个笔宽算，用力的地方、拐弯处的曲线会伸出去一点。页框外面的墨反正不画。"""
+    near = INK_REACH
+    frame = (page["x"] - near, page["y"] - near, page["x"] + page["w"] + near, page["y"] + page["h"] + near)
     return [stroke for box, stroke in pairs if pagination.intersects(box, frame)]
 
 

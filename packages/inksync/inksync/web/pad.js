@@ -514,6 +514,7 @@ export class InkPad {
           tool: stroke.tool,
           color: stroke.color,
           w: stroke.w,
+          tip: stroke.tip, // 散开的箭头接着写，还是手写的线，粗细和收尖不能中途换
           p: stroke.p,
         });
       },

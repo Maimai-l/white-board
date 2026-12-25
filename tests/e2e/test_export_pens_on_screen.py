@@ -9,6 +9,7 @@ test_export_matches_screen 只用了马克笔（没有压感、不透明、没�
 from __future__ import annotations
 
 import io
+import math
 
 import pytest
 
@@ -148,6 +149,22 @@ def test_the_export_draws_pens_like_the_screen_does(written, kind):
         "擦过的笔画": differs(image, screen, ERASED),
     }
     assert max(result.values()) < 0.06, result
+
+
+@pytest.mark.parametrize("kind", ["PNG", "PDF"])
+def test_a_circle_drawn_fast_keeps_its_outermost_ink(browser, server, tmp_path, kind):
+    """写得很快的圈，两个采样隔着几十个像素，屏幕上连成圆滑的弧，弧顶比采样点靠外。导出的图不能把弧顶裁平。"""
+    mac, at = paper(browser, server, tmp_path)
+    pick(mac, "钢笔")
+    turn = [math.pi / 8 + i * math.pi / 4 for i in range(10)]
+    pressed_stroke(mac, [at(300 + 90 * math.cos(a), 300 + 90 * math.sin(a)) for a in turn], [0.35] * len(turn))
+    wait_strokes(mac, 1)
+    pick(mac, "马克笔")
+    mac.mouse.move(*at(700, 560))
+    screen = on_screen(mac, at)
+    ring = (190, 190, 410, 410)
+    assert count(screen.crop(ring), lambda *rgb: min(rgb) < 160) > 500
+    assert differs(exported(mac, kind), screen, ring) < 0.06
 
 
 @pytest.mark.parametrize("kind", ["PNG", "PDF"])

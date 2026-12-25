@@ -351,9 +351,9 @@ Strokes written earlier have no `tip`. Drawing decides from the points (`strokeT
 - the pressure of the first point, stored as one byte, is 255: written with a mouse or a finger, whose pressure is derived from the width;
 - all points have the same pressure: a shape drawn by shape recognition, or a pen without pressure;
 - every pressure is below `SHELL_PRESSURE` (0.2): written in iPad Safari;
-- the start is a cut, or there is only one point: not enough to decide.
+- the start is a cut, or there is only one point: not enough to decide. The converted pressures of a stroke drawn with a mouse are between 0.086 and 1, and the readings of the iPad app are in the same range, so without the first point the two look alike.
 
-The remaining strokes were written in the iPad shell. When the eraser splits such a stroke, the whole stroke is classified first and the result is stored in the `tip` of each piece.
+The remaining strokes were written in the iPad shell. When the eraser splits a stroke, the whole stroke is classified first and the result is stored in the `tip` of each piece (`keepLook`). A very short stroke tapers less, depending on its whole length (see [Ends of a stroke](#stroke-ends)), which the pieces no longer show. If it tapers less than half, each piece gets `tip` 4 (no taper) and pressures no lower than the value for the smallest diameter of a dot. Otherwise the pieces taper like a long stroke.
 
 Versions up to 1.3.4 do not know `tip` and drop it when they save. A newer version then applies the rules above, and nearly all strokes keep their look.
 
@@ -397,6 +397,8 @@ Where low pressure already keeps the diameter at or below `least`, nothing chang
 | `TAP` | 1.5 | Strokes no longer than this many line widths count as a dot and do not taper. |
 | `SHORT` | 4 | From `TAP` to this length, in line widths, the taper grows from none to full in proportion to the length. |
 | `DOT` | 0.9 | Smallest diameter of a dot, in line widths. From `TAP` to `SHORT` this minimum falls to 0 in proportion to the length. |
+
+`TAP`, `SHORT` and `DOT` do not apply to a stroke with a cut end. Its other end tapers like that of a long stroke, because the length left says nothing about the length written.
 
 While a stroke is being written, its end keeps the actual width and tapers only when the pen lifts. Lifting changes nothing farther than `END_TAPER` line widths from the end.
 

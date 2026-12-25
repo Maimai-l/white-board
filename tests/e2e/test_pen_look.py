@@ -282,3 +282,26 @@ def test_a_gap_rubbed_into_a_stroke_is_not_a_point(browser, server):
     # 橡皮是圆的，断口边上那几个像素被它啃成弧形；再往外一点就该是整个粗细
     left, right = widths[gap[0] - 40 : gap[0] - 24], widths[gap[-1] + 24 : gap[-1] + 40]
     assert min(left + right) > 0.93 * whole
+
+
+@pytest.mark.webkit
+def test_rubbing_out_one_end_of_a_short_stroke_leaves_the_other_end(browser, server):
+    """很短的一笔两头几乎不收尖。擦断以后点掉一截，剩下那一截的头还是那么粗，不能忽然变尖。"""
+    page = open_page(browser, server)
+    page.evaluate("() => __t.zoomTo(3)")
+    # 1.4 倍线宽长：横着 54 像素
+    end = write(page, [FULL] * 28, x0=400, step=2)
+    wait_strokes(page, 1)
+    before = thickness(page, end - 6, end + 14)
+    pick_pixel_eraser(page)
+    page.mouse.move(412, Y - 60)
+    page.mouse.down()
+    page.mouse.move(412, Y + 60, steps=12)
+    page.mouse.up()
+    page.wait_for_function("() => __t.strokes().some((s) => s.m.length > 0)")
+    page.click("#props .seg button:nth-child(1)")
+    page.mouse.click(390, Y)
+    page.wait_for_function("() => __t.strokes().every((s) => !s.m.length && s.cut)")
+    page.mouse.move(900, 650)
+    after = thickness(page, end - 6, end + 14)
+    assert sum(before) > 100 and max(abs(a - b) for a, b in zip(before, after)) < 2.5, (before, after)

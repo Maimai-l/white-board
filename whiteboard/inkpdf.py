@@ -987,25 +987,34 @@ def content_stream(
     return head + body + b"Q\n", writer.alphas
 
 
+def nib_path(stroke: Dict) -> Path:
+    """笔尖走过的路径 ``(x, y, 半径)``。钢笔、马克笔的曲线会鼓到采样点外面去：走得快、点隔得远的一笔拐弯，
+    只看采样点的话，最外侧的墨在导出的图片里被裁掉。"""
+    points, tool, width = points_of(stroke), stroke.get("tool"), float(stroke.get("w", 3.0))
+    if tool in ("pen", "marker"):
+        return pen_path(points, tool, width, int(stroke.get("cut") or 0), int(stroke.get("tip") or 0))
+    return [(x, y, width / 2) for x, y, _ in points]
+
+
 def ink_bounds(stroke: Dict) -> Tuple[float, float, float, float]:
-    """一笔笔迹最多画到哪里：中心线的包围盒往外放一个笔宽，圆头和压感都框得住。"""
+    """一笔笔迹最多画到哪里：笔尖的路径的包围盒往外放一个笔宽，圆头和压感都框得住。"""
     pad = float(stroke.get("w", 3.0))
-    points = points_of(stroke)
-    xs, ys = [p[0] for p in points], [p[1] for p in points]
+    xs, ys, _ = zip(*nib_path(stroke))
     return min(xs) - pad, min(ys) - pad, max(xs) + pad, max(ys) + pad
 
 
 def ink_box(stroke: Dict) -> Tuple[float, float, float, float]:
     """比 ``ink_bounds`` 准：按笔尖的形状算。每边多算一个单位，边缘的半透明像素也不会碰到。"""
-    points = points_of(stroke)
-    half = float(stroke.get("w", 3.0)) / 2
-    if stroke.get("tool") == "pen":
-        half *= PEN_MOST
-    across = half
-    if stroke.get("tool") == "highlighter" and not drawn_shape(points)[1]:
-        across = half * NIB_THICKNESS  # 荧光笔的笔尖是竖的
-    xs, ys = [p[0] for p in points], [p[1] for p in points]
-    return min(xs) - across - 1, min(ys) - half - 1, max(xs) + across + 1, max(ys) + half + 1
+    path = nib_path(stroke)
+    thin = 1.0
+    if stroke.get("tool") == "highlighter" and not drawn_shape(points_of(stroke))[1]:
+        thin = NIB_THICKNESS  # 荧光笔的笔尖是竖的
+    return (
+        min(x - r * thin for x, _, r in path) - 1,
+        min(y - r for _, y, r in path) - 1,
+        max(x + r * thin for x, _, r in path) + 1,
+        max(y + r for _, y, r in path) + 1,
+    )
 
 
 class Resource(NamedTuple):

@@ -6,9 +6,12 @@ import { test } from "node:test";
 import {
   PEN_TIP,
   clearStrokeCache,
+  eraseKind,
   inkBox,
+  keepLook,
   startGrowing,
   stopGrowing,
+  strokeHit,
   strokeOutline,
   strokeTip,
 } from "../../packages/inksync/inksync/web/stroke.js";
@@ -135,4 +138,73 @@ test("包围盒框得住整条轮廓", () => {
       assert.ok(y >= box.y0 - box.r - 1e-9 && y <= box.y1 + box.r + 1e-9, `${y}`);
     }
   }
+});
+
+test("还没有点的一笔，橡皮碰不到，也不报错", () => {
+  for (const tool of ["pen", "marker", "highlighter"]) {
+    const empty = () => ({ id: "s", tool, color: "#000000", w: 3, p: [] });
+    assert.equal(strokeHit(empty(), 0, 0, 5), false, tool);
+    assert.equal(eraseKind(empty(), 0, 0, 1, 1, 5), null, tool);
+  }
+});
+
+test("橡皮来回动，不用每次把整笔的路径重算一遍", () => {
+  const stroke = line(500, 4, wobble);
+  let reads = 0;
+  stroke.p = new Proxy(stroke.p, {
+    get: (p, key, self) => {
+      if (key !== "length") reads += 1;
+      return Reflect.get(p, key, self);
+    },
+  });
+  assert.ok(strokeHit(stroke, 1000, 3, 2));
+  assert.ok(reads > 1000);
+  reads = 0;
+  for (let x = 900; x < 1000; x++) {
+    assert.ok(strokeHit(stroke, x, 3, 2) && !strokeHit(stroke, x, 12, 2));
+    assert.equal(eraseKind(stroke, x, -20, x + 1, 20, 2), "bite");
+  }
+  assert.ok(reads < 10, String(reads));
+});
+
+test("写着的时候碰过一次，后来写的那一截照样碰得到", () => {
+  const whole = line(60, 4, wobble);
+  const stroke = startGrowing({ ...whole, p: whole.p.slice(0, 90) });
+  assert.ok(strokeHit(stroke, 100, 0, 1) && !strokeHit(stroke, 200, 0, 1));
+  stroke.p.push(...whole.p.slice(90));
+  clearStrokeCache(stroke, 30);
+  assert.ok(strokeHit(stroke, 200, 0, 1));
+  stopGrowing(stroke);
+  for (let x = 0; x < 240; x += 7) {
+    for (const y of [4, 6, 8]) assert.equal(strokeHit(stroke, x, y, 1), strokeHit({ ...whole }, x, y, 1), `${x},${y}`);
+  }
+});
+
+test("很短的一笔切掉一头，剩下那头还是那么粗", () => {
+  for (const [length, force, within] of [
+    [14, 0.35, 0.01],
+    [14, 0.05, 0.2],
+    [20, 0.35, 0.8],
+    [45, 0.35, 0.01],
+  ]) {
+    const whole = line(length + 1, 1, () => force);
+    const kept = { ...whole, p: whole.p.slice() };
+    keepLook(kept);
+    const rest = line(0, 1, undefined, { tip: kept.tip, p: kept.p.slice(6 * 3), cut: 1 });
+    for (const x of [length - 0.5, length - 3]) {
+      const [was, now] = [thickness(whole, x), thickness(rest, x)];
+      assert.ok(Math.abs(was - now) < within, `长 ${length}，力度 ${force}，${x} 处：${was} 变成 ${now}`);
+    }
+  }
+});
+
+test("长的一笔切完只剩一小截，收笔还是原来的样子", () => {
+  const whole = line(60);
+  const kept = { ...whole };
+  keepLook(kept);
+  const rest = line(0, 4, undefined, { tip: kept.tip, p: kept.p.slice(56 * 3), cut: 1 });
+  for (const x of [227, 232, 235.5]) assert.ok(Math.abs(thickness(whole, x) - thickness(rest, x)) < 0.05, String(x));
+  // 再切一次也不变
+  keepLook(rest);
+  assert.equal(rest.tip, PEN_TIP);
 });

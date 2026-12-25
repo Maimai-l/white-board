@@ -34,6 +34,8 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from inksync.models import MAX_COORD, is_unknown
 
+from whiteboard import inkpdf
+
 Box = Tuple[float, float, float, float]  # x0, y0, x1, y1
 Page = Dict[str, Any]
 
@@ -55,6 +57,8 @@ FLOW_CUT_SEARCH = 0.4
 # 自动分页最多切成几页，再往下的都放在最后一页：一次最多导出 400 页（export.py），用不到这么多，
 # 只是保证很远处有一点墨迹时也分得完
 MAX_PAGES = 10_000
+# 相邻两个点隔得比这远（世界单位）才算曲线鼓出去多少，见 stroke_box
+LONG_STEP = 12.0
 _EPS = 1e-6
 
 
@@ -120,7 +124,7 @@ def _page(x: float, y: float, w: float, h: float, paper: Tuple[float, float], **
 
 
 def stroke_box(stroke: Dict[str, Any]) -> Optional[Box]:
-    """笔画的包围盒：中心线外扩半个笔宽（墨迹不会伸出更远）。没有点时返回 None。
+    """笔画的包围盒：笔尖的路径外扩半个笔宽。没有点时返回 None。
 
     这一版不认识的种类（kinds.py）只看 ``p``，和屏幕上一样：它的 ``w`` 不一定是笔宽，也没有夹到笔的范围里。
     坐标夹到 ``MAX_COORD`` 以内：旧文件里可能有更大的，再大就加不动、算出无穷大。"""
@@ -133,8 +137,16 @@ def stroke_box(stroke: Dict[str, Any]) -> Optional[Box]:
         r = 0.0
     else:
         r = _half_width(stroke)
+        if stroke.get("tool") in ("pen", "marker") and _strides(xs, ys):
+            path = inkpdf.nib_path(stroke)
+            xs, ys = [*xs, *(p[0] for p in path)], [*ys, *(p[1] for p in path)]
     box = (min(xs) - r, min(ys) - r, max(xs) + r, max(ys) + r)
     return tuple(max(-MAX_COORD, min(MAX_COORD, value)) for value in box)
+
+
+def _strides(xs: Sequence[float], ys: Sequence[float]) -> bool:
+    """有没有哪两个点隔得很远：曲线最多鼓出这段距离的四分之一。平常写的字鼓出来的不到页边留的空，不用算。"""
+    return any(abs(b - a) > LONG_STEP for line in (xs, ys) for a, b in zip(line, line[1:]))
 
 
 def _half_width(stroke: Dict[str, Any]) -> float:

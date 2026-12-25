@@ -36,7 +36,7 @@ def test_lines_marked_one_by_one_are_painted_together():
     strokes = []
     for y in range(40, 860, 40):
         strokes += [line("marker", BLACK, y), line("highlighter", YELLOW, y)]
-    assert [(kind, len(group)) for kind, group in inkraster._groups(strokes)] == [(None, 21), (YELLOW, 21)]
+    assert [(kind, len(group)) for kind, group, _ in inkraster._groups(strokes)] == [(None, 21), (YELLOW, 21)]
 
 
 def test_ink_over_the_highlighter_stays_over_it():

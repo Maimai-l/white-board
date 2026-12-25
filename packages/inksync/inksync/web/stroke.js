@@ -352,6 +352,9 @@ function inkPath(raw, dense, grown = null, firm = raw.length) {
   return out;
 }
 
+/** 走了 ``total`` 长的一笔收多少：0 是算一个点，完全不收，1 是和长笔画一样。 */
+const fullness = (total, w) => clamp((total / w - TAP) / (SHORT - TAP), 0, 1);
+
 /**
  * 起笔、收笔收尖，返回新的路径。只动离端点几个线宽以内的，写的时候再多写一个点，前面的不会变。
  *
@@ -365,8 +368,8 @@ function taper(path, w, start, end, whole) {
     along.push(along[i - 1] + Math.sqrt(dx * dx + dy * dy));
   }
   const total = along[along.length - 1];
-  // 收多少：短笔画少收，切出来的不算短
-  const full = whole ? Math.max(0, Math.min(1, (total / w - TAP) / (SHORT - TAP))) : 1;
+  // 切出来的一截有多长，和这一笔写了多长无关：不算短。本来就短的，切开时已经改好了，见 keepLook
+  const full = whole ? fullness(total, w) : 1;
   const dot = (w / 2) * DOT * (1 - full);
   const ease = (tip, r, x) => {
     const least = (tip * w) / 2;
@@ -399,10 +402,14 @@ function taper(path, w, start, end, whole) {
 export function strokeOutline(stroke) {
   if (stroke._pts) return stroke._pts;
   if (stroke.p.length < 3) return []; // 对端刚落笔，点还没到
-  return (stroke._pts = roundOutline(penPath(stroke), stroke.cut | 0));
+  return (stroke._pts = roundOutline(stroke._way || penPath(stroke), stroke.cut | 0));
 }
 
-/** 圆笔尖走过的路径，每个点是 ``[x, y, 半径]``：平滑、收尖都做完了。画的和点中没有都按它。 */
+/**
+ * 圆笔尖走过的路径，每个点是 ``[x, y, 半径]``：平滑、收尖都做完了。画的和点中没有都按它。
+ *
+ * 量橡皮离它多远的（halfWidthNear）把它存在 ``stroke._way`` 上；画的只留轮廓，几千笔都留着太占内存。
+ */
 function penPath(stroke) {
   const cut = stroke.cut | 0;
   const tip = strokeTip(stroke);
@@ -437,6 +444,28 @@ function penPath(stroke) {
     path.push(point);
   });
   return path;
+}
+
+/**
+ * 切开一笔之前，把它现在的样子记在点和 ``tip`` 上：切开之后只剩一截，下面两样都认不出来了。
+ *
+ * * 以前写的笔画没有 ``tip``，是从整笔的点认出来的；
+ * * 很短的一笔少收尖、不细于一个点（见 taper），是按整笔的长度算的。不记的话，擦掉一头，剩下那头会忽然变尖。
+ *   ``tip`` 记不下「收一半」，取近的那边。
+ */
+export function keepLook(stroke) {
+  const tip = strokeTip(stroke);
+  if (!tip) return;
+  stroke.tip = tip;
+  if (stroke.cut || !(tip & (TIP_START | TIP_END))) return; // 不是第一次切，上一次记过了
+  const path = penPath(stroke);
+  let total = 0;
+  for (let i = 1; i < path.length; i++) total += distance(path[i - 1], path[i]);
+  const full = fullness(total, Math.max(stroke.w, 0.6));
+  if (full >= 0.5) return;
+  stroke.tip = TIP_CURVE;
+  const least = pressureForFactor(DOT * (1 - full));
+  stroke.p = stroke.p.map((v, i) => (i % 3 === 2 ? Math.max(v, least) : v));
 }
 
 /** 从 ``(x, y)`` 往 ``normal`` 方向撑开 r，再转过 ``sweep`` 弧度，一路上的点（含两头）。 */
@@ -832,6 +861,7 @@ export function clearStrokeCache(stroke, from = 0) {
     }
   }
   stroke._layout = null;
+  stroke._way = null;
   stroke._pts = null;
   stroke._path = null;
   stroke._bbox = null;
@@ -966,7 +996,7 @@ export function inkHit(stroke, x, y, radius) {
   const bbox = strokeBBox(stroke);
   if (x < bbox.x0 - radius || x > bbox.x1 + radius) return false;
   if (y < bbox.y0 - radius || y > bbox.y1 + radius) return false;
-  const { half, dist } = halfWidthNear(stroke, x, y, x, y);
+  const { half, dist } = halfWidthNear(stroke, x, y, x, y, radius + bbox.r);
   return dist <= radius + half;
 }
 
@@ -1121,25 +1151,35 @@ function segmentDistance(ax, ay, bx, by, cx, cy, dx, dy) {
  *
  * 量的是**线段到线段**的距离，不是采样点到线段——采样点之间能隔十几个单位，
  * 橡皮从两点中间穿过去时，两个端点离它都很远，只看点会得出「没碰到」。
+ *
+ * ``reach``：离得比这还远就肯定没碰到，不用量有多远（返回 Infinity）。
  */
-function halfWidthNear(stroke, x0, y0, x1, y1) {
+function halfWidthNear(stroke, x0, y0, x1, y1, reach) {
   const flat = stroke.p;
   const count = (flat.length / 3) | 0;
+  if (!count) return { half: 0, dist: Infinity }; // 对端刚落笔，点还没到
   if (stroke.tool === "highlighter") return nibNear(stroke, count, x0, y0, x1, y1);
-  const path = penPath(stroke);
+  const path = stroke._way || (stroke._way = penPath(stroke));
   const radiusAt = (i) => Math.max(0.35, path[i][2]);
   let half = radiusAt(0);
   if (path.length === 1) return { half, dist: pointSegmentDistance(path[0][0], path[0][1], x0, y0, x1, y1) };
-  let best = Infinity;
+  let best = 2 * reach + 1; // 曲线上的粗细会比每个采样点的都大一点点，多留一些
+  let dist = Infinity;
+  const [left, right] = x0 < x1 ? [x0, x1] : [x1, x0];
+  const [top, bottom] = y0 < y1 ? [y0, y1] : [y1, y0];
   for (let i = 0; i + 1 < path.length; i++) {
-    const [a, b] = [path[i], path[i + 1]];
+    const a = path[i];
+    const b = path[i + 1];
+    // 横着或竖着就已经比找到的远：不用细算。曲线上的点比采样点多几倍，绝大多数都在这里跳过
+    if (Math.min(a[0], b[0]) - right >= best || left - Math.max(a[0], b[0]) >= best) continue;
+    if (Math.min(a[1], b[1]) - bottom >= best || top - Math.max(a[1], b[1]) >= best) continue;
     const d = segmentDistance(a[0], a[1], b[0], b[1], x0, y0, x1, y1);
     if (d < best) {
-      best = d;
+      best = dist = d;
       half = Math.max(radiusAt(i), radiusAt(i + 1));
     }
   }
-  return { half, dist: best };
+  return { half, dist };
 }
 
 /**
@@ -1190,7 +1230,7 @@ export function eraseKind(stroke, x0, y0, x1, y1, radius) {
   const bbox = strokeBBox(stroke);
   if (Math.max(x0, x1) + radius < bbox.x0 || Math.min(x0, x1) - radius > bbox.x1) return null;
   if (Math.max(y0, y1) + radius < bbox.y0 || Math.min(y0, y1) - radius > bbox.y1) return null;
-  const { half, dist } = halfWidthNear(stroke, x0, y0, x1, y1);
+  const { half, dist } = halfWidthNear(stroke, x0, y0, x1, y1, radius + bbox.r);
   return dist > radius + half ? null : "bite";
 }
 

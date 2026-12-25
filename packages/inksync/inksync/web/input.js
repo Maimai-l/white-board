@@ -989,7 +989,7 @@ export class InputController {
       points.push(wx, wy, sp);
     }
     this.renderer.setLive("local", {
-      ...draw.stroke, p: points, _firm: draw.stroke.p.length / 3, _pts: null, _path: null, _bbox: null,
+      ...draw.stroke, p: points, _firm: draw.stroke.p.length / 3, _way: null, _pts: null, _path: null, _bbox: null,
     });
   }
 

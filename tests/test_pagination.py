@@ -6,7 +6,7 @@ import signal
 
 import pytest
 
-from whiteboard import export, pagination as pg
+from whiteboard import export, inkpdf, pagination as pg
 
 A4 = pg.PAPERS["a4"]
 AW, AH = pg.content_area(A4)  # 竖放 A4 的内容区：523.28 × 769.89
@@ -185,6 +185,20 @@ def test_whole_page_frames_all_ink_at_scale_one():
     assert (page["x"], page["y"], page["w"], page["h"]) == (-56, -5, 161, 410)
     assert page["paper"] == [161 + 2 * pg.MARGIN, 410 + 2 * pg.MARGIN] and page["margin"] == pg.MARGIN
     assert pg.placement(page) == (1.0, pg.MARGIN, pg.MARGIN)
+
+
+def test_ink_that_bulges_past_its_samples_is_inside_the_page():
+    """放得很小时飞快画一个大圈，两个采样隔着两百个单位，弧顶比采样点靠外二十几个单位：页框照弧顶算。"""
+    turn = [math.pi / 8 + i * math.pi / 4 for i in range(10)]
+    ring = [value for a in turn for value in (300 * math.cos(a), 300 * math.sin(a), 0.35)]
+    stroke = {"id": "a", "tool": "pen", "color": "#000000", "w": 3.0, "p": ring, "n": 0, "tip": 7}
+    drawn = [y for _x, y in inkpdf.outline_points(inkpdf.points_of(stroke), "pen", 3.0, 0, 7)]
+    assert min(drawn) < min(ring[1::3]) - 15
+    [page] = pg.flow_pages(pg.boxes_of([stroke]))
+    assert page["y"] <= min(drawn) and max(drawn) <= page["y"] + page["h"]
+    # 边上的一页只有弧顶伸进去：那一页也要画它
+    above = {**page, "y": min(drawn) - 50, "h": 52.0}
+    assert export.strokes_in(export.boxed([stroke]), above) == [stroke]
 
 
 def test_whole_page_of_a_note_spans_the_note_width():
