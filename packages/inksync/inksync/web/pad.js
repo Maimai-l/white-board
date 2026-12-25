@@ -25,6 +25,7 @@
 //   outdated  {sdk, server}：服务端已经升级，页面还是旧的
 //   suspend   页面切到后台或者要关掉了：还没变成操作的（正在打的字）现在就发
 //   shell     {active, version, bridge}：iPad 外壳握手完成
+//   picture   {src, state: "refused", reason}：放上去的图片服务端不收，reason 能给用户看
 //   message   服务端发来的扩展消息
 
 import { BoardState } from "./boardstate.js";
@@ -34,6 +35,8 @@ import { LocalTransport, Net, sameBoard } from "./net.js";
 import { layoutIn } from "./moves.js";
 import { patchMeta, replaySteps, splitOp } from "./ops.js";
 import { PerfMonitor } from "./perf.js";
+import { pictureFiles } from "./picture-files.js";
+import { PictureUploads } from "./picture-upload.js";
 import { connectShell, disconnectShell } from "./shell.js";
 import { Renderer } from "./renderer.js";
 import { Viewport } from "./viewport.js";
@@ -176,6 +179,14 @@ export class InkPad {
       onMessage: (msg) => this.receive(msg),
       onStatus: (status) => this.onStatus(status),
     });
+    // 贴到白板上的图片：pad.pictures.add(blob)
+    this.pictures = new PictureUploads({
+      cache: this.cache,
+      clientId: this.clientId,
+      online: () => this.net.online,
+      local: !!this.net.local,
+      tell: (detail) => this.emit("picture", detail),
+    });
     // 刚写的一项马上记下，页面接着就没了也不丢；别的（收到回执等）和白板内容一起等空闲再写
     this.journal = new Journal(this.cache, () => {
       reportError("pad 没送到的操作记不进这台设备，页面关掉就没了", { board: this.state.id });
@@ -225,6 +236,8 @@ export class InkPad {
     if (this.waiting) clearInterval(this.waiting.timer);
     if (this.unbindWindow) this.unbindWindow();
     this.net.close();
+    this.pictures.close();
+    this.renderer.close();
     disconnectShell(this);
     this.stopViewAnimation();
     this.listeners.clear();
@@ -343,6 +356,7 @@ export class InkPad {
       }
     }
     const pending = this.target.readonly ? [] : await this.restoreUnsent();
+    this.pictures.restore().catch((err) => reportError("pad 没传完的图片接不上", { message: String(err) }));
     if (pending.length) {
       if (pending.some((item) => item.board === this.net.boardId)) {
         // 贴上来的可能其实送到过、后来又被别的设备删了：取整块对齐，不按序号补
@@ -865,7 +879,9 @@ export class InkPad {
       // 断线时翻到的页没有图，连上之后补取
       this.wasOffline = false;
       this.renderer.images.retry();
+      pictureFiles.retry();
     }
+    this.pictures.link(status !== "offline" && this.net.online);
     this.emit("status", status);
   }
 
@@ -931,6 +947,9 @@ export class InkPad {
         break;
       case "live":
         this.onRemoteLive(msg);
+        break;
+      case "picture":
+        pictureFiles.arrived(msg.src);
         break;
       case "caps":
         this.setCaps(msg.caps);

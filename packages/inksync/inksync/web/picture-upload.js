@@ -1,0 +1,181 @@
+// 把一张图片放进来：算名字、量大小、记在这台设备上，然后传给服务端。
+//
+// 先记在本机（IndexedDB 的 pic:<名字>）再让调用方把图片放到白板上：放的操作会进待发队列、断线也留得住，图片
+// 文件也得一样，不然连上以后别的设备看到的是一个永远不来的灰框。服务端说收下了才删掉本机这份。刷新、关掉页面、
+// 换一块白板都不影响，下次打开接着传。同一张再传一次没有影响。
+//
+// 事件（经 pad 发出，名字是 picture）：
+//   {src, state: "refused", reason}   服务端不收（格式不支持、坏的、太大），reason 是能给用户看的话；不再传了
+
+import { LEVELS, pictureFiles } from "./picture-files.js";
+import { reportError } from "./report.js";
+import { sha256 } from "./sha256.js";
+
+const KEY = "pic:";
+// 和服务端 picturefiles.py 的 MAX_BYTES、pictures.py 的 MAX_SIDE、MAX_PIXELS 一样
+const MAX_BYTES = 64 * 1024 * 1024;
+const MAX_SIDE = 50_000;
+const MAX_PIXELS = 120_000_000;
+const RETRY_MS = 2000;
+const RETRY_MAX_MS = 60000;
+// 传一张最多等这么久没有结果：Mac 睡着时请求不报错，也没有回音
+const STALLED_MS = 120000;
+
+/** 服务端也认识的格式：量得出大小就能先放上去。HEIC、AVIF、SVG 这些要等服务端看过才知道收不收。 */
+function sureOf(bytes) {
+  const text = String.fromCharCode(...bytes.subarray(0, 12));
+  return (
+    text.startsWith("\xff\xd8\xff") ||
+    text.startsWith("\x89PNG\r\n\x1a\n") ||
+    /^GIF8[79]a/.test(text) ||
+    /^RIFF[^]{4}WEBP/.test(text) ||
+    text.startsWith("BM")
+  );
+}
+
+/** 放不进来的原因，``message`` 是能给用户看的话。 */
+export class PictureError extends Error {}
+
+export class PictureUploads {
+  /**
+   * @param {object} options
+   * @param {Cache} options.cache       记在这台设备上的库
+   * @param {string} options.clientId   服务端按它认出这条连接
+   * @param {() => boolean} options.online  现在连着没有
+   * @param {boolean} [options.local]   不同步的手写板：只在这个页面里用，不传
+   * @param {(detail: object) => void} options.tell   发事件
+   */
+  constructor({ cache, clientId, online, local = false, tell = () => {}, files = pictureFiles, send = fetch.bind(globalThis) }) {
+    Object.assign(this, { cache, clientId, online, local, tell, files, send });
+    this.waiting = new Map(); // 名字 → {src, blob, tries}：还没传上去的，按放的先后
+    this.busy = false;
+    this.timer = 0;
+    this.linked = false;
+  }
+
+  /**
+   * 收下用户选的一张（Blob、File），返回 ``{src, width, height}``，交给 pictures.js 的 newPicture。
+   * 不能用的抛 PictureError。认识的格式断线时也能放；别的（HEIC）要连着，等服务端转换好。
+   */
+  async add(blob) {
+    if (!blob.size) throw new PictureError("图片是空的");
+    if (blob.size > MAX_BYTES) throw new PictureError(`图片太大，最多 ${MAX_BYTES >> 20} MB`);
+    const data = await blob.arrayBuffer();
+    const bytes = new Uint8Array(data);
+    if (!sureOf(bytes)) return this._addThroughServer(blob);
+    const src = (await sha256(bytes)).slice(0, 40);
+    const size = await this.files.keepLocal(src, blob);
+    if (!size) throw new PictureError("无法打开这张图片，可能已损坏");
+    if (Math.max(size.width, size.height) > MAX_SIDE || size.width * size.height > MAX_PIXELS) {
+      throw new PictureError(`图片太大，最多 ${MAX_PIXELS / 10000} 万像素`);
+    }
+    if (!this.local) {
+      const kept = await this.cache.keep(KEY + src, { type: blob.type, data, at: Date.now() });
+      if (!kept) reportError("picture-upload.add 图片记不进这台设备，传上去之前关掉页面就没了", { src, bytes: blob.size });
+      this.waiting.set(src, { src, blob, tries: 0 });
+      this.pump();
+    }
+    return { src, ...size };
+  }
+
+  async _addThroughServer(blob) {
+    if (this.local) throw new PictureError("不支持这种图片");
+    if (!this.online()) throw new PictureError("这种图片要连上电脑才能放");
+    let answer = null;
+    try {
+      answer = await this._post(blob, "");
+    } catch (err) {
+      console.warn("picture-upload._addThroughServer 没传上去", err);
+      throw new PictureError("图片没有传上去，请重试");
+    }
+    if (!answer.ok) throw new PictureError((await answer.text()) || "图片没有传上去，请重试");
+    return answer.json();
+  }
+
+  /** 页面打开时：上次没传完的接着传，图也先就地画出来。 */
+  async restore() {
+    if (this.local) return;
+    for (const key of await this.cache.keys(KEY)) {
+      const src = key.slice(KEY.length);
+      if (this.waiting.has(src)) continue;
+      const kept = await this.cache.get(key);
+      if (!kept || !kept.data) continue;
+      const blob = new Blob([kept.data], { type: kept.type });
+      this.waiting.set(src, { src, blob, tries: 0 });
+      await this.files.keepLocal(src, blob);
+    }
+    this.pump();
+  }
+
+  /** 连上、断开时告诉这里：刚连上就马上再试，不等上次定的时间。 */
+  link(on) {
+    if (on === this.linked) return;
+    this.linked = on;
+    if (!on) return;
+    for (const item of this.waiting.values()) item.tries = 0;
+    this.pump();
+  }
+
+  /** 一张一张传：局域网上一张几 MB 不到一秒，同时传会和笔迹抢。 */
+  async pump() {
+    clearTimeout(this.timer);
+    if (this.busy || !this.waiting.size || !this.online()) return;
+    this.busy = true;
+    const [item] = this.waiting.values();
+    const settled = await this._upload(item);
+    this.busy = false;
+    if (settled) {
+      this.waiting.delete(item.src);
+      this.pump();
+      return;
+    }
+    // 排到最后：一张传不上去，不挡住后面的
+    item.tries += 1;
+    this.waiting.delete(item.src);
+    this.waiting.set(item.src, item);
+    this.timer = setTimeout(() => this.pump(), Math.min(RETRY_MAX_MS, RETRY_MS * 2 ** (item.tries - 1)));
+  }
+
+  /** 传一张。返回 true 表示有了结果（收下了，或者说了不收），本机那份删掉。 */
+  async _upload({ src, blob, tries }) {
+    let answer = null;
+    let reason = "";
+    try {
+      answer = await this._post(blob, src);
+      if (answer.status === 422) reason = await answer.text();
+    } catch (err) {
+      console.warn(`picture-upload 图片 ${src} 没传上去，之后再试`, err);
+      return false;
+    }
+    if (answer.ok) {
+      await this.cache.remove(KEY + src);
+      this.files.releaseLocal(src, LEVELS[1]);
+      return true;
+    }
+    // 422 是服务端看过内容、说这张用不了；413 是太大。别的（还没认出这条连接、磁盘满、没传完整）再试
+    if (answer.status !== 422 && answer.status !== 413) {
+      if (tries === 2) reportError("picture-upload 图片一直传不上去", { src, status: answer.status, bytes: blob.size });
+      return false;
+    }
+    reportError("picture-upload 服务端不收这张图片", { src, status: answer.status, reason, bytes: blob.size });
+    await this.cache.remove(KEY + src);
+    this.tell({ src, state: "refused", reason: reason || "图片太大" });
+    return true;
+  }
+
+  async _post(blob, src) {
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), STALLED_MS);
+    const query = `client=${encodeURIComponent(this.clientId)}${src ? `&src=${src}` : ""}`;
+    try {
+      return await this.send(`${this.files.base.replace(/\/$/, "")}?${query}`, { method: "POST", body: blob, signal: abort.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  close() {
+    clearTimeout(this.timer);
+    this.waiting.clear();
+  }
+}

@@ -4,6 +4,9 @@
 // live：正在书写的笔画（本机的和对端的）。每帧清空重画，保证落笔即见。
 
 import { ImageLayers, layerBox } from "./layers.js";
+import { pictureFiles } from "./picture-files.js";
+import { isPicture, pictureScale } from "./pictures.js";
+import { drawUnder, sheetAt, splitUnder } from "./underlay.js";
 import { addMaskPath, drawStroke, inkBlend, maskBounds, strokeBBox } from "./stroke.js";
 import { kindOf } from "./kinds.js";
 import { TAU } from "./util.js";
@@ -108,19 +111,17 @@ function paperUnder(state) {
   const dark = /^#[0-9a-f]{6}$/i.test(paper) && 0.299 * channel(1) + 0.587 * channel(3) + 0.114 * channel(5) < 128;
   const sheets = dark ? state.layers.filter((layer) => layer.sheet) : [];
   if (!sheets.length) return () => dark;
+  const boxes = sheets.map((sheet) => layerBox(sheet));
   return (stroke) => {
     if (stroke.tool !== "highlighter") return false;
     const box = strokeBBox(stroke);
-    const y = (box.y0 + box.y1) / 2;
-    let best = sheets[0];
-    let nearest = Infinity;
-    for (const sheet of sheets) {
-      const { y: top, h } = layerBox(sheet);
-      const away = Math.max(top - y, y - top - h, 0);
-      if (away < nearest) [best, nearest] = [sheet, away];
-    }
-    return !best.src;
+    return !sheets[sheetAt(boxes, (box.y0 + box.y1) / 2)].src;
   };
+}
+
+/** 各页的位置，没有分页是空的。 */
+function sheetBoxes(layers) {
+  return layers.filter((layer) => layer.sheet).map((layer) => layerBox(layer));
 }
 
 /** 两个包围盒有没有交叠。 */
@@ -129,7 +130,7 @@ function overlaps(a, b) {
 }
 
 /**
- * 按层叠顺序画一批笔画，并把被橡皮啃掉的地方用背景补回去。
+ * 按层叠顺序画一批笔画（不含笔迹下面的图片，那些算背景，见 underlay.js），并把被橡皮啃掉的地方用背景补回去。
  *
  * 为什么是「把背景画回去」而不是「从墨迹里减掉」：减掉一组互相重叠的胶囊做不到。
  * even-odd 算的是对称差不是并集，而一次拖动里相邻两段胶囊在共用的那个圆端点处
@@ -228,6 +229,9 @@ export class Renderer {
     });
     this.imagesDirty = false;
     this.plannedAt = 0;
+    // 刚能画、或者换成更清楚的图片（笔迹下面那种，不是图片层），等手停了重画它占的地方
+    this.arrived = new Set();
+    this.unlisten = pictureFiles.listen((src) => this.arrived.add(src));
     // 屏幕上的每一层现在画的是多宽的图（0：还没有图）。补边补出来的几条不一样时记最糊的
     this.painted = new Map();
     this.resize();
@@ -246,6 +250,11 @@ export class Renderer {
     this.fullDirty = true;
     this.drawn = null;
     this.setOffset(null);
+  }
+
+  /** 不用这块画布了：图片到了不再通知它。 */
+  close() {
+    this.unlisten();
   }
 
   /** 用 CSS 把底层画布挪到位（拖动中，见 followView）；null 是放回原处。 */
@@ -443,6 +452,15 @@ export class Renderer {
     this.imagesDirty = waiting;
   }
 
+  /** 图片到了：只重画它们占的地方。和页图一样，手没停时不为它重画。 */
+  paintPictures(now) {
+    if (!this.arrived.size || this.moving(now) || this.offset) return;
+    for (const stroke of this.fullDirty ? [] : this.state.strokes) {
+      if (isPicture(stroke) && this.arrived.has(stroke.src)) this.requestRect(...strokeRect(stroke));
+    }
+    this.arrived.clear();
+  }
+
   /** 这一页（或它落在 clipRect 里的那一条）刚画上了 ``width`` 宽的图。 */
   notePainted(index, width, left, top, right, bottom) {
     const clip = this.clipRect;
@@ -603,10 +621,24 @@ export class Renderer {
       const bbox = strokeBBox(stroke);
       return overlaps(bbox, view);
     });
-    paintStrokes(ctx, visible, (target) => this.drawBackground(target), paperUnder(this.state));
+    this.paintContents(ctx, visible, view);
     if (clipped) ctx.restore();
     this.drawForeground(ctx);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
+  }
+
+  /** 图片，然后是笔迹和文字。``strokes`` 按写的先后；``area`` 是要画的那一块（白板坐标）。 */
+  paintContents(ctx, strokes, area) {
+    const [under, rest] = splitUnder(strokes);
+    const sheets = under.length ? sheetBoxes(this.state.layers) : [];
+    drawUnder(ctx, under, sheets, area);
+    const background = (target) => {
+      this.drawBackground(target);
+      if (!under.length) return;
+      this._applyTransform(target);
+      drawUnder(target, under, sheets, area);
+    };
+    paintStrokes(ctx, rest, background, paperUnder(this.state));
   }
 
   /** 只重画脏矩形那一块：背景和落在里面的笔画，都夹在这块里画。 */
@@ -660,7 +692,7 @@ export class Renderer {
     });
     // near() 按格子一格格找，出来的先后和层叠无关；后写的要画在上面
     inside.sort((a, b) => a.n - b.n);
-    paintStrokes(ctx, inside, (target) => this.drawBackground(target), paperUnder(this.state));
+    this.paintContents(ctx, inside, box);
     if (clipped) ctx.restore();
     this.drawForeground(ctx);
   }
@@ -668,8 +700,9 @@ export class Renderer {
   /** 增量画一条已提交的笔画，避免整屏重绘。 */
   drawCommitted(stroke) {
     if (this.fullDirty || this.hidden.has(stroke.id)) return;
-    // 画布正被 CSS 挪着，上面的内容是按旧视野画的：记成脏块，下一帧落实挪动后再画
-    if (this.offset) {
+    // 画布正被 CSS 挪着，上面的内容是按旧视野画的：记成脏块，下一帧落实挪动后再画。画在笔迹下面的也不能
+    // 直接往上叠
+    if (this.offset || kindOf(stroke).under) {
       this.requestRect(...strokeRect(stroke));
       return;
     }
@@ -766,6 +799,7 @@ export class Renderer {
     const clipped = this.clipToPage(ctx);
     this._applyTransform(ctx);
     for (const stroke of this.liveStrokes.values()) {
+      if (kindOf(stroke).under) continue; // 这张画布在笔迹上面，画上去就盖住字了：要动就改 state 里的那一份
       // 这张画布上没有别的墨，和底下的字混色归 blendLive 管。这里用 darken 结果一样，但 iPad 上每层
       // 要多花一毫秒，来回涂上几秒就跟不上笔
       if (stroke.p.length >= 3) drawStroke(ctx, stroke, "source-over");
@@ -901,6 +935,7 @@ export class Renderer {
   paintFrame() {
     const now = performance.now();
     this.paintImages(now);
+    this.paintPictures(now);
     if (this.viewDirty) {
       this.viewDirty = false;
       this.movedAt = now;
@@ -931,10 +966,19 @@ export class Renderer {
   }
 
   /**
+   * ``renderToCanvas`` 之前等图片到齐，最多等 ``timeout`` 毫秒。``scale``：打算画多大，和 renderToCanvas 的一样。
+   */
+  static picturesReady(state, { scale = 1, timeout = 3000 } = {}) {
+    const shown = state.strokes.filter(isPicture);
+    const pixels = Math.max(0, ...shown.map((stroke) => pictureScale(stroke) * scale * Math.max(...stroke.size)));
+    return pictureFiles.ready(shown.map((stroke) => stroke.src), pixels, timeout);
+  }
+
+  /**
    * 离屏导出：把指定的世界矩形渲染成一张 canvas。
    *
    * ``background``：画纸张和背景纹理；``images``：与 ``meta.layers`` 一一对应的已加载图片
-   * （省略时不画图片层）。
+   * （省略时不画图片层）。贴在白板上的图片用手上有的，没有的画灰框：先等 ``picturesReady``。
    */
   static renderToCanvas(state, { scale = 1, background = true, bounds, images = null } = {}) {
     const area = bounds || { x0: 0, y0: 0, x1: 1, y1: 1 };
@@ -954,6 +998,8 @@ export class Renderer {
         target.drawImage(images[index], box.x, box.y, box.w, box.h);
       });
     };
+    const [under, rest] = splitUnder(state.strokes);
+    const sheets = sheetBoxes(layers);
     const paint = (target) => {
       target.save();
       target.setTransform(1, 0, 0, 1, 0, 0);
@@ -980,11 +1026,12 @@ export class Renderer {
       }
       target.setTransform(scale, 0, 0, scale, -area.x0 * scale, -area.y0 * scale);
       drawLayers(target, false);
+      drawUnder(target, under, sheets, area);
       target.restore();
     };
     paint(ctx);
     ctx.setTransform(scale, 0, 0, scale, -area.x0 * scale, -area.y0 * scale);
-    paintStrokes(ctx, state.strokes, paint, paperUnder(state));
+    paintStrokes(ctx, rest, paint, paperUnder(state));
     drawLayers(ctx, true);
     return canvas;
   }

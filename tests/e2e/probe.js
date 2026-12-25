@@ -373,6 +373,25 @@
   /** 往板上加这几笔，照常发给别的设备：造出界面上写不出来的笔画（旧数据、别的程序写的）。 */
   const addStrokes = (list) => whiteboard.insertStrokes(copy(list));
 
+  /**
+   * 放一张图片（``data`` 是文件的 base64），和界面上粘贴走同一条路：先收下文件，再放到白板上。中间在窗口坐标
+   * (x, y)，宽最多 ``width`` 个屏幕像素。返回它的编号。
+   */
+  async function putPicture(data, x, y, width = Infinity) {
+    const { newPicture } = await import("/inksync/pictures.js");
+    const file = await whiteboard.pictures.add(new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))]));
+    const [cx, cy] = whiteboard.toWorld(x, y);
+    const picture = newPicture(whiteboard.input.newStrokeId(), file, { cx, cy, maxWidth: width / whiteboard.viewport.scale });
+    whiteboard.insertStrokes([picture]);
+    return picture.id;
+  }
+
+  /** 改一张图片：``how`` 是 pictures.js 里的函数（dragEdge、turnPicture……），后面是它的参数。 */
+  async function editPicture(id, how, ...args) {
+    const actions = await import("/inksync/pictures.js");
+    whiteboard.updateStrokes([actions[how](whiteboard.state.byId.get(id), ...args)]);
+  }
+
   /** 按编号删掉几笔。 */
   const removeStrokes = (ids) => whiteboard.deleteStrokes(ids);
 
@@ -711,7 +730,7 @@
     ...{ online, offline, joined, allSent, unsentTexts, savedHeld, savedUnsent, savedStrokes, closeStore, viewerStatus, received, stayLocal, delayAcks },
     ...{ loseConnection, cutOff, reconnect, askAgain, loseReceipts, holdReceipts, deliverHeld, receiptsHeld, watchLive, liveBoards, breakNext, breakHeld, messagesHeld },
     ...{ board, setPaper, pageCount, inkPages, toldBoard, openBoard, chooseBoard, purgeBoard, boards, folders },
-    ...{ strokes, strokeFields, sheets, strokeCount, strokePlaces, strokeStart, putStrokes, addStrokes, removeStrokes, shiftStrokes, recolor, undo, redo, clearBoard },
+    ...{ strokes, strokeFields, sheets, strokeCount, strokePlaces, strokeStart, putStrokes, addStrokes, putPicture, editPicture, removeStrokes, shiftStrokes, recolor, undo, redo, clearBoard },
     ...{ band, mask, maskChains, maskSizes, raster, render },
     ...{ textBoxes, changeTexts, holdTyping, watchSync, textsOnSync },
     ...{ texts, textRows, textOnScreen, watchTexts, textsSeen, bodySizesKnown, nearbyTextKnown, hideTexts, missingTexts },

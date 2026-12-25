@@ -103,3 +103,9 @@
   撤销的测试都要加 `@pytest.mark.webkit`，只跑 Chromium 看不出来。
 - **重新选光标会丢掉「接着打粗体」**，浏览器把它记在光标上：挪过光标以后用 `keepBold` 放回去。
 - **粘贴以后浏览器会另起 `<div>`**：在编辑器里定位要照 `readEditor` 的数法，不能只数 `\n`。
+- **Pillow 的 `formats` 不认 `MPO`**：手机拍的带附图的 JPEG 打开后叫 MPO，但登记的名字只有 `JPEG`，把 `MPO` 写进
+  `Image.open(formats=…)` 会让所有格式都抛 `KeyError`。
+- **图片总在笔迹下面，次序只在两个地方定**：页面 `web/underlay.js`、导出 `contentkinds.layered`。新写一处画笔画的代码，
+  要从这两个里走；橡皮擦掉笔迹后补的背景也包括图片。
+- **空白的文档页是另做一份 PDF 再拼进来的**：放在里面的图片每页各一份。要全文件只放一份的，拼好以后再登记
+  （`docs.export_pdf` 里的 `picturepdf.objects_of`）。

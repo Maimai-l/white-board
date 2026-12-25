@@ -89,3 +89,12 @@
 ## 进展
 
 - 2026-12-23：设计稿和用户改了几轮，定稿。
+- 2026-12-25：第 1 步（图片这种内容的数据、文件、同步、画、导出，没有界面）做完，分支 `claude/picture-kind`。
+  字段、文件和去留的规则写在 docs/format.zh-CN.md「图片」，接口在 docs/protocol.zh-CN.md。做界面时用的：
+  - 放一张：`await pad.pictures.add(blob)` 给出 `{src, width, height}`，交给 `web/pictures.js` 的 `newPicture`，
+    再 `pad.insertStrokes([…])`。不能用的抛 `PictureError`，`message` 能直接给用户看；事件 `picture`
+    （`state: "refused"`）是放上去以后服务端才说不收的。
+  - 改一张：`dragCorner`、`dragEdge`、`turnPicture`、`cropPicture`、`slidePicture`，都从手势开始时的那一份算，
+    结果交给 `pad.updateStrokes`。裁剪时整张图在哪用 `wholePicture`。
+  - 「中心不能离开页面」「拖过页缝归下一页」由界面管；哪一页用 `web/underlay.js` 的 `sheetAt`。
+  - 分组、锁定的字段登记在 `kinds.js` 和 `models.py` 的 `COMMON`。

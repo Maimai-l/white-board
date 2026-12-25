@@ -276,6 +276,7 @@ Server to following connections:
 | `perms` | `perms` | The permission list after a change; see [The whiteboard app's permissions](#the-whiteboard-apps-permissions). |
 | `devices` | `devices` | The device list changed: a device connected or left, or reported a new view. See [Connected devices](#connected-devices). |
 | `feedback` | `id`, `state`; on this Mac also `title`, `source`, `submitted_at` | The state of a feedback report changed; see [Feedback](#feedback). |
+| `picture` | `src` | The file of a picture has been stored: pages that already have the content and show a grey box fetch it again at once. See [format.md](format.md#picture-files). |
 | `feedback-login` | `ok` | The GitHub login started from this Mac finished. Sent only to pages on this Mac. |
 
 Without `manage`, a connection sees only its own board in `boards`, and `folders` is empty.
@@ -576,6 +577,8 @@ The role (`mac` or `ipad`) selects the interface layout.
 | POST | `/api/doc/stage/{stage}` | `manage` | Create a document board from chosen pages of a staged PDF |
 | DELETE | `/api/doc/stage/{stage}` | `manage` | Drop a staged PDF (import cancelled) |
 | POST | `/api/board/{board}/pages` | `manage` | Insert or delete a blank page on a document board |
+| POST | `/api/pictures?client=<client id>&src=<name>` | connected device | Upload a picture for a board. Body: the picture file, at most 64 MB |
+| GET | `/api/pictures/{src}?w=<longer side>` | — | A picture scaled down for the screen; the name is derived from the content and cannot be guessed |
 | GET | `/api/apps` | — | `apps` (installed app names), `ipad_home` |
 | GET | `/api/spaces/{app}/boards?offset=&limit=` | `manage` | Boards in an app's space: `boards` (metadata, newest `updated` first) and `total`. `limit` is 1–500, default 100. 404 if the app does not exist. |
 | GET | `/apps/{app}/{path}` | — | Static files of an installed app; a directory returns its `index.html`. See [embed.md](embed.md). |
@@ -607,8 +610,11 @@ A missing permission returns `403`. "This Mac" means that no permission opens th
 | `POST /api/board/{board}/pages` | Body: `{"action": "insert-after" \| "insert-before" \| "delete", "page": <board page index>}`. A blank page takes the size of the page it is inserted next to; `delete` only deletes blank pages and drops their ink. Later strokes move by the page height plus the gap. The board's meta and strokes are replaced with a new `epoch`, so every connection on the board gets `open` with `reply: "switch"` and clears its undo history. `400` for a bad action or page, at the 400-page limit, or on a board that is not a document board. Response: `{"board": <meta>}`. |
 | `GET /api/doc/{board}/{page}` | `w` defaults to 1200 and is clamped to 160–2600. PDF pages and opaque images return JPEG (quality 82); images with transparency return PNG. `v` is the version of the drawing (`DOC_RENDER` in `whiteboard/models.py`) and is not read. `ETag` is `"<board>-<page>-<width>-<version>"`; a matching `If-None-Match` returns `304`. `Cache-Control: private, max-age=31536000, immutable`, because the original never changes and a new version changes the address. `404` if the board is not a document board, the original is missing, or the page is out of range. |
 | `GET /api/export/{board}` | Without `format`: document boards only (`404` otherwise). `Content-Type: application/octet-stream`, `Content-Disposition: attachment; filename*=UTF-8''<name>`, `Cache-Control: no-store`. File name: `<original name>-批注<ext>`. |
+| `POST /api/pictures` | The body is the picture file. `src` is optional: the name computed by the page; if it does not match the received content, the reply is `400` (incomplete). `422` for a picture that cannot be used (unsupported format, damaged, more than 120 million pixels), with a reason in the body that can be shown to the user; `413` above 64 MB; `507` if it cannot be stored. Response: `{"src", "width", "height"}`. The server then sends `picture` to every connection. |
+| `GET /api/pictures/{src}` | `w` is the length of the longer side in pixels, 4096 by default and clamped to 64–4096; never larger than the original. The picture is upright, and an animation is its first frame. PNG if it has transparency, otherwise PNG or JPEG. `Cache-Control: private, max-age=31536000, immutable`. `404` if the file is missing and `422` if it cannot be read, neither of them cached. |
 | `POST /api/recording` | Saved as `recordings/<YYYYmmdd-HHMMSS>[-<name>].json`; `name` keeps letters, digits, `-` and `_`, up to 40 characters. Response: `{"ok": true, "path": ..., "events": <count>}`. |
 
+- Pictures: a page puts the picture on the board first (an `add` operation) and then uploads the file. Both are kept on the device until they arrive, so neither losing the connection nor closing the page loses them, and they are sent after reconnecting. A format whose size the page cannot tell (HEIC) goes the other way round: it is uploaded first, and the page uses `src`, `width` and `height` from the response. Only `422` and `413` mean that the picture is refused; after any other failure the page uploads again later. Uploading twice does no harm.
 - The `src` of page image layers contains `{w}`, and the front end requests only the widths 640, 1024, 1600 and 2400 (see [format.md](format.md#meta-fields)), so the browser cache stays valid for a long time.
 - In messages to pages (`board`, `meta` operations), the server adds `&v=<version>` to the page image addresses of PDF boards, so that every device fetches new images after an update that draws pages differently. The version is not in board files, in the `boards` list or in responses of the HTTP API; the server removes it from `layers` that a client sends. 1.0.x pages build the address themselves, without `v`.
 - At most 2 pages of one original render at the same time (`RENDER_LIMIT`), and at most 4 pages of all originals together (`RENDER_TOTAL`, both in `whiteboard/routes/docs.py`).
@@ -711,6 +717,8 @@ On a large page the background pattern gets coarser so it stays readable: grid l
 #### Board file
 
 `"format": "wbz"` (or `GET ?format=wbz`) returns the board's `.wbz` file unchanged, for example to send a board to the developer. The server first saves the board's unsaved changes (the same save as autosave and quit), so the file holds the board as it is now. A board that could not be read completely and is open read-only is never saved over; the download is the file as it is on disk. The sketch board is not saved and has no file (`404`).
+
+Pictures on the board travel in the file's `pictures` entry; see [format.md](format.md#picture-files). A file without pictures is the same as on disk.
 
 The file of a document board does not contain the original. Opening it elsewhere imports it as a new board only when the original is in a `docs/` folder next to the file or one level up, named `<old board id>.<extension>` (see “Opening files from Finder” in the README).
 

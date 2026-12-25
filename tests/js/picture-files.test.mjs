@@ -1,0 +1,264 @@
+// 图片文件：取哪一档、没取到怎么再试（picture-files.js），和放上去的一张怎么保证传到（picture-upload.js）。
+// 浏览器里的在 tests/e2e/test_pictures.py。
+
+import assert from "node:assert/strict";
+import { mock, test } from "node:test";
+
+import { PictureFiles, levelFor } from "../../packages/inksync/inksync/web/picture-files.js";
+import { PictureUploads } from "../../packages/inksync/inksync/web/picture-upload.js";
+import { sha256 } from "../../packages/inksync/inksync/web/sha256.js";
+
+const settle = async () => {
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+};
+
+/** 假的 <img>：设了 src 就记下来，测试说取到了、取不到。``size`` 是原图多大，服务端按 w 缩小。 */
+function shelf(size = [8000, 6000]) {
+  const asked = [];
+  const image = () => {
+    const img = {
+      naturalWidth: 0,
+      naturalHeight: 0,
+      set src(url) {
+        this.url = url;
+        if (url) asked.push(this);
+      },
+      arrive() {
+        const level = Number(new URL(url(this), "http://x").searchParams.get("w"));
+        const k = Math.min(1, level / Math.max(...size));
+        [this.naturalWidth, this.naturalHeight] = size.map((side) => Math.round(side * k));
+        this.onload();
+      },
+    };
+    return img;
+  };
+  const url = (img) => img.url;
+  return { files: new PictureFiles({ image }), asked, urls: () => asked.map(url) };
+}
+
+test("the size fetched follows the size on the screen, and the best one at hand is shown meanwhile", async () => {
+  const { files, asked, urls } = shelf();
+  assert.deepEqual([1, 640, 700, 2600, 99999].map(levelFor), [640, 640, 1280, 2560, 4096]);
+  const told = [];
+  files.listen((src) => told.push(src));
+  assert.equal(files.get("a", 500), null);
+  assert.equal(files.get("a", 500), null);
+  assert.deepEqual(urls(), ["/api/pictures/a?w=640"], "同一档只要一次");
+  asked[0].arrive();
+  await settle();
+  assert.deepEqual(told, ["a"]);
+  assert.equal(files.get("a", 500), asked[0]);
+  assert.equal(files.get("a", 2000), asked[0], "清楚的到之前先用小的");
+  asked[1].arrive();
+  await settle();
+  assert.equal(files.get("a", 2000), asked[1]);
+  assert.equal(files.get("a", 100), asked[0], "缩小了用小的");
+  assert.equal(asked.length, 2);
+});
+
+test("a picture smaller than the step is not fetched again when it is enlarged", async () => {
+  const { files, asked } = shelf([300, 200]);
+  files.get("a", 100);
+  asked[0].arrive();
+  await settle();
+  assert.equal(files.get("a", 4000), asked[0]);
+  assert.equal(asked.length, 1);
+});
+
+test("a picture that is not there yet is asked for again: when it arrives, after a while, after a reconnection", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const { files, asked, urls } = shelf();
+    files.get("a", 500);
+    asked[0].onerror();
+    files.get("a", 500);
+    assert.equal(asked.length, 1, "不是每一帧都去要");
+    files.arrived("b");
+    assert.equal(asked.length, 1);
+    files.arrived("a");
+    assert.equal(asked.length, 2, "服务端说到了，马上再取");
+    assert.notEqual(urls()[1], urls()[0], "换一个地址，浏览器才不会拿出没取到的那一次");
+    asked[1].onerror();
+    mock.timers.tick(1000);
+    assert.equal(asked.length, 2);
+    mock.timers.tick(5000);
+    assert.equal(asked.length, 3);
+    files.retry(); // 还没有结果的也重新要
+    assert.equal(asked.length, 4);
+    assert.equal(asked[2].url, "");
+    for (let i = 3; i < 40 && asked[i]; i++) {
+      asked[i].onerror();
+      mock.timers.tick(60000);
+    }
+    assert.ok(asked.length <= 13, `文件真的没了，不能一直去要：${asked.length} 次`);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("pictures not seen for a while make room, the ones on the screen stay", async () => {
+  let now = 0;
+  const clock = mock.method(performance, "now", () => now);
+  try {
+    const { files, asked } = shelf([4000, 4000]); // 一张 2560 档的是 25 MB
+    for (let i = 0; i < 8; i++) {
+      now += 10_000;
+      files.get(`p${i}`, 2000);
+      asked[i].arrive();
+      await settle();
+    }
+    const left = [...files.entries.keys()];
+    assert.ok(left.length < 5 && left.includes("p7") && !left.includes("p0"), left.join());
+    for (let i = 10; i < 18; i++) files.get(`p${i}`, 2000);
+    for (let i = 8; i < 16; i++) {
+      asked[i].arrive();
+      await settle();
+    }
+    for (let i = 10; i < 18; i++) assert.ok(files.get(`p${i}`, 2000), "正看着的一张都没扔");
+    assert.equal(asked.length, 16, "扔了又取，取了又扔");
+  } finally {
+    clock.mock.restore();
+  }
+});
+
+test("waiting for pictures ends when they are there or when the time is up", async () => {
+  const { files, asked } = shelf();
+  const whole = files.ready(["a", "b", "a"], 400, Infinity);
+  assert.equal(asked.length, 2);
+  asked[0].arrive();
+  asked[1].arrive();
+  assert.equal(await whole, true);
+  assert.equal(await files.ready(["a"], 400, 1), true);
+  assert.equal(await files.ready(["c"], 400, 1), false);
+});
+
+// ---------------------------------------------------------------- 传上去
+
+const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
+const HEIC = new TextEncoder().encode("\0\0\0\x18ftypheic");
+
+/** 一台设备：``answers`` 是服务端依次怎么答（状态码，或者 "lost" 断了），答完了都是 200。 */
+function device(answers = [], { online = true, room = true, sizes = { width: 40, height: 20 } } = {}) {
+  const log = [];
+  const saved = new Map();
+  const state = { online };
+  const cache = {
+    keep: async (key, value) => (room ? (saved.set(key, value), log.push(`keep ${key.slice(0, 7)}`), true) : false),
+    keys: async (prefix) => [...saved.keys()].filter((key) => key.startsWith(prefix)),
+    get: async (key) => saved.get(key),
+    remove: async (key) => (log.push(`forget ${key.slice(0, 7)}`), saved.delete(key)),
+  };
+  const files = {
+    base: "/api/pictures/",
+    keepLocal: async () => sizes,
+    releaseLocal: async () => log.push("use server copy"),
+  };
+  const send = async (url, { body }) => {
+    const answer = answers.length ? answers.shift() : 200;
+    log.push(`post ${answer}`);
+    send.urls.push(url);
+    if (answer === "lost") throw new TypeError("Failed to fetch");
+    const text = answer === 200 ? JSON.stringify({ src: "f".repeat(40), width: 7, height: 5 }) : `说明 ${answer}`;
+    return { ok: answer === 200, status: answer, text: async () => text, json: async () => JSON.parse(text), size: body.size };
+  };
+  send.urls = [];
+  const told = [];
+  const make = () =>
+    new PictureUploads({ cache, clientId: "me", online: () => state.online, tell: (one) => told.push(one), files, send });
+  return { uploads: make(), make, log, saved, state, send, told };
+}
+
+const quietly = (run) => async () => {
+  const warn = mock.method(console, "warn", () => {}); // 传不上去时记的那一行，这里是故意的
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    await run();
+  } finally {
+    mock.timers.reset();
+    warn.mock.restore();
+  }
+};
+
+test("a picture is written down before it is sent and forgotten only when the server has it", quietly(async () => {
+  const one = device();
+  const file = await one.uploads.add(new Blob([PNG]));
+  await settle();
+  assert.deepEqual(file, { src: (await sha256(PNG)).slice(0, 40), width: 40, height: 20 });
+  assert.deepEqual(one.log, [`keep pic:${file.src.slice(0, 3)}`, "post 200", `forget pic:${file.src.slice(0, 3)}`, "use server copy"]);
+  assert.equal(one.send.urls[0], `/api/pictures?client=me&src=${file.src}`);
+}));
+
+test("a picture put down offline is sent after the connection returns, even by the next page", quietly(async () => {
+  const one = device([], { online: false });
+  await one.uploads.add(new Blob([PNG]));
+  await settle();
+  assert.equal(one.saved.size, 1);
+  assert.equal(one.send.urls.length, 0);
+  one.uploads.close();
+  const next = one.make();
+  await next.restore();
+  await settle();
+  assert.equal(one.send.urls.length, 0);
+  one.state.online = true;
+  next.link(true);
+  await settle();
+  assert.equal(one.send.urls.length, 1);
+  assert.equal(one.saved.size, 0);
+}));
+
+test("whatever goes wrong on the way is tried again and the copy stays", quietly(async () => {
+  const wrong = ["lost", 400, 403, 404, 500, 507];
+  const one = device([...wrong]);
+  await one.uploads.add(new Blob([PNG]));
+  for (let i = 1; i <= wrong.length; i++) {
+    await settle();
+    assert.equal(one.send.urls.length, i);
+    assert.equal(one.saved.size, 1, `答 ${wrong[i - 1]} 时本机那份没了`);
+    mock.timers.tick(60000);
+  }
+  await settle();
+  assert.equal(one.send.urls.length, wrong.length + 1);
+  assert.equal(one.saved.size, 0);
+  assert.deepEqual(one.told, []);
+}));
+
+test("a picture the server will not take is not sent for ever, and the page is told why", quietly(async () => {
+  const one = device([422]);
+  const { src } = await one.uploads.add(new Blob([PNG]));
+  await settle();
+  mock.timers.tick(600000);
+  await settle();
+  assert.equal(one.send.urls.length, 1);
+  assert.deepEqual(one.told, [{ src, state: "refused", reason: "说明 422" }]);
+}));
+
+test("one picture that does not get through does not hold up the next", quietly(async () => {
+  const one = device([500]);
+  await one.uploads.add(new Blob([PNG]));
+  await one.uploads.add(new Blob([PNG, "2"]));
+  await settle();
+  mock.timers.tick(2000);
+  await settle();
+  assert.equal(one.saved.size, 0);
+  assert.equal(one.send.urls.length, 3);
+}));
+
+test("a kind the page cannot measure goes through the server first", quietly(async () => {
+  const one = device();
+  assert.deepEqual(await one.uploads.add(new Blob([HEIC])), { src: "f".repeat(40), width: 7, height: 5 });
+  assert.equal(one.send.urls[0], "/api/pictures?client=me");
+  one.state.online = false;
+  await assert.rejects(one.uploads.add(new Blob([HEIC])), /连上电脑/);
+  const other = device([422]);
+  await assert.rejects(other.uploads.add(new Blob([HEIC])), /说明 422/);
+}));
+
+test("what cannot be used is refused before anything is put on the board", quietly(async () => {
+  await assert.rejects(device().uploads.add(new Blob([])), /空的/);
+  await assert.rejects(device([], { sizes: null }).uploads.add(new Blob([PNG])), /无法打开/);
+  await assert.rejects(device([], { sizes: { width: 20000, height: 20000 } }).uploads.add(new Blob([PNG])), /图片太大/);
+  const one = device([], { sizes: null });
+  await assert.rejects(one.uploads.add(new Blob([PNG])));
+  assert.deepEqual([one.saved.size, one.send.urls.length], [0, 0]);
+}));

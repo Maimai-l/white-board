@@ -615,8 +615,8 @@ export function inkBox(stroke) {
  * 画一笔。遮罩不在这里处理——擦掉的地方由 renderer.js 在这一笔画完之后
  * 把背景重新画回去，见 paintStrokes。``blend``：荧光笔怎么混色，见 inkBlend。
  */
-export function drawStroke(ctx, stroke, blend = "darken") {
-  kindOf(stroke).draw(ctx, stroke, blend);
+export function drawStroke(ctx, stroke, blend = "darken", area = null) {
+  kindOf(stroke).draw(ctx, stroke, blend, area);
 }
 
 /** 画一笔笔迹。 */

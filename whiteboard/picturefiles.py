@@ -49,6 +49,10 @@ FRESH_SECONDS = 7 * 86400.0
 _NAMES = re.compile(rb'"([0-9a-f]{40})'), re.compile(rb"picture-([0-9a-f]{40})")
 
 
+class Incomplete(DocError):
+    """只到了一半，或者路上坏了：再传一次就好，和用不了的图片不是一回事。"""
+
+
 def name_of(body: bytes) -> str:
     """图片文件的名字，页面 picture-files.js 也这样算。"""
     return hashlib.sha256(body).hexdigest()[:40]
@@ -112,7 +116,7 @@ class PictureFiles:
         if not body:
             raise DocError("图片是空的")
         if expected and expected != name_of(body):
-            raise DocError("图片没有传完整")
+            raise Incomplete("图片没有传完整")
         kind = kind_of(body)
         if kind == "HEIC":
             body = _from_heic(body)

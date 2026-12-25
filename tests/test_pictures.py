@@ -400,7 +400,7 @@ def test_uploading_and_showing_a_picture(tmp_path):
         for bad, status in ((f"{src}?w=x", 400), ("..%2F..%2Fspace.json", 404), (src.upper(), 404), (src[:-1], 404)):
             assert (await client.get(f"/api/pictures/{bad}")).status == status, bad
         half = await client.post(f"/api/pictures?src={src}", data=body[:50])
-        assert half.status == 422 and await half.text() == "图片没有传完整"
+        assert half.status == 400 and await half.text() == "图片没有传完整"
 
     served(tmp_path, go)
 

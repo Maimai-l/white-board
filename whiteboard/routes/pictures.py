@@ -21,7 +21,7 @@ async def handle_picture_upload(request: web.Request) -> web.Response:
     """``POST /api/pictures?client=…&src=…``：请求体就是图片文件，答复 ``{src, width, height}``。
 
     打开着白板的设备都能传：能写字就能贴图。同一张再传一次没有影响，断线重连后页面照样补传。
-    存好之后告诉所有连着的页面，先收到内容、还在画灰框的马上换上。
+    422 是这张图用不了，不用再传；400 是没传完整，再传一次。存好之后告诉所有连着的页面，先收到内容、还在画灰框的马上换上。
     """
     require_connected(request)
     hub: Hub = request.app[HUB_KEY]
@@ -29,6 +29,9 @@ async def handle_picture_upload(request: web.Request) -> web.Response:
     try:
         async with request.app[SLOTS_KEY]:
             done = await asyncio.to_thread(hub.store.pictures.add, body, request.query.get("src", ""))
+    except picturefiles.Incomplete as exc:
+        log.warning("server.handle_picture_upload：%s（%d 字节），等页面再传", exc, len(body))
+        raise web.HTTPBadRequest(text=str(exc)) from exc
     except DocError as exc:
         log.warning("server.handle_picture_upload：不收这张图片（%d 字节）：%s", len(body), exc)
         raise web.HTTPUnprocessableEntity(text=str(exc)) from exc
