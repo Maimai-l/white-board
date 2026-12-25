@@ -101,9 +101,7 @@ static float inked(float4 coverage, float4 layers, float alpha) {
   return 1 - left.x * left.y * left.z * left.w;
 }
 
-static float4 darker(float4 under, float3 ink, float a) {
-  return float4(under.rgb - a * max(under.rgb - ink * under.a, 0.0), under.a);
-}
+static float3 darker(float3 under, float3 ink, float a) { return under - a * max(under - ink, 0.0); }
 
 struct TileOut { float4 ink [[color(0)]]; float4 shine [[color(1)]]; };
 
@@ -113,10 +111,12 @@ fragment TileOut highlightFragment(QuadOut in [[stage_in]], constant QuadArgs &q
                                    texture2d<float, access::read> shine [[texture(2)]]) {
   uint2 at = uint2(in.position.xy);
   float a = inked(coverage.read(at), q.channel, q.color.a);
-  float4 before = shine.read(at);
+  float4 before = shine.read(at), over = ink.read(at);
   TileOut out;
-  out.ink = darker(ink.read(at), q.color.rgb, a);
-  out.shine = float4(before.rgb - a * max(before.rgb - q.color.rgb, 0.0), before.a * (1 - a));
+  out.shine = float4(darker(before.rgb, q.color.rgb, a), before.a * (1 - a));
+  // 笔迹边缘是半透明的：先和底下合起来再涂，涂完减去底下的那一份。贴上去时在白底上正好还原
+  float3 whole = darker(over.rgb + (1 - over.a) * before.rgb, q.color.rgb, a);
+  out.ink = float4(max(whole - (1 - over.a) * out.shine.rgb, 0.0), over.a);
   return out;
 }
 
@@ -137,7 +137,7 @@ fragment float4 darkenFragment(QuadOut in [[stage_in]], constant QuadArgs &q [[b
                                texture2d<float, access::read> left [[texture(0)]],
                                texture2d<float, access::read> under [[texture(1)]]) {
   float a = 1 - left.read(uint2(in.position.xy - q.origin)).r;
-  return darker(under.read(uint2(in.position.xy)), q.color.rgb, a);
+  return float4(darker(under.read(uint2(in.position.xy)).rgb, q.color.rgb, a), 1);
 }
 
 // ---------------------------------------------------------------- 底色、页、图片、格线
