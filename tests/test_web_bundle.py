@@ -489,7 +489,10 @@ def test_a_made_up_page_changes_nothing(start, tmp_path, lan):
         for report in ({"page": {"up": True}}, {**BROKEN, "kind": "mac"}, {"idle": 1e9, "stuck": 1e9, "waited": 1e9}):
             say(server, fake, address, **report)
             age(server)
-            assert say(server, fake, address, **report) == "go"
+            # 应用重启以前打开的页面也是这样：起来了就不用再报，不能一直报下去
+            assert say(server, fake, address, **report) == (
+                "stop" if "page" in report and "up" in report["page"] else "go"
+            )
     assert title(server) == "第一版" and server.unopened_interface == 1 and not asked
 
 

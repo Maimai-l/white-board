@@ -316,10 +316,11 @@ class Watch:
             return "reload"  # 已经换成别的了
         if bundle is None:
             return "stop"
-        if page is None:
-            return "go"
         said = report.get("page") if isinstance(report.get("page"), dict) else {}
-        if said.get("up") is True:
+        up = said.get("up") is True
+        if page is None:
+            return "stop" if up else "go"  # 编号不是现在这个服务端给的（应用重启过，或者是编的）：不算数
+        if up:
             if page.window:
                 await files.opened(bundle.patch)
             return "stop"
