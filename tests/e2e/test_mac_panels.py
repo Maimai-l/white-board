@@ -277,14 +277,25 @@ def test_the_page_a_device_is_on_sits_under_its_name(browser, server):
     assert place.evaluate("(n) => getComputedStyle(n).fontSize") == "11px"
 
 
+# 从现在起，拷贝按钮上写过什么、出过什么消息，都按先后记在 window.copySaid 里
+COPY_SAYS = """() => {
+  const now = () => [...document.querySelectorAll('.panel-connect .boxed button, .notice')].map((node) => node.textContent).join(' ');
+  window.copySaid = [now()];
+  new MutationObserver(() => { if (now() !== copySaid.at(-1)) copySaid.push(now()); })
+    .observe(document.body, { subtree: true, childList: true, characterData: true });
+}"""
+
+
 def test_the_copy_button_offers_to_copy_again(browser, server):
+    """「已拷贝」只写 1.4 秒，点完再去等，机器忙时就错过了：点之前就开始记。"""
     mac = native_mac(browser, server.port)
     mac.context.grant_permissions(["clipboard-read", "clipboard-write"])
     panel = open_devices(mac)
+    mac.evaluate(COPY_SAYS)
     panel.locator('button:text-is("拷贝")').click()
-    panel.locator('button:text-is("已拷贝")').wait_for()
+    mac.wait_for_function("() => copySaid.length > 2 || copySaid.some((said) => said.includes('无法'))")
+    assert mac.evaluate("() => copySaid") == ["拷贝", "已拷贝", "拷贝"]
     assert mac.evaluate("() => navigator.clipboard.readText()") == f"http://127.0.0.1:{server.port}/"
-    panel.locator('button:text-is("拷贝")').wait_for(timeout=4000)
 
 
 def test_the_install_code_stays_when_a_device_connects(browser, server):
