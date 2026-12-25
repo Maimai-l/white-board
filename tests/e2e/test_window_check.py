@@ -30,7 +30,7 @@ def test_a_window_that_knows_it_is_the_mac_app_passes(browser, server):
 
 
 def test_a_window_that_takes_itself_for_a_browser_is_caught(browser, server, monkeypatch):
-    monkeypatch.setattr(page_module, "LIMIT", 1.5)
+    monkeypatch.setattr(windowcheck, "LIMIT", 1.5)
     page = new_page(browser, viewport=(1200, 800))
     page.goto(f"http://127.0.0.1:{server.port}/?role=mac")
     wait_online(page)

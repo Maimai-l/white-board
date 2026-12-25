@@ -18,6 +18,9 @@ from .page import HAS_BOARDS, Page, PageError
 
 log = logging.getLogger(__name__)
 
+# 白板打开之后每一样最多等几秒：几样都没有时，也要赶在外面的两分钟之前把缺了什么写下来
+LIMIT = 8.0
+
 SECTIONS = ["连接其他设备", "其他设备可以", "存储位置"]
 
 BUTTONS = "[...document.querySelectorAll('#topbar button')].map((b) => b.getAttribute('aria-label') || b.textContent)"
@@ -31,14 +34,14 @@ def look(page: Page, picture: Callable[[str], None]) -> Dict[str, Any]:
     seen: Dict[str, Any] = {}
     problems: List[str] = []
 
-    def expect(name: str, expression: str, needs: str, missing: str) -> None:
+    def expect(name: str, expression: str, needs: str, missing: str, limit: float = LIMIT) -> None:
         try:
-            seen[name] = page.ask(expression, needs)
+            seen[name] = page.ask(expression, needs, limit)
         except PageError as exc:
             log.error("windowcheck.look：%s：%s", missing, exc)
             problems.append(missing)
 
-    expect("board", "true", HAS_BOARDS, "白板没有打开")
+    expect("board", "true", HAS_BOARDS, "白板没有打开", 60.0)
     if problems:
         picture("board")
         return {"ok": False, "problems": problems, "seen": seen}
