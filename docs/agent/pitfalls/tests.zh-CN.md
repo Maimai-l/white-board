@@ -103,3 +103,4 @@
 - **在 Linux 的 Chromium 里真的粘贴要按 `Control+v`**，`Meta+v` 只有页面自己的 keydown 收得到，不会有 `paste` 事件。往系统剪贴板里放图片：
   `grant_permissions(["clipboard-read", "clipboard-write"])` 之后 `navigator.clipboard.write`（`test_place_pictures.py` 的 `copy_outside`）。
   WebKit 不让，那几条只在 Chromium 上跑，别的用例用 `paste_event`。
+- **重放中途被打断，改坏的源码会留在工作区**：`make replay` 停掉或者超时以后先看 `git status`，再接着改。

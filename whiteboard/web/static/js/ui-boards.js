@@ -1182,8 +1182,8 @@ const methods = {
         onFile: (id, folder) => this.dropBoards(id, folder),
         onReorder: (ids) => this.actions.onReorderBoards(ids),
         onRefresh: () => this.fillBoardGrid(),
-        onStill: () => {
-          const box = handle.getBoundingClientRect();
+        // 卡片这时还大一圈、正在落回去，菜单按它停下的位置开
+        onStill: (box) => {
           this.boardMenu(board, { x: box.left + 12, y: box.bottom + 8 }, trash);
         },
       });

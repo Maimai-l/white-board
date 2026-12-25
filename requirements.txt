@@ -8,7 +8,9 @@ pyobjc-framework-Cocoa>=10.0 ; sys_platform == "darwin"
 pyobjc-framework-WebKit>=10.0 ; sys_platform == "darwin"
 certifi
 # 文档板（beta）：读 / 写 PDF、渲染页面、处理图片
-pypdf>=7.0
+# pypdf 有上限：拷页和表单用到它的内部接口（pdfcopy.py 等），7.2 起变了，导出会失败或带出没选的页。
+# 放宽之前先装新版跑 tests/test_export*.py
+pypdf>=7.0,<7.2
 pypdfium2>=4.30
 pillow>=10.0
 # 导出 PDF 时把文字框用到的字从系统字体里截一个子集嵌进去（textpdf.py）

@@ -55,7 +55,8 @@
 /* iPad 上的长按菜单：行高 44 点，字大一号 */
 :root[data-role="ipad"] .menu { min-width: 250px; padding: 0; border-radius: 14px; }
 :root[data-role="ipad"] .menu-item { min-height: 44px; padding: 0 16px; border-radius: 0; font-size: 17px; }
-:root[data-role="ipad"] .menu-item:active { background: var(--fill); }
+:root[data-role="ipad"] .menu-item:active,
+:root[data-role="ipad"] .menu-item.open { background: var(--fill); }
 :root[data-role="ipad"] .menu-sep { height: 7px; margin: 0; background: var(--fill-soft); }
 /* 手指长按出来的（ui-menu.js 的 held）：每项右边一个图标，中间一条细线，按着的地方一个淡蓝的圈（035 的设计稿） */
 .menu-layer.held .menu { min-width: 286px; padding: 0; border-radius: 13px; overflow: hidden; }

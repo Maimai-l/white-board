@@ -131,6 +131,12 @@ checks 总是跑。package 需要 iPad 外壳，所以 package 跑时 ipad 也�
 - e2e 和 webkit 失败时，把当时打开的每个页面截图，作为产物上传。文件名只留字母、数字、`-` 和 `_`。
 - plan 把它的决定（每个 job 跑不跑、为什么）写进摘要，看一眼就知道这次为什么没跑某个 job。
 
+**界面和上一版比**（044）：e2e 把每个菜单、面板、对话框的每个状态画一张图，传成 `screens-1` 到 `-3`，留 30 天。
+合并时 `tools/github/compare-screens.sh` 取这个提交和 `dev` 的两套，`tools/compare_screens.py` 逐张比，相同的变化只列一次，
+新旧并排。变了的每一处要在 PR 正文里写明原因，否则 `merge-pr.sh` 不合并。它不判断对错，只保证没有哪处变化没人看过。
+比较不在 CI 里跑，不拖慢合并和发版。看不出来的：没有摆进截图的状态（`ui_surfaces.json` 只保证每个面板至少摆了一次）、
+真的 Mac 窗口和 iPad 外壳才有的差别、新旧错得一样的地方。
+
 ### 2.5 本地一条命令
 
 `Makefile` 的目标和 CI 的 job 一一对应：`make checks`、`make unit`、`make e2e`、`make webkit`、`make js`、`make inksync`，

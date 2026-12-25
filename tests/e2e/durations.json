@@ -55,6 +55,7 @@
  "test_permissions.py": 4.6,
  "test_picker.py": 32.5,
  "test_pictures.py": 55.0,
+ "test_place_pictures.py": 130.0,
  "test_reconnect.py": 35.0,
  "test_refresh.py": 118.2,
  "test_repaint_order.py": 4.0,

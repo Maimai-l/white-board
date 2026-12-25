@@ -8,7 +8,7 @@ description: >-
 outputs:
   py:
     description: 传给 make 的 PY：在容器里运行的 python
-    value: docker exec -e WB_BROWSER -e WB_SCREENSHOTS playwright /venv/bin/python
+    value: docker exec -e WB_BROWSER -e WB_SCREENSHOTS -e WB_DARK_SHOTS playwright /venv/bin/python
 
 runs:
   using: composite
