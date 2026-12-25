@@ -20,10 +20,11 @@ OTHER = "b" * 40
 class GitHub:
     """假的 gh：按请求的地址回答，记下所有改东西的请求。"""
 
-    def __init__(self, tagged=None, dev="success", tag_runs=0, tags=(), hotfix="none"):
+    def __init__(self, tagged=None, dev="success", tag_runs=0, tags=(), hotfix="none", deployed=None):
         self.tagged, self.tag_runs = tagged, tag_runs
         self.ci = {"dev": dev, "claude/hotfix-1.3.0": hotfix}
         self.tags = list(tags) + (["v1.3.0"] if tagged else [])
+        self.deployed = deployed  # 这个提交以前那次部署的状态
         self.writes = []
 
     def __call__(self, *args):
@@ -38,6 +39,11 @@ class GitHub:
             return json.dumps({"sha": self.tagged})
         if "branch=v1.3.0" in path:
             return json.dumps({"total_count": self.tag_runs})
+        if path.endswith("/deployments/7/statuses?per_page=100"):
+            return json.dumps([{"state": self.deployed}, {"state": "in_progress"}])
+        if "/deployments?" in path:
+            assert f"environment=github-pages&sha={SHA}" in path
+            return json.dumps([{"id": 7, "ref": "dev"}] if self.deployed else [])
         branch, _, rest = path.partition("branch=")[2].partition("&")
         assert rest.startswith(f"head_sha={SHA}"), path
         result = self.ci[branch]  # 问别的分支就是 KeyError
@@ -81,6 +87,15 @@ def test_a_commit_that_is_not_green_on_dev_is_not_tagged(repo, dev, capsys):
     assert release_tag.main(repo, github) == 1
     assert github.writes == []
     assert "::error::" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("state, released", [("success", False), ("inactive", False), ("failure", True)])
+def test_a_commit_whose_update_was_deployed_before_is_not_tagged(repo, state, released, capsys):
+    """1.3.3 和候选 alpha 是同一个提交：Pages 报部署成功，网站没有换，更新没发出去。"""
+    github = GitHub(deployed=state)
+    assert (release_tag.main(repo, github) == 0) is released
+    assert github.writes == ([TAG, START] if released else [])
+    assert ("已经部署过" in capsys.readouterr().out) is not released
 
 
 def test_a_hotfix_tested_on_its_own_branch_is_released(repo):

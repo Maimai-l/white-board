@@ -16,6 +16,7 @@ concurrency:
 permissions:
   contents: write # 打标签
   actions: write # 启动 ci.yml
+  deployments: read # 看这个提交是不是已经部署过
 
 defaults:
   run:

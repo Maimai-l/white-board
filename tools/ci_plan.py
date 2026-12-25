@@ -94,7 +94,7 @@ MESSAGE_RE = re.compile(r"\[ci:\s*([a-z0-9,\s]+)\]", re.I)
 @dataclass
 class Plan:
     jobs: Set[str]
-    publish: str  # alpha | stable | dry-run | none
+    publish: str  # alpha | stable | republish | dry-run | none
     reasons: List[str] = field(default_factory=list)
     # 按改动该跑、却被提交说明里的 [ci: …] 排除掉的 job（只在工作分支上算）：--verify 会因此变红
     left_out: Set[str] = field(default_factory=set)
@@ -157,8 +157,15 @@ def plan(
     changed: Optional[Iterable[str]],
     message: str = "",
     jobs_input: str = "",
+    republish: str = "",
 ) -> Plan:
     """决定跑哪些 job。``changed`` 为 None 表示拿不到改动列表（比如浅克隆里找不到分叉点）。"""
+    if republish.strip():
+        # 那次运行已经过了完整门禁、签好了名，这里只把同样的内容再部署一遍
+        if event != "workflow_dispatch" or ref != "refs/heads/dev" or not re.fullmatch(r"[0-9]+", republish.strip()):
+            raise ValueError("republish 只能在 dev 上手动运行时用，填一次运行的编号")
+        reasons = [f"手动运行：把运行 {republish.strip()} 的更新再部署一遍"]
+        return Plan(jobs=with_implied(set()), publish="republish", reasons=reasons)
     reasons: List[str] = []
     left_out: Set[str] = set()
     is_tag = ref.startswith("refs/tags/v")
@@ -226,7 +233,7 @@ def problems(needs: Mapping[str, Mapping[str, Any]]) -> List[str]:
         elif wanted == "true" and not passed & ({job} | stand_ins.get(job, set())):
             if needs[job]["result"] not in FAILED:
                 found.append(f"{job} 该跑却没跑（{needs[job]['result']}）")
-    if publishing and needs["updates"]["result"] == "skipped":
+    if (publishing or decided.get("publish") == "republish") and needs["updates"]["result"] == "skipped":
         found.append("updates 该发布却没跑（skipped）")
     if publishing and decided.get("channel") == "stable" and needs["release"]["result"] == "skipped":
         found.append("release 该跑却没跑（skipped）")
@@ -356,7 +363,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     else:
         changed = changed_files(event, ref, env.get("BEFORE", ""), env.get("SHA", "HEAD"))
     try:
-        result = plan(event, ref, changed, env.get("MESSAGE", ""), env.get("JOBS_INPUT", ""))
+        result = plan(event, ref, changed, env.get("MESSAGE", ""), env.get("JOBS_INPUT", ""), env.get("REPUBLISH", ""))
     except ValueError as exc:
         print(f"::error::{exc}", file=sys.stderr)
         return 1

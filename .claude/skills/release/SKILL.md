@@ -16,14 +16,15 @@ description: 发正式版（stable）：冻结、重放、审校、在测试机�
 4. **收更新日志。** `make changelog`，再照 `docs/changelog-style.md` 第 6 节的清单通读：重复的合并，
    只在开发中途出现过、上一个正式版没有的 bug 不写进 Fixed。标题改成 `## X.Y.Z (YYYY-MM-DD)`（UTC）。
 5. `README` 两份、`docs/` 的用户文档和实际界面对一遍。
-6. 等 `dev` 最新提交的 CI 全绿，再把 `stable` 快进到它：`git push origin origin/dev:refs/heads/stable`。
+6. 要发的提交不能是发过 alpha 的那个（Pages 对同一个提交只部署一次，设计文档第 3.3 节），第 4 步写日期的提交放在候选之后就行。
+   等 `dev` 最新提交的 CI 全绿，再把 `stable` 快进到它：`git push origin origin/dev:refs/heads/stable`。
    **这一推就是公开发布**：`release-tag.yml` 核对之后打 `vX.Y.Z` 标签，并在标签上启动 `ci.yml` 发布，不用自己推标签。
    云端会话的自动权限检查可能拦下这一推：把别的都做完，最后再发一次这条命令，用户的界面上会出现批准按钮。
    更新日志的日期写实际推的那天（UTC），隔了夜要先改。
    要等很久才能推时，把要发的那个提交留在 `claude/release-X.Y.Z` 上（合进 `dev`，之后从它推 `stable`），`dev` 就能接着合下一版的；
    日期在那个分支上改，改完再合进 `dev`。
    它红了就是核对没过（日志里写着原因），什么都没发；改好后重跑。
-7. **确认发出去了**：标签上的那次运行全绿，GitHub Release 有 `.zip` 和 `.ipa`、说明是这一节，appcast 里有不带
+7. **确认发出去了**（运行全绿还不算，要看线上的 appcast）：标签上的那次运行全绿，GitHub Release 有 `.zip` 和 `.ipa`、说明是这一节，appcast 里有不带
    `sparkle:channel` 的这个版本。在测试 Mac 上从上一个正式版实际更新一次。
 8. `dev` 上把 `whiteboard/__init__.py` 改成下一个版本号，CHANGELOG 加新的 `(unreleased)` 一节。
 9. 需求池和 backlog 里这一版的条目改成「完成」。
