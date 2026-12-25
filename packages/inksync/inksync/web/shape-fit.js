@@ -775,14 +775,12 @@ function extremes({ a, b, r }) {
 }
 
 /** 椭圆的点。``sag``：折线离圆弧最多多远。上下左右四个点连着放三个，和转角一样。 */
-function ellipseOutline(shape, sag, sharp) {
+function ellipseOutline(shape, sag) {
   const step = 2 * Math.acos(1 - sag / max(shape.a, 2 * sag));
   const stops = extremes(shape);
   const out = [];
   stops.forEach((t, i) => {
-    // 平滑会把每个点往里带一点（1:2:1），连放的点不会动：先挪到平滑以后的位置，圆上才没有包
-    const [p, q, s] = [t - step, t, t + step].map((v) => around(shape, v));
-    const stop = sharp ? q : [0, 1].map((k) => (p[k] + 2 * q[k] + s[k]) / 4);
+    const stop = around(shape, t);
     out.push(stop);
     if (i + 1 === stops.length) return;
     if (i) out.push(stop, stop);
@@ -796,13 +794,13 @@ function ellipseOutline(shape, sag, sharp) {
 /**
  * 图形画成一笔的点（``[[x, y], …]``）。边上的点最多隔 ``step``：橡皮按点切断笔画，隔得太远切不准。
  *
- * 转角连着放三个一样的点，圆的上下左右四处也是：画笔的平滑（stroke.js 的 pathOf）就不会把角削掉。
- * ``flat`` 是扁笔尖的荧光笔，封闭图形的每个点都放两个。荧光笔从这些重复的点认出图形，只涂一层、
- * 用圆笔尖，见 stroke.js 的 drawnShape。
+ * 转角连着放三个一样的点，圆的上下左右四处也是；``flat`` 是扁笔尖的荧光笔，封闭图形的每个点都放两个。
+ * stroke.js 的 drawnShape 从这些重复的点认出图形：钢笔、马克笔不再平滑它，角不会被削掉；荧光笔只涂一层、
+ * 用圆笔尖。
  */
 export function outline(shape, { step = 12, flat = false } = {}) {
   const twice = flat && !isOpen(shape);
-  const out = shape.type === "ellipse" ? ellipseOutline(shape, step > 12 ? 0.25 : 0.1, twice) : straightEdges(shape, step);
+  const out = shape.type === "ellipse" ? ellipseOutline(shape, step > 12 ? 0.25 : 0.1) : straightEdges(shape, step);
   if (!twice) return out;
   return out.flatMap((q, i) => (i && i + 1 < out.length && q !== out[i - 1] && q !== out[i + 1] ? [q, q] : [q]));
 }
