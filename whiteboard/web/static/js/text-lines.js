@@ -18,7 +18,7 @@ import { written } from "./text-rules.js";
 
 // 停笔这么久算一次随手写结束（毫秒）。系统在停笔后不到一秒把字送进来
 const HOLD_MS = 1000;
-// 点完、按完这么久以后还突然选中整行的，是系统菜单里的「全选」（毫秒）
+// 点完、按完这么久以后的 selectstart 是系统菜单里的「全选」（毫秒）
 const MENU_MS = 500;
 
 const segmenter = typeof Intl !== "undefined" && Intl.Segmenter ? new Intl.Segmenter() : null;
@@ -53,6 +53,24 @@ function joined(bold) {
   return next;
 }
 
+/** ``{ x, b }`` 里 ``[from, to)`` 换成 ``text``，``bold`` 是换完以后其中粗的几段（从整段的开头数）。 */
+function spliced({ x, b }, from, to, text, bold) {
+  const by = text.length - (to - from);
+  return {
+    x: x.slice(0, from) + text + x.slice(to),
+    b: joined([...slice(b, 0, from), ...bold, ...slice(b, to, x.length, by)]),
+  };
+}
+
+/** ``box`` 的第 ``index`` 段（回车分开的）换成 ``other`` 的第 ``from`` 段。 */
+export function withParagraph(box, index, other, from) {
+  const at = (x, n) => x.split("\n").slice(0, n).join("\n").length + (n ? 1 : 0);
+  const [start, source] = [at(box.x, index), at(other.x, from)];
+  const [was, text] = [box.x.split("\n")[index], other.x.split("\n")[from]];
+  const bold = slice(other.b || [], source, source + text.length, start - source);
+  return spliced({ x: box.x, b: box.b || [] }, start, start + was.length, text, bold);
+}
+
 /** 选中的 ``{ anchor, focus }`` 从哪到哪。 */
 const sorted = (sel) => sel && [Math.min(sel.anchor, sel.focus), Math.max(sel.anchor, sel.focus)];
 
@@ -60,8 +78,8 @@ const keyOf = (text, bold) => `${bold.join()}|${text}`;
 
 export class LineEditor {
   /**
-   * ``host`` 是 text-tool.js 给的几件事：typed 字变了；released 停笔了；remove(name) 删掉选中的（没有就删光标旁边
-   * 一个字，name 是 delete 或 forwardDelete）；selectAll 全选。
+   * ``host`` 是 text-tool.js 给的几件事：typed 停笔了，写的时候没排的字现在排；released 停笔了；
+   * remove(name) 删掉选中的（没有就删光标旁边一个字，name 是 delete 或 forwardDelete）；selectAll 全选。
    */
   constructor(host) {
     this.host = host;
@@ -88,7 +106,6 @@ export class LineEditor {
     this.writing = false; // 笔正在往里写
     this.pending = false; // 写着的字要重新排，等停笔
     this.keyed = false; // 刚按过键：接着进来的字是键盘打的
-    this.collapsed = true; // 上一次看到的选中是一个光标
     this.column = null; // 上下键走过短的行，还回到原来那一列
     this.drag = null; // 鼠标从第几个字拖起
     clearTimeout(this.timer);
@@ -115,6 +132,7 @@ export class LineEditor {
       addEventListener(type, (event) => this.onPointer(event), { capture: true, passive: true });
     }
     document.addEventListener("selectionchange", () => this.onSelection());
+    root.addEventListener("selectstart", () => this.onSelectStart());
   }
 
   // ------------------------------------------------------------------ 和 BoxEditor 一样的方法
@@ -275,9 +293,7 @@ export class LineEditor {
 
   /** ``[from, to)`` 换成 ``text``，``bold`` 是换完以后其中粗的几段。 */
   replace(from, to, text, bold) {
-    const by = text.length - (to - from);
-    this.b = joined([...slice(this.b, 0, from), ...bold, ...slice(this.b, to, this.x.length, by)]);
-    this.x = this.x.slice(0, from) + text + this.x.slice(to);
+    Object.assign(this, spliced(this, from, to, text, bold));
   }
 
   allBold(from, to) {
@@ -410,7 +426,6 @@ export class LineEditor {
       const [start, end] = spotsIn(row.el, spots);
       getSelection().setBaseAndExtent(...start, ...end);
     }
-    this.collapsed = anchor === focus;
     if (this.thick === null || anchor !== focus || document.queryCommandState("bold") === this.thick) return;
     this.own = true;
     document.execCommand("bold");
@@ -500,6 +515,8 @@ export class LineEditor {
     if (type === "pointerdown") this.keyed = false;
     if (pointerType === "pen" && (inside || this.writing)) this.hold();
     if (inside) this.column = null;
+    // 光标本来就在点的地方时，浏览器不会说选中变了。手指点在选中的字上是要出菜单，不算取消
+    if (inside && this.wide && !event.button && (pointerType === "mouse" || getSelection().isCollapsed)) this.narrow();
     if (inside && pointerType === "mouse" && !event.button) this.drag = { anchor: this.at(clientX, clientY), row: this.rowAt(clientY) };
     else if (type !== "pointermove") this.drag = null;
     if (!this.drag || type !== "pointermove") return;
@@ -507,21 +524,28 @@ export class LineEditor {
     if (this.wide || this.rowAt(clientY) !== this.drag.row) this.choose(this.drag.anchor, this.at(clientX, clientY));
   }
 
+  /** 不再选中几行，只算浏览器在这一行里选中的。 */
+  narrow() {
+    this.wide = null;
+    this.marks.textContent = "";
+  }
+
   onSelection() {
-    if (this.hidden || this.composing || this.drag) return;
-    if (this.wide) {
-      if (this.parked(this.wide.row, this.wide.spots)) return;
-      this.wide = null;
-      this.marks.textContent = "";
-    }
-    const now = this.shown();
-    if (!now) return;
-    const { collapsed } = this;
-    this.collapsed = now.anchor === now.focus;
-    // 光标一下变成选中整行，之前没有点、没有按键：点了系统菜单里的「全选」，要的是整段
-    const row = this.rows.find((one) => one.el === document.activeElement);
-    const whole = row && Math.abs(now.anchor - now.focus) === row.end - row.start;
-    if (collapsed && !this.collapsed && whole && performance.now() - this.touched > MENU_MS) this.host.selectAll();
+    if (this.hidden || this.composing || this.drag || !this.wide) return;
+    if (!this.parked(this.wide.row, this.wide.spots)) this.narrow();
+  }
+
+  /**
+   * 系统菜单里的「全选」：浏览器只选中光标那一行，要的是整段。没有点、没有按键就来的 selectstart 只有它：菜单里的
+   * 「选择」、我们自己放光标都没有这个事件（iPadOS 15.5、18.2 上看过）。事件来的时候还没选上，所以等一下再看。
+   */
+  onSelectStart() {
+    if (this.hidden || this.composing || performance.now() - this.touched <= MENU_MS) return;
+    setTimeout(() => {
+      const now = this.hidden ? null : this.shown();
+      const row = this.rows.find((one) => one.el === document.activeElement);
+      if (now && row && now.anchor !== now.focus && Math.abs(now.anchor - now.focus) === row.end - row.start) this.host.selectAll();
+    }, 0);
   }
 
   /** 光标在一行的开头（``by`` 是 -1）、末尾（1）：再往外就是别的行。 */
@@ -543,6 +567,13 @@ export class LineEditor {
 
   /** 牵涉到别的行的键，做完返回 true；在一行里的留给浏览器。 */
   takeKey({ key, shiftKey, altKey, metaKey, ctrlKey }) {
+    if ((key === "Home" || key === "End") && this.wide) {
+      const { anchor, focus } = this.sel;
+      const index = this.ends()[focus < anchor ? 0 : 1];
+      const at = this.rows[index][key === "Home" ? "start" : "end"];
+      this.choose(shiftKey ? anchor : at, at, index);
+      return true;
+    }
     const by = { Backspace: -1, ArrowLeft: -1, ArrowUp: -1, Delete: 1, ArrowRight: 1, ArrowDown: 1 }[key];
     const sel = this.wide ? this.sel : this.shown();
     if (!by || !sel) return false;

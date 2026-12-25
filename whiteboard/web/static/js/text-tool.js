@@ -35,7 +35,7 @@ import { strokeBBox } from "/inksync/stroke.js";
 import { mergeBox, mergeText, sameBox } from "/inksync/textmerge.js";
 import { SIZE_STEPS, TEXT_COLORS, TextFormatBar } from "./text-format.js";
 import { BoxEditor, shownBaseline } from "./text-editor.js";
-import { LineEditor } from "./text-lines.js";
+import { LineEditor, withParagraph } from "./text-lines.js";
 import { linesOf, rowOf, rowsEach, stripCache, withBreaks } from "./text-measure.js";
 import { firstLine, frameOn, resizedOnLine, rowsOf, ruleAt, topOn, withBlankEnds, withoutBlankEnds, written } from "./text-rules.js";
 
@@ -218,7 +218,10 @@ export class TextTool {
     // 正在用的编辑器：触摸设备上写答题横线是每条线一个输入框，别的都是整个框一个（见 use）
     this.box = new BoxEditor();
     this.lines = this.desk ? null : new LineEditor({
-      typed: () => this.onInput(),
+      typed: () => {
+        if (this.session) this.session.several = true;
+        this.onInput();
+      },
       released: () => this.released(),
       remove: (name) => this.remove(name),
       selectAll: () => this.selectWritten(),
@@ -259,6 +262,11 @@ export class TextTool {
         this.step(event.inputType === "historyRedo");
         return;
       }
+      if (event.inputType === "deleteByDrag" || event.inputType === "insertFromDrop") {
+        // 只收纯文字，拖来的不要；拖走的也不删，不然选中的字挪了一下就没了
+        event.preventDefault();
+        return;
+      }
       if (this.spareBlanks(event)) return;
       // 回车：只换行，不让浏览器包一层 <div>
       if (event.inputType === "insertParagraph" || (event.inputType === "insertLineBreak" && !this.editor.handles(event))) {
@@ -266,8 +274,6 @@ export class TextTool {
         if (!this.fits("\n")) return;
         this.command("insertLineBreak");
       }
-      // 只收纯文字：拖进来的、富文本格式都不要
-      if (event.inputType === "insertFromDrop") event.preventDefault();
       if (event.inputType === "insertText" && !this.fits(event.data || "")) event.preventDefault();
     });
     editor.addEventListener("paste", (event) => {
@@ -761,6 +767,53 @@ export class TextTool {
     session.stroke = this.current();
     session.rows = rowsEach(session.stroke);
     return true;
+  }
+
+  /**
+   * 停笔以前在几条线上都写了字：光标不在的那几条先排好，记成单独的一步，光标在的那一条留给 onInput。
+   * makeRoom 只看光标下面；写满的是上面那条线时，让出来的空行要在它的下面，光标那条线上的字才不动。
+   */
+  settleOthers() {
+    const { session, editor } = this;
+    const was = session.seen.x.split("\n");
+    const now = session.stroke.x.split("\n");
+    const range = editor.range();
+    if (!range || was.length !== now.length) return;
+    const rowOfCaret = () => session.stroke.x.slice(0, range[1]).split("\n").length - 1;
+    const here = rowOfCaret();
+    const others = now.map((_, i) => i).filter((i) => i !== here && now[i] !== was[i]);
+    if (!others.length) return;
+    const rows = rowsEach(session.stroke);
+    const busy = now.map((text, i) => i === here || text !== was[i]); // 刚写了字、光标正在那里的，不能让掉
+    for (const i of others.reverse()) {
+      let last = i;
+      while (busy[last + 1]) last += 1;
+      let spare = 0;
+      while (spare < rows[i] - session.rows[i] && now[last + 1 + spare] === "" && !busy[last + 1 + spare]) spare += 1;
+      if (!spare) continue;
+      const end = now.slice(0, last + 1).join("\n").length;
+      editor.select(end, end + spare);
+      this.quiet(() => editor.run("delete"));
+      now.splice(last + 1, spare);
+      busy.splice(last + 1, spare);
+      if (last < here) range.forEach((at, n) => (range[n] = at - spare));
+    }
+    editor.select(...range);
+    this.padRows();
+    session.stroke = this.current();
+    // 只写了别的线、光标这条还是老样子的那一步
+    const all = session.stroke;
+    const { x, b } = withParagraph(all, rowOfCaret(), session.seen, here);
+    editor.fill({ ...all, x, b });
+    session.stroke = this.current();
+    const edit = editBetween(session.seen.x, x, 0);
+    const end = edit.from + edit.came.length;
+    editor.select(end, end);
+    this.remember(edit, true);
+    session.rows = rowsEach(session.stroke);
+    editor.fill(all);
+    editor.select(...range);
+    session.stroke = all;
   }
 
   // 横线上的框自己记撤销，不用浏览器的：一次输入还会让掉下面的空行（makeRoom），浏览器把它记成另外一步，
@@ -1545,6 +1598,7 @@ export class TextTool {
       seen: null, // 上一次输入之后编辑器里的字和粗体；past、future：能撤销、重做的（只有横线上的框用），见 remember
       past: [],
       future: [],
+      several: false, // 停笔以后才排的：可能在几条线上都写了字，见 settleOthers
       touched: false, // 改过没有：以前写出页面的字，只是点进来看看不重新排
     };
     this.loadDocSizes();
@@ -1694,6 +1748,8 @@ export class TextTool {
     const wait = this.composing || this.editor.pending;
     if (session.stroke.lh && !wait && !stepped) {
       this.editor.batch(() => {
+        if (session.several) this.settleOthers();
+        session.several = false;
         const edit = editBetween(session.seen.x, session.stroke.x, this.caret());
         const wrapped = this.makeRoom();
         this.padRows();

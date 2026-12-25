@@ -293,6 +293,105 @@ def test_shift_and_the_arrow_keys_select_across_lines(pad):
     assert saved(pad) == "ONWXTHREE"
 
 
+def three_lines(page):
+    """前三条线上写好 ONE、TWO、THREE，光标在最后。"""
+    tap_line(page, 0)
+    page.keyboard.type("ONE")
+    for word in ("TWO", "THREE"):
+        page.keyboard.press("Enter")
+        page.keyboard.type(word)
+
+
+@pytest.mark.parametrize("how", ["End", "Home", "点一下", "触控板点一下", "笔点一下"])
+def test_a_selection_across_lines_let_go(pad, how):
+    """选中了几条线又取消，取消的地方光标本来就在那里：接着打字、退格只动光标旁边的，别的线上的字都在。"""
+    three_lines(pad)
+    row, want = 1, "ONE\nTWOX\nTHREE"
+    if how == "触控板点一下":
+        row, want = 0, "ONEX\nTWO\nTHREE"
+        pad.mouse.move(*window(pad, 300, ROWS[2] - 6))
+        pad.mouse.down()
+        pad.mouse.move(*window(pad, 300, ROWS[0] - 6), steps=8)
+        pad.mouse.up()
+    else:
+        pad.keyboard.press("Shift+ArrowUp")
+        if how == "Home":  # 光标停在第二行开头
+            want = "ONE\nXTWO\nTHREE"
+            pad.keyboard.press("Shift+Home")
+    assert marked(pad), "先要真的选中了几条线"
+    if how in ("End", "Home"):
+        pad.keyboard.press(how)
+    elif how == "笔点一下":
+        draw(pad, [window(pad, 300, ROWS[row] - 6)])
+    else:
+        tap_line(pad, row)
+    assert marked(pad) == []
+    pad.keyboard.type("XY")
+    pad.keyboard.press("Backspace")
+    close(pad)
+    assert saved(pad) == want
+
+
+def test_shift_and_end_keep_the_lines_selected(pad):
+    """选中了几条线，Shift 加 Home、End 只挪末端，别的线照样选中。"""
+    three_lines(pad)
+    pad.keyboard.press("Home")
+    pad.keyboard.press("ArrowRight")
+    pad.keyboard.press("ArrowRight")
+    pad.keyboard.press("Shift+ArrowUp")  # 从 TH|REE 到 TW|O
+    pad.keyboard.press("Shift+Home")
+    pad.keyboard.type("X")
+    close(pad)
+    assert saved(pad) == "ONE\nXREE"
+
+
+# 系统菜单的「选择」选中光标旁边的那个词。等页面知道了再返回
+SELECT_WORD = """() => new Promise((done) => {
+  document.addEventListener('selectionchange', () => setTimeout(done), { once: true });
+  getSelection().modify('extend', 'backward', 'word');
+})"""
+
+
+@pytest.mark.parametrize("then", ["打字", "全选再打字"])
+def test_the_system_menu_selects_only_the_word(pad, then):
+    """一条线上只有一个词，点系统菜单里的「选择」：只选中这个词；接着点「全选」才是整个答案。"""
+    three_lines(pad)
+    pad.wait_for_timeout(600)  # 和刚才的按键隔开：这一下不是键盘选的
+    pad.evaluate(SELECT_WORD)
+    assert marked(pad) == [2]
+    if then == "全选再打字":
+        pad.evaluate("() => void document.execCommand('selectAll')")
+        pad.wait_for_function("() => document.querySelectorAll('.text-lines i').length === 2")
+    pad.keyboard.insert_text("3")
+    close(pad)
+    assert saved(pad) == ("3" if then == "全选再打字" else "ONE\nTWO\n3")
+
+
+@pytest.mark.parametrize("then", ["笔写", "键盘打字"])
+@pytest.mark.parametrize("row", [3, 1], ids=["隔着空线", "紧接着"])
+def test_two_lines_written_before_the_words_move(pad, row, then):
+    """一条线写满多出一个词，马上到下面另一条线接着写：多出来的词用掉一条空线，别的字都在原来的线上。撤销一次只退后写的。"""
+    full = full_line(pad)
+    tap_line(pad, 6)
+    pad.keyboard.type("LAST")
+    tap_line(pad, 0)
+    pad.keyboard.insert_text(f"{full} NONZERO")
+    tap_line(pad, row)
+    if then == "笔写":
+        pad.keyboard.insert_text("NEXT")
+        pad.wait_for_function(
+            "() => [...document.querySelectorAll('.text-line')].some((one) => one.textContent === 'NONZERO')"
+        )
+    else:
+        pad.keyboard.type("NEXT")
+    # 紧接着的那条线让给了多出来的词，后写的到再下面一条
+    assert_on_lines(written(pad), [ROWS[0], ROWS[1], ROWS[max(row, 2)], ROWS[6]])
+    pad.keyboard.press(UNDO)
+    close(pad)
+    assert_on_lines(written(pad), [ROWS[0], ROWS[1], ROWS[6]])
+    assert saved(pad) == f"{full} NONZERO\n\n\n\n\nLAST"
+
+
 def test_a_line_break_inside_dictated_text(pad):
     """听写送进来的字里有换行：一行一条线。"""
     tap_line(pad, 1)

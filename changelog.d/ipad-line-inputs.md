@@ -5,3 +5,4 @@
 ### Fixed
 
 - Text: Editing a saved answer on an iPad starts on the tapped line instead of the last one.
+- Text: Dragging selected words out of place no longer deletes them.

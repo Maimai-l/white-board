@@ -461,6 +461,23 @@ def test_pinyin_being_composed_stays_on_its_rule(browser, server, open_page):
     assert [t["x"] for t in texts(mac)] == ["A\nHEN\nC"]
 
 
+def test_pinyin_on_another_line_before_the_words_move(browser, server):
+    """触摸设备上一条线写满多出一个词，马上到下面另一条线选拼音：选好以后两边的字都在自己的线上。"""
+    pad = paper_on_tablet(browser, server)
+    click_line(pad, ROWS[6])
+    pad.keyboard.type("LAST")
+    click_line(pad, ROWS[0])
+    pad.keyboard.insert_text(LONG[:86].strip())
+    click_line(pad, ROWS[3])
+    ime = pad.context.new_cdp_session(pad)
+    ime.send("Input.imeSetComposition", {"text": "HEN", "selectionStart": 3, "selectionEnd": 3})
+    pad.wait_for_timeout(1200)  # 选得慢：停笔的那一秒过去了，还在选
+    ime.send("Input.insertText", {"text": "HEN"})
+    close(pad)
+    assert_on_lines(written(pad), [ROWS[0], ROWS[1], ROWS[3], ROWS[6]])
+    assert [t["x"] for t in texts(pad)] == [LONG[:86].strip() + "\n\nHEN\n\n\nLAST"]
+
+
 def test_written_on_two_devices_while_one_is_offline(browser, server):
     """一台断线时两边都在同一排上写：连上以后两边的字都在，行距还是横线的。"""
     mac, tablet = open_pages(browser, server.port)
@@ -970,6 +987,29 @@ def test_replacing_a_whole_answer(browser, server, open_page, choose, how):
     close(mac)
     assert_on_lines(written(mac), [ROWS[4]])
     assert [t["x"] for t in texts(mac)] == ["NEW"]
+
+
+@pytest.mark.webkit
+@pytest.mark.parametrize("on_lines", [True, False], ids=["横线", "普通的框"])
+@BOTH
+def test_dragging_selected_words_does_not_lose_them(browser, server, open_page, on_lines):
+    """选中一个词拖到下一行放手：不能挪过去，可也不能没了。"""
+    page = open_page(browser, server)
+    x, y, gap = (LEFT, ROWS[1], GAP) if on_lines else (100, 480, 1.4 * FS)
+    click_line(page, y, x=x + 5)
+    page.keyboard.type("ONE TWO THREE")
+    page.keyboard.press("Enter")
+    page.keyboard.type("FOUR FIVE")
+    start = window(page, x + 40, y - 6)
+    page.mouse.dblclick(*start)
+    page.wait_for_function("() => getSelection().toString().trim() === 'TWO'")
+    page.mouse.move(*start)
+    page.mouse.down()
+    page.mouse.move(*window(page, x + 50, y + gap - 6), steps=8)
+    page.mouse.up()
+    page.keyboard.press("Escape")
+    page.wait_for_selector(EDITOR, state="hidden")
+    assert [t["x"] for t in texts(page)] == ["ONE TWO THREE\nFOUR FIVE"]
 
 
 @pytest.mark.webkit
