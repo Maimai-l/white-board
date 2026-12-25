@@ -700,7 +700,11 @@ def test_a_finger_turns_the_page_until_the_picture_is_picked(browser, server):
     ipad, picture, box = tablet(browser, server)
     cx, cy = middle(box)
     before = ipad.evaluate("() => __t.view()")
-    finger_drag(ipad, (cx, cy), (cx + 60, cy + 50))
+    with Touches(ipad) as hand:
+        for i in range(13):
+            hand.send([(cx + i * 5, cy + i * 50 / 12)])
+        ipad.wait_for_timeout(160)  # 松手前停一下，视野不接着滑：机器忙的时候会滑到图片出了屏幕
+        hand.send([])
     ipad.wait_for_function("() => __t.viewStill()")
     now = ipad.evaluate("() => __t.view()")
     assert now[1] - before[1] > 30, "没有平移"

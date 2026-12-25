@@ -731,7 +731,7 @@ export class InputController {
       this.endRulerPointer(event.pointerId);
       return;
     }
-    this.endGesturePointer(event.pointerId);
+    this.endGesturePointer(event);
   }
 
   /**

@@ -452,7 +452,7 @@ function makeClass(Base) {
       }
       const pt = this._local(event);
       this._lastPt = pt;
-      this._track(pt);
+      this._track(pt, event.timeStamp);
 
       const want = this._dockZone(pt);
       const have = this.state === "docked" ? this.dock : null;
@@ -562,21 +562,21 @@ function makeClass(Base) {
     }
 
     /** 记录拖动轨迹，只保留最近 VELOCITY_WINDOW_MS 内的点（至少两个），用来算松手速度。 */
-    _track(pt) {
-      const now = performance.now();
+    /** 记下手指在哪。``now`` 是事件自己的时间：页面忙时几下移动攒到一起处理，按处理的时刻算速度会大得离谱。 */
+    _track(pt, now) {
       const list = this._samples || (this._samples = []);
       list.push({ x: pt.x, y: pt.y, t: now });
       while (list.length > 2 && now - list[0].t > TUNING.VELOCITY_WINDOW_MS) list.shift();
     }
 
-    /** 松手时的速度（像素/秒）。最后一次移动已经是很久以前，说明手停住了，速度为 0。 */
-    _velocity() {
+    /** 松手（``released``）时的速度（像素/秒）。最后一次移动已经是很久以前，说明手停住了，速度为 0。 */
+    _velocity(released) {
       const list = this._samples || [];
       if (list.length < 2) return { x: 0, y: 0 };
       const first = list[0];
       const last = list[list.length - 1];
       const dt = last.t - first.t;
-      if (dt <= 0 || performance.now() - last.t > TUNING.VELOCITY_WINDOW_MS) return { x: 0, y: 0 };
+      if (dt <= 0 || released - last.t > TUNING.VELOCITY_WINDOW_MS) return { x: 0, y: 0 };
       return { x: ((last.x - first.x) / dt) * 1000, y: ((last.y - first.y) / dt) * 1000 };
     }
 
@@ -599,7 +599,7 @@ function makeClass(Base) {
       this._formWant = undefined;
 
       const pt = this._local(event);
-      const v = this._velocity();
+      const v = this._velocity(event.timeStamp);
       const speed = Math.hypot(v.x, v.y);
       const fast = speed >= TUNING.FLING_SPEED;
       // 只有甩才有惯性滑行，滑行距离不超过 FLING_MAX_PX
@@ -855,6 +855,8 @@ function makeClass(Base) {
       if (this.dock !== "top") {
         super._placePop();
         this._popOverBar();
+        // 落在整像素上：停在半个像素的话，字有时往左有时往右靠，还发虚
+        for (const side of ["left", "top"]) pop.style[side] = `${Math.round(parseFloat(pop.style[side]))}px`;
         return;
       }
       pop.style.setProperty("--pk-pop-scale", "1");
@@ -878,8 +880,8 @@ function makeClass(Base) {
       pop.style.setProperty("--ax", arrow + "px");
       pop.dataset.side = "bottom";
       // 缩放以左上角为基准，横向位置要按原始尺寸折算回去
-      pop.style.left = x - arrow * (1 - scale) + "px";
-      pop.style.top = y + "px";
+      pop.style.left = Math.round(x - arrow * (1 - scale)) + "px";
+      pop.style.top = Math.round(y) + "px";
     }
 
     /**

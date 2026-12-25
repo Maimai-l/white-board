@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from e2e.more import more_pick
 from e2e.support import app_constant, draw, new_board, open_pages, stroke_count, touch_frames, wait_strokes
 
@@ -171,6 +173,41 @@ def test_flick_keeps_scrolling_with_momentum(browser, server):
         [slow, "touch", 30],
     )
     assert abs(after - before) < 0.5
+
+
+# 页面正忙的时候手指在动：每一下的时间是手指真正动的时刻（相隔 gap 毫秒），空下来以后一起交给页面
+LATE = """
+([points, gap]) => {
+  const stage = document.elementFromPoint(...points[0]);
+  const began = performance.now() - gap * points.length;
+  const send = (type, i, [clientX, clientY]) => {
+    const event = new PointerEvent(type, {
+      clientX, clientY, pointerType: 'touch', pointerId: 78, isPrimary: true, bubbles: true, cancelable: true,
+      buttons: type === 'pointerup' ? 0 : 1, pressure: type === 'pointerup' ? 0 : 0.5,
+    });
+    Object.defineProperty(event, 'timeStamp', { value: began + gap * i });
+    stage.dispatchEvent(event);
+  };
+  send('pointerdown', 0, points[0]);
+  points.slice(1).forEach((at, i) => send('pointermove', i + 1, at));
+  send('pointerup', points.length, points[points.length - 1]);
+}
+"""
+
+
+@pytest.mark.webkit
+def test_a_slow_drag_handled_late_does_not_glide(browser, server):
+    """慢慢拖的时候页面正忙，几下移动攒到一起才处理：松手后不滑。同样攒着处理的，手指真的划得快还是要滑。"""
+    mac, ipad = open_pages(browser, server.port)
+    note_on_both(mac, ipad)
+    y = "() => __t.view()[1]"
+    move = f"async (args) => {{ ({LATE})(args); const at = __t.view()[1]; await ({FRAMES})(10); return [at, __t.view()[1]]; }}"
+    start = ipad.evaluate(y)
+    released, after = ipad.evaluate(move, [[[590, 600 - i * 8] for i in range(8)], 60])
+    assert released < start - 40, "没有跟着手指走"
+    assert abs(after - released) < 0.5, "慢慢拖不该滑出去"
+    released, after = ipad.evaluate(move, [[[590, 600 - i * 30] for i in range(8)], 16])
+    assert after < released - 5, "划得快的还是要接着滑"
 
 
 def test_note_snaps_to_screen_width_when_close(browser, server):
