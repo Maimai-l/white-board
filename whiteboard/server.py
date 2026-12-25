@@ -65,8 +65,12 @@ async def revalidate_static(request: web.Request, handler):
     iPad 的主屏图标点开还是旧的。局域网里多一次 304 的开销可以忽略。
     """
     # 装过界面包时用包里的那份（webbundle.py），平时是 None
-    replaced = interface.static_file(request) if request.path.startswith("/static/") else None
-    response = replaced or await handler(request)
+    try:
+        replaced = interface.static_file(request) if request.path.startswith("/static/") else None
+        response = replaced or await handler(request)
+    except web.HTTPNotFound:
+        interface.note_missing(request)
+        raise
     if request.path.startswith(("/static/", "/apps/")):
         response.headers.setdefault("Cache-Control", "no-cache")
     return response

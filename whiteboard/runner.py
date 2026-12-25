@@ -18,6 +18,7 @@ from .config import Config
 from .netinfo import BonjourService, MDNSAdvertiser, bonjour_default
 from .server import HUB_KEY, SPACES_KEY, WEB_KEY, create_app
 from .store import BoardStore
+from .webbundle import RELOAD
 
 log = logging.getLogger(__name__)
 
@@ -62,8 +63,8 @@ class ServerThread:
         self._bonjour: Optional[BonjourService] = None
         self._bonjour_task: Optional[asyncio.Task] = None
         self.app: Optional[web.Application] = None
-        # 换了界面（webbundle.py）时在服务端的线程里调用，参数是要不要把 Mac 窗口直接重新载入
-        self.on_interface: Optional[Callable[[bool], None]] = None
+        # 换了界面时在服务端的线程里调用，参数是拿 Mac 窗口怎么办（webbundle 的 LEAVE、IF_STUCK、RELOAD）
+        self.on_interface: Optional[Callable[[str], None]] = None
         # 启动照常、但要让用户知道的事（备份没做成），窗口打开后显示
         self.notices: List[str] = []
 
@@ -286,7 +287,7 @@ class ServerThread:
             raise RuntimeError("服务端未启动")
         return self.run_coroutine(stage_local_file(hub, Path(path))).result(timeout)
 
-    def _interface_switched(self, window: bool) -> None:
+    def _interface_switched(self, window: str) -> None:
         if self.on_interface is not None:
             self.on_interface(window)
 
@@ -301,13 +302,13 @@ class ServerThread:
 
     @property
     def unopened_interface(self) -> Optional[int]:
-        """正用着、还没在 Mac 上打开过的界面包的补丁号；没有就是 None（见 ``webhang``）。"""
+        """正用着、还没在 Mac 窗口里打开过的界面包的补丁号；没有就是 None（见 ``webhang``）。"""
         files = self.app[WEB_KEY] if self.app is not None else None
-        return None if files is None or files.current is None or files.opened_on("mac") else files.current.patch
+        return None if files is None or files.current is None or files.opened_in_window else files.current.patch
 
     def give_up_interface(self, patch: int, why: str, timeout: float = 20.0) -> None:
         """第 ``patch`` 个补丁在 Mac 窗口里打不开：退回上一份，窗口重新载入。"""
-        self.run_coroutine(self.app[WEB_KEY].give_up(patch, why, window=True)).result(timeout)
+        self.run_coroutine(self.app[WEB_KEY].give_up(patch, why, RELOAD)).result(timeout)
 
     def refresh_permissions(self) -> None:
         """权限设置改了之后调用：已连接的设备立即按新设置生效。"""

@@ -7,13 +7,15 @@ from __future__ import annotations
 
 import asyncio
 import errno
+import http.client
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import textwrap
-import urllib.error
+import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -197,6 +199,8 @@ REFUSED = {
     "两处以外的文件": (listed("whiteboard/server.js"), "不是界面的文件"),
     "路径里有 ..": (listed("whiteboard/web/../../outside.js"), "不是界面的文件"),
     "只差大小写": (listed("whiteboard/web/INDEX.html"), "只差大小写"),
+    "目录名只差大小写": (listed("whiteboard/web/Static/more.js"), "只差大小写"),
+    "清单嵌套极深": (lambda folder: (folder / "manifest.json").write_text("[" * 200_000), "不是 JSON"),
     "符号链接": (linked, "不是普通文件"),
     "给别的版本的": (edited_manifest(app="1.0.0"), "是给 '1.0.0' 的"),
     "格式不认识": (edited_manifest(format=2), "格式不认识"),
@@ -431,30 +435,136 @@ def test_a_spoiled_state_file_never_stops_the_app(start, tmp_path, text):
 # ---------------------------------------------------------------- 看守报来的
 
 
-def tell(server, **report):
-    return server.run_coroutine(server.app[WATCH_KEY].heard(report)).result(20)
+def opened(server, query="?role=mac", address=None):
+    """打开首页，返回看守的编号和构建号。``address`` 是局域网里的哪台设备。"""
+    text = call(server, "GET", f"/{query}", address=address)[1]
+    return json.loads(re.search(r"\}\)\((\{.*?\})\);", text)[1]) if "/api/web/watch" in text else None
+
+
+def call(server, method, path, body=None, address=None):
+    connection = http.client.HTTPConnection("127.0.0.1", server.port, timeout=20)
+    headers = {"X-Forwarded-For": address} if address else {}
+    connection.request(method, path, body, headers)
+    response = connection.getresponse()
+    return response.status, response.read().decode("utf-8")
+
+
+@pytest.fixture
+def lan(monkeypatch):
+    """带着 X-Forwarded-For 的请求算是从那个地址来的：测试里只有一台机器。"""
+    from aiohttp import web
+
+    remote = property(lambda request: request.headers.get("X-Forwarded-For") or "127.0.0.1")
+    monkeypatch.setattr(web.Request, "remote", remote, raising=False)
+
+
+def say(server, setup, address=None, **report):
+    """像看守那样报一次，返回服务端叫它做什么。"""
+    body = {"key": setup["key"], "build": setup["build"], "idle": 0, "stuck": 0, "waited": 0, "page": {}, **report}
+    status, text = call(server, "POST", "/api/web/watch", json.dumps(body), address)
+    assert status == 200
+    return json.loads(text)["next"]
+
+
+def age(server, seconds=1000):
+    """所有打开着的页面都已经开了这么久。"""
+    for pages in server.app[WATCH_KEY]._pages.values():
+        for page in pages.values():
+            page.at -= seconds
+
+
+WINDOW = "?role=mac&window=inset"
+BROKEN = {"idle": 60, "page": {"error": "x", "before": "以前的"}}
+
+
+def test_a_made_up_page_changes_nothing(start, tmp_path, lan):
+    """局域网里随便谁发请求：不能让 Mac 不再看着新界面，不能让补丁作废，不能让 Mac 窗口重新载入。"""
+    server = start()
+    install(server, make(tmp_path / "one", 1, titled("第一版")))
+    asked = []
+    server.on_interface = asked.append
+    mac = opened(server, WINDOW)
+    for address in (None, "192.168.1.9"):
+        fake = {"key": "made-up", "build": mac["build"]}
+        for report in ({"page": {"up": True}}, {**BROKEN, "kind": "mac"}, {"idle": 1e9, "stuck": 1e9, "waited": 1e9}):
+            say(server, fake, address, **report)
+            age(server)
+            assert say(server, fake, address, **report) == "go"
+    assert title(server) == "第一版" and server.unopened_interface == 1 and not asked
 
 
 def test_a_page_cannot_say_it_waited_longer_than_it_was_open(start, tmp_path):
-    """局域网里随便谁发一条「打不开」：它的页面才打开，不算。"""
     server = start()
     install(server, make(tmp_path / "one", 1, titled("第一版")))
-    now = build(server)
-    assert tell(server, key="made-up", build=now, kind="mac", idle=9999, stuck=9999, page={}) == "go"
-    assert tell(server, key="made-up", build="别的", kind="mac", idle=0, stuck=0, page={}) == "reload"
+    assert say(server, opened(server, WINDOW), idle=9999, stuck=9999, waited=9999) == "go"
     assert title(server) == "第一版"
+
+
+def test_opening_many_pages_does_not_push_out_the_others(start, tmp_path, lan):
+    """一台设备打开几百次、许多地址各开一次：Mac 窗口的计时还在，坏的界面照样退回。"""
+    server = start()
+    install(server, make(tmp_path / "one", 1, titled("第一版")))
+    mac = opened(server, WINDOW)
+    for number in range(100):
+        opened(server, address=f"10.0.0.{number}")
+        opened(server)  # 本机的浏览器
+    age(server)
+    assert say(server, mac, **BROKEN) == "reload"
+    assert title(server) == "白板"
+
+
+@pytest.mark.parametrize(
+    "query, address", [("?role=ipad", "192.168.1.9"), (WINDOW, "192.168.1.9"), ("?role=mac", "192.168.1.9"), ("", None)]
+)
+def test_only_the_window_of_the_app_is_the_mac(start, tmp_path, lan, query, address):
+    """iPad、别的电脑、这台 Mac 上的浏览器打开成功了，都不算 Mac 窗口打开过。"""
+    server = start()
+    install(server, make(tmp_path / "one", 1))
+    assert say(server, opened(server, query, address), address, page={"up": True}) == "stop"
+    assert server.unopened_interface == 1 and opened(server, WINDOW)
+    assert say(server, opened(server, WINDOW), page={"up": True}) == "stop"
+    assert server.unopened_interface is None and opened(server, WINDOW) is None
+    assert opened(server, query, address)  # 别的设备起来过没有，由它自己记着
+
+
+def test_a_browser_that_never_worked_does_not_take_the_patch_away(start, tmp_path, lan, caplog):
+    """太旧的浏览器，换哪一份都打不开：不退回。以前打开过白板的设备打不开，才退回。"""
+    server = start()
+    install(server, make(tmp_path / "one", 1, titled("第一版")))
+    old, ipad = (opened(server, "?role=ipad", f"192.168.1.{number}") for number in (8, 9))
+    age(server)
+    assert say(server, old, "192.168.1.8", idle=60, page={"error": "看不懂\nWARNING 假的一行"}) == "stop"
+    assert title(server) == "第一版"
+    assert not any("\n" in record.getMessage() for record in caplog.records if record.name == "whiteboard.webwatch")
+    assert say(server, ipad, "192.168.1.9", **BROKEN) == "reload"
+    assert title(server) == "白板"
+
+
+def test_files_lost_on_the_way_are_not_the_interface(start, tmp_path):
+    """网一直不好，脚本总有取不到的：重新载入一次，之后接着等。取的是包里没有的脚本，才是界面坏了。"""
+    server = start()
+    install(server, make(tmp_path / "one", 1, titled("第一版")))
+    lost = {"idle": 60, "page": {"lost": True}}
+    answers = []
+    for _ in range(3):
+        page = opened(server, WINDOW)
+        age(server)
+        answers.append(say(server, page, **lost))
+    assert answers == ["reload", "go", "go"] and title(server) == "第一版"
+    assert call(server, "GET", "/static/js/nowhere.js")[0] == 404
+    assert say(server, page, **lost) == "reload" and title(server) == "白板"
 
 
 def test_junk_reports_are_refused(start, tmp_path):
     server = start()
     install(server, make(tmp_path / "one", 1))
-    for body, status in ((b"{", 400), (b"[]", 400), (b'{"build": 3, "page": 4}', 200)):
-        request = urllib.request.Request(f"http://127.0.0.1:{server.port}/api/web/watch", data=body, method="POST")
-        try:
-            with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request) as response:
-                assert response.status == status
-        except urllib.error.HTTPError as exc:
-            assert exc.code == status
+    for body, status in (
+        (b"{", 400),
+        (b"[]", 400),
+        (b"[" * 100_000, 400),
+        (b'{"build": 3, "page": 4, "key": []}', 200),
+    ):
+        assert call(server, "POST", "/api/web/watch", body)[0] == status
 
 
 # ---------------------------------------------------------------- 「帮助」菜单
@@ -482,17 +592,19 @@ def test_the_window_is_loaded_again_only_when_it_has_to_be(start, tmp_path):
     files = server.app[WEB_KEY]
     for patch in (1, 2, 3):
         install(server, make(tmp_path / str(patch), patch))
-    assert asked == [False] * 3
+    assert asked == [webbundle.LEAVE] * 3
     server.restore_interface()
-    assert asked[3:] == [True]
-    server.run_coroutine(files.opened("mac")).result(20)
-    watch = server.app[WATCH_KEY]
-    watch._opened["old"] = -1e9
-    assert tell(server, key="old", build=files.build, kind="ipad", idle=60, stuck=0, page={"error": "x"}) == "reload"
-    assert asked[4:] == [False] and files.current is None  # 只留两份，再往前就是出厂的
+    assert asked[3:] == [webbundle.RELOAD]
+    # 别的设备上打不开：窗口里的页面好好的，不打断它（卡死没有由 webhang 看）
+    ipad = opened(server, "?role=ipad")
+    age(server)
+    assert say(server, ipad, **BROKEN) == "reload"
+    assert asked[4:] == [webbundle.IF_STUCK] and title(server) == "白板"
     install(server, make(tmp_path / "4", 4))
-    assert tell(server, key="old", build=files.build, kind="mac", idle=60, stuck=0, page={"error": "x"}) == "reload"
-    assert asked[5:] == [False, True] and files.current is None
+    mac = opened(server, WINDOW)
+    age(server)
+    assert say(server, mac, **BROKEN) == "reload"
+    assert asked[5:] == [webbundle.LEAVE, webbundle.RELOAD] and title(server) == "白板"
 
 
 def test_two_reports_at_once_go_back_only_one_step(start, tmp_path):
@@ -503,10 +615,113 @@ def test_two_reports_at_once_go_back_only_one_step(start, tmp_path):
     files = server.app[WEB_KEY]
 
     async def both():
-        await asyncio.gather(files.give_up(2, "打不开", False), files.give_up(2, "打不开", False))
+        await asyncio.gather(*(files.give_up(2, "打不开", webbundle.RELOAD) for _ in range(2)))
 
     server.run_coroutine(both()).result(20)
     assert files.current.patch == 1
+
+
+def on_disk(tmp_path):
+    return json.loads((tmp_path / FOLDER / "state.json").read_text("utf-8"))
+
+
+def test_opening_the_old_one_while_the_new_one_arrives(start, tmp_path, monkeypatch):
+    """新的已经写进盘里、还在等页面取完文件，这时旧的那份报「起来了」：盘上不能被写回旧的。"""
+    server = start()
+    install(server, make(tmp_path / "1", 1))
+    files = server.app[WEB_KEY]
+    two = make(tmp_path / "2", 2)
+
+    async def both():
+        waiting = asyncio.Event()
+
+        async def quiet():
+            waiting.set()
+            await asyncio.sleep(0.05)
+
+        monkeypatch.setattr(files, "_quiet", quiet)
+        work = asyncio.ensure_future(files.install(two))
+        await waiting.wait()
+        await asyncio.wait([asyncio.ensure_future(files.opened(1)), work])
+
+    server.run_coroutine(both()).result(30)
+    assert files.current.patch == 2 and on_disk(tmp_path)["active"] == [1, 2]
+
+
+def test_the_switch_waits_until_nobody_is_fetching(start, tmp_path, monkeypatch):
+    """页面还在一个个取文件：等它取完再换，取到的才是同一份。"""
+    monkeypatch.setattr(webbundle, "QUIET", 1.0)
+    monkeypatch.setattr(webbundle, "QUIET_LIMIT", 20.0)
+    server = start()
+    files, two, times = server.app[WEB_KEY], make(tmp_path / "one", 1), []
+    files.on_switch.append(lambda _window: times.append(time.monotonic()))
+    work = server.run_coroutine(files.install(two))
+    while not (tmp_path / FOLDER / "state.json").exists():  # 写进盘里了，正等着
+        get(server, "/static/js/app.js")
+    asked = time.monotonic()
+    get(server, "/static/js/app.js")
+    work.result(30)
+    assert times[0] - asked >= webbundle.QUIET
+
+
+def test_the_files_are_on_disk_before_the_folder_gets_its_name(start, tmp_path, monkeypatch):
+    """改名以前，里面每一级目录都落了盘：不然断电以后名字在、里面的文件没了。"""
+    server = start()
+    synced, sync, replace = [], webbundle._sync_folder, os.replace
+
+    def renamed(source, target):
+        if Path(target).name == "1":
+            inside = {str(path.relative_to(source)) for path in Path(source).rglob("*") if path.is_dir()}
+            assert {"."} | inside <= {os.path.relpath(path, source) for path in synced}
+            synced.append("改名")
+        replace(source, target)
+
+    monkeypatch.setattr(webbundle, "_sync_folder", lambda path: (synced.append(path), sync(path)))
+    monkeypatch.setattr(os, "replace", renamed)
+    install(server, make(tmp_path / "one", 1))
+    assert "改名" in synced
+
+
+def test_the_sketch_page_comes_from_the_bundle_too(start, tmp_path):
+    server = start()
+    sketch = "whiteboard/web/sketch.html"
+    install(server, make(tmp_path / "one", 1, {sketch: lambda text: text + "<!-- 第一版 -->"}))
+    assert get(server, "/sketch").endswith("<!-- 第一版 -->")
+
+
+@pytest.mark.parametrize("damage", ["[" * 200_000, "null", '{"format": 1}', "\x00"])
+def test_a_previous_one_that_cannot_be_read_is_skipped(start, tmp_path, damage, caplog):
+    """上一份的清单坏了，不管怎么坏的：恢复时跳过它，用应用自带的；重新打开应用也一样。"""
+    server = start()
+    for patch in (1, 2):
+        install(server, make(tmp_path / f"b{patch}", patch, titled(f"第{patch}版")))
+    (tmp_path / FOLDER / "1" / "manifest.json").write_text(damage, "utf-8")
+    assert server.restore_interface() and title(server) == "白板"
+    assert any("不能用了" in record.getMessage() for record in caplog.records)
+    install(server, make(tmp_path / "b3", 3))
+    (tmp_path / FOLDER / "3" / "manifest.json").write_text(damage, "utf-8")
+    assert title(start()) == "白板"
+
+
+def test_signatures_are_checked_on_the_bytes_that_are_used(start, tmp_path):
+    """第 2 步的签名在这里验：装的时候、每次启动的时候，给它的就是写进盘里的那份字节；不对就不用。"""
+    folder = make(tmp_path / "one", 1)
+    (folder / "manifest.sig").write_bytes(b"signature")
+    asked = []
+
+    def verify(manifest, signature):
+        asked.append((manifest, signature))
+        if signature != b"signature":
+            raise webbundle.BundleError("签名不对")
+
+    files = webbundle.WebFiles(tmp_path / FOLDER, "x", verify=verify)
+    asyncio.run(files.install(folder))
+    kept = tmp_path / FOLDER / "1"
+    assert asked == [((kept / "manifest.json").read_bytes(), b"signature")]
+    assert webbundle.WebFiles(tmp_path / FOLDER, "x", verify=verify).current.patch == 1
+    assert len(asked) == 2
+    (kept / "manifest.sig").unlink()
+    assert webbundle.WebFiles(tmp_path / FOLDER, "x", verify=verify).current is None
 
 
 def test_paths_never_leave_the_two_folders():

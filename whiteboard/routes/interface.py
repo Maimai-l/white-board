@@ -34,17 +34,23 @@ def _find(files: WebFiles, place: str, tail: str):
         raise web.HTTPNotFound() from exc
 
 
-def page_kind(request: web.Request, role: str) -> str:
-    """看守把页面分成两种：Mac 上的，和 iPad 上的。iPad 的 Safari 默认报桌面版的名字，从别的机器来的 Safari 都算它。"""
-    agent = request.headers.get("User-Agent", "")
-    safari = "Safari/" in agent and "Chrome" not in agent and "Android" not in agent
-    return "ipad" if role == "ipad" or (safari and not authenticate(request).local) else "mac"
+def note_missing(request: web.Request) -> None:
+    """页面要的文件没有。脚本少了不一定是路上丢的，看守要分得清（webwatch.py）。"""
+    if request.path.startswith(("/static/", "/inksync/")) and request.path.endswith(".js"):
+        request.app[WATCH_KEY].missing(request.remote or "")
+
+
+def is_app_window(request: web.Request) -> bool:
+    """是不是 Mac 应用自己的窗口：从本机来，地址是 page.py 的 ``page_url`` 给的。
+
+    不看页面里有没有 pywebview 的接口：它什么时候到说不准，1.3.3 的窗口就因此把自己当成了浏览器。"""
+    return request.query.get("window") == "inset" and authenticate(request).local
 
 
 async def handle_watch(request: web.Request) -> web.Response:
     try:
         report = await request.json()
-    except (ValueError, TypeError) as exc:
+    except (ValueError, TypeError, RecursionError) as exc:  # 嵌套极深的是 RecursionError
         raise web.HTTPBadRequest() from exc
     if not isinstance(report, dict):
         raise web.HTTPBadRequest()

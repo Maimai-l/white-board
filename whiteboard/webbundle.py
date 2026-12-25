@@ -46,7 +46,7 @@ log = logging.getLogger(__name__)
 
 FORMAT = 1
 FOLDER, STATE, MANIFEST = "web-bundles", "state.json", "manifest.json"
-# 清单的签名，第 2 步才核对；现在可以有，不看
+# 清单的签名，第 2 步才核对（WebFiles 的 verify）；现在可以有，不看
 SIGNATURE = "manifest.sig"
 APP_WEB, SDK_WEB = "whiteboard/web/", "packages/inksync/inksync/web/"
 # 少了这几个页面肯定打不开，不用等换上去才知道
@@ -60,6 +60,14 @@ _SHA256 = re.compile(r"[0-9a-f]{64}")
 MAX_FILES, MAX_BYTES, MAX_MANIFEST = 2000, 64 * 1024 * 1024, 1024 * 1024
 # 换上之前等正在打开的页面把文件取完：这么久没有人取文件，最多等这么久（秒）
 QUIET, QUIET_LIMIT = 0.5, 3.0
+# 换了界面，Mac 的窗口怎么办：好的页面自己会换，换之前等用户做完手上的事，所以能不碰就不碰
+LEAVE = "leave"  # 不碰
+IF_STUCK = "if-stuck"  # 卡死了才重新载入：别的设备上打不开而退回时，窗口可能正卡着
+RELOAD = "reload"  # 直接重新载入：窗口里的打不开，或者用户要的，页面可能坏得自己不会换
+
+
+# 核对签名：``(manifest.json 的原字节, manifest.sig 的内容或 None)``，不对就抛 BundleError
+Verify = Callable[[bytes, Optional[bytes]], None]
 
 
 class BundleError(ValueError):
@@ -139,7 +147,7 @@ def _parse(data: bytes, version: str) -> Tuple[int, Dict[str, str]]:
     """清单：``(第几个补丁, {文件: SHA-256})``。"""
     try:
         manifest = json.loads(data)
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:  # 嵌套极深的是 RecursionError
         raise BundleError(f"清单不是 JSON：{exc}") from exc
     if not isinstance(manifest, dict) or manifest.get("format") != FORMAT:
         raise BundleError("清单的格式不认识")
@@ -158,20 +166,32 @@ def _parse(data: bytes, version: str) -> Tuple[int, Dict[str, str]]:
         if not isinstance(digest, str) or not _SHA256.fullmatch(digest):
             raise BundleError(f"SHA-256 不对：{name}")
     # Mac 的磁盘不分大小写，两个名字会写进同一个文件
-    if len({name.lower() for name in files}) != len(files):
-        raise BundleError("有只差大小写的文件名")
+    spelled: Dict[str, str] = {}
+    for name in files:
+        parts = name.split("/")
+        for path in ("/".join(parts[: end + 1]) for end in range(len(parts))):
+            if spelled.setdefault(path.lower(), path) != path:
+                raise BundleError(f"有只差大小写的名字：{spelled[path.lower()]} 和 {path}")
     missing = [name for name in ESSENTIAL if name not in files]
     if missing:
         raise BundleError(f"缺文件：{', '.join(missing)}")
     return patch, files
 
 
-def _checked(source: Any, version: str) -> Tuple[int, Dict[str, str], Dict[str, bytes]]:
-    """核对一份包：返回 ``(第几个补丁, 清单里的文件, 全部内容)``。有一点对不上就抛 :class:`BundleError`。"""
+def _unsigned(_manifest: bytes, _signature: Optional[bytes]) -> None:
+    """现在不核对签名（第 2 步）。"""
+
+
+def _checked(source: Any, version: str, verify: Verify) -> Tuple[int, Dict[str, str], Dict[str, bytes]]:
+    """核对一份包：返回 ``(第几个补丁, 清单里的文件, 全部内容)``。有一点对不上就抛 :class:`BundleError`。
+
+    验签名用的、解析用的、写进盘里的是同一份字节：每个文件只读一次。安装时和每次启动时都走这里。"""
     names = list(source.names())
     if MANIFEST not in names:
         raise BundleError(f"没有 {MANIFEST}")
     manifest = source.read(MANIFEST, MAX_MANIFEST)
+    signature = source.read(SIGNATURE, MAX_MANIFEST) if SIGNATURE in names else None
+    verify(manifest, signature)
     patch, files = _parse(manifest, version)
     wanted = {*files, MANIFEST}
     present = [name for name in names if name != SIGNATURE]
@@ -190,8 +210,8 @@ def _checked(source: Any, version: str) -> Tuple[int, Dict[str, str], Dict[str, 
     except UnicodeDecodeError as exc:
         raise BundleError(f"首页不是 UTF-8：{exc}") from exc
     contents[MANIFEST] = manifest
-    if SIGNATURE in names:
-        contents[SIGNATURE] = source.read(SIGNATURE, MAX_MANIFEST)
+    if signature is not None:
+        contents[SIGNATURE] = signature
     return patch, files, contents
 
 
@@ -226,7 +246,7 @@ class _State:
     active: List[int]  # 用过的补丁，最后一个是现在用的，空的就是出厂的
     highest: int  # 用过的最大的号：补丁号只增不减，旧清单不会把界面换回去
     dropped: List[int]  # 退回过的，不再用
-    seen: Dict[int, List[str]]  # 在哪几种页面上打开过、没问题（webwatch.py）
+    window: List[int]  # 在 Mac 窗口里打开过、没问题的（webwatch.py）
 
     @classmethod
     def parse(cls, raw: Dict[str, Any]) -> "_State":
@@ -234,7 +254,7 @@ class _State:
             active=[int(patch) for patch in raw["active"]],
             highest=int(raw["highest"]),
             dropped=[int(patch) for patch in raw["dropped"]],
-            seen={int(patch): [str(kind) for kind in kinds] for patch, kinds in raw["seen"].items()},
+            window=[int(patch) for patch in raw["window"]],
         )
 
     def refuses(self, patch: int) -> Optional[str]:
@@ -249,16 +269,17 @@ class _State:
 class WebFiles:
     """现在用哪一份界面。放在 ``app[WEB_KEY]`` 里，除了注明的都在事件循环上调用。"""
 
-    def __init__(self, root: Path, build: str, version: str = __version__):
+    def __init__(self, root: Path, build: str, version: str = __version__, verify: Verify = _unsigned):
         self.root = root
         self.version = version
+        self._verify = verify
         self._own_build = build  # 出厂文件的构建号
-        self._state = _State([], 0, [], {})
+        self._state = _State([], 0, [], [])
         self._disk = threading.Lock()  # 写盘在别的线程做，一次一件
         self._changing = asyncio.Lock()
         self._asked_at = 0.0  # 最近一次有人取界面文件
-        # 换了以后在事件循环上调用，参数是「要不要把 Mac 窗口直接重新载入」
-        self.on_switch: List[Callable[[bool], None]] = []
+        # 换了以后在事件循环上调用，参数是拿 Mac 窗口怎么办：LEAVE、IF_STUCK、RELOAD
+        self.on_switch: List[Callable[[str], None]] = []
         self.current: Optional[Bundle] = None
         try:
             self.current = self._load()
@@ -294,7 +315,7 @@ class WebFiles:
                 return path
             log.error("webbundle.find：界面包 %s 的文件不见了：%s，用应用自带的界面", bundle.patch, path)
             self._state.active = []  # 不写盘：目录多半被删了，下次启动会重新核对
-            self._switch(None, window=False)
+            self._switch(None, LEAVE)
             return None
         raise FileNotFoundError(f"{place}{tail}")
 
@@ -312,7 +333,7 @@ class WebFiles:
                 raise exc if isinstance(exc, BundleError) else BundleError(str(exc)) from exc
             await self._quiet()
             self._state = state
-            self._switch(bundle, window=False)
+            self._switch(bundle, LEAVE)
             log.info("webbundle.install：换上了界面包 %s（构建号 %s）", bundle.patch, self.build)
             return bundle.patch
 
@@ -322,16 +343,16 @@ class WebFiles:
             if self.current is None:
                 return False
             await self._quiet()
-            await self._drop("用户要恢复上一版", window=True)
+            await self._drop("用户要恢复上一版", RELOAD)
             return True
 
-    async def give_up(self, patch: int, why: str, window: bool) -> None:
+    async def give_up(self, patch: int, why: str, window: str) -> None:
         """第 ``patch`` 个补丁打不开，退回上一份。已经不用它了就什么也不做。"""
         async with self._changing:
             if self.current is not None and self.current.patch == patch:
                 await self._drop(why, window)
 
-    async def _drop(self, why: str, window: bool) -> None:
+    async def _drop(self, why: str, window: str) -> None:
         state = self._state
         bad = state.active.pop()
         state.dropped.append(bad)
@@ -342,7 +363,7 @@ class WebFiles:
         self._switch(previous, window)
         await self._save_state()
 
-    def _switch(self, bundle: Optional[Bundle], window: bool) -> None:
+    def _switch(self, bundle: Optional[Bundle], window: str) -> None:
         self.current = bundle
         inksync_server.BUILD = self.build
         for callback in self.on_switch:
@@ -356,15 +377,19 @@ class WebFiles:
 
     # ------------------------------------------------------------- 打开过没有
 
-    def opened_on(self, kind: str) -> bool:
-        """现在这份在这种页面上打开过、没问题；出厂的不用看。"""
-        return self.current is None or kind in self._state.seen.get(self.current.patch, ())
+    @property
+    def opened_in_window(self) -> bool:
+        """现在这份在 Mac 窗口里打开过、没问题；出厂的不用看。"""
+        return self.current is None or self.current.patch in self._state.window
 
-    async def opened(self, kind: str) -> None:
-        if not self.opened_on(kind):
-            log.info("webbundle：界面包 %s 在 %s 上打开了", self.current.patch, kind)
-            self._state.seen.setdefault(self.current.patch, []).append(kind)
-            await self._save_state()
+    async def opened(self, patch: int) -> None:
+        """第 ``patch`` 个补丁在 Mac 窗口里打开了。"""
+        # 正在换的时候等一等：盘上可能已经是新的那份，这时写会把它写回旧的
+        async with self._changing:
+            if self.current is not None and self.current.patch == patch and not self.opened_in_window:
+                log.info("webbundle：界面包 %s 在 Mac 窗口里打开了", patch)
+                self._state.window.append(patch)
+                await self._save_state()
 
     # ------------------------------------------------------------- 盘上的（不在事件循环上）
 
@@ -385,12 +410,12 @@ class WebFiles:
         while state.active:
             folder = self.root / str(state.active[-1])
             try:
-                patch, files, _ = _checked(_Folder(folder), self.version)
+                patch, files, _ = _checked(_Folder(folder), self.version, self._verify)
                 if patch != state.active[-1]:
                     raise BundleError(f"清单里写的是补丁 {patch}")
                 return Bundle(patch, folder, frozenset(files))
-            except (BundleError, OSError) as exc:
-                log.error("webbundle：界面包 %s 不能用了：%s", folder, exc)
+            except Exception as exc:  # noqa: BLE001 - 不管怎么坏的，都是这份不能用，接着看上一份
+                log.error("webbundle：界面包 %s 不能用了：%r", folder, exc)
                 state.active.pop()
         return None
 
@@ -398,7 +423,7 @@ class WebFiles:
         """核对、写盘，都做完了才改 ``state.json``。中间断了，用着的那份和 ``state.json`` 都没动过。"""
         reader = _Folder(source) if source.is_dir() else _Zip(source)
         try:
-            patch, files, contents = _checked(reader, self.version)
+            patch, files, contents = _checked(reader, self.version, self._verify)
         except BundleError:
             raise
         except Exception as exc:  # noqa: BLE001 - zip 里坏的地方抛什么的都有：密码、压缩方式、校验
@@ -410,7 +435,7 @@ class WebFiles:
         if refused:
             raise BundleError(refused)
         # 只留上一份，再往前的装好以后删掉
-        state = _State([*before.active[-1:], patch], patch, list(before.dropped), dict(before.seen))
+        state = _State([*before.active[-1:], patch], patch, list(before.dropped), list(before.window))
         with self._disk:
             self.root.mkdir(parents=True, exist_ok=True)
             folder = self.root / str(patch)
@@ -455,7 +480,7 @@ class WebFiles:
             "active": state.active,
             "highest": state.highest,
             "dropped": state.dropped,
-            "seen": {str(patch): kinds for patch, kinds in state.seen.items() if patch in state.active},
+            "window": [patch for patch in state.window if patch in state.active],
         }
         fd, tmp = tempfile.mkstemp(dir=self.root, prefix=".tmp-")
         os.close(fd)

@@ -319,6 +319,16 @@ class App extends InkPad {
     return this.pictureTool.claimOver(this.lasso.claim() || this.text.claim());
   }
 
+  /** 有做到一半的事，重新载入会丢：正写着、擦着，正在打字，开着对话框，输入框里的字改过、没提交。 */
+  midway() {
+    if (this.input.draw || this.input.erase || this.text.session || this.pictureTool.crop) return true;
+    if (overlayOpen("dialog") || overlayOpen("adjust")) return true;
+    return [...document.querySelectorAll("input, textarea")].some((field) => {
+      if (!isTextField(field) || field.readOnly || !field.value || !field.getClientRects().length) return false;
+      return field === document.activeElement || field.value !== field.defaultValue;
+    });
+  }
+
   reloadWhenIdle(build) {
     try {
       if (sessionStorage.getItem("inksync.reloaded") === build) return; // 同一个版本只重新载入一次
@@ -327,8 +337,9 @@ class App extends InkPad {
       return;
     }
     const attempt = async () => {
-      // 重新载入要从 Mac 取页面：这时 Mac 又没了的话，开着的白板就换成一页打不开，什么都写不了
-      if (this.input.draw || this.input.erase || !(await macAnswers())) {
+      // 重新载入要从 Mac 取页面：这时 Mac 又没了的话，开着的白板就换成一页打不开，什么都写不了。
+      // 问 Mac 的那一会儿里可能又开始写、打开了对话框，回来再看一次
+      if (this.midway() || !(await macAnswers()) || this.midway()) {
         setTimeout(attempt, 1000);
         return;
       }
@@ -1281,16 +1292,32 @@ function reloadIfMixed() {
   return true;
 }
 
+// 要不到白板、可界面是好的：白板不在了，不让这台看。别的（version、space…）是握手写错了，界面自己的问题
+const BOARD_GONE = new Set(["board", "denied"]);
+// 这台设备上次打开成功的是哪一份界面（构建号）
+const OPENED_KEY = "whiteboard.opened";
+
 /**
- * 告诉看守新界面的脚本（whiteboard/webwatch.py）页面起来了没有：白板画出来了是 "up"；连上过 Mac、它还没给白板
- * 是 "waiting"。以后的界面都要有它，没有的会被当成打不开，退回上一版。
+ * 告诉看守新界面的脚本（whiteboard/webwatch.py）页面起来了没有：收到的白板画出来了才是 true。以后的界面都要有它，
+ * 没有的会被当成打不开，退回上一版。打开成功也在这台设备上记下来：以前打开过的设备打不开，才怪新界面。
  */
 function sayWhetherUp(app) {
   let up = false;
-  const seen = () => (up = true);
+  const seen = () => {
+    if (up) return;
+    up = true;
+    try {
+      const { build } = document.documentElement.dataset;
+      if (localStorage.getItem(OPENED_KEY) !== build) localStorage.setItem(OPENED_KEY, build);
+    } catch (err) {
+      console.warn("app.sayWhetherUp 用不了 localStorage，没有记下打开过", err);
+    }
+  };
   app.on("synced", seen);
-  app.on("error", seen); // 要的白板打不开，界面照样在
-  window.whiteboardUp = () => (up ? "up" : app.net.waiting ? "waiting" : "");
+  app.on("error", ({ reason }) => {
+    if (BOARD_GONE.has(reason)) seen();
+  });
+  window.whiteboardUp = () => up;
 }
 
 /** 附属模块都有了结果再建界面。index.html 里看着载入的那段把这段时间也算在内。 */

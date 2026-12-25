@@ -9,8 +9,18 @@ import time
 
 import pytest
 
-from e2e.support import draw, open_mac, open_touch, new_page, prepare, wait_delivered, wait_online, wait_strokes
-from web_bundle import APP, INDEX, PAD, install, make, swap, titled, zipped
+from e2e.support import (
+    draw,
+    open_gallery,
+    open_mac,
+    open_touch,
+    new_page,
+    prepare,
+    wait_delivered,
+    wait_online,
+    wait_strokes,
+)
+from web_bundle import APP, INDEX, NET, PAD, install, make, swap, titled, zipped
 from whiteboard import app as mac_app
 from whiteboard import webwatch
 from whiteboard.server import WATCH_KEY, WEB_KEY
@@ -56,6 +66,22 @@ class Beats:
 
         monkeypatch.setattr(watch, "heard", listen)
 
+    def links(self, kind):
+        return sum(beat["page"]["link"] == kind for beat in self.all)
+
+
+def window_url(server):
+    """Mac 应用自己的窗口打开的地址。"""
+    return f"http://127.0.0.1:{server.port}/?role=mac&window=inset"
+
+
+def used_before(page):
+    """这台设备以前打开过白板。"""
+    page.add_init_script(
+        "localStorage.getItem('whiteboard.opened') || localStorage.setItem('whiteboard.opened', '以前的')"
+    )
+    return page
+
 
 @pytest.fixture
 def quick(monkeypatch):
@@ -86,9 +112,9 @@ def test_open_pages_move_to_the_new_interface(browser, server, tmp_path):
     wait_strokes(mac, 2)
 
 
-def test_a_page_that_opened_is_not_watched_again(browser, server, tmp_path):
-    """起来了以后，这种页面的首页和平时一样，不再带看守；没有界面包时从来没有。"""
-    url = f"http://127.0.0.1:{server.port}/?role=mac"
+def test_a_window_that_opened_is_not_watched_again(browser, server, tmp_path):
+    """Mac 窗口起来了以后，首页和平时一样，不再带看守；没有界面包时从来没有。"""
+    url = window_url(server)
     page = new_page(browser, viewport=(1200, 800))
     plain = page.request.get(url).text()
     assert "/api/web/watch" not in plain
@@ -100,8 +126,22 @@ def test_a_page_that_opened_is_not_watched_again(browser, server, tmp_path):
     assert page.request.get(url).text() == plain.replace("<title>白板<", "<title>白版<").replace(
         f'data-build="{build[:-2]}"', f'data-build="{build}"'
     )
-    # 另一种页面还没有打开过
-    assert "/api/web/watch" in page.request.get(url.replace("mac", "ipad")).text()
+
+
+def test_every_device_is_watched_until_it_opened_there(browser, server, tmp_path, monkeypatch):
+    """一台设备起来了，它以后不用再看；另一台照样看。"""
+    install(server, make(tmp_path / "one", 1, titled("白版")))
+    beats = Beats(server, monkeypatch)
+    first, second = new_page(browser), new_page(browser)
+    for page in (first, second):
+        seen = len(beats.all)
+        page.goto(f"http://127.0.0.1:{server.port}/?role=ipad")
+        until(page, lambda seen=seen: any(beat["page"]["up"] for beat in beats.all[seen:]))
+    seen = len(beats.all)
+    first.reload()
+    ready(first, "白版", 0)
+    assert first.evaluate("() => performance.getEntriesByName(location.origin + '/api/web/watch').length") == 0
+    assert len(beats.all) == seen
 
 
 @pytest.mark.webkit
@@ -129,6 +169,11 @@ BROKEN = {
     "另一个目录里的": {PAD: swap("export class InkPad", 'throw new Error("坏的手写板");\nexport class InkPad')},
     "收到白板时出错": {PAD: swap("  onSnapshot(msg) {", '  onSnapshot(msg) {\n    throw new Error("画不出来");')},
     "首页是空的": {INDEX: b""},
+    "一收到消息就报错": {NET: swap("  _receive(msg) {", '  _receive(msg) {\n    throw new Error("看不懂");')},
+    "握手写错了": {NET: swap("      v: PROTOCOL,", "      v: 99,")},
+    "从来不连": {NET: swap("    const ws = new WebSocket(", "    return;\n    const ws = new WebSocket(")},
+    "连错了地方": {NET: swap("${location.host}/ws", "${location.host}/nowhere")},
+    "连上了不说话": {NET: swap("      ws.send(JSON.stringify(this._hello()));\n", "")},
 }
 
 
@@ -137,7 +182,7 @@ def test_every_kind_of_broken_page_returns_to_the_original(browser, server, tmp_
     """没有上一份就回到应用自带的。"""
     install(server, make(tmp_path / "one", 1, edits))
     page = prepare(browser.new_page())
-    page.goto(f"http://127.0.0.1:{server.port}/?role=mac", wait_until="commit")
+    page.goto(window_url(server), wait_until="commit")
     until(page, lambda: patch(server) is None)
     page.wait_for_load_state()
     ready(page, "白板", 0)
@@ -151,7 +196,7 @@ def test_a_page_that_hangs_is_given_up_too(browser, server, tmp_path, quick):
     WebKit 上看守也出不了声，Mac 窗口由应用自己看（tests/test_webhang.py，真的窗口在测试 Mac 上看过）。"""
     install(server, make(tmp_path / "one", 1, {APP: lambda text: text + "\nfor (;;) {}\n"}))
     stuck = browser.new_context().new_page()
-    stuck.goto(f"http://127.0.0.1:{server.port}/?role=mac", wait_until="commit")
+    stuck.goto(window_url(server), wait_until="commit")
     page = new_page(browser)
     until(page, lambda: patch(server) is None)
     page.goto(f"http://127.0.0.1:{server.port}/?role=mac")
@@ -176,7 +221,7 @@ def test_a_lost_connection_is_not_a_broken_page(browser, server, tmp_path, quick
     """iPad 打开到一半断了线：断着的时间一秒都不算，连上以后才接着看。用坏的界面试：要是算进去，早就退回了。"""
     install(server, make(tmp_path / "one", 1, titled_and("第一版", THROWS)))
     beats, gate = Beats(server, monkeypatch), make_gate(server.port)
-    page = prepare(browser.new_context().new_page())
+    page = used_before(prepare(browser.new_context().new_page()))
     failed = []
     page.on("requestfailed", lambda request: failed.append(1) if "/api/web/watch" in request.url else None)
     page.goto(f"http://127.0.0.1:{gate.port}/?role=ipad")
@@ -194,22 +239,22 @@ def test_a_lost_connection_is_not_a_broken_page(browser, server, tmp_path, quick
 def test_a_slow_machine_is_not_a_broken_page(browser, server, tmp_path, monkeypatch):
     """文件一个一个慢慢到，两个之间不到限时、加起来远超过：从头数，起来了就留着新的。"""
     monkeypatch.setattr(webwatch, "IDLE", 4)
+    monkeypatch.setattr(webwatch, "WAITING", 5)
     install(server, make(tmp_path / "one", 1, titled("第一版")))
     beats = Beats(server, monkeypatch)
     page = new_page(browser)
-    held = []
-    names = ("text-editor.js", "ui-dialogs.js", "notices.js", "library-days.js")
-    page.route(lambda url: url.endswith(names), lambda route: held.append(route))
-    page.goto(f"http://127.0.0.1:{server.port}/?role=mac", wait_until="commit")
+    held = {}
+    # 前两个是一起载入的，后两个是附属模块的（parts.js），页面在等
+    names = ("ui-dialogs.js", "notices.js", "text-editor.js", "library-days.js")
+    page.route(lambda url: url.endswith(names), lambda route: held.setdefault(route.request.url.split("/")[-1], route))
+    page.goto(window_url(server), wait_until="commit")
     until(page, lambda: len(held) == len(names))
-    for route in held:
-        idle = len(beats.all)
-        until(page, lambda idle=idle: any(beat["idle"] >= 2 for beat in beats.all[idle:]))
-        route.continue_()
-        idle = len(beats.all)
-        until(page, lambda idle=idle: any(beat["idle"] < 2 or beat["page"]["up"] for beat in beats.all[idle:]))
+    for name in names:
+        seen = len(beats.all)
+        until(page, lambda seen=seen: len(beats.all) >= seen + 4)
+        held[name].continue_()
     ready(page, "第一版", 0)
-    assert len(beats.all) > webwatch.IDLE and patch(server) == 1
+    assert len(beats.all) > webwatch.IDLE + webwatch.WAITING and patch(server) == 1
 
 
 def test_waiting_for_the_board_is_not_a_broken_page(browser, server, tmp_path, quick, monkeypatch):
@@ -218,9 +263,108 @@ def test_waiting_for_the_board_is_not_a_broken_page(browser, server, tmp_path, q
     beats = Beats(server, monkeypatch)
     page = new_page(browser)
     page.route_web_socket("**/ws", lambda ws: None)  # 连得上，什么都不回
-    page.goto(f"http://127.0.0.1:{server.port}/?role=mac")
-    until(page, lambda: sum(beat["page"]["up"] == "waiting" for beat in beats.all) > webwatch.IDLE * 2)
+    page.goto(window_url(server))
+    until(page, lambda: beats.links("wait") > webwatch.IDLE * 2)
     assert patch(server) == 1
+
+
+def test_waiting_for_the_board_has_an_end(browser, server, tmp_path, monkeypatch):
+    """问了一直没有回答，也不能永远等着：可能是新界面问错了，服务端没听懂。"""
+    monkeypatch.setattr(webwatch, "WAITING", 4)
+    install(server, make(tmp_path / "one", 1, titled("第一版")))
+    page = new_page(browser)
+    page.route_web_socket("**/ws", lambda ws: None)
+    page.goto(window_url(server))
+    until(page, lambda: patch(server) is None)
+
+
+def test_a_blocked_websocket_is_not_a_broken_page(browser, server, tmp_path, quick, monkeypatch):
+    """网页取得到，WebSocket 连不上（代理、防火墙拦了）：换回应用自带的一样连不上，不退回。"""
+    install(server, make(tmp_path / "one", 1, titled("第一版")))
+    beats = Beats(server, monkeypatch)
+    page = new_page(browser)
+    page.route_web_socket("**/ws", lambda ws: ws.close())
+    page.goto(window_url(server))
+    until(page, lambda: beats.links("no") > webwatch.IDLE * 2)
+    assert patch(server) == 1
+
+
+@pytest.mark.parametrize("name", ["ui.js", "ui-export.js"], ids=["核心的", "附属的"])
+def test_one_very_slow_file_is_not_a_broken_page(browser, server, tmp_path, quick, monkeypatch, name):
+    """只剩一个文件，一直没到：还在下载，不算没有动静。"""
+    install(server, make(tmp_path / "one", 1, titled("第一版")))
+    beats, held = Beats(server, monkeypatch), []
+    page = new_page(browser)
+    page.route(f"**/static/js/{name}", lambda route: held.append(route))
+    page.goto(window_url(server), wait_until="commit")
+    until(page, lambda: held and len(beats.all) > webwatch.IDLE * 3)
+    assert patch(server) == 1
+    page.unroute(f"**/static/js/{name}")
+    ready(page, "第一版", 0)
+
+
+def test_a_board_that_is_gone_is_not_a_broken_page(browser, server, tmp_path, quick, monkeypatch):
+    """收藏的地址里那块白板已经删了：Mac 说没有，页面说清楚了，界面是好的。"""
+    install(server, make(tmp_path / "one", 1, titled("第一版")))
+    beats = Beats(server, monkeypatch)
+    page = new_page(browser)
+    page.goto(f"{window_url(server)}&board=gone")
+    until(page, lambda: any(beat["page"]["up"] for beat in beats.all))
+    assert patch(server) == 1 and server.unopened_interface is None
+
+
+def counted_only_when_released(page, server, beats):
+    """坏的界面，本来早该退回：``wbHold`` 期间一秒都不数，放开就数到了。"""
+    page.goto(window_url(server))
+    until(page, lambda: len(beats.all) > webwatch.IDLE * 3)
+    assert patch(server) == 1 and not any(beat["idle"] or beat["stuck"] for beat in beats.all)
+    page.evaluate("() => wbRelease()")
+    until(page, lambda: patch(server) is None)
+
+
+def test_a_hidden_page_does_not_count(browser, server, tmp_path, quick, monkeypatch):
+    install(server, make(tmp_path / "one", 1, titled_and("第一版", THROWS)))
+    page = new_page(browser)
+    page.add_init_script("""
+      let hidden = true;
+      Object.defineProperty(document, "hidden", { get: () => hidden });
+      window.wbRelease = () => { hidden = false; };
+    """)
+    counted_only_when_released(page, server, Beats(server, monkeypatch))
+
+
+def test_time_spent_asleep_does_not_count(browser, server, tmp_path, quick, monkeypatch):
+    """电脑每过一会儿就睡着：醒来时钟跳了一大截，那一秒不算。看守的计时在 Worker 里，钟也在那里拨。"""
+    install(server, make(tmp_path / "one", 1, titled_and("第一版", THROWS)))
+    page = new_page(browser)
+    page.add_init_script("""
+      const Real = window.Blob, channel = new BroadcastChannel("clock");
+      const clock = `
+        const now = Date.now, every = setInterval;
+        let slept = 0, asleep = true;
+        Date.now = () => now() + slept;
+        new BroadcastChannel("clock").onmessage = () => { asleep = false; };
+        self.setInterval = (act, ms) => every(() => { if (asleep) slept += 60000; act(); }, ms);
+        `;
+      window.Blob = function (parts, options) { return new Real([clock, ...parts], options); };
+      window.wbRelease = () => channel.postMessage(1);
+    """)
+    counted_only_when_released(page, server, Beats(server, monkeypatch))
+
+
+def test_a_device_that_never_worked_does_not_decide(browser, server, tmp_path, quick, monkeypatch):
+    """没打开过白板的设备打不开（多半是浏览器太旧）：不退回。打开过的打不开，才退回。"""
+    install(server, make(tmp_path / "one", 1, titled_and("第一版", THROWS)))
+    beats = Beats(server, monkeypatch)
+    old = new_page(browser)
+    old.goto(f"http://127.0.0.1:{server.port}/?role=ipad")
+    until(old, lambda: any(beat["idle"] >= webwatch.IDLE for beat in beats.all))
+    seen = len(beats.all)
+    assert patch(server) == 1
+    ipad = used_before(new_page(browser))
+    ipad.goto(f"http://127.0.0.1:{server.port}/?role=ipad")
+    ready(ipad, "白板", 0)
+    assert patch(server) is None and len({beat["key"] for beat in beats.all[seen:]}) == 1
 
 
 def test_a_file_lost_on_the_way_is_fetched_again_first(browser, server, tmp_path, quick):
@@ -234,12 +378,51 @@ def test_a_file_lost_on_the_way_is_fetched_again_first(browser, server, tmp_path
         route.abort()
 
     page.route("**/static/js/app.js", lose)
-    page.goto(f"http://127.0.0.1:{server.port}/?role=mac", wait_until="commit")
+    page.goto(window_url(server), wait_until="commit")
     # 载入一次、页面自己重新载入三次（index.html 的 MAX_RELOADS），之后停下
     until(page, lambda: len(lost) == 4)
     page.unroute("**/static/js/app.js")
     ready(page, "第一版", 0)
     assert patch(server) == 1
+
+
+# ---------------------------------------------------------------- 做到一半的事
+
+
+def feedback(page):
+    page.evaluate("() => whiteboard.feedback.open()")
+    page.fill(".feedback-dialog textarea", "写到一半")
+    return lambda: page.locator(".feedback-dialog textarea").input_value(), lambda: page.keyboard.press("Escape")
+
+
+def search(page):
+    open_gallery(page)
+    page.fill(".board-search", "写到一半")
+    return lambda: page.locator(".board-search").input_value(), lambda: page.fill(".board-search", "")
+
+
+def text_box(page):
+    page.keyboard.press("t")
+    page.mouse.click(400, 300)
+    page.keyboard.type("写到一半")
+    return lambda: page.locator("[contenteditable=true]").inner_text().strip(), lambda: page.mouse.click(900, 600)
+
+
+@pytest.mark.parametrize("start", [feedback, search, text_box], ids=["反馈", "搜索", "文字框"])
+def test_words_not_sent_yet_are_kept(browser, server, tmp_path, start):
+    """写到一半时换了界面：不重新载入；写完、关掉以后才换。"""
+    page = open_mac(browser, server.port)
+    words, finish = start(page)
+    again = []
+    page.on("websocket", lambda ws: again.append(ws))
+    install(server, make(tmp_path / "one", 1, titled("第一版")))
+    until(page, lambda: again)
+    wait_online(page)  # 重新连上了，知道自己旧了
+    page.wait_for_function("(until) => performance.now() > until", arg=page.evaluate("() => performance.now()") + 3000)
+    assert words() == "写到一半" and page.title() == "白板"
+    finish()
+    wait_title(page, "第一版")
+    wait_online(page)
 
 
 # ---------------------------------------------------------------- 一键退回
@@ -286,7 +469,7 @@ def test_the_help_menu_works_when_the_page_does_not(browser, server, tmp_path):
     """Mac 上的页面坏得连重新载入都不会：窗口由应用重新载入。"""
     api = mac_app.NativeApi(server.config, server)
     server.on_interface = api._interface_switched
-    install(server, make(tmp_path / "one", 1, titled_and("第一版", {APP: b"window.whiteboardUp = () => 'up';"})))
+    install(server, make(tmp_path / "one", 1, titled_and("第一版", {APP: b"window.whiteboardUp = () => true;"})))
     page = new_page(browser, viewport=(1200, 800))
     page.goto(f"http://127.0.0.1:{server.port}/?role=mac")
     wait_title(page, "第一版")

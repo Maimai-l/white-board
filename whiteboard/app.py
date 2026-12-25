@@ -29,6 +29,7 @@ from . import (
     sparkle,
     startup,
     titlebar,
+    webbundle,
     webhang,
 )
 from .config import Config
@@ -125,15 +126,18 @@ class NativeApi:
         except Exception:  # noqa: BLE001 - 退不回去也不能影响别的
             log.exception("app._menu_restore：没能恢复上一版界面")
 
-    def _interface_switched(self, window: bool) -> None:
-        """服务端换了界面，在它的线程里调用。退回时窗口里的页面可能已经坏了，自己不会重新载入。"""
-        if window and self.window is not None:
-            threading.Thread(target=self._reload_window, name="reload-window", daemon=True).start()
+    def _interface_switched(self, window: str) -> None:
+        """服务端换了界面，在它的线程里调用。``window`` 是拿窗口怎么办（webbundle 的 LEAVE、IF_STUCK、RELOAD）。"""
+        if window != webbundle.LEAVE and self.window is not None:
+            always = window == webbundle.RELOAD
+            threading.Thread(target=self._reload_window, args=(always,), name="reload-window", daemon=True).start()
         self._watch_interface()
 
-    def _reload_window(self) -> None:
-        webhang.free(webhang.view_of(self.window))
-        self._page.load(self.server.port)
+    def _reload_window(self, always: bool) -> None:
+        try:
+            webhang.reload(webhang.view_of(self.window), lambda: self._page.load(self.server.port), always)
+        except Exception:  # noqa: BLE001 - 载入不了也不能影响服务端
+            log.exception("app._reload_window：没能重新载入窗口")
 
     def _watch_interface(self) -> None:
         """新界面还没在 Mac 上打开过的话，看着窗口有没有卡死。没有界面包时什么都不做。"""

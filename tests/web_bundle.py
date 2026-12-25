@@ -15,6 +15,7 @@ PLACES = ("whiteboard/web", "packages/inksync/inksync/web")
 INDEX = "whiteboard/web/index.html"
 APP = "whiteboard/web/static/js/app.js"
 PAD = "packages/inksync/inksync/web/pad.js"
+NET = "packages/inksync/inksync/web/net.js"
 
 Edit = Union[bytes, Callable[[str], str]]
 
