@@ -360,6 +360,14 @@
     return [...toWindow(page.x, page.y), ...toWindow(page.x + page.width, page.y + (page.height || page.width))];
   }
 
+  /** 看得见的页，页面图都画上去了，也没有更清楚的正在取。只有纸、图还没到时，空白页看着一样，边上差半个像素。 */
+  function pagesDrawn() {
+    if (!window.whiteboard || !whiteboard.renderer) return true; // 白板还没起来，或者不是白板页
+    const { painted, images } = whiteboard.renderer;
+    const busy = (index) => [...(images.entries.get(index)?.values() || [])].some(({ state }) => /^(loading|loaded|decoding)$/.test(state));
+    return [...painted].every(([index, width]) => width > 0 && !busy(index));
+  }
+
   /** 第 ``number`` 页和下一页中间的那一点（白板坐标）。 */
   function betweenPages(number) {
     const pages = whiteboard.state.layers.filter((layer) => layer.sheet);
@@ -765,7 +773,7 @@
     ...{ online, offline, joined, allSent, unsentTexts, savedHeld, savedUnsent, savedStrokes, closeStore, viewerStatus, received, stayLocal, delayAcks },
     ...{ loseConnection, cutOff, reconnect, askAgain, loseReceipts, holdReceipts, deliverHeld, receiptsHeld, watchLive, liveBoards, breakNext, breakHeld, messagesHeld },
     ...{ board, setPaper, pageCount, inkPages, toldBoard, openBoard, lockBoard, chooseBoard, purgeBoard, boards, folders },
-    ...{ strokes, strokeFields, sheets, pageOnScreen, betweenPages, strokeCount, pictures, strokePlaces, strokeStart, putStrokes, addStrokes, putPicture, putPictureFile, giveUpUploadsAfter, editPicture, removeStrokes, shiftStrokes, recolor, undo, redo, clearBoard },
+    ...{ strokes, strokeFields, sheets, pageOnScreen, pagesDrawn, betweenPages, strokeCount, pictures, strokePlaces, strokeStart, putStrokes, addStrokes, putPicture, putPictureFile, giveUpUploadsAfter, editPicture, removeStrokes, shiftStrokes, recolor, undo, redo, clearBoard },
     ...{ band, mask, maskChains, maskSizes, raster, render },
     ...{ textBoxes, changeTexts, holdTyping, watchSync, textsOnSync },
     ...{ texts, textRows, textOnScreen, watchTexts, textsSeen, bodySizesKnown, nearbyTextKnown, hideTexts, missingTexts },
