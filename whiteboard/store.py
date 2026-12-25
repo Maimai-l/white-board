@@ -24,17 +24,20 @@ from typing import Any, Callable, Dict, List, Optional
 from inksync import tempfiles
 from inksync.storage import (  # noqa: F401 - 白板应用和测试沿用这些名字
     BOARD_SUFFIX,
-    FILE_VERSION,
     BoardFileError,
     FileStorage,
     _atomic_write,
     atomic_write,
+    newest_version,
 )
 
 from . import contentkinds, models  # noqa: F401 - 打开白板之前要把各种内容都登记好
 from .picturefiles import PictureFiles
 
 log = logging.getLogger(__name__)
+
+# 白板应用能读的最高版本：inksync 自己的（3），加上这里另外登记的内容（图片是 4）
+FILE_VERSION = newest_version()
 
 
 def _safe(board_id: str) -> str:

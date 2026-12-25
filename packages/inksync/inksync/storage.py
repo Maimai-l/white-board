@@ -279,7 +279,7 @@ def _safe_id(board_id: str) -> str:
     return safe
 
 
-def _newest() -> int:
+def newest_version() -> int:
     """能读的最高版本，算上另外登记的内容种类。"""
     return max(FILE_VERSION, *(kind.file_version or 0 for kind in kinds.registered()))
 
@@ -288,13 +288,13 @@ def _version_for(strokes: List[Dict[str, Any]]) -> int:
     """有这些内容的白板写成几版。"""
     versions = {kinds.of(stroke).file_version for stroke in strokes}
     if None in versions:
-        return _newest() + 1  # 有不认识的内容：写成更新的版本，旧版应用照样只读打开，不会把它存成钢笔
+        return newest_version() + 1  # 有不认识的内容：写成更新的版本，旧版应用照样只读打开，不会把它存成钢笔
     return max(versions, default=BASE_FILE_VERSION)
 
 
 def _is_newer(version: Any) -> bool:
     """文件是更新版本的程序写的，里面可能有这一版不认识的字段。"""
-    return not isinstance(version, int) or version > _newest()
+    return not isinstance(version, int) or version > newest_version()
 
 
 def _packed(stroke: Dict[str, Any], index: int) -> Dict[str, Any]:
@@ -1117,7 +1117,7 @@ class FileStorage:
         problem: Optional[Dict[str, Any]] = None
         version = payload.get("v", 1)
         if _is_newer(version) or isinstance(version, bool):
-            log.warning("白板 %s 由更新的版本写入（v=%r，本版 %d）", board_id, version, _newest())
+            log.warning("白板 %s 由更新的版本写入（v=%r，本版 %d）", board_id, version, newest_version())
             problem = {"reason": "newer", "version": version}
 
         raw_meta = payload.get("meta") if isinstance(payload.get("meta"), dict) else {}
@@ -1402,7 +1402,7 @@ class FileStorage:
         raw_meta, versions = payload.get("meta"), (old.get("v"), payload.get("v"))
         if not isinstance(raw_meta, dict) or {**raw_meta, "updated": None} != kept.source:
             return False
-        if not all(isinstance(v, int) and BASE_FILE_VERSION <= v <= _newest() for v in versions):
+        if not all(isinstance(v, int) and BASE_FILE_VERSION <= v <= newest_version() for v in versions):
             return False
         strokes = reconcile.merge_strokes(old.get("strokes"), payload.get("strokes"))
         if strokes is None or ((ours or kept.ours) and not _has_all({**old, "strokes": strokes}, old)):

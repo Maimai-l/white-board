@@ -556,7 +556,7 @@ A stroke of 500 points is usually under 2 KB. The code is in `packages/inksync/i
 
 ## File version and incomplete reads
 
-`v` is the file format version. The highest version this release reads is 4 (`inksync.storage.FILE_VERSION`). A board with [pictures](#pictures) is written as 4, and one with text boxes but no pictures as 3; any other board is still written as 2 (`BASE_FILE_VERSION`), so older releases keep opening it normally. A board with an [unknown kind](#unknown-kinds) is written as 5. A release opens a board of a higher version than it reads (3 for 1.3.3) read-only instead of saving its pictures or text boxes as ink. It changes only when the file format changes, not when the application version changes. A file without `v` is read as version 1.
+`v` is the file format version. The highest version this release reads is 4 (`whiteboard.store.FILE_VERSION`; inksync by itself reads up to 3). A board with [pictures](#pictures) is written as 4, and one with text boxes but no pictures as 3; any other board is still written as 2 (`BASE_FILE_VERSION`), so older releases keep opening it normally. A board with an [unknown kind](#unknown-kinds) is written as 5. A release opens a board of a higher version than it reads (3 for 1.3.3) read-only instead of saving its pictures or text boxes as ink. It changes only when the file format changes, not when the application version changes. A file without `v` is read as version 1.
 
 `lh` (line spacing) of text boxes is a later, optional field; `v` stays 3. Measured with the code of 1.3.2:
 
