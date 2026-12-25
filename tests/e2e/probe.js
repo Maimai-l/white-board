@@ -167,14 +167,17 @@
     if (noticed) whiteboard.net._lost();
   }
 
-  /** 从现在起连不上 Mac，页面自己知道；刷新之后恢复。刷新时页面还是取得到的（断网时连页面都打不开）。 */
+  /** 从现在起连不上 Mac，页面自己知道；``reconnect`` 或者刷新之后恢复。刷新时页面还是取得到的（断网时连页面都打不开）。 */
   function cutOff() {
     whiteboard.net.connect = () => {};
     whiteboard.net._lost();
   }
 
-  /** 不等重试的间隔，马上换一条新连接。 */
-  const reconnect = () => whiteboard.net.connect(true);
+  /** 不等重试的间隔，马上换一条新连接；``cutOff`` 之后也用它连回来。 */
+  function reconnect() {
+    delete whiteboard.net.connect;
+    whiteboard.net.connect(true);
+  }
 
   /** 重新向服务端要一次这块白板。 */
   const askAgain = () => whiteboard.resync();
