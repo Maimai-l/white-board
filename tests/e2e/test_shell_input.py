@@ -76,6 +76,28 @@ def send(page, batches):
     page.evaluate("(batches) => { for (const b of batches) whiteboardShell.receive(b); }", batches)
 
 
+# 外壳 50 毫秒没送采样就算断流，网页改用 Safari 的事件。要测「没有断流」的，这几步之间一毫秒都不能花：
+# 分几次调用的话，机器一忙就过了 50 毫秒，走的是另一条路。所以在一次调用里做完，这期间页面的钟停着。
+AT_ONCE = """(steps) => {
+  const now = performance.now();
+  performance.now = () => now;
+  try {
+    const fire = %s;
+    const feed = ([type, clientX, clientY, t]) => __t.feed(type, __t.sample(0, 0, {
+      clientX, clientY, pointerId: 7, pressure: 0.3, tiltX: 0, tiltY: 0,
+      timeStamp: 1000 + t, getCoalescedEvents: () => [] }));
+    for (const [what, arg] of steps) {
+      if (what === 'fire') fire(arg);
+      else if (what === 'feed') feed(arg);
+      else for (const batch of arg) whiteboardShell.receive(batch);
+    }
+    return __t.writing();
+  } finally {
+    delete performance.now;
+  }
+}""" % FIRE
+
+
 def test_web_page_says_hello_to_the_shell(browser, server):
     """在外壳里（有 messageHandlers.whiteboard）时，页面加载后发出握手。"""
     page = new_page(browser, user_agent=IPAD_UA, touch=True)
@@ -119,13 +141,15 @@ def test_shell_samples_draw_and_safari_pen_events_are_ignored(browser, server):
     # 同一笔 Safari 也会发 pen 事件（整数坐标）：只拿来比对，不能再画出第二笔。
     # 直接交给处理函数（和回放一样），时间戳才能照真机那样与采样对齐：
     # 第 3 个采样在落笔之后 12.5 ms
-    safari = """([type, clientX, clientY, t]) => __t.feed(type, __t.sample(0, 0, {
-      clientX, clientY, pointerId: 7, pressure: 0.3, tiltX: 0, tiltY: 0,
-      timeStamp: 1000 + t, getCoalescedEvents: () => [] }))"""
-    ipad.evaluate(safari, ["down", 300, 301, 0])
-    ipad.evaluate(safari, ["move", 309, 307, 12.5])
-    send(ipad, batches)
-    ipad.evaluate(safari, ["up", 309, 307, 12.5])
+    ipad.evaluate(
+        AT_ONCE,
+        [
+            ["feed", ["down", 300, 301, 0]],
+            ["feed", ["move", 309, 307, 12.5]],
+            ["shell", batches],
+            ["feed", ["up", 309, 307, 12.5]],
+        ],
+    )
     wait_strokes(ipad, 1)
     wait_strokes(mac, 1)
 
@@ -277,14 +301,15 @@ def test_stroke_is_closed_when_the_shell_never_sends_up(browser, server):
     mac, ipad = open_pages(browser, server.port)
     ipad.evaluate(HELLO, ACTIVE)
     batches = shell_batches(ipad, count=40, per_batch=4)
-    ipad.evaluate(FIRE, ["pointerdown", 300, 301, "pen", 7, 0.3])
-    send(ipad, batches[:3])  # 之后外壳再没送过采样
-    ipad.evaluate(FIRE, ["pointermove", 360, 340, "pen", 7, 0.3])
-    # 抬笔和检查放在同一次调用里：网页 150 ms 后就会替外壳收尾，分两次调用的话
-    # 机器一忙，检查时这一笔可能已经收完了
+    # 网页 150 ms 后就会替外壳收尾，所以抬笔之后还开着也在同一次调用里看
     still_open = ipad.evaluate(
-        f"(args) => {{ ({FIRE})(args); return __t.writing(); }}",
-        ["pointerup", 417, 379, "pen", 7, 0],
+        AT_ONCE,
+        [
+            ["fire", ["pointerdown", 300, 301, "pen", 7, 0.3]],
+            ["shell", batches[:3]],  # 之后外壳再没送过采样
+            ["fire", ["pointermove", 360, 340, "pen", 7, 0.3]],
+            ["fire", ["pointerup", 417, 379, "pen", 7, 0]],
+        ],
     )
     assert still_open
     wait_strokes(ipad, 1, timeout=2000)
