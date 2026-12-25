@@ -12,9 +12,9 @@ STYLE = """
   p { margin: 0; }
   button { height: 24px; border: 0; padding: 0 8px; font: inherit; background: #eee; color: #000; }
 """
-FINE = '<div class="panel"><p>一行字</p><p class="more">又一行</p><button>确定</button> <button>取消</button></div>'
+FINE = '<div class="panel" style="padding: 0 8px"><p>一行字</p><p class="more">又一行</p><button>确定</button> <button>取消</button></div>'
 # 上下两排按钮，各选中一个：第二个起的左边跟着前面的字宽走，差几点不算没对齐
-SEGMENTS = """<div class="panel"><div class="seg"><button style="width: 44px; padding: 0">PDF</button><button class="is-on">PNG</button></div>
+SEGMENTS = """<div class="panel" style="padding: 0 8px"><div class="seg"><button style="width: 44px; padding: 0">PDF</button><button class="is-on">PNG</button></div>
   <div class="seg"><button style="width: 47px; padding: 0">低</button><button class="is-on">高</button></div></div>"""
 # （怎么坏的，页面，报出来的话里要有的）
 BROKEN = [
@@ -74,6 +74,7 @@ BROKEN = [
         '<div class="panel" style="width:60px"><p style="white-space:nowrap">一行很长很长的字</p></div>',
         "字伸出自己的框",
     ),
+    ("贴着边", '<div class="panel"><p>一行字</p></div>', "贴着卡片的边"),
     ("看不清", '<div class="panel"><p style="color:#ddd">一行字</p></div>', "看不清"),
     (
         "横着也能滚",
