@@ -133,13 +133,89 @@ test("waiting for pictures ends when they are there or when the time is up", asy
   assert.equal(await files.ready(["c"], 400, 1), false);
 });
 
+test("a picture that could not be fetched before does not hold anything up again", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const { files, asked } = shelf();
+    const first = files.ready(["a", "b"], 400, 1500);
+    asked[0].onerror(); // a 取不到；b 到了
+    asked[1].arrive();
+    await settle();
+    assert.equal(await first, false, "没取到的不等，时间没到就往下走");
+    assert.equal(await files.ready(["a", "b"], 400, 1500), false, "换到别的白板再回来，也不等");
+    assert.ok(asked.length >= 2);
+
+    // 传到了，或者重新连上了：又值得等
+    files.arrived("a");
+    const again = files.ready(["a", "b"], 400, 1500);
+    asked[asked.length - 1].arrive();
+    await settle();
+    assert.equal(await again, true);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+/** 就地画的：``image`` 解码要等测试放行，``shrink`` 记下来。 */
+function local(size = [4000, 3000]) {
+  const loading = [];
+  const shrunk = [];
+  let open = 0;
+  let most = 0;
+  const image = () => ({
+    naturalWidth: size[0],
+    naturalHeight: size[1],
+    set src(url) {
+      if (!url) return (open -= 1);
+      this.url = url;
+      open += 1;
+      most = Math.max(most, open - shrunk.length);
+      loading.push(this);
+      return undefined;
+    },
+  });
+  const shrink = async (img, side) => {
+    shrunk.push(side);
+    return new Blob(["small"]);
+  };
+  return { files: new PictureFiles({ base: "/api/pictures/", image, shrink }), loading, shrunk, most: () => most };
+}
+
+test("photos just chosen are opened one at a time and kept small", async () => {
+  const { files, loading, shrunk } = local();
+  const sizes = Promise.all(["a", "b", "c"].map((src) => files.keepLocal(src, new Blob([src]))));
+  await settle();
+  assert.equal(loading.length, 1, "几千万像素的几张一起解，iPad 会把页面关掉");
+  const urls = [];
+  for (let i = 0; i < 6; i++) {
+    urls.push(loading[i].url);
+    loading[i].onload();
+    await settle();
+    assert.equal(loading.length, Math.min(6, i + 2));
+  }
+  assert.deepEqual(await sizes, Array(3).fill({ width: 4000, height: 3000 }), "大小是原图的");
+  assert.equal(shrunk.length, 3);
+  assert.ok(Math.max(...shrunk) <= 1600);
+  assert.equal(files.get("a", 4000), loading[1], "手上留的是缩小的那份");
+});
+
+test("a page that keeps its pictures to itself keeps them whole", async () => {
+  const { files, loading, shrunk } = local();
+  const size = files.keepLocal("a", new Blob(["a"]), { whole: true });
+  await settle();
+  loading[0].onload();
+  assert.deepEqual(await size, { width: 4000, height: 3000 });
+  assert.deepEqual(shrunk, []);
+  assert.equal(files.get("a", 4000), loading[0]);
+});
+
 // ---------------------------------------------------------------- 传上去
 
 const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
 const HEIC = new TextEncoder().encode("\0\0\0\x18ftypheic");
 
 /** 一台设备：``answers`` 是服务端依次怎么答（状态码，或者 "lost" 断了），答完了都是 200。 */
-function device(answers = [], { online = true, room = true, sizes = { width: 40, height: 20 } } = {}) {
+function device(answers = [], { online = true, room = true, sizes = { width: 40, height: 20 }, found = sizes, pad = {} } = {}) {
   const log = [];
   const saved = new Map();
   const state = { online };
@@ -159,13 +235,15 @@ function device(answers = [], { online = true, room = true, sizes = { width: 40,
     log.push(`post ${answer}`);
     send.urls.push(url);
     if (answer === "lost") throw new TypeError("Failed to fetch");
-    const text = answer === 200 ? JSON.stringify({ src: "f".repeat(40), width: 7, height: 5 }) : `说明 ${answer}`;
+    const asked = new URL(url, "http://x").searchParams.get("src");
+    const measured = asked ? { src: asked, ...found } : { src: "f".repeat(40), width: 7, height: 5 };
+    const text = answer === 200 ? JSON.stringify(measured) : `说明 ${answer}`;
     return { ok: answer === 200, status: answer, text: async () => text, json: async () => JSON.parse(text), size: body.size };
   };
   send.urls = [];
   const told = [];
   const make = () =>
-    new PictureUploads({ cache, clientId: "me", online: () => state.online, tell: (one) => told.push(one), files, send });
+    new PictureUploads({ cache, clientId: "me", online: () => state.online, tell: (one) => told.push(one), files, send, ...pad });
   return { uploads: make(), make, log, saved, state, send, told };
 }
 
@@ -252,6 +330,34 @@ test("a kind the page cannot measure goes through the server first", quietly(asy
   await assert.rejects(one.uploads.add(new Blob([HEIC])), /连接电脑后才能添加/);
   const other = device([422]);
   await assert.rejects(other.uploads.add(new Blob([HEIC])), /说明 422/);
+}));
+
+test("a picture whose turn browsers disagree about goes through the server, or stays as it is on a page of its own", quietly(async () => {
+  const png = new Uint8Array([...PNG.subarray(0, 8), 0, 0, 0, 0, ...Buffer.from("zTXt"), 0, 0, 0, 0]);
+  const exif = Buffer.from("Raw profile type exif\0");
+  const turned = new Blob([png.subarray(0, 8), Uint8Array.from([0, 0, 0, exif.length]), "zTXt", exif, new Uint8Array(4)]);
+  const one = device();
+  assert.deepEqual(await one.uploads.add(turned), { src: "f".repeat(40), width: 7, height: 5 });
+  assert.equal(one.send.urls[0], "/api/pictures?client=me");
+  const own = device([], { pad: { local: true } });
+  assert.equal((await own.uploads.add(turned)).width, 40);
+}));
+
+test("when the server measures another size, that is the one used", quietly(async () => {
+  const corrected = [];
+  const one = device([], { found: { width: 20, height: 40 }, pad: { resized: (src) => corrected.push(src) } });
+  const { src, width } = await one.uploads.add(new Blob([PNG]));
+  assert.equal(width, 40, "放上去时只有这台量的");
+  await settle();
+  assert.deepEqual(corrected, [src]);
+  assert.deepEqual(one.uploads.sizes.get(src), [20, 40]);
+  assert.deepEqual(await one.uploads.add(new Blob([PNG])), { src, width: 20, height: 40 }, "再放一次就用对的");
+
+  const same = [];
+  const right = device([], { pad: { resized: (name) => same.push(name) } });
+  await right.uploads.add(new Blob([PNG]));
+  await settle();
+  assert.deepEqual(same, []);
 }));
 
 test("what cannot be used is refused before anything is put on the board", quietly(async () => {

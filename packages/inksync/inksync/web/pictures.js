@@ -87,6 +87,15 @@ export function newPicture(id, file, { cx, cy, maxWidth = Infinity }) {
   return laid(stroke, { x: cx - (file.width * k) / 2, y: cy - (file.height * k) / 2, k, hidden: [0, 0, 0, 0] });
 }
 
+/** 原图的大小量错了，换成 ``size``（[宽, 高]）：中间不动，看着一样大，裁剪对不上了，去掉。 */
+export function resizedPicture(stroke, size) {
+  const { x0, y0, x1, y1 } = pictureBox(stroke);
+  const [w, h] = shownSize(size, [0, 0, 0, 0], rotOf(stroke));
+  const k = Math.sqrt(((x1 - x0) * (y1 - y0)) / (w * h));
+  const [x, y] = [(x0 + x1 - w * k) / 2, (y0 + y1 - h * k) / 2];
+  return laid({ ...stroke, size }, { x, y, k, hidden: [0, 0, 0, 0] });
+}
+
 // ---------------------------------------------------------------- 拖角、拖边、旋转
 //
 // 都从手势开始时的那一份算（不要拿上一帧的结果接着算），x、y 是手指现在的位置（白板坐标）。
@@ -118,10 +127,12 @@ export function dragEdge(stroke, side, at) {
   const length = side < 2 ? far - at : at - far;
   let k = pictureScale(stroke);
   const whole = along + hidden[side];
-  const kept = Math.max(length / k, MIN_KEPT, MIN_SHOWN / k);
-  hidden[side] = Math.max(0, whole - kept);
+  // 只有拖过了整张才放大。很薄的图最小的外框（MIN_SHOWN）就比露出来的多，那不算
+  const grow = length / k > whole;
+  const kept = Math.min(whole, Math.max(length / k, MIN_KEPT, MIN_SHOWN / k));
+  hidden[side] = whole - kept;
   let [x, y] = [box.x0, box.y0];
-  if (kept > whole) {
+  if (grow) {
     const middle = across ? (box.y0 + box.y1) / 2 : (box.x0 + box.x1) / 2;
     const span = other * k; // 另一个方向的外框不变
     k = Math.min(length / whole, span / MIN_KEPT);
@@ -132,7 +143,7 @@ export function dragEdge(stroke, side, at) {
     if (across) y = middle - span / 2;
     else x = middle - span / 2;
   }
-  const span = Math.min(kept, whole) * k;
+  const span = kept * k;
   if (side === 0) x = far - span;
   if (side === 1) y = far - span;
   return laid(stroke, { x, y, k, hidden });

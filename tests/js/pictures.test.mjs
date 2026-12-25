@@ -13,6 +13,7 @@ import {
   newPicture,
   pictureBox,
   pictureScale,
+  resizedPicture,
   slidePicture,
   turnPicture,
   wholePicture,
@@ -89,6 +90,35 @@ test("dragging an edge past the picture enlarges it and cuts the other direction
   // 拖得再远，另一个方向至少留一个像素
   sound(dragEdge(PLACED, 3, 1e7));
   sound(dragEdge(PLACED, 2, -1e7));
+});
+
+test("dragging an edge of a picture only a hair thick never cuts less than nothing", () => {
+  // 放得很小的宽图：只有一个单位厚，拖长边时先露出的那一截比最小的外框还小
+  for (const [width, height] of [[3000, 40], [40, 3000], [1000, 1], [50000, 3], [385, 6]]) {
+    for (const maxWidth of [600, 60, 7]) {
+      const placed = newPicture("p", { src: FILE.src, width, height }, { cx: 0, cy: 0, maxWidth });
+      for (const side of [0, 1, 2, 3]) {
+        const at = frame(placed)[side];
+        for (const by of [-2, -0.6, -0.1, 0, 0.1, 0.6, 2]) {
+          const next = sound(dragEdge(placed, side, at + by));
+          const [x0, y0, x1, y1] = frame(next);
+          assert.ok(Math.max(x1 - x0, y1 - y0) <= Math.max(width, height) * 3, "一下子变得很大");
+          sound(dragEdge(next, side, at));
+        }
+      }
+    }
+  }
+});
+
+test("a picture whose size was measured wrong keeps its middle and how big it looks", () => {
+  const turned = turnPicture(dragEdge(PLACED, 0, 200));
+  for (const wrong of [PLACED, turned]) {
+    const right = sound(resizedPicture(wrong, [200, 400]));
+    assert.deepEqual([right.size, right.crop, right.rot], [[200, 400], undefined, wrong.rot]);
+    const [a, b] = [frame(wrong), frame(right)];
+    near([(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], [(a[0] + a[2]) / 2, (a[1] + a[3]) / 2]);
+    near([(b[2] - b[0]) * (b[3] - b[1])], [(a[2] - a[0]) * (a[3] - a[1])], 0.01);
+  }
 });
 
 test("four quarter turns bring a picture back, cropped or not", () => {

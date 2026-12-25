@@ -37,6 +37,7 @@ import { patchMeta, replaySteps, splitOp } from "./ops.js";
 import { PerfMonitor } from "./perf.js";
 import { pictureFiles } from "./picture-files.js";
 import { PictureUploads } from "./picture-upload.js";
+import { isPicture, resizedPicture } from "./pictures.js";
 import { connectShell, disconnectShell } from "./shell.js";
 import { Renderer } from "./renderer.js";
 import { Viewport } from "./viewport.js";
@@ -189,6 +190,7 @@ export class InkPad {
       online: () => this.net.online,
       local: !!this.net.local,
       tell: (detail) => this.emit("picture", detail),
+      resized: () => this.correctPictures(),
     });
     // 刚写的一项马上记下，页面接着就没了也不丢；别的（收到回执等）和白板内容一起等空闲再写
     this.journal = new Journal(this.cache, () => {
@@ -753,7 +755,16 @@ export class InkPad {
     this.afterLocalChange();
   }
 
+  /** 放上去时量错了大小的图片（picture-upload.js 的 sizes）改过来，不记撤销。 */
+  correctPictures() {
+    const { sizes } = this.pictures;
+    if (!sizes.size) return;
+    const wrong = this.state.strokes.filter((s) => isPicture(s) && sizes.has(s.src) && String(s.size) !== String(sizes.get(s.src)));
+    if (wrong.length) this.previewStrokes(wrong.map((s) => resizedPicture(s, sizes.get(s.src))));
+  }
+
   afterLocalChange() {
+    this.correctPictures();
     this.renderer.requestFull();
     this.saveCache();
     this.pushThumb();
@@ -1074,6 +1085,7 @@ export class InkPad {
     }
     this.applyBoard(msg.board, msg.strokes || [], msg.seq || 0, { keepView: !switched });
     this.reapplyPending("merge");
+    this.correctPictures();
     this.emit("synced", { board: this.state.id });
     if (this.opening && this.opening.board === msg.board.id) {
       this.opening.resolve({ ...msg.board });

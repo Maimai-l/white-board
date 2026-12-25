@@ -8,6 +8,7 @@
 //   {src, state: "refused", reason}   服务端不收（格式不支持、坏的、太大），reason 是能给用户看的话；不再传了
 
 import { LEVELS, pictureFiles } from "./picture-files.js";
+import { unsureOfTurn } from "./picture-turn.js";
 import { reportError } from "./report.js";
 import { sha256 } from "./sha256.js";
 
@@ -45,10 +46,12 @@ export class PictureUploads {
    * @param {() => boolean} options.online  现在连着没有
    * @param {boolean} [options.local]   不同步的手写板：只在这个页面里用，不传
    * @param {(detail: object) => void} options.tell   发事件
+   * @param {(src: string) => void} [options.resized]  服务端量的大小和这台的不一样，记在 sizes 里了
    */
-  constructor({ cache, clientId, online, local = false, tell = () => {}, files = pictureFiles, send = fetch.bind(globalThis) }) {
-    Object.assign(this, { cache, clientId, online, local, tell, files, send });
-    this.waiting = new Map(); // 名字 → {src, blob, tries}：还没传上去的，按放的先后
+  constructor({ cache, clientId, online, local = false, tell = () => {}, resized = () => {}, files = pictureFiles, send = fetch.bind(globalThis) }) {
+    Object.assign(this, { cache, clientId, online, local, tell, resized, files, send });
+    this.waiting = new Map(); // 名字 → {src, blob, size, tries}：还没传上去的，按放的先后
+    this.sizes = new Map(); // 名字 → [宽, 高]：这台量错了的，服务端说的
     this.busy = false;
     this.timer = 0;
     this.linked = false;
@@ -56,7 +59,8 @@ export class PictureUploads {
 
   /**
    * 收下用户选的一张（Blob、File），返回 ``{src, width, height}``，交给 pictures.js 的 newPicture。
-   * 不能用的抛 PictureError。认识的格式断线时也能放；别的（HEIC）要连着，等服务端转换好。
+   * 不能用的抛 PictureError。认识的格式断线时也能放；别的（HEIC、方向写在浏览器不一定认的地方的）要连着，
+   * 等服务端看过。
    */
   async add(blob) {
     if (!this.local && !this.files.base) throw new PictureError("无法在这里添加图片");
@@ -64,9 +68,9 @@ export class PictureUploads {
     if (blob.size > MAX_BYTES) throw new PictureError(TOO_BIG);
     const data = await blob.arrayBuffer();
     const bytes = new Uint8Array(data);
-    if (!sureOf(bytes)) return this._addThroughServer(blob);
+    if (!sureOf(bytes) || (!this.local && unsureOfTurn(bytes))) return this._addThroughServer(blob);
     const src = (await sha256(bytes)).slice(0, 40);
-    const size = await this.files.keepLocal(src, blob);
+    const size = await this.files.keepLocal(src, blob, { whole: this.local });
     if (!size) throw new PictureError("无法打开这张图片");
     if (Math.max(size.width, size.height) > MAX_SIDE || size.width * size.height > MAX_PIXELS) {
       throw new PictureError(`图片超过 ${MAX_PIXELS / 10000} 万像素`);
@@ -74,10 +78,11 @@ export class PictureUploads {
     if (!this.local) {
       const kept = await this.cache.keep(KEY + src, { type: blob.type, data, at: Date.now() });
       if (!kept) reportError("picture-upload.add 图片记不进这台设备，传上去之前关掉页面就没了", { src, bytes: blob.size });
-      this.waiting.set(src, { src, blob, tries: 0 });
+      this.waiting.set(src, { src, blob, size, tries: 0 });
       this.pump();
     }
-    return { src, ...size };
+    const [width, height] = this.sizes.get(src) || [size.width, size.height];
+    return { src, width, height };
   }
 
   async _addThroughServer(blob) {
@@ -103,8 +108,9 @@ export class PictureUploads {
       const kept = await this.cache.get(key);
       if (!kept || !kept.data) continue;
       const blob = new Blob([kept.data], { type: kept.type });
-      this.waiting.set(src, { src, blob, tries: 0 });
-      await this.files.keepLocal(src, blob);
+      const item = { src, blob, size: null, tries: 0 };
+      this.waiting.set(src, item);
+      item.size = await this.files.keepLocal(src, blob);
     }
     this.pump();
   }
@@ -139,7 +145,7 @@ export class PictureUploads {
   }
 
   /** 传一张。返回 true 表示有了结果（收下了，或者说了不收），本机那份删掉。 */
-  async _upload({ src, blob, tries }) {
+  async _upload({ src, blob, size, tries }) {
     let answer = null;
     let reason = "";
     try {
@@ -150,6 +156,7 @@ export class PictureUploads {
       return false;
     }
     if (answer.ok) {
+      await this._compare(src, size, answer);
       await this.cache.remove(KEY + src);
       this.files.releaseLocal(src, LEVELS[1]);
       return true;
@@ -163,6 +170,20 @@ export class PictureUploads {
     await this.cache.remove(KEY + src);
     this.tell({ src, state: "refused", reason: reason || TOO_BIG });
     return true;
+  }
+
+  /** 服务端量的大小和放上去时用的一样吗；不一样以服务端的为准，它给的图、导出的都是那样。 */
+  async _compare(src, size, answer) {
+    let found = null;
+    try {
+      found = await answer.json();
+    } catch (err) {
+      console.warn("picture-upload._compare 答复读不出来，大小没有核对", err);
+    }
+    if (!size || !found || !found.width || (found.width === size.width && found.height === size.height)) return;
+    reportError("picture-upload 这台量的图片大小不对，改用服务端的", { src, here: size, there: [found.width, found.height] });
+    this.sizes.set(src, [found.width, found.height]);
+    this.resized(src);
   }
 
   async _post(blob, src) {

@@ -6,6 +6,8 @@
 //
 // 还没有的（文件还在路上、断线、读不出来）先画灰框，这里隔一会儿再取；取到了告诉听着的画布重画那一块。
 
+import { shrunk } from "./picture-shrink.js";
+
 // 一档一档的长边。最大一档和服务端 picturefiles.py 的 MAX_VIEW 一样
 export const LEVELS = [640, 1280, 2560, 4096];
 // 解码后一共最多占多少，超了从最久没画的扔起。页图另有 112 MB（layers.js），两样加起来不能把 iPad 撑爆
@@ -20,6 +22,8 @@ const MAX_TRIES = 8; // 之后不再自己试：文件真的没了的，不能�
 const DECODE_MAX_MS = 4000;
 // 这台刚选的图，传上去之前就地画；太大的解码要几百 MB，等服务端的缩小版
 const LOCAL_MAX_PIXELS = 24_000_000;
+// 就地画的那一份长边最多多少
+const LOCAL_SIDE = 1600;
 
 export function levelFor(pixels) {
   return LEVELS.find((level) => pixels <= level * 1.05) || LEVELS[LEVELS.length - 1];
@@ -44,14 +48,22 @@ export async function decoded(img) {
 /** 这一份够不够画长边 ``level`` 那么大：原图就这么小的，再要大的一档也是同一张。 */
 const covers = (slot, level) => slot.level >= level || slot.whole;
 
+function close({ img, url }) {
+  img.onload = img.onerror = null;
+  img.src = ""; // 清掉地址，浏览器才还内存
+  URL.revokeObjectURL(url);
+}
+
 export class PictureFiles {
-  constructor({ base = "", image = () => new Image() } = {}) {
+  constructor({ base = "", image = () => new Image(), shrink = shrunk } = {}) {
     this.base = base; // 图片的地址，以 / 结尾，由使用者给（InkPad 的 pictures 选项）；空的是没有，只画灰框，不去取
     this.image = image;
+    this.shrink = shrink;
     // 名字 → 长边 → {level, state, img, bytes, seen, tries, timer}。state：queued、loading、ready、failed。
     // 这台刚选的原图也在里面，长边是 Infinity，不扔
     this.entries = new Map();
     this.listeners = new Set();
+    this.waiters = new Set(); // 等图片到齐的（ready），有一张取不到时也要问一遍
     this.round = 0; // 重新连上几次了：卡住的请求要换个地址才取得到，见 retry
     this.decoding = Promise.resolve(); // 一次只解一张，几张一起解内存会顶上去
   }
@@ -121,7 +133,8 @@ export class PictureFiles {
     };
     img.onerror = () => this._failed(slot);
     // 上次没取到的换个地址：同一个地址，浏览器可能直接拿出没取到的那一次
-    const again = this.round || slot.tries ? `&again=${this.round}.${slot.tries}` : "";
+    slot.asked = (slot.asked || 0) + 1;
+    const again = this.round || slot.asked > 1 ? `&again=${this.round}.${slot.asked}` : "";
     img.src = `${this.base}${slot.src}?w=${slot.level}${again}`;
   }
 
@@ -150,6 +163,7 @@ export class PictureFiles {
         this._pump();
       }, wait);
     }
+    for (const waiter of [...this.waiters]) waiter();
     this._pump();
   }
 
@@ -191,6 +205,7 @@ export class PictureFiles {
       clearTimeout(slot.timer);
       slot.timer = 0;
       slot.state = "queued";
+      slot.tries = 0;
     }
     this._pump();
   }
@@ -213,31 +228,50 @@ export class PictureFiles {
     this._pump();
   }
 
-  /** 这台刚选的、还没传上去的原图：不等服务端，就地画。返回 {width, height}；这个浏览器解不开时返回 null。 */
-  async keepLocal(src, blob) {
-    const url = URL.createObjectURL(blob);
-    const img = this.image();
-    const size = await new Promise((resolve) => {
-      img.onload = () => resolve({ width: img.naturalWidth, height: img.naturalHeight });
-      img.onerror = () => resolve(null);
-      img.src = url;
-    });
-    if (!size || !size.width || !size.height || size.width * size.height > LOCAL_MAX_PIXELS) {
-      img.src = "";
-      URL.revokeObjectURL(url);
-      return size && size.width && size.height ? size : null;
-    }
-    if (!this.entries.has(src)) this.entries.set(src, new Map());
-    const slots = this.entries.get(src);
-    if (slots.has(Infinity)) {
-      URL.revokeObjectURL(url);
+  /**
+   * 这台刚选的、还没传上去的原图：不等服务端，就地画。返回 {width, height}；这个浏览器解不开时返回 null。
+   * 太大的先缩小再留着，服务端的到了就换；``whole``：没有服务端可等，留原图。
+   */
+  keepLocal(src, blob, { whole = false } = {}) {
+    const work = this.decoding.then(() => this._keepLocal(src, blob, whole));
+    this.decoding = work.catch(() => {}); // 忽略：调用的人在 work 上收到，这里只排队
+    return work;
+  }
+
+  async _keepLocal(src, blob, whole) {
+    let kept = await this._open(blob);
+    if (!kept) return null;
+    const size = { width: kept.img.naturalWidth, height: kept.img.naturalHeight };
+    if (size.width * size.height > LOCAL_MAX_PIXELS || this.entries.get(src)?.has(Infinity)) {
+      close(kept);
       return size;
     }
-    await decoded(img);
-    slots.set(Infinity, { src, level: Infinity, state: "ready", img, bytes: 0, seen: performance.now(), tries: 0, timer: 0, url });
-    this.entries.set(src, slots); // 解码时服务端的那份可能扔掉过，重新挂上
+    await decoded(kept.img);
+    const small = whole ? null : await this.shrink(kept.img, LOCAL_SIDE, blob.type);
+    const lighter = small && (await this._open(small));
+    if (lighter) {
+      close(kept);
+      kept = lighter;
+      await decoded(kept.img);
+    }
+    if (!this.entries.has(src)) this.entries.set(src, new Map());
+    const slot = { src, level: Infinity, state: "ready", bytes: 0, seen: performance.now(), tries: 0, timer: 0, ...kept };
+    this.entries.get(src).set(Infinity, slot);
     this._tell(src);
     return size;
+  }
+
+  /** 打开一个本机的文件，返回 {img, url}；解不开时返回 null。 */
+  async _open(blob) {
+    const kept = { img: this.image(), url: URL.createObjectURL(blob) };
+    const good = await new Promise((resolve) => {
+      kept.img.onload = () => resolve(kept.img.naturalWidth > 0 && kept.img.naturalHeight > 0);
+      kept.img.onerror = () => resolve(false);
+      kept.img.src = kept.url;
+    });
+    if (good) return kept;
+    close(kept);
+    return null;
   }
 
   /** 已经传上去了：换成服务端的缩小版，换好之后放掉原图。 */
@@ -254,28 +288,40 @@ export class PictureFiles {
 
   /**
    * 等这几张都能画，最多等 ``timeout`` 毫秒；到时候还没有的照样是灰框。离屏画（缩略图、导出 PNG）之前用。
+   * 有时限的不等已经取过、没取到的：文件不在的那种，每次都会白等到最后。都能画了返回 true。
    */
   ready(srcs, pixels, timeout, fits = () => true) {
     if (!this.base) return Promise.resolve(false);
     const level = levelFor(pixels);
+    const wanted = [...new Set(srcs)];
+    const slotsOf = (src) => [...(this.entries.get(src)?.values() || [])];
     const missing = () =>
-      [...new Set(srcs)].filter((src) => {
-        const slots = [...(this.entries.get(src)?.values() || [])];
-        if (slots.some((slot) => slot.state === "ready" && covers(slot, level) && fits(slot))) return false;
+      wanted.filter((src) => {
+        if (slotsOf(src).some((slot) => slot.state === "ready" && covers(slot, level) && fits(slot))) return false;
         this._want(src, level);
         return true;
       });
-    if (!missing().length) return Promise.resolve(true);
+    const hopeless = (src) => timeout < Infinity && slotsOf(src).some((slot) => slot.tries > 0);
+    const settled = () => {
+      const left = missing();
+      return left.every(hopeless) ? { whole: !left.length } : null;
+    };
+    const now = settled();
+    if (now) return Promise.resolve(now.whole);
     return new Promise((resolve) => {
       let timer = 0;
       const done = (whole) => {
         clearTimeout(timer);
         stop();
+        this.waiters.delete(ask);
         resolve(whole);
       };
-      const stop = this.listen(() => {
-        if (!missing().length) done(true);
-      });
+      const ask = () => {
+        const then = settled();
+        if (then) done(then.whole);
+      };
+      const stop = this.listen(ask);
+      this.waiters.add(ask);
       if (timeout < Infinity) timer = setTimeout(() => done(false), timeout);
     });
   }

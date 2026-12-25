@@ -14,7 +14,7 @@ pytest.importorskip("PIL.Image")
 pdfium = pytest.importorskip("pypdfium2")
 
 from PIL import Image, ImageChops  # noqa: E402
-from picture_help import BLUE, GREEN, RED, YELLOW, encoded, near, quarters  # noqa: E402
+from picture_help import BLUE, GREEN, RED, YELLOW, encoded, near, quarters, turned  # noqa: E402
 
 from e2e.screen import count, settle, shot  # noqa: E402
 from e2e.support import (  # noqa: E402
@@ -148,6 +148,70 @@ def test_deleting_and_undoing_a_picture(browser, server):
     mac.keyboard.press("Meta+z")
     shows(ipad, picture)
     shows(mac, picture)
+
+
+@pytest.mark.parametrize("how", ["JPEG exif", "JPEG xmp", "PNG exif", "PNG xmp", "WEBP exif", "WEBP xmp"])
+def test_a_picture_with_its_turn_written_beside_it_is_upright_everywhere(browser, server, how):
+    """方向写在 EXIF 或者 XMP 里，各种格式：两台都是正的，没有压扁，导出也一样。"""
+    mac, ipad = open_pages(browser, server.port)
+    picture = put(mac, turned(how), width=150)
+    for page in (mac, ipad):
+        x0, y0, x1, y1 = shows(page, picture, (BLUE, RED, YELLOW, GREEN))
+        assert abs((x1 - x0) * 2 - (y1 - y0)) < 3, "转过来以后高是宽的两倍"
+    wait_delivered(mac)
+    until(mac, lambda: stored(server))
+    box = (x0 - 20, y0 - 20, x1 + 20, y1 + 20)
+    at = exported(mac, box, "png")
+    dx, dy = (x1 - x0) / 8, (y1 - y0) / 8
+    seen = [at(x, y) for y in (y0 + dy, y1 - dy) for x in (x0 + dx, x1 - dx)]
+    assert all(near(got, want) for got, want in zip(seen, (BLUE, RED, YELLOW, GREEN))), seen
+
+
+def test_a_picture_the_server_measures_differently_is_put_right(browser, server, monkeypatch):
+    """万一这台量的大小和服务端的不一样：传上去以后改成服务端的，位置不变，不多出一步撤销。"""
+    mac, ipad = open_pages(browser, server.port)
+    pictures = server.hub.store.pictures
+    add = pictures.add
+    monkeypatch.setattr(pictures, "add", lambda *args: {**add(*args), "width": 100, "height": 400})
+    picture = put(mac, encoded(quarters()))
+    x, y = mac.evaluate("() => __t.toBoard(700, 400)")
+    for page in (mac, ipad):
+        page.wait_for_function("(id) => String(__t.strokeFields(id)?.size) === '100,400'", arg=picture)
+        x0, y0, _, x1, y1, _ = page.evaluate("(id) => __t.strokeFields(id).p", picture)
+        assert abs((x1 - x0) * 4 - (y1 - y0)) < 1
+        assert abs((x0 + x1) / 2 - x) < 1 and abs((y0 + y1) / 2 - y) < 1
+    mac.keyboard.press("Meta+z")
+    wait_strokes(ipad, 0)
+
+
+def test_dragging_the_edge_of_a_very_thin_picture_past_the_other_edge(browser, server):
+    """已经薄到不能再薄，拖过头也还是那么薄。以前算出负的裁剪，服务端不收，这一步就没了。"""
+    mac, ipad = open_pages(browser, server.port)
+    picture = put(mac, encoded(quarters(385, 6)), width=7 * mac.evaluate("() => __t.scale()"))
+    wait_strokes(ipad, 1)
+    fields = "(id) => { const { p, crop } = __t.strokeFields(id); return [p, crop]; }"
+    placed = mac.evaluate(fields, picture)
+    go_offline(mac)  # 看这一下算出来的，不是服务端退回来的
+    edit(mac, picture, "dragEdge", 1, placed[0][4] + 0.1)
+    p, crop = mac.evaluate(fields, picture)
+    assert min(crop or [0]) >= 0, f"裁剪是负的：{crop}"
+    assert [round(v, 3) for v in p] == [round(v, 3) for v in placed[0]]
+    go_online(mac)
+
+
+def test_a_picture_that_is_not_there_is_not_waited_for_again(browser, server):
+    """有一张取不到：换白板、更新缩略图前会等图片到齐，已经失败过的不再等到时限。"""
+    mac = open_mac(browser, server.port)
+    mac.route("**/api/pictures/*", lambda route: route.fulfill(status=404))
+    ready = """async () => {
+      const { pictureFiles } = await import(new URL("/inksync/picture-files.js", location.href).href);
+      return pictureFiles.ready(["0".repeat(40)], 300, 1e9);
+    }"""
+    mac.set_default_timeout(10000)
+    for _ in range(2):  # 第一次等到它失败为止，第二次马上就有结果
+        assert (
+            mac.evaluate(f"() => Promise.race([({ready})(), new Promise((r) => setTimeout(r, 8000, 'late'))])") is False
+        )
 
 
 # ---------------------------------------------------------------- 先后
