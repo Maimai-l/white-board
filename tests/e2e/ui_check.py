@@ -15,7 +15,9 @@
 11. 图标里画着东西，不是一块空的；
 12. 卡片里的字和图标离左右两边至少 6 点。
 
-截图在 test-results/ui-states/，深色的名字后面加 -dark（平时只存有问题的，见 ``check``）。
+截图在 test-results/ui-states/，深色的名字后面加 -dark（CI 都存，本机只存有问题的，见 ``check``）。
+合并前 tools/compare_screens.py 拿它们和上一版逐张比，所以同一份代码每次要画得一样：每次都不同的东西
+（时间、端口、二维码、诊断条上的数字）截图时换成固定的，见 STEADY。
 """
 
 from __future__ import annotations
@@ -81,24 +83,77 @@ BLOCKS = [
 MAC_SIZES = {"mac-min": (800, 560), "mac": (1440, 900)}
 TOUCH_SIZES = {"ipad": (1180, 820), "ipad-portrait": (820, 1180), "ipad-half": (507, 820), "ipad-third": (320, 820)}
 
-STOPPED = """() => !document.querySelector('.leaving, .lifted')
+STOPPED = """() => !document.querySelector('.leaving, .lifted, .scrubber[data-state="scroll"]:not([hidden])')
   && document.getAnimations().every((a) => !(a instanceof CSSAnimation) || a.playState !== 'running')
   && !document.getAnimations().some((a) => a instanceof CSSTransition && a.playState === 'running'
     && !/color|opacity|shadow|fill|background/.test(a.transitionProperty))"""
 FRAMES = "() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)))"
 # 换深浅色时颜色是渐变过去的：直接到头
 RECOLOURED = "() => { for (const a of document.getAnimations()) if (a instanceof CSSTransition) a.finish(); }"
+# 截图里每次都不同的东西换成固定的，返回后由 AS_IT_WAS 换回来。二维码涂黑，大小和位置还看得到
+STEADY = r"""() => {
+  const was = (window.__steady = []);
+  // 诊断文字隔一会儿自己刷新，换了字也会被改回去：截图时放一个替身
+  for (const perf of document.querySelectorAll('#perf')) {
+    const twin = perf.cloneNode(false);
+    twin.textContent = '诊断';
+    perf.replaceWith(twin);
+    was.push({ node: twin, back: () => twin.replaceWith(perf) });
+  }
+  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (walk.nextNode()) {
+    const node = walk.currentNode, text = node.data;
+    const steady = text
+      .replace(/((?:\d{1,3}\.){3}\d{1,3}|\.local|localhost):\d{4,5}/g, '$1:8848')
+      .replace(/(\d{4}年)?\d{1,2}月\d{1,2}日/g, '12月20日')
+      .replace(/\b\d{1,2}:\d{2}\b/g, '12:34');
+    if (steady !== text) { was.push({ node, back: () => { node.data = text; } }); node.data = steady; }
+  }
+  for (const code of document.querySelectorAll('img[src*="/api/qr"]')) {
+    const filter = code.style.filter;
+    was.push({ node: code, back: () => { code.style.filter = filter; } });
+    code.style.filter = 'brightness(0)';
+  }
+}"""
+# 返回换上去的是不是都还在：列表取到新数据会重画，刚换好的又变回真的
+AS_IT_WAS = """() => {
+  const held = window.__steady.every(({ node }) => node.isConnected);
+  for (const { back } of window.__steady.splice(0)) back();
+  return held;
+}"""
+
+
+def picture(page, shot):
+    for _ in range(5):
+        page.evaluate(STEADY)
+        try:
+            # 还在走的过渡直接到头：按钮的底色、阴影停在半路上，每次深浅不同
+            page.screenshot(path=str(shot), animations="disabled")
+        finally:
+            held = page.evaluate(AS_IT_WAS)
+        if held:
+            return
 
 
 def look(page, label, shoot=True):
     SHOTS.mkdir(parents=True, exist_ok=True)
     shot = SHOTS / f"{label}.png"
     if shoot:
-        page.screenshot(path=str(shot))
+        picture(page, shot)
     problems = page.evaluate(SCRIPT, {"bars": [*BARS, PICKER_BAR], "popups": POPUPS, "blocks": ",".join(BLOCKS)})
     if problems and not shoot:
-        page.screenshot(path=str(shot))
+        picture(page, shot)
     return [f"{label}：{p}" for p in problems]
+
+
+def still(page):
+    """等画面停下来。打开菜单之前也用：旁边的条还在展开时，菜单的位置差半个到一个点。
+
+    先过两帧再看：刚做的事要到下一帧才动起来（滚动时的滑条、卡片挪位置），马上看会以为已经停了。
+    """
+    page.evaluate(FRAMES)
+    page.wait_for_function(STOPPED, timeout=5000)
+    page.evaluate(FRAMES)
 
 
 def check(page, label, dark=None):
@@ -109,8 +164,7 @@ def check(page, label, dark=None):
     """
     # 等刚关掉的东西淡出完、刚打开的东西进场完：截图和检查看的是停下来之后的样子。
     # 挪位置、变大小的过渡也等：笔具盘里的颜色从工具那边滑过来、边栏展开，机器快时会在半路上检查
-    page.wait_for_function(STOPPED, timeout=5000)
-    page.evaluate(FRAMES)
+    still(page)
     problems = look(page, label)
     for name, where in SURFACES.items():
         if where.get("look") == label and not page.locator(where["shows"]).first.is_visible():

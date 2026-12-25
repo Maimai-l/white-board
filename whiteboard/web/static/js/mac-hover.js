@@ -16,9 +16,10 @@ const EDGE_CURSOR = { nw: "nwse-resize", se: "nwse-resize", ne: "nesw-resize", s
 
 /**
  * 世界坐标 (x, y) 指着哪一笔。正压着的笔迹最先，然后是文字框这样按外框算的，再是离得很近的笔迹，荧光笔排最后
- * （它又宽又常常垫在字下面，排前面就点不到上面的字了）。同一档里取最上面的。被橡皮擦掉的地方不算。
+ * （它又宽又常常垫在字下面，排前面就点不到上面的字了）。图片画在它们所有的下面，最后才轮到。同一档里取最上面的。
+ * 被橡皮擦掉的地方不算；``see(图片, x, y)`` 说图片在这里看不看得见，伸出页外的部分点不中。
  */
-export function pickAt(state, x, y, scale, { ink = true, text = true } = {}) {
+export function pickAt(state, x, y, scale, { ink = true, text = true, see = () => true } = {}) {
   const reach = NEAR_PX / scale;
   let best = null;
   let bestRank = 9;
@@ -29,7 +30,9 @@ export function pickAt(state, x, y, scale, { ink = true, text = true } = {}) {
     if (!kind.traced) {
       if (!(isText(stroke) ? text : ink)) continue;
       const b = strokeBBox(stroke);
-      if (x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1) rank = 1;
+      if (x < b.x0 || x > b.x1 || y < b.y0 || y > b.y1) continue;
+      if (!kind.under) rank = 1;
+      else if (see(stroke, x, y)) rank = 4;
     } else if (ink && strokeHit(stroke, x, y, reach)) {
       rank = stroke.tool === "highlighter" ? 3 : strokeHit(stroke, x, y, 1 / scale) ? 0 : 2;
     }
@@ -92,21 +95,24 @@ export class MacHover {
   update() {
     const { lasso, text } = this;
     const stage = this.app.input.stage;
-    const idle = this.at && (lasso.active || text.active) && !lasso.drag && !text.drag && !text.session && lasso.canEdit();
+    const { pictureTool } = this.app;
+    const busy = lasso.drag || text.drag || pictureTool.drag;
+    const idle = this.at && (lasso.active || text.active) && !busy && !text.session && lasso.canEdit();
     if (!idle) {
       this.clear();
-      if (!lasso.drag && !text.drag) stage.style.cursor = "";
+      if (!busy) stage.style.cursor = "";
       return;
     }
     const edge = this.edge();
-    stage.style.cursor = edge ? EDGE_CURSOR[edge] : "";
-    if (edge) {
+    const cursor = edge ? EDGE_CURSOR[edge] : pictureTool.cursorAt(...this.at);
+    stage.style.cursor = cursor;
+    if (cursor || pictureTool.crop) {
       this.clear();
       return;
     }
     const [x, y] = this.app.toWorld(...this.at);
-    const hit = pickAt(this.app.state, x, y, this.app.viewport.scale, { ink: lasso.active });
-    const chosen = hit && (hit.id === text.selected || (lasso.selection && lasso.selection.ids.includes(hit.id)));
+    const hit = pickAt(this.app.state, x, y, this.app.viewport.scale, { ink: lasso.active, see: lasso.see });
+    const chosen = hit && (hit.id === text.selected || hit.id === pictureTool.selected || (lasso.selection && lasso.selection.ids.includes(hit.id)));
     if (!hit || chosen) {
       this.clear();
       return;

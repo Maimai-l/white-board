@@ -7,12 +7,13 @@ import shutil
 import tempfile
 import urllib.parse
 from pathlib import Path
+from typing import Callable
 
 from aiohttp import web
 
 from inksync.storage import without_cids
 
-from .. import models
+from .. import models, picturepdf
 from ..hub import Hub
 from .access import require
 from .common import HUB_KEY, log
@@ -37,7 +38,7 @@ async def handle_doc_export(request: web.Request) -> web.StreamResponse:
     if path is None:
         raise web.HTTPNotFound(text="原件已丢失")
 
-    strokes = await hub.strokes_of(board_id)
+    strokes = await _strokes(hub, board_id)
     name = docs.default_export_name(meta)
     if "src" in models.doc_of(meta):
         # 选过页或加过空白页的文档板：白板上的页和原件对不上，按白板上的页导出 PDF
@@ -80,6 +81,11 @@ async def handle_doc_export(request: web.Request) -> web.StreamResponse:
     )
 
 
+async def _strokes(hub: Hub, board_id: str):
+    """要导出的笔画，图片挂上了各自的文件。"""
+    return picturepdf.attach(await hub.strokes_of(board_id), hub.store.pictures)
+
+
 async def _export_source(request: web.Request):
     """导出要用的 ``(白板 id, 元数据, 笔画)``；白板不存在时 404。"""
     hub: Hub = request.app[HUB_KEY]
@@ -87,7 +93,7 @@ async def _export_source(request: web.Request):
     meta = hub.core.board_meta(board_id)
     if not meta:
         raise web.HTTPNotFound()
-    return board_id, meta, await hub.strokes_of(board_id)
+    return board_id, meta, await _strokes(hub, board_id)
 
 
 async def handle_export_pages(request: web.Request) -> web.Response:
@@ -168,12 +174,12 @@ async def handle_page_export(request: web.Request) -> web.StreamResponse:
     return web.Response(body=body, content_type=content_type, headers=headers)
 
 
-async def _raw_board_file(request: web.Request) -> web.Response:
+async def _raw_board_file(request: web.Request) -> web.StreamResponse:
     """``format=wbz``：白板文件本身，给开发者复现问题用。
 
     先把内存里的改动存盘（``Hub.flush``，和自动保存、退出时走同一条路），再原样读文件，
     所以下载到的就是此刻的白板。读不全而锁住的白板不会被存盘覆盖，下载到的是磁盘上
-    那份原文件。速写板不存盘，没有文件。文档板只有 ``.wbz``，原件不在里面：要在别处
+    那份原文件。贴在上面的图片一起放进去。速写板不存盘，没有文件。文档板只有 ``.wbz``，原件不在里面：要在别处
     打开，得把原件放进旁边的 ``docs/``（见 README「从访达打开文件」）。
     """
     from .. import export
@@ -187,24 +193,40 @@ async def _raw_board_file(request: web.Request) -> web.Response:
         raise web.HTTPNotFound(text="临时白板不存盘，没有白板文件")
     await hub.core.flush()
     path = hub.store.core.board_path(board_id)
+    # 带很多图片的可以有几百 MB：写在临时文件里，再一段一段发，不放进内存
+    with tempfile.TemporaryFile(prefix="whiteboard-export-") as packed:
+
+        def pack() -> int:
+            hub.store.pictures.pack(without_cids(path.read_bytes()), packed)
+            return packed.tell()
+
+        size = await _packed(board_id, path, pack)
+        log.info("下载白板文件 %s：%.1f KB", board_id, size / 1024)
+        response = web.StreamResponse(
+            headers={
+                "Content-Type": export.CONTENT_TYPES[export.RAW_FORMAT],
+                "Content-Length": str(size),
+                "Content-Disposition": f"attachment; filename*=UTF-8''{urllib.parse.quote(export.raw_name(meta))}",
+                "Cache-Control": "no-store",
+            }
+        )
+        packed.seek(0)
+        await response.prepare(request)
+        while chunk := await asyncio.to_thread(packed.read, 1024 * 1024):
+            await response.write(chunk)
+        await response.write_eof()
+        return response
+
+
+async def _packed(board_id: str, path: Path, pack: Callable[[], int]) -> int:
     try:
-        body = await asyncio.to_thread(lambda: without_cids(path.read_bytes()))
+        return await asyncio.to_thread(pack)
     except FileNotFoundError as exc:
         log.warning("server._raw_board_file：白板 %s 没有文件 %s", board_id, path)
         raise web.HTTPNotFound(text="白板文件不存在") from exc
     except OSError as exc:
         log.error("server._raw_board_file：读白板 %s 的文件失败：%s", board_id, exc)
         raise web.HTTPInternalServerError(text="白板文件读不出来") from exc
-    name = export.raw_name(meta)
-    log.info("下载白板文件 %s：%.1f KB", board_id, len(body) / 1024)
-    return web.Response(
-        body=body,
-        content_type=export.CONTENT_TYPES[export.RAW_FORMAT],
-        headers={
-            "Content-Disposition": f"attachment; filename*=UTF-8''{urllib.parse.quote(name)}",
-            "Cache-Control": "no-store",
-        },
-    )
 
 
 def setup(app: web.Application) -> None:

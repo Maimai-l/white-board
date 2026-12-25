@@ -329,64 +329,87 @@ def finger_tap(page, selector, hold_ms=300):
     finger_hold(page, box["x"] + box["width"] / 2, box["y"] + box["height"] / 2, hold_ms)
 
 
+# WebKit 没有 CDP，造不出真的触摸：按下时落在屏幕上那一点的元素上，之后都归它（和手指一样），浏览器自己的
+# 手势和补的 click 没有
+TOUCH = """([type, x, y, pointerType, pointerId]) => {
+  const held = window.__touched || (window.__touched = {});
+  if (type === 'pointerdown') held[pointerId] = document.elementFromPoint(x, y) || document.body;
+  held[pointerId].dispatchEvent(new PointerEvent(type, {
+    clientX: x, clientY: y, pointerType, pointerId, pressure: type === 'pointerup' ? 0 : 0.5,
+    buttons: type === 'pointerup' ? 0 : 1, bubbles: true, cancelable: true, isPrimary: pointerId % 10 === 1,
+  }));
+}"""
+
+
+class Touches:
+    """一只手：``send(frame)`` 告诉浏览器现在每根手指在哪，空的一帧是全部抬起。Chromium 上是 CDP 的真触摸事件。"""
+
+    def __init__(self, page):
+        self.page, self.now = page, []
+        self.cdp = page.context.new_cdp_session(page) if ENGINE == "chromium" else None
+
+    def send(self, frame):
+        last, self.now = self.now, list(frame)
+        if self.cdp is not None:
+            kind = "touchEnd" if not frame else "touchMove" if last else "touchStart"
+            points = [{"x": x, "y": y, "id": i + 1, "radiusX": 8, "radiusY": 8} for i, (x, y) in enumerate(frame)]
+            self.cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
+            return
+        kind = "pointerup" if not frame else "pointermove" if last else "pointerdown"
+        for i, (x, y) in enumerate(frame or last):
+            self.page.evaluate(TOUCH, [kind, x, y, "touch", 101 + i])
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_failed):
+        if self.cdp is not None:
+            self.cdp.detach()
+
+
 def finger_hold(page, x, y, hold_ms, during=None):
     """手指在窗口坐标 (x, y) 按下、停 ``hold_ms`` 再抬起（CDP 的真触摸事件，落在那里真正的元素上）。
     ``during`` 给了的话，抬起之前调一下它（看按住时屏幕上是什么样）。"""
-    point = [{"x": x, "y": y, "id": 1, "radiusX": 8, "radiusY": 8}]
-    cdp = page.context.new_cdp_session(page)
-    try:
-        cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": point})
+    with Touches(page) as hand:
+        hand.send([(x, y)])
         page.wait_for_timeout(hold_ms)  # 手指停在玻璃上的时间本身就是被测的条件
         if during is not None:
             during()
-        cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
-    finally:
-        cdp.detach()
+        hand.send([])
 
 
 def finger_drag(page, start, end, steps=12, hold_ms=0):
     """一根手指从 ``start`` 按下（先停 ``hold_ms``），分 ``steps`` 步移到 ``end`` 再抬起（CDP 真触摸事件）。"""
-    cdp = page.context.new_cdp_session(page)
-
-    def point(x, y):
-        return [{"x": x, "y": y, "id": 1, "radiusX": 8, "radiusY": 8}]
-
-    try:
-        cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": point(*start)})
+    with Touches(page) as hand:
+        hand.send([start])
         if hold_ms:
             page.wait_for_timeout(hold_ms)  # 按住的时间本身就是被测的条件
         for step in range(1, steps + 1):
-            x = start[0] + (end[0] - start[0]) * step / steps
-            y = start[1] + (end[1] - start[1]) * step / steps
-            cdp.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": point(x, y)})
-        cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
-    finally:
-        cdp.detach()
+            hand.send([tuple(a + (b - a) * step / steps for a, b in zip(start, end))])
+        hand.send([])
 
 
 def touch_frames(page, frames, gap_ms=16, on_start=None):
     """真触摸事件：``frames`` 是一串「这一刻每根手指在哪」（第一帧按下，其余是移动），最后全部抬起。
     ``on_start`` 给了的话，在按下之后、移动之前调用。"""
-    cdp = page.context.new_cdp_session(page)
-
-    def points(frame):
-        return [{"x": x, "y": y, "id": i + 1, "radiusX": 8, "radiusY": 8} for i, (x, y) in enumerate(frame)]
-
-    try:
-        cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": points(frames[0])})
+    with Touches(page) as hand:
+        hand.send(frames[0])
         if on_start is not None:
             on_start()
         for frame in frames[1:]:
             page.wait_for_timeout(gap_ms)  # 手指每一帧之间的间隔，和真机的触摸节奏一样
-            cdp.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": points(frame)})
-        cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
-    finally:
-        cdp.detach()
+            hand.send(frame)
+        hand.send([])
 
 
 def pencil_stroke(page, points):
     """真的「笔」指针（CDP 的 pointerType pen）：按点上的元素命中，和 Pencil 落在屏幕上一样。
     ``draw`` 直接往 #stage 上发事件，测不出盖在 #stage 上面的界面会不会截走 Pencil。"""
+    if ENGINE != "chromium":
+        for i, (x, y) in enumerate(points):
+            page.evaluate(TOUCH, ["pointermove" if i else "pointerdown", x, y, "pen", 1])
+        page.evaluate(TOUCH, ["pointerup", *points[-1], "pen", 1])
+        return
     cdp = page.context.new_cdp_session(page)
     try:
         for i, (x, y) in enumerate(points):

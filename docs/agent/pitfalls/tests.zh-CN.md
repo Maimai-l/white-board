@@ -91,6 +91,10 @@
 - **「前后一样」的对比，样例要包含操作之后的状态。** 034 第 12 条的后端样例只有规整的笔画，对比显示一样，其实漏存了像素橡皮
   留在文字框上的遮罩（读进来时会丢，只在内存和刚写的文件里有）；是浏览器那份跑了一遍擦、撤销、清空，比发出的消息才发现的。
   样例要从操作里来：先在页面上擦、挪、撤销，再比存盘的文件和发出的消息。
+- **HEIC 在 CI 上不会真的解**：Linux 没有 `sips`，测试里是一个假的脚本，只验证怎么调用、失败怎么说。2026-12-25 在测试 Mac 上
+  把八种方向的 JPEG 转成 HEIC 再读，方向和尺寸都对；iPhone 实拍的还没试。改了 `_from_heic` 要在 Mac 上再试一遍。
+- **不用只有 Chromium 才有的功能（CDP 限速等）写标了 webkit 的用例。** 要慢的网就在服务端前面放一段读得慢的转发
+  （`test_pictures.py` 的 `slow_network`）；上传的东西要比系统的发送缓冲区（4 MB）大得多，不然浏览器一下就报全部传出。
 - **假的本地接口要像真的那样晚到。** pywebview 自己决定什么时候把 `window.pywebview` 交给页面（测试 Mac 上是打开后 120～160 ms），
   可能比界面建好早，也可能晚。页面以前只在建界面时看一眼（`app.js` 的 `native: !!nativeApi()`），靠的是界面建得慢：7b9672b 让附属模块提前下载，
   界面从 220 ms 提早到 150 ms 建好，1.3.3 的 Mac 窗口就每次都把自己当成电脑上的浏览器（设置里少了二维码、权限、存储位置）。
@@ -98,3 +102,7 @@
   Mac 窗口的测试一律用 `support.py` 的 `arriving_late`。同一页有两种样子的（Mac 应用里、电脑浏览器里），两种都要摆进 `test_ui_states.py`。
 - **`page.unroute` 会把正挂着的请求处理掉**，之后再 `continue_()` 报 already handled。只想拦第一次的，在处理函数里判断。
 - **「断线时不算」这类用例，要看重新连上以后的第一条**：断着的时候服务端什么都收不到，只看断线之前的，算错了也是绿的。
+- **在 Linux 的 Chromium 里真的粘贴要按 `Control+v`**，`Meta+v` 只有页面自己的 keydown 收得到，不会有 `paste` 事件。往系统剪贴板里放图片：
+  `grant_permissions(["clipboard-read", "clipboard-write"])` 之后 `navigator.clipboard.write`（`test_place_pictures.py` 的 `copy_outside`）。
+  WebKit 不让，那几条只在 Chromium 上跑，别的用例用 `paste_event`。
+- **重放中途被打断，改坏的源码会留在工作区**：`make replay` 停掉或者超时以后先看 `git status`，再接着改。

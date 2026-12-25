@@ -1467,6 +1467,7 @@ export class TextTool {
         }
         if (this.input.fingerDraw || this.enabled === false) return;
         if (!this.active && this.app.lasso && this.app.lasso.hits(event.clientX, event.clientY, "touch")) return;
+        if (this.app.pictureTool.crop) return;
         tap = tap ? null : { id: event.pointerId, x: event.clientX, y: event.clientY, at: performance.now() };
       },
       true
@@ -1489,6 +1490,8 @@ export class TextTool {
         const line = this.lineAt(this.toWorld(x, y));
         if (line) this.writeLine(line);
         else if (this.session) this.finish();
+        // 点在图片上是选中图片（picture-tool.js），拿着文字工具也一样，不在上面放新框
+        else if (this.active && !this.textAt(...this.toWorld(x, y)) && this.app.pictureTool.at(x, y)) this.select(null);
         else this.tap(x, y);
       },
       true
@@ -2040,7 +2043,10 @@ export class TextTool {
     if (this.selected) this.loadDocSizes();
     if (!this.selected) this.bar.closeMenu();
     // 同一时间只有一处选中：文字框的细框，或者选择工具的选区
-    else if (this.desk && this.app.lasso.selection) this.app.lasso.clear();
+    else {
+      this.app.pictureTool.select(null);
+      if (this.desk && this.app.lasso.selection) this.app.lasso.clear();
+    }
     this.renderSelection();
   }
 

@@ -122,6 +122,16 @@ jobs:
       - uses: ./.github/actions/playwright
         id: pw
       - run: make e2e PY="${{ steps.pw.outputs.py }}" SHARD=${{ matrix.shard }}/3
+        env:
+          WB_DARK_SHOTS: 1 # 深色的截图也存，合并前要和上一版比
+      # 每个界面状态一张，合并前和 dev 的比（tools/github/compare-screens.sh）
+      - name: 上传界面截图
+        uses: actions/upload-artifact@v4
+        with:
+          name: screens-${{ matrix.shard }}
+          path: test-results/ui-states/*.png
+          if-no-files-found: ignore
+          retention-days: 30
       - name: 摘要
         if: always()
         run: python3 tools/ci_summary.py "端到端（Chromium，第 ${{ matrix.shard }} 份）" reports/e2e-${{ matrix.shard }}.xml >> "$GITHUB_STEP_SUMMARY"

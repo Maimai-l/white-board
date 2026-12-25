@@ -8,6 +8,7 @@ import { Renderer } from "./renderer.js";
 
 const MAX_EXPORT_PIXELS = 4096;
 const THUMB_WIDTH = 420;
+const THUMB_WAIT_MS = 1500; // 换白板时要等它画好，不能久等
 const MARGIN = 64;
 const EMPTY_SIZE = 1200;
 
@@ -67,12 +68,21 @@ export function exportDataURL(state) {
  */
 export async function exportImage(state, { layers = false, scale = 1, background = true } = {}) {
   const images = layers ? await loadAll(state.layers) : null;
+  await Renderer.picturesReady(state, { scale });
   const area = exportArea(state);
   return renderArea(state, area, MAX_EXPORT_PIXELS, { scale, images, background: !!background }).toDataURL("image/png");
 }
 
-export function thumbBlob(state) {
-  const canvas = renderArea(state, exportArea(state), THUMB_WIDTH);
+/**
+ * 缩略图。先等图片到齐；等的时候可能换了白板，所以画的是叫它那一刻的内容。
+ */
+export async function thumbBlob(state) {
+  const area = exportArea(state);
+  const { meta, layers } = state;
+  const now = { meta, layers, strokes: [...state.strokes] };
+  const scale = THUMB_WIDTH / Math.max(1, area.x1 - area.x0, area.y1 - area.y0);
+  await Renderer.picturesReady(now, { scale, timeout: THUMB_WAIT_MS });
+  const canvas = renderArea(now, area, THUMB_WIDTH);
   return new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
 }
 

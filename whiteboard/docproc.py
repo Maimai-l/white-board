@@ -40,7 +40,7 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import IO, Any, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
-from . import docworker
+from . import docworker, pictureworker
 from .docworker import DocError
 
 log = logging.getLogger(__name__)
@@ -60,6 +60,7 @@ MAX_PAUSE = 3600.0
 MAX_FAILURES = 2
 MAX_VANISHED = 3  # 一件事最多换这么多次子进程，都没说「收到」就是起不来
 MAX_REMEMBERED = 2000
+PICTURE_OPS = tuple(operation.__name__ for operation in pictureworker.OPS)
 TICK = 0.05  # 等的时候隔这么久看一次时间、内存和取消
 
 
@@ -101,6 +102,8 @@ def _told(why: str, page: Optional[int], op: str) -> str:
         return "没有做完就取消了"
     if op == "ink":
         return "笔迹画不出来，可以重试一次"
+    if op in PICTURE_OPS:
+        return "无法打开这张图片" if why == "crash" else "图片太大无法打开"
     where = "PDF " if page is None else f"PDF 第 {page + 1} 页"
     if why == "timeout":
         return f"{where}太复杂，没有在时限内画完，可以过一会儿再试"

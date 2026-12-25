@@ -1182,8 +1182,8 @@ const methods = {
         onFile: (id, folder) => this.dropBoards(id, folder),
         onReorder: (ids) => this.actions.onReorderBoards(ids),
         onRefresh: () => this.fillBoardGrid(),
-        onStill: () => {
-          const box = handle.getBoundingClientRect();
+        // 卡片这时还大一圈、正在落回去，菜单按它停下的位置开
+        onStill: (box) => {
           this.boardMenu(board, { x: box.left + 12, y: box.bottom + 8 }, trash);
         },
       });
@@ -1656,9 +1656,10 @@ const methods = {
 
   /**
    * 拖着文件经过窗口：白板库里在主区域上盖一层「导入为新白板」，指到边栏的文件夹上
-   * 就只亮那一行；白板里是一圈蓝框加一句提示。``event`` 为空表示拖走了或放下了。
+   * 就只亮那一行；白板里是一圈蓝框加一句提示。``event`` 为空表示拖走了或放下了。``onto``：拖的是图片，会放到
+   * 这块白板上，不新建。
    */
-  showDrop(event) {
+  showDrop(event, onto = false) {
     const library = this.gallery;
     const old = this.root.querySelector(".drop-zone");
     if (this._dropRow) {
@@ -1677,7 +1678,7 @@ const methods = {
       return;
     }
     const folder = library ? this.viewFolder() : "";
-    const title = folder ? `导入到 ${folder}` : "导入为新白板";
+    const title = onto ? "放到白板上" : folder ? `导入到 ${folder}` : "导入为新白板";
     if (old && old.dataset.title === title) return;
     if (old) old.remove();
     const zone = el("div", { class: `drop-zone ${library ? "in-library" : "in-board"}`, "data-title": title, "aria-hidden": "true" }, [

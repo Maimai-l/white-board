@@ -28,6 +28,7 @@ Whiteboard is a Mac app that serves a handwriting board to the local network. Th
 - **Two erasers.** The object eraser deletes the stroke it touches; the pixel eraser removes only the swept area and keeps the ink as vectors.
 - **Select and lasso.** On touch devices the lasso selects ink and text with a loop; on the Mac the tool is called 选择 (Select) and a click also selects. A selection can be dragged, scaled by its corners, cut, copied, deleted, duplicated and pasted. Every device follows, and each action is undone in one step.
 - **Text.** Click to type, or drag diagonally for a box of fixed width; size, bold and color are changed in the options strip under the tools on the Mac, and in the format bar above the box on touch devices. Every device follows, and exported PDFs contain text that can be selected and searched. See [Text](#text).
+- **Pictures.** Paste a screenshot or a photo onto a page or drop it there, resize, crop and turn it, and write on it. See [Pictures](#pictures).
 - **Three board kinds**, including document boards for annotating a PDF or an image and exporting it with the ink; pages are chosen at import, and blank pages can be inserted later.
 - **Export.** Pick pages by thumbnail in a dialog and export PDF, PNG, or a WBZ file that the app can open again; ordinary boards are paginated automatically, and the page frames can be adjusted by hand. See [Export](#export).
 - **Library.** Folders, search, sorting, duplicating and a trash; right-click menus, multiple selection and shortcuts on the Mac, long-press menus on the iPad.
@@ -370,6 +371,32 @@ Rules 2 to 4 are then scaled by the size step chosen last. The color of a new bo
 - iPad: Apple Pencil writing inside an open box is turned into text by iPadOS Scribble (Settings → Apple Pencil → Scribble). When the on-screen keyboard appears, the board moves up so the text being typed is not covered.
 - Export: PDFs contain real text that can be selected, copied and searched, with only the characters used embedded. The Mac uses PingFang, and the screen uses PingFang for Latin letters too, so exports match the screen. PNG export draws text the same way as PDF.
 
+### Pictures
+
+Pictures lie on the page, below ink and text, so they can be written on. A newer picture covers an older one.
+
+| To add a picture | |
+| --- | --- |
+| `⌘V` (Mac) | Puts it at the pointer, or in the middle of the visible page when the pointer is not on a page. |
+| Drop picture files on the page (Mac) | Puts them where they are dropped. With the library open, they become document boards instead; see [Documents](#documents-pdf-and-images). |
+| Hold a finger on the page (touch devices) | The menu has 粘贴 (Paste) and 插入图片… (Insert picture: photos, camera, files). When the system does not allow reading the clipboard, use 插入图片…. |
+
+A picture keeps its own size unless it is wider than 60 % of the page or taller than the page, in which case it is scaled down. It is selected right away.
+
+To select a picture, click it with the select tool on the Mac, or tap it with a finger on a touch device, with any tool in hand (with 用手指绘图 (Draw with finger) on, fingers write, so use the lasso). A finger drag turns the page until the picture is selected, and moves the picture afterwards. The Pencil still writes on it.
+
+| Action | Effect |
+| --- | --- |
+| Drag | Moves it. Near the middle of the page, the page margins and the edges of other pictures it catches, and a line appears; hold `⌘` on the Mac to prevent this. The middle of the picture stays on the page, and dragging across the gap moves it to the next page. |
+| Drag a corner | Scales it in proportion. |
+| Drag a side | Inward crops that side. Outward first shows what was cropped, then enlarges the picture in proportion. Very small pictures have only the corners. |
+| Double-click (on touch devices, tap again or tap 裁剪 (Crop)) | Crops: drag the frame to change the area, or drag the picture inside it. 完成 (Done), `return` or a click outside the picture finishes; 取消 (Cancel) or `Esc` discards. |
+| 旋转 (Rotate) | Turns it 90° clockwise. |
+
+What reaches past the edge of the page is neither shown nor exported, but the picture is kept whole and shows again when it is dragged back. On the Mac the options strip has 裁剪 (Crop), 向右旋转 (Rotate right), 复制 (Duplicate) and 删除 (Delete), and the right-click menu and `⌘X`, `⌘C`, `⌘D` and `⌫` work too. Touch devices have a bar under the picture, with 剪切 (Cut), 拷贝 (Copy) and 复制 (Duplicate) under 更多 (More). The erasers do not erase pictures.
+
+JPEG, PNG, GIF (first frame only), WebP, HEIC and others are supported. Pictures can be added while disconnected and are sent to the other devices on reconnection; HEIC and a few other formats need the connection to the Mac.
+
 ### Erasers
 
 Choose the eraser in the eraser panel; the choice is remembered on the device. Neither eraser has a manual width. Widths are in screen pixels, so erasing is finer when zoomed in.
@@ -539,7 +566,8 @@ Drop a PDF or an image onto the window, choose 导入 PDF 或图片… (Import P
 
 - Several files can be dropped or chosen at once. Each becomes a new board, and the view ends on the last one.
 - A PDF with more than one page first opens the import dialog. The left column shows a thumbnail of each page; click one to select or deselect it. On the right choose 全部 (all), 页码 (page numbers, called 范围 on touch devices, written as in export, for example `3-15` or `1-3, 8`) or 所选的页 (selected pages); tick 每页后面加一页空白 (add a blank page after each page) to follow every page with a blank page of the same size. The button reads 导入 N 页 (import N pages); 取消 (Cancel) or Esc creates nothing. A one-page PDF or an image becomes a board directly.
-- While files are dragged over the window, an overlay reads 「导入为新白板」 (import as new board), or 「导入到 <folder>」 (import into) when the library shows a folder.
+- A picture dropped on an open board goes onto that page instead of a new board, and the overlay reads 「放到白板上」 (put on the board); see [Pictures](#pictures). To make a board from a picture, open the library first.
+- While other files are dragged over the window, an overlay reads 「导入为新白板」 (import as new board), or 「导入到 <folder>」 (import into) when the library shows a folder.
 - Where the new board goes: with the library open, into the folder it shows, or into a sidebar folder the files are dropped on; with the library closed, into the current board's folder. Files opened from Finder likewise go into the folder the library shows, or the current board's folder.
 
 **Page scrubber.** A document board of more than one page has a page scrubber on the right edge for turning to a page quickly:
@@ -666,7 +694,7 @@ To check your boards before upgrading, run `python tools/check_boards.py`.
 
 - Each stroke drawn while offline is stored in IndexedDB as soon as it is finished, so an immediate page reload or a crash does not lose it. They are sent in order on reconnect, and each step takes effect once.
 - Ink written offline goes to the board it was written on, even if the Mac has moved to another board. If the Mac refuses it (for example, because the board was deleted for good or the device was away for more than 30 days), it stays on the device, the page says why, and it is sent again later.
-- When a text box edited offline conflicts with another device, both edits are merged in the same box: position, size, font size, colour, bold and text are each merged on their own. The text from both sides is kept; where both changed the same place, the two texts stand next to each other. A box that someone else deleted comes back if it was edited offline.
+- When a text box edited offline conflicts with another device, both edits are merged in the same box: position, size, font size, colour, bold and text are each merged on their own. Small edits from both sides are kept; where both changed the same place, the two texts stand next to each other. When both sides changed much of the same passage, some characters can be lost. A box that someone else deleted comes back if it was edited offline.
 - A reconnecting client sends its epoch and sequence number. A restarted server has a new epoch and sends the whole board, so the iPad never keeps stale or blank content.
 - When the Mac is off, asleep or on another network, an open board shows 找不到 Mac (Mac not found) within about 10 s and stays writable. It reconnects by itself; 重试 (Retry) in the panel under the connection icon at the top left tries at once. A page that was only partly loaded shows the same message and loads again when the Mac is back.
 - Resizing or rotating repaints everything; panning and zooming repaint only the strokes in view.
@@ -801,6 +829,7 @@ whiteboard/
                                     dialogs, settings, menus
       mac-*.js                      top bar, options strip and hover outline on the Mac
       lasso.js, text-*.js           select and lasso; text tool and its format bar
+      picture-*.js                  adding, moving and cropping pictures, and the alignment lines
       selection-*.js                the frame around a selection, and the bar beside it
                                     on touch devices
       ruler-view.js                 how the ruler looks (styles in css/base.css)

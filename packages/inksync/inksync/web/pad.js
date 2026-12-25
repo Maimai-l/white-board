@@ -25,6 +25,7 @@
 //   outdated  {sdk, server}：服务端已经升级，页面还是旧的
 //   suspend   页面切到后台或者要关掉了：还没变成操作的（正在打的字）现在就发
 //   shell     {active, version, bridge}：iPad 外壳握手完成
+//   picture   {src, state: "refused", reason}：放上去的图片服务端不收，reason 能给用户看
 //   message   服务端发来的扩展消息
 
 import { BoardState } from "./boardstate.js";
@@ -34,6 +35,9 @@ import { LocalTransport, Net, sameBoard } from "./net.js";
 import { layoutIn } from "./moves.js";
 import { patchMeta, replaySteps, splitOp } from "./ops.js";
 import { PerfMonitor } from "./perf.js";
+import { pictureFiles } from "./picture-files.js";
+import { PictureUploads } from "./picture-upload.js";
+import { isPicture, resizedPicture } from "./pictures.js";
 import { connectShell, disconnectShell } from "./shell.js";
 import { Renderer } from "./renderer.js";
 import { Viewport } from "./viewport.js";
@@ -125,6 +129,8 @@ export class InkPad {
    * @param {string|object|Function} [options.transport]  同步方式：
    *     省略 —— 连本页所在服务的 /ws；"local" —— 不同步；{url} —— 连指定的 WebSocket 地址；
    *     函数 —— 自定义传输，参数与 Net 的构造参数相同，返回实现同一组成员的对象
+   * @param {string} [options.pictures]     图片的地址，以 / 结尾：上传到这里，也从这里取。不给就不能放图片，
+   *     板上有的画成灰框。整个页面共用一个
    * @param {{meta?: object, strokes?: object[]}} [options.initial]  不同步时的初始内容
    */
   constructor(options) {
@@ -176,6 +182,16 @@ export class InkPad {
       onMessage: (msg) => this.receive(msg),
       onStatus: (status) => this.onStatus(status),
     });
+    // 贴到白板上的图片：pad.pictures.add(blob)
+    if (options.pictures) pictureFiles.base = options.pictures;
+    this.pictures = new PictureUploads({
+      cache: this.cache,
+      clientId: this.clientId,
+      online: () => this.net.online,
+      local: !!this.net.local,
+      tell: (detail) => this.emit("picture", detail),
+      resized: () => this.correctPictures(),
+    });
     // 刚写的一项马上记下，页面接着就没了也不丢；别的（收到回执等）和白板内容一起等空闲再写
     this.journal = new Journal(this.cache, () => {
       reportError("pad 没送到的操作记不进这台设备，页面关掉就没了", { board: this.state.id });
@@ -225,6 +241,8 @@ export class InkPad {
     if (this.waiting) clearInterval(this.waiting.timer);
     if (this.unbindWindow) this.unbindWindow();
     this.net.close();
+    this.pictures.close();
+    this.renderer.close();
     disconnectShell(this);
     this.stopViewAnimation();
     this.listeners.clear();
@@ -343,6 +361,7 @@ export class InkPad {
       }
     }
     const pending = this.target.readonly ? [] : await this.restoreUnsent();
+    this.pictures.restore().catch((err) => reportError("pad 没传完的图片接不上", { message: String(err) }));
     if (pending.length) {
       if (pending.some((item) => item.board === this.net.boardId)) {
         // 贴上来的可能其实送到过、后来又被别的设备删了：取整块对齐，不按序号补
@@ -736,7 +755,16 @@ export class InkPad {
     this.afterLocalChange();
   }
 
+  /** 放上去时量错了大小的图片（picture-upload.js 的 sizes）改过来，不记撤销。 */
+  correctPictures() {
+    const { sizes } = this.pictures;
+    if (!sizes.size) return;
+    const wrong = this.state.strokes.filter((s) => isPicture(s) && sizes.has(s.src) && String(s.size) !== String(sizes.get(s.src)));
+    if (wrong.length) this.previewStrokes(wrong.map((s) => resizedPicture(s, sizes.get(s.src))));
+  }
+
   afterLocalChange() {
+    this.correctPictures();
     this.renderer.requestFull();
     this.saveCache();
     this.pushThumb();
@@ -808,6 +836,7 @@ export class InkPad {
       return;
     }
     this.applyHistory(action, true);
+    this.correctPictures(); // 记下这一步的时候大小可能还没改正，别把错的带回来
     this.input.afterHistory();
     this.redoStack.push(action);
     this.syncHistory();
@@ -820,6 +849,7 @@ export class InkPad {
       return;
     }
     this.applyHistory(action, false);
+    this.correctPictures();
     this.input.afterHistory();
     this.undoStack.push(action);
     this.syncHistory();
@@ -865,7 +895,9 @@ export class InkPad {
       // 断线时翻到的页没有图，连上之后补取
       this.wasOffline = false;
       this.renderer.images.retry();
+      pictureFiles.retry();
     }
+    this.pictures.link(status !== "offline" && this.net.online);
     this.emit("status", status);
   }
 
@@ -931,6 +963,9 @@ export class InkPad {
         break;
       case "live":
         this.onRemoteLive(msg);
+        break;
+      case "picture":
+        pictureFiles.arrived(msg.src);
         break;
       case "caps":
         this.setCaps(msg.caps);
@@ -1052,6 +1087,7 @@ export class InkPad {
     }
     this.applyBoard(msg.board, msg.strokes || [], msg.seq || 0, { keepView: !switched });
     this.reapplyPending("merge");
+    this.correctPictures();
     this.emit("synced", { board: this.state.id });
     if (this.opening && this.opening.board === msg.board.id) {
       this.opening.resolve({ ...msg.board });

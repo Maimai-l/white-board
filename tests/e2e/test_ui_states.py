@@ -12,13 +12,16 @@ from __future__ import annotations
 import time
 
 import pytest
+from PIL import Image, ImageDraw
 
 from e2e.more import close_more, more_pick, open_more
+from e2e.screen import settle
 from e2e.support import (
     IPAD_UA,
     TABLET_UA,
     board_menu,
     draw,
+    finger_hold,
     go_offline,
     menu_pick,
     new_page,
@@ -28,8 +31,9 @@ from e2e.support import (
     wait_strokes,
 )
 from e2e.test_text_on_lines import follow, open_paper, window
-from e2e.ui_check import MAC_SIZES, TOUCH_SIZES, check, closes, mac_window
+from e2e.ui_check import MAC_SIZES, TOUCH_SIZES, Tour, check, closes, mac_window, still
 from lined_pdf import ROWS
+from picture_help import encoded
 from whiteboard.store import BoardStore
 
 
@@ -59,6 +63,7 @@ def test_mac_editor_states(browser, make_server, size_name):
     problems += check(page, f"{size_name}-lasso")
     page.click('#toolbar button[aria-label="钢笔"]')
 
+    still(page)
     page.click("#zoombar .zoom-val")
     problems += check(page, f"{size_name}-zoom-menu")
     page.keyboard.press("Escape")
@@ -371,6 +376,119 @@ def test_touch_text_option_states(browser, server, size_name):
     page.keyboard.press("ControlOrMeta+a")
     problems += check(page, f"{size_name}-text-lines")
     assert not problems, "\n".join(problems)
+
+
+def lecture_picture(width=640, height=400):
+    """讲义上会贴的那种图：白底，几条线和一块深色。"""
+    image = Image.new("RGB", (width, height), "white")
+    pen = ImageDraw.Draw(image)
+    pen.rectangle((0, 0, width - 1, height - 1), outline=(120, 120, 130), width=2)
+    pen.rectangle((width * 0.08, height * 0.12, width * 0.4, height * 0.5), fill=(40, 60, 90))
+    for i in range(6):
+        pen.line((width * 0.48, height * (0.15 + i * 0.12), width * 0.92, height * (0.15 + i * 0.12)), (90, 90, 100), 6)
+    return encoded(image)
+
+
+@pytest.mark.webkit
+@pytest.mark.parametrize("size_name", list(MAC_SIZES))
+def test_mac_picture_states(browser, server, size_name):
+    """讲义上的图片（docs/backlog/035-paste-image.md）：选中、右键、拖着对齐、拖边、裁剪，和拖文件进来的提示。"""
+    from e2e.test_place_pictures import CROP, GUIDES, ITEM, doc, drop, middle, placed, where
+
+    page = doc(browser, server)
+    w, h = MAC_SIZES[size_name]
+    page.set_viewport_size({"width": w, "height": h})
+    page.evaluate(
+        "() => { const [x0, y0, x1] = __t.pageOnScreen(1); const [x, y] = __t.toBoard((x0 + x1) / 2, y0);"
+        " __t.lookAt(x, y + 330, 0.9); }"
+    )
+    tour = Tour(page, size_name)
+    drop(page, lecture_picture(), w / 2, h / 2)
+    picture = placed(page)
+    page.wait_for_selector("#ui .picture-layer .selection-box", state="attached")
+    settle(page)
+    tour("picture")
+    x0, y0, x1, y1 = where(page, picture)
+    cx, cy = middle((x0, y0, x1, y1))
+    page.mouse.click(cx, cy, button="right")
+    page.wait_for_selector(ITEM.format("裁剪"))
+    tour("picture-menu")
+    page.keyboard.press("Escape")
+    page.mouse.move(cx, cy)
+    page.mouse.down()
+    page.mouse.move(cx + 60, cy + 20, steps=4)
+    page.mouse.move(w / 2 + 3, cy + 20, steps=4)
+    page.wait_for_function("(sel) => document.querySelector(sel).getAttribute('d')", arg=GUIDES)
+    tour("picture-aligned")
+    page.mouse.up()
+    x0, y0, x1, y1 = where(page, picture)
+    page.mouse.move(x1, (y0 + y1) / 2)
+    page.mouse.down()
+    page.mouse.move(x1 - 90, (y0 + y1) / 2, steps=4)
+    settle(page)
+    tour("picture-edge")
+    page.mouse.up()
+    page.mouse.dblclick(x0 + 40, y0 + 40)
+    page.wait_for_selector(CROP, state="attached")
+    tour("picture-crop")
+    page.keyboard.press("Escape")
+    page.evaluate(
+        """() => {
+          const data = new DataTransfer();
+          data.items.add(new File([new Uint8Array(9)], "图.png", { type: "image/png" }));
+          dispatchEvent(new DragEvent("dragover", { dataTransfer: data, bubbles: true, cancelable: true }));
+        }"""
+    )
+    page.wait_for_selector(".drop-zone")
+    tour("picture-drop")
+    tour.done()
+
+
+@pytest.mark.webkit
+@pytest.mark.parametrize("size_name", list(TOUCH_SIZES))
+def test_ipad_picture_states(browser, server, tmp_path, size_name):
+    """iPad 上：长按页面的菜单、选中图片的操作条、更多、裁剪、长按图片。"""
+    from e2e.test_place_pictures import BAR, CROP, ITEM, doc, middle, placed, where
+
+    doc(browser, server)
+    w, h = TOUCH_SIZES[size_name]
+    page = new_page(browser, viewport=(w, h), user_agent=IPAD_UA, touch=True)
+    page.goto(f"http://127.0.0.1:{server.port}/?role=ipad")
+    wait_online(page)
+    page.wait_for_selector("#pk-host .pk-picker", timeout=20000)
+    page.wait_for_function("() => __t.sheets().length === 2")
+    page.evaluate(
+        "() => { const s = __t.sheets()[0]; __t.lookAt(s.x + 297, s.y + 380, Math.min(1.4, innerWidth / 620)); }"
+    )
+    tour = Tour(page, size_name)
+    settle(page)
+    finger_hold(page, w * 0.35, h * 0.3, 900)
+    page.wait_for_selector(ITEM.format("插入图片…"))
+    tour("page-hold-menu")
+    file = tmp_path / "图.png"
+    file.write_bytes(lecture_picture())
+    with page.expect_file_chooser() as chooser:
+        page.tap(ITEM.format("插入图片…"))
+    chooser.value.set_files(str(file))
+    picture = placed(page)
+    page.wait_for_selector(BAR, state="visible")
+    settle(page)
+    tour("picture")
+    page.tap(f'{BAR} button:has-text("更多")')
+    page.wait_for_selector(ITEM.format("剪切"))
+    tour("picture-more")
+    page.keyboard.press("Escape")
+    page.tap(f'{BAR} button:has-text("裁剪")')
+    page.wait_for_selector(CROP, state="attached")
+    tour("picture-crop")
+    page.tap(f'{BAR} button:has-text("取消")')
+    x0, y0, x1, y1 = where(page, picture)
+    finger_hold(page, x1 + (w - x1) / 2, h * 0.12, 80)  # 点别处，取消选中
+    page.wait_for_selector(BAR, state="hidden")
+    finger_hold(page, *middle((x0, y0, x1, y1)), 900)
+    page.wait_for_selector(ITEM.format("裁剪"))
+    tour("picture-hold-menu")
+    tour.done()
 
 
 # 反馈（docs/backlog/030-feedback-and-logs.md）。状态直接交给页面：这里只看样子，真的提交在 test_feedback_ui.py

@@ -710,6 +710,23 @@ def with_own_fields(stroke: Dict[str, Any], known: Optional[Dict[str, Any]]) -> 
     return {**known, **{key: stroke[key] for key in ("p", "color", "dev", *COMMON) if key in stroke}}
 
 
+def with_needed(raw: Any, known: Optional[Dict[str, Any]]) -> Any:
+    """收到的一笔（还没校验）缺这一种一定有的那几项（``Kind.needs``）时，照 ``known`` 补齐，只取它的位置和颜色。
+
+    发它的是 1.3.3 和更早的页面：不认识这一种，只记得笔迹也有的那几项。不补的话校验不过，和它一起挪的
+    笔迹也挪不了。这一版的页面总是带着，缺的只会是可选的那几项，那是真的去掉了，不补。"""
+    if known is None or not lost_needed(raw) or raw.get("tool") != known["tool"]:
+        return raw
+    log.warning("models.with_needed：%s %s 发来时没有自己的字段，照原来的留着", known["tool"], known["id"])
+    return {**known, **{key: raw[key] for key in ("p", "color", "dev", *COMMON) if key in raw}}
+
+
+def lost_needed(raw: Any) -> bool:
+    """收到的 ``raw`` 是有必填字段的一种，那几项却一个都不在。"""
+    needs = kinds.of(raw).needs if isinstance(raw, dict) else ()
+    return bool(needs) and not any(key in raw for key in needs)
+
+
 def lost_own_fields(raw: Any, stroke: Dict[str, Any]) -> bool:
     """收到的 ``raw`` 是不认识的种类，自己的字段却都不在了，校验成了 ``stroke``（钢笔）。有原来的那份才补得回来。"""
     return is_unknown(raw) and isinstance(raw.get("tool"), str) and not is_unknown(stroke)
