@@ -119,7 +119,7 @@ export class InkPad {
    * @param {string} [options.storage]      本地存储前缀，默认 ``inksync:<space>``
    * @param {object} [options.tool]         初始工具
    * @param {boolean} [options.fingerDraw]  手指是否书写
-   * @param {boolean} [options.shapeLines]  形状识别：一笔写完停住半秒变成直线
+   * @param {boolean} [options.shapeLines]  形状识别：一笔写完停住半秒变成规整的图形
    * @param {number} [options.undoLimit]    撤销步数
    * @param {boolean} [options.shell]       接收 iPad 外壳的 Pencil 采样（默认接收）
    * @param {boolean} [options.embedded]    嵌在别的页面里：只拦截自己区域里的触摸和捏合
@@ -204,6 +204,7 @@ export class InkPad {
       getTool: () => this.tool,
       getLimits: () => this.state.limits,
       getSheets: () => this.state.layers.filter((layer) => layer.sheet),
+      getStroke: (id) => this.state.byId.get(id),
       hooks: this.inputHooks(),
     });
     this.caps = this.currentCaps();
@@ -495,7 +496,7 @@ export class InkPad {
       onLivePoints: (stroke, points) => {
         this.sendLive({ t: "live", id: stroke.id, phase: "m", p: points });
       },
-      // 书写途中整条换掉（形状识别把这一笔变直了）：同一个 id 再发一次 b，带上全部的点。
+      // 书写途中整条换掉（形状识别把这一笔变规整了）：同一个 id 再发一次 b，带上全部的点。
       // 收到的一方（包括旧版本的页面）在 b 上总是新建这一笔，原来那条就被替换掉了。
       onLiveRestart: (stroke) => {
         this.sendLive({
@@ -508,10 +509,10 @@ export class InkPad {
           p: stroke.p,
         });
       },
-      onStrokeEnd: (stroke, hand) => {
+      onStrokeEnd: (stroke, hand, eaten) => {
         this.emit("strokeend", stroke);
         this.sendLive({ t: "live", id: stroke.id, phase: "e" });
-        this.commitStroke(stroke, hand);
+        this.commitStroke(stroke, hand, eaten);
       },
       onStrokeCancel: (stroke) => {
         this.emit("strokeend", stroke);
@@ -578,10 +579,11 @@ export class InkPad {
   }
 
   /**
-   * 提交一笔。``hand`` 是形状识别变直之前手写的那一笔（没变直时为 null）：板上和
-   * 对端只有直线，手写的那一笔只进撤销历史——撤销一次换回手写的，再撤销一次才没了。
+   * 提交一笔。``hand`` 是形状识别变规整之前手写的那一笔（没变时为 null）：板上和
+   * 对端只有图形，手写的那一笔只进撤销历史——撤销一次换回手写的，再撤销一次才没了。
+   * ``eaten``：合成箭头用掉的那几笔的 id，换成这一笔；已经不在板上的（别的设备刚擦掉）不管。
    */
-  commitStroke(stroke, hand = null) {
+  commitStroke(stroke, hand = null, eaten = []) {
     // 兜底：id 撞上已有笔画就换一个，绝不允许一笔画完之后凭空消失。
     for (let guard = 0; this.state.byId.has(stroke.id) && guard < 50; guard += 1) {
       stroke.id = this.input.newStrokeId();
@@ -597,23 +599,30 @@ export class InkPad {
       this.renderer.requestFull();
     }
     const plain = pieces.map(plainStroke);
+    let replaced = [];
     // 重做要把这一笔原样放回去，所以连内容一起记下来。切开的几段算一步撤销：
     // 用户画的是一笔，撤销就该一次全没。
     if (hand) {
-      // 历史里记成「先画了手写的那一笔，再把它换成直线」两步，撤销、重做都走现成的
+      // 历史里记成「先画了手写的那一笔，再把它换成图形」两步，撤销、重做都走现成的
       // 路子（remove / restore），对端和旧版本的页面不需要认识新的操作。手写的那一笔
-      // 沿用直线的层叠序号，换回来时还在原来那一层。
+      // 沿用图形的层叠序号，换回来时还在原来那一层。
       for (let guard = 0; (this.state.byId.has(hand.id) || hand.id === stroke.id) && guard < 50; guard += 1) {
         hand.id = this.input.newStrokeId();
       }
       hand.n = pieces[0].n;
       const handPlain = splitLongStroke(hand, () => this.input.newStrokeId()).map(plainStroke);
       this.pushUndo({ type: "added", ids: handPlain.map((s) => s.id), strokes: handPlain });
-      this.pushUndo({ type: "split", removed: handPlain, added: plain, bites: [] });
+      replaced = this.state.remove(eaten).map(plainStroke);
+      this.pushUndo({ type: "split", removed: [...replaced, ...handPlain], added: plain, bites: [] });
     } else {
       this.pushUndo({ type: "added", ids: plain.map((s) => s.id), strokes: plain });
     }
+    // 先加后删：中间断了线，对端多一条线，不会少一笔
     this.sendOp({ op: "add", strokes: plain });
+    if (replaced.length) {
+      this.sendOp({ op: "remove", ids: replaced.map((s) => s.id) });
+      this.renderer.requestFull();
+    }
     this.saveCache();
     this.pushThumb();
   }
@@ -792,6 +801,7 @@ export class InkPad {
       return;
     }
     this.applyHistory(action, true);
+    this.input.afterHistory();
     this.redoStack.push(action);
     this.syncHistory();
   }
@@ -803,6 +813,7 @@ export class InkPad {
       return;
     }
     this.applyHistory(action, false);
+    this.input.afterHistory();
     this.undoStack.push(action);
     this.syncHistory();
   }

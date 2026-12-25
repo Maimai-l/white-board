@@ -24,7 +24,7 @@ Whiteboard is a Mac app that serves a handwriting board to the local network. Th
 - **Vector ink.** Strokes are stored as points, not images. A 500-point stroke is usually under 2 KB.
 - **Apple Pencil input.** Pressure and tilt set the pen width, the palm is ignored while the Pencil is down, and fingers pan and zoom unless finger drawing is on.
 - **Ruler on the iPad.** Turn it on in the tool picker, move and rotate it with two fingers, and draw straight lines along its edge with the Pencil. The ruler stays on the iPad; the lines sync.
-- **Shape recognition.** With it turned on, a stroke whose pen stays still for half a second at the end becomes a straight line; one undo brings back the handwriting. It is off by default and turned on per device next to finger drawing.
+- **Shape recognition.** With it turned on, a stroke whose pen stays still for half a second at the end becomes a clean straight line, arrow, circle, ellipse, rectangle, triangle or quadrilateral. Moving the pen before it lifts drags the end of a line or arrow and resizes the other shapes. A V, two barbs or a small triangle added to the end of a straightened line turns it into an arrow without a pause. Strokes that match no shape clearly, such as wavy lines and letters, stay as drawn, and one undo brings back the handwriting. It is off by default and turned on per device next to finger drawing.
 - **Two erasers.** The object eraser deletes the stroke it touches; the pixel eraser removes only the swept area and keeps the ink as vectors.
 - **Select and lasso.** On touch devices the lasso selects ink and text with a loop; on the Mac the tool is called 选择 (Select) and a click also selects. A selection can be dragged, scaled by its corners, cut, copied, deleted, duplicated and pasted. Every device follows, and each action is undone in one step.
 - **Text.** Click to type, or drag diagonally for a box of fixed width; size, bold and color are changed in the options strip under the tools on the Mac, and in the format bar above the box on touch devices. Every device follows, and exported PDFs contain text that can be selected and searched. See [Text](#text).
@@ -732,6 +732,9 @@ packages/inksync/   sync component, installable on its own (interface in its REA
         shell-fallback.js          0.9.43 shell
       ruler.js, input-ruler.js     ruler geometry; which fingers move the ruler,
                                    strokes along its edge
+      shape.js, shape-fit.js,      shape recognition: the pause and straight
+        input-shape.js             lines; fitting the other shapes; when to
+                                   judge, dragging, joining arrows
       stroke.js, boardstate.js,    geometry, ordering and spatial index,
         renderer.js, layers.js,    rendering, image layers,
         net.js, cache.js, ...      sync, local cache, export

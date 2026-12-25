@@ -127,7 +127,7 @@ A recording is a JSON object. Pointer event fields are stored with their origina
 | `stage` | array | Canvas `[left, top, width, height]` in CSS px, rounded to 0.01 |
 | `viewport` | object | `{scale, x, y}` at the start |
 | `fingerDraw` | boolean | Whether finger drawing is on |
-| `shapeLines` | boolean | Whether shape recognition (straight lines) is on; missing in older recordings, meaning off |
+| `shapeLines` | boolean | Whether shape recognition is on; missing in older recordings, meaning off |
 | `source` | string | `browser` or `shell` |
 | `shell` | object or null | `{version, bridge}` when `source` is `shell` |
 | `ids` | object | `{prefix, counter}` for new stroke ids |

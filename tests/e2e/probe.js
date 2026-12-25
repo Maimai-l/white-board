@@ -46,6 +46,26 @@
   }
 
   /**
+   * 按自己定的时间写一笔：``samples`` 是 ``[[x, y, 毫秒], …]``（窗口坐标），第一个落笔、最后一个抬笔，
+   * 一次派发完，中间没有渲染帧。停多久由毫秒说了算，不用真的等。``stay`` 时最后一个不抬笔。
+   * ``init`` 改事件的字段（比如 ``pointerType: "touch"`` 用手指写）。
+   */
+  function timedPen(samples, { stay = false, down = true, init = {} } = {}) {
+    const t0 = performance.now();
+    samples.forEach(([x, y, ms], i) => {
+      const type = i === 0 && down ? "pointerdown" : i + 1 === samples.length && !stay ? "pointerup" : "pointermove";
+      const up = type === "pointerup";
+      const event = new PointerEvent(type, {
+        clientX: x, clientY: y, pointerType: "pen", pointerId: 1, pressure: up ? 0 : 0.6,
+        buttons: up ? 0 : 1, bubbles: true, cancelable: true, isPrimary: true, ...init,
+      });
+      // 构造函数不收 timeStamp，只能盖在这个事件对象上
+      Object.defineProperty(event, "timeStamp", { value: t0 + ms });
+      stage().dispatchEvent(event);
+    });
+  }
+
+  /**
    * 不经过浏览器、直接交给输入层的采样（回放走的也是这条路）：浏览器造不出来的合并采样、自己定的
    * 时间戳用它。坐标相对画布左上角；getCoalescedEvents 默认只有它自己。
    */
@@ -341,6 +361,15 @@
   /** 按编号删掉几笔。 */
   const removeStrokes = (ids) => whiteboard.deleteStrokes(ids);
 
+  /** 整板的笔迹挪开这么多（白板坐标），和拿选择工具拖一样发给别的设备。 */
+  const shiftStrokes = (dx, dy) =>
+    whiteboard.updateStrokes(
+      whiteboard.state.strokes.map((s) => ({ ...s, p: s.p.map((v, i) => (i % 3 === 0 ? v + dx : i % 3 === 1 ? v + dy : v)) })),
+    );
+
+  /** 整板的笔迹换成这个颜色，和选中以后在面板里改颜色一样发给别的设备。 */
+  const recolor = (color) => whiteboard.updateStrokes(whiteboard.state.strokes.map((s) => ({ ...s, color })));
+
   const undo = () => whiteboard.undo();
   const redo = () => whiteboard.redo();
 
@@ -617,6 +646,12 @@
     return [toWindow(x0, 0)[0], toWindow(x1, 0)[0]];
   }
 
+  /** 把尺子转到 ``degrees`` 度，和两指转它一样。 */
+  function turnRuler(degrees) {
+    whiteboard.input.ruler.angle = (degrees * Math.PI) / 180;
+    whiteboard.renderer.requestFull();
+  }
+
   /** 该画的都画上去了，没有等着重画的。 */
   const drawn = () => !whiteboard.renderer.fullDirty && !whiteboard.renderer.dirty;
 
@@ -657,16 +692,16 @@
   const replay = (data) => whiteboard.recorder.replay(data, { wait: false });
 
   window.__t = {
-    ...{ fire, stroke, sample, feed, drive, penAlong, writing, palmGuarded, liveStroke, fingersDown, dropCapture },
+    ...{ fire, stroke, timedPen, sample, feed, drive, penAlong, writing, palmGuarded, liveStroke, fingersDown, dropCapture },
     ...{ online, offline, joined, allSent, unsentTexts, savedHeld, savedUnsent, closeStore, viewerStatus, received, stayLocal, delayAcks },
     ...{ loseConnection, cutOff, reconnect, askAgain, loseReceipts, holdReceipts, deliverHeld, receiptsHeld, watchLive, liveBoards, breakNext, breakHeld, messagesHeld },
     ...{ board, setPaper, pageCount, inkPages, toldBoard, openBoard, chooseBoard, purgeBoard, boards, folders },
-    ...{ strokes, strokeCount, strokePlaces, strokeStart, putStrokes, addStrokes, removeStrokes, undo, redo, clearBoard },
+    ...{ strokes, strokeCount, strokePlaces, strokeStart, putStrokes, addStrokes, removeStrokes, shiftStrokes, recolor, undo, redo, clearBoard },
     ...{ band, mask, maskChains, maskSizes, raster, render },
     ...{ textBoxes, changeTexts, holdTyping, watchSync, textsOnSync },
     ...{ texts, textRows, textOnScreen, watchTexts, textsSeen, bodySizesKnown, nearbyTextKnown, hideTexts, missingTexts },
     ...{ tool, ink, eraserMode, eraserCircle, picker, minimizePicker, dockPicker, nativeReady, say, saying, feedbackSays, feedbackLogin, hush, newFolders, devicesSeen },
-    ...{ view, scale, viewStill, toBoard, toWindow, lookAt, fitAll, zoomTo, lookAtPage, paperEdges, drawn, fullRedraws, center },
+    ...{ view, scale, viewStill, toBoard, toWindow, lookAt, fitAll, zoomTo, lookAtPage, paperEdges, turnRuler, drawn, fullRedraws, center },
     ...{ penSource, shellReport, record, stopRecording, replay },
   };
 })();

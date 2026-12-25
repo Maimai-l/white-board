@@ -91,3 +91,20 @@ def test_two_highlighters_over_each_other_look_the_same_in_pdf_and_png():
         image = pdfium.PdfDocument(body)[0].render(scale=1).to_pil() if kind == "pdf" else Image.open(io.BytesIO(body))
         seen[kind] = image.convert("RGB").getpixel((100, 100))
     assert max(abs(a - b) for a, b in zip(seen["png"], seen["pdf"])) <= 2, seen
+
+
+def test_the_round_nib_of_a_clean_shape_stays_inside_its_box():
+    """形状识别画的荧光笔矩形用圆笔尖，左右两边比扁笔尖粗：算出来的范围要包住它，不然挨着的别的笔会叠错。"""
+    corners = [(100, 60), (220, 60), (220, 160), (100, 160), (100, 60)]
+    # 角写三遍、边上的点写两遍：规整图形的记号（docs/format.md）
+    middle = [((ax + bx) / 2, (ay + by) / 2) for (ax, ay), (bx, by) in zip(corners, corners[1:])]
+    points = [corners[0]]
+    for between, corner in zip(middle, corners[1:]):
+        points += [between] * 2 + [corner] * 3
+    points = points[:-2]
+    box = {"id": "s", "tool": "highlighter", "color": BLUE, "w": 60, "p": [v for q in points for v in (*q, 0.5)]}
+    assert inkpdf.drawn_shape(inkpdf.points_of(box))[1], "没有认成规整的图形"
+    white = Image.new("RGB", (300, 900), (255, 255, 255))
+    x0, y0, x1, y1 = ImageChops.difference(painted([box]), white).getbbox()
+    left, top, right, bottom = inkraster._box(box)
+    assert left <= x0 and top <= y0 and right >= x1 and bottom >= y1

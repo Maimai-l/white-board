@@ -311,8 +311,19 @@ The highlighter's nib is an upright rounded rectangle that does not turn with th
 | `NIB_THICKNESS` | 0.26 | Width of the nib, as a part of `w`. |
 | `NIB_CORNER` | 0.07 | Radius of its corners, as a part of `w`. |
 | `SWEEP_TOLERANCE` | 1/250 | How far the thinned path may be from the full one, as a part of `w`. |
+| `EVEN_NIB` | 0.25 | Radius of the round nib used for closed shapes, as a part of `w` (see below). |
+| `EVEN_TOLERANCE` | 1/1000 | The same as `SWEEP_TOLERANCE`, for closed shapes. |
 
 Each segment of the path adds the convex hull of the nib at both ends. Where the stroke turns back horizontally a new layer starts and is filled separately, so going over the same place twice is darker, as with a real highlighter.
+
+Shapes made by shape recognition are ordinary strokes, recognized by their points (`drawnShape`, `drawn_shape`): every pressure is the same and some points are repeated, which never happens in handwriting because samples closer than a minimum distance are dropped.
+
+| Points | Drawn as |
+| --- | --- |
+| A point three times in a row (a corner) | One layer, so corners, joints and arrow tips are not darker |
+| Every point except the first and the last at least twice in a row (a closed shape) | One layer, with a round nib of radius 0.25 `w` (`EVEN_NIB`), so that all sides are equally thick |
+
+The rules look at points instead of at whether the ends meet, so a shape that is partly erased keeps its appearance. Pen and marker strokes are not affected.
 
 > **Note**
 > The constants above must have the same values in `stroke.js` and `inkpdf.py`. `tests/test_docs.py` checks it.
