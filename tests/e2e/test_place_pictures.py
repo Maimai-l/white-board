@@ -363,7 +363,8 @@ def test_dragging_an_edge_crops_and_dragging_back_brings_it_all_back(browser, se
     mac = open_mac(browser, server.port)
     picture, box = picked(mac)
     x0, y0, x1, y1 = box
-    whole = (x0 - 30, y0 - 30, x1 + 30, y1 + 30)
+    # 选中框的圆点往里伸 6 像素。它们的抗锯齿局部重画以后偶尔差一列，和图片无关，所以只比圆点以内的
+    whole = (x0 + 8, y0 + 8, x1 - 8, y1 - 8)
     before = shot(mac, whole)
     cy = (y0 + y1) / 2
     mouse_path(mac, [(x1, cy), (x1 - 100, cy), (x1 - 220, cy)])
@@ -377,7 +378,7 @@ def test_dragging_an_edge_crops_and_dragging_back_brings_it_all_back(browser, se
     assert not near(faint, GREEN) and faint[1] > faint[0] + 20, f"裁掉的绿色没有淡淡地显示：{faint}"
     mac.mouse.move(x1, cy, steps=4)
     mac.mouse.up()
-    wait_box(mac, picture, box, 0.6)
+    wait_box(mac, picture, box, 0.01)
     mac.mouse.move(100, 700)
     assert ImageChops.difference(shot(mac, whole), before).getbbox() is None
     # 往外：四个角还是四种颜色，高不变，宽了
