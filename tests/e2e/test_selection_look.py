@@ -14,6 +14,7 @@ from e2e.support import (
     draw,
     enable_pk_picker,
     fire,
+    hold_still,
     minimize_picker,
     new_page,
     open_mac,
@@ -366,7 +367,10 @@ def test_the_bar_follows_the_ink_when_the_board_moves(browser, server):
     page = open_ipad(browser, server)
     select(page, [FIRST])
     page.wait_for_function("() => !whiteboard.input.penActive()")
-    draw(page, [(900, 300), (900, 340), (900, 400), (900, 450)], "touch")
+    for kind, y in [("down", 300), ("move", 340), ("move", 400), ("move", 450)]:
+        fire(page, kind, 900, y, "touch")
+    hold_still(page)  # 停住再松手，不然白板还会滑一段
+    fire(page, "up", 900, 450, "touch", pressure=0)
     page.wait_for_function("() => __t.viewStill()")
     assert halo(page, (440, 185, 680, 215)) == 0
     left, top, right, _ = well_placed(page)
