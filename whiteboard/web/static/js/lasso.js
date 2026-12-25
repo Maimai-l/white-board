@@ -23,6 +23,7 @@ import { isText } from "/inksync/text.js";
 import { lassoPick, selectionBounds, transformStroke } from "/inksync/selection.js";
 import { el, plainStroke } from "/inksync/util.js";
 import { reportError } from "/inksync/report.js";
+import { LocalPreview } from "./local-preview.js";
 import { pickAt } from "./mac-hover.js";
 import { SelectionBar } from "./selection-bar.js";
 import { SelectionFrame, cornersOf, hitFrame, roomyBox, svgNode } from "./selection-frame.js";
@@ -86,6 +87,7 @@ export class Lasso {
     this.selection = null;
     this.clipboard = null;
     this.drag = null;
+    this.held = new LocalPreview(app); // 拖着的这些原来的样子
     // 触摸设备上点了空白处、要出「粘贴」的那个位置（世界坐标）
     this.pasteSpot = null;
     this.boardId = null;
@@ -98,6 +100,7 @@ export class Lasso {
 
     app.on("view", () => this.render());
     app.on("change", () => this.refresh());
+    app.on("synced", () => this.refresh()); // 整块换过内容时只有这个，没有 change
     app.on("meta", () => {
       if (this.boardId !== app.state.id) this.clear();
       this.boardId = app.state.id;
@@ -266,14 +269,13 @@ export class Lasso {
     if (!this.selection) return;
     const drag = this.drag;
     if (drag) {
-      if (!drag.originals) return;
-      const held = drag.originals.filter((stroke) => this.app.text.lockedBy(stroke.id));
-      if (!held.length) return;
-      this.app.state.update(held);
+      if (!drag.holds) return;
+      const taken = this.held.bases().map(({ id }) => id).filter((id) => this.app.text.lockedBy(id));
+      if (!taken.length) return;
+      this.held.restore(taken);
       this.app.renderer.requestFull();
-      drag.originals = drag.originals.filter((stroke) => !held.includes(stroke));
       this.selection.ids = this.withoutLocked(this.selection.ids);
-      if (!drag.originals.length) {
+      if (!this.held.bases().length) {
         this.cancelDrag();
         this.clear();
       }
@@ -287,6 +289,7 @@ export class Lasso {
 
   /** 白板内容变了（撤销、别的设备删了其中几笔）：选区里只留还在的，框和描边按现在的笔迹重算。 */
   refresh() {
+    if (this.drag && this.drag.holds) this.checkHeld();
     if (!this.selection || this.drag) return;
     const strokes = this.strokes();
     if (!strokes.length) {
@@ -419,7 +422,7 @@ export class Lasso {
     const points = new Map([[event.pointerId, at]]);
     const base = { ...IDENTITY };
     if (hit === "inside") {
-      this.drag = { mode: "move", type, points, from: at, base, transform: base, moved: false, originals: this.originals() };
+      this.drag = { mode: "move", type, points, from: at, base, transform: base, moved: false, holds: this.hold() };
     } else {
       // 对角那个圆点不动，拖的这个跟着手走
       const corners = cornersOf(this.frameBox());
@@ -434,7 +437,7 @@ export class Lasso {
         base,
         transform: base,
         moved: false,
-        originals: this.originals(),
+        holds: this.hold(),
       };
     }
     this.render();
@@ -536,8 +539,20 @@ export class Lasso {
     }
   }
 
-  originals() {
-    return this.strokes().map((stroke) => ({ ...stroke }));
+  /** 记下选中的这些原来的样子，接下来只改本机的画面。 */
+  hold() {
+    this.held.hold(this.strokes().map(({ id }) => id));
+    return true;
+  }
+
+  /**
+   * 正拖着，内容从外面变了。拖着的有哪一样被改了（别的设备挪了它、前面插了一页）：以改了的为准，这一下不算，别的退回
+   * 原处。只是删掉了几样：剩下的接着拖。
+   */
+  checkHeld() {
+    const { changed, gone } = this.held.disturbed();
+    if (changed.length || (gone.length && !this.held.bases().length)) this.cancelDrag();
+    else if (this.drag.moved) this.schedulePreview();
   }
 
   onSecond(first, event) {
@@ -624,8 +639,8 @@ export class Lasso {
     this.frame = requestAnimationFrame(() => {
       this.frame = 0;
       const drag = this.drag;
-      if (!drag || !drag.originals) return;
-      this.app.state.update(drag.originals.map((stroke) => transformStroke(stroke, drag.transform)));
+      if (!drag || !drag.holds) return;
+      this.held.show(this.held.bases().map((stroke) => transformStroke(stroke, drag.transform)));
       this.app.renderer.requestFull();
       this.render();
     });
@@ -668,6 +683,7 @@ export class Lasso {
       return;
     }
     if (!drag.moved && drag.mode !== "pinch") {
+      this.held.restore();
       // 点了一下选区：收起的操作条再出来
       this.drag = null;
       if (desk && drag.mode === "move") {
@@ -685,8 +701,8 @@ export class Lasso {
   /** 松手：先把本机的笔迹放回原样，再整个换成新的（发 update、记一步撤销）。 */
   commit(drag) {
     this.drag = null;
-    const next = drag.originals.map((stroke) => transformStroke(stroke, drag.transform));
-    this.app.state.update(drag.originals);
+    const next = this.held.bases().map((stroke) => transformStroke(stroke, drag.transform));
+    this.held.restore();
     this.app.updateStrokes(next);
     if (this.selection) {
       this.selection.menu = !this.desk && drag.type !== "mouse";
@@ -701,8 +717,8 @@ export class Lasso {
     this.frame = 0;
     this.drag = null;
     if (drag.mode === "lent") drag.tool.cancelDrag();
-    if (drag.originals) {
-      this.app.state.update(drag.originals);
+    if (drag.holds) {
+      this.held.restore();
       this.app.renderer.requestFull();
     }
     this.renderTrail();
@@ -770,8 +786,10 @@ export class Lasso {
     const clip = this.clipboard;
     if (!clip || !clip.strokes.length) return false;
     const box = clip.bounds || { x0: 0, y0: 0, x1: 0, y1: 0 };
-    const dx = world[0] - (box.x0 + box.x1) / 2;
-    const dy = world[1] - (box.y0 + box.y1) / 2;
+    const [only] = clip.strokes;
+    const [x, y] = clip.strokes.length === 1 && isPicture(only) ? this.app.pictureTool.spotFor(only, world) : world;
+    const dx = x - (box.x0 + box.x1) / 2;
+    const dy = y - (box.y0 + box.y1) / 2;
     this.insert(clip.strokes.map(cloneStroke), { dx, dy }, bubble);
     return true;
   }

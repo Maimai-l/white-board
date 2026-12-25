@@ -801,7 +801,8 @@ class App extends InkPad {
       event.preventDefault();
       event.dataTransfer.dropEffect = "copy";
       const dragged = [...(event.dataTransfer.items || [])];
-      const images = dragged.length > 0 && dragged.every((item) => item.type.startsWith("image/"));
+      // 没有类型的：这时还看不到文件名。PDF 总有类型，没有的是 HEIC，和放下时一样算图片
+      const images = dragged.length > 0 && dragged.every((item) => !item.type || item.type.startsWith("image/"));
       this.ui.showDrop(event, images && this.takesPictures());
     });
     addEventListener("dragleave", (event) => {
@@ -819,9 +820,9 @@ class App extends InkPad {
     });
   }
 
-  /** 拖进来的图片是放到这一页上，还是新建白板：开着白板库、白板不能写的时候是新建。 */
+  /** 拖进来的图片是放到这一页上，还是新建白板：上面开着白板库、面板、对话框，白板不能写的时候是新建。 */
   takesPictures() {
-    return !this.ui.gallery && !this.pictureTool.missing && this.pictureTool.canEdit();
+    return !this.ui.gallery && !overlayOpen() && !this.pictureTool.missing && this.pictureTool.canEdit();
   }
 
   /** 一个一个上传；服务端每建好一块就广播切换，最后停在最后那一块上。 */
@@ -939,6 +940,7 @@ class App extends InkPad {
   /** 导出：打开导出对话框（分页、选页、格式都在里面，见 ui-export.js）。 */
   openExport() {
     if (!this.state.id) return;
+    this.pictureTool.finishCrop(); // 导出的是服务端存的：屏幕上裁成什么样就是什么样
     if (this.ui.exportDialog) this.ui.exportDialog.close();
     const dialog = build("export", ({ ExportDialog }) => new ExportDialog(this));
     if (!dialog) {
@@ -1115,6 +1117,7 @@ class App extends InkPad {
       },
       onFingerDraw: (enabled) => {
         this.input.setFingerDraw(enabled);
+        if (enabled) this.pictureTool.select(null); // 手指归写字了，选着也挪不了
         saveFingerDraw(enabled);
       },
       onScrubber: (enabled) => {
@@ -1134,7 +1137,10 @@ class App extends InkPad {
       onRemove: () => this.lasso.run("delete"),
       onPicture: (action) => this.pictureTool.act(action),
       onRedo: () => this.redo(),
-      onClear: () => this.clearBoard(),
+      onClear: () => {
+        this.pictureTool.finishCrop();
+        this.clearBoard();
+      },
       onZoom: (factor) => {
         this.zoom(factor);
         this.syncZoom();

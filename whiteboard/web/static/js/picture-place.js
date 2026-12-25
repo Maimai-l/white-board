@@ -64,18 +64,26 @@ export function landing({ at, size, pages, view, taken = [], step = 0 }) {
   const down = page && page.h < Infinity ? page.h : view.y1 - view.y0;
   const maxWidth = Math.min(across * WIDEST, (down * w) / h);
   const k = Math.min(1, maxWidth / w);
+  const [cx, cy] = freeSpot({ at, size: [w * k, h * k], page, taken, step });
+  return { cx, cy, maxWidth };
+}
+
+/** 宽高是 ``size`` 的一张图片放在 ``at``：整张在 ``page`` 里，中心和已有的 ``taken`` 重合时每次错开 ``step``。 */
+export function freeSpot({ at, size: [w, h], page, taken = [], step = 0 }) {
   const place = ([x, y]) => {
     if (!page) return [x, y];
-    const [halfW, halfH] = [(w * k) / 2, (h * k) / 2];
-    return [inside(x, page.x + halfW, page.x + page.w - halfW), inside(y, page.y + halfH, page.y + page.h - halfH)];
+    return [inside(x, page.x + w / 2, page.x + page.w - w / 2), inside(y, page.y + h / 2, page.y + page.h - h / 2)];
   };
   let [cx, cy] = place(at);
   const crowded = () => taken.some((box) => {
     const [x, y] = middleOf(box);
     return Math.hypot(x - cx, y - cy) < step / 2;
   });
-  for (let n = 0; step > 0 && n < 20 && crowded(); n++) [cx, cy] = place([cx + step, cy + step]);
-  return { cx, cy, maxWidth };
+  // 先往右下，在页角上被页边挡住了就换个方向
+  for (const [sx, sy] of [[step, step], [-step, -step], [step, -step], [-step, step]]) {
+    for (let n = 0; step > 0 && n < 20 && crowded(); n++) [cx, cy] = place([cx + sx, cy + sy]);
+  }
+  return [cx, cy];
 }
 
 /** 指针不在页上时放在哪：看得见的那一页，看得见的部分的正中。没有页就是屏幕正中。 */

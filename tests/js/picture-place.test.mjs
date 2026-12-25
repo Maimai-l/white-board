@@ -13,7 +13,7 @@ register(
     )
 );
 
-const { barsOf, draggedCrop, handleAt, keptOnPage, landing, pageAt, pagesOf, ringPath, snapped, viewSpot, visibleBox } = await import(
+const { barsOf, draggedCrop, freeSpot, handleAt, keptOnPage, landing, pageAt, pagesOf, ringPath, snapped, viewSpot, visibleBox } = await import(
   "../../whiteboard/web/static/js/picture-place.js"
 );
 
@@ -49,6 +49,13 @@ test("a new picture lies whole on the page, and never exactly on the one before 
   assert.deepEqual([land([500, 500], [first]).cx, land([500, 500], [first]).cy], [524, 524]);
   const second = { x0: 324, y0: 424, x1: 724, y1: 624 };
   assert.equal(land([500, 500], [first, second]).cx, 548);
+});
+
+test("in a corner of the page there is only one way to step aside: back", () => {
+  const spot = (at, taken) => freeSpot({ at, size: [400, 200], page: A4, taken, step: 24 });
+  const corner = { x0: 600, y0: 1200, x1: 1000, y1: 1400 };
+  assert.deepEqual(spot([999, 1399], [corner]), [776, 1276]);
+  assert.deepEqual(spot([999, 1399], []), [800, 1300]);
 });
 
 test("without a pointer it goes to the middle of what is visible of the page", () => {

@@ -29,9 +29,11 @@ import {
 } from "/inksync/pictures.js";
 import { reportError } from "/inksync/report.js";
 import { el, plainStroke } from "/inksync/util.js";
+import { LocalPreview, sameStroke } from "./local-preview.js";
 import {
   barsOf,
   draggedCrop,
+  freeSpot,
   handleAt,
   keptOnPage,
   landing,
@@ -60,6 +62,8 @@ const TAP_MS = 500;
 const SLOW_MS = 400;
 // 按了 ⌘V 以后等浏览器的 paste 事件，最多这么久
 const PASTE_WAIT_MS = 300;
+// 等不到就先贴了页面里拷的；那个事件随后才来，隔这么久以内的不再贴一次
+const PASTE_LATE_MS = 2000;
 const CURSORS = { corner: ["nwse-resize", "nesw-resize", "nwse-resize", "nesw-resize"], side: ["ew-resize", "ns-resize", "ew-resize", "ns-resize"] };
 const NAMED = /\.(jpe?g|png|gif|webp|bmp|tiff?|heic|heif|avif)$/i;
 
@@ -76,20 +80,25 @@ export class PictureTool {
     this.desk = !app.ui.touchDevice;
     this.selected = null;
     this.drag = null;
-    this.crop = null; // 裁剪中：{original, now}
+    this.crop = null; // 裁剪中：{now}，now 是裁成了什么样
+    this.held = new LocalPreview(app); // 挪着、裁着的这张原来的样子
     this.lastTap = null;
     this.frame = 0;
     this.adding = 0; // 正在放的有几张
     // 剪贴板：页面里拷的（lasso.clipboard）和系统的哪个是新的，见 systemIsNewer
     this.leftAt = 0;
     this.pasted = "";
+    this.gaveUpAt = -Infinity; // 什么时候没等到 paste 事件，先贴了页面里拷的
     this.accepts = isImageFile;
     this.build();
     this.watchTaps();
     app.on("view", () => this.render());
     app.on("change", () => this.refresh());
-    app.on("merged", () => this.refresh());
+    app.on("synced", () => this.refresh()); // 整块换过内容时只有这个，没有 change
+    app.on("locked", () => this.refresh());
+    app.on("caps", () => this.refresh());
     app.on("suspend", () => this.finishCrop());
+    app.on("leave", () => this.finishCrop()); // 换到别的白板之前，裁的先算进这一块
     app.on("meta", () => {
       if (this.boardId !== app.state.id) this.forget();
       this.boardId = app.state.id;
@@ -226,6 +235,13 @@ export class PictureTool {
     return stroke.id;
   }
 
+  /** 页面里拷的一张图片 ``stroke`` 贴在 ``at``：整张在页里，正好盖住已有的一张时错开。返回中心。 */
+  spotFor(stroke, at) {
+    const { x0, y0, x1, y1 } = pictureBox(stroke);
+    const taken = this.app.state.strokes.filter(isPicture).map(pictureBox);
+    return freeSpot({ at, size: [x1 - x0, y1 - y0], page: pageAt(this.pages(), at[1]), taken, step: stepAt(this.app.viewport.scale) });
+  }
+
   /** 刚放好的一张选中。Mac 上只有选择工具能挪它，所以换成选择工具。 */
   show(id) {
     const { tools } = this.ui;
@@ -281,16 +297,27 @@ export class PictureTool {
   }
 
   /**
-   * ⌘V 交给浏览器去读系统剪贴板，读到了来 onPaste。万一浏览器不给这个事件，页面里拷的照样贴得出来。
+   * ⌘V 交给浏览器去读系统剪贴板，读到了来 onPaste。万一浏览器不给这个事件，页面里拷的照样贴得出来；
+   * 事件只是来晚了的话，那一次不再贴。
    */
   awaitPaste() {
     clearTimeout(this.pasteTimer);
-    this.pasteTimer = setTimeout(() => this.app.lasso.run("pasteHere"), PASTE_WAIT_MS);
+    this.gaveUpAt = -Infinity;
+    this.pasteTimer = setTimeout(() => {
+      this.gaveUpAt = performance.now();
+      this.app.lasso.run("pasteHere");
+    }, PASTE_WAIT_MS);
   }
 
   /** ⌘V：系统剪贴板里有图片就放上去。``event`` 是浏览器的 paste 事件。 */
   onPaste(event) {
     clearTimeout(this.pasteTimer);
+    const late = performance.now() - this.gaveUpAt < PASTE_LATE_MS;
+    this.gaveUpAt = -Infinity;
+    if (late) {
+      event.preventDefault();
+      return;
+    }
     const files = [...((event.clipboardData && event.clipboardData.files) || [])].filter(isImageFile);
     if (files.length && this.systemIsNewer(files)) {
       event.preventDefault();
@@ -373,28 +400,52 @@ export class PictureTool {
     this.render();
   }
 
-  /** 换了白板，或者选中的没了：裁到一半的不放回去。 */
+  /** 换了白板、选中的没了、白板变成只读：做到一半的不算，画面退回现在真正的内容。 */
   forget() {
+    this.letGo();
     this.crop = null;
-    this.drag = null;
+    this.held.restore();
     this.look.dropShade();
     this.select(null);
   }
 
-  /** 内容变了：撤销、别的设备改了或者删了选中的这张。 */
+  /** 手上这一下不接着做了，之后的移动、松手都不算。画面由调用的一方管。 */
+  letGo() {
+    cancelAnimationFrame(this.frame);
+    this.frame = 0;
+    this.drag = null;
+  }
+
+  /** 内容变了：撤销、别的设备改了或者删了选中的这张、前面插了一页、重连以后整块换过。 */
   refresh() {
-    if (!this.selected) return;
-    const stroke = this.stroke();
-    if (!stroke || (!this.canEdit() && !this.drag)) {
+    // 手指拖着时 Pencil 落下会取消选中，拖着的这张照样要看
+    const id = this.selected || (this.drag && this.drag.original && this.drag.original.id);
+    if (!id) return;
+    if (!this.app.state.byId.has(id) || !this.canEdit()) {
       this.forget();
       return;
     }
-    // 裁剪时别的设备改了它：以它为准，不接着裁
-    if (this.crop && !this.drag && !sameLook(stroke, this.crop.now)) {
-      this.crop = null;
-      this.look.dropShade();
-    }
+    const { changed, again } = this.held.disturbed();
+    if (changed.length) this.takeOver(...changed[0]);
+    else if (again.length && this.crop) this.preview(this.crop.now);
     this.render();
+  }
+
+  /**
+   * 正挪着、裁着的这张在外面从 ``was`` 变成了 ``now``：以 ``now`` 为准，手上这一下不算。只是整个挪了位置
+   * （前面插了、删了一页）的话，裁剪跟着挪过去接着做；别的改动，裁剪就收起来。
+   */
+  takeOver(was, now) {
+    this.letGo();
+    const [dx, dy] = [now.p[0] - was.p[0], now.p[1] - was.p[1]];
+    if (this.crop && sameStroke(shifted(was, dx, dy), now)) {
+      this.held.hold([now.id]);
+      this.crop.now = shifted(this.crop.now, dx, dy);
+      this.preview(this.crop.now);
+      return;
+    }
+    this.crop = null;
+    this.look.dropShade();
   }
 
   /** 选中的（或者正在裁剪的）图片接不接这一下：长按菜单、套索要让开。 */
@@ -429,6 +480,10 @@ export class PictureTool {
           return;
         }
         if (this.input.fingerDraw || this.input.penActive()) return;
+        if (!event.isPrimary) {
+          tap = null; // 第二根手指：是手势，不是点了一下
+          return;
+        }
         tap = tap ? null : { id: event.pointerId, x: event.clientX, y: event.clientY, at: performance.now(), typing: !!this.app.text.session };
       },
       true
@@ -446,13 +501,17 @@ export class PictureTool {
         const { x, y, at, typing } = tap;
         tap = null;
         // 正在打字：这一下是写完了，不接着选图片
-        if (!typing && performance.now() - at < TAP_MS && !this.crop && this.canEdit()) this.tap(x, y);
+        if (!typing && performance.now() - at < TAP_MS && !this.crop && this.canEdit()) this.tap(x, y, true);
       },
       true
     );
   }
 
-  tap(clientX, clientY) {
+  /**
+   * 点了一下。``finger``：点已经选中的那张是取消选中。图片占满屏幕时没有「别处」可点，不这样就一直选着，
+   * 手指翻不了页；接着很快再点一下还是裁剪。
+   */
+  tap(clientX, clientY, finger = false) {
     const last = this.lastTap;
     this.lastTap = null;
     const text = this.app.text;
@@ -463,10 +522,11 @@ export class PictureTool {
     }
     const now = performance.now();
     if (last && last.id === hit.id && now - last.at < DOUBLE_TAP_MS && Math.hypot(clientX - last.x, clientY - last.y) < DOUBLE_TAP_PX) {
+      this.select(hit.id);
       this.startCrop();
       return;
     }
-    this.select(hit.id);
+    this.select(finger && hit.id === this.selected ? null : hit.id);
     this.lastTap = { id: hit.id, at: now, x: clientX, y: clientY };
   }
 
@@ -552,6 +612,7 @@ export class PictureTool {
 
   grab(event, hit) {
     const original = plainStroke(this.stroke());
+    if (!this.crop) this.held.hold([original.id]); // 裁剪时开始裁的那一刻已经记下了
     this.drag = {
       mode: this.crop ? "crop" : "corner" in hit ? "corner" : "side" in hit ? "side" : "move",
       hit,
@@ -624,7 +685,7 @@ export class PictureTool {
     const { state, renderer } = this.app;
     const before = state.byId.get(stroke.id);
     if (!before) return;
-    state.update([{ ...stroke }]);
+    this.held.show([stroke]);
     for (const box of [pictureBox(before), pictureBox(stroke)]) renderer.requestRect(box.x0, box.y0, box.x1, box.y1);
     this.render();
   }
@@ -643,6 +704,7 @@ export class PictureTool {
     if (drag.mode === "none") return;
     if (!this.crop) this.look.dropShade();
     if (!drag.moved) {
+      if (!this.crop) this.held.restore();
       // 手指点的那一下由 watchTaps 处理；鼠标和笔在这里
       if (drag.type !== "touch" && !this.crop) this.tap(...drag.from);
       else this.render();
@@ -652,26 +714,30 @@ export class PictureTool {
       this.render();
       return;
     }
-    this.commit(drag.original, keptOnPage(drag.next, this.pages()));
+    this.commit(keptOnPage(drag.next, this.pages()));
   }
 
   /** 先把本机的放回原样，再整个换成新的：发一次 update、记一步撤销。没变就不发。 */
-  commit(original, next) {
-    this.app.state.update([{ ...original }]);
-    if (sameLook(original, next)) this.app.renderer.requestFull();
-    else this.app.updateStrokes([next]);
+  commit(next) {
+    this.held.restore();
+    const stroke = this.app.state.byId.get(next.id);
+    if (stroke && !sameLook(stroke, next)) this.app.updateStrokes([next]);
+    else this.app.renderer.requestFull();
     this.render();
   }
 
   cancelDrag() {
-    cancelAnimationFrame(this.frame);
-    this.frame = 0;
     const { drag } = this;
-    this.drag = null;
+    this.letGo();
     if (!drag || !drag.original) return;
-    if (!this.crop) this.look.dropShade();
-    else this.crop.now = drag.original;
-    if (drag.moved) this.preview(drag.original);
+    if (this.crop) {
+      this.crop.now = drag.original; // 裁剪还在，只退回这一下之前
+      if (drag.moved) this.preview(drag.original);
+    } else {
+      this.look.dropShade();
+      this.held.restore();
+      this.app.renderer.requestFull();
+    }
     this.render();
   }
 
@@ -681,7 +747,8 @@ export class PictureTool {
     const stroke = this.stroke();
     if (!stroke || this.crop || !this.canEdit()) return;
     const original = plainStroke(stroke);
-    this.crop = { original, now: original };
+    this.held.hold([original.id]);
+    this.crop = { now: original };
     this.look.prepareShade(wholePicture(original), this.app.viewport.scale);
     this.render();
   }
@@ -692,8 +759,7 @@ export class PictureTool {
     this.cancelDrag();
     this.crop = null;
     this.look.dropShade();
-    if (this.app.state.byId.has(crop.original.id)) this.commit(crop.original, keptOnPage(crop.now, this.pages()));
-    this.render();
+    this.commit(keptOnPage(crop.now, this.pages()));
   }
 
   /** 不裁了，回到进来时的样子。返回刚才是不是在裁剪：撤销先退出裁剪。 */
@@ -703,7 +769,8 @@ export class PictureTool {
     this.cancelDrag();
     this.crop = null;
     this.look.dropShade();
-    this.preview(crop.original);
+    this.held.restore();
+    this.app.renderer.requestFull();
     this.render();
     return true;
   }

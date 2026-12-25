@@ -355,9 +355,11 @@ class Touches:
             points = [{"x": x, "y": y, "id": i + 1, "radiusX": 8, "radiusY": 8} for i, (x, y) in enumerate(frame)]
             self.cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
             return
-        kind = "pointerup" if not frame else "pointermove" if last else "pointerdown"
-        for i, (x, y) in enumerate(frame or last):
-            self.page.evaluate(TOUCH, [kind, x, y, "touch", 101 + i])
+        # 一帧里手指可以变多变少：多出来的是刚按下，没了的在原处抬起
+        for i, (x, y) in enumerate(frame):
+            self.page.evaluate(TOUCH, ["pointermove" if i < len(last) else "pointerdown", x, y, "touch", 101 + i])
+        for i, (x, y) in list(enumerate(last))[len(frame) :]:
+            self.page.evaluate(TOUCH, ["pointerup", x, y, "touch", 101 + i])
 
     def __enter__(self):
         return self

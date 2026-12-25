@@ -124,6 +124,7 @@ export const NO_PICTURES = {
   contextItems: none,
   copied: nothing,
   cursorAt: () => "",
+  finishCrop: nothing,
   hits: no,
   kept: (stroke) => stroke,
   onEnd: nothing,
@@ -136,6 +137,7 @@ export const NO_PICTURES = {
   sees: () => true,
   select: nothing,
   show: nothing,
+  spotFor: (_stroke, at) => at,
   systemIsNewer: no,
 };
 
