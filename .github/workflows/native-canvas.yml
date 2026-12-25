@@ -1,11 +1,12 @@
 name: 原生画布原型
 
-# 单独的一套，不进 ci.yml：原型不发布，也不该让别的分支等它。只有它自己的文件变了才跑。
+# 单独的一套，不进 ci.yml：原型不发布，也不该让别的分支等它。只有它自己的文件、或者它要对上的标准样例变了才跑。
 on:
   push:
     branches-ignore: [stable]
     paths:
       - "native-canvas/**"
+      - "tests/fixtures/outlines/**"
       - ".github/workflows/native-canvas.yml"
   workflow_dispatch:
 
