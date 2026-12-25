@@ -1,4 +1,4 @@
-"""界面包：不重装应用就能换一份界面，坏了退回去（docs/backlog/045-web-hotfix.md 的第 1 步）。
+"""界面包：不重装应用就能换一份界面，坏了退回去（docs/backlog/045-web-hotfix.md）。
 
 界面是两个目录：``whiteboard/web`` 和 ``packages/inksync/inksync/web``。界面包是这两处的全部文件，加一份写着基于哪个
 版本、第几个补丁、每个文件 SHA-256 的清单。平时没有界面包，用的就是应用自带的（出厂的）文件。
@@ -8,16 +8,17 @@
     <配置目录>/web-bundles/
       state.json        用着哪一份、上一份是哪份、哪些不再用
       3/                第 3 个补丁，解开、核对过的
-        manifest.json
+        manifest.json     清单，manifest.sig 是它的签名（websign.py）
+        manifest.sig
         whiteboard/web/…
         packages/inksync/inksync/web/…
 
 - **写完整了才换**：先写进临时目录，核对、落盘以后改名，最后才改 ``state.json``。断在哪一步，下次打开用的都是旧的那份。
-- **每次启动都重新核对每个文件**，对不上就用上一份，上一份也不行就用出厂的。
+- **每次启动都重新核对签名和每个文件**，对不上就用上一份，上一份也不行就用出厂的。
 - ``state.json`` 里的版本和应用的不一样（升级过、降级过），整个目录作废。
 - **哪里出了意外都退回出厂文件**：这里的错误只记日志，不能让白板打不开。没有这个目录时，启动只多看一眼它在不在。
 
-安装只有 :meth:`WebFiles.install` 这一个入口。换上、退回都在事件循环上一步完成，两个目录和构建号总是同一份的。
+安装只有 :meth:`WebFiles.install` 这一个入口，从网上取的也走它（webpatch.py）。换上、退回都在事件循环上一步完成，两个目录和构建号总是同一份的。
 "打不开"怎么分辨见 webwatch.py。
 """
 
@@ -46,7 +47,6 @@ log = logging.getLogger(__name__)
 
 FORMAT = 1
 FOLDER, STATE, MANIFEST = "web-bundles", "state.json", "manifest.json"
-# 清单的签名，第 2 步才核对（WebFiles 的 verify）；现在可以有，不看
 SIGNATURE = "manifest.sig"
 APP_WEB, SDK_WEB = "whiteboard/web/", "packages/inksync/inksync/web/"
 # 少了这几个页面肯定打不开，不用等换上去才知道
@@ -72,6 +72,10 @@ Verify = Callable[[bytes, Optional[bytes]], None]
 
 class BundleError(ValueError):
     """这份界面包不能用，原因写进日志。"""
+
+
+class NotWritten(BundleError):
+    """包是好的，盘上写不下（磁盘满了、只读），过一会儿可以再试。"""
 
 
 @dataclass(frozen=True)
@@ -178,10 +182,6 @@ def _parse(data: bytes, version: str) -> Tuple[int, Dict[str, str]]:
     return patch, files
 
 
-def _unsigned(_manifest: bytes, _signature: Optional[bytes]) -> None:
-    """现在不核对签名（第 2 步）。"""
-
-
 def _checked(source: Any, version: str, verify: Verify) -> Tuple[int, Dict[str, str], Dict[str, bytes]]:
     """核对一份包：返回 ``(第几个补丁, 清单里的文件, 全部内容)``。有一点对不上就抛 :class:`BundleError`。
 
@@ -213,6 +213,19 @@ def _checked(source: Any, version: str, verify: Verify) -> Tuple[int, Dict[str, 
     if signature is not None:
         contents[SIGNATURE] = signature
     return patch, files, contents
+
+
+def check(source: Path, version: str, verify: Verify) -> Tuple[int, Dict[str, str], Dict[str, bytes]]:
+    """核对一个目录或 zip，见 :func:`_checked`。读不出来的也是 :class:`BundleError`。"""
+    reader = _Folder(source) if source.is_dir() else _Zip(source)
+    try:
+        return _checked(reader, version, verify)
+    except BundleError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - zip 里坏的地方抛什么的都有：密码、压缩方式、校验
+        raise BundleError(f"读不出来：{exc!r}") from exc
+    finally:
+        reader.close()
 
 
 # ---------------------------------------------------------------------- 写盘
@@ -269,7 +282,7 @@ class _State:
 class WebFiles:
     """现在用哪一份界面。放在 ``app[WEB_KEY]`` 里，除了注明的都在事件循环上调用。"""
 
-    def __init__(self, root: Path, build: str, version: str = __version__, verify: Verify = _unsigned):
+    def __init__(self, root: Path, build: str, verify: Verify, version: str = __version__):
         self.root = root
         self.version = version
         self._verify = verify
@@ -319,18 +332,22 @@ class WebFiles:
             return None
         raise FileNotFoundError(f"{place}{tail}")
 
+    def refuses(self, patch: int) -> Optional[str]:
+        """不能装第 ``patch`` 个补丁的原因，能装是 None。别的线程也可以问：不用下载下来才知道。"""
+        return self._state.refuses(patch)
+
     # ------------------------------------------------------------- 换
 
     async def install(self, source: Path) -> int:
         """装上一份界面包（目录或 zip）并换过去，返回补丁号。唯一的安装入口。
 
-        不能用、写不下时抛 :class:`BundleError`，用着的那份不动。"""
+        不能用时抛 :class:`BundleError`，写不下时抛 :class:`NotWritten`，用着的那份不动。"""
         async with self._changing:
             try:
                 bundle, state = await asyncio.to_thread(self._unpack, Path(source))
             except (BundleError, OSError) as exc:
                 log.error("webbundle.install：没有装 %s：%s", source, exc)
-                raise exc if isinstance(exc, BundleError) else BundleError(str(exc)) from exc
+                raise exc if isinstance(exc, BundleError) else NotWritten(str(exc)) from exc
             await self._quiet()
             self._state = state
             self._switch(bundle, LEAVE)
@@ -421,15 +438,7 @@ class WebFiles:
 
     def _unpack(self, source: Path) -> Tuple[Bundle, _State]:
         """核对、写盘，都做完了才改 ``state.json``。中间断了，用着的那份和 ``state.json`` 都没动过。"""
-        reader = _Folder(source) if source.is_dir() else _Zip(source)
-        try:
-            patch, files, contents = _checked(reader, self.version, self._verify)
-        except BundleError:
-            raise
-        except Exception as exc:  # noqa: BLE001 - zip 里坏的地方抛什么的都有：密码、压缩方式、校验
-            raise BundleError(f"读不出来：{exc!r}") from exc
-        finally:
-            reader.close()
+        patch, files, contents = check(source, self.version, self._verify)
         before = self._state
         refused = before.refuses(patch)
         if refused:

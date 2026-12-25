@@ -25,5 +25,5 @@ def test_the_layers_on_the_stack_do_not_watch_for_clicks_outside():
 
 def test_no_layer_asks_what_else_is_open():
     found = {name for name, _ in places(r"\boverlayOpen\(") if name != "overlays.js"}
-    # 白板的快捷键；跨过午夜重画白板库时菜单开着就先不画
-    assert found == {"app.js", "ui-boards.js"}
+    # 白板的快捷键；跨过午夜重画白板库时菜单开着就先不画；开着对话框时不重新载入页面
+    assert found == {"app.js", "ui-boards.js", "renew.js"}

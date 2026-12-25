@@ -18,14 +18,17 @@ from __future__ import annotations
 
 import logging
 import plistlib
+import sys
 from pathlib import Path
 from typing import Any, Dict, Optional, Set
 
-from . import __build__, __channel__, __version__, resources
+from . import __build__, __channel__, __version__, resources, websign
 
 log = logging.getLogger(__name__)
 
 CHANNELS = ("alpha", "stable")
+# 自动检查更新：用户没有选过时看 Info.plist 里的（packaging/whiteboard.spec）
+AUTOMATIC = "SUEnableAutomaticChecks"
 
 
 def resolve_channel(configured: str, build_channel: str) -> str:
@@ -115,6 +118,18 @@ class Updater:
     def channel(self) -> str:
         return resolve_channel(self.config.update_channel, __channel__)
 
+    @property
+    def checks_automatically(self) -> bool:
+        """有自动更新，用户也没有关掉自动检查。读的是 Sparkle 自己记的地方，别的线程也能问。"""
+        if not self.available:
+            return False
+        chosen = None
+        if sys.platform == "darwin":
+            from Foundation import NSUserDefaults
+
+            chosen = NSUserDefaults.standardUserDefaults().objectForKey_(AUTOMATIC)
+        return bool(self.info.get(AUTOMATIC) if chosen is None else chosen)
+
     def remember_channel(self) -> None:
         """第一次以打包应用运行时把这个构建的通道写进配置（第 3.1 节）。"""
         if self.config.update_channel or not self.available:
@@ -189,12 +204,13 @@ class Updater:
 def self_check(config) -> Dict[str, Any]:
     """打包后的冒烟测试（run.py --check-updater）：framework 能不能加载、配置全不全。
 
-    不启动 updater，不联网。
+    不启动 updater，不联网。``patches`` 是界面补丁为什么验不了签名，空串是能验。
     """
     updater = Updater(config)
     result = updater.describe()
     result["bundle"] = str(updater.bundle) if updater.bundle else ""
     result["loaded"] = False
+    result["patches"] = websign.problem()
     if updater.framework is not None:
         try:
             import objc

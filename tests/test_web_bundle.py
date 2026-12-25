@@ -21,13 +21,15 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
+from nacl.signing import SigningKey
 
 import web_bundle
 from e2e.support import start_server
-from web_bundle import APP, INDEX, PAD, install, make, titled, zipped
-from whiteboard import __version__, app, webbundle
+from web_bundle import APP, INDEX, PAD, install, make, sign, titled, zipped
+from whiteboard import __version__, app, webbundle, websign
 from whiteboard.server import WATCH_KEY, WEB_KEY
 
+pytestmark = pytest.mark.usefixtures("web_key")
 FOLDER = webbundle.FOLDER
 
 
@@ -165,8 +167,30 @@ def edited_manifest(**changes):
         manifest = json.loads(path.read_text("utf-8"))
         manifest.update(changes)
         path.write_text(json.dumps(manifest), "utf-8")
+        sign(folder)
 
     return edit
+
+
+def manifest_text(text):
+    def edit(folder):
+        (folder / "manifest.json").write_text(text, "utf-8")
+        sign(folder)
+
+    return edit
+
+
+def signed_again(key):
+    def edit(folder):
+        sign(folder, key)
+
+    return edit
+
+
+def another_patch_number(folder):
+    """清单改了，签名还是原来的。"""
+    path = folder / "manifest.json"
+    path.write_text(path.read_text("utf-8").replace('"patch": 2', '"patch": 3'), "utf-8")
 
 
 def listed(name, data=b"x"):
@@ -178,6 +202,7 @@ def listed(name, data=b"x"):
         manifest = json.loads((folder / "manifest.json").read_text("utf-8"))
         manifest["files"][name] = hashlib.sha256(data).hexdigest()
         (folder / "manifest.json").write_text(json.dumps(manifest), "utf-8")
+        sign(folder)
         path = folder / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
@@ -200,13 +225,18 @@ REFUSED = {
     "路径里有 ..": (listed("whiteboard/web/../../outside.js"), "不是界面的文件"),
     "只差大小写": (listed("whiteboard/web/INDEX.html"), "只差大小写"),
     "目录名只差大小写": (listed("whiteboard/web/Static/more.js"), "只差大小写"),
-    "清单嵌套极深": (lambda folder: (folder / "manifest.json").write_text("[" * 200_000), "不是 JSON"),
+    "没有签名": (lambda folder: (folder / "manifest.sig").unlink(), "没有签名"),
+    "换一把钥匙签的": (signed_again(SigningKey.generate()), "签名不对"),
+    "签名是空的": (lambda folder: (folder / "manifest.sig").write_bytes(b""), "签名不对"),
+    "签名不是 base64": (lambda folder: (folder / "manifest.sig").write_bytes(b"\xff" * 64), "签名不对"),
+    "改了清单没有重新签": (another_patch_number, "签名不对"),
+    "清单嵌套极深": (manifest_text("[" * 200_000), "不是 JSON"),
     "符号链接": (linked, "不是普通文件"),
     "给别的版本的": (edited_manifest(app="1.0.0"), "是给 '1.0.0' 的"),
     "格式不认识": (edited_manifest(format=2), "格式不认识"),
     "补丁号不是数": (edited_manifest(patch="3"), "补丁号不对"),
     "没有清单": (lambda folder: (folder / "manifest.json").unlink(), "没有 manifest.json"),
-    "清单坏了": (lambda folder: (folder / "manifest.json").write_text("{"), "不是 JSON"),
+    "清单坏了": (manifest_text("{"), "不是 JSON"),
     "首页不是文字": (listed(INDEX, b"\xff\xfe"), "不是 UTF-8"),
 }
 
@@ -279,7 +309,7 @@ def test_patch_numbers_only_grow(start, tmp_path):
 # ---------------------------------------------------------------- 写到一半
 
 
-def test_a_power_cut_at_any_step_leaves_one_whole_interface(start, tmp_path):
+def test_a_power_cut_at_any_step_leaves_one_whole_interface(start, tmp_path, web_key):
     """装到每一步都断一次电（进程当场没了），重新打开：断在最后一步之前都是旧的那份，之后是新的，没有坏的。"""
     server = start()
     install(server, make(tmp_path / "one", 1, titled("第一版")))
@@ -291,7 +321,7 @@ def test_a_power_cut_at_any_step_leaves_one_whole_interface(start, tmp_path):
         import os, sys
         from pathlib import Path
         sys.path[:0] = [sys.argv[1]]
-        from whiteboard import webbundle
+        from whiteboard import resources, webbundle, websign
         left = int(sys.argv[4])
 
         def counted(work):
@@ -308,7 +338,8 @@ def test_a_power_cut_at_any_step_leaves_one_whole_interface(start, tmp_path):
         import stat
         FILES = lambda fd: stat.S_ISREG(os.fstat(fd).st_mode)
         os.fsync, os.replace = counted(os.fsync), counted(os.replace)
-        files = webbundle.WebFiles(Path(sys.argv[2]), "x")
+        resources.update_key = lambda: Path(sys.argv[5])
+        files = webbundle.WebFiles(Path(sys.argv[2]), "x", websign.verify)
         assert files.current.patch == 1
         files._unpack(Path(sys.argv[3]))
         print(int(sys.argv[4]) - left)
@@ -318,6 +349,7 @@ def test_a_power_cut_at_any_step_leaves_one_whole_interface(start, tmp_path):
         shutil.rmtree(tmp_path / FOLDER)
         shutil.copytree(kept, tmp_path / FOLDER)
         command = [sys.executable, "-c", script, str(web_bundle.ROOT), str(tmp_path / FOLDER), str(two), str(steps)]
+        command.append(str(web_key))
         return subprocess.run(command, capture_output=True, text=True)
 
     whole = cut_after(10_000)
@@ -327,7 +359,7 @@ def test_a_power_cut_at_any_step_leaves_one_whole_interface(start, tmp_path):
     # 前面都是一个个文件，断在哪个都一样，挑几个；最后几步是目录、改名、state.json，每一步都试
     for step in [0, 1, 40, *range(steps - 12, steps)]:
         assert cut_after(step).returncode == 9
-        files = webbundle.WebFiles(tmp_path / FOLDER, "x")
+        files = webbundle.WebFiles(tmp_path / FOLDER, "x", websign.verify)
         ends[step] = files.current.patch
         assert f"<title>第{'一二'[files.current.patch - 1]}版" in files.page("index.html").read_text("utf-8")
     # 最后两步：state.json 改名，然后让改名落盘
@@ -399,7 +431,9 @@ def test_another_version_of_the_app_starts_over(start, tmp_path, monkeypatch):
     from whiteboard import server as server_module
 
     real = webbundle.WebFiles
-    monkeypatch.setattr(server_module, "WebFiles", lambda root, build: real(root, build, version="9.9.9"))
+    monkeypatch.setattr(
+        server_module, "WebFiles", lambda root, build, verify: real(root, build, verify, version="9.9.9")
+    )
     server = start()
     assert title(server) == "白板" and not (tmp_path / FOLDER).exists()
     install(server, make(tmp_path / "new", 1, titled("新一版"), app="9.9.9"))
@@ -707,7 +741,7 @@ def test_a_previous_one_that_cannot_be_read_is_skipped(start, tmp_path, damage, 
 
 
 def test_signatures_are_checked_on_the_bytes_that_are_used(start, tmp_path):
-    """第 2 步的签名在这里验：装的时候、每次启动的时候，给它的就是写进盘里的那份字节；不对就不用。"""
+    """签名在这里验：装的时候、每次启动的时候，给它的就是写进盘里的那份字节；不对就不用。"""
     folder = make(tmp_path / "one", 1)
     (folder / "manifest.sig").write_bytes(b"signature")
     asked = []

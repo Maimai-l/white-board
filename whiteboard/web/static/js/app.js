@@ -39,6 +39,7 @@ import { EDIT_REPORT_MS, VIEW_REPORT_MS, deviceName, devicePlace, viewForRect } 
 import { BUILD } from "/inksync/version.js";
 import { contentBounds } from "/inksync/exporter.js";
 import { MAX_SCALE, MIN_SCALE } from "/inksync/viewport.js";
+import { Renewal, macBuild } from "./renew.js";
 
 export { reportError };
 
@@ -65,20 +66,6 @@ function nativeApi() {
   return (window.pywebview && window.pywebview.api) || null;
 }
 
-
-/** Mac 现在有没有回音：取一个很小的文件，等不到就算没有。 */
-async function macAnswers() {
-  const abort = new AbortController();
-  const timer = setTimeout(() => abort.abort(), 3000);
-  try {
-    return (await fetch("/inksync/version.js", { cache: "no-store", signal: abort.signal })).ok;
-  } catch (err) {
-    console.warn("macAnswers Mac 没有回音", err);
-    return false;
-  } finally {
-    clearTimeout(timer);
-  }
-}
 
 // 断线多久还没连上才提示（毫秒）：切一下后台、Mac 上重开应用这类一两秒就好的不打扰
 const LOST_NOTICE_MS = 3000;
@@ -146,6 +133,7 @@ class App extends InkPad {
     this.bindDeviceViews();
     this.watchZoom();
     this.watchNativeInfo();
+    this.renewal.resume();
     this.start();
     this.sayBrokenParts();
   }
@@ -189,8 +177,9 @@ class App extends InkPad {
     this.on("shell", (shell) => {
       root.dataset.shell = shell.active ? "active" : "inactive";
     });
-    // 服务端升级了（例如 Mac 上装了新版本）：等手上没有进行中的书写，再重新载入页面
-    this.on("outdated", ({ server }) => this.reloadWhenIdle(server));
+    // Mac 上换了界面（装了新版本、取到了补丁）：等停下来再重新载入
+    this.renewal = new Renewal(this);
+    this.on("outdated", () => this.renewal.soon());
     this.on("strokestart", () => {
       root.dataset.drawing = "1";
       this.ui.strokeStarted();
@@ -317,41 +306,6 @@ class App extends InkPad {
    */
   toolClaim() {
     return this.pictureTool.claimOver(this.lasso.claim() || this.text.claim());
-  }
-
-  /** 有做到一半的事，重新载入会丢：正写着、擦着，正在打字，开着对话框，输入框里的字改过、没提交。 */
-  midway() {
-    if (this.input.draw || this.input.erase || this.text.session || this.pictureTool.crop) return true;
-    if (overlayOpen("dialog") || overlayOpen("adjust")) return true;
-    return [...document.querySelectorAll("input, textarea")].some((field) => {
-      if (!isTextField(field) || field.readOnly || !field.value || !field.getClientRects().length) return false;
-      return field === document.activeElement || field.value !== field.defaultValue;
-    });
-  }
-
-  reloadWhenIdle(build) {
-    try {
-      if (sessionStorage.getItem("inksync.reloaded") === build) return; // 同一个版本只重新载入一次
-    } catch (err) {
-      // 忽略：sessionStorage 用不了时记不住重新载入过没有，干脆不自动重新载入，免得反复刷新
-      return;
-    }
-    const attempt = async () => {
-      // 重新载入要从 Mac 取页面：这时 Mac 又没了的话，开着的白板就换成一页打不开，什么都写不了。
-      // 问 Mac 的那一会儿里可能又开始写、打开了对话框，回来再看一次
-      if (this.midway() || !(await macAnswers()) || this.midway()) {
-        setTimeout(attempt, 1000);
-        return;
-      }
-      this.persist();
-      try {
-        sessionStorage.setItem("inksync.reloaded", build);
-      } catch (err) {
-        return; // 忽略：同上，记不住就不自动重新载入
-      }
-      setTimeout(() => location.reload(), 300);
-    };
-    attempt();
   }
 
   bindKeys() {
@@ -1331,7 +1285,7 @@ async function start() {
   const boot = window.whiteboardBoot;
   boot.waiting = true;
   if (!(await partsSettled)) forgetReload();
-  else if (!(await macAnswers())) {
+  else if ((await macBuild()) === null) {
     // 不是模块坏了，是 Mac 在这中间没了：和核心的文件取不到一样处理
     boot.failed();
     return;

@@ -57,12 +57,17 @@ if os.path.exists(IPA):
     datas.append((IPA, "whiteboard/ipad"))
 else:
     print("[spec] 没有 packaging/ipad/Whiteboard.ipa，这个包不带 iPad 外壳")
+# 核对界面补丁签名的公钥（whiteboard/websign.py），就是 Sparkle 用的那一把
+UPDATE_KEY = os.path.join(ROOT, "packaging", "sparkle-public-key.txt")
+if os.path.exists(UPDATE_KEY):
+    datas.append((UPDATE_KEY, "whiteboard"))
 binaries = []
-hiddenimports = ["webview.platforms.cocoa"]
+# _cffi_backend 是 PyNaCl 的动态库自己导入的，PyInstaller 看不出来
+hiddenimports = ["webview.platforms.cocoa", "_cffi_backend"]
 
 # pywebview / zeroconf / aiohttp 都有运行时才用到的子模块和资源
 # pypdfium2 带着一个动态库，PIL / pypdf 也有运行时才导入的子模块；segno（/api/qr）在函数里才导入；fontTools 的子集化按表名动态导入
-for package in ("webview", "zeroconf", "aiohttp", "certifi", "pypdfium2", "pypdfium2_raw", "PIL", "pypdf", "segno", "fontTools"):
+for package in ("webview", "zeroconf", "aiohttp", "certifi", "pypdfium2", "pypdfium2_raw", "PIL", "pypdf", "segno", "fontTools", "nacl"):
     try:
         package_datas, package_binaries, package_hidden = collect_all(package)
     except Exception as exc:  # 少了某个可选依赖时照常打包，功能在运行时降级

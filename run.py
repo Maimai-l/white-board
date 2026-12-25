@@ -64,8 +64,13 @@ def main(argv: list[str] | None = None) -> int:
 
         from whiteboard import sparkle
 
-        print(json.dumps(sparkle.self_check(config), ensure_ascii=False))
-        return 0
+        result = sparkle.self_check(config)
+        print(json.dumps(result, ensure_ascii=False))
+        # 能自动更新的构建就要能装界面补丁：公钥、验签名的库没有打进去时在 CI 里就失败
+        broken = result["updater"] == "sparkle" and result["patches"]
+        if broken:
+            print(f"无法核对界面补丁的签名：{broken}", file=sys.stderr)
+        return 1 if broken else 0
 
     # 命令行参数只管这一次运行，不写进配置文件：想长期换目录就在界面上选
     config.set_runtime(port=args.port or None, data_dir=args.data_dir or None)

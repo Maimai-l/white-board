@@ -28,6 +28,12 @@ def web_dir() -> Path:
     return resource_root() / "web"
 
 
+def update_key() -> Path:
+    """核对更新、界面包签名的公钥。没有它的构建不认界面包（websign.py）。"""
+    name = "sparkle-public-key.txt"
+    return resource_root() / name if is_frozen() else resource_root().parent / "packaging" / name
+
+
 def app_bundle() -> Path | None:
     """自身所在的 .app 路径（仅在打包运行时有值）。"""
     if not is_frozen():

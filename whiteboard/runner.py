@@ -287,6 +287,16 @@ class ServerThread:
             raise RuntimeError("服务端未启动")
         return self.run_coroutine(stage_local_file(hub, Path(path))).result(timeout)
 
+    def refuses_interface(self, patch: int) -> Optional[str]:
+        """不能装第 ``patch`` 个界面补丁的原因，能装是 None（``webbundle.WebFiles.refuses``）。"""
+        return self.app[WEB_KEY].refuses(patch) if self.app is not None else "服务端未启动"
+
+    def install_interface(self, source: Path, timeout: float = 120.0) -> int:
+        """装上一份界面包并换过去，返回补丁号（``webbundle.WebFiles.install``）。"""
+        if self.app is None:
+            raise RuntimeError("服务端未启动")
+        return self.run_coroutine(self.app[WEB_KEY].install(source)).result(timeout)
+
     def _interface_switched(self, window: str) -> None:
         if self.on_interface is not None:
             self.on_interface(window)

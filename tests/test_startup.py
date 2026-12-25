@@ -28,7 +28,7 @@ from test_backup import full_disk, running, upgrades
 from test_runner import busy, draw, drawn_in
 from test_webhang import View
 from web_bundle import make, titled
-from whiteboard import app, appmenu, backup, capture, page, runner, startup, webbundle, webhang
+from whiteboard import app, appmenu, backup, capture, page, runner, startup, webbundle, webhang, websign
 from whiteboard import server as server_module
 from whiteboard.config import Config
 from whiteboard.runner import ServerThread
@@ -1010,9 +1010,9 @@ def wait_for_open_files():
 
 
 @pytest.fixture
-def bundled(tmp_path):
+def bundled(tmp_path, web_key):
     """上一次已经装好一份界面包，还没在窗口里打开过。"""
-    files = webbundle.WebFiles(tmp_path / webbundle.FOLDER, "测试")
+    files = webbundle.WebFiles(tmp_path / webbundle.FOLDER, "测试", websign.verify)
     asyncio.run(files.install(make(tmp_path / "bundle", 1, titled("第一版"))))
 
 

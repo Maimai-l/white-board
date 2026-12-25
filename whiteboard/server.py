@@ -14,7 +14,7 @@ from aiohttp import WSCloseCode, web
 from inksync import Spaces, guard_middleware, mount, serve_sdk
 from inksync import server as inksync_server
 
-from . import __version__, netinfo
+from . import __version__, netinfo, websign
 from .config import Config
 from .hub import Hub
 from .routes import access, apps, diagnostics, docs, export, feedback, interface, pages, pictures, shell
@@ -104,7 +104,7 @@ def create_app(config: Config, store: Optional[BoardStore] = None) -> web.Applic
     )
     app[CONFIG_KEY] = config
     # 界面包和配置文件放在一起，不跟着存储目录走
-    files = app[WEB_KEY] = WebFiles(config.path.parent / FOLDER, running_build())
+    files = app[WEB_KEY] = WebFiles(config.path.parent / FOLDER, running_build(), websign.verify)
     app[WATCH_KEY] = Watch(files)
     # 前端据构建号判断页面是不是旧的（服务端升级、换了界面以后，开着的页面会重新载入）
     inksync_server.BUILD = files.build

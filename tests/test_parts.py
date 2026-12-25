@@ -25,6 +25,7 @@ CORE = {
     "notices.js",
     "overlays.js",
     "parts.js",
+    "renew.js",
     "tools-state.js",
     "ui-common.js",
     "ui-dialogs.js",
@@ -77,8 +78,12 @@ def test_the_stand_ins_have_everything_other_files_use():
     # 右边这几个只在它真的在的时候才走到：描边要画在套索那一层里，剪贴板先看 missing
     only_with_lasso = {"copyStrokes", "duplicateStrokes", "clipboard", "mouseAt", "pasteAt"}
     lasso = used("lasso", ["app.js", "picture-tool.js", "text-tool.js"], {"app.js", "text-tool.js"}) - only_with_lasso
-    text = used("text", ["app.js", "lasso.js", "mac-hover.js", "picture-tool.js"], {"lasso.js", "mac-hover.js"})
-    pictures = used("pictureTool", ["app.js", "lasso.js", "mac-hover.js", "text-tool.js"], {"app.js", "mac-hover.js"})
+    text = used(
+        "text", ["app.js", "lasso.js", "mac-hover.js", "picture-tool.js", "renew.js"], {"lasso.js", "mac-hover.js"}
+    )
+    pictures = used(
+        "pictureTool", ["app.js", "lasso.js", "mac-hover.js", "text-tool.js", "renew.js"], {"app.js", "mac-hover.js"}
+    )
     # 套索把按在文字框、图片上的那一下转交给它们，写的是 drag.tool
     lent = {"press", "onMove", "onEnd", "cancelDrag"}
     text |= lent

@@ -116,7 +116,7 @@ def test_a_window_that_cannot_be_saved_says_what_to_do(fast, view):
 
 
 @pytest.fixture
-def window(tmp_path, monkeypatch, fast):
+def window(tmp_path, monkeypatch, fast, web_key):
     """真的服务端，假的窗口；``loaded`` 是窗口重新载入过。"""
     server = start_server(tmp_path)
     api = app.NativeApi(server.config, server)

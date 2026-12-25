@@ -31,6 +31,7 @@ from . import (
     titlebar,
     webbundle,
     webhang,
+    webpatch,
 )
 from .config import Config
 from .page import HAS_BOARDS, Page, PageError, page_url
@@ -65,6 +66,8 @@ class NativeApi:
         self._watched = threading.Event()  # 设上了就不用再看新界面有没有卡死
         # 更新全由 Sparkle 负责（打包好的应用才有）；从源码运行时用 git 更新
         self.sparkle = sparkle.Updater(config)
+        # 界面补丁跟着「自动检查更新」走，不另设开关
+        self._patches = webpatch.Patches(self._current_server, lambda: self.sparkle.checks_automatically)
 
     # 下划线开头的方法 pywebview 不暴露给网页
 
@@ -408,6 +411,7 @@ class NativeApi:
     def _close(self) -> None:
         """窗口关了：还在启动的服务端停下，不再起新的。"""
         self._watched.set()
+        self._patches.stop()
         with self._closing:
             self._closed = True
             starting = self._starting
@@ -728,6 +732,8 @@ def run(
         if not ready:
             _wait_until_ready()
         api._watch_interface()
+        if check is None and webpatch.supported():
+            api._patches.start()
         if check is not None:
             from . import windowcheck
 
