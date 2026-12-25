@@ -705,9 +705,10 @@ def arriving_late(script):
     服务端也发地址和存储目录，真应用里两边一样；测试里给的是假的，所以等服务端的先到，免得被盖掉。"""
     return (
         "(() => { let ready = 0; const timer = setInterval(() => {"
-        " if (document.readyState !== 'complete' || !window.whiteboard) return;"
+        " const told = document.readyState === 'complete' && window.__t ? __t.toldByServer() : null;"
+        " if (told === null) return;"
         " ready = ready || Date.now();"
-        " if (!whiteboard.ui.info && Date.now() - ready < 8000) return;"
+        " if (!told && Date.now() - ready < 8000) return;"
         f" clearInterval(timer); {script}"
         " dispatchEvent(new CustomEvent('pywebviewready')); }, 5); })();"
     )
