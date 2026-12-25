@@ -17,3 +17,5 @@ pillow>=10.0
 fonttools>=4.47
 # 连接 iPad 弹窗里的二维码（GET /api/qr）
 segno>=1.6
+# 核对界面补丁的 Ed25519 签名（websign.py）：只验签名，自带 libsodium 也才 1.4 MB，cryptography 要 11 MB
+pynacl>=1.6
