@@ -1,7 +1,7 @@
 ### Changed
 
-- Text: on an iPad, every ruled answer line is a separate field while it is being edited, so handwriting lands on the line it was written on. The answer is still stored as one text box.
+- Text: Every ruled answer line is a separate field on an iPad while it is being edited, so handwriting lands on the line it was written on. The answer is still stored as one text box.
 
 ### Fixed
 
-- Text: on iPadOS 15, saved text can be edited again, and an answer starts on the tapped line instead of the last one.
+- Text: Saved text can be edited again on iPadOS 15, and an answer starts on the tapped line instead of the last one.
