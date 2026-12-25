@@ -84,6 +84,17 @@ def test_each_field_on_its_own():
     assert "br" not in textmerge.merge_box(base, text("买两盒牛奶", br=[3]), text("买牛奶啊", br=[3]))
 
 
+def test_line_spacing_is_a_part_of_its_own():
+    """一台接着写、另一台换了颜色：行距留着；两边都没碰行距时，后到的那份不带它也不会把它弄丢。"""
+    ruled = text(OLD, lh=25.5)
+    got = textmerge.merge_box(ruled, {**ruled, "color": "#ff0000"}, text("买牛奶\n和鸡蛋", lh=25.5))
+    assert got == {**ruled, "color": "#ff0000", "x": "买牛奶\n和鸡蛋"}
+    old_page = textmerge.merge_box(text(OLD), ruled, text("买鸡蛋"))  # 旧页面看不见行距：改之前、改之后都没有
+    assert old_page["lh"] == 25.5 and old_page["x"] == "买鸡蛋"
+    assert "lh" not in textmerge.merge_box(ruled, ruled, text(OLD))
+    assert not textmerge.same_box(ruled, text(OLD)) and textmerge.same_box(ruled, text(OLD, lh=25.50001))
+
+
 def test_a_very_different_text_keeps_every_word(monkeypatch):
     monkeypatch.setattr(textmerge, "MAX_EDITS", 5)
     base, cur, mine = "头一二三四五六尾", "头甲乙丙丁戊己尾", "头子丑寅卯辰巳尾"
@@ -117,6 +128,10 @@ def cases():
                 one["fs"] = rng.choice([18.0, 24.0])
             if rng.random() < 0.3:
                 one["color"] = rng.choice(["#000000", "#ff0000"])
+            if rng.random() < 0.3:
+                one["lh"] = rng.choice([25.5, 40.0, None])
+                if one["lh"] is None:
+                    del one["lh"]
             return one
 
         base = edited(text(words(8), box=(0, 0, 400, 400)))

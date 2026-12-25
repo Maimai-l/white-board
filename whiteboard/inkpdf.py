@@ -45,9 +45,22 @@ TURN_COS = math.cos(TURN_STEP)
 # 荧光笔的扁笔尖，必须和 stroke.js 的同名常数一致，尺寸怎么来的写在那边。
 NIB_THICKNESS = 0.26
 NIB_CORNER = 0.07
+EVEN_NIB = 0.25
+EVEN_TOLERANCE = 1 / 1000
 SWEEP_TOLERANCE = 1 / 250
 _HALF_SQRT3 = math.sqrt(3) / 2
 _QUARTER = ((1.0, 0.0), (_HALF_SQRT3, 0.5), (0.5, _HALF_SQRT3), (0.0, 1.0))
+_COS15 = (math.sqrt(6) + math.sqrt(2)) / 4
+_SIN15 = (math.sqrt(6) - math.sqrt(2)) / 4
+_HALF_SQRT2 = math.sqrt(2) / 2
+_ROUND = (
+    (1.0, 0.0),
+    (_COS15, _SIN15),
+    (_HALF_SQRT3, 0.5),
+    (_HALF_SQRT2, _HALF_SQRT2),
+    (0.5, _HALF_SQRT3),
+    (_SIN15, _COS15),
+)
 
 
 # 压感曲线的三个常数，必须和 stroke.js 里的 PEN_KNEE / PEN_FLOOR / PEN_GAMMA 一致，
@@ -254,8 +267,15 @@ def _round_outline(path: List[Tuple[float, float, float]], cut: int) -> List[Tup
 Poly = List[Tuple[float, float]]
 
 
-def _nib(width: float) -> Poly:
+def _nib(width: float, even: bool = False) -> Poly:
     w = max(width, 0.6)
+    if even:
+        r = w * EVEN_NIB
+        out = [(r * x, r * y) for x, y in _ROUND]
+        out += [(-r * y, r * x) for x, y in _ROUND]
+        out += [(-r * x, -r * y) for x, y in _ROUND]
+        out += [(r * y, -r * x) for x, y in _ROUND]
+        return out
     r = w * NIB_CORNER
     cx = (w * NIB_THICKNESS) / 2 - r
     cy = w / 2 - r
@@ -372,6 +392,15 @@ def _fold_runs(pts: Poly, slack: float) -> List[Poly]:
     return runs
 
 
+def drawn_shape(points: Sequence[Tuple[float, float, float]]) -> Tuple[bool, bool]:
+    """是不是形状识别画出来的一笔：``(只涂一层, 用圆笔尖)``。和 stroke.js 的 drawnShape 相同，道理见那边。"""
+    if any(p[2] != points[0][2] for p in points):
+        return False, False
+    runs = list(zip(points, points[1:], points[2:]))
+    even = len(points) > 3 and all(b in (a, c) for a, b, c in runs)
+    return even or any(a == b == c for a, b, c in runs), even
+
+
 def _cut_sweep(runs: List[List[Poly]], pts: Poly, reach: float) -> None:
     at = pts[0]
     direction = (pts[1][0] - at[0], pts[1][1] - at[1])
@@ -388,12 +417,15 @@ def _cut_sweep(runs: List[List[Poly]], pts: Poly, reach: float) -> None:
 def sweep(points: Sequence[Tuple[float, float, float]], width: float, cut: int = 0) -> List[List[Poly]]:
     """荧光笔的一笔：几层，每层是一串凸多边形。和 stroke.js 的 strokeSweep 一样。"""
     w = max(width, 0.6)
-    nib = _nib(width)
+    one, even = drawn_shape(points)
+    nib = _nib(width, even)
     pts: Poly = [(x, y) for x, y, _ in _path_of([(x, y, 0.0) for x, y, _ in points])]
-    pts = _thin_path(_bend(pts, w * SWEEP_TOLERANCE), w * SWEEP_TOLERANCE)
+    tol = w * (EVEN_TOLERANCE if even else SWEEP_TOLERANCE)
+    pts = _thin_path(_bend(pts, tol), tol)
     if len(pts) < 2:
         return [[[(pts[0][0] + x, pts[0][1] + y) for x, y in nib]]]
-    runs = [[_sweep_nib(nib, a, b) for a, b in zip(run, run[1:])] for run in _fold_runs(pts, w * NIB_THICKNESS)]
+    layers = [pts] if one else _fold_runs(pts, w * NIB_THICKNESS)
+    runs = [[_sweep_nib(nib, a, b) for a, b in zip(run, run[1:])] for run in layers]
     if cut & 1:
         _cut_sweep(runs, pts, w)
     if cut & 2:

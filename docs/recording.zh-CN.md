@@ -127,7 +127,7 @@ assert result == data["after"]
 | `stage` | array | 画布的 `[left, top, width, height]`，单位 CSS px，保留两位小数 |
 | `viewport` | object | 开始时的 `{scale, x, y}` |
 | `fingerDraw` | boolean | 是否开启手指书写 |
-| `shapeLines` | boolean | 是否开启形状识别（直线）；旧录像没有这一项，按关闭处理 |
+| `shapeLines` | boolean | 是否开启形状识别；旧录像没有这一项，按关闭处理 |
 | `source` | string | `browser` 或 `shell` |
 | `shell` | object 或 null | `source` 为 `shell` 时为 `{version, bridge}` |
 | `ids` | object | 新笔画 id 的 `{prefix, counter}` |

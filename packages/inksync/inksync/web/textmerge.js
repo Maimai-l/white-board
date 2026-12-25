@@ -150,6 +150,7 @@ export function mergeText(base, cur, mine) {
 
 const near = (a, b) => Math.abs(a - b) < EPS;
 const sameSize = (a, b) => Math.abs((a.fs || 18) - (b.fs || 18)) < SIZE_EPS;
+const sameSpacing = (a, b) => Math.abs((a.lh || 0) - (b.lh || 0)) < SIZE_EPS;
 const frameOf = ({ p }) => [p[0], p[1], p[3] - p[0], p[4] - p[1]];
 const same = (a, b) => (a || []).length === (b || []).length && (a || []).every((value, i) => value === b[i]);
 
@@ -157,14 +158,14 @@ const same = (a, b) => (a || []).length === (b || []).length && (a || []).every(
 export function sameBox(a, b) {
   return (
     (a.x || "") === (b.x || "") && same(a.b, b.b) && a.color === b.color && !a.aw === !b.aw &&
-    sameSize(a, b) && a.p.every((value, i) => near(value, b.p[i]))
+    sameSize(a, b) && sameSpacing(a, b) && a.p.every((value, i) => near(value, b.p[i]))
   );
 }
 
 /** 三方合并一个框：改之前的、现在的、改成的。 */
 export function mergeBox(base, cur, mine) {
   const out = { ...cur };
-  for (const key of ["color", "aw", "dev"]) {
+  for (const key of ["color", "aw", "lh", "dev"]) {
     if ((mine[key] || null) === (base[key] || null)) continue;
     delete out[key];
     if (mine[key]) out[key] = mine[key];

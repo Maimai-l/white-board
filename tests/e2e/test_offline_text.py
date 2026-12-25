@@ -709,3 +709,25 @@ def test_merged_words_wrap_inside_the_box(browser, server):
     for page in (mac, tablet):
         page.wait_for_function(wrapped)
     assert mac.evaluate("() => __t.texts()") == tablet.evaluate("() => __t.texts()")
+
+
+@pytest.mark.parametrize("above", [0, 2])
+def test_the_caret_stays_put_when_a_box_starting_with_empty_lines_is_merged(browser, server, above):
+    """字的开头有空行的框，编辑中合进 Mac 加的字：接着打的字还在原来的两个字中间。"""
+    mac, tablet = open_pages(browser, server.port)
+    start = "\n" * above + "ABCD"
+    write(mac, start, end=(600, 400))
+    wait_text(tablet, start)
+    wait_delivered(mac)
+    go_offline(tablet)
+    start_editing(tablet)
+    tablet.keyboard.press("ArrowRight")
+    for _ in range(2):
+        tablet.keyboard.press("ArrowLeft")
+    tablet.keyboard.type("x")
+    rewrite(mac, start + "Z")
+    reconnect(tablet)
+    wait_text(tablet, "\n" * above + "ABxCDZ")
+    tablet.keyboard.type("y")
+    tablet.keyboard.press("Escape")
+    wait_text(mac, "\n" * above + "ABxyCDZ")

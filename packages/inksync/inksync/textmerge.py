@@ -179,6 +179,7 @@ def same_box(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
         and a.get("color") == b.get("color")
         and bool(a.get("aw")) == bool(b.get("aw"))
         and _near(a["fs"], b["fs"], SIZE_EPS)
+        and _near(a.get("lh") or 0, b.get("lh") or 0, SIZE_EPS)
         and all(_near(p, q) for p, q in zip(a["p"], b["p"]))
     )
 
@@ -188,7 +189,7 @@ def merge_box(
 ) -> Dict[str, Any]:
     """三方合并一个框，见模块说明。"""
     out = dict(cur)
-    for key in ("color", "aw", "dev"):
+    for key in ("color", "aw", "lh", "dev"):
         if mine.get(key) != base.get(key):
             out.pop(key, None)
             if mine.get(key) is not None:

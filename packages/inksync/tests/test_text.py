@@ -6,6 +6,7 @@ import asyncio
 import json
 import zlib
 
+import pytest
 from helpers import hello, receive, send_op, serve
 
 from inksync import models
@@ -112,6 +113,27 @@ def test_auto_width_text_keeps_its_flag_and_never_has_wrap_positions():
     clean = models.sanitize_stroke(text(aw=True, br=[3]))
     assert clean["aw"] == 1 and "br" not in clean
     assert "aw" not in models.sanitize_stroke(text(aw="yes"))
+
+
+def test_line_spacing_is_kept_in_the_file_or_dropped(tmp_path):
+    """行距：合格的存进文件、读回来一样；不合格的整个丢掉，照字号来，字和框不受影响。"""
+    store = FileStorage(tmp_path)
+    store.write_file(models.new_board_meta("ruled", {}), [{**models.sanitize_stroke(text(lh=25.5)), "n": 0}])
+    _, [stroke], problem = store.read_file("ruled")
+    assert problem is None and stroke["lh"] == 25.5 and stroke["fs"] == 18.0
+    for bad in (0, -3, 0.5, 10**6, "25", True, None, float("nan"), float("inf"), [25]):
+        clean = models.sanitize_stroke(text(lh=bad))
+        assert "lh" not in clean and clean["x"] == "牛顿第二定律\nF = ma", bad
+    assert "lh" not in models.sanitize_stroke(text())
+
+
+@pytest.mark.parametrize("key", ["fs", "lh"])
+def test_a_number_too_big_for_a_float_is_not_a_number(key):
+    """JSON 里能写几百位的整数：和 NaN 一样当成不合格，不抛错。"""
+    assert not models.is_number(10**400)
+    clean = models.sanitize_stroke(text(**{key: 10**400}))
+    assert clean["x"] == "牛顿第二定律\nF = ma" and clean["fs"] == 18.0 and "lh" not in clean
+    assert models.sanitize_stroke(text(p=[0, 0, 0, 10**400, 10, 0])) is None
 
 
 def test_opening_a_board_logs_how_many_strokes_and_text_boxes_were_sent(tmp_path, caplog):
