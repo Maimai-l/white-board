@@ -146,7 +146,9 @@ def test_every_kind_of_broken_page_returns_to_the_original(browser, server, tmp_
 
 
 def test_a_page_that_hangs_is_given_up_too(browser, server, tmp_path, quick):
-    """页面卡死：它自己动不了，由看守在另一个线程里报。之后打开的都是原来的。"""
+    """页面卡死：它自己动不了，由看守在另一个线程里报。之后打开的都是原来的。
+
+    WebKit 上看守也出不了声，Mac 窗口由应用自己看（tests/test_webhang.py，真的窗口在测试 Mac 上看过）。"""
     install(server, make(tmp_path / "one", 1, {APP: lambda text: text + "\nfor (;;) {}\n"}))
     stuck = browser.new_context().new_page()
     stuck.goto(f"http://127.0.0.1:{server.port}/?role=mac", wait_until="commit")
@@ -181,8 +183,11 @@ def test_a_lost_connection_is_not_a_broken_page(browser, server, tmp_path, quick
     until(page, lambda: beats.all)
     gate.refuse()
     until(page, lambda: len(failed) > webwatch.IDLE * 2)
-    assert patch(server) == 1 and beats.all[-1]["idle"] < webwatch.IDLE
+    before = len(beats.all)
+    assert patch(server) == 1
     gate.restore()
+    until(page, lambda: len(beats.all) > before)
+    assert beats.all[before]["idle"] <= beats.all[before - 1]["idle"] + 1 < webwatch.IDLE
     ready(page, "白板", 0)
 
 

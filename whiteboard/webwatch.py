@@ -16,7 +16,8 @@
 数到 :data:`IDLE`：该到的都到了、又闲了这么久，还是没起来，就是打不开。主线程一直没有空（死循环）另外数，到
 :data:`STUCK` 才算。脚本文件没取到、页面又没有报错的，可能只是 Wi-Fi 丢了一个文件，重新载入一次再看。
 
-计时放在 Worker 里：主线程卡死时它照样能报。
+计时放在 Worker 里：主线程卡死时，在 Chromium 上它照样能报。WebKit 上 Worker 的请求也要经过主线程，报不出来：Mac 窗口
+由应用自己看（webhang），iPad 上的看不出来，和断线分不开，只能从「帮助」菜单退回。
 """
 
 from __future__ import annotations

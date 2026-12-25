@@ -299,6 +299,16 @@ class ServerThread:
         """恢复上一版界面（``webbundle.WebFiles.restore``）。没有可退回的时候返回 False。"""
         return self.run_coroutine(self.app[WEB_KEY].restore()).result(timeout) if self.app is not None else False
 
+    @property
+    def unopened_interface(self) -> Optional[int]:
+        """正用着、还没在 Mac 上打开过的界面包的补丁号；没有就是 None（见 ``webhang``）。"""
+        files = self.app[WEB_KEY] if self.app is not None else None
+        return None if files is None or files.current is None or files.opened_on("mac") else files.current.patch
+
+    def give_up_interface(self, patch: int, why: str, timeout: float = 20.0) -> None:
+        """第 ``patch`` 个补丁在 Mac 窗口里打不开：退回上一份，窗口重新载入。"""
+        self.run_coroutine(self.app[WEB_KEY].give_up(patch, why, window=True)).result(timeout)
+
     def refresh_permissions(self) -> None:
         """权限设置改了之后调用：已连接的设备立即按新设置生效。"""
         from .server import refresh_permissions  # noqa: WPS433

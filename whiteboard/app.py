@@ -29,6 +29,7 @@ from . import (
     sparkle,
     startup,
     titlebar,
+    webhang,
 )
 from .config import Config
 from .page import HAS_BOARDS, Page, PageError, page_url
@@ -60,6 +61,7 @@ class NativeApi:
         self._closed = False  # 窗口关了
         self._starting: Optional[ServerThread] = None  # 换存储目录时正在启动的
         self._page = Page()
+        self._watched = threading.Event()  # 设上了就不用再看新界面有没有卡死
         # 更新全由 Sparkle 负责（打包好的应用才有）；从源码运行时用 git 更新
         self.sparkle = sparkle.Updater(config)
 
@@ -126,9 +128,31 @@ class NativeApi:
     def _interface_switched(self, window: bool) -> None:
         """服务端换了界面，在它的线程里调用。退回时窗口里的页面可能已经坏了，自己不会重新载入。"""
         if window and self.window is not None:
-            threading.Thread(
-                target=self._page.load, args=(self.server.port,), name="reload-window", daemon=True
-            ).start()
+            threading.Thread(target=self._reload_window, name="reload-window", daemon=True).start()
+        self._watch_interface()
+
+    def _reload_window(self) -> None:
+        webhang.free(webhang.view_of(self.window))
+        self._page.load(self.server.port)
+
+    def _watch_interface(self) -> None:
+        """新界面还没在 Mac 上打开过的话，看着窗口有没有卡死。没有界面包时什么都不做。"""
+        self._watched.set()  # 原来在看的那份不用看了
+        self._watched = closed = threading.Event()
+        server = self.server
+        if server.unopened_interface is None or (view := webhang.view_of(self.window)) is None:
+            return
+
+        def hung(patch: int, seconds: float) -> None:
+            server.give_up_interface(patch, f"Mac 窗口卡住 {seconds:.0f} 秒没有反应")
+
+        def watch() -> None:
+            try:
+                webhang.watch(view, lambda: server.unopened_interface, hung, closed)
+            except Exception:  # noqa: BLE001 - 看不了也不能影响白板；还可以从菜单里退回
+                log.exception("app._watch_interface：看不了新界面有没有卡死")
+
+        threading.Thread(target=watch, name="watch-interface", daemon=True).start()
 
     def _ask_page(self, expression: str) -> None:
         try:
@@ -378,6 +402,7 @@ class NativeApi:
 
     def _close(self) -> None:
         """窗口关了：还在启动的服务端停下，不再起新的。"""
+        self._watched.set()
         with self._closing:
             self._closed = True
             starting = self._starting
@@ -695,6 +720,7 @@ def run(
             log.exception("app._on_started：菜单或更新器没有准备好")
         if not ready:
             _wait_until_ready()
+        api._watch_interface()
         if check is not None:
             from . import windowcheck
 
