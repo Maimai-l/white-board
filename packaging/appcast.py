@@ -125,7 +125,7 @@ def fetch(site: str, folder: Path) -> int:
     folder.mkdir(parents=True, exist_ok=True)
     site = site.rstrip("/")
     # 读到旧的 appcast 会把上一次发布的条目弄丢。Pages 的 CDN 不看时间戳，最多给 10 分钟前的（2026-12-25 实测），
-    # 所以两次发布要隔 10 分钟以上；打包本身就要这么久
+    # 不过部署会清掉缓存：8 对隔 5 到 9 分钟的发布，后一次都取到了前一次的
     data = _get(f"{site}/appcast.xml?t={int(time.time())}")
     if data is None:
         print("线上还没有 appcast.xml：这是第一次发布")

@@ -25,24 +25,14 @@ const CORNER_MAX = 319;
 const CORNER_SIDES = 97;
 const CORNER_SIDES_NO_BACK = 69;
 
-const line = (viewBox, width, height, stroke, body) =>
-  `<svg aria-hidden="true" viewBox="${viewBox}" width="${width}" height="${height}" fill="none" stroke="currentColor"` +
-  ` stroke-width="${stroke}" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
-
-// 返回和连接：图形贴着自己的外框画，离两端才能正好都是 15，一样高、一样粗
-const BACK = line("0 0 8 16", 8, 16, 2, '<path d="M6.8 2 1.2 8l5.6 6"/>');
-const LINK = line(
-  "2.5 3 20.4 18", 17, 16, 2,
-  '<rect x="3.5" y="4" width="10.5" height="16" rx="2.2"/><path d="M7.7 17h2.1"/>' +
-    '<path d="M17 9.2a4 4 0 0 1 0 5.6M19.7 6.6a7.6 7.6 0 0 1 0 10.8"/>'
-);
-const row20 = (body) => line("0 0 24 24", 20, 20, 1.7, body);
-const RENAME = row20('<path d="M4.5 19.5h4L19 9a2.1 2.1 0 0 0-3-3L5.5 16.5zM14.5 7.5l3 3"/>');
-const SHARE = row20(
-  '<path d="M12 14.5V4m-4 3.6L12 3.6l4 4M8 10.5H6.5A1.5 1.5 0 0 0 5 12v6.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V12a1.5 1.5 0 0 0-1.5-1.5H16"/>'
-);
-const ADD_PAGE = row20('<path d="M7 3.8h7l4 4V20H7zM14 3.8v4h4M12.5 11.5v5M10 14h5"/>');
-const FIT = row20('<path d="M4 9V4.8h4.4M15.6 4.8H20V9M20 15v4.2h-4.4M8.4 19.2H4V15"/>');
+// 返回和连接：只取图形占的那一块，离两端才能正好都是 15，一样高、一样粗
+const BACK = icon("back", 8, { height: 16, weight: 2.24, view: "6.8 3.04 8.96 17.92" });
+const LINK = icon("connect", 17, { height: 16, weight: 2, view: "2.5 3 20.4 18" });
+const rowIcon = (name) => icon(name, 20, { weight: 1.7 });
+const RENAME = rowIcon("pen");
+const SHARE = rowIcon("share");
+const ADD_PAGE = rowIcon("addPage");
+const FIT = rowIcon("fit");
 
 const FEEDBACK = icon("tabler-message", 20);
 const COPY_LOG = icon("tabler-copy", 20);

@@ -443,7 +443,7 @@ const methods = {
    * 名单里的一台设备：图标、名字、它在第几页；在看同一块白板就有「前往」，点了跳到它
    * 看的地方（和它看到的范围一样大）并收起面板。
    */
-  deviceRow(device, deviceIcon = (kind) => icon(`device-${kind}`, 20)) {
+  deviceRow(device, deviceIcon = (kind) => icon(kind, 20)) {
     const place = this.actions.devicePlace ? this.actions.devicePlace(device) : { text: "", reachable: false };
     const kind = device.role === "ipad" ? "ipad" : device.role === "mac" ? "mac" : "browser";
     const text = el("span", { class: "device-text" }, [

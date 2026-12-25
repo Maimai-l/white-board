@@ -1,0 +1,90 @@
+name: 原生画布原型
+
+# 单独的一套，不进 ci.yml：原型不发布，也不该让别的分支等它。只有它自己的文件变了才跑。
+on:
+  push:
+    branches-ignore: [stable]
+    paths:
+      - "native-canvas/**"
+      - ".github/workflows/native-canvas.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: native-canvas-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: 笔迹、坐标、分块、排页（和网页的规则核对）
+        run: |
+          node native-canvas/Tests/fixtures/pen.mjs --check
+          cd native-canvas && swift test
+
+  app:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: 生成对比材料、图标和工程
+        run: |
+          brew install xcodegen ldid
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet -r requirements.lock
+          "$RUNNER_TEMP/venv/bin/python" native-canvas/materials.py
+          cd native-canvas && xcodegen generate
+      - name: 编译并打成 .tipa
+        run: native-canvas/package.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NativeCanvas-tipa
+          path: native-canvas/build/NativeCanvas.tipa
+          if-no-files-found: error
+      - name: 对比材料（网页画布打开同一块板、同一份 PDF 用）
+        uses: actions/upload-artifact@v4
+        with:
+          name: NativeCanvas-materials
+          path: |
+            native-canvas/materials/*.wbz
+            native-canvas/materials/*.pdf
+          if-no-files-found: error
+      - name: 画得对不对，和这台 Mac 上量的数字
+        run: |
+          cd native-canvas
+          swift test
+          swift run -c release CanvasBench materials build/bench | tee build/bench.txt
+      - name: iPad 模拟器里用一遍
+        if: ${{ !cancelled() }} # 上一步红了也跑：macOS 机器排一次队要很久
+        run: |
+          cd native-canvas
+          device="$(xcrun simctl list devices available | grep -m1 -oE 'iPad Pro 11[^(]*\([^)]*\) \([0-9A-F-]{36}\)' | grep -oE '[0-9A-F-]{36}')"
+          echo "模拟器 $device"
+          xcodebuild test -project NativeCanvas.xcodeproj -scheme NativeCanvas -destination "id=$device" \
+            -resultBundlePath build/tests.xcresult -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- | tee build/tests.log | grep -E "error|Test Case|模拟器|：帧率|\*\*"
+      - name: 取出截图
+        if: always()
+        run: |
+          cd native-canvas
+          if [ -d build/tests.xcresult ]; then
+            xcrun xcresulttool export attachments --path build/tests.xcresult --output-path build/shots
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: NativeCanvas-tests
+          path: |
+            native-canvas/build/shots
+            native-canvas/build/bench
+            native-canvas/build/bench.txt
+            native-canvas/build/tests.log
+          if-no-files-found: warn
