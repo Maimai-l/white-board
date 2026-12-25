@@ -4,14 +4,14 @@ samples.json 是笔迹轮廓唯一的标准：屏幕（stroke.js）、导出（w
 都对着它测。里面的轮廓是屏幕那边算出来的，2026-12-23 定下；2026-12-24 用户要笔迹向苹果的看齐
 （docs/backlog/039-sharp-turns.md），笔刷重做，全部换过一遍；2026-12-25 用户说笔迹还是难看
 （docs/backlog/043-pen-look.md），路径换成平滑曲线，钢笔有了轻重和笔锋，手写的样例又换过一遍
-（形状识别画出来的那几条没变）。
+（形状识别画出来的那几条没变），采样稀的一笔有了自己的画法。
 
 ``samples.json``：``tolerance`` 是每个坐标最多差多少（白板单位）；``tools`` 是各种笔的不透明度；
 ``cases`` 一行一条：
 
 * ``tool``、``w``、``cut``、``p``，有的还有 ``tip``：输入，和白板文件里存的笔画一样（``p`` 是压平的
   x、y、压感；``cut`` 的第 0、1 位是起笔、收笔画成平口；``tip`` 的第 0、1 位是起笔、收笔收尖，第 2 位是
-  新的粗细曲线）。没有 ``tip`` 的由代码自己认，见 docs/format.zh-CN.md 的「笔画轮廓」；
+  新的粗细曲线，第 3 位是采样稀）。没有 ``tip`` 的由代码自己认，见 docs/format.zh-CN.md 的「笔画轮廓」；
 * ``outline``：钢笔和马克笔期望的轮廓点列。点数必须一样，每个坐标差不超过 ``tolerance``；
 * ``sweep``：荧光笔期望的形状，几层、每层几个凸多边形。每层按 nonzero 填一次，层与层叠起来颜色加深；
 * ``path``（只有几条有）：轮廓点怎样连成闭合路径，``M`` 起点、``Q`` 控制点和终点、``Z`` 闭合，按 nonzero 填充。
@@ -170,7 +170,26 @@ def cases():
     yield "tip-cut-start", "pen", 8, 1, full[9:], False, 6
     yield "tip-cut-end", "pen", 8, 2, full[:30], False, 5
     yield "tip-cut-both", "pen", 8, 3, full[9:30], False, 4
-    # 没有 tip 的：外壳写的（到过 0.2）按新的样子画，鼠标和手指写的（开头是 1）、断过开头的照旧
+    # 采样稀的（tip 带 8）：对钩、写到一半折返、两头带小钩、点有重复的、橡皮擦过的、只有两三个点的
+    tick = [(0, 0, 0.1), (1.5, 9, 0.12), (5, 23, 0.15), (13, 34, 0.18), (29, 36, 0.24), (58, 21, 0.35)]
+    tick += [(97, -3, 0.45), (139, -27, 0.52), (158, -37, 0.5), (183, -59, 0.3)]
+    yield "sparse-tick", "pen", 3, 0, tick, True, 15
+    yield "sparse-tick-marker", "marker", 7.8, 0, tick, False, 12
+    yield "sparse-tick-highlighter", "highlighter", 18, 0, tick, False, 12
+    turned = [*tick[:7], (62, 19, 0.4), (31, 29, 0.3), (12, 47, 0.2), (17, 71, 0.2), (40, 76, 0.1)]
+    yield "sparse-turn-back", "pen", 3, 0, turned, False, 15
+    hooks = [(1.1, 0.9, 0.1), (0.2, -0.3, 0.12), *((x, y + 4, p) for x, y, p in tick), (182.4, -54.3, 0.1)]
+    yield "sparse-hooks", "pen", 4, 0, hooks, False, 15
+    yield "sparse-held", "pen", 4, 0, [tick[0]] * 3 + tick[:4] + [tick[4]] * 3 + tick[5:] + [tick[-1]] * 2, False, 15
+    yield "sparse-cut-both", "pen", 6, 3, hooks, False, 12
+    yield "sparse-two-points", "pen", 5, 0, [(0, 0, 0.1), (30, 12, 0.3)], False, 15
+    yield "sparse-three-points", "pen", 5, 0, [(0, 0, 0.1), (20, 3, 0.2), (31, 24, 0.05)], False, 15
+    # 没有 tip 的：Apple Pencil 写的按新的样子画，点稀不稀看点距；鼠标和手指写的（开头是 1）、断过开头的照旧
+    near = [(x / 4, y / 4, p) for x, y, p in full]
+    yield "unmarked-dense", "pen", 3, 0, near, False
+    yield "dense-highlighter", "highlighter", 18, 0, full, False, 4
+    yield "unmarked-web", "pen", 3, 0, tick, False
+    yield "unmarked-web-marker", "marker", 7.8, 0, tick, False
     yield "unmarked-shell", "pen", 5, 0, full, False
     yield "unmarked-mouse", "pen", 5, 0, [(x, y, 1 if i == 0 else p) for i, (x, y, p) in enumerate(full)], False
     yield "unmarked-cut-start", "pen", 5, 1, full, False

@@ -92,11 +92,12 @@ def radius(tool: str, width: float, pressure: float, tip: int = 0) -> float:
     return half * (PEN_FLOOR + (1 - PEN_FLOOR) * pen_force(pressure) ** PEN_GAMMA)
 
 
-# stroke.tip 的三位：起笔收尖、收笔收尖、粗细用新曲线
+# stroke.tip 的四位：起笔收尖、收笔收尖、粗细用新曲线（4）、采样稀
 TIP_START = 1
 TIP_END = 2
+TIP_SPARSE = 8
 PEN_TIP = 7
-SHELL_PRESSURE = 0.2
+SPARSE_GAP = 1.8
 
 
 def _stored(pressure: float) -> int:
@@ -116,7 +117,19 @@ def stroke_tip(points: Sequence[Tuple[float, float, float]], tool: str, cut: int
         return tip
     if cut & 1 or len(points) < 2 or _stored(points[0][2]) == 255 or _is_even(points, 0):
         return 0
-    return PEN_TIP if any(_stored(p[2]) >= SHELL_PRESSURE * 255 for p in points) else 0
+    return PEN_TIP
+
+
+def _is_sparse(points: Sequence[Tuple[float, float, float]], tip: int) -> bool:
+    """采样点是不是很稀，和 stroke.js 的 isSparse 相同。"""
+    if tip:
+        return bool(tip & TIP_SPARSE)
+    far = 0
+    for (ax, ay, _), (bx, by, _) in zip(points, points[1:]):
+        dx, dy = bx - ax, by - ay
+        if dx * dx + dy * dy > SPARSE_GAP * SPARSE_GAP:
+            far += 1
+    return far * 2 > len(points) - 1
 
 
 def ink_alpha(tool: str, color: str) -> float:
@@ -306,6 +319,153 @@ def _ink_path(raw: Path, dense: Tuple[float, float, float] | None = None) -> Pat
     return out
 
 
+# 采样稀的一笔怎么连成曲线，和 stroke.js 里「采样稀的笔画」那一节逐句对应，为什么这样做写在那边。
+SPARSE_LOOSE = 0.07
+SPARSE_NUDGE = 0.2
+SPARSE_CORNER = -0.6427876096865394
+HOOK = 0.6
+MOST_HOOK = 2
+HOOK_TURN = 0.3420201433256687
+SPARSE_STEPS = 100
+
+
+def _distance(a: Sequence[float], b: Sequence[float]) -> float:
+    return math.sqrt((b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1]))
+
+
+def _straightness(a: Sequence[float], b: Sequence[float], c: Sequence[float]) -> float:
+    px, py, qx, qy = b[0] - a[0], b[1] - a[1], c[0] - b[0], c[1] - b[1]
+    return (px * qx + py * qy) / (math.sqrt((px * px + py * py) * (qx * qx + qy * qy)) or 1.0)
+
+
+def _without_hook(raw: Path, w: float) -> Path:
+    most = min(HOOK * w, MOST_HOOK)
+    skip = 0
+    while len(raw) - skip > 3 and skip < 2:
+        a, b, c = raw[skip : skip + 3]
+        if _distance(a, b) >= most or _straightness(a, b, c) > HOOK_TURN:
+            break
+        skip += 1
+    if not skip:
+        return raw
+    x, y, _ = raw[skip]
+    return [(x, y, max(p[2] for p in raw[: skip + 1])), *raw[skip + 1 :]]
+
+
+def _sparse_path(given: Path, w: float, dense: Tuple[float, float, float] | None, ends: Tuple[bool, bool]) -> Path:
+    raw = [p for i, p in enumerate(given) if i == 0 or _distance(p, given[i - 1]) > 1e-6]
+    if ends[0]:
+        raw = _without_hook(raw, w)
+    if ends[1]:
+        raw = _without_hook(raw[::-1], w)[::-1]
+    n = len(raw)
+    if n < 2:
+        return raw
+    rs = [p[2] for p in raw]
+    at = [(x, y, _blend(rs, i, WEIGHT[:3])) for i, (x, y, _) in enumerate(raw)]
+    left = 0.0
+    for a, b in zip(at, at[1:]):
+        left += _distance(a, b)
+    gone = 0.0
+    out = [at[0]]
+    start = 0
+    while start + 1 < n:
+        to = start + 1
+        while to + 1 < n and _straightness(at[to - 1], at[to], at[to + 1]) > SPARSE_CORNER:
+            to += 1
+        place, bend, h = _relax(at[start : to + 1])
+        for i in range(len(place) - 1):
+            a, b, p, q = place[i], place[i + 1], bend[i], bend[i + 1]
+            d = _distance(at[start + i], at[start + i + 1])
+            k = h[i] * h[i] / 6
+            curl = 6 * k * (math.sqrt(p[0] * p[0] + p[1] * p[1]) + math.sqrt(q[0] * q[0] + q[1] * q[1]))
+            left -= d
+            gap = dense[2] if dense and (gone < dense[0] or left < dense[1]) else math.inf
+            gone += d
+            steps = 1
+            while steps < SPARSE_STEPS and (curl > BEND * steps * steps or curl > VEER * d * steps or d > gap * steps):
+                steps += 1
+            for j in range(1, steps + 1):
+                t = j / steps
+                u = 1 - t
+                pu = k * (u * u * u - u)
+                qt = k * (t * t * t - t)
+                out.append(
+                    (
+                        u * a[0] + t * b[0] + pu * p[0] + qt * q[0],
+                        u * a[1] + t * b[1] + pu * p[1] + qt * q[1],
+                        u * a[2] + t * b[2],
+                    )
+                )
+        start = to
+    return out
+
+
+def _relax(points: Path) -> Tuple[Path, List[Tuple[float, float]], List[float]]:
+    """平滑样条，和 stroke.js 的 relax 相同。"""
+    n = len(points)
+    d = [_distance(a, b) for a, b in zip(points, points[1:])]
+    h = [math.sqrt(v) * math.sqrt(math.sqrt(v)) for v in d]
+    m = n - 2
+    if m < 1:
+        return list(points), [(0.0, 0.0)] * n, h
+    near = [min(a, b) for a, b in zip(h, h[1:])]
+    loose = [0.0, *(SPARSE_LOOSE * v * v * v for v in near), 0.0]
+    one = [1 / h[i] for i in range(m)]
+    two = [-1 / h[i] - 1 / h[i + 1] for i in range(m)]
+    three = [1 / h[i + 1] for i in range(m)]
+    first: List[float] = []
+    second: List[float] = []
+    diagonal: List[float] = []
+    zs: List[Tuple[float, float]] = []
+    for i in range(m):
+        l2 = (three[i - 2] * one[i] * loose[i]) / diagonal[i - 2] if i > 1 else 0.0
+        l1 = 0.0
+        if i > 0:
+            beside = h[i] / 6 + two[i - 1] * one[i] * loose[i] + three[i - 1] * two[i] * loose[i + 1]
+            l1 = (beside - (l2 * diagonal[i - 2] * first[i - 1] if i > 1 else 0.0)) / diagonal[i - 1]
+        own = (h[i] + h[i + 1]) / 3
+        own += one[i] * one[i] * loose[i] + two[i] * two[i] * loose[i + 1] + three[i] * three[i] * loose[i + 2]
+        if i > 0:
+            own -= l1 * l1 * diagonal[i - 1]
+        if i > 1:
+            own -= l2 * l2 * diagonal[i - 2]
+        first.append(l1)
+        second.append(l2)
+        diagonal.append(own)
+        row = []
+        for k in (0, 1):
+            a, b, c = points[i][k], points[i + 1][k], points[i + 2][k]
+            v = (c - b) / h[i + 1] - (b - a) / h[i]
+            if i > 0:
+                v -= l1 * zs[i - 1][k]
+            if i > 1:
+                v -= l2 * zs[i - 2][k]
+            row.append(v)
+        zs.append((row[0], row[1]))
+    bend = [(0.0, 0.0)] * n
+    for i in range(m - 1, -1, -1):
+        row = []
+        for k in (0, 1):
+            v = zs[i][k] / diagonal[i]
+            if i + 1 < m:
+                v -= first[i + 1] * bend[i + 2][k]
+            if i + 2 < m:
+                v -= second[i + 2] * bend[i + 3][k]
+            row.append(v)
+        bend[i + 1] = (row[0], row[1])
+    place = [points[0]]
+    for i in range(1, m + 1):
+        (px, py), (qx, qy), (rx, ry) = bend[i - 1 : i + 2]
+        dx = -loose[i] * ((rx - qx) / h[i] - (qx - px) / h[i - 1])
+        dy = -loose[i] * ((ry - qy) / h[i] - (qy - py) / h[i - 1])
+        share = min(1.0, SPARSE_NUDGE * min(d[i - 1], d[i]) / (math.sqrt(dx * dx + dy * dy) or 1.0))
+        x, y, r = points[i]
+        place.append((x + dx * share, y + dy * share, r))
+    place.append(points[-1])
+    return place, bend, h
+
+
 def _taper(path: Path, w: float, start: bool, end: bool, whole: bool) -> Path:
     """起笔、收笔收尖，和 stroke.js 的 taper 相同。"""
     along = [0.0]
@@ -340,13 +500,20 @@ def outline_points(
 
 def pen_path(points: Sequence[Tuple[float, float, float]], tool: str, width: float, cut: int = 0, tip: int = 0) -> Path:
     """圆笔尖走过的路径 ``(x, y, 半径)``，和 stroke.js 的 penPath 相同。"""
+    sparse = _is_sparse(points, tip)
+    even = _is_even(points, tip)
     tip = stroke_tip(points, tool, cut, tip)
     w = max(width, 0.6)
     raw = _samples_of([(x, y, radius(tool, width, pr, tip)) for x, y, pr in points])
     start = bool(tip & TIP_START and not cut & 1)
     end = bool(tip & TIP_END and not cut & 2)
     dense = (START_TAPER * w if start else 0.0, END_TAPER * w if end else 0.0, TAPER_STEP * w) if tip else None
-    smooth = _even_path(raw) if _is_even(points, tip) else _ink_path(raw, dense)
+    if even:
+        smooth = _even_path(raw)
+    elif sparse:
+        smooth = _sparse_path(raw, w, dense, (not cut & 1, not cut & 2))
+    else:
+        smooth = _ink_path(raw, dense)
     if start or end:
         smooth = _taper(smooth, w, start, end, cut == 0)
     near = min(w / 10, MIN_SPACING)
@@ -602,15 +769,19 @@ def _cut_sweep(runs: List[List[Poly]], pts: Poly, reach: float) -> None:
             i += 1
 
 
-def sweep(points: Sequence[Tuple[float, float, float]], width: float, cut: int = 0) -> List[List[Poly]]:
+def sweep(
+    points: Sequence[Tuple[float, float, float]], width: float, cut: int = 0, tip: int = 0
+) -> List[List[Poly]]:
     """荧光笔的一笔：几层，每层是一串凸多边形。和 stroke.js 的 strokeSweep 一样。"""
     w = max(width, 0.6)
     one, even = drawn_shape(points)
     nib = _nib(width, even)
     raw = _samples_of([(x, y, 0.0) for x, y, _ in points])
     tol = w * (EVEN_TOLERANCE if even else SWEEP_TOLERANCE)
-    if _is_even(points, 0):
+    if _is_even(points, tip):
         pts: Poly = _bend([(x, y) for x, y, _ in _even_path(raw)], tol)
+    elif _is_sparse(points, tip):
+        pts = [(x, y) for x, y, _ in _sparse_path(raw, w, None, (not cut & 1, not cut & 2))]
     else:
         pts = [(x, y) for x, y, _ in _ink_path(raw)]
     pts = _thin_path(pts, tol)
@@ -634,7 +805,7 @@ def ink_paths(
     if tool != "highlighter":
         return [outline_path(points, tool, width, cut, tip)]
     paths = []
-    for run in sweep(points, width, cut):
+    for run in sweep(points, width, cut, tip):
         cmds: List[Tuple] = []
         for poly in run:
             cmds.append(("m", *poly[0]))

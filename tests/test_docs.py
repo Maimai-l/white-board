@@ -608,15 +608,16 @@ def test_the_pressure_curve_is_the_same_on_both_sides():
     )
 
     def constant(name):
-        m = re.search(rf"^const {name} = ([\d.]+);", src, re.M)
+        m = re.search(rf"^const {name} = (-?[\d.]+);", src, re.M)
         assert m, name
         return float(m.group(1))
 
     assert constant("PEN_KNEE") == inkpdf.PEN_KNEE
     assert constant("PEN_FLOOR") == inkpdf.PEN_FLOOR
     assert constant("PEN_GAMMA") == inkpdf.PEN_GAMMA
-    names = "PEN_LEAST PEN_GAIN PEN_MOST SHELL_PRESSURE START_NOISE MAX_NUDGE MIN_SPACING NIB_THICKNESS NIB_CORNER BEND VEER "
-    names += "MOST_STEPS START_TAPER END_TAPER START_TIP END_TIP TAPER_STEP TAP SHORT DOT"
+    names = "PEN_LEAST PEN_GAIN PEN_MOST SPARSE_GAP START_NOISE MAX_NUDGE MIN_SPACING NIB_THICKNESS NIB_CORNER BEND VEER "
+    names += "MOST_STEPS START_TAPER END_TAPER START_TIP END_TIP TAPER_STEP TAP SHORT DOT "
+    names += "TIP_SPARSE SPARSE_LOOSE SPARSE_NUDGE SPARSE_CORNER HOOK MOST_HOOK HOOK_TURN SPARSE_STEPS"
     for name in names.split():
         assert constant(name) == getattr(inkpdf, name), name
     # 平滑用的两张权重表

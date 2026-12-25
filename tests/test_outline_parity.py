@@ -29,7 +29,7 @@ CASES = SAMPLES["cases"]
 
 # samples.json 的校验值。只有添了新样例才改它；代码画得不一样了不要改这里，也不要重新生成样例，
 # 见 tests/fixtures/outlines/make.py 开头
-SAMPLES_SHA256 = "03ba9eca932cc78739dbbe3329cab8312afddfa6db6554fc3f09df65b461fdeb"
+SAMPLES_SHA256 = "1b2046071090ff641781742a815ba41c59bbba91c82b7fa7dc24e1a53d0a246c"
 
 # 从标准输入读一组笔画，逐条算出形状，结果写到标准输出
 OUTLINE_SCRIPT = """
@@ -62,7 +62,7 @@ def js_outlines(cases):
 def py_outline(case):
     """导出用的那一段代码算出来的形状。"""
     if case["tool"] == "highlighter":
-        return inkpdf.sweep(inkpdf.points_of(case), case["w"], case["cut"])
+        return inkpdf.sweep(inkpdf.points_of(case), case["w"], case["cut"], case.get("tip", 0))
     return inkpdf.outline_points(inkpdf.points_of(case), case["tool"], case["w"], case["cut"], case.get("tip", 0))
 
 
