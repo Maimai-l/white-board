@@ -7,9 +7,9 @@
 
 from __future__ import annotations
 
-from e2e.support import LIBRARY, IPAD_UA, gone, new_page, open_gallery, open_touch, wait_online
+from e2e.support import LIBRARY, IPAD_UA, arriving_late, gone, new_page, open_gallery, open_mac, open_touch, wait_online
 
-NATIVE = """
+NATIVE = arriving_late("""
   window.__perms = { manage: false, settings: false, clear: false, export: false };
   window.pywebview = { api: {
     info: async () => ({ native: true, version: '1.3.0', packaged: true, hostname: 'MacBook.local',
@@ -17,7 +17,7 @@ NATIVE = """
       remote_permissions: Object.assign({}, window.__perms), apps: [] }),
     set_remote_permission: async (name, on) => { window.__perms[name] = !!on; return Object.assign({}, window.__perms); },
   }};
-"""
+""")
 
 SECTION_TITLES = "() => [...document.querySelectorAll('.lib-settings .settings-title')].map((h) => h.textContent)"
 
@@ -93,3 +93,27 @@ def test_the_ipad_shell_can_switch_macs_from_library_settings(browser, server):
     open_gallery(ipad)
     ipad.click(f'{LIBRARY} .lib-nav:has-text("设置")')
     ipad.wait_for_selector('.lib-settings button:has-text("换一台 Mac")')
+
+
+INSETS = """() => {
+  const card = document.querySelector('.lib-settings .settings-card').getBoundingClientRect();
+  const parts = document.querySelectorAll('.lib-settings .device-list :is(.group-title, .device-icon svg, .device-go)');
+  return [...parts].map((node) => {
+    const text = document.createRange();
+    text.selectNodeContents(node);
+    const r = (node.matches('.group-title') ? text : node).getBoundingClientRect(); // 标题占满一行，量字
+    return [node.textContent || node.tagName, r.left - card.left, card.right - r.right];
+  });
+}"""
+
+
+def test_other_devices_keep_their_distance_from_the_edge_of_the_card(browser, server):
+    """用户 2026-12-25 截图：「其他设备」的标题和图标贴着卡片左边，「前往」压在右边框上。电脑上的浏览器里就是这一版。"""
+    page = open_mac(browser, server.port)
+    tablet = open_touch(browser, server.port, picker=True)
+    open_gallery(page)
+    page.click(f'{LIBRARY} .lib-nav:has-text("设置")')
+    page.wait_for_selector(".lib-settings .device-go")
+    close = [part for part in page.evaluate(INSETS) if part[1] < 10 or part[2] < 10]
+    assert not close, close
+    tablet.close()

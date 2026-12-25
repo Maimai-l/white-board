@@ -559,7 +559,7 @@ class App extends InkPad {
   /** 停下平移、缩放之后、换了白板、重新连上、开关白板库时，把自己在看的地方报给 Mac。 */
   bindDeviceViews() {
     this.devices = [];
-    this.deviceName = deviceName({ native: !!nativeApi(), role: this.role, ua: navigator.userAgent });
+    this.deviceName = this.nameDevice();
     this.reportViewSoon = debounce(() => this.reportView(), VIEW_REPORT_MS);
     this.on("view", this.reportViewSoon);
     this.on("meta", this.reportViewSoon);
@@ -590,6 +590,10 @@ class App extends InkPad {
       this.viewSent = null;
       this.reportViewSoon();
     });
+  }
+
+  nameDevice() {
+    return deviceName({ native: !!nativeApi(), role: this.role, ua: navigator.userAgent });
   }
 
   reportView() {
@@ -711,13 +715,27 @@ class App extends InkPad {
   async refreshNativeInfo() {
     const api = nativeApi();
     if (!api || !api.info) return;
+    this.joinWindow();
     try {
       const native = await api.info();
       this.ui.setInfo({ ...(this.ui.info || {}), ...native });
+      this.ui.refreshSettings();
     } catch (err) {
       // 取不到就不显示版本号
       reportError("app.refreshNativeInfo 取不到本地信息", { message: String(err) });
     }
+  }
+
+  /**
+   * 原来是 Mac 应用的窗口。pywebview 等整页载入完才给接口，那时界面多半已经建好了，建的时候只能当成
+   * 电脑上的浏览器：接口到了再认一次，不然顶栏没有「连接其他设备」，设置里没有权限和存储位置。
+   */
+  joinWindow() {
+    if (this.ui.native) return;
+    this.ui.setNative();
+    this.deviceName = this.nameDevice();
+    this.viewSent = null;
+    this.reportViewSoon();
   }
 
   /** 版本号等本地信息：pywebview 的接口注入得比页面脚本晚，到了再取一次。 */

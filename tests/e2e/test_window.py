@@ -9,10 +9,10 @@ Mac 应用打开页面时地址里带 ``window=inset``。这里像它一样打�
 
 from __future__ import annotations
 
-from e2e.support import LIBRARY, gone, new_board, new_page, open_gallery, wait_online
+from e2e.support import LIBRARY, arriving_late, gone, new_board, new_page, open_gallery, wait_online
 
 # 本地进程的接口：记下页面让它放大了几次窗口
-NATIVE = """
+NATIVE = arriving_late("""
   window.__zooms = 0;
   window.pywebview = { api: {
     info: async () => ({ native: true, version: '1.3.0', packaged: true, hostname: 'MacBook.local',
@@ -20,7 +20,7 @@ NATIVE = """
       remote_permissions: {}, apps: [] }),
     zoom_window: async () => { window.__zooms += 1; return true; },
   }};
-"""
+""")
 
 # 红绿灯的中心：离左边 20 起，三个 12 的按钮间隔 8；竖直在 52 高的顶栏中线上
 LIGHTS = [(26, 26), (46, 26), (66, 26)]

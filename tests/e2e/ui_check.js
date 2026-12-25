@@ -231,6 +231,18 @@
     }
   });
 
+  // 12. 卡片里的字和图标离卡片左右两边至少 EDGE 点（漏写一处内边距，标题和图标就贴在边上）。
+  //     按钮、输入框、标签这样的小块不算：它们自己就这么紧
+  const EDGE = 6;
+  for (const t of [...texts, ...shapes.filter((x) => !x.control)]) {
+    const card = frame(t.el);
+    if (!card || card.tagName === "BUTTON" || t.el.closest("button, input, select")) continue;
+    const c = card.getBoundingClientRect();
+    if (c.width < 200 || c.height < 40 || !inside(t.raw, c, 1)) continue;
+    const gap = Math.min(t.raw.left - c.left, c.right - t.raw.right);
+    if (gap < EDGE) say(`贴着卡片的边（${gap.toFixed(1)} 点）：${t.text ? `"${t.text}"` : name(t.el)} / ${name(card)}`);
+  }
+
   // 6. 看得清：字和底色的对比至少 2:1（停用的不算）。系统的次要文字（菜单右边的快捷键、边栏的数目）
   //    就是 2.2:1 左右，定 3:1 会把它们全报出来；比 2:1 还低的是颜色用错了。
   //    底色一层层往外找，半透明的叠起来；碰到图片、渐变就不判
