@@ -24,7 +24,7 @@ iPad 外壳是一个可选的 iPad 原生应用。它用 WKWebView 加载 Mac �
 
 数据来源：Safari 的数据取自白板录像 `20260927-181756.json`，原生的数据取自 InkProbe 的四份会话（`inkprobe-data` 分支上的 `20260924-*.zip`）。两者取自同一台 iPad。
 
-在同一份 Safari 输入上，Google Ink、ink-stroke-modeler、Xournal++、Krita 与当前实现的平滑算法画出的笔迹，在静态图和回放中都没有可辨别的差别。因此，书写质量受限于输入数据，而不是平滑算法。
+在同一份 Safari 输入上，Google Ink、ink-stroke-modeler、Xournal++、Krita 与当前实现的平滑算法画出的笔迹，在静态图和回放中都没有可辨别的差别。因此，采用成熟的平滑算法时，书写质量受限于输入数据。这一结论不适用于所有算法：1.3.3 和 1.3.4 的轮廓把 Safari 输入的采样点用直线相连。
 
 ### 1.2 原则
 
@@ -577,7 +577,7 @@ dns-sd -L "<服务名>" _whiteboard._tcp          # TXT 记录包含 host、port
 ### 10.2 基本要求
 
 - 在 WKWebView 上方添加一个透明的原生图层，只绘制正在书写的那一笔（包括预测部分）。抬笔后，这一笔交给网页正式绘制，原生图层清空。
-- 原生图层绘制的轮廓必须与网页 `stroke.js` 绘制的轮廓一致，否则抬笔时墨迹会发生位移。为此需要把 `stroke.js` 的轮廓计算移植到 Swift，并逐点比对。Python 一侧的 `whiteboard/inkpdf.py` 和 `tests/test_outline_parity.py` 已采用同样的方法。
+- 原生图层绘制的轮廓必须与网页 `stroke.js` 绘制的轮廓一致，否则抬笔时墨迹会发生位移。为此需要把 `stroke.js` 的轮廓计算移植到 Swift，并逐点比对。Python 一侧的 `whiteboard/freehand.py` 和 `tests/test_outline_parity.py` 已采用同样的方法。
 - 第二阶段的详细需求在启动时另行编写。
 
 ## 11. 不在本次范围内

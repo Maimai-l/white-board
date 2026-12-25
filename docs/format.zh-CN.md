@@ -277,7 +277,7 @@
 
 ## 笔画轮廓
 
-每条笔画是一块填充的形状，由笔画的采样点、线宽和压感算出。形状以苹果 PencilKit 的笔为准，`tools/pencilkit` 可以把两者并排画出来。
+每条笔画是一块填充的形状，由笔画的采样点、线宽和压感算出。圆笔尖由 [perfect-freehand](https://github.com/steveruizok/perfect-freehand) 绘制；荧光笔以苹果 PencilKit 的荧光笔为准，`tools/pencilkit` 可以把两者并排画出来。
 
 | 工具 | 笔尖 | 形状 |
 | --- | --- | --- |
@@ -286,13 +286,13 @@
 
 | 用途 | 实现 |
 | --- | --- |
-| 屏幕 | `packages/inksync/inksync/web/stroke.js` |
-| 导出 | `whiteboard/inkpdf.py`，供服务端的 `/api/export/{board_id}` 使用 |
+| 屏幕 | `packages/inksync/inksync/web/stroke.js`，调用 `web/vendor/perfect-freehand.js`（1.2.3，改动七处，列在文件开头） |
+| 导出 | `whiteboard/inkpdf.py`，调用 `whiteboard/freehand.py`（同一份代码的 Python 移植）；供服务端的 `/api/export/{board_id}` 使用 |
 
 两份实现必须生成完全相同的点。`tests/test_outline_parity.py` 将两者互相比对，并与 `tests/fixtures/outlines/samples.json` 中的样例比对。
 
 > **警告**
-> 修改 `stroke.js` 或 `inkpdf.py` 的轮廓代码之后，须运行 `tests/test_outline_parity.py`。
+> 修改 `stroke.js`、`inkpdf.py` 的轮廓代码或任何一份 perfect-freehand 之后，须运行 `tests/test_outline_parity.py`。轮廓有错误时在库中修正，两份同时修改，并用采样点稀疏的笔画（iPad Safari）和密集的笔画（iPad 外壳）与上一个版本比较。
 
 ### 工具属性
 
@@ -325,33 +325,33 @@ radius = half                                                马克笔
 
 该曲线按 iPad Safari 的实际读数设计：iPad Safari 报告的压感大致在 0.003～0.13 之间，而不是完整的 0～1。鼠标和手指没有压感读数，输入层将移动速度换算为压感值（`input.js` 的 `pressureFor`，`stroke.js` 的 `pressureForFactor`）。
 
-### 路径
+### 圆笔尖
 
-两种笔尖沿同一条路径移动，路径由保存的采样点得出（`pathOf`、`_path_of`）：
-
-1. 起笔处与第一个点的距离小于 `START_NOISE` 的点去掉。
-2. 除第一个和最后一个点外，每个点取自身和前后两点的加权平均（1:2:1），移动距离不超过 `MAX_NUDGE`。半径按同样的方法平均。
+perfect-freehand 平滑路径，并向两侧偏移得到轮廓。
 
 | 常数 | 值 | 说明 |
 | --- | --- | --- |
-| `START_NOISE` | 1 个世界单位 | 起笔处丢弃的长度。 |
-| `MAX_NUDGE` | 0.5 个世界单位 | 平滑时一个点最多移动的距离。 |
+| `START_NOISE` | 1 个世界单位 | 起笔处丢弃的长度。库的默认做法是使用线宽。 |
+| `OUTLINE_STREAMLINE` | 0.5 | 路径跟随采样点的紧密程度（`streamline`）。 |
+| `OUTLINE_SMOOTHING` | 0.15 | 轮廓点之间的最小距离，相对于线宽（`smoothing`）。使用库的默认值 0.5 时，急弯外侧会缺墨。 |
+| `INK_SCALE` | 10 | 调用前坐标乘以该值，调用后除以该值，因为库会忽略末端 3 个单位以内的轮廓点。 |
 
-### 圆笔尖
+形状识别画出的图形以 `streamline` 为 0 传入，转角超过约 45° 处补一个圆（`DRAWN_CORNER`，0.7），因此尖角保持不变。
 
-轮廓是以每个点的半径为半径的圆沿路径移动时覆盖的区域。
+`thinning` 取 1，传入的压感为半径除以线宽，因此库画出的半径与压感曲线的结果相同。
 
-- 一个点的圆在相邻点的圆之内，或者与相邻点的距离小于 `MIN_SPACING`（0.2 个世界单位，细笔为线宽的十分之一）时，去掉该点。
-- 每个点沿相邻两段的平均方向向两侧各偏移一个半径。
-- 路径转角超过 `TURN_STEP`（π/12），或者偏移后的点会往回走时，前后两段分别偏移：外侧补一段圆弧，内侧经过路径点本身。这样轮廓的每一部分绕向相同，按 nonzero 规则填充不会出现空洞。
-- 两端为半圆；`cut` 标出的一端为平口，见[切口端（cut）](#切口端cut)。
+两端为半圆；`cut` 标出的一端为平口，见[切口端（cut）](#切口端cut)。
 
 ### 扁笔尖
 
-荧光笔的笔尖是竖直的圆角矩形，不随笔的方位角转动。
+荧光笔的笔尖是竖直的圆角矩形，不随笔的方位角转动。路径由保存的采样点得出（`pathOf`、`_path_of`）：
+
+1. 起笔处与第一个点的距离小于 `START_NOISE` 的点去掉。
+2. 除第一个和最后一个点外，每个点取自身和前后两点的加权平均（1:2:1），移动距离不超过 `MAX_NUDGE`。
 
 | 常数 | 值 | 说明 |
 | --- | --- | --- |
+| `MAX_NUDGE` | 0.5 个世界单位 | 平滑时一个点最多移动的距离。 |
 | `NIB_THICKNESS` | 0.26 | 笔尖的宽，相对于 `w`。 |
 | `NIB_CORNER` | 0.07 | 圆角半径，相对于 `w`。 |
 | `SWEEP_TOLERANCE` | 1/250 | 抽稀后的路径与原路径的最大偏差，相对于 `w`。 |
