@@ -118,6 +118,7 @@ export const NO_LASSO = {
 export const NO_GROUPS = {
   missing: true,
   act: nothing,
+  choose: nothing,
   contextItems: none,
   grouping: () => "",
   hit: none,

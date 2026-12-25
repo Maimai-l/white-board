@@ -236,8 +236,13 @@ def test_a_locked_picture_is_like_print(browser, server):
     assert [one.get("lock") for one in agree((ipad, mac), picture, ring)] == [1, 1]
     was, page_was = ink_box(ipad, picture), view(ipad)
     tap(ipad, x, y)
-    finger_drag(ipad, (x, y), (x, y - 120))
-    until(ipad, lambda: view(ipad)[1] < page_was[1] - 60, 5000)
+    with Touches(ipad) as hand:
+        for i in range(13):
+            hand.send([(x, y - i * 10)])
+        ipad.wait_for_timeout(160)  # 松手前停一下，页面不接着滑：滑远了图片就出了屏幕
+        hand.send([])
+    ipad.wait_for_function("() => __t.viewStill()")
+    assert view(ipad)[1] < page_was[1] - 60, "没有翻页"
     assert ipad.locator(BAR).is_hidden()
     by = moved(page_was, view(ipad))
     wait_moved(ipad, picture, was, by)
