@@ -334,6 +334,38 @@ def test_dragging_a_corner_of_the_text_scales_the_letters(browser, server):
 
 
 @pytest.mark.webkit
+def test_text_the_pixel_eraser_passed_over_leaves_no_hole_in_ink_moved_under_it(browser, server):
+    """像素橡皮划过一个文字框（字擦不掉），再把先写的笔迹挪到字下面：笔迹不能被挖掉一道。"""
+
+    def red(y):
+        image = screen(mac, (420, round(y) - 30, 780, round(y) + 30))
+        return sum(1 for r, g, b in image.getdata() if r > 180 and g < 110 and b < 110)
+
+    mac, other = open_pages(browser, server.port)
+    mac.click(TOOL.format("马克笔"))
+    mac.click('#props [role="radio"][aria-label="红色"]')
+    mouse_path(mac, [(420, 590), (780, 590)], steps=20)
+    mac.click(TOOL.format("文字"))
+    mac.mouse.click(520, 250)
+    mac.wait_for_selector(EDITOR, state="visible")
+    mac.keyboard.type("i    i    i")
+    mac.keyboard.press("Escape")
+    other.wait_for_function("() => whiteboard.state.strokes.length === 2")
+    x0, y0, x1, y1 = text_box(mac)
+    y = (y0 + y1) / 2
+    pick_pixel_eraser(mac)
+    mouse_path(mac, [(x0 - 20, y), (x1 + 20, y)], steps=20)
+    full = red(590)
+    assert full > 1000
+    before = strokes(other)[0]["p"][1]
+    mac.click(TOOL.format("选择"))
+    mouse_path(mac, [(700, 590), (700, y)], steps=10)
+    other.wait_for_function("(was) => Math.abs(whiteboard.state.strokes[0].p[1] - was) > 100", arg=before)
+    mac.wait_for_function("() => !whiteboard.renderer.fullDirty && !whiteboard.renderer.dirty")
+    assert red(y) > full * 0.9, "除了字盖住的那一点，红线应该完整"
+
+
+@pytest.mark.webkit
 def test_dragging_a_side_of_the_text_only_changes_where_it_wraps(browser, server):
     line = "物体的加速度与所受合力成正比，与质量成反比"
     mac, other = with_text(browser, server, line, at=(500, 300))

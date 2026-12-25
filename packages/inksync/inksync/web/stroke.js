@@ -903,7 +903,7 @@ function nibNear(stroke, count, x0, y0, x1, y1) {
 }
 
 /**
- * 这一下橡皮有没有碰到这条笔画的墨迹。
+ * 这一下橡皮有没有碰到这条笔画的墨迹。橡皮擦不掉的（文字框）总是没有。
  *
  * 像素橡皮只有一种处理方式：记进遮罩。曾经按「橡皮半径是否不小于笔画半宽」
  * 分成「切断」和「啃」两种走法，那是错的——压感沿笔画变化，局部半宽跟着变，
@@ -915,6 +915,7 @@ function nibNear(stroke, count, x0, y0, x1, y1) {
  * 两段各自还带着自己的遮罩。
  */
 export function eraseKind(stroke, x0, y0, x1, y1, radius) {
+  if (!kindOf(stroke).erase) return null; // 擦不掉的不记：记了会把后来挪到它下面的笔迹挖掉一块
   const bbox = strokeBBox(stroke);
   if (Math.max(x0, x1) + radius < bbox.x0 || Math.min(x0, x1) - radius > bbox.x1) return null;
   if (Math.max(y0, y1) + radius < bbox.y0 || Math.min(y0, y1) - radius > bbox.y1) return null;

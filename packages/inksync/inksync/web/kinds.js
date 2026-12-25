@@ -76,7 +76,7 @@ register({
 
 register({
   tools: [TEXT_TOOL],
-  fields: ["m", "x", "fs", "lh", "b", "br", "aw"],
+  fields: ["x", "fs", "lh", "b", "br", "aw"],
   box: textBBox,
   draw: drawText,
   // 整体缩放：框和字一起变，分行不变（br 原样保留）

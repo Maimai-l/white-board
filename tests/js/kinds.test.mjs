@@ -6,7 +6,7 @@ import { test } from "node:test";
 
 import { COMMON, kindOf, register, sameExtras } from "../../packages/inksync/inksync/web/kinds.js";
 import { lassoPick, selectionBounds, transformStroke } from "../../packages/inksync/inksync/web/selection.js";
-import { strokeBBox, strokeHit } from "../../packages/inksync/inksync/web/stroke.js";
+import { eraseKind, strokeBBox, strokeHit } from "../../packages/inksync/inksync/web/stroke.js";
 import { plainStroke } from "../../packages/inksync/inksync/web/util.js";
 import { stamp } from "../stamp_kind.js";
 
@@ -34,8 +34,13 @@ test("the lasso takes a new kind by its box, and moving or resizing it moves its
   assert.equal(selectionBounds([{ ...STAMP }]).x1, 300);
 });
 
-test("the stroke eraser leaves a kind that has no eraser of its own", () => {
-  assert.equal(strokeHit({ ...STAMP }, 100, 150, 20), false);
+test("both erasers leave a kind that has no eraser of its own", () => {
+  for (const stroke of [{ ...STAMP }, { ...TEXT }]) {
+    const [x, y] = stroke.p;
+    assert.equal(strokeHit(stroke, x, y, 20), false);
+    assert.equal(eraseKind(stroke, x, y, x + 5, y, 20), null);
+  }
+  assert.equal(eraseKind({ ...INK }, 0, 0, 5, 0, 20), "bite");
 });
 
 test("a field every kind may carry is sent, compared and kept when the thing is resized", () => {
