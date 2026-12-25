@@ -236,6 +236,7 @@ def test_dragging_hundreds_of_strokes_does_not_trace_them_again_every_frame(brow
             __t.fire('pointermove', 550 + step * 8, 350, { pointerType });
             const until = performance.now() + 150;
             while (performance.now() < until);
+            await new Promise((ok) => setTimeout(ok)); // 到点的定时器先跑
           }
           changes += watch.takeRecords().length;
           watch.disconnect();
