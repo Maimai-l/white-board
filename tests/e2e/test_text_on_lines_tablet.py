@@ -386,3 +386,12 @@ def test_the_box_is_the_same_as_one_typed_on_the_mac(browser, server):
         found.append({key: value for key, value in box.items() if key in ("x", "fs", "lh", "p", "br", "b", "color")})
         page.context.close()
     assert found[0] == found[1]
+
+
+def test_the_letters_weigh_the_same_while_editing(pad):
+    """界面的字是 500，画布上画的是 400：iPad 上编辑时比存下来的粗、宽，点一下「完成」字就缩一下。
+
+    CI 机器的字体没有 500 这一档，截图看不出来，所以查样式。
+    """
+    tap_line(pad, 1)
+    assert pad.evaluate("() => getComputedStyle(document.activeElement).fontWeight") == "400"

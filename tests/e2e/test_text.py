@@ -954,3 +954,27 @@ def test_the_format_bar_never_covers_the_buttons_at_the_top_of_the_ipad(browser,
     ipad.wait_for_selector(EDITOR, state="visible")
     bar = ipad.locator(BAR).bounding_box()
     assert bar["y"] + bar["height"] <= 220
+
+
+@pytest.mark.webkit
+def test_the_caret_can_go_into_text_opened_again(browser, server):
+    """iPadOS 15 的光标进不了 user-select 是 none 的元素：以前改存下来的字，点得开、打不进去。
+
+    新的 WebKit 没有这条限制，在这里打字看不出来，所以查样式；真的打字在 iOS 15.5 的模拟器里试
+    （docs/agent/pitfalls/devices.zh-CN.md）。
+    """
+    page = open_touch(browser, server.port)
+    page.evaluate(
+        """() => __t.addStrokes([{
+          id: 'again', tool: 'text', x: 'plain bold', b: [6, 10], fs: 20, color: '#000000', w: 1,
+          p: [100, 100, 0, 400, 140, 0],
+        }])"""
+    )
+    page.click(TEXT_MAC)
+    x, y = page.evaluate("() => __t.toWindow(200, 118)")
+    page.mouse.dblclick(x, y)
+    page.wait_for_selector(EDITOR, state="visible")
+    styles = page.eval_on_selector_all(
+        f"{EDITOR}:not([hidden]) *", "(els) => els.map((el) => getComputedStyle(el).webkitUserSelect)"
+    )
+    assert len(styles) == 2 and set(styles) == {"text"}
