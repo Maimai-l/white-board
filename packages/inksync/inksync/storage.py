@@ -609,6 +609,9 @@ class FileStorage:
     （工作线程），用来放好使用者自己的文件，再用 ``save(元数据)`` 写回补充过的元数据，例如换成新 id 的
     图片层地址。``save`` 抛出异常时要把放好的文件删掉。钩子抛出异常时，另存的那份保持原来的元数据。
 
+    ``unpack(文件内容)`` 在读出、导入一块白板的文件时调用（工作线程），取走跟着文件一起来的东西（白板应用的
+    图片文件）并从内容里去掉。它抛 OSError 时，这块白板按读不出来处理，文件不会被改写。
+
     打开时独占整个目录，别的进程占着时最多等 ``lock_wait`` 秒，仍然占着就抛
     :class:`dirlock.StorageBusyError`；:meth:`close` 或对象回收时放开。
     """
@@ -619,6 +622,7 @@ class FileStorage:
         convert_meta: Optional[ConvertMeta] = None,
         allow_src: Callable[[str], bool] = models.default_allow_src,
         convert_copy: Optional[ConvertCopy] = None,
+        unpack: Callable[[Dict[str, Any]], None] = lambda payload: None,
         lock_wait: float = dirlock.LOCK_WAIT,
     ):
         self.root = Path(root).expanduser()
@@ -628,6 +632,7 @@ class FileStorage:
         weakref.finalize(self, self._lock.drop)
         self.convert_meta = convert_meta
         self.convert_copy = convert_copy
+        self.unpack = unpack
         self.allow_src = allow_src
         self.kv = KeyValue(self.root / "space.json")
         # 1.0.x 的 index.json，交给使用者迁移；使用者迁移完把它改名，在那之前每次打开都给出来
@@ -1052,6 +1057,8 @@ class FileStorage:
             stat, data = _read_whole(path)
             stamp = _Stamp.of(stat, data)
             payload, raw = self._open(data)
+            marks = _marks_in(raw, payload)
+            self.unpack(payload)
         except FileNotFoundError as exc:
             if gone is None and (known is None or not self._mtimes.get(board_id)):
                 return Loaded(fallback, [], None), None, None
@@ -1065,7 +1072,7 @@ class FileStorage:
             problem = {"reason": "corrupt", "detail": str(exc)}
         else:
             result = self._decode(board_id, payload)
-            result.marks = _marks_in(raw, payload)
+            result.marks = marks
             return result, stamp, stat.st_mtime
         return Loaded(fallback, [], problem), stamp, None
 
@@ -1668,6 +1675,7 @@ class FileStorage:
             raise BoardFileError("文件已损坏，读不出来") from exc
         raw_meta = payload.get("meta") if isinstance(payload.get("meta"), dict) else {}
         old_id = raw_meta.get("id") if isinstance(raw_meta.get("id"), str) else path.stem
+        self.unpack(payload)
         meta = self._adopt(payload, raw_meta, board_id)
         return meta, self._replace(board_id, _Draft(payload, (), ())), raw_meta, old_id
 

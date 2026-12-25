@@ -80,7 +80,8 @@ def paint_strokes(
     白板坐标 ``(x, y)`` 落在画布的 ``((x - ox) * scale, (y - oy) * scale)``；
     画布之外的部分直接裁掉。笔画之间的先后、半透明叠加和 PDF 导出里一样。
     """
-    strokes = [stroke for stroke in contentkinds.without_unknown(strokes) if inkpdf.points_of(stroke)]
+    known = contentkinds.without_unknown(contentkinds.layered(strokes))
+    strokes = [stroke for stroke in known if inkpdf.points_of(stroke)]
     # 荧光笔要和底下的画面混色，墨迹单独画成一张图之后就看不到底下了，所以挨着的、同一种颜色的荧光笔
     # 自成一组，一组一组地叠
     for marker, group in _groups(strokes):

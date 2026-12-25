@@ -2,6 +2,7 @@
 
 * ``thumbs/<board_id>.png``：Mac 端选择白板用的缩略图；
 * ``docs/<board_id>.<扩展名>``：文档板的原件（PDF / 图片），原样保存、只读不改；
+* ``docs/picture-<名字>.<扩展名>``：贴在白板上的图片（``picturefiles``）；
 * 文件夹名单、排序和当前白板：存在 ``space.json``（``FileStorage.kv``）；
 * 至少有一块还在用的白板：白板应用总要显示一块，当前白板不能在回收站里
   （``meta.data.trashed``），一块还在用的都没有时新建一块空白板。
@@ -31,6 +32,7 @@ from inksync.storage import (  # noqa: F401 - 白板应用和测试沿用这些�
 )
 
 from . import contentkinds, models  # noqa: F401 - 打开白板之前要把各种内容都登记好
+from .picturefiles import PictureFiles
 
 log = logging.getLogger(__name__)
 
@@ -63,7 +65,13 @@ class BoardStore:
         self.docs_dir = root / "docs"
         self.thumbs_dir.mkdir(parents=True, exist_ok=True)
         self.docs_dir.mkdir(parents=True, exist_ok=True)
-        self.core = FileStorage(root, convert_meta=models.convert_v1_meta, convert_copy=self._own_original)
+        self.pictures = PictureFiles(self.docs_dir)
+        self.core = FileStorage(
+            root,
+            convert_meta=models.convert_v1_meta,
+            convert_copy=self._own_original,
+            unpack=self.pictures.unpack,
+        )
         for folder in (self.thumbs_dir, self.docs_dir):
             tempfiles.clear(folder)
         self.boards_dir = self.core.boards_dir

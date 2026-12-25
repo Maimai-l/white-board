@@ -360,9 +360,8 @@ class _PdfBuilder:
         inkpdf.add_resources(self.writer, resources, ink)
         content = ink.content
         if image is not None:
-            objects = DictionaryObject()
+            objects = resources.setdefault(NameObject("/XObject"), DictionaryObject())  # 贴在上面的图片也在里面
             objects[NameObject("/WBimg")] = self._image(image)
-            resources[NameObject("/XObject")] = objects
             content = b"q %s 0 0 %s 0 0 cm /WBimg Do Q\n" % (inkpdf._num(width), inkpdf._num(height)) + content
         page[NameObject("/Resources")] = resources
         stream = StreamObject()
@@ -462,7 +461,9 @@ def _doc_pdf(meta, strokes, pages, indices, path: Path) -> bytes:
     def blank_page(index: int, page_strokes) -> bytes:
         page = pages[index]
         builder = _PdfBuilder()
-        builder.add_page(page["paper"][0], page["paper"][1], _blank_doc_page(meta, page, page_strokes))
+        ink = _blank_doc_page(meta, page, page_strokes)
+        # 图片由 docs.export_pdf 放进整份 PDF 里：在这里放的话，每张空白页各带一份
+        builder.add_page(page["paper"][0], page["paper"][1], ink._replace(objects=()))
         return builder.data()
 
     with tempfile.TemporaryDirectory(prefix="whiteboard-export-") as folder:

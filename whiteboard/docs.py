@@ -26,7 +26,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence, Set, Tuple
 
-from . import annots, docproc, inkpdf, inkraster, pagecontent, pdfcopy, pdfpages
+from . import annots, docproc, inkpdf, inkraster, pagecontent, pdfcopy, pdfpages, picturepdf
 from .docworker import SCAN_WIDTH, DocError, scan_text_size
 
 log = logging.getLogger(__name__)
@@ -362,8 +362,13 @@ def export_pdf(
 
     inked = set()
     for index, page in enumerate(writer.pages):
-        if index >= len(boxes) or sources[index] is None:
-            continue  # 空白页的墨迹在 blank_page 里已经画好
+        if index >= len(boxes):
+            continue
+        if sources[index] is None:  # 空白页的墨迹在 blank_page 里已经画好，只差图片
+            pasted = picturepdf.objects_of(groups[index])
+            if pasted:
+                inkpdf.add_resources(writer, page["/Resources"].get_object(), inkpdf.Ink(b"", set(), [], pasted))
+            continue
         box, repaired = inkpdf.page_box(page)
         if repaired:  # 照原样写出去，别的阅读器里这一页可能是空的；写成屏幕上看到的那一块
             page[NameObject("/MediaBox")] = RectangleObject(box)
