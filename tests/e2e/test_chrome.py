@@ -10,6 +10,7 @@ from PIL import Image
 from e2e.more import more_items
 from e2e.support import (
     IPAD_UA,
+    arriving_late,
     as_native,
     draw,
     enable_pk_picker,
@@ -31,14 +32,14 @@ from e2e.support import (
 ZOOM_TEXT = "() => document.querySelector('#zoombar .zoom-val').textContent"
 
 # 本地进程的接口，多给一份地址：连接其他设备的二维码要用
-NATIVE_WITH_URL = """
+NATIVE_WITH_URL = arriving_late("""
   window.pywebview = { api: {
     info: async () => ({ native: true, version: '1.3.0', packaged: true, hostname: 'MacBook.local',
       port: Number(location.port), urls: [location.origin + '/'], data_dir: '/Users/me/Documents/白板',
       remote_permissions: { manage: true, settings: false, clear: false, export: true }, apps: [] }),
     set_remote_permission: async () => ({}),
   }};
-"""
+""")
 
 
 def native_mac(browser, port):
