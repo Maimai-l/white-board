@@ -59,6 +59,10 @@
   取中位数也会误报（2026-12-23，五次的中位数 133 ms，本机不到 1 ms）。
 - **`net.js` 会接住 `onMessage` 里的异常**：在 node 里跑页面代码时，页面抛了错测试照样往下走，要自己记下来再报
   （`tests/fault/page_device.mjs` 的 `wrong`）。
+- **跳过的测试退出码也是 0**：CI 里浏览器测试和 bug 重放跑在 Playwright 的 Python 镜像里，那里 PATH 上没有 node，
+  用 node 的测试全部跳过，重放报成「放过」。要 node 的测试用 `tests/node_here.py` 的 `node_path()`（没有就用 Playwright 自带的）；
+  有测试跳过的重放现在算「坏了」。
+- **`tests/fault/` 的步骤里只有 `burst` 的先后由服务端定**，同一串步骤有时抓得住、有时抓不住；固定的步骤写成一台一台 `send`。
 - **服务端和页面各有一道的修复，只撤掉一道时端到端测试还是绿的**：重放要撤掉两边共用的那一步，或者用不带页面的测试
   （`tools/replays/offline-ink-wrong-page*.py`）。
 - **测试里提交的反馈不会真的发到 GitHub**：`tests/conftest.py` 把 `WHITEBOARD_GH` 设成空串，当作没装 `gh`。要测发送用
@@ -71,3 +75,9 @@
   真的 WKWebView（macOS 14.5）连一次本机请求之后都拒绝：和拷贝有关的要在测试 Mac 的真窗口里试。
 - **在截图上量字用 `screen.py` 的 `is_letter`，比高矮只比大写字母。** CI 的字体和本地不一样：细笔画是浅灰、小字的竖笔画带彩色边，
   只认黑的会把一个「字」数成两行、把 8 像素高的 H 量成 1；g 往下伸多长也随字体变。改这类测试前，先拿 CI 的失败截图验证量法。
+- **重连、回执的先后用 `tests/e2e/wire.py` 摆**：它拦住页面的 WebSocket，某一种消息先攒着，测试说放才放。它只在测试等页面时转发，
+  等条件要用 `wait_for_function` 这类。「这一帧还没画」用 `test_reconnect.py` 的 `FREEZE` 换掉 `requestAnimationFrame`，
+  这时 `wait_for_function` 要给 `polling`，默认按帧等会一直等下去。
+- **`poll_page` 等不到时返回 None，不报错**：前面要写 `assert`，不然条件没成立也往下走。
+- **PDF 里的字和打出来的字比高矮，要给字体留余地**：界面字体随机器变，大写 H 是字号的 0.65 到 0.73 倍。
+  本机用 `FONTCONFIG_FILE` 指到一份换成 FreeSerif 的配置再跑一遍，就知道会不会误报。

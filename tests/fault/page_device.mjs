@@ -103,6 +103,16 @@ class Device {
     this.pad.undo();
   }
 
+  /** 只用 net.js 的宿主：不说写在哪块、照着哪一版写的，由 net 自己填。 */
+  sendPlain(op) {
+    this.net.sendOp(op);
+  }
+
+  /** 正要重新取整块：pad.js 的 resync 就是这样忘掉 epoch 的。 */
+  forgetEpoch() {
+    this.net.epoch = null;
+  }
+
   look() {
     if (this.wrong) throw this.wrong;
     const { meta, strokes } = this.pad.snapshot();

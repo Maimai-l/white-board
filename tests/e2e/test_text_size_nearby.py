@@ -19,6 +19,16 @@ NOTE = (72, 360, 7, "Height")
 SIZE = (595, 842)
 
 
+def as_tall(height):
+    """和 ``height`` 一样高，容得下字体不同。
+
+    打的字用界面字体，PDF 里是 Helvetica：同一个字号，大写字母的高矮随字体变。没有别的字体时退到 FreeSerif，
+    H 只有字号的 0.65 倍上下，Helvetica 是 0.72，差将近一成；再加上小字只有 8 个像素高，截图上差一两个像素。
+    要认出来的错是「用了整页的字号 12」：标题（30）会矮六成，小字（7）会高七成（13 比 8 个像素），离两成都很远。
+    """
+    return pytest.approx(height, rel=0.2, abs=2)
+
+
 def paper_pdf(marks, extra="", place=lambda x, y: (1, 0, 0, 1, x, SIZE[1] - y), scaled=False):
     """一页 PDF。``scaled``：字号写在变换里（``1 Tf`` 加放大的 ``Tm``），Word 和很多表单这样写。"""
     ops = ["BT"]
@@ -94,7 +104,7 @@ def test_text_typed_beside_other_text_is_as_tall(browser, server, mark):
     mac = open_mac(browser, server.port)
     open_paper(mac)
     typed, beside = type_beside(mac, mark, at=330 if mark is BODY[3] else 260)
-    assert typed == pytest.approx(beside, rel=0.08, abs=1.5)
+    assert typed == as_tall(beside)
 
 
 def test_just_below_a_line_follows_it_and_far_from_text_follows_the_page(browser, server):
@@ -107,7 +117,7 @@ def test_just_below_a_line_follows_it_and_far_from_text_follows_the_page(browser
     mac.keyboard.type("H")
     title = tall(mac, 60, x + 0.7 * size, y, size)  # 只有大写的 H
     below = ink_box(mac, (*window(mac, x + 15, y + 0.35 * size), *window(mac, x + 60, y + 2 * size)), is_letter)
-    assert below[3] - below[1] == pytest.approx(title, rel=0.12, abs=2)
+    assert below[3] - below[1] == as_tall(title)
     mac.keyboard.press("Escape")
     mac.keyboard.press("Escape")
 
@@ -115,7 +125,7 @@ def test_just_below_a_line_follows_it_and_far_from_text_follows_the_page(browser
     mac.wait_for_selector(EDITOR, state="visible")
     mac.keyboard.type("Height")
     far = ink_box(mac, (*window(mac, 298, 405), *window(mac, 308, 435)), is_letter)  # 只量 H
-    assert far[3] - far[1] == pytest.approx(tall(mac, 70, 80, BODY[0][1], 12), rel=0.1, abs=1.5)
+    assert far[3] - far[1] == as_tall(tall(mac, 70, 80, BODY[0][1], 12))
 
 
 def sideways(x, y):
@@ -135,7 +145,7 @@ def test_turned_and_cropped_pages(browser, server, kind):
     open_paper(mac, data)
     for mark in (TITLE, NOTE):
         typed, beside = type_beside(mac, mark)
-        assert typed == pytest.approx(beside, rel=0.08, abs=1.5)
+        assert typed == as_tall(beside)
 
 
 def test_a_click_before_the_page_is_read_still_ends_up_with_the_right_size(browser, server):
@@ -154,8 +164,8 @@ def test_a_click_before_the_page_is_read_still_ends_up_with_the_right_size(brows
     mac.wait_for_function("() => __t.nearbyTextKnown()")
     assert mac.locator(EDITOR).bounding_box()["height"] > 2 * small
     mac.keyboard.type("Height")
-    typed, beside = tall(mac, 258, 258 + 5 * size, y, size), tall(mac, 60, 60 + 5 * size, y, size)
-    assert typed == pytest.approx(beside, rel=0.08, abs=1.5)
+    typed, beside = tall(mac, 258, 260 + 0.7 * size, y, size), tall(mac, x - 2, x + 0.7 * size, y, size)  # 只量 H
+    assert typed == as_tall(beside)
 
 
 def test_a_size_the_user_picked_and_the_box_above_come_first(browser, server):

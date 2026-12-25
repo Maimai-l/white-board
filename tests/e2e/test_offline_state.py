@@ -16,6 +16,7 @@ from e2e.support import (
     go_online,
     gone,
     new_board,
+    open_gallery,
     open_mac,
     pick_pixel_eraser,
     poll_page,
@@ -25,6 +26,7 @@ from e2e.support import (
 )
 from e2e.test_doc_pages import drop_pdf, page_point
 from e2e.test_embed import CACHED_STROKES
+from e2e.test_gallery import rename_from_menu
 from e2e.test_lasso import LASSO_MAC, OUTLINE, mouse_drag, ring
 
 LINE = [(400, 300), (440, 330), (480, 300), (520, 330), (560, 300)]
@@ -77,6 +79,21 @@ def test_the_background_changed_offline_does_not_stop_the_board_from_syncing(two
     draw(here, [(700, 300), (760, 330)])
     wait_strokes(there, 3)
     assert here.evaluate("() => __t.board()") == there.evaluate("() => __t.board()")
+
+
+def test_a_name_changed_in_the_library_while_offline_shows_after_reconnecting(two):
+    """断线期间，别处先换了背景，又在白板库里改名：连上以后这台显示新名字，不是换背景那时的旧名字。"""
+    here, there = two
+    go_offline(here)
+    choose_background(there, "横线")
+    wait_delivered(there)
+    open_gallery(there)
+    rename_from_menu(there, there.evaluate("() => __t.board().id"), "线性代数")
+    there.wait_for_function("() => __t.boards()[0].name === '线性代数'")
+    go_online(here)
+    here.wait_for_function("() => __t.board().background === 'lines'")
+    here.bring_to_front()
+    here.wait_for_function("() => document.querySelector('#topbar .topbar-name').innerText === '线性代数'")
 
 
 def test_ink_erased_undone_and_moved_offline_stays_where_it_was_put(two):
@@ -223,7 +240,7 @@ def test_a_stroke_lost_while_the_pen_was_down_is_there_after_a_refresh(two):
     here.wait_for_function("(id) => __t.board().id === id", arg=board)
     draw(there, OTHER)
     wait_strokes(here, 1)
-    poll_page(here, f"async (id) => await ({CACHED_STROKES})(id) === 1", board)
+    assert poll_page(here, f"async (id) => await ({CACHED_STROKES})(id) === 1", board, timeout=15_000)
     here.reload()
     wait_online(here)
     wait_strokes(here, 2)

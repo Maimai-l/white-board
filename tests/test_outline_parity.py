@@ -13,12 +13,12 @@ from __future__ import annotations
 
 import hashlib
 import json
-import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
+from tests.node_here import node_path
 from whiteboard import inkpdf
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -43,7 +43,7 @@ process.stdout.write(JSON.stringify(out));
 
 
 def js_outlines(cases):
-    node = shutil.which("node")
+    node = node_path()
     if node is None:
         pytest.skip("没有 node")
     done = subprocess.run(

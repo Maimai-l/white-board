@@ -137,6 +137,21 @@ def test_highlighting_on_dark_paper(browser, server):
     assert near(writing, after), (writing, after)
 
 
+def test_highlighting_a_white_page_on_dark_paper(sheet):
+    """深色纸的白板上放着一份白底的文件：涂在文件上，要和浅色纸一样看得见，不能照深色纸的混法变没了。"""
+    mac, at = sheet
+    mac.evaluate("() => __t.setPaper('#1c1c1e')")
+    pick(mac, "荧光笔")
+    stroke(mac, [at(150, 250), at(480, 250)])
+    wait_strokes(mac, 1)
+    pick(mac, "钢笔")
+    mac.mouse.move(*at(700, 560))
+    image = on_screen(mac, at)
+    page, marked = image.getpixel((220, 150)), image.getpixel((220, 250))
+    assert min(page) > 235, page  # 文件本身还是白的
+    assert marked[0] > 200 and marked[2] < 130, f"涂的看不见：{marked}"
+
+
 def away(x, y, corners):
     """离折线多远。"""
     best = math.inf

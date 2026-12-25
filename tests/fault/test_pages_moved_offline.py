@@ -132,6 +132,22 @@ def test_ink_on_a_page_that_was_deleted_is_kept(tmp_path):
     run(scenario())
 
 
+def test_ink_on_a_last_page_that_was_deleted_goes_to_the_page_before(tmp_path):
+    """删掉的是最后一页，后面没有页来接替：写在上面的挪到前一页的同一个位置，不能落到画布外面，谁也看不到。"""
+
+    async def scenario():
+        desk = await Desk(tmp_path).start()
+        await desk.change("insert-after", 1)
+        desk.epoch = (await desk.open()).ws.heard[-1]["epoch"]  # 看到了三页之后才断线
+        await desk.change("delete", 2)
+        await desk.send(ink.add(on_page("gone", 2, 3)))
+        assert desk.pages() == [[], ["gone"]]
+        assert desk.stroke("gone")["p"] == on_page("gone", 1)["p"]
+        await desk.hub.core.stop()
+
+    run(scenario())
+
+
 def test_ink_written_after_seeing_the_new_pages_is_left_alone(tmp_path):
     async def scenario():
         desk = await Desk(tmp_path).start()

@@ -4,7 +4,7 @@
 （``FILE`` 里的 ``OLD`` 换成 ``NEW``），跑当初为它写的测试（``TESTS``），测试必须失败。
 测试照样通过的就是「放过去了」：那个测试已经保护不了这个修复，要改测试。
 
-只有测试真的失败了（pytest 退出码 1）才算「抓住」。收集出错、写的测试找不到、被中断、超时这些，
+只有测试真的失败了（pytest 退出码 1）才算「抓住」。收集出错、写的测试找不到、被中断、超时、跳过这些，
 测试根本没跑成，什么也说明不了：算「坏了」，要修这条重放。代码对不上的算「过时」。
 
 用法::
@@ -99,7 +99,7 @@ def run(replay: Replay) -> str:
         path.write_text(original.replace(replay.old, replay.new), encoding="utf-8")
         # 不加 -x：写了几个测试文件时，加了它收集出错也会以 1 退出，和测试失败分不开
         done = subprocess.run(
-            [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *replay.tests],
+            [sys.executable, "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider", *replay.tests],
             cwd=ROOT,
             capture_output=True,
             text=True,
@@ -114,6 +114,10 @@ def run(replay: Replay) -> str:
     finally:
         path.write_text(original, encoding="utf-8")
     verdict = verdict_of(done.returncode)
+    skipped = re.search(r"\b\d+ skipped\b", done.stdout)
+    if verdict == "放过" and skipped:  # 缺 node 这类东西时跳过的，退出码也是 0
+        explain(replay, "有测试跳过了，没有跑", done.stdout)
+        return "坏了"
     if verdict == "坏了":
         reason = NOT_RUN.get(done.returncode, "意外退出")
         explain(replay, f"{reason}（pytest 退出码 {done.returncode}）", done.stdout + done.stderr)

@@ -347,6 +347,32 @@ def test_a_moved_stroke_only_kept_in_the_copy_is_not_overwritten(tmp_path):
     asyncio.run(main())
 
 
+def test_a_version_the_other_computer_already_kept_is_not_stored_again(tmp_path):
+    """两台同时写：``one`` 存盘时发现文件换成了 ``two`` 写的，另存了一块，再写自己的。两个文件都同步到 ``two`` 之后，
+    ``two`` 要知道自己写的已经留好了，不能再另存一块：白板库里一共两块，不是三块。"""
+
+    async def main():
+        one, two = await pair(tmp_path)
+        await two.draw("y1")
+        await two.hub.flush()
+        await one.draw("x1")
+        one.receive(two.file)
+        await one.hub.flush()
+        everything = (["s1", "s2", "s3", "x1"], [["s1", "s2", "s3", "y1"]])
+        assert one.boards() == everything
+        for path in one.path.parent.glob("*.wbz"):
+            if path != one.path:
+                (two.path.parent / path.name).write_bytes(path.read_bytes())
+        two.receive(one.file)
+        for _ in range(3):
+            await two.look()
+        await two.stop()
+        assert two.boards() == everything
+        await one.stop()
+
+    asyncio.run(main())
+
+
 # ------------------------------------------------------------ 随机
 
 
