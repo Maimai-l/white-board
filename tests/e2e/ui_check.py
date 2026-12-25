@@ -147,7 +147,11 @@ def look(page, label, shoot=True):
 
 
 def still(page):
-    """等画面停下来。打开菜单之前也用：旁边的条还在展开时，菜单的位置差半个到一个点。"""
+    """等画面停下来。打开菜单之前也用：旁边的条还在展开时，菜单的位置差半个到一个点。
+
+    先过两帧再看：刚做的事要到下一帧才动起来（滚动时的滑条、卡片挪位置），马上看会以为已经停了。
+    """
+    page.evaluate(FRAMES)
     page.wait_for_function(STOPPED, timeout=5000)
     page.evaluate(FRAMES)
 

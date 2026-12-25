@@ -534,6 +534,7 @@ def test_ipad_library_with_hard_content(browser, make_server, size_name):
         page.fill(".board-search", "")
     go("recent")
 
+    still(page)  # 边栏收起、卡片挪位置时取的坐标，会让菜单差一个点
     board = page.locator(".board-card").first.bounding_box()
     finger_hold(page, board["x"] + 60, board["y"] + 60, 700)
     page.wait_for_selector(".menu")
