@@ -201,10 +201,23 @@ def test_a_stroke_ends_in_a_point_after_the_pen_lifts(browser, server):
     at = lambda x: int(2 * (x - 100))  # noqa: E731
     near_end = statistics.mean(writing[at(end - 12) : at(end - 6)])
     assert near_end == pytest.approx(statistics.median(writing[at(300) : at(400)]), rel=0.05)
-    assert statistics.mean(done[at(end - 6) : at(end - 3)]) < 0.75 * middle  # 收笔细
+    assert 0.66 * middle < statistics.mean(done[at(end - 5) : at(end - 1)]) < 0.8 * middle  # 收笔细，但头是钝的
     assert statistics.mean(done[at(154) : at(157)]) < 0.92 * middle  # 起笔也细一点
     kept = at(end - 45)
     assert max(abs(a - b) for a, b in zip(writing[:kept], done[:kept])) < 0.3
+
+
+@pytest.mark.webkit
+def test_a_stroke_that_fades_does_not_end_in_a_thorn(browser, server):
+    """抬笔时手本来就越来越轻：收尖不能和它乘在一起，两头剩下半个多笔宽，像 PencilKit 那样是钝的。"""
+    page = open_page(browser, server)
+    fade = [0.02 + (FULL - 0.02) * i / 15 for i in range(15)]
+    end = write(page, [*fade, *[FULL] * 70, *reversed(fade)])
+    wait_strokes(page, 1)
+    done = thickness(page, 140, end + 10)
+    middle = statistics.median(done)
+    for name, ink in (("起笔", done[24:32]), ("收笔", done[-28:-20])):
+        assert 0.55 * middle < statistics.mean(ink) < 0.8 * middle, (name, statistics.mean(ink), middle)
 
 
 @pytest.mark.webkit
@@ -219,7 +232,7 @@ def test_the_other_screen_sees_the_point_only_after_the_lift(browser, server):
     page.evaluate("(p) => __t.fire('pointerup', p[0], p[1], { pointerId: 9, pressure: 0 })", [end, Y])
     wait_strokes(other, 1)
     done = thickness(other, 300, end)
-    assert statistics.mean(done[-12:-6]) < 0.75 * statistics.median(done)
+    assert statistics.mean(done[-10:-2]) < 0.8 * statistics.median(done)
 
 
 @pytest.mark.webkit

@@ -17,8 +17,8 @@ extension Outline {
     static let mostSteps = 8
     static let startTaper = 1.5
     static let endTaper = 2.4
-    static let startTip = 0.65
-    static let endTip = 0.5
+    static let startTip = 0.6
+    static let endTip = 0.65
     static let taperStep = 0.4
     static let tap = 1.5
     static let short = 4.0
@@ -114,18 +114,22 @@ extension Outline {
         return out
     }
 
-    /// 起笔、收笔收尖。
+    /// 起笔、收笔收尖：收到线宽的 startTip、endTip 倍，本来就没有这么粗的不再收。
     static func taper(_ path: [Knot], _ w: Double, start: Bool, end: Bool, whole: Bool) -> [Knot] {
         var along = [0.0]
         for i in 1..<max(1, path.count) { along.append(along[i - 1] + length(path[i].at - path[i - 1].at)) }
         let total = along[along.count - 1], full = whole ? max(0, min(1, (total / w - tap) / (short - tap))) : 1
         let least = w / 2 * dot * (1 - full)
-        func ease(_ from: Double, _ x: Double) -> Double { x >= 1 ? 1 : from + (1 - from) * x * (2 - x) }
+        func ease(_ tip: Double, _ r: Double, _ x: Double) -> Double {
+            let thinnest = tip * w / 2
+            return x >= 1 || r <= thinnest ? r : thinnest + (r - thinnest) * x * (2 - x)
+        }
         return path.indices.map { i in
-            var keep = 1.0
-            if start { keep = ease(startTip, along[i] / (startTaper * w)) }
-            if end { keep = min(keep, ease(endTip, (total - along[i]) / (endTaper * w))) }
-            return Knot(at: path[i].at, radius: max(path[i].radius * (1 - full + full * keep), least))
+            let r = path[i].radius
+            var thin = r
+            if start { thin = ease(startTip, r, along[i] / (startTaper * w)) }
+            if end { thin = min(thin, ease(endTip, r, (total - along[i]) / (endTaper * w))) }
+            return Knot(at: path[i].at, radius: max(r + (thin - r) * full, least))
         }
     }
 }

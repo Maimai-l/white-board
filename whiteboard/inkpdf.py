@@ -191,8 +191,8 @@ VEER = 0.2
 MOST_STEPS = 8
 START_TAPER = 1.5
 END_TAPER = 2.4
-START_TIP = 0.65
-END_TIP = 0.5
+START_TIP = 0.6
+END_TIP = 0.65
 TAPER_STEP = 0.4
 TAP = 1.5
 SHORT = 4
@@ -316,17 +316,18 @@ def _taper(path: Path, w: float, start: bool, end: bool, whole: bool) -> Path:
     full = max(0.0, min(1.0, (total / w - TAP) / (SHORT - TAP))) if whole else 1.0
     dot = (w / 2) * DOT * (1 - full)
 
-    def ease(tip: float, x: float) -> float:
-        return 1.0 if x >= 1 else tip + (1 - tip) * x * (2 - x)
+    def ease(tip: float, r: float, x: float) -> float:
+        least = tip * w / 2
+        return r if x >= 1 or r <= least else least + (r - least) * x * (2 - x)
 
     out = []
     for (x, y, r), s in zip(path, along):
-        keep = 1.0
+        thin = r
         if start:
-            keep = ease(START_TIP, s / (START_TAPER * w))
+            thin = ease(START_TIP, r, s / (START_TAPER * w))
         if end:
-            keep = min(keep, ease(END_TIP, (total - s) / (END_TAPER * w)))
-        out.append((x, y, max(r * (1 - full + full * keep), dot)))
+            thin = min(thin, ease(END_TIP, r, (total - s) / (END_TAPER * w)))
+        out.append((x, y, max(r + (thin - r) * full, dot)))
     return out
 
 

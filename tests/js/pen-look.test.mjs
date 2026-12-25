@@ -37,12 +37,17 @@ test("起笔、收笔收尖，中间不动", () => {
   const stroke = line(40);
   const middle = thickness(stroke, 78);
   assert.ok(Math.abs(middle - 10 * (0.55 + 1.1 * FORCE)) < 0.01, String(middle));
-  assert.ok(thickness(stroke, 0.5) < 0.85 * middle);
-  assert.ok(thickness(stroke, 155.5) < 0.75 * middle);
-  // 收笔收得比起笔细，也长一些
-  assert.ok(thickness(stroke, 156) < thickness(stroke, 0));
+  // 线宽 10：起笔收到 0.6 倍，收笔 0.65 倍，收笔那一段长一些
+  assert.ok(Math.abs(thickness(stroke, 0.1) - 6) < 0.3, String(thickness(stroke, 0.1)));
+  assert.ok(Math.abs(thickness(stroke, 155.9) - 6.5) < 0.3, String(thickness(stroke, 155.9)));
+  assert.ok(thickness(stroke, 156 - 12) < thickness(stroke, 12) - 0.1);
   assert.ok(Math.abs(thickness(stroke, 20) - middle) < 0.01);
   assert.ok(Math.abs(thickness(stroke, 130) - middle) < 0.01);
+});
+
+test("用力轻、已经够细的两头不再收，不会成针尖", () => {
+  const light = line(40, 4, () => 0.02);
+  for (const x of [0.2, 78, 155.8]) assert.ok(Math.abs(thickness(light, x) - 10 * (0.55 + 1.1 * 0.02)) < 0.06, String(x));
 });
 
 test("切出来的断口不收尖", () => {

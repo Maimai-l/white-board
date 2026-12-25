@@ -186,7 +186,7 @@ def test_sharp_turns_leave_no_bump(sheet, name):
         if name == "马克笔":
             return radius
         start, end = min(1, gone / (1.5 * 13)), min(1, (total - gone) / (2.4 * 13))
-        return radius * min(0.65 + 0.35 * start * (2 - start), 0.5 + 0.5 * end * (2 - end))
+        return min(tip + (radius - tip) * x * (2 - x) for tip, x in ((0.6 * 13 / 2, start), (0.65 * 13 / 2, end)))
 
     # 平滑会把尖角削掉一点点，屏幕像素本身也有误差
     slack = 1.5

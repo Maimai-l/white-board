@@ -67,6 +67,22 @@ def letters():
     ]
 
 
+def ends():
+    """量两头用的几条直线，不抖：力度一直不变的轻、中、重，慢慢抬起来的，抬得快的。"""
+    n = 100
+
+    def line(y, force):
+        return [(20 + 2 * i, y, force(i)) for i in range(n + 1)]
+
+    return [
+        line(12, lambda i: 0.15),
+        line(30, lambda i: 0.35),
+        line(48, lambda i: 0.6),
+        line(66, lambda i: min(0.35, 0.05 + 0.05 * i, 0.02 + 0.04 * (n - i))),
+        line(84, lambda i: 0.35 if 2 <= i <= n - 2 else 0.1),
+    ]
+
+
 def main():
     specs = []
 
@@ -145,6 +161,7 @@ def main():
         ("loops", [written(loops())], [0, 0, 300, 100]),
         ("letters", letters(), [0, 0, 300, 100]),
         ("small", [[(x / 3, y / 3, force) for x, y, force in one] for one in letters()], [0, 0, 100, 34]),
+        ("ends", ends(), [0, 0, 240, 96]),
     ):
         add(f"hand-{name}", "pen", BLACK, 0, [], rect, hand=strokes)
     print(json.dumps(specs))

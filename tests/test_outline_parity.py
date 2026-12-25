@@ -29,7 +29,7 @@ CASES = SAMPLES["cases"]
 
 # samples.json 的校验值。只有添了新样例才改它；代码画得不一样了不要改这里，也不要重新生成样例，
 # 见 tests/fixtures/outlines/make.py 开头
-SAMPLES_SHA256 = "da8a2e6bb9533a2be1f498ab8354371522206739773e84223c8ee2b4944d06af"
+SAMPLES_SHA256 = "03ba9eca932cc78739dbbe3329cab8312afddfa6db6554fc3f09df65b461fdeb"
 
 # 从标准输入读一组笔画，逐条算出形状，结果写到标准输出
 OUTLINE_SCRIPT = """

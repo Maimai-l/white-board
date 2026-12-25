@@ -355,7 +355,7 @@ Strokes written earlier have no `tip`. Drawing decides from the points (`strokeT
 
 The remaining strokes were written in the iPad shell. When the eraser splits such a stroke, the whole stroke is classified first and the result is stored in the `tip` of each piece.
 
-Versions up to 1.3.3 do not know `tip` and drop it when they save. A newer version then applies the rules above, and nearly all strokes keep their look.
+Versions up to 1.3.4 do not know `tip` and drop it when they save. A newer version then applies the rules above, and nearly all strokes keep their look.
 
 ### Path
 
@@ -380,16 +380,19 @@ The calculation uses only addition, subtraction, multiplication, division and sq
 
 ### Stroke ends
 
-At an end that `tip` marks, the radius is multiplied by a factor that falls from 1 to `TIP`; `x` is the distance to the end divided by the length of the taper:
+At an end that `tip` marks, the diameter `d` narrows to `TIP` times the line width `w`; `x` is the distance to the end divided by the length of the taper:
 
 ```text
-keep = TIP + (1 − TIP) · x · (2 − x)        x < 1
+least = TIP · w
+d′ = least + (d − least) · x · (2 − x)        x < 1 and d > least
 ```
+
+Where low pressure already keeps the diameter at or below `least`, nothing changes. Pressure falls by itself as the pen lifts, and a taper on top of that would leave a needle point.
 
 | Constant | Value | Description |
 | --- | --- | --- |
 | `START_TAPER`, `END_TAPER` | 1.5, 2.4 | Length of the taper at the start and the end, in line widths. |
-| `START_TIP`, `END_TIP` | 0.65, 0.5 | Width left at the very end. |
+| `START_TIP`, `END_TIP` | 0.6, 0.65 | Diameter at the very end, in line widths. |
 | `TAPER_STEP` | 0.4 | Largest gap between points inside the taper, in line widths. |
 | `TAP` | 1.5 | Strokes no longer than this many line widths count as a dot and do not taper. |
 | `SHORT` | 4 | From `TAP` to this length, in line widths, the taper grows from none to full in proportion to the length. |
@@ -733,7 +736,7 @@ PDF export appends the ink to each page as a new content stream and leaves the o
 | --- | --- |
 | Page assignment | By the center of the stroke's bounding box. Strokes in the gap between pages go to the nearest page. |
 | Outline | Same outline as the screen, built from every sampled point (no simplification, which would move the outline off the screen's), with `cut` and masks. One nonzero fill per stroke. |
-| Coordinates | Rounded to 1/16 pt integers (1/4 pt up to 1.3.3, which left visible steps along the edges of thin strokes) and scaled back with `cm`. |
+| Coordinates | Rounded to 1/16 pt integers (1/4 pt up to 1.3.4, which left visible steps along the edges of thin strokes) and scaled back with `cm`. |
 | Opacity and blending | `/ExtGState` entries with `ca`, `CA` and `BM`: `/WBn<percent>` paints over what is below (`Normal`); the highlighter uses `/WBd<percent>` (`Darken`), or `/WBl<percent>` (`Lighten`) on dark paper. Versions up to 1.3.2 wrote `/WBa<percent>` with only `ca` and `CA`. |
 | Page contents | `/Contents` becomes an array: `q`, original streams, `Q`, ink stream. |
 | Unfinished original content | Whatever the original content leaves open is closed before the ink: `Q`, `ET`, `EMC`, and `n` for a path that is never painted. A surplus `Q` gets a matching `q` in front if nothing is drawn after it. If the end state is uncertain (a surplus `Q` followed by more drawing, an unterminated string, an inline image without a recognizable end, damaged compressed data), the original content is wrapped in a form XObject (`/WBpage`), the page keeps its resources, and the ink follows. Accessibility tags of a wrapped page no longer reach its text. Code: `whiteboard/pagecontent.py`. |

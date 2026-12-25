@@ -184,11 +184,12 @@ const BEND = 0.2;
 const VEER = 0.2;
 const MOST_STEPS = 8;
 
-// 起笔、收笔收尖：多长一段（线宽的几倍），尖上剩多粗
+// 起笔、收笔收尖：多长一段，尖上剩多粗，都是线宽的几倍。用力轻、本来就没有这么粗的，不再收：抬笔时压感自己会降，
+// 两样乘在一起，尖上只剩三成，像刺（PencilKit 剩 0.55 到 0.7，tools/pencilkit/ends.py 量的）
 const START_TAPER = 1.5;
 const END_TAPER = 2.4;
-const START_TIP = 0.65;
-const END_TIP = 0.5;
+const START_TIP = 0.6;
+const END_TIP = 0.65;
 // 收尖的地方每隔这么远（线宽的几倍）至少有一个点，不然走得快时画不出尖
 const TAPER_STEP = 0.4;
 // 不到 TAP 倍线宽长的算一个点：完全不收尖，至少 DOT 倍线宽粗，不然句号、i 上的点会变小（真写的句号要走出
@@ -367,12 +368,15 @@ function taper(path, w, start, end, whole) {
   // 收多少：短笔画少收，切出来的不算短
   const full = whole ? Math.max(0, Math.min(1, (total / w - TAP) / (SHORT - TAP))) : 1;
   const dot = (w / 2) * DOT * (1 - full);
-  const ease = (from, x) => (x >= 1 ? 1 : from + (1 - from) * x * (2 - x));
+  const ease = (tip, r, x) => {
+    const least = (tip * w) / 2;
+    return x >= 1 || r <= least ? r : least + (r - least) * x * (2 - x);
+  };
   return path.map((point, i) => {
-    let keep = 1;
-    if (start) keep = ease(START_TIP, along[i] / (START_TAPER * w));
-    if (end) keep = Math.min(keep, ease(END_TIP, (total - along[i]) / (END_TAPER * w)));
-    const r = Math.max(point[2] * (1 - full + full * keep), dot);
+    let thin = point[2];
+    if (start) thin = ease(START_TIP, point[2], along[i] / (START_TAPER * w));
+    if (end) thin = Math.min(thin, ease(END_TIP, point[2], (total - along[i]) / (END_TAPER * w)));
+    const r = Math.max(point[2] + (thin - point[2]) * full, dot);
     return r === point[2] ? point : [point[0], point[1], r];
   });
 }
