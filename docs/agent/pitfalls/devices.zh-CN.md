@@ -76,6 +76,11 @@
   手指写字 `axe draw x,y x,y …`，先打开「用手指绘图」）。iOS 15.5 上点按、长按、写字、弹键盘、粘贴都试过，能用；
   `xcrun simctl pbcopy`、`pbpaste` 在 15.5 上会超时，看剪贴板就点开一个输入框，按键盘左上角的粘贴。
   网页里的按钮按名字找不到，要截图认坐标。真按下去才放行的事（拷贝、弹键盘）用它试，不用脚本 `click()`。
+- **`user-select: none` 的元素，iPadOS 15 的光标进不去**（2026-12-25）：`base.css` 对所有元素都关了，只有输入框自己开回来，
+  里面的 `<span>`、`<b>` 还是关着的，存下来的字再打开就打不进去。新的 WebKit、Chromium 都没有这条限制，CI 看不出来；改编辑器以后要在
+  iOS 15.5 的模拟器里打几个字。界面的字重是 500，Linux 的字体没有这一档，编辑中比存下来的粗也是在模拟器里才看出来的。
+- **用 `axe type` 打字之前先看键盘是不是英文**：上次切到拼音会一直留着，空格和字母被输入法吃掉，看上去像丢字。
+  双击用 `axe tap --count 2`；键盘左下角的按钮切语言、显示屏幕键盘。
 - **iOS 15.5 模拟器怎么装的**：Xcode 16 的下载页不再列它，从苹果的 `com.apple.pkg.iPhoneSimulatorSDK15_5-15.5.1.1653527639.dmg`
   （devimages-cdn.apple.com，5.4 GB）里用 `pkgutil --expand-full` 解出 `Payload`，放到
   `~/Library/Developer/CoreSimulator/Profiles/Runtimes/iOS 15.5.simruntime`，不用管理员权限，Xcode 16.2 直接认得。
