@@ -590,8 +590,11 @@ def run(
     debug: bool = False,
     advertise: Optional[bool] = None,
     bonjour: Optional[bool] = None,
+    check: Optional[Path] = None,
 ) -> None:
-    """启动服务端并打开 pywebview 窗口（阻塞直到窗口关闭）。"""
+    """启动服务端并打开 pywebview 窗口（阻塞直到窗口关闭）。
+
+    给了 ``check`` 时窗口打开后自己看一遍、把结果写进这个目录再关掉（windowcheck）。"""
     import webview
 
     resources.setup_logging(debug)
@@ -673,6 +676,10 @@ def run(
             log.exception("app._on_started：菜单或更新器没有准备好")
         if not ready:
             _wait_until_ready()
+        if check is not None:
+            from . import windowcheck
+
+            windowcheck.run(page, window, check)
 
     try:
         webview.start(

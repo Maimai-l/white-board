@@ -16,7 +16,7 @@ import sys
 import threading
 import time
 from collections import deque
-from typing import Any, Deque
+from typing import Any, Deque, Optional
 
 log = logging.getLogger(__name__)
 
@@ -61,11 +61,12 @@ class Page:
         """窗口关了，别再等了。"""
         self._closed.set()
 
-    def ask(self, expression: str, needs: str = "true") -> Any:
+    def ask(self, expression: str, needs: str = "true", limit: Optional[float] = None) -> Any:
         """在准备好的页面上算 ``expression``（里面的 ``app`` 是 ``whiteboard``），返回它的值。
 
-        ``needs`` 是还要成立的条件。等不到或者脚本出错时抛 :class:`PageError`。"""
-        deadline = time.monotonic() + LIMIT
+        ``needs`` 是还要成立的条件，最多等 ``limit`` 秒（默认 :data:`LIMIT`）。等不到或者脚本出错时抛 :class:`PageError`。"""
+        limit = LIMIT if limit is None else limit
+        deadline = time.monotonic() + limit
         last: Any = None
         while True:
             # 核对和执行在同一段脚本里：中间换了页面也不会做到别的页面上去
@@ -87,7 +88,7 @@ class Page:
             if self._closed.wait(STEP):
                 raise PageError("窗口已经关了")
             if time.monotonic() > deadline:
-                raise PageError(f"页面 {LIMIT:.0f} 秒没有准备好（{last or '没有别的错误'}）")
+                raise PageError(f"页面 {limit:.0f} 秒没有准备好（{last or '没有别的错误'}）")
 
     # ------------------------------------------------------------------ 消息
 

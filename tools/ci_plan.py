@@ -27,16 +27,17 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set
 
 ROOT = Path(__file__).resolve().parents[1]
 
-JOBS = ("checks", "unit", "e2e", "webkit", "js", "inksync", "ipad", "package", "extension")
+JOBS = ("checks", "unit", "e2e", "webkit", "js", "inksync", "ipad", "window", "package", "extension")
 ALL = frozenset(JOBS)
 
 # 工作分支上改了应用代码只跑测试；打包演练只在改了打包相关的文件时跑（PACKAGING）。
 # 发 alpha 和 tag 总是全部都跑，打包坏了在发 alpha 的那次运行里发现。
 APP = {"unit", "e2e", "webkit"}
 WEB = APP | {"js"}
-PACKAGING = APP | {"package"}
-# 合进 dev 时只要动了代码，就把不用 macOS 机器的 job 全跑一遍：几个分支各自是绿的，合在一起不一定
-MERGED = WEB | {"inksync", "extension"}
+PACKAGING = APP | {"package", "window"}
+# 合进 dev 时只要动了代码，就把这些 job 全跑一遍：几个分支各自是绿的，合在一起不一定。
+# 其中只有 window 用 macOS 机器：它开真正的 Mac 窗口，几分钟就完，打包不在这里做
+MERGED = WEB | {"inksync", "extension", "window"}
 
 # 按顺序匹配，每个文件取第一条命中的规则。前缀以 / 结尾的是目录。
 RULES: Sequence[tuple] = (

@@ -35,7 +35,18 @@ def test_python_app_code_runs_tests_without_packaging():
 
 def test_mac_window_and_bundled_resources_run_packaging():
     for path in ("run.py", "whiteboard/app.py", "whiteboard/sparkle.py", "whiteboard/resources.py"):
-        assert jobs([path]) == {"checks", "unit", "e2e", "webkit", "package", "ipad"}, path
+        assert jobs([path]) == {"checks", "unit", "e2e", "webkit", "window", "package", "ipad"}, path
+
+
+def test_the_real_mac_window_is_opened_on_every_merge_and_before_a_release():
+    """1.3.3 的 Mac 窗口认不出自己，浏览器测试全绿：合进 dev 和发布都要等真窗口看过。"""
+    merged = ci_plan.plan("push", "refs/heads/dev", ["whiteboard/web/index.html"], "Merge pull request #119")
+    assert "window" in merged.jobs
+    workflow = (ROOT / ".github/workflows/ci.yml").read_text("utf-8")
+    updates = workflow.split("\n  updates:\n")[1].split("runs-on:")[0]
+    assert "window" in re.search(r"needs: \[(.*?)\]", updates).group(1).split(", ")
+    package = (ROOT / ".github/actions/package/action.yml").read_text("utf-8")
+    assert package.index("check_window.sh") < package.index("name: 压缩")
 
 
 def test_dev_publishes_an_alpha_only_when_the_merge_asks_for_it():

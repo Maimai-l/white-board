@@ -7,6 +7,11 @@
   源码另开一份工作树（`~/projects/whiteboard/.wt/`），依赖从 `requirements.lock` 装进单独的虚拟环境，`HOME` 指到别处，
   不碰这台机器上已有的配置和白板。`uv` 在 `/opt/homebrew/bin`。不要去列「下载」「桌面」这些文件夹，
   也不要用 `osascript` 调「System Events」：系统会弹权限框挡住屏幕，命令也一直不返回。
+- **Mac 应用用 `agent-desktop` 真的点**（测试 Mac 上已装好、已授权）：`agent-desktop list-windows` 找窗口编号，
+  `find --window-id … --role button --name 设置 --exact` 得到编号，再 `click <编号>`；`snapshot` 读出窗口里的全部文字，
+  `screenshot --window-id …` 截图。不注入脚本，不动鼠标。同名的窗口按 pid 分清，只点自己启动的那个。
+  固定的走查是 `python3 tools/mac_app_walk.py <Whiteboard.app> <输出目录>`，**截图要自己看一遍**。
+  1.3.3 发布前没有用它：点两下就能看到设置里少了二维码、权限和存储位置。
 - **`tools/mac_window.py` 里的鼠标事件不完整**：窗口不在最前时，网页拖动中读到的 `buttons` 是 0，悬停的移动事件也收不到。
   测选择工具的拖动要在页面里补上 `buttons`，悬停从页面里发事件；这两样以浏览器测试为准。
 - **对方没有回音时，WKWebView 关掉连接后 `onclose` 可能一直不来**（实测 150 秒）：不能靠它判断断线，要自己计时。
