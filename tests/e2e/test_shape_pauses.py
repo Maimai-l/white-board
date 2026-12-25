@@ -458,3 +458,32 @@ def test_a_circle_that_goes_past_its_start_becomes_clean(tablet):
     assert w == pytest.approx(h, abs=3) and w == pytest.approx(2 * r, abs=16)
     around = [math.dist(p, ((max(xs) + min(xs)) / 2, (max(ys) + min(ys)) / 2)) for p in dots]
     assert max(around) - min(around) < 9, "不是一个干净的圆"
+
+
+# ------------------------------------------------------------- 一笔写的 x、叉
+
+
+# 比例参照公开的真人笔画（tests/fixtures/strokes 旁边的说明）：第一笔的起头短一截，沿着一边折回去再画另一笔
+CROSSES = {
+    "x": [(306, 226), (440, 392), (438, 200), (300, 390)],
+    "划掉": [(330, 212), (480, 380), (300, 384), (470, 200)],
+}
+
+
+@pytest.mark.parametrize("name", CROSSES)
+def test_an_x_written_in_one_stroke_stays_as_written(two, name):
+    """写得大的 x、划掉用的叉，一笔画完停住：和关着形状识别写出来的一样，不会剪掉两头变成三角形。"""
+    mac, tablet = two
+    drawn = walk(CROSSES[name], shake=3)
+    more_pick(tablet, "形状识别")
+    pen(tablet, drawn, hold=HOLD)
+    wait_strokes(tablet, 1)
+    plain = shot(tablet, AREA)
+    undo(tablet)
+    wait_strokes(tablet, 0)
+    more_pick(tablet, "形状识别")
+    pen(tablet, drawn, hold=HOLD)
+    wait_strokes(tablet, 1)
+    wait_drawn(tablet)
+    assert same_picture(shot(tablet, AREA), plain, most=0), "变成了别的图形"
+    assert_mirrored(mac, tablet, drawn)

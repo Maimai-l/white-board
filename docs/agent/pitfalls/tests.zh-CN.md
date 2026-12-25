@@ -100,6 +100,9 @@
   界面从 220 ms 提早到 150 ms 建好，1.3.3 的 Mac 窗口就每次都把自己当成电脑上的浏览器（设置里少了二维码、权限、存储位置）。
   测试在载入之前就放好了接口，所以一直是绿的。
   Mac 窗口的测试一律用 `support.py` 的 `arriving_late`。同一页有两种样子的（Mac 应用里、电脑浏览器里），两种都要摆进 `test_ui_states.py`。
+- **造的样例按自己想的样子错，不按真人的样子错。** 形状识别的门槛按造的笔画定，造的几乎全对，拿公开的真人笔画一量，三角、圆只有八成，
+  一笔写的 x 一半变成三角形（037，2026-12-25）。先找许可证允许的真实数据，分成调的和验收的两份；造新的样例时先量真人的比例
+  （起头短多少、边鼓多少），在旧代码上确认造出来的和真人的一样会错。
 - **在 Linux 的 Chromium 里真的粘贴要按 `Control+v`**，`Meta+v` 只有页面自己的 keydown 收得到，不会有 `paste` 事件。往系统剪贴板里放图片：
   `grant_permissions(["clipboard-read", "clipboard-write"])` 之后 `navigator.clipboard.write`（`test_place_pictures.py` 的 `copy_outside`）。
   WebKit 不让，那几条只在 Chromium 上跑，别的用例用 `paste_event`。
