@@ -600,7 +600,7 @@ def test_ipad_documents_with_hard_content(browser, make_server, size_name):
     page.tap('#topleft button[aria-label="白板库"]')
     page.tap(".lib-new")
     with page.expect_file_chooser() as chooser:
-        page.tap(".lib-import")
+        page.tap('.lib-new-panel button:has-text("导入 PDF 或图片…")')
     pdf = base64.b64decode(pdf_base64(401))
     chooser.value.set_files({"name": f"{EN}{EN}.pdf", "mimeType": "application/pdf", "buffer": pdf})
     page.wait_for_selector(".import-dialog .export-card")

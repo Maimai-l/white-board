@@ -1,0 +1,90 @@
+# 原生画布的原型（README.zh-CN.md）。用 XcodeGen 生成工程：
+#
+#   python3 native-canvas/materials.py        # 生成对比材料和图标
+#   cd native-canvas && xcodegen generate
+#
+# 和正式外壳（ipad/）没有关系：名字、bundle id 都不同，可以同时装着。
+name: NativeCanvas
+options:
+  bundleIdPrefix: local.whiteboard
+  deploymentTarget:
+    iOS: "15.0"
+settings:
+  base:
+    MARKETING_VERSION: "0.1"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "5.0"
+    CODE_SIGN_STYLE: Manual
+    ENABLE_BITCODE: "NO"
+    ENABLE_USER_SCRIPT_SANDBOXING: "NO"
+targets:
+  CanvasCore:
+    type: library.static
+    platform: iOS
+    sources: [Sources/CanvasCore]
+  CanvasRender:
+    type: library.static
+    platform: iOS
+    sources: [Sources/CanvasRender]
+    dependencies:
+      - target: CanvasCore
+  CanvasReference:
+    type: library.static
+    platform: iOS
+    sources: [Sources/CanvasReference]
+    dependencies:
+      - target: CanvasRender
+    settings:
+      base:
+        SWIFT_OPTIMIZATION_LEVEL: "-O" # 逐像素平均，调试版慢几十倍
+  NativeCanvas:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+      - path: materials/写满笔迹.ink
+        buildPhase: resources
+      - path: materials/40 页论文.pdf
+        buildPhase: resources
+    dependencies:
+      - target: CanvasCore
+      - target: CanvasRender
+    settings:
+      base:
+        PRODUCT_NAME: NativeCanvas
+        PRODUCT_BUNDLE_IDENTIFIER: local.whiteboard.native-canvas
+        INFOPLIST_FILE: App/Info.plist
+        GENERATE_INFOPLIST_FILE: "NO"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # 写在这里才有用：XcodeGen 给每个 iOS 目标都填了 1,2，盖过上面的
+        TARGETED_DEVICE_FAMILY: "2"
+  # 和 swift test 在 Mac 上跑的是同一份，这里在 iPad 模拟器的显卡路径上再跑一遍
+  CanvasRenderTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests/CanvasRenderTests]
+    dependencies:
+      - target: CanvasReference
+      - target: NativeCanvas
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.whiteboard.native-canvas.render-tests
+        GENERATE_INFOPLIST_FILE: "YES"
+  UITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: NativeCanvas
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.whiteboard.native-canvas.ui-tests
+        GENERATE_INFOPLIST_FILE: "YES"
+schemes:
+  NativeCanvas:
+    build:
+      targets:
+        NativeCanvas: all
+    test:
+      config: Debug
+      targets: [CanvasRenderTests, UITests]

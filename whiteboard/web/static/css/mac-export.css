@@ -131,7 +131,7 @@
   transition: filter var(--t-hover) var(--ease-out);
 }
 .export-select .chevron { color: var(--mac-text-2); }
-.export-select .mic { stroke-width: 1.8; }
+.export-select .mic { stroke-width: 2.16; }
 @media (hover: hover) {
   .export-select:hover { filter: var(--hover-filter); }
 }

@@ -60,3 +60,6 @@
   整个页面都是空的（`tests/test_parts.py` 会红）。给套索、文字加了别处要用的方法，`parts.js` 里的替身也要加。
 - **手里的工具、颜色、粗细只有 `tools-state.js` 一份**：换工具调 `ui.tools.select()`，要跟着变的用 `onChange` 听，不另记一份、
   不直接写 `app.tool`（`tests/test_tools_state.py` 会红）。笔具盘那份实现自己的 `current`、`tools` 已经换成直接读写它的。
+- **图标的名字会当数据传**（`ui-feedback.js` 的 `SAYS`、`message(文字, 图标名)`、对话框的 `iconName`）：只搜 `icon("名字"` 会以为没人用，
+  删掉以后提示条左边是空的，字也变小（样式按 `svg.tabler` 选）。`icon()` 遇到没有的名字记一行错误，`tests/test_icons.py` 和
+  `ui_check.js` 的「图标是空的」会红。
