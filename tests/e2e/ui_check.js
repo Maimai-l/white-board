@@ -232,10 +232,10 @@
   });
 
   // 12. 卡片里的字和图标离卡片左右两边至少 EDGE 点（漏写一处内边距，标题和图标就贴在边上）。
-  //     按钮、输入框、标签这样的小块不算：它们自己就这么紧
+  //     按钮、输入框、标签这样的小块不算：它们自己就这么紧；图片可以铺满
   const EDGE = 6;
-  for (const t of [...texts, ...shapes.filter((x) => !x.control)]) {
-    const card = frame(t.el);
+  for (const t of [...texts, ...shapes.filter((x) => x.el.tagName === "svg")]) {
+    const card = frame(t.text ? t.el : t.el.parentElement);
     if (!card || card.tagName === "BUTTON" || t.el.closest("button, input, select")) continue;
     const c = card.getBoundingClientRect();
     if (c.width < 200 || c.height < 40 || !inside(t.raw, c, 1)) continue;
