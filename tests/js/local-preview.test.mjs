@@ -66,6 +66,14 @@ test("the same board fetched again is no change, and the gesture can go on", () 
   assert.equal(at(state, "a"), 0);
 });
 
+test("places rounded by the server are no change, a real move is", () => {
+  const { state, held } = dragging("a");
+  state.reset({ id: "b" }, [ink("a", 0.06, { n: 7 }), ink("b", 100)]);
+  assert.deepEqual(held.disturbed(), { gone: [], changed: [], again: ["a"] });
+  state.reset({ id: "b" }, [ink("a", 1, { n: 7 }), ink("b", 100)]);
+  assert.equal(held.disturbed().changed.length, 1);
+});
+
 test("the final stacking number arriving with the receipt is no change", () => {
   const { state, held } = dragging("a");
   state.add([ink("a", 0, { n: 40 })]);

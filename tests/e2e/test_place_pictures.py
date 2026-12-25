@@ -969,6 +969,46 @@ def test_a_page_is_added_while_cropping(browser, server, who, end):
     assert (width < whole[0][3] - whole[0][0] - 40) == (end == "完成")
 
 
+def test_a_page_is_added_while_cropping_a_resized_picture(browser, server):
+    """拖过、缩放过的图片，位置带着零头，服务端挪页时会取整：裁剪照样接着做，不收起来。"""
+    mac = doc(browser, server)
+    ipad = open_touch(browser, server.port, picker=True)
+    mac.bring_to_front()
+    second_page(mac, 0.7)
+    left, top, right, _ = mac.evaluate("() => __t.pageOnScreen(2)")
+    drop(mac, encoded(quarters(317, 211)), (left + right) / 2 + 7.3, top + 131)
+    picture = placed(mac)
+    wait_delivered(mac)
+    ipad.wait_for_function("(id) => __t.strokeFields(id)", arg=picture)
+    ipad.bring_to_front()
+    second_page(ipad, 0.83, 30)
+    box = shows(ipad, picture)
+    finger_hold(ipad, *middle(box), 80)
+    ipad.wait_for_selector(BAR, state="visible")
+    whole = ipad.evaluate("(id) => __t.strokeFields(id).p[3]", picture)
+    # 手指拖出来的零头和机器有关，直接给一个除不尽的大小
+    ipad.evaluate(
+        "(id) => { const { p } = __t.strokeFields(id); return __t.editPicture(id, 'dragCorner', 2, p[3] - 51.37, p[4] - 33.71); }",
+        picture,
+    )
+    wait_delivered(ipad)
+    ipad.wait_for_function("([id, x]) => __t.strokeFields(id).p[3] < x - 20", arg=[picture, whole])
+    box = shows(ipad, picture)
+    ipad.tap(f'{BAR} button:has-text("裁剪")')
+    ipad.wait_for_selector(CROP, state="attached")
+    finger_drag(ipad, (box[2], middle(box)[1]), (box[2] - 60, middle(box)[1]))
+    cropped = ipad.evaluate(LOOK, picture)[0]
+    insert_after_first(mac)
+    ipad.wait_for_function("() => __t.sheets().length === 3")
+    ipad.wait_for_function("([id, y]) => __t.strokeFields(id).p[1] > y + 100", arg=[picture, cropped[1]])
+    assert ipad.locator(CROP).count() == 1, "裁剪自己收起来了"
+    ipad.evaluate("() => { const [x, y] = __t.betweenPages(2); __t.lookAt(x, y + 200, 0.8); }")
+    ipad.tap(f'{BAR} button:has-text("完成")')
+    ipad.wait_for_selector(CROP, state="detached")
+    now = wait_agree((ipad, mac), picture)[0]
+    assert abs((now[3] - now[0]) - (cropped[3] - cropped[0])) < 1, "裁掉的又回来了"
+
+
 @pytest.mark.parametrize("end", ["松手", "第二根手指"])
 def test_another_device_turns_the_picture_under_the_finger(browser, server, end):
     """手指按着挪到一半，另一台把它转了：以转了的为准，这一下作废；怎么松手两台都一样。"""
