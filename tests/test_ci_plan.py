@@ -382,6 +382,22 @@ def test_alphas_and_releases_are_packaged_by_the_job_that_publishes():
     assert ci_plan.problems(needs(tag, **published))
 
 
+def test_republishing_only_deploys_again_and_only_from_dev():
+    result = ci_plan.plan("workflow_dispatch", "refs/heads/dev", None, "", "all", "51701515945")
+    assert result.jobs == {"checks"} and result.publish == "republish"
+    outputs = {**result.outputs(), **ci_plan.versions("refs/heads/dev", NOW, "1.3.0")}
+    assert ci_plan.problems(needs(outputs, updates="success")) == []
+    assert ci_plan.problems(needs(outputs))  # updates 没跑就是没发
+    for event, ref, run in (
+        ("workflow_dispatch", BRANCH, "1"),
+        ("workflow_dispatch", "refs/tags/v1.3.0", "1"),
+        ("push", "refs/heads/dev", "1"),
+        ("workflow_dispatch", "refs/heads/dev", "1; rm"),
+    ):
+        with pytest.raises(ValueError):
+            ci_plan.plan(event, ref, None, "", "all", run)
+
+
 def test_a_commit_message_cannot_hide_the_jobs_the_branch_needs():
     result = ci_plan.plan("push", BRANCH, ["whiteboard/server.py"], "Try it [ci: unit]")
     assert result.jobs == {"checks", "unit"} and result.left_out == {"e2e", "webkit"}

@@ -15,6 +15,9 @@ on:
       jobs:
         description: 要跑的 job，逗号分隔（checks,unit,e2e,webkit,js,inksync,ipad,package,extension），或 all
         default: all
+      republish:
+        description: 只在 dev 上用：把这次运行（编号）已经签好名的更新再部署一遍，不重新打包
+        default: ""
 
 # 工作分支上新的推送取消旧的那次。dev 上每个提交各跑各的，互不取消：取消过的话，被打断的 alpha
 # 要等下一次才发得出去，紧跟着合进来的文档改动还会顶掉前一个提交的测试
@@ -65,6 +68,7 @@ jobs:
           SHA: ${{ github.sha }}
           MESSAGE: ${{ github.event.head_commit.message }}
           JOBS_INPUT: ${{ github.event.inputs.jobs }}
+          REPUBLISH: ${{ github.event.inputs.republish }}
         run: python3 tools/ci_plan.py
 
   checks:
@@ -272,10 +276,10 @@ jobs:
     needs: [plan, checks, unit, e2e, webkit, js, inksync, ipad, extension]
     if: >-
       always()
-      && (needs.plan.outputs.publish == 'alpha' || needs.plan.outputs.publish == 'stable')
+      && contains(fromJSON('["alpha", "stable", "republish"]'), needs.plan.outputs.publish)
       && !contains(needs.*.result, 'failure')
       && !contains(needs.*.result, 'cancelled')
-    runs-on: macos-26
+    runs-on: ${{ needs.plan.outputs.publish == 'republish' && 'ubuntu-latest' || 'macos-26' }}
     timeout-minutes: 45
     concurrency:
       group: pages-updates
@@ -283,6 +287,8 @@ jobs:
     environment:
       name: github-pages
       url: ${{ needs.plan.outputs.site }}/
+    outputs:
+      build: ${{ steps.published.outputs.build }}
     permissions:
       contents: read
       pages: write
@@ -309,9 +315,19 @@ jobs:
           echo "::warning::缺少 Secret SPARKLE_ED_PRIVATE_KEY 或 packaging/sparkle-public-key.txt，跳过发布"
           echo "### 更新没有发布" >> "$GITHUB_STEP_SUMMARY"
           echo "缺少 Secret \`SPARKLE_ED_PRIVATE_KEY\` 或文件 \`packaging/sparkle-public-key.txt\`，见 docs/design/ci-and-updates.zh-CN.md 第 4 节。" >> "$GITHUB_STEP_SUMMARY"
+      # 重新部署：取那次运行签好名的整个站点，核对它比线上新，后面只有核对签名和部署
+      - uses: ./.github/actions/setup-python-deps
+        if: env.CHANNEL == 'republish'
+      - name: 取那次运行的 Pages 包
+        if: env.CHANNEL == 'republish'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.event.inputs.republish }}
+        run: bash packaging/fetch_pages.sh "$RUN" "$SITE" site
       # 没有密钥也照样打包：打包和冒烟测试是 dev 的门禁之一。Python、依赖（含 cryptography）
       # 和 build/sparkle 都由它装好，下面发布直接用
       - uses: ./.github/actions/package
+        if: env.CHANNEL != 'republish'
         with:
           version: ${{ needs.plan.outputs.version }}
           marketing: ${{ needs.plan.outputs.marketing }}
@@ -320,17 +336,17 @@ jobs:
           site: ${{ needs.plan.outputs.site }}
           mac-cert-p12: ${{ secrets.MAC_CERT_P12 }}
           mac-cert-password: ${{ secrets.MAC_CERT_PASSWORD }}
-      - if: steps.keys.outputs.ok == 'true'
+      - if: steps.keys.outputs.ok == 'true' && env.CHANNEL != 'republish'
         run: mkdir -p new && cp "$MAC_ZIP" new/
 
       - name: 取线上的 appcast 和完整包
-        if: steps.keys.outputs.ok == 'true'
+        if: steps.keys.outputs.ok == 'true' && env.CHANNEL != 'republish'
         run: |
           python3 packaging/appcast.py fetch "$SITE" site
           cp new/*.zip site/
 
       - name: 写更新说明
-        if: steps.keys.outputs.ok == 'true'
+        if: steps.keys.outputs.ok == 'true' && env.CHANNEL != 'republish'
         env:
           BEFORE: ${{ github.event.before }}
         run: |
@@ -349,7 +365,7 @@ jobs:
           python3 packaging/appcast.py notes site "$zip_name" notes.md
 
       - name: 生成 appcast 和增量包
-        if: steps.keys.outputs.ok == 'true'
+        if: steps.keys.outputs.ok == 'true' && env.CHANNEL != 'republish'
         env:
           SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
         run: |
@@ -419,11 +435,27 @@ jobs:
         with:
           artifact_name: github-pages-${{ github.run_attempt }}
       - name: 摘要
+        id: published
         if: steps.keys.outputs.ok == 'true'
         run: |
-          echo "### 已发布 $CHANNEL：$VERSION" >> "$GITHUB_STEP_SUMMARY"
+          build="${{ needs.plan.outputs.build }}"
+          if [ "$CHANNEL" = "republish" ]; then build="$(python3 packaging/appcast.py newest site)"; fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "### 已部署 $CHANNEL：构建 $build" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
           ls -l site | awk 'NR>1 {printf "- %s（%.1f MB）\n", $9, $5/1048576}' >> "$GITHUB_STEP_SUMMARY"
+
+  # 同一个提交第二次部署时，Pages 报成功却不换内容（1.3.3 就是这样没发出去）：以线上取到的为准。
+  # 单独一个 job：没换时整次运行是红的，GitHub Release 照发；只是缓存慢的话单独重跑它就行
+  live:
+    needs: [plan, updates]
+    if: always() && needs.updates.result == 'success' && needs.updates.outputs.build != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: 等线上换成这次的
+        run: python3 packaging/appcast.py live "${{ needs.plan.outputs.site }}" "${{ needs.updates.outputs.build }}"
 
   # 正式版照常发 GitHub Release：第一次下载用，也让只有旧更新器的 1.2.0 能升级上来（第 3.7 节）
   release:
@@ -463,7 +495,7 @@ jobs:
   # 该跑的 job 没跑、被取消或失败了都是红的。发布不等它，updates 和 release 的条件和它无关
   completed:
     name: checks completed
-    needs: [plan, checks, unit, e2e, webkit, js, inksync, ipad, package, extension, updates, release]
+    needs: [plan, checks, unit, e2e, webkit, js, inksync, ipad, package, extension, updates, live, release]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

@@ -7,6 +7,8 @@
 - **在脚本里不要靠 `set -e` 拦住合并**：有的 agent 环境里它不起作用，前面的检查没过，后面照样合并。每一步写 `|| exit 1`，
   合并用 `tools/github/merge-pr.sh`。
 - **GitHub Pages 部署**：刚上传的包要过一会儿才出现在列表里，ci.yml 等不过滤的列表、失败重试。
+- **同一个提交第二次部署到 Pages，报成功却不换内容**：1.3.3 用的就是发过候选 alpha 的提交，运行全绿、Release 也有了，
+  线上还是旧的 appcast。现在部署后会核对线上；补救是在 `dev` 的新提交上手动运行 `ci.yml`，`republish` 填那次运行的编号。
 - **macOS 构建机排不上**（「not acquired by Runner」或排 15 分钟被取消）：不是代码问题，`rerun-failed-jobs`。
   重跑还排不上就在测试 Mac 上打包验证：`bash ~/projects/whiteboard/.wt/pack-test.sh <工作树名>`（不带 iPad 外壳和 Sparkle，
   改了这两样的不能这样代替）。
