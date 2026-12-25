@@ -324,7 +324,7 @@ A picture file that no board uses is deleted after 30 days at the earliest (`whi
 
 ## Stroke outline
 
-Each stroke is a filled shape computed from its points, width and pressure. The shapes follow Apple's PencilKit pens; `tools/pencilkit` draws both side by side.
+Each stroke is a filled shape computed from its points, width and pressure. The round nib is drawn by [perfect-freehand](https://github.com/steveruizok/perfect-freehand). The highlighter follows Apple's PencilKit marker; `tools/pencilkit` draws both side by side.
 
 | Tool | Nib | Shape |
 | --- | --- | --- |
@@ -333,13 +333,13 @@ Each stroke is a filled shape computed from its points, width and pressure. The 
 
 | Target | Implementation |
 | --- | --- |
-| Screen | `packages/inksync/inksync/web/stroke.js` |
-| Export | `whiteboard/inkpdf.py`, used by `/api/export/{board_id}` on the server |
+| Screen | `packages/inksync/inksync/web/stroke.js`, which calls `web/vendor/perfect-freehand.js` (1.2.3 with seven changes, listed at the top of the file) |
+| Export | `whiteboard/inkpdf.py`, which calls `whiteboard/freehand.py`, a Python port of the same code; used by `/api/export/{board_id}` on the server |
 
 Both implementations must produce identical points. `tests/test_outline_parity.py` compares them with each other and with the samples in `tests/fixtures/outlines/samples.json`.
 
 > **Warning**
-> Run `tests/test_outline_parity.py` after any change to the outline code in `stroke.js` or `inkpdf.py`.
+> Run `tests/test_outline_parity.py` after any change to the outline code in `stroke.js`, `inkpdf.py`, or either copy of perfect-freehand. Correct a fault in the outline inside the library, in both copies, and compare the result with the previous release on strokes with few points (iPad Safari) and with many (iPad app).
 
 ### Tool properties
 
@@ -372,33 +372,33 @@ radius = half                                                marker
 
 The curve is shaped for iPad Safari, which reports pressure in roughly 0.003–0.13 rather than the full 0–1 range. Mouse and finger input have no pressure reading; the input layer converts speed into a pressure value (`input.js` `pressureFor`, `stroke.js` `pressureForFactor`).
 
-### Path
+### Round nib
 
-Both nibs move along the same path, built from the stored points (`pathOf`, `_path_of`):
-
-1. Points less than `START_NOISE` from the first point are dropped at the start of the stroke.
-2. Every point except the first and the last becomes the weighted average (1:2:1) of itself and its two neighbours, moved by at most `MAX_NUDGE`. The radius is averaged in the same way.
+perfect-freehand smooths the path and offsets it to both sides.
 
 | Constant | Value | Description |
 | --- | --- | --- |
-| `START_NOISE` | 1 world unit | Length discarded at the start of the stroke. |
-| `MAX_NUDGE` | 0.5 world units | Farthest a point moves when smoothed. |
+| `START_NOISE` | 1 world unit | Length discarded at the start of the stroke. The library uses the pen width for this. |
+| `OUTLINE_STREAMLINE` | 0.5 | How closely the path follows the points (`streamline`). |
+| `OUTLINE_SMOOTHING` | 0.15 | Smallest distance between outline points, as a part of the width (`smoothing`). At the library's 0.5 the outer side of tight bends loses ink. |
+| `INK_SCALE` | 10 | Coordinates are multiplied by this before the call and divided afterwards, because the library ignores outline points within 3 units of the end. |
 
-### Round nib
+Shapes drawn by shape recognition are passed with `streamline` 0 and a round join at every bend sharper than about 45° (`DRAWN_CORNER`, 0.7), so their corners stay sharp.
 
-The outline is the area a circle of the point's radius covers along the path.
+`thinning` is 1, and the pressure passed in is the radius divided by the width, so that the library draws exactly the radius from the pressure curve.
 
-- A point whose circle lies inside its neighbour's circle, or that is closer to it than `MIN_SPACING` (0.2 world units, or a tenth of the width for thin pens), is dropped.
-- Each point is offset to both sides by its radius, along the mean direction of the two segments that meet there.
-- Where the path turns by more than `TURN_STEP` (π/12), or where the offset points would run backwards, both segments are offset separately: the outer side gets an arc, the inner side passes through the point itself. Every part of the outline then winds the same way and the nonzero fill leaves no holes.
-- The ends are half circles, or flat where `cut` says so. See [Cut ends](#cut-ends-cut).
+The ends are half circles, or flat where `cut` says so. See [Cut ends](#cut-ends-cut).
 
 ### Flat nib
 
-The highlighter's nib is an upright rounded rectangle that does not turn with the pencil.
+The highlighter's nib is an upright rounded rectangle that does not turn with the pencil. Its path is built from the stored points (`pathOf`, `_path_of`):
+
+1. Points less than `START_NOISE` from the first point are dropped at the start of the stroke.
+2. Every point except the first and the last becomes the weighted average (1:2:1) of itself and its two neighbours, moved by at most `MAX_NUDGE`.
 
 | Constant | Value | Description |
 | --- | --- | --- |
+| `MAX_NUDGE` | 0.5 world units | Farthest a point moves when smoothed. |
 | `NIB_THICKNESS` | 0.26 | Width of the nib, as a part of `w`. |
 | `NIB_CORNER` | 0.07 | Radius of its corners, as a part of `w`. |
 | `SWEEP_TOLERANCE` | 1/250 | How far the thinned path may be from the full one, as a part of `w`. |

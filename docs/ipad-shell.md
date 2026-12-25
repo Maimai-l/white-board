@@ -24,7 +24,7 @@ Safari delivers fewer, coarser Pencil samples than UIKit on the same iPad.
 
 Data sources: Safari figures come from the board recording `20260927-181756.json`; native figures come from four InkProbe sessions (`20260924-*.zip` on the `inkprobe-data` branch). Both were taken on the same iPad.
 
-On the same Safari input, the smoothing algorithms of Google Ink, ink-stroke-modeler, Xournal++, Krita and the current implementation produce no visible difference, either in still images or in replay. Handwriting quality is therefore limited by the input data, not by the smoothing algorithm.
+On the same Safari input, the smoothing algorithms of Google Ink, ink-stroke-modeler, Xournal++, Krita and the current implementation produce no visible difference, either in still images or in replay. With a mature smoothing algorithm, handwriting quality is therefore limited by the input data. This does not hold for every algorithm: the outline of 1.3.3 and 1.3.4 joined the points of Safari input with straight lines.
 
 ### 1.2 Principles
 
@@ -577,7 +577,7 @@ Measurement: record writing in the shell and in InkProbe with 240 fps slow-motio
 ### 10.2 Basic requirements
 
 - A transparent native layer above the WKWebView draws only the stroke being written, including its prediction. On pen up, the stroke is handed to the web page for final rendering and the native layer is cleared.
-- The native layer must produce the same outline as `stroke.js` in the web page; otherwise the ink shifts on pen up. This requires porting the outline computation of `stroke.js` to Swift, with point-by-point comparison. `whiteboard/inkpdf.py` and `tests/test_outline_parity.py` already use this method for the Python side.
+- The native layer must produce the same outline as `stroke.js` in the web page; otherwise the ink shifts on pen up. This requires porting the outline computation of `stroke.js` to Swift, with point-by-point comparison. `whiteboard/freehand.py` and `tests/test_outline_parity.py` already use this method for the Python side.
 - Detailed phase 2 requirements are written when phase 2 starts.
 
 ## 11. Out of scope

@@ -26,6 +26,8 @@ import zlib
 from itertools import groupby
 from typing import Any, Callable, Dict, Iterable, List, NamedTuple, Sequence, Set, Tuple
 
+from whiteboard import freehand
+
 
 # 与前端 stroke.js 的 TOOLS 保持一致。这里只取透明度：笔宽在落笔时就已经
 # 乘过工具倍数了（input.js 里 `w: tool.width * scale`），再乘一次就会粗一大圈。
@@ -39,9 +41,10 @@ QUANT = 4  # 坐标网格：1/4 pt
 # 轮廓的几个常数，必须和 stroke.js 的同名常数一致，为什么这么取写在那边。
 START_NOISE = 1.0
 MAX_NUDGE = 0.5
-MIN_SPACING = 0.2
-TURN_STEP = math.pi / 12
-TURN_COS = math.cos(TURN_STEP)
+OUTLINE_SMOOTHING = 0.15
+OUTLINE_STREAMLINE = 0.5
+INK_SCALE = 10.0
+DRAWN_CORNER = 0.7
 
 # 荧光笔的扁笔尖，必须和 stroke.js 的同名常数一致，尺寸怎么来的写在那边。
 NIB_THICKNESS = 0.26
@@ -134,16 +137,15 @@ def simplify(points: Sequence[Tuple[float, float, float]], eps: float):
     return [p for p, k in zip(points, keep) if k]
 
 
-def _path_of(points: Sequence[Tuple[float, float, float]]) -> List[Tuple[float, float, float]]:
-    """笔走过的路径：起笔的抖动去掉，每个点和前后两个点取加权平均。和 stroke.js 的 pathOf 相同。"""
-    raw: List[Tuple[float, float, float]] = []
-    for i, (x, y, third) in enumerate(points):
+def _path_of(points: Sequence[Tuple[float, float, float]]) -> List[Tuple[float, float]]:
+    """荧光笔走过的路径：起笔的抖动去掉，每个点和前后两个点取加权平均。和 stroke.js 的 pathOf 相同。"""
+    raw: List[Tuple[float, float]] = []
+    for i, (x, y, _) in enumerate(points):
         if len(raw) == 1 and i + 1 < len(points):
             dx, dy = x - raw[0][0], y - raw[0][1]
             if dx * dx + dy * dy < START_NOISE * START_NOISE:
-                raw[0] = (raw[0][0], raw[0][1], max(raw[0][2], third))
                 continue
-        raw.append((x, y, third))
+        raw.append((x, y))
     out = []
     for i, b in enumerate(raw):
         if i == 0 or i + 1 == len(raw):
@@ -153,112 +155,35 @@ def _path_of(points: Sequence[Tuple[float, float, float]]) -> List[Tuple[float, 
         dx = (a[0] - 2 * b[0] + c[0]) / 4
         dy = (a[1] - 2 * b[1] + c[1]) / 4
         k = min(1.0, MAX_NUDGE / (math.sqrt(dx * dx + dy * dy) or 1.0))
-        out.append((b[0] + dx * k, b[1] + dy * k, (a[2] + 2 * b[2] + c[2]) / 4))
+        out.append((b[0] + dx * k, b[1] + dy * k))
     return out
 
 
 def outline_points(
     points: Sequence[Tuple[float, float, float]], tool: str, width: float, cut: int = 0
 ) -> List[Tuple[float, float]]:
-    """笔画的轮廓点列，和 stroke.js 的 strokeOutline 一样；两边都对着 tests/fixtures/outlines/ 的标准样例测。"""
-    near = min(max(width, 0.6) / 10, MIN_SPACING)
-    smooth = _path_of([(x, y, radius(tool, width, pr)) for x, y, pr in points])
-    path: List[Tuple[float, float, float]] = []
-    for i, (x, y, r) in enumerate(smooth):
-        last = i + 1 == len(smooth)
-        keep = True
-        while path:
-            px, py, pr = path[-1]
-            d = math.sqrt((x - px) * (x - px) + (y - py) * (y - py))
-            if d <= pr - r:
-                keep = False
-                break
-            if d > r - pr:
-                if d < near and not last:
-                    keep = False
-                    break
-                if d >= near or len(path) == 1:
-                    break
-            path.pop()
-        if keep:
-            path.append((x, y, r))
-    return _round_outline(path, cut)
+    """笔画的轮廓点列，和 stroke.js 的 strokeOutline 一样；两边都对着 tests/fixtures/outlines/ 的标准样例测。
 
-
-def _outline_arc(out: List, point, normal, sweep_by: float) -> None:
-    (x, y, r), (nx, ny) = point, normal
-    steps = max(1, math.ceil(abs(sweep_by) / TURN_STEP - 1e-9))
-    for k in range(steps + 1):
-        c, s = math.cos(sweep_by * k / steps), math.sin(sweep_by * k / steps)
-        out.append((x + r * (nx * c - ny * s), y + r * (nx * s + ny * c)))
-
-
-def _round_outline(path: List[Tuple[float, float, float]], cut: int) -> List[Tuple[float, float]]:
-    """圆笔尖沿 ``path``（``(x, y, 半径)``）扫过的轮廓，和 stroke.js 的 roundOutline 逐句对应。"""
-    n = len(path)
-    if n == 1:
-        dot: List[Tuple[float, float]] = []
-        _outline_arc(dot, path[0], (1.0, 0.0), 2 * math.pi)
-        return dot
-    length, side = [], []
-    for a, b in zip(path, path[1:]):
-        dx, dy = b[0] - a[0], b[1] - a[1]
-        d = math.sqrt(dx * dx + dy * dy)
-        length.append(d)
-        side.append((-dy / d, dx / d))
-    mean, split = [side[0]], [False]
-    for i in range(1, n - 1):
-        (ax, ay), (bx, by) = side[i - 1], side[i]
-        split.append(ax * bx + ay * by < TURN_COS)
-        m = math.sqrt((ax + bx) * (ax + bx) + (ay + by) * (ay + by)) or 1.0
-        mean.append(((ax + bx) / m, (ay + by) / m))
-    mean.append(side[n - 2])
-    split.append(False)
-
-    def along(at: int, sx: float, sy: float) -> float:
-        return 0.0 if split[at] else (mean[at][0] * sy - mean[at][1] * sx) * path[at][2]
-
-    again = True
-    while again:
-        again = False
-        for i in range(n - 1):
-            slip = along(i + 1, *side[i]) - along(i, *side[i])
-            if length[i] - abs(slip) > 1e-9:
-                continue
-            for at in (i, i + 1):
-                if at not in (0, n - 1) and not split[at]:
-                    split[at] = again = True
-
-    left: List[Tuple[float, float]] = []
-    right: List[Tuple[float, float]] = []
-    for i, (x, y, r) in enumerate(path):
-
-        def push(out, normal, sign):
-            out.append((x + normal[0] * r * sign, y + normal[1] * r * sign))
-
-        if not split[i]:
-            push(left, mean[i], 1)
-            push(right, mean[i], -1)
-            continue
-        a, b = side[i - 1], side[i]
-        turn = math.atan2(a[0] * b[1] - a[1] * b[0], a[0] * b[0] + a[1] * b[1])
-        inner, outer, sign = (left, right, 1) if turn > 0 else (right, left, -1)
-        push(inner, a, sign)
-        inner += [(x, y), (x, y)]
-        push(inner, b, sign)
-        _outline_arc(outer, path[i], (-a[0] * sign, -a[1] * sign), turn)
-
-    def cap(at: int, flat: int, normal) -> List[Tuple[float, float]]:
-        out: List[Tuple[float, float]] = []
-        if not flat:
-            _outline_arc(out, path[at], normal, -math.pi)
-        else:
-            x, y, r = path[at]
-            out = [(x + normal[0] * r * sign, y + normal[1] * r * sign) for sign in (1, 1, -1, -1)]
-        return out
-
-    start = (-side[0][0], -side[0][1])
-    return left + cap(n - 1, cut & 2, side[n - 2]) + right[::-1] + cap(0, cut & 1, start)
+    ``whiteboard/freehand.py`` 是 perfect-freehand 的移植，屏幕那边用的是原来的库；库改了两边一起改。
+    """
+    size = max(width, 0.6)
+    drawn, _ = drawn_shape(points)
+    # 图形的转角是几个一样的点，库里两点间的方向要有长度，只留一个
+    kept = [p for i, p in enumerate(points) if not (drawn and i and p[:2] == points[i - 1][:2])]
+    pts = [(x * INK_SCALE, y * INK_SCALE, radius(tool, width, pr) / size) for x, y, pr in kept]
+    outline = freehand.get_stroke(
+        pts,
+        size=size * INK_SCALE,
+        thinning=1.0,
+        smoothing=OUTLINE_SMOOTHING,
+        streamline=0.0 if drawn else OUTLINE_STREAMLINE,
+        cap_start=not cut & 1,
+        cap_end=not cut & 2,
+        last=True,
+        corner=DRAWN_CORNER if drawn else 0.0,
+        start_noise=START_NOISE * INK_SCALE,
+    )
+    return [(x / INK_SCALE, y / INK_SCALE) for x, y in outline]
 
 
 # ------------------------------------------------------------- 荧光笔的扁笔尖
@@ -397,6 +322,8 @@ def drawn_shape(points: Sequence[Tuple[float, float, float]]) -> Tuple[bool, boo
     """是不是形状识别画出来的一笔：``(只涂一层, 用圆笔尖)``。和 stroke.js 的 drawnShape 相同，道理见那边。"""
     if any(p[2] != points[0][2] for p in points):
         return False, False
+    if all(p == points[0] for p in points):
+        return False, False  # 所有点都一样的是手点的一个点
     runs = list(zip(points, points[1:], points[2:]))
     even = len(points) > 3 and all(b in (a, c) for a, b, c in runs)
     return even or any(a == b == c for a, b, c in runs), even
@@ -420,7 +347,7 @@ def sweep(points: Sequence[Tuple[float, float, float]], width: float, cut: int =
     w = max(width, 0.6)
     one, even = drawn_shape(points)
     nib = _nib(width, even)
-    pts: Poly = [(x, y) for x, y, _ in _path_of([(x, y, 0.0) for x, y, _ in points])]
+    pts: Poly = _path_of(points)
     tol = w * (EVEN_TOLERANCE if even else SWEEP_TOLERANCE)
     pts = _thin_path(_bend(pts, tol), tol)
     if len(pts) < 2:
