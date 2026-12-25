@@ -1,5 +1,8 @@
-BUG = "035：电脑的时钟跳到几个月以后，刚删掉、还能撤销的图片马上没了"
+BUG = "035：电脑的时钟错一次，刚删掉、还能撤销的图片很快就没了"
 FILE = "whiteboard/picturekeep.py"
-OLD = "if now - since >= KEEP_SECONDS and rounds >= MIN_ROUNDS and"
-NEW = "if now - since >= KEEP_SECONDS and"
-TESTS = ["tests/test_picture_keep.py::test_a_clock_that_jumps_ahead_deletes_nothing"]
+OLD = "passed = min(max(0.0, now - last), STEP_SECONDS)"
+NEW = "passed = max(0.0, now - last) if last < now else 0.0"
+TESTS = [
+    "tests/test_picture_keep.py::test_a_clock_that_was_wrong_once_deletes_nothing",
+    "tests/test_picture_keep.py::test_time_the_app_was_not_running_hardly_counts",
+]

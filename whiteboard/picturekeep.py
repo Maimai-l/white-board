@@ -2,6 +2,10 @@
 
 一张图片只要还出现在任何一块白板里就留着，回收站里的、应用空间里的、解除只读之前备份的都算，正打开着、
 还没存盘的也算。都没有了，再等 ``KEEP_SECONDS`` 才删：删掉图片之后还能撤销，断线的设备过些天才把操作送来。
+
+等了多久是一次一次加起来的，每次最多加 ``STEP_SECONDS``：电脑的时钟会跳，相信「从某天起没人用」的话，错一次就会
+误删。应用没开着的时候几乎不算，只会晚删。
+
 有一块白板读不出来、文件不在，就不知道它用着哪些，这一次一张都不删。
 """
 
@@ -9,6 +13,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import time
 import zlib
 from pathlib import Path
@@ -21,9 +26,9 @@ from .picturefiles import PictureFiles, names_in
 log = logging.getLogger(__name__)
 
 KEEP_SECONDS = 30 * 86400.0
-# 至少看过这么多次都没有人用：电脑的时钟一下跳到几个月以后，不能当成过了几个月
-MIN_ROUNDS = 12
-# 记着哪些图片从什么时候起没有人用：{名字: [时间, 看过几次]}
+# 和上次看隔了多久，最多算这么多。平常一小时看一次（hub.PURGE_INTERVAL）
+STEP_SECONDS = 2 * 3600.0
+# 记着哪些图片没有人用了多久：{"at": 上次看的时间, "unused": {名字: 秒}}
 LEDGER = "unused-pictures.json"
 _Stamp = Tuple[int, int, int]
 
@@ -47,34 +52,35 @@ class Keeper:
         if used is None:
             return []
         used |= set(live)
-        ledger = self._read()
-        waiting: Dict[str, List[float]] = {}
+        last, ledger = self._read()
+        passed = min(max(0.0, now - last), STEP_SECONDS)
+        waiting: Dict[str, float] = {}
         removed = []
         for name in sorted(names):
             if name in used:
                 continue
-            since, rounds = ledger.get(name, (now, 0))
-            since, rounds = min(since, now), rounds + 1
-            if now - since >= KEEP_SECONDS and rounds >= MIN_ROUNDS and self.files.discard(name):
+            unused = ledger[name] + passed if name in ledger else 0.0
+            if unused >= KEEP_SECONDS and self.files.discard(name):
                 removed.append(name)
                 continue
-            waiting[name] = [since, rounds]
-        if waiting != ledger:
-            atomic_write(self.data_dir / LEDGER, json.dumps(waiting).encode("ascii"))
+            waiting[name] = unused
+        if waiting or ledger:
+            atomic_write(self.data_dir / LEDGER, json.dumps({"at": now, "unused": waiting}).encode("ascii"))
         if removed:
             log.info("picturekeep：%d 张图片 %.0f 天没有白板用着，已删除", len(removed), KEEP_SECONDS / 86400)
         return removed
 
-    def _read(self) -> Dict[str, List[float]]:
+    def _read(self) -> Tuple[float, Dict[str, float]]:
+        """上次看的时间，和每张没人用的图片到那时为止等了多久。"""
         path = self.data_dir / LEDGER
         try:
             raw = json.loads(path.read_text("ascii"))
-            return {name: [float(since), int(rounds)] for name, (since, rounds) in raw.items()}
+            return float(raw["at"]), {name: float(unused) for name, unused in raw["unused"].items()}
         except FileNotFoundError:  # 忽略：还没有过没人用的图片
-            return {}
-        except (OSError, ValueError, TypeError, AttributeError) as exc:
-            log.warning("picturekeep：%s 读不出来，从现在重新算起：%s", path, exc)
-            return {}
+            return math.inf, {}
+        except (OSError, ValueError, TypeError, AttributeError, KeyError) as exc:  # KeyError：旧的写法，记的是从哪天起
+            log.warning("picturekeep：%s 读不出来，从现在重新算起：%r", path, exc)
+            return math.inf, {}
 
     def _used(self, boards: Iterable[Path]) -> Optional[Set[str]]:
         """白板文件里提到的全部图片；有一块不知道就返回 None。"""

@@ -16,11 +16,13 @@ log = logging.getLogger(__name__)
 WINDOW = 30 * 60.0  # 取多久的（秒）
 
 _STAMP = re.compile(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?= )")
-# 日志、反馈和报错里都不能有令牌：GitHub 的各种令牌、请求头里的凭据、网址里的用户名密码
+# 日志、反馈和报错里都不能有令牌：GitHub 的各种令牌、请求头里的凭据、网址里的用户名密码、图片的名字
 _SECRETS = (
     (re.compile(r"\b(?:gh[a-z]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,})"), "<令牌>"),
     (re.compile(r"(?i)(authorization['\"]?\s*[:=]\s*['\"]?(?:bearer|token|basic)\s+)[^\s'\"]+"), r"\1<令牌>"),
     (re.compile(r"(https?://)[^\s/@]+@"), r"\1<令牌>@"),
+    # 图片的名字就是取图的钥匙（routes/pictures.py）：留前 8 位，够对上是哪一张
+    (re.compile(r"(?<![0-9a-f])([0-9a-f]{8})[0-9a-f]{32}(?![0-9a-f])"), r"\1…"),
 )
 
 

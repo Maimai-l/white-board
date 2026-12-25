@@ -8,8 +8,10 @@
 
 from __future__ import annotations
 
+import functools
 import logging
 import struct
+import traceback
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -32,10 +34,33 @@ MAX_LOSSLESS_BYTES = 4_000_000
 MAX_PROFILE_BYTES = 1 << 20
 
 
-def _refuse(text: str):
+def _refusal():
     from .docworker import DocError  # noqa: WPS433 - docworker 引用本模块
 
-    return DocError(text)
+    return DocError
+
+
+def _refuse(text: str):
+    return _refusal()(text)
+
+
+def _never_surprising(work):
+    """没料到的异常也说成「这张图不行」：图片千奇百怪，一张坏的只画灰框，不能让整块白板导不出来。
+
+    内存不够照样抛出去：不是图片的错，再试一次可能就好了。
+    """
+
+    @functools.wraps(work)
+    def guarded(task, path: str, **args):
+        try:
+            return work(task, path, **args)
+        except (MemoryError, _refusal()):
+            raise
+        except Exception as exc:
+            log.error("pictureworker.%s：%s 出了没料到的错：%s", work.__name__, Path(path).name, traceback.format_exc())
+            raise _refuse("无法打开这张图片") from exc
+
+    return guarded
 
 
 def _open(path: str):
@@ -83,6 +108,8 @@ def _see_through(image) -> bool:
 def _plain(image):
     """换成 8 位的 RGB、RGBA 或灰度。"""
     if _see_through(image):
+        if image.mode == "La":  # 透明度乘进去了的灰度，macOS 存的 TIFF 是这样。Pillow 不会直接换成 RGBA
+            image = image.convert("LA")
         image = image.convert("RGBA")
         return image if image.getextrema()[3][0] < 255 else image.convert("RGB")
     if image.mode in PLAIN:
@@ -104,15 +131,18 @@ def _profile(image, plain) -> Optional[bytes]:
 # ------------------------------------------------------------------ 能做的事
 
 
+@_never_surprising
 def picture_check(task, path: str) -> Dict[str, Any]:
-    """整张解开一遍：坏的、只到了一半的不收。返回格式和转正之后的大小。"""
+    """整张解开、换好颜色：坏的、只到了一半的、画不出来的不收。返回格式和转正之后的大小。"""
     task.at(0)
     image, (width, height), _turn = _open(path)
     with image:
         _load(image)
+        _plain(image)
         return {"format": "JPEG" if image.format == "MPO" else image.format, "size": [width, height]}
 
 
+@_never_surprising
 def picture_view(task, path: str, out: str, longest: int) -> Dict[str, Any]:
     """给屏幕用的一份，长边最多 ``longest`` 像素，写到 ``out``：已经转正，动图只有第一帧，不会比原图大。"""
     task.at(0)
@@ -154,6 +184,7 @@ def _turned(image, turn: int):
     return image if how is None else image.transpose(how)
 
 
+@_never_surprising
 def picture_embed(task, path: str, folder: str) -> Dict[str, Any]:
     """放进 PDF 的一份：像素数据写成 ``folder`` 里的 ``data``，透明度写成 ``mask``，颜色描述文件写成 ``icc``。
 

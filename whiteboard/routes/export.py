@@ -7,6 +7,7 @@ import shutil
 import tempfile
 import urllib.parse
 from pathlib import Path
+from typing import Callable
 
 from aiohttp import web
 
@@ -173,7 +174,7 @@ async def handle_page_export(request: web.Request) -> web.StreamResponse:
     return web.Response(body=body, content_type=content_type, headers=headers)
 
 
-async def _raw_board_file(request: web.Request) -> web.Response:
+async def _raw_board_file(request: web.Request) -> web.StreamResponse:
     """``format=wbz``：白板文件本身，给开发者复现问题用。
 
     先把内存里的改动存盘（``Hub.flush``，和自动保存、退出时走同一条路），再原样读文件，
@@ -192,24 +193,40 @@ async def _raw_board_file(request: web.Request) -> web.Response:
         raise web.HTTPNotFound(text="临时白板不存盘，没有白板文件")
     await hub.core.flush()
     path = hub.store.core.board_path(board_id)
+    # 带很多图片的可以有几百 MB：写在临时文件里，再一段一段发，不放进内存
+    with tempfile.TemporaryFile(prefix="whiteboard-export-") as packed:
+
+        def pack() -> int:
+            hub.store.pictures.pack(without_cids(path.read_bytes()), packed)
+            return packed.tell()
+
+        size = await _packed(board_id, path, pack)
+        log.info("下载白板文件 %s：%.1f KB", board_id, size / 1024)
+        response = web.StreamResponse(
+            headers={
+                "Content-Type": export.CONTENT_TYPES[export.RAW_FORMAT],
+                "Content-Length": str(size),
+                "Content-Disposition": f"attachment; filename*=UTF-8''{urllib.parse.quote(export.raw_name(meta))}",
+                "Cache-Control": "no-store",
+            }
+        )
+        packed.seek(0)
+        await response.prepare(request)
+        while chunk := await asyncio.to_thread(packed.read, 1024 * 1024):
+            await response.write(chunk)
+        await response.write_eof()
+        return response
+
+
+async def _packed(board_id: str, path: Path, pack: Callable[[], int]) -> int:
     try:
-        body = await asyncio.to_thread(lambda: hub.store.pictures.pack(without_cids(path.read_bytes())))
+        return await asyncio.to_thread(pack)
     except FileNotFoundError as exc:
         log.warning("server._raw_board_file：白板 %s 没有文件 %s", board_id, path)
         raise web.HTTPNotFound(text="白板文件不存在") from exc
     except OSError as exc:
         log.error("server._raw_board_file：读白板 %s 的文件失败：%s", board_id, exc)
         raise web.HTTPInternalServerError(text="白板文件读不出来") from exc
-    name = export.raw_name(meta)
-    log.info("下载白板文件 %s：%.1f KB", board_id, len(body) / 1024)
-    return web.Response(
-        body=body,
-        content_type=export.CONTENT_TYPES[export.RAW_FORMAT],
-        headers={
-            "Content-Disposition": f"attachment; filename*=UTF-8''{urllib.parse.quote(name)}",
-            "Cache-Control": "no-store",
-        },
-    )
 
 
 def setup(app: web.Application) -> None:

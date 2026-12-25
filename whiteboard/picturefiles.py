@@ -10,11 +10,13 @@ from __future__ import annotations
 
 import base64
 import binascii
+import errno
 import hashlib
 import json
 import logging
 import math
 import re
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -22,23 +24,26 @@ import time
 import zlib
 from collections import OrderedDict
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, BinaryIO, Dict, Iterable, List, Optional, Set, Tuple
 
 from inksync.storage import atomic_write
 
-from . import docproc, pictures
+from . import docproc, originals, pictures
 from .docworker import DocError
 
 log = logging.getLogger(__name__)
 
 PREFIX = "picture-"
 MAX_BYTES = 64 * 1024 * 1024
+# 收下一张以后磁盘至少还要剩这么多：留给白板存盘
+MIN_FREE = 200 * 1024 * 1024
 # 给屏幕用的长边最多这么多像素；和页面 picture-files.js 的 LEVELS 最大一档一样
 MAX_VIEW = 4096
 MIN_VIEW = 64
 VIEW_CACHE_BYTES = 64 * 1024 * 1024
 # 白板文件里跟着走的图片放在这一项里：{名字: base64}
 CARRIED = "pictures"
+CHUNK = 3 * 256 * 1024  # 一次读这么多编成 base64，是 3 的倍数才接得上
 SUFFIXES = {"JPEG": ".jpg", "PNG": ".png", "GIF": ".gif", "WEBP": ".webp", "BMP": ".bmp", "TIFF": ".tif"}
 TYPES = {".jpg": "image/jpeg", ".png": "image/png"}
 # HEIC 用系统自带的命令换成 JPEG：Pillow 不认它，解码库要另外授权，也会让应用大几 MB
@@ -106,7 +111,24 @@ class PictureFiles:
         found = {path.stem[len(PREFIX) :]: path for path in self.folder.glob(f"{PREFIX}*")}
         return {name: path for name, path in found.items() if pictures.NAME_RE.fullmatch(name)}
 
+    def missing(self, strokes: Iterable[Any]) -> int:
+        """这些笔画用到的图片里，有几张没有文件。"""
+        return sum(self.path(src) is None for src in _used_by({"strokes": list(strokes)}))
+
     # ------------------------------------------------------------ 存
+
+    def make_room(self, size: int) -> None:
+        """再存 ``size`` 字节放得下吗，放不下抛 ``OSError``。"""
+        if shutil.disk_usage(self.folder.parent).free - size < MIN_FREE:
+            raise OSError(errno.ENOSPC, "磁盘剩余空间太少")
+
+    def hold(self, src: str) -> bool:
+        """这张图有没有。有的话从现在起当成刚收下的：要用它的白板正在进来，正在进行的清理不能删它。"""
+        with self._guard:
+            if self.path(src) is None:
+                return False
+            self._wanted[src] = time.monotonic()
+            return True
 
     def add(self, body: bytes, expected: str = "") -> Dict[str, Any]:
         """收下一张图片（工作线程），返回 ``{src, width, height}``。看过内容才存；不能用的抛 :class:`DocError`。
@@ -139,8 +161,11 @@ class PictureFiles:
     def _put(self, src: str, kind: str, body: bytes) -> None:
         with self._guard:
             self._wanted[src] = time.monotonic()
-            if self.path(src) is None:
-                atomic_write(self._at(src).with_suffix(SUFFIXES[kind]), body)
+            path = self.path(src)
+            if path is None or not _holds(path, body):
+                if path is not None:
+                    log.warning("picturefiles._put：%s 在磁盘上坏了，用刚收到的重写", path.name)
+                atomic_write(path or self._at(src).with_suffix(SUFFIXES[kind]), body)
 
     def discard(self, src: str) -> bool:
         """删掉一张没有白板用着的（``picturekeep``）。这个进程里刚收下过的不删，返回 False。"""
@@ -187,26 +212,41 @@ class PictureFiles:
 
     # ------------------------------------------------------------ 跟着白板文件走
 
-    def pack(self, data: bytes) -> bytes:
-        """白板文件里放进它用到的图片：发给别人、换一台电脑时，一个文件就够。读不出来的原样返回。"""
+    def pack(self, data: bytes, out: BinaryIO) -> None:
+        """白板文件放进它用到的图片，写到 ``out``：发给别人、换一台电脑时，一个文件就够。读不出来的原样写。
+
+        图片一段一段地读和写，几百 MB 也不整个放进内存。它们本来就压过，只把 base64 多出来的三分之一压回去。
+        """
         try:
             raw = zlib.decompress(data)
             payload = json.loads(raw.decode("utf-8"))
         except (ValueError, zlib.error) as exc:
             log.warning("picturefiles.pack：白板文件读不出来，不带图片：%s", exc)
-            return data
-        used = _used_by(payload)
-        carried = {}
-        for src in sorted(used):
+            out.write(data)
+            return
+        carried = []
+        for src in sorted(_used_by(payload)):
             path = self.path(src)
             if path is None:
                 log.warning("picturefiles.pack：图片 %s 的文件不在，导出的白板文件里没有它", src)
                 continue
-            carried[src] = base64.b64encode(path.read_bytes()).decode("ascii")
+            carried.append((src, path))
         if not carried:
-            return data
-        payload[CARRIED] = carried
-        return zlib.compress(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8"), 6)
+            out.write(data)
+            return
+        payload.pop(CARRIED, None)
+        text = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        packed = _Zlib(out)
+        packed.write(text[:-1] + b',"%s":{' % CARRIED.encode("ascii"))
+        packed.barely()
+        for at, (src, path) in enumerate(carried):
+            packed.write(b'%s"%s":"' % (b"," if at else b"", src.encode("ascii")))
+            with path.open("rb") as file:
+                while chunk := file.read(CHUNK):
+                    packed.write(base64.b64encode(chunk))
+            packed.write(b'"')
+        packed.write(b"}}")
+        packed.close()
 
     def unpack(self, payload: Dict[str, Any]) -> None:
         """白板文件里带着图片的，取出来存好，并从 ``payload`` 里去掉。
@@ -218,8 +258,7 @@ class PictureFiles:
         if not isinstance(carried, dict):
             return
         for src, text in carried.items():
-            if self.path(src) is not None:
-                continue
+            self.hold(src)
             try:
                 body = base64.b64decode(text, validate=True)
             except (TypeError, ValueError, binascii.Error) as exc:
@@ -229,17 +268,22 @@ class PictureFiles:
         del payload[CARRIED]
 
     def bring(self, path: Path) -> None:
-        """导入 ``path`` 这块白板时，把它旁边的 ``docs/``（或者上一级的）里的图片带过来。备份就是这样放的。"""
+        """导入 ``path`` 这块白板之前，把它所在的存储目录或者备份里的图片带过来；已经有的留住，不让清理删掉。
+
+        要在导入之前做：先有白板、后留住图片的话，中间正好清理就没了。
+        """
         try:
             payload = json.loads(zlib.decompress(path.read_bytes()).decode("utf-8"))
         except (OSError, ValueError, zlib.error) as exc:
             log.warning("picturefiles.bring：%s 读不出来：%s", path.name, exc)
             return
-        for src in _used_by(payload):
-            if self.path(src) is not None:
-                continue
-            beside = (PictureFiles(folder).path(src) for folder in (path.parent / "docs", path.parent.parent / "docs"))
-            found = next((one for one in beside if one is not None), None)
+        carried = payload.get(CARRIED)
+        needed = {src for src in _used_by(payload) if not self.hold(src)}
+        needed -= carried.keys() if isinstance(carried, dict) else set()
+        nearby = originals.beside(path) if needed else {}
+        for src in needed:
+            names = (f"{PREFIX}{src}{suffix}" for suffix in SUFFIXES.values())
+            found = next((nearby[name] for name in names if name in nearby), None)
             if found is None:
                 log.warning("picturefiles.bring：导入的 %s 用到的图片 %s 找不到，显示成灰框", path.name, src)
                 continue
@@ -249,6 +293,37 @@ class PictureFiles:
                 log.warning("picturefiles.bring：%s 读不出来，显示成灰框：%s", found, exc)
                 continue
             self.take(src, body)
+
+
+def _holds(path: Path, body: bytes) -> bool:
+    """文件里是不是正好这些内容。读不出来算不是。"""
+    try:
+        return path.stat().st_size == len(body) and path.read_bytes() == body
+    except OSError as exc:
+        log.warning("picturefiles._holds：%s 读不出来：%s", path, exc)
+        return False
+
+
+class _Zlib:
+    """往 ``out`` 写一份和 ``zlib.compress`` 一样格式的数据，中途可以换压缩的办法。"""
+
+    def __init__(self, out: BinaryIO) -> None:
+        self.out = out
+        self.sum = zlib.adler32(b"")
+        self.how = zlib.compressobj(6, zlib.DEFLATED, -zlib.MAX_WBITS)
+        out.write(b"\x78\x9c")
+
+    def barely(self) -> None:
+        """后面的只按字符出现的多少压，不找重复的：快几倍，压不动的数据上也省不了更多。"""
+        self.out.write(self.how.flush(zlib.Z_SYNC_FLUSH))
+        self.how = zlib.compressobj(1, zlib.DEFLATED, -zlib.MAX_WBITS, 8, zlib.Z_HUFFMAN_ONLY)
+
+    def write(self, data: bytes) -> None:
+        self.sum = zlib.adler32(data, self.sum)
+        self.out.write(self.how.compress(data))
+
+    def close(self) -> None:
+        self.out.write(self.how.flush() + self.sum.to_bytes(4, "big"))
 
 
 def _used_by(payload: Any) -> Set[str]:

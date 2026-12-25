@@ -10,19 +10,21 @@ import random
 import struct
 import zlib
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
-from picture_help import BLUE, GREEN, RED, YELLOW, encoded, near, picture, quarters
+from picture_help import BLUE, GREEN, RED, YELLOW, encoded, near, picture, premultiplied_grey, quarters
 from PIL import Image
 
 from inksync import codec, models
 from inksync.hub import BoardRuntime
-from whiteboard import docproc, netinfo, picturefiles, pictures
+from whiteboard import docproc, docworker, netinfo, picturefiles, pictures, pictureworker
 from whiteboard.config import Config
 from whiteboard.docworker import DocError
 from whiteboard.picturefiles import PictureFiles
-from whiteboard.server import create_app
+from whiteboard.routes import pictures as picture_routes
+from whiteboard.server import HUB_KEY, create_app
 from whiteboard.store import BoardStore
 
 SRC = "0123456789" * 4
@@ -334,6 +336,35 @@ def test_a_picture_that_did_not_arrive_whole_is_refused(files):
     assert files.add(body, expected=picturefiles.name_of(body))["src"] == picturefiles.name_of(body)
 
 
+def test_every_picture_that_is_accepted_can_be_shown(files):
+    """macOS 自己存的灰度图透明度是乘进去的：收下了就要画得出来。"""
+    done = files.add(premultiplied_grey())
+    body, kind = files.view(done["src"], 640)
+    shown = Image.open(io.BytesIO(body))
+    assert kind == "image/png" and shown.convert("RGBA").getpixel((5, 5))[3] == 200
+
+
+def test_a_picture_that_breaks_the_code_reading_it_is_refused_like_any_other(files, monkeypatch, caplog):
+    """没料到的异常：说这张不行、记下日志，不能抛到外面。"""
+
+    def surprised(image):
+        raise ValueError("没见过这种")
+
+    monkeypatch.setattr(pictureworker, "_plain", surprised)
+    path = files.folder / "a.png"
+    path.write_bytes(encoded(quarters()))
+    task = SimpleNamespace(at=lambda page: None)
+    for work, args in (
+        ("picture_check", {}),
+        ("picture_view", {"out": str(files.folder / "out"), "longest": 640}),
+        ("picture_embed", {"folder": str(files.folder)}),
+    ):
+        with pytest.raises(DocError, match="无法打开这张图片"):
+            docworker.OPS[work](task, path=str(path), **args)
+        assert work in caplog.text and "没见过这种" in caplog.text
+        caplog.clear()
+
+
 HEIC = b"\0\0\0\x18ftypheic\0\0\0\0mif1heic" + b"\0" * 40
 
 
@@ -420,9 +451,6 @@ def test_only_open_pages_of_this_site_may_upload(tmp_path, monkeypatch):
             await ws.send_json({"t": "hello", "v": 2, "client": "ipad1", "device": "ipad", "follow": True})
             await ws.receive_json()
             assert (await client.post("/api/pictures?client=ipad1", data=body)).status == 200
-            while (told := await ws.receive_json(timeout=5))["t"] != "picture":
-                pass
-            assert told["src"] == picturefiles.name_of(body)
 
     served(tmp_path, go)
 
@@ -436,5 +464,129 @@ def test_a_full_disk_is_reported_and_leaves_nothing_behind(tmp_path, monkeypatch
         response = await client.post("/api/pictures", data=encoded(quarters()))
         assert response.status == 507
         assert not list((tmp_path / "data" / "docs").iterdir())
+
+    served(tmp_path, go)
+
+
+def test_the_name_of_a_picture_is_told_only_to_devices_looking_at_the_picture(tmp_path, monkeypatch):
+    """名字就是取图的钥匙：看着别的白板的设备不能知道。"""
+    body = encoded(quarters())
+    src = picturefiles.name_of(body)
+    monkeypatch.setattr(netinfo, "is_local_request", lambda request: request.query.get("mac") == "1")
+
+    async def told(ws):
+        """这条连接到现在为止收到的 picture 消息。"""
+        await ws.send_json({"t": "ping", "at": 1})
+        names = []
+        while (message := await ws.receive_json(timeout=5))["t"] != "pong":
+            if message["t"] == "picture":
+                names.append(message["src"])
+        return names
+
+    async def go(client):
+        hub = client.server.app[HUB_KEY]
+        first = hub.current_id
+
+        async def opened(ws, name, board):
+            hello = {"t": "hello", "v": 2, "client": name, "device": "ipad", "follow": False, "board": board}
+            await ws.send_json(hello)
+            assert await told(ws) == []
+
+        async with client.ws_connect("/ws") as away, client.ws_connect("/ws?mac=1") as here:
+            await opened(away, "ipad1", first)
+            other = (await hub.create_board("board", ""))["id"]
+            await opened(here, "mac1", other)
+            assert {conn.id: conn.board for conn in hub.core.connections()} == {"ipad1": first, "mac1": other}
+            assert (await client.post("/api/pictures?mac=1", data=body)).status == 200
+            assert await told(away) == [] and await told(here) == [], "还没有放到哪块白板上"
+            runtime = hub.core.runtime(other)
+            assert runtime.apply({"op": "add", "strokes": [picture(src)]})[1] is None
+            assert (await client.post("/api/pictures?mac=1", data=body)).status == 200
+            assert await told(here) == [src]
+            assert await told(away) == []
+
+    served(tmp_path, go)
+
+
+@pytest.mark.parametrize("why, status", [("cancelled", 503), ("start", 503), ("timeout", 503), ("crash", 422)])
+def test_only_a_picture_that_is_really_unusable_is_refused_for_good(tmp_path, monkeypatch, why, status):
+    """422 以后页面就删掉自己那一份。应用正要退出、忙不过来时没看成，不是图片的错：等会儿再传。"""
+
+    def gone(*args, **kwargs):
+        raise docproc.WorkerGone(why, op="picture_check")
+
+    monkeypatch.setattr(picturefiles.docproc, "call", gone)
+
+    async def go(client):
+        assert (await client.post("/api/pictures", data=encoded(quarters()))).status == status
+
+    served(tmp_path, go)
+
+
+def test_uploads_wait_their_turn_before_their_content_is_read(tmp_path, monkeypatch):
+    """三台设备各来两张：没轮到的不读进内存；一台设备传到一半不动，只占住它自己的一个名额。"""
+    arrived, reading, seen = [], [], []
+    read = picture_routes.read_body
+
+    async def go(client):
+        everyone_is_here = asyncio.Event()
+
+        def who(request):
+            arrived.append(request.query["client"])
+            if len(arrived) == 6:
+                everyone_is_here.set()
+            return SimpleNamespace(id=request.query["client"])
+
+        async def counted(request, *args):
+            reading.append(request.query["client"])
+            seen.append(tuple(reading))
+            try:
+                return await read(request, *args)
+            finally:
+                reading.remove(request.query["client"])
+
+        async def halting():
+            yield b"\x89PNG\r\n\x1a\n"
+            await everyone_is_here.wait()
+            yield bytes(100_000)
+
+        monkeypatch.setattr(picture_routes, "require_connected", who)
+        monkeypatch.setattr(picture_routes, "read_body", counted)
+        sent = (client.post(f"/api/pictures?client=c{n % 3}", data=halting()) for n in range(6))
+        assert {answer.status for answer in await asyncio.gather(*sent)} == {422}
+        assert len(seen) == 6
+        for now in seen:
+            assert len(now) <= picture_routes.RECEIVING and len(set(now)) == len(now), now
+
+    served(tmp_path, go)
+
+
+def test_an_upload_that_stops_half_way_gives_up_its_place(tmp_path, monkeypatch):
+    monkeypatch.setattr(picture_routes, "STALLED_SECONDS", 0.2)
+
+    async def go(client):
+        answered = asyncio.Event()
+
+        async def stuck():
+            yield b"\x89PNG\r\n\x1a\n"
+            await answered.wait()
+
+        waiting = asyncio.ensure_future(client.post("/api/pictures", data=stuck()))
+        assert (await client.post("/api/pictures", data=encoded(quarters()))).status == 200
+        assert (await waiting).status == 408
+        answered.set()
+
+    served(tmp_path, go)
+
+
+def test_a_nearly_full_disk_takes_no_more_pictures(tmp_path, monkeypatch):
+    """剩下的地方留给白板存盘。"""
+    usage = SimpleNamespace(free=picturefiles.MIN_FREE + 100)
+    monkeypatch.setattr(picturefiles.shutil, "disk_usage", lambda path: usage)
+
+    async def go(client):
+        assert (await client.post("/api/pictures", data=encoded(quarters()))).status == 507
+        usage.free = picturefiles.MIN_FREE * 2
+        assert (await client.post("/api/pictures", data=encoded(quarters()))).status == 200
 
     served(tmp_path, go)

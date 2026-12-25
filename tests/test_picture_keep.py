@@ -3,21 +3,25 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import logging
 import shutil
+import threading
 import urllib.request
 import zlib
 
 import pytest
 from picture_help import encoded, picture, quarters
-from test_backup import get, make_config, running, upgrade
+from test_backup import get, make_config, running, upgrade, without_links
+from test_open_files import _drain, _opener
 
 from whiteboard import docproc, models, picturekeep, picturefiles
 from whiteboard.hub import Hub
 from whiteboard.store import BoardStore
 
-DAY = 86400.0
+HOUR = 3600.0
+DAY = 24 * HOUR
 START = 1_800_000_000.0
 BODY = encoded(quarters())
 SRC = picturefiles.name_of(BODY)
@@ -50,10 +54,10 @@ class Library:
         return set(self.store.pictures.names())
 
     def wait(self, days, since=START):
-        """过 ``days`` 天，每天看一次；返回清掉了哪些。"""
+        """应用一直开着过 ``days`` 天，两小时看一次；返回清掉了哪些。"""
         gone = []
-        for step in range(int(days) + 1):
-            gone += self.sweep_pictures(since + step * DAY)
+        for step in range(int(days * 12) + 1):
+            gone += self.sweep_pictures(since + step * 2 * HOUR)
         return gone
 
 
@@ -118,14 +122,73 @@ def test_using_a_picture_again_starts_the_wait_over(library):
     assert again.wait(29, START + 31 * DAY) == [] and again.pictures == {SRC}
 
 
-def test_a_clock_that_jumps_ahead_deletes_nothing(library):
+@pytest.mark.parametrize("wrong", [START + 4000 * DAY, 978_307_200.0], ids=["ahead", "back to 2001"])
+def test_a_clock_that_was_wrong_once_deletes_nothing(library, wrong):
+    """看过很多次以后，时钟错了一次又改对：不能当成过了几个月。"""
     library.paste()
     library.hub.board().apply({"op": "clear"})
     again = reopened(library)
-    again.sweep_pictures(START)
-    for _ in range(5):
-        assert again.sweep_pictures(START + 4000 * DAY) == []
+    for hour in range(24):
+        assert again.sweep_pictures(START + hour * HOUR) == []
+    for at in (wrong, wrong + HOUR, START + 26 * HOUR, START + 27 * HOUR):
+        assert again.sweep_pictures(at) == [], at
     assert again.pictures == {SRC}
+
+
+def test_time_the_app_was_not_running_hardly_counts(library):
+    library.paste()
+    library.hub.board().apply({"op": "clear"})
+    again = reopened(library)
+    for day in range(90):
+        assert again.sweep_pictures(START + day * DAY) == [], "每天只开一下，看过的加起来不到 30 天"
+
+
+def test_the_list_written_by_an_earlier_build_starts_from_nothing(library):
+    library.paste()
+    library.hub.board().apply({"op": "clear"})
+    again = reopened(library)
+    (again.root / picturekeep.LEDGER).write_text(json.dumps({SRC: [START - 90 * DAY, 500]}))
+    assert again.sweep_pictures(START) == [] and again.wait(29, START) == []
+
+
+@pytest.mark.parametrize("inside", [True, False], ids=["picture in the file", "picture only in docs"])
+def test_a_board_imported_while_the_sweep_is_running_keeps_its_picture(library, tmp_path, monkeypatch, inside):
+    """白板都看过了、正要删：这时导入一块用着同一张图的白板。"""
+    library.paste()
+    carrying = tmp_path / "sent.wbz"
+    packed = exported(library)
+    plain = library.store.core.board_path(library.board_id).read_bytes()
+    carrying.write_bytes(packed if inside else plain)
+    library.hub.board().apply({"op": "clear"})
+    again = reopened(library)
+    assert again.wait(29) == []
+    read, meta = picturekeep.Keeper._read, []
+
+    def meanwhile(keeper):
+        worker = threading.Thread(target=lambda: meta.append(again.import_board_file(carrying)))
+        worker.start()
+        worker.join()
+        return read(keeper)
+
+    monkeypatch.setattr(picturekeep.Keeper, "_read", meanwhile)
+    monkeypatch.setattr(picturekeep, "KEEP_SECONDS", DAY)
+    assert again.sweep_pictures(START + 30 * DAY) == []
+    assert meta and again.pictures == {SRC}
+
+
+def test_pasting_a_picture_again_repairs_its_damaged_file(library):
+    library.paste()
+    path = library.store.pictures.path(SRC)
+    for damaged in (BODY[:100], BODY[:-1] + b"?"):
+        path.write_bytes(damaged)
+        library.store.pictures._sizes.clear()
+        library.store.pictures.add(BODY)
+        assert path.read_bytes() == BODY
+        assert library.store.pictures.view(SRC, 640)
+    library.store.pictures.add(BODY)
+    kept = path.stat().st_mtime_ns
+    library.store.pictures.add(BODY)
+    assert path.stat().st_mtime_ns == kept, "没坏的不重写"
 
 
 def test_a_picture_that_was_just_uploaded_stays_even_when_an_old_copy_was_due(library):
@@ -189,7 +252,9 @@ def test_originals_of_documents_are_never_swept(library):
 def exported(library, board_id=None):
     library.hub.save_all()
     path = library.store.core.board_path(board_id or library.board_id)
-    return library.store.pictures.pack(path.read_bytes())
+    out = io.BytesIO()
+    library.store.pictures.pack(path.read_bytes(), out)
+    return out.getvalue()
 
 
 def test_a_board_file_sent_to_another_computer_brings_its_pictures(library, tmp_path):
@@ -287,6 +352,43 @@ def test_a_board_imported_from_a_backup_finds_its_pictures_there(tmp_path):
     with running(restored) as server:
         assert len(get(server, f"/api/pictures/{SRC}?w=200")) > 100
         assert [s["src"] for s in server.hub.store.load_board(board_id)[1]] == [SRC]
+
+
+def test_a_board_imported_from_a_backup_on_a_disk_without_hard_links_finds_its_pictures(tmp_path, monkeypatch):
+    """exFAT 上的备份没有自己的 docs/：原件在几份备份共用的文件夹里，清单说哪个是哪个。"""
+    without_links(monkeypatch)
+    config = make_config(tmp_path, port=8493)
+    with running(config) as server:
+        server.hub.store.pictures.add(BODY)
+        board_id = server.hub.current_id
+        server.hub.board().apply({"op": "add", "strokes": [picture(SRC)]})
+    made = upgrade(config)
+    assert not (made / "docs").exists() and (made / "originals.json").exists()
+    other = Library(tmp_path / "other")
+    other.import_board_file(made / "boards" / f"{board_id}.wbz")
+    assert other.pictures == {SRC}
+
+
+def test_a_board_imported_without_its_pictures_says_how_many_are_missing(library, tmp_path):
+    """打开别处来的 .wbz，图片找不到：不能一声不吭地变成灰框。"""
+    library.paste()
+    library.paste(picture_id="twice")
+    library.paste(encoded(quarters(50, 50)), picture_id="other")
+    library.hub.save_all()
+    sent = tmp_path / "far" / "away" / "sent.wbz"
+    sent.parent.mkdir(parents=True)
+    shutil.copy(library.store.core.board_path(library.board_id), sent)
+    config = make_config(tmp_path, "elsewhere", port=8493)
+    with running(config) as server:
+        opener, screen = _opener(server)
+        opener.on_loaded()
+        opener.open([sent])
+        _drain(opener)
+        assert screen.messages == ["导入的白板缺少 2 张图片"]
+        sent.write_bytes(exported(library))
+        opener.open([sent])
+        _drain(opener)
+        assert len(server.hub.store.pictures.names()) == 2 and len(screen.messages) == 1
 
 
 def test_downloading_a_board_file_and_a_copy_both_carry_the_pictures(tmp_path):

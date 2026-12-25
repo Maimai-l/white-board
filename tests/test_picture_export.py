@@ -6,7 +6,7 @@ import io
 import zipfile
 
 import pytest
-from picture_help import BLUE, GREEN, RED, YELLOW, encoded, near, picture, quarters
+from picture_help import BLUE, GREEN, RED, YELLOW, encoded, near, picture, premultiplied_grey, quarters
 from PIL import Image
 
 from inksync import models as ink_models
@@ -183,6 +183,31 @@ def test_a_picture_whose_file_is_gone_or_broken_is_a_grey_box_of_the_same_size(s
         assert corners(at, 100, y, 300, y + 100) == [GREY] * 4
         assert at(90, y + 50) == WHITE and at(310, y + 50) == WHITE
     assert "的文件不在" in caplog.text and "读不出来" in caplog.text
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_a_grey_picture_with_premultiplied_transparency_is_exported(store, fmt):
+    src = store.pictures.add(premultiplied_grey())["src"]
+    at, _ = painted(store, [picture(src, (64, 64), scale=2)], fmt)
+    assert at(150, 150) not in (WHITE, GREY)
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_whatever_goes_wrong_with_one_picture_the_rest_is_exported(store, fmt, monkeypatch, caplog):
+    src = store.pictures.add(encoded(quarters()))["src"]
+
+    real = picturepdf.docproc.call
+
+    def broken(op, *args, **kwargs):
+        if op == "picture_embed":
+            raise RuntimeError("MemoryError()")
+        return real(op, *args, **kwargs)
+
+    monkeypatch.setattr(picturepdf.docproc, "call", broken)
+    line = {"id": "ink", "tool": "marker", "color": "#000000", "w": 20, "p": [110, 300, 1, 290, 300, 1]}
+    at, _ = painted(store, [picture(src), line], fmt)
+    assert corners(at, 100, 100, 300, 200) == [GREY] * 4 and near(at(200, 300), BLACK)
+    assert "导出成灰框" in caplog.text
 
 
 def test_one_picture_used_many_times_is_in_the_pdf_once(store):

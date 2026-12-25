@@ -817,18 +817,18 @@ class Hub:
         """把存储目录之外的 ``.wbz``（例如备份）复制成新白板并设为当前白板（不广播）。
 
         文档板连同原件一起导入；找不到原件时不导入，抛 :class:`BoardFileError`。"""
+        try:
+            await asyncio.to_thread(self.store.pictures.bring, path)
+        except OSError as exc:
+            log.error("hub.import_board_file：%s 的图片存不下，不导入：%s", path.name, exc)
+            raise BoardFileError("图片存不下") from exc
         meta, _raw, old_id = await self.core.import_file(path)
         board_id = meta["id"]
         try:
             self.store.copy_doc_original(path, old_id, board_id, meta)
-            await asyncio.to_thread(self.store.pictures.bring, path)
         except BoardFileError:
             await self.core.delete_board(board_id)
             raise
-        except OSError as exc:
-            log.error("hub.import_board_file：%s 的图片存不下，不导入：%s", path.name, exc)
-            await self.core.delete_board(board_id)
-            raise BoardFileError("图片存不下") from exc
         patch: Dict[str, Any] = {}
         doc = models.doc_of(meta)
         if doc is not None:

@@ -13,7 +13,6 @@ from typing import Any, Dict, List, Optional, Sequence
 from weakref import WeakKeyDictionary
 
 from . import docproc, inkpdf, pictures
-from .docworker import DocError
 
 log = logging.getLogger(__name__)
 
@@ -53,7 +52,7 @@ class File:
                         at = Path(folder) / part
                         done[part] = at.read_bytes() if at.exists() else None
                     self._read = done
-            except (DocError, OSError) as exc:
+            except (RuntimeError, OSError) as exc:  # DocError 也是 RuntimeError
                 log.warning("picturepdf：图片 %s 读不出来，导出成灰框：%s", self.path.name, exc)
                 self._bad = True
         return self._read

@@ -238,7 +238,8 @@ async def open_local_file(hub: Hub, path: Path, folder: str = "") -> Dict[str, A
     * 本存储目录里的 ``.wbz``：切到那块白板；
     * 其他 ``.wbz``（例如备份）：复制成一块新白板。
 
-    新建的白板放进 ``folder``。出错时抛 :class:`OpenFileError`。
+    新建的白板放进 ``folder``。出错时抛 :class:`OpenFileError`。复制来的白板另带 ``missing_pictures``：
+    有几张图片没找到，白板上是灰框。
     """
     from .. import docs
 
@@ -267,7 +268,12 @@ async def open_local_file(hub: Hub, path: Path, folder: str = "") -> Dict[str, A
         except ValueError as exc:  # BoardFileError
             log.warning("导入白板文件失败：%s", exc)
             raise OpenFileError(str(exc)) from exc
-        return await _file_and_switch(hub, meta, folder)
+        opened = await _file_and_switch(hub, meta, folder)
+        runtime = await hub.core.load(meta["id"])
+        missing = hub.store.pictures.missing(runtime.strokes.values()) if runtime is not None else 0
+        if missing:
+            log.warning("server.open_local_file：%s 用到的图片有 %d 张找不到", path, missing)
+        return {**opened, "missing_pictures": missing}
     raise OpenFileError(f"不支持的文件类型：{suffix or '无扩展名'}")
 
 
