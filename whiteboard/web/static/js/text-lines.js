@@ -344,7 +344,7 @@ export class LineEditor {
     const lines = linesOf(this.now());
     for (const [i, { start, end }] of lines.entries()) {
       if (!this.rows[i]) {
-        const box = typingBox(`文字，第 ${i + 1} 行`);
+        const box = typingBox(`第 ${i + 1} 行文字`);
         box.classList.add("text-line");
         this.root.append(box);
         this.rows[i] = { el: box, key: keyOf("", []) };
