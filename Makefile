@@ -59,10 +59,10 @@ inksync:
 
 fast: checks unit js
 
-# 把用户报过的 bug 放回代码里，测试必须抓住（tools/replays/，一条一个文件）；发正式版前跑，十几分钟。
-# 只跑几条：make replay REPLAY=<id 里的一段>
+# 把用户报过的 bug 放回代码里，测试必须抓住（tools/replays/，一条一个文件）；发正式版前跑，全部跑一遍要一小时左右，
+# 所以平时在 CI 上分四台机器跑（test-audit.yml）。只跑几条：make replay REPLAY=<id 里的一段>；只跑一份：SHARD=2/4
 replay:
-	$(PY) tools/bug_replay.py $(REPLAY)
+	$(PY) tools/bug_replay.py $(if $(SHARD),--shard $(SHARD)) $(REPLAY)
 
 test: checks unit js inksync e2e
 
