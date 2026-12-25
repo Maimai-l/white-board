@@ -58,9 +58,7 @@ export class ImportDialog {
       spellcheck: "false",
     });
     this.pageField.addEventListener("input", () => this.typePages(this.pageField.value));
-    this.pageField.addEventListener("focus", () => {
-      if (this.mode !== "custom") this.setMode("custom");
-    });
+    this.watchPageField();
     this.pageErrorLine = el("div", { class: "export-range-error", role: "alert" });
     const pages = el("div", { class: "export-range", role: "radiogroup", "aria-label": "页面" }, [
       el("label", { class: "export-radio" }, [this.allRadio, el("span", { text: `全部 ${this.total} 页` })]),
@@ -99,7 +97,14 @@ export class ImportDialog {
       ]),
       footer,
     ]);
-    this.dialog.addEventListener("click", (event) => event.stopPropagation());
+    this.dialog.addEventListener("click", (event) => {
+      event.stopPropagation();
+      // 用鼠标点过的按钮不留着焦点（苹果的窗口也这样）：点完某一页，回车还是「导入」
+      if (event.detail && event.target.closest("button")) {
+        document.activeElement.blur();
+        this.primary.focus();
+      }
+    });
     this.scrim = el("div", { class: "scrim export-scrim" }, [this.dialog]);
     this.scrim.addEventListener("click", () => this.finish(false));
   }
@@ -130,6 +135,31 @@ export class ImportDialog {
       this.cards.append(card);
       return card;
     });
+  }
+
+  /**
+   * 进页码框就换到「页码」：框里先写上现在选的页并且全选，直接打字就换掉，只是用 Tab 经过的什么都不变。
+   * 和导出对话框一样（ui-export.js 的 watchPageField，那里写了为什么要拦鼠标按下）。
+   */
+  watchPageField() {
+    const enter = () => {
+      if (this.mode === "custom") return;
+      this.pageField.value = this.pagesText();
+      this.setMode("custom");
+      this.pageField.select();
+    };
+    this.pageField.addEventListener("focus", enter);
+    this.pageField.addEventListener("mousedown", (event) => {
+      if (this.mode === "custom") return;
+      event.preventDefault();
+      if (document.activeElement === this.pageField) enter();
+      else this.pageField.focus();
+    });
+  }
+
+  /** 现在选的页，写成页码框里的样子。 */
+  pagesText() {
+    return formatPages([...this.selected].sort((a, b) => a - b));
   }
 
   setMode(mode) {
@@ -181,7 +211,7 @@ export class ImportDialog {
     this.customRadio.checked = this.mode === "custom";
     this.pickedRadio.checked = this.mode === "picked";
     if (this.mode !== "custom" && document.activeElement !== this.pageField) {
-      this.pageField.value = this.mode === "all" || !count ? "" : formatPages([...this.selected].sort((a, b) => a - b));
+      this.pageField.value = this.mode === "all" || !count ? "" : this.pagesText();
     }
     this.cardNodes.forEach((card, index) => {
       const on = this.selected.has(index);

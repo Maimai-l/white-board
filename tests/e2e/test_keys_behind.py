@@ -189,6 +189,38 @@ def test_return_presses_the_other_buttons_of_the_import_dialog_too(browser, serv
     assert mac.evaluate(SOURCES) == [1]
 
 
+def test_return_imports_after_clicking_a_page(browser, server):
+    """用鼠标点掉一页再按回车：导入剩下的，不是把那一页又选上。"""
+    mac = open_mac(browser, server.port)
+    board = mac.evaluate("() => __t.board().id")
+    drop_pdf(mac, "教材.pdf", 3)
+    mac.click(f'{IMPORT} [aria-label="第 2 页"]')
+    mac.keyboard.press("Enter")
+    wait_doc(mac, board)
+    assert mac.evaluate(SOURCES) == [0, 2]
+
+
+def test_passing_the_page_field_keeps_the_chosen_pages(browser, server):
+    """导入对话框：用 Tab 经过页码框，选好的页不变；点进去直接打字，换成打的那几页。"""
+    mac = open_mac(browser, server.port)
+    drop_pdf(mac, "教材.pdf", 3)
+    mac.click(f'{IMPORT} [aria-label="第 2 页"]')
+    count = mac.locator(f"{IMPORT} .export-count")
+    assert count.inner_text() == "已选 2 / 3 页"
+    field = f"{IMPORT} .export-range-field"
+    for _ in range(20):
+        mac.keyboard.press("Tab")
+        if mac.evaluate("(field) => document.activeElement.matches(field)", field):
+            break
+    mac.keyboard.press("Tab")
+    assert count.inner_text() == "已选 2 / 3 页"
+    mac.click(f'{IMPORT} [aria-label="第 1 页"]')
+    mac.click(field)
+    mac.keyboard.type("2-3")
+    assert count.inner_text() == "已选 2 / 3 页"
+    assert mac.input_value(field) == "2-3"
+
+
 def test_undo_does_nothing_while_the_question_to_clear_the_board_is_open(browser, server):
     mac = open_mac(browser, server.port)
     mouse_path(mac, FIRST)
