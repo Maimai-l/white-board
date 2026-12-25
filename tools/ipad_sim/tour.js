@@ -72,7 +72,8 @@ await step("board-menu", async () => {
   await node(".menu .menu-item");
 });
 await step("new-board", async () => { escape(); await nap(600); q(".lib-new").click(); await node(".lib-new-panel"); });
-await step("settings", async () => { escape(); await nap(600); (await named(".lib-side .lib-nav", "设置")).click(); });
+await step("sidebar", async () => { escape(); await nap(600); q('button[aria-label="显示边栏"]').click(); });
+await step("settings", async () => { (await named(".lib-side .lib-nav", "设置")).click(); });
 // 下一台打开的是同一块白板，写过的要撤掉
 for (let i = 0; i < 4; i++) { whiteboard.undo(); await nap(200); }
 return JSON.stringify(states);

@@ -456,7 +456,7 @@ def test_new_boards_come_from_a_popover_with_three_rows(browser, make_server):
     mac.click(NEW)
     mac.wait_for_function(QUIET)
     panel, button = box(mac, PANEL), box(mac, NEW)
-    assert panel["width"] == 236
+    assert panel["width"] == 216
     assert panel["y"] == bottom(button) + 10 and right(panel) == right(button) + 4
     texts = [node.inner_text().split("\n") for node in mac.locator(f"{PANEL} button").all()]
     assert texts == [["白板", "四向延伸"], ["笔记", "向下延伸"], ["导入 PDF 或图片…", "导入为新白板"]]
@@ -637,13 +637,14 @@ def test_the_dark_library_uses_the_window_colours(browser, make_server):
 
 
 def test_other_devices_keep_their_own_library(browser, make_server):
-    """触摸设备上还是原来的样子：新建是两块大图，右上角是蓝色按钮，返回在标题上面。"""
+    """触摸设备上还是原来的样子：右上角是蓝色按钮，新建面板比 Mac 的大一号，返回在标题上面。"""
     context = browser.new_context(viewport={"width": 1180, "height": 820}, has_touch=True)
     tablet = prepare(context.new_page())
     tablet.goto(f"http://127.0.0.1:{make_server(prepare=seeded()).port}/?role=ipad")
     wait_online(tablet)
     open_gallery(tablet)
     tablet.tap(".lib-new")
-    assert tablet.locator(".lib-new-panel .kind-label").all_inner_texts() == ["向下延伸", "四向延伸"]
+    tablet.wait_for_function(QUIET)
+    assert box(tablet, PANEL)["width"] == 280
     assert tablet.locator(f"{LIBRARY} main header .lib-back").count() == 1
     assert style(tablet, ".lib-new", "backgroundColor") == "rgb(0, 122, 255)"

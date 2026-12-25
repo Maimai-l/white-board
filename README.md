@@ -439,7 +439,7 @@ At the bottom of the panel, 清空白板… (Clear board; needs the Clear board 
 
 ### Board kinds
 
-The kind is chosen when a board is created and cannot change. In 新建白板 (New board), 向下延伸 (extends downward) creates a note board and 四向延伸 (extends in four directions) creates an infinite board; a document board comes from an imported PDF or image.
+The kind is chosen when a board is created and cannot change. In 新建白板 (New board), 笔记 (Note, extends downward) creates a note board and 白板 (Board, extends in four directions) creates an infinite board; a document board comes from an imported PDF or image.
 
 | Kind | Extent | Initial view |
 | --- | --- | --- |
@@ -475,9 +475,9 @@ On the iPad, the button at the top left hides and shows the sidebar. On a narrow
 - View: icons (thumbnail grid) or list. On the Mac, the list has name, modification time (deletion time in the trash), folder and kind columns; on the iPad, name, folder and modification time. Remembered on the device. On the iPad, view and sort share one menu, and its button shows the icon of the current view.
 - Sort: 修改时间 (Date modified), 名称 (Name) or 手动排列 (Manual), remembered on the device. 最近 and the trash have no sort menu. On the Mac, the sort order is behind an icon button, and search results are always sorted by modification time.
 - Search: matches the name, the default name, the folder and the document's original file name across all boards, and shows a flat list. Escape clears the search. On a narrow iPad screen, such as in Split View, the search field is reduced to an icon; tapping it opens the field across the top row, and 取消 (Cancel) clears and closes it.
-- 新建白板 (New board): a popover with 向下延伸, which creates a note board, 四向延伸, which creates an infinite board, and 导入 PDF 或图片… (Import PDF or image). On the Mac, the two kinds are labeled 笔记 (Note) and 白板 (Board). A board created inside a folder goes into that folder. The trash has 清空回收站 (Empty trash) instead: on the Mac at the top of the list while the trash is not empty, on the iPad in place of the button. On a narrow iPad screen, both buttons show only an icon.
+- 新建白板 (New board): a popover with the same three items on the Mac and the iPad: 白板 (Board, extends in four directions), 笔记 (Note, extends downward) and 导入 PDF 或图片… (Import PDF or image). A board created inside a folder goes into that folder. The trash has 清空回收站 (Empty trash) instead: on the Mac at the top of the list while the trash is not empty, on the iPad in place of the button. On a narrow iPad screen, both buttons show only an icon.
 
-**Board cards** show the thumbnail, the name, a kind icon (extends downward, extends in four directions, or document) and the time of the last stroke: today shows only the time, yesterday shows 昨天 (yesterday) and the time, and this year omits the year. Unnamed boards show a default name (白板, 笔记). Boards created from a PDF or an image are named after the file, without the extension.
+**Board cards** show the thumbnail, the name and the time of the last stroke: today shows only the time, yesterday shows 昨天 (yesterday) and the time, and this year omits the year. VoiceOver also reads the kind (board, note or document). Unnamed boards show a default name (白板, 笔记). Boards created from a PDF or an image are named after the file, without the extension.
 
 | Action | Mac | iPad |
 | --- | --- | --- |
