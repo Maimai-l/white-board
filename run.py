@@ -40,6 +40,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="打印更新器（Sparkle）的加载结果和配置后退出，打包后的冒烟测试用",
     )
+    parser.add_argument(
+        "--check-window",
+        metavar="DIR",
+        help="打开窗口，核对 Mac 应用里该有的都在，结果和截图写进这个目录后退出，打包后的冒烟测试用",
+    )
     parser.add_argument("--version", action="version", version=f"白板 {__version__}")
 
     # macOS 双击 .app 时系统会塞进来 -psn_0_xxx 之类的参数，别让 argparse 报错
@@ -118,7 +123,10 @@ def main(argv: list[str] | None = None) -> int:
     except ImportError as exc:
         print(f"缺少 pywebview（{exc}）。可以先用 python run.py --headless 跑服务端。", file=sys.stderr)
         return 1
-    run_app(config, debug=args.debug, advertise=advertise, bonjour=bonjour)
+    from pathlib import Path
+
+    check = Path(args.check_window).resolve() if args.check_window else None
+    run_app(config, debug=args.debug, advertise=advertise, bonjour=bonjour, check=check)
     return 0
 
 

@@ -42,7 +42,7 @@ plan ───────┼─ webkit                  plan ──────
 | --- | --- |
 | 只改文档（`*.md`、`docs/**`、`*.txt`） | checks |
 | `whiteboard/**/*.py` | checks、unit、e2e、webkit |
-| `run.py` 和 Mac 窗口、菜单、Sparkle、打包进应用的资源（`whiteboard/` 下的 `app.py`、`appmenu.py`、`titlebar.py`、`sparkle.py`、`resources.py`、`ipadshell.py`、`runner.py`、`__init__.py`） | checks、unit、e2e、webkit、package |
+| `run.py` 和 Mac 窗口、菜单、Sparkle、打包进应用的资源（`whiteboard/` 下的 `app.py`、`appmenu.py`、`titlebar.py`、`sparkle.py`、`resources.py`、`ipadshell.py`、`runner.py`、`__init__.py`） | checks、unit、e2e、webkit、window、package |
 | `whiteboard/web/**`、`packages/inksync/inksync/web/**` | checks、unit、e2e、webkit、js |
 | `packages/inksync/**` | checks、unit、inksync、e2e、webkit |
 | `tests/js/**` | checks、js |
@@ -92,6 +92,7 @@ checks 总是跑。package 需要 iPad 外壳，所以 package 跑时 ipad 也�
 | js | `node --test tests/js` | ubuntu |
 | inksync | 单独安装 inksync 再测，确认它不依赖白板应用 | ubuntu |
 | ipad | 编译 iPad 外壳，打成 IPA（只在不打包时单独跑） | macos-26 |
+| window | 从源代码打开真正的 Mac 窗口，点到设置，核对二维码、权限和存储位置都在（`packaging/check_window.sh`、`whiteboard/windowcheck.py`）。合进 `dev` 和发布时都跑，没过不发布 | macos-26 |
 | package | 只在工作分支上：打包（`.github/actions/package`：编译 iPad 外壳、PyInstaller 打包、放入 Sparkle、签名、冒烟测试、压缩），接着演练发布 | macos-26 |
 | extension | 打包浏览器插件 | ubuntu |
 | updates | 只在 dev 和 tag 上，等其他 job 都过了：在同一台机器上打包（同一个 `.github/actions/package`），再生成 appcast 和增量包，发布到 GitHub Pages | macos-26 |
@@ -243,6 +244,7 @@ checks 总是跑。package 需要 iPad 外壳，所以 package 跑时 ipad 也�
 | --- | --- |
 | plan 的规则 | `tests/test_ci_plan.py` 白盒测试 |
 | 各 job 能跑通 | 推到工作分支，看每个 job 的结果 |
+| 应用在真正的窗口里认得出自己是 Mac 应用（1.3.3 没认出来，浏览器测试全绿） | window 从源代码看一遍；package、updates 里用打出来的应用再看一遍，没过就不发布 |
 | 打出来的应用带着能加载的 Sparkle | package 里的冒烟测试：`--check-updater` 输出加载结果和配置 |
 | 增量包能用 | publish 演练：BinaryDelta 应用后逐字节相同 |
 | 真机上自动更新 | 只能在 Mac 上：装一个 alpha，再发一个，一小时内应收到更新；写进发版检查表 |
