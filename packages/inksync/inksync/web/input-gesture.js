@@ -5,7 +5,8 @@
 
 import { clamp } from "./util.js";
 
-// 惯性滑动：速度取最近这段时间的平均，之后按指数衰减。
+// 惯性滑动：速度取最近这段时间的平均，之后按指数衰减。时间用事件自己的（手指动的那一刻），不用处理它的那一刻：
+// 页面忙的时候几下移动会攒到一起处理，按处理的时刻算就是一瞬间划了很远，慢慢拖也会滑出去。
 const FLING_WINDOW = 120;
 const FLING_MIN = 0.35; // px/ms（约 350 px/s），低于这个速度算拖动而不是甩
 const FLING_MAX = 4;
@@ -66,7 +67,7 @@ const methods = {
     this.viewport.panBy(dx, dy);
     gesture.dx += dx;
     gesture.dy += dy;
-    const now = performance.now();
+    const now = event.timeStamp;
     gesture.samples.push([now, dx, dy]);
     while (gesture.samples.length && now - gesture.samples[0][0] > FLING_WINDOW) {
       gesture.samples.shift();
@@ -78,9 +79,9 @@ const methods = {
     this.hooks.onViewChange();
   },
 
-  endGesturePointer(pointerId) {
+  endGesturePointer(event) {
     if (!this.gesture) return;
-    this.gesture.points.delete(pointerId);
+    this.gesture.points.delete(event.pointerId);
     if (this.gesture.points.size) {
       this.updateGestureRef();
       return;
@@ -89,15 +90,14 @@ const methods = {
     this.gesture = null;
     // 松手之后：先让界面决定要不要吸附，没吸附就按甩出去的速度继续滑。
     if (this.hooks.onGestureEnd?.()) return;
-    this.startMomentum(gesture);
+    this.startMomentum(gesture, event.timeStamp);
   },
 
-  /** 惯性滑动：按最近一段时间的平均速度继续走，指数衰减到停。 */
-  startMomentum(gesture) {
-    const now = performance.now();
-    const samples = gesture.samples.filter((sample) => now - sample[0] <= FLING_WINDOW);
+  /** 惯性滑动：按松手（``released``）之前一段时间的平均速度继续走，指数衰减到停。 */
+  startMomentum(gesture, released) {
+    const samples = gesture.samples.filter((sample) => released - sample[0] <= FLING_WINDOW);
     if (samples.length < 2) return;
-    const span = now - samples[0][0];
+    const span = released - samples[0][0];
     if (span <= 0) return;
     let vx = samples.reduce((sum, sample) => sum + sample[1], 0) / span;
     let vy = samples.reduce((sum, sample) => sum + sample[2], 0) / span;
@@ -108,7 +108,7 @@ const methods = {
       vy = (vy / speed) * FLING_MAX;
     }
 
-    let last = now;
+    let last = performance.now();
     const step = (time) => {
       const dt = Math.min(32, time - last);
       last = time;

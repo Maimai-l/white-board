@@ -418,8 +418,10 @@ export class PictureTool {
 
   /** 内容变了：撤销、别的设备改了或者删了选中的这张、前面插了一页、重连以后整块换过。 */
   refresh() {
-    if (!this.selected) return;
-    if (!this.stroke() || !this.canEdit()) {
+    // 手指拖着时 Pencil 落下会取消选中，拖着的这张照样要看
+    const id = this.selected || (this.drag && this.drag.original && this.drag.original.id);
+    if (!id) return;
+    if (!this.app.state.byId.has(id) || !this.canEdit()) {
       this.forget();
       return;
     }

@@ -277,6 +277,10 @@ def test_picker_switches_eraser_mode(browser, server):
     ipad.wait_for_function("() => __t.tool() === 'eraser'")
     ipad.click('#pk-host [data-tool="eraser"]')  # 再点一次弹出面板
     ipad.wait_for_selector('#pk-host [data-emode="pixel"]')
+    left, top = ipad.evaluate(
+        "() => { const s = document.querySelector('#pk-host .pk-pop').style; return [s.left, s.top]; }"
+    )
+    assert "." not in left + top, "面板停在半个像素上，字会发虚"
     ipad.click('#pk-host [data-emode="pixel"]')
     ipad.wait_for_function("() => __t.eraserMode() === 'pixel'")
 

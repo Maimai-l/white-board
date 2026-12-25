@@ -28,10 +28,18 @@ function untouched(now, seen) {
 
 const look = (stroke) => Object.fromEntries(Object.entries(stroke).filter(([key]) => counts(key)));
 
-/** 两份内容一样吗。 */
+// 服务端存的时候坐标取到八分之一（codec.py 的 QUANT），插删页时取到三位小数（doc_pages.py）：差这么一点还是同一处
+const NEAR = 0.13;
+const near = (a, b) =>
+  Array.isArray(a)
+    ? Array.isArray(b) && a.length === b.length && a.every((v, i) => near(v, b[i]))
+    : a === b || Math.abs(a - b) <= NEAR;
+
+/** 两份内容一样吗。位置（``p``）和擦掉的地方（``m``）差一点点取整的零头不算。 */
 export function sameStroke(a, b) {
-  const text = (stroke) => JSON.stringify({ ...plainStroke(stroke), n: 0, dev: 0 });
-  return text(a) === text(b);
+  const [one, other] = [plainStroke(a), plainStroke(b)];
+  const text = (stroke) => JSON.stringify({ ...stroke, n: 0, dev: 0, p: 0, m: 0 });
+  return near(one.p, other.p) && near(one.m || 0, other.m || 0) && text(one) === text(other);
 }
 
 export class LocalPreview {
