@@ -125,7 +125,7 @@ class BoardRuntime:
         self.cids: "OrderedDict[str, None]" = OrderedDict.fromkeys(cids)
         self.ops: Deque[Dict[str, Any]] = deque(maxlen=OPS_HISTORY)
         self.next_n = max((s.get("n", 0) for s in strokes), default=-1) + 1
-        # 删掉、清空的里面，这一版不认识的那些：撤销时发来的可能缺字段，见 models.with_own_fields
+        # 删掉、清空的里面，旧版本的页面不认识的那些：撤销时发来的可能缺字段，见 models.with_own_fields、with_needed
         self.gone: Dict[str, Dict[str, Any]] = {}
         self.unlocked = False  # 选过「仍然编辑」
         self.version = 0  # 每次改动加一
@@ -169,8 +169,19 @@ class BoardRuntime:
         return op
 
     def _forget_stroke(self, stroke: Dict[str, Any]) -> None:
-        if models.is_unknown(stroke):
+        if models.is_unknown(stroke) or kinds.of(stroke).needs:
             self.gone[stroke["id"]] = stroke
+
+    def _completed(self, strokes: Any) -> Any:
+        """收到的几笔里，旧版本的页面发来时缺了必填字段的，照板上（或者刚删掉的）那一份补齐。"""
+        if not isinstance(strokes, list):
+            return []
+        return [
+            models.with_needed(one, self.strokes.get(one["id"]) or self.gone.get(one["id"]))
+            if isinstance(one, dict) and isinstance(one.get("id"), str)
+            else one
+            for one in strokes
+        ]
 
     def _insert(self, stroke: Dict[str, Any], keep_order: bool) -> Dict[str, Any]:
         stroke = models.with_own_fields(stroke, self.gone.pop(stroke["id"], None))
@@ -201,10 +212,15 @@ class BoardRuntime:
         kind = raw.get("op")
 
         if kind in ("add", "restore"):
-            strokes = models.incoming_strokes(raw.get("strokes"))
+            given = self._completed(raw.get("strokes"))
+            if any(map(models.lost_needed, given)):
+                # 同下面的 lost_own_fields：应用重启过，不记得原来的了，页面自己留着
+                log.warning("BoardRuntime.apply：发来的内容没有自己的字段，也没有原来的可补，不收")
+                return None, "invalid" if len(given) > 1 else "error"
+            strokes = models.incoming_strokes(given)
             if not strokes:
                 return None, "invalid"
-            for one, stroke in zip(raw["strokes"], strokes):
+            for one, stroke in zip(given, strokes):
                 if stroke["id"] in self.strokes or stroke["id"] in self.gone:
                     continue
                 if models.lost_own_fields(one, stroke):
@@ -228,7 +244,7 @@ class BoardRuntime:
             # 用新的整笔数据换掉已有的笔画（套索移动、缩放）。给的是结果不是增量：同一个
             # update 再来一遍（重连重发、回执晚到）什么都不变，不会挪两次。顺序 n 不变。
             # 换的是整个字典，不原地改：工作线程里正在编码的副本不受影响。
-            strokes = models.incoming_strokes(raw.get("strokes"))
+            strokes = models.incoming_strokes(self._completed(raw.get("strokes")))
             if not strokes:
                 return None, "invalid"
             changed = []

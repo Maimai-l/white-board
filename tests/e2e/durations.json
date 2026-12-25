@@ -54,6 +54,7 @@
  "test_pdf_paging.py": 65.6,
  "test_permissions.py": 4.6,
  "test_picker.py": 32.5,
+ "test_pictures.py": 55.0,
  "test_reconnect.py": 35.0,
  "test_refresh.py": 118.2,
  "test_repaint_order.py": 4.0,
@@ -66,6 +67,7 @@
  "test_shared_icons.py": 14.0,
  "test_shell_input.py": 8.8,
  "test_sketch_page.py": 6.2,
+ "test_sparse_ink.py": 18.0,
  "test_sync.py": 14.3,
  "test_sync_on_screen.py": 13.1,
  "test_text.py": 26.2,
@@ -86,5 +88,6 @@
  "test_under_the_bar.py": 13.1,
  "test_update.py": 2.3,
  "test_window.py": 11.3,
+ "test_window_check.py": 7.1,
  "test_window_resize.py": 1.6
 }

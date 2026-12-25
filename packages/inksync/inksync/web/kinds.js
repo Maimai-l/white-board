@@ -7,7 +7,9 @@
 //   tools      stroke.tool 是这几个值的归它
 //   fields     除了每一种都有的（util.js 的 plainStroke），发送、存本机时还带哪几项，照这个顺序
 //   box        外框 {x0, y0, x1, y1, r}（世界坐标）；r 是中心线外面还有多宽，没有中心线的是 0
-//   draw       画到画布上：draw(ctx, stroke, blend)，blend 是荧光笔的混色
+//   draw       画到画布上：draw(ctx, stroke, blend, area)，blend 是荧光笔的混色；area 是正在补的那一块
+//              （白板坐标，可能没有），只画落在里面的就行，不看它也对
+//   under      true：不管什么时候放的，都画在笔迹和文字下面（underlay.js），橡皮擦掉上面的笔迹时补回来
 //   resize     缩放时改自己的字段（点列 p 已经换算好了）：resize(next, stroke, scale)
 //   erase      橡皮碰没碰到：erase(stroke, x, y, radius)。不写就是橡皮擦不掉的
 //   unknown    true：这一版不认识，点不中、圈不住。只有最下面接住不认识的那一种有
@@ -15,6 +17,7 @@
 
 import { clamp } from "./util.js";
 import { drawInk, inkBox, inkHit } from "./stroke.js";
+import { PICTURE_TOOL, drawPicture, pictureBox, resizePicture } from "./pictures.js";
 import { TEXT_TOOL, drawText, textBBox } from "./text.js";
 
 // 每种内容都能有的可选字段。以后「属于哪个组」「是否锁定」加在这里（服务端是 models.py 的 COMMON），
@@ -116,6 +119,15 @@ register({
     next.fs = clamp((stroke.fs || 18) * scale, MIN_FONT_SIZE, MAX_FONT_SIZE);
     if (stroke.lh) next.lh = clamp(stroke.lh * scale, MIN_LINE_SPACING, MAX_LINE_SPACING);
   },
+});
+
+register({
+  tools: [PICTURE_TOOL],
+  fields: ["src", "size", "crop", "rot"],
+  box: pictureBox,
+  draw: drawPicture,
+  resize: resizePicture,
+  under: true,
 });
 
 // 以后的版本才有的内容：不知道怎么画就不画（按笔迹画会是一条斜线），也点不中、擦不掉；字段原样带着，

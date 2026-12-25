@@ -42,6 +42,7 @@ class Device {
       restoreView: nothing,
     });
     for (const part of ["renderer", "input", "cache", "views", "viewport"]) pad[part] = blank();
+    pad.pictures = { sizes: new Map() }; // 没有放过图片
     pad.net = new Net({
       clientId: name,
       device: "ipad",

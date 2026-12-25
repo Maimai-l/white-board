@@ -32,8 +32,7 @@ from e2e.test_export_dialog import EXPORT, download  # noqa: E402
 from e2e.test_mac_select import DOTS, OUTLINE, TOOL, mouse_path, note  # noqa: E402
 from e2e.test_text import EDITOR, TEXT_MAC  # noqa: E402
 from inksync import codec, models  # noqa: E402
-from inksync.storage import FILE_VERSION  # noqa: E402
-from whiteboard.store import BoardStore  # noqa: E402
+from whiteboard.store import FILE_VERSION, BoardStore  # noqa: E402
 from stamp_kind import PAGE_FILE, PAGE_LINE, a_stamp, registered  # noqa: E402
 
 STAMP = "() => __t.strokeFields('stamp1')"
