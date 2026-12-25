@@ -39,6 +39,11 @@ PACKAGING = APP | {"package", "window"}
 # 其中只有 window 用 macOS 机器：它开真正的 Mac 窗口，几分钟就完，打包不在这里做
 MERGED = WEB | {"inksync", "extension", "window"}
 
+# 正式版的标签指向的提交，这些 job 已经在它的分支上通过了就不再跑一遍（``passed_jobs``）。checks 在标签上还要
+# 多查一步更新日志，打包在 updates 里做，都照旧跑
+REUSABLE = frozenset({"unit", "e2e", "webkit", "js", "inksync", "window", "extension"})
+E2E_PARTS = 3  # ci.yml 里 e2e 分成几份
+
 # 按顺序匹配，每个文件取第一条命中的规则。前缀以 / 结尾的是目录。
 RULES: Sequence[tuple] = (
     # 改了 CI 自己：什么都要跑一遍，才知道新的 CI 是对的
@@ -152,6 +157,21 @@ def parse_job_list(text: str) -> Optional[Set[str]]:
     return names
 
 
+def passed_jobs(check_runs: Iterable[Mapping[str, Any]]) -> Set[str]:
+    """一个提交上已经通过的 job，按 GitHub 的检查记录算：至少成功过一次，而且没有失败、取消、还在跑的。
+
+    e2e 要三份都过才算。只认 GitHub Actions 自己写的记录，别的来源写的同名记录不算。
+    """
+    results: Dict[str, Set[str]] = {}
+    for run in check_runs:
+        if (run.get("app") or {}).get("slug") == "github-actions" and run.get("conclusion") != "skipped":
+            results.setdefault(run["name"], set()).add(run.get("conclusion") or "running")
+    good = {name for name, seen in results.items() if seen == {"success"}}
+    if {f"e2e ({part}/{E2E_PARTS})" for part in range(1, E2E_PARTS + 1)} <= good:
+        good.add("e2e")
+    return good & REUSABLE
+
+
 def plan(
     event: str,
     ref: str,
@@ -159,8 +179,12 @@ def plan(
     message: str = "",
     jobs_input: str = "",
     republish: str = "",
+    passed: Iterable[str] = (),
 ) -> Plan:
-    """决定跑哪些 job。``changed`` 为 None 表示拿不到改动列表（比如浅克隆里找不到分叉点）。"""
+    """决定跑哪些 job。``changed`` 为 None 表示拿不到改动列表（比如浅克隆里找不到分叉点）。
+
+    ``passed`` 是这个提交上已经通过的 job（``passed_jobs``），只有标签用它。
+    """
     if republish.strip():
         # 那次运行已经过了完整门禁、签好了名，这里只把同样的内容再部署一遍
         if event != "workflow_dispatch" or ref != "refs/heads/dev" or not re.fullmatch(r"[0-9]+", republish.strip()):
@@ -200,6 +224,10 @@ def plan(
     jobs = with_implied(jobs)
 
     if is_tag:
+        done = jobs & set(passed) & REUSABLE
+        jobs -= done
+        if done:
+            reasons.append(f"这个提交已经通过，不再跑一遍：{', '.join(sorted(done))}")
         # 预发布 tag（v1.3.0-rc.1）和以前一样不推给所有用户：只进 alpha 通道
         publish = "alpha" if "-" in ref else "stable"
     elif is_alpha:
@@ -304,6 +332,22 @@ def changed_files(event: str, ref: str, before: str, sha: str) -> Optional[List[
     return git_changed(before, sha)
 
 
+def check_runs(repository: str, sha: str) -> List[Dict[str, Any]]:
+    """这个提交上的检查记录；拿不到就返回空的（那就全部再跑一遍），并记一行警告。"""
+    path = f"repos/{repository}/commits/{sha}/check-runs?per_page=100"
+    try:
+        result = subprocess.run(["gh", "api", path], capture_output=True, text=True, timeout=60)
+        if result.returncode != 0:
+            raise ValueError(result.stderr.strip())
+        found = json.loads(result.stdout)
+        if found["total_count"] > len(found["check_runs"]):
+            raise ValueError(f"有 {found['total_count']} 条记录，一页放不下")
+        return found["check_runs"]
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError) as exc:
+        print(f"::warning::拿不到 {sha} 的检查记录，全部再跑一遍：{exc}", file=sys.stderr)
+        return []
+
+
 def merge_base(a: str, b: str) -> str:
     """两个提交的分叉点；拿不到（例如没有 origin/dev）返回空串并记一行警告。"""
     result = subprocess.run(["git", "merge-base", a, b], cwd=ROOT, capture_output=True, text=True)
@@ -363,8 +407,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         changed = git_changed(env.get("BASE", ""), env.get("SHA", "HEAD"))
     else:
         changed = changed_files(event, ref, env.get("BEFORE", ""), env.get("SHA", "HEAD"))
+    passed: Set[str] = set()
+    if ref.startswith("refs/tags/v") and env.get("GITHUB_REPOSITORY"):
+        passed = passed_jobs(check_runs(env["GITHUB_REPOSITORY"], env.get("SHA", "")))
     try:
-        result = plan(event, ref, changed, env.get("MESSAGE", ""), env.get("JOBS_INPUT", ""), env.get("REPUBLISH", ""))
+        result = plan(
+            event,
+            ref,
+            changed,
+            env.get("MESSAGE", ""),
+            env.get("JOBS_INPUT", ""),
+            env.get("REPUBLISH", ""),
+            passed,
+        )
     except ValueError as exc:
         print(f"::error::{exc}", file=sys.stderr)
         return 1

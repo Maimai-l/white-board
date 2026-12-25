@@ -3,6 +3,7 @@
 import datetime as dt
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
@@ -123,6 +124,64 @@ def test_new_branch_without_a_previous_commit_runs_everything():
 def test_alphas_and_tags_always_run_everything():
     assert jobs(["docs/sketch.md"], ref="refs/heads/dev", message="[alpha]") == ALL
     assert jobs(["docs/sketch.md"], ref="refs/tags/v1.3.0") == ALL
+
+
+def on_commit(**changed):
+    """一个全绿的提交上的检查记录；``changed`` 改其中几条的结果，None 是还在跑。"""
+    names = ["checks", "unit", "webkit", "js", "inksync", "window", "extension", "e2e (1/3)", "e2e (2/3)", "e2e (3/3)"]
+    results = {**dict.fromkeys(names, "success"), "ipad": "skipped", "package": "success", **changed}
+    return [{"name": name, "conclusion": end, "app": {"slug": "github-actions"}} for name, end in results.items()]
+
+
+def test_a_release_does_not_repeat_the_tests_its_commit_has_passed():
+    """1.3.3、1.3.4 的标签把刚通过的测试又跑了一遍，晚了 10 分钟以上。"""
+    passed = ci_plan.passed_jobs(on_commit())
+    released = ci_plan.plan("workflow_dispatch", "refs/tags/v1.3.6", None, passed=passed)
+    assert released.jobs == {"checks", "package", "ipad"} and released.publish == "stable"
+    assert "不再跑一遍" in "".join(released.reasons)
+    # 省掉的 job 是「没有计划要跑」，不是「该跑没跑」
+    ran = {"package": "skipped", "ipad": "skipped", "updates": "success", "release": "success"}
+    report = needs({**released.outputs(), "channel": "stable"}, **ran)
+    assert ci_plan.problems(report) == []
+
+
+def test_only_what_really_passed_on_the_commit_is_not_repeated():
+    everything = ci_plan.passed_jobs(on_commit())
+    assert everything == {"unit", "e2e", "webkit", "js", "inksync", "window", "extension"}
+    for part in ("failure", "cancelled", "skipped", None):
+        assert ci_plan.passed_jobs(on_commit(**{"e2e (2/3)": part})) == everything - {"e2e"}, part
+        assert ci_plan.passed_jobs(on_commit(webkit=part)) == everything - {"webkit"}, part
+    # 同一个提交跑过两次，有一次没过
+    assert "unit" not in ci_plan.passed_jobs(on_commit() + on_commit(unit="failure"))
+    # 别的来源写的同名记录不算
+    forged = [{**run, "app": {"slug": "someone-else"}} for run in on_commit()]
+    assert ci_plan.passed_jobs(forged) == set() and ci_plan.passed_jobs([]) == set()
+
+
+def test_only_releases_reuse_earlier_results():
+    passed = ci_plan.passed_jobs(on_commit())
+    alpha = ci_plan.plan("push", "refs/heads/dev", ["whiteboard/server.py"], "Merge\n\n[alpha]", passed=passed)
+    assert alpha.jobs == ALL
+
+
+def test_a_release_runs_everything_when_the_records_cannot_be_read(monkeypatch, capsys, tmp_path):
+    """GitHub 不回答、回答的不是记录、记录一页放不下：都照旧全部跑，并留一条警告。"""
+    whole = json.dumps({"total_count": len(on_commit()), "check_runs": on_commit()})
+    many = json.dumps({"total_count": 101, "check_runs": on_commit()})
+    monkeypatch.setenv("REF", "refs/tags/v1.3.6")
+    monkeypatch.setenv("EVENT", "workflow_dispatch")
+    monkeypatch.setenv("SHA", "HEAD")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "someone/board")
+    for answer, code, again in ((whole, 0, "false"), ("", 1, "true"), ("nonsense", 0, "true"), (many, 0, "true")):
+        gh = tmp_path / "gh"
+        (tmp_path / "answer").write_text(answer, "utf-8")
+        gh.write_text(f'#!/bin/sh\ncat "{tmp_path}/answer"\nexit {code}\n', "utf-8")
+        gh.chmod(0o755)
+        monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+        assert ci_plan.main(["--dry-run", "--changed"]) == 0
+        said = capsys.readouterr()
+        assert f"unit={again}" in said.out.splitlines() and "checks=true" in said.out.splitlines()
+        assert ("::warning::" in said.err) == (again == "true")
 
 
 def test_commit_message_can_pick_jobs():
