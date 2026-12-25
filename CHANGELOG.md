@@ -2,6 +2,14 @@
 
 This file lists the notable changes to the board app and to inksync. The section of a version is used as its GitHub release notes and is shown in the in-app update dialog. Entries follow [docs/changelog-style.md](docs/changelog-style.md).
 
+## 1.3.4 (2026-12-25)
+
+This version fixes the editing of saved text on iPadOS 15.
+
+### Fixed
+
+- Text: On iPadOS 15, text that had been saved could be opened again but not edited: typing had no effect.
+
 ## 1.3.3 (2026-12-24)
 
 This version draws the pens and the highlighter anew, adds a way to submit feedback, and fixes the loss of ink when board files are replaced or PDF files are damaged.
