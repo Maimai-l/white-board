@@ -17,7 +17,7 @@ pytest.importorskip("pypdfium2")
 from PIL import Image  # noqa: E402
 
 from e2e.screen import count, shot  # noqa: E402
-from e2e.support import gone, new_page, open_pages, pick_pixel_eraser, wait_online, wait_strokes  # noqa: E402
+from e2e.support import gone, new_page, open_pages, pick_pixel_eraser, stroke_count, wait_online, wait_strokes  # noqa: E402
 from e2e.test_export_dialog import EXPORT, download  # noqa: E402
 from e2e.test_mac_select import DOTS, OUTLINE, TOOL, mouse_path, note  # noqa: E402
 from inksync import codec, models  # noqa: E402
@@ -25,15 +25,8 @@ from inksync.storage import FILE_VERSION  # noqa: E402
 from whiteboard.store import BoardStore  # noqa: E402
 from stamp_kind import PAGE_FILE, PAGE_LINE, a_stamp, registered  # noqa: E402
 
-STAMP = "() => { const s = whiteboard.state.byId.get('stamp1'); return s && { p: s.p, src: s.src, color: s.color }; }"
-# 印章的框在页面上的位置 [x0, y0, x1, y1]
-ON_SCREEN = """() => {
-  const p = whiteboard.state.byId.get('stamp1').p;
-  const r = document.getElementById('stage').getBoundingClientRect();
-  const [a, b] = [whiteboard.viewport.toScreen(p[0], p[1]), whiteboard.viewport.toScreen(p[3], p[4])];
-  return [a[0] + r.left, a[1] + r.top, b[0] + r.left, b[1] + r.top];
-}"""
-AT = "([x, y]) => { const s = whiteboard.state.byId.get('stamp1'); return s && Math.abs(s.p[0] - x) < 1 && Math.abs(s.p[1] - y) < 1; }"
+STAMP = "() => __t.strokeFields('stamp1')"
+AT = "([x, y]) => { const s = __t.strokeFields('stamp1'); return s && Math.abs(s.p[0] - x) < 1 && Math.abs(s.p[1] - y) < 1; }"
 
 
 def red(r, g, b):
@@ -64,10 +57,11 @@ def open_with_stamps(browser, port, role):
 
 def put_stamp(mac, other):
     """放一枚印章在屏幕中间，返回它在 Mac 屏幕上的位置。"""
-    x, y = mac.evaluate("() => { const at = whiteboard.toWorld(600, 350); return [at[0], at[1]]; }")
-    mac.evaluate("(stamp) => whiteboard.insertStrokes([stamp])", a_stamp(at=(x, y), size=(160, 80)))
+    x, y = mac.evaluate("() => { const at = __t.toBoard(600, 350); return [at[0], at[1]]; }")
+    mac.evaluate("(stamp) => __t.addStrokes([stamp])", a_stamp(at=(x, y), size=(160, 80)))
     other.wait_for_function(STAMP)
-    return mac.evaluate(ON_SCREEN)
+    p = mac.evaluate(STAMP)["p"]
+    return mac.evaluate("([a, b, c, d]) => [...__t.toWindow(a, b), ...__t.toWindow(c, d)]", [p[0], p[1], p[3], p[4]])
 
 
 @pytest.mark.webkit
@@ -77,11 +71,11 @@ def test_a_registered_kind_is_drawn_synced_moved_resized_and_undone(browser, sta
     other = open_with_stamps(browser, server.port, "ipad")
     mouse_path(mac, [(300, 300), (400, 330)])
     x0, y0, x1, y1 = put_stamp(mac, other)
-    first = mac.evaluate(STAMP)
-    assert other.evaluate(STAMP) == first and first["src"] == "one"
+    first = other.evaluate(STAMP)
+    assert first["src"] == "one" and first["p"] == mac.evaluate(STAMP)["p"]
     solid = ((x0 + x1) / 2 + 3, y0 + 3, x1 - 3, y1 - 3)
     for page in (mac, other):
-        page.wait_for_function("() => !whiteboard.renderer.fullDirty && !whiteboard.renderer.dirty")
+        page.wait_for_function("() => __t.drawn()")
     assert count(shot(mac, solid), red) > 0.9 * (solid[2] - solid[0]) * (solid[3] - solid[1])
 
     # 点一下选中，拖走，另一台跟着动；撤销回到原处
@@ -90,7 +84,7 @@ def test_a_registered_kind_is_drawn_synced_moved_resized_and_undone(browser, sta
     mac.mouse.click(*middle)
     mac.wait_for_selector(OUTLINE, state="visible")
     assert note(mac) == "已选 1 项"
-    k = 1 / mac.evaluate("() => whiteboard.viewport.scale")
+    k = 1 / mac.evaluate("() => __t.scale()")
     mouse_path(mac, [middle, (middle[0] + 100, middle[1] + 60)], steps=8)
     start = first["p"][:2]
     other.wait_for_function(AT, arg=[start[0] + 100 * k, start[1] + 60 * k])
@@ -107,7 +101,7 @@ def test_a_registered_kind_is_drawn_synced_moved_resized_and_undone(browser, sta
     corner = max(((d["x"] + d["width"] / 2, d["y"] + d["height"] / 2) for d in dots), key=sum)
     mouse_path(mac, [corner, (corner[0] + 200, corner[1] + 200)], steps=8)
     other.wait_for_function(
-        "(w) => { const s = whiteboard.state.byId.get('stamp1'); return s.p[3] - s.p[0] > w * 1.15; }",
+        "(w) => { const s = __t.strokeFields('stamp1'); return s.p[3] - s.p[0] > w * 1.15; }",
         arg=first["p"][3] - first["p"][0],
     )
     bigger = other.evaluate(STAMP)
@@ -116,7 +110,7 @@ def test_a_registered_kind_is_drawn_synced_moved_resized_and_undone(browser, sta
 
     # 删掉再撤销：一个字段不少
     mac.keyboard.press("Backspace")
-    other.wait_for_function("() => !whiteboard.state.strokes.length")
+    wait_strokes(other, 0)
     mac.keyboard.press("Meta+z")
     other.wait_for_function(STAMP)
     assert other.evaluate(STAMP) == bigger
@@ -128,14 +122,14 @@ def test_a_registered_kind_is_still_there_after_a_restart_and_is_exported(browse
     other = open_with_stamps(browser, server.port, "ipad")
     mouse_path(mac, [(300, 300), (400, 330)])
     put_stamp(mac, other)
-    first = mac.evaluate(STAMP)
+    first = other.evaluate(STAMP)
     port = server.port
     server.stop()
     stamp_server(port=port)
     fresh = open_with_stamps(browser, port, "mac")
     fresh.wait_for_function(STAMP)
     assert fresh.evaluate(STAMP) == first
-    assert not fresh.evaluate("() => whiteboard.locked"), "自己认识的白板不该锁住"
+    assert fresh.locator(".dialog.locked").count() == 0, "自己认识的白板不该锁住"
 
     import pypdfium2 as pdfium
 
@@ -183,18 +177,14 @@ def test_content_from_a_newer_version_survives_editing_the_board(browser, make_s
     mac.wait_for_selector(".dialog.locked")
     mac.locator(".dialog.locked button.danger").click()
     for page in (mac, other):
-        page.wait_for_function("() => whiteboard.locked === null")
         gone(page, ".dialog.locked")
         # 白板的原点放到屏幕中间，三样都看得见
-        page.evaluate(
-            "() => { const v = whiteboard.viewport; v.scale = 1; v.x = 600; v.y = 350; whiteboard.renderer.requestFull(); }"
-        )
-        page.wait_for_function("() => !whiteboard.renderer.fullDirty && !whiteboard.renderer.dirty")
+        page.evaluate("() => __t.lookAt(0, 0, 1)")
+        page.wait_for_function("() => __t.drawn()")
     assert count(shot(mac, (300, 140, 1100, 700)), red) == 0, "不认识的内容画成了一条线"
-    assert mac.evaluate("() => whiteboard.state.strokes.length") == 3
+    assert stroke_count(mac) == 3
 
-    top = mac.evaluate("() => document.getElementById('stage').getBoundingClientRect().top")
-    centre = (600, 350 + top)
+    centre = mac.evaluate("() => __t.toWindow(0, 0)")
     # 像素橡皮从它中间划过去，再框选全部：只选中两笔笔迹
     pick_pixel_eraser(mac)
     mouse_path(mac, [(centre[0] - 40, centre[1]), (centre[0] + 40, centre[1])], steps=8)

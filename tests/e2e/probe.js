@@ -333,6 +333,12 @@
       copy({ id, tool, color, w, p, m: m || [], cut: cut || 0, x, fs, lh, b, br }),
     );
 
+  /** 编号是 ``id`` 的这一笔带着的全部字段，页面自己算的缓存（下划线开头）不算；没有这一笔是 null。 */
+  function strokeFields(id) {
+    const stroke = whiteboard.state.byId.get(id);
+    return stroke ? copy(Object.fromEntries(Object.entries(stroke).filter(([key]) => !key.startsWith("_")))) : null;
+  }
+
   /** 文档板每一页的位置：``{ x, y }``，从上到下。 */
   const sheets = () => whiteboard.state.layers.filter((layer) => layer.sheet).map(({ x, y }) => ({ x, y }));
 
@@ -699,7 +705,7 @@
     ...{ online, offline, joined, allSent, unsentTexts, savedHeld, savedUnsent, closeStore, viewerStatus, received, stayLocal, delayAcks },
     ...{ loseConnection, cutOff, reconnect, askAgain, loseReceipts, holdReceipts, deliverHeld, receiptsHeld, watchLive, liveBoards, breakNext, breakHeld, messagesHeld },
     ...{ board, setPaper, pageCount, inkPages, toldBoard, openBoard, chooseBoard, purgeBoard, boards, folders },
-    ...{ strokes, sheets, strokeCount, strokePlaces, strokeStart, putStrokes, addStrokes, removeStrokes, shiftStrokes, recolor, undo, redo, clearBoard },
+    ...{ strokes, strokeFields, sheets, strokeCount, strokePlaces, strokeStart, putStrokes, addStrokes, removeStrokes, shiftStrokes, recolor, undo, redo, clearBoard },
     ...{ band, mask, maskChains, maskSizes, raster, render },
     ...{ textBoxes, changeTexts, holdTyping, watchSync, textsOnSync },
     ...{ texts, textRows, textOnScreen, watchTexts, textsSeen, bodySizesKnown, nearbyTextKnown, hideTexts, missingTexts },

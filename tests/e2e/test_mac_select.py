@@ -350,7 +350,7 @@ def test_text_the_pixel_eraser_passed_over_leaves_no_hole_in_ink_moved_under_it(
     mac.wait_for_selector(EDITOR, state="visible")
     mac.keyboard.type("i    i    i")
     mac.keyboard.press("Escape")
-    other.wait_for_function("() => whiteboard.state.strokes.length === 2")
+    wait_strokes(other, 2)
     x0, y0, x1, y1 = text_box(mac)
     y = (y0 + y1) / 2
     pick_pixel_eraser(mac)
@@ -360,8 +360,8 @@ def test_text_the_pixel_eraser_passed_over_leaves_no_hole_in_ink_moved_under_it(
     before = strokes(other)[0]["p"][1]
     mac.click(TOOL.format("选择"))
     mouse_path(mac, [(700, 590), (700, y)], steps=10)
-    other.wait_for_function("(was) => Math.abs(whiteboard.state.strokes[0].p[1] - was) > 100", arg=before)
-    mac.wait_for_function("() => !whiteboard.renderer.fullDirty && !whiteboard.renderer.dirty")
+    other.wait_for_function("(was) => Math.abs(__t.strokes()[0].p[1] - was) > 100", arg=before)
+    mac.wait_for_function("() => __t.drawn()")
     assert red(y) > full * 0.9, "除了字盖住的那一点，红线应该完整"
 
 
