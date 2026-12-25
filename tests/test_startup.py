@@ -26,7 +26,9 @@ import run as run_py
 from fake_page import FakePage
 from test_backup import full_disk, running, upgrades
 from test_runner import busy, draw, drawn_in
-from whiteboard import app, backup, capture, page, runner, startup
+from test_webhang import View
+from web_bundle import make, titled
+from whiteboard import app, appmenu, backup, capture, page, runner, startup, webbundle, webhang
 from whiteboard import server as server_module
 from whiteboard.config import Config
 from whiteboard.runner import ServerThread
@@ -107,6 +109,7 @@ def desktop(monkeypatch):
 
     def start(started=None, **options):
         window = module.windows[-1]
+        window.menu = options.get("menu")
         window._show(window.options.get("html") or window.options["url"])
         background = threading.Thread(target=started or (lambda: None))
         background.start()
@@ -1001,3 +1004,51 @@ def wait_for_open_files():
     for thread in [t for t in threading.enumerate() if t.name == "open-files"]:
         thread.join(20)
         assert not thread.is_alive()
+
+
+# ------------------------------------------------- 换一份界面（docs/backlog/045-web-hotfix.md）
+
+
+@pytest.fixture
+def bundled(tmp_path):
+    """上一次已经装好一份界面包，还没在窗口里打开过。"""
+    files = webbundle.WebFiles(tmp_path / webbundle.FOLDER, "测试")
+    asyncio.run(files.install(make(tmp_path / "bundle", 1, titled("第一版"))))
+
+
+def title_of(url):
+    with urllib.request.urlopen(url, timeout=10) as response:
+        return response.read().decode("utf-8").split("<title>")[1].split("</title>")[0]
+
+
+def test_the_menu_item_loads_the_window_again(tmp_path, desktop, bundled, monkeypatch):
+    """页面坏了，自己不会重新载入：点「帮助」菜单的「恢复上一版界面」，窗口马上载入上一份，菜单项变灰。"""
+    rules = {}
+    monkeypatch.setattr(appmenu, "gray_out", rules.update)
+
+    def use(window):
+        (restore,) = [item[1] for _name, items in window.menu for item in items if item and item[0] == "恢复上一版界面"]
+        assert title_of(window.shown[-1]) == "第一版" and rules["恢复上一版界面"]()
+        restore()
+        window.until(lambda: len(window.shown) == 2, "窗口没有重新载入")
+        assert title_of(window.shown[-1]) == "白板" and not rules["恢复上一版界面"]()
+
+    desktop.use = use
+    start_app(make_config(tmp_path, 8541))
+
+
+@pytest.mark.parametrize("patience", [20, 0.0], ids=["马上就绪", "先开窗口等"])
+def test_a_window_that_hangs_on_the_new_interface_loads_again(tmp_path, desktop, bundled, monkeypatch, patience):
+    """界面包是上一次装的，这次打开应用才第一次用，一打开就卡死：自动退回，窗口重新载入。"""
+    monkeypatch.setattr(app, "PATIENCE", patience)
+    for name, seconds in (("STEP", 0.01), ("STUCK", 0.05), ("PATIENCE", 0.03)):
+        monkeypatch.setattr(webhang, name, seconds)
+    view = View(hangs=True)
+    monkeypatch.setattr(webhang, "view_of", lambda window: view)
+
+    def use(window):
+        window.until(lambda: view.ended and title_of(window.shown[-1]) == "白板", "没有退回")
+
+    desktop.use = use
+    start_app(make_config(tmp_path, 8542))
+    assert view.ended == 1
