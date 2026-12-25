@@ -214,7 +214,7 @@ export class PictureTool {
       if (notice) notice.update(said, "close", 6000);
       else this.ui.message(said, "close", 6000);
     } else if (notice) notice();
-    if (last) this.show(last);
+    if (this.app.state.byId.has(last)) this.show(last);
   }
 
   put(file, spot) {
