@@ -7,6 +7,7 @@
 // - 按键只归最上面那层，后面的白板和别的几层都收不到。最上面是看起来在最上面的那个：先比样式里的
 //   层级（z-index），一样时后开的在上。
 // - Esc 只关最上面那层，一次关一层。
+// - 对话框开着时，Tab 只在它里面转，走不到后面盖住的按钮上。
 // - 点一下时，落在外面的那几层（登记了 onOutside 的）都收起来；这一下照常落到底下的东西上。
 
 import { isComposing, isTextField } from "/inksync/util.js";
@@ -87,6 +88,19 @@ function targetOf(event) {
   return event.target instanceof Element ? event.target : null;
 }
 
+const TABBABLE = "a[href], button, input, select, textarea, [tabindex]";
+
+/** 在对话框最后一个上按 Tab 回到第一个（Shift 反过来），焦点在外面时进来；中间的照浏览器自己的走。 */
+function tabInside(event, node) {
+  const stops = [...node.querySelectorAll(TABBABLE)].filter((one) => !one.disabled && one.tabIndex >= 0 && one.getClientRects().length);
+  if (!stops.length) return;
+  const [first, last] = event.shiftKey ? [stops.at(-1), stops[0]] : [stops[0], stops.at(-1)];
+  const at = document.activeElement;
+  if (node.contains(at) && at !== last) return;
+  event.preventDefault();
+  first.focus();
+}
+
 function onKey(event) {
   const top = current().at(-1);
   if (!top) return;
@@ -106,6 +120,10 @@ function onKey(event) {
   if (escape) {
     event.preventDefault();
     top.onEscape(event);
+    return;
+  }
+  if (event.key === "Tab" && top.kind === "dialog" && !event.metaKey && !event.ctrlKey && !event.altKey) {
+    tabInside(event, top.node);
     return;
   }
   // 焦点还在后面的按钮、滑条上时，回车、空格、方向键也按不到它们。Tab 能走到这一层里来，⌘ 组合归浏览器和系统

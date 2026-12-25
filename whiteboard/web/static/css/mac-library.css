@@ -2,7 +2,7 @@
    触摸设备用上面那一份，不受影响。卡片拖起来时会挪到界面根节点上（dragsort.js），所以它的规则不带 .gallery */
 :root[data-chrome="bar"] .gallery.library { background: var(--mac-win); color: var(--mac-text); line-height: 1.35; }
 :root[data-chrome="bar"] .gallery.opening { animation: fade 160ms linear; }
-:root[data-chrome="bar"] .gallery.leaving { animation-timing-function: linear; }
+:root[data-chrome="bar"] .gallery.leaving { animation-timing-function: linear !important; }
 :root[data-chrome="bar"] .lib-side { box-sizing: border-box; flex-basis: 220px; padding: 0 10px 10px; background: var(--mac-side); border-right-color: var(--mac-line); }
 /* 红绿灯落在这一条里，返回按钮挨着它；其余的地方能拖动窗口 */
 :root[data-chrome="bar"] .lib-side-top { height: 52px; margin: 0 -10px; padding: 0 8px 0 10px; }
@@ -127,7 +127,7 @@
   backdrop-filter: none;
   box-shadow: var(--mac-pop-shadow);
 }
-:root[data-chrome="bar"] .lib-new-panel:not(.leaving) { animation-name: pop-in; }
+:root[data-chrome="bar"] .lib-new-panel { animation-name: pop-in; }
 :root[data-chrome="bar"] .kind-tile { gap: 12px; height: 46px; padding: 0 12px; border-radius: 7px; color: var(--mac-text); font-size: 13px; }
 :root[data-chrome="bar"] .kind-text { gap: 1px; }
 :root[data-chrome="bar"] .kind-note { font-size: 11px; }

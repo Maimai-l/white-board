@@ -80,6 +80,11 @@
 - **重连、回执的先后用 `tests/e2e/wire.py` 摆**：它拦住页面的 WebSocket，某一种消息先攒着，测试说放才放。它只在测试等页面时转发，
   等条件要用 `wait_for_function` 这类。「这一帧还没画」用 `test_reconnect.py` 的 `FREEZE` 换掉 `requestAnimationFrame`，
   这时 `wait_for_function` 要给 `polling`，默认按帧等会一直等下去。
+- **数动画的个数测不出退场**：进场动画走完了还算在 `getAnimations()` 里（退场规则带着 `forwards`），退场根本没放，测试照样绿。
+  把动画拨到末尾，看还看不看得见（`test_motion.py` 的 `leftovers`）。
+- **应用里按几十毫秒判的窗口（外壳断流 50 毫秒），测「没超」的那一边要在一次 `evaluate` 里做完，这期间把 `performance.now` 停住**
+  （`test_shell_input.py` 的 `AT_ONCE`）：每次 `evaluate` 是一趟往返，机器忙时一趟就超了。
+- **文件在磁盘上变了，不等于 Hub 存完了**：保存线程先换文件，再告诉事件循环；接着要放掉、重读白板的，等 `runtime.saving` 变回 None。
 - **`poll_page` 等不到时返回 None，不报错**：前面要写 `assert`，不然条件没成立也往下走。
 - **PDF 里的字和打出来的字比高矮，要给字体留余地**：界面字体随机器变，大写 H 是字号的 0.65 到 0.73 倍。
   本机用 `FONTCONFIG_FILE` 指到一份换成 FreeSerif 的配置再跑一遍，就知道会不会误报。
