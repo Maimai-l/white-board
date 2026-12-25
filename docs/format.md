@@ -188,7 +188,7 @@ A stroke is one continuous pen, marker or highlighter line; memory, WebSocket an
 | `color` | string | `#rrggbb`. Invalid values become `#1b1b1f`. |
 | `w` | number | Width in world units, clamped to 0.5–96. Default 3. |
 | `n` | integer | Stacking order, 0 ≤ `n` < 2^40. Strokes are drawn in ascending `n`. Assigned by the server. If missing in a file, the stroke's array index is used. |
-| `grp` | string | Optional. Identifier of the group; content with the same value forms one group. Same format as `id`. A group with a single member does not count. When ink joins a picture on its own, the value is the `id` of the picture. Versions up to 1.3 do not know the field and drop it when they save the board; the content itself is unaffected, so the file version stays the same. |
+| `grp` | string | Optional. Identifier of the group; content with the same value forms one group. Same format as `id`. A group with a single member does not count. When ink joins a picture on its own, the value is the `id` of the picture. Versions from before groups were added do not know the field and drop it when they save the board; the content itself is unaffected, so the file version stays the same. |
 | `lock` | integer | Optional. 1 means locked: it cannot be selected or erased. Older versions as above. |
 | `dev` | string | Device that drew the stroke, at most 16 characters. |
 | `cut` | integer | Optional. Cut ends, 1–3. Omitted when 0. See [Cut ends](#cut-ends-cut). |
