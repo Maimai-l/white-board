@@ -22,11 +22,14 @@ from e2e.support import (
     go_offline,
     menu_pick,
     new_page,
+    open_mac,
     open_gallery,
     wait_online,
     wait_strokes,
 )
+from e2e.test_text_on_lines import follow, open_paper, window
 from e2e.ui_check import MAC_SIZES, TOUCH_SIZES, check, closes, mac_window
+from lined_pdf import ROWS
 from whiteboard.store import BoardStore
 
 
@@ -357,6 +360,16 @@ def test_touch_text_option_states(browser, server, size_name):
         page.wait_for_selector("#ui .text-format-menu")
         problems += check(page, f"{size_name}-text-{name}-menu")
         page.tap(f"#ui .text-format .tf-{name}")
+    # 答题横线：每条线一个输入框，几行一起选中
+    open_paper(open_mac(browser, server.port))
+    follow(page)
+    page.mouse.click(*window(page, 300, ROWS[1] - 6))
+    page.wait_for_selector("#ui .text-line", state="visible")
+    page.keyboard.type("牛顿第二定律")
+    page.keyboard.press("Enter")
+    page.keyboard.type("惯性")
+    page.keyboard.press("ControlOrMeta+a")
+    problems += check(page, f"{size_name}-text-lines")
     assert not problems, "\n".join(problems)
 
 

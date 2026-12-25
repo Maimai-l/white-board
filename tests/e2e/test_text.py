@@ -658,7 +658,7 @@ def test_a_line_break_at_the_end_adds_one_line_not_two(browser, server):
 def test_the_editor_ignores_the_placeholder_break_webkit_puts_inside_a_span(browser, server):
     """WebKit 把垫着的 <br> 放进最后一个 span、b 里面；Chromium 在 pre-wrap 里垫一个 "\\n"。"""
     mac = open_mac(browser, server.port)
-    read = """(html) => import('/static/js/text-tool.js').then((m) => {
+    read = """(html) => import('/static/js/text-editor.js').then((m) => {
         const div = document.createElement('div'); div.innerHTML = html; return m.readEditor(div); })"""
     cases = {
         "<span>hello<br>fjk<br></span>": ("hello\nfjk", []),
