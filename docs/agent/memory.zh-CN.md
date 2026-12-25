@@ -25,7 +25,7 @@ CLAUDE.md 写的是长期规则；这里记用户给的规则、踩过的坑、�
 - Mac 测试机（连接器 Mac_Exec，mac-server，macOS 14.5，Apple 芯片，8 GB）：只在 `~/projects/whiteboard` 里工作，
   不动别的目录；在这里面的活动和测试用户已批准（2026-12-23），不用再问，临时文件也放这里的 `.wt/tmp`，不用 `/tmp`。
   命令会话是所有 agent 共用的：换目录放在子 shell 里，删掉会话停着的目录，之后谁的命令都起不来。派活时写上这几条。
-  Write 传文件、Bash 跑命令、Screenshot 看界面，Playwright 的 WebKit 已装；测完停掉自己启动的进程。
+  Write 传文件、Bash 跑命令、Screenshot 看界面，`agent-desktop` 点 Mac 应用、`axe` 点 iPad 模拟器（用法在 devices.zh-CN.md）；Playwright 的 WebKit 已装；测完停掉自己启动的进程。
   调用超过 60 秒会超时，长命令一律 `run_in_background`，再用 TaskOutput（wait 不超过 50）查。
   虚拟环境是 `.venv`（uv 建的 Python 3.12）。这台机器直连 PyPI、GitHub 只有几十 KB/s，
   下载一律用国内镜像：`uv pip install --index-url https://pypi.tuna.tsinghua.edu.cn/simple --require-hashes -r requirements-test.lock`
