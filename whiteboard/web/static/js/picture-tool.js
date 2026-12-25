@@ -810,7 +810,8 @@ export class PictureTool {
     const { drag, crop } = this;
     const dragging = !!drag && drag.moved;
     const idle = !!stroke && !dragging;
-    if (this.desk) this.ui.setPicture(!stroke ? "" : crop ? "crop" : "picture");
+    // 拖着的时候只留框和对齐的线，选项条也收起来
+    if (this.desk) this.ui.setPicture(!stroke ? "" : crop ? "crop" : dragging ? "" : "picture");
     if (!stroke) {
       this.look.showCrop(null);
       this.look.showGuides([], pageBox({ x: 0, y: 0, w: 0, h: 0 }));
