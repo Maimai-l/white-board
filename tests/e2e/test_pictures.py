@@ -8,6 +8,11 @@ from __future__ import annotations
 import base64
 import io
 import random
+import socket
+import threading
+import time
+from contextlib import contextmanager
+from types import SimpleNamespace
 
 import pytest
 
@@ -388,21 +393,65 @@ def test_a_chosen_file_that_is_gone_by_the_time_it_is_sent(browser, server, tmp_
     shows(ipad, picture, timeout=15000)
 
 
+@contextmanager
+def slow_network(port, rate):
+    """服务端前面的一段网：浏览器连 ``.port``，``.slow`` 设上以后发过来的每秒只收 ``rate`` 字节。
+
+    不用浏览器自带的限速：只有 Chromium 有，而 iPad 上是 WebKit。
+    """
+    listener = socket.socket()
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 16384)  # 收得慢时浏览器那头很快就写不动
+    listener.bind(("127.0.0.1", 0))
+    listener.listen()
+    net = SimpleNamespace(port=listener.getsockname()[1], slow=threading.Event())
+    ends = []
+
+    def carry(source, target, up):
+        try:
+            while data := source.recv(65536):
+                target.sendall(data)
+                if up and net.slow.is_set():
+                    time.sleep(len(data) / rate)
+        except OSError:
+            pass  # 有一头断开了，下面把另一头也关上
+        for end in (source, target):
+            try:
+                end.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass  # 已经关了
+
+    def answer():
+        while True:
+            try:
+                near_end, _ = listener.accept()
+            except OSError:
+                return  # 测试做完，关掉了
+            far_end = socket.create_connection(("127.0.0.1", port))
+            ends.extend((near_end, far_end))
+            threading.Thread(target=carry, args=(near_end, far_end, True), daemon=True).start()
+            threading.Thread(target=carry, args=(far_end, near_end, False), daemon=True).start()
+
+    threading.Thread(target=answer, daemon=True).start()
+    try:
+        yield net
+    finally:
+        listener.close()
+        for end in ends:
+            end.close()
+
+
 def test_a_large_picture_on_a_slow_network_is_sent_in_one_go(browser, server):
     """总共要传很久，可是一直在传：不能到点就掐断从头再来，那样永远传不完。"""
-    mac = open_mac(browser, server.port)
-    noise = Image.frombytes("RGB", (400, 400), random.Random(1).randbytes(400 * 400 * 3))
-    sent = uploads(mac)
-    slow = mac.context.new_cdp_session(mac)
-    slow.send("Network.enable")
-    slow.send(
-        "Network.emulateNetworkConditions",
-        {"offline": False, "latency": 0, "downloadThroughput": -1, "uploadThroughput": 100_000},
-    )
-    mac.evaluate("() => __t.giveUpUploadsAfter(2000)")  # 480 KB 要传将近 5 秒
-    put(mac, encoded(noise))
-    until(mac, lambda: stored(server), timeout=20000)
-    assert len(sent) == 1, f"传了 {len(sent)} 次"
+    # 14 MB：系统的发送缓冲区能装下 4 MB，图片小了浏览器一下就报全部传出，看不出是不是一直在传
+    noise = Image.frombytes("RGB", (2400, 2000), random.Random(1).randbytes(2400 * 2000 * 3))
+    with slow_network(server.port, rate=2_000_000) as net:
+        mac = open_mac(browser, net.port)
+        sent = uploads(mac)
+        mac.evaluate("() => __t.giveUpUploadsAfter(4000)")  # 一共要传七秒多
+        net.slow.set()
+        put(mac, encoded(noise, compress_level=1))
+        until(mac, lambda: stored(server), timeout=30000)
+        assert len(sent) == 1, f"传了 {len(sent)} 次"
 
 
 def test_a_picture_put_down_offline_survives_closing_the_page(browser, server):
