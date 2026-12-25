@@ -329,3 +329,15 @@ def test_the_same_content_is_not_backed_up_twice(tmp_path):
     newer_file(store, "b1", INK)
     store.read_file("b1")
     assert store.backup_file("b1") != copy and len(backups(store)) == 2
+
+
+def test_removing_the_same_thing_twice_in_one_operation(tmp_path):
+    async def main():
+        async with serve(tmp_path) as (client, _):
+            ws, _ = await hello(client, "b1")
+            await send_op(ws, "c1", {"op": "add", "strokes": [INK, PHOTO]})
+            ack = await send_op(ws, "c2", {"op": "remove", "ids": ["photo", "photo", "ink", "ink"]})
+            assert "rejected" not in ack and set(ack["op"]["ids"]) == {"photo", "ink"}
+            await ws.close()
+
+    asyncio.run(main())

@@ -240,7 +240,8 @@ class BoardRuntime:
             if not ids:
                 return None, None
             for stroke_id in ids:
-                self._forget_stroke(self.strokes.pop(stroke_id))
+                if stroke_id in self.strokes:  # 同一个编号可能写了两遍
+                    self._forget_stroke(self.strokes.pop(stroke_id))
             return self._record({"op": "remove", "ids": ids}), None
 
         if kind == "mask":
