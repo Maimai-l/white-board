@@ -14,6 +14,7 @@ import pytest
 
 from e2e.gate import Gate
 from e2e.support import ENGINE, chromium_path, start_server
+from e2e.web_cases import quick, together  # noqa: F401
 
 SCREENSHOTS = Path(os.environ.get("WB_SCREENSHOTS", Path(__file__).resolve().parents[2] / "test-results"))
 # 各个测试文件在 CI 上大约跑多少秒：WB_E2E_SHARD 分片时按它分（make e2e-durations 重新生成）
