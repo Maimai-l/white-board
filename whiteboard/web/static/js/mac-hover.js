@@ -17,16 +17,17 @@ const EDGE_CURSOR = { nw: "nwse-resize", se: "nwse-resize", ne: "nesw-resize", s
 /**
  * 世界坐标 (x, y) 指着哪一笔。正压着的笔迹最先，然后是文字框这样按外框算的，再是离得很近的笔迹，荧光笔排最后
  * （它又宽又常常垫在字下面，排前面就点不到上面的字了）。图片画在它们所有的下面，最后才轮到。同一档里取最上面的。
- * 被橡皮擦掉的地方不算；``see(图片, x, y)`` 说图片在这里看不看得见，伸出页外的部分点不中。
+ * 被橡皮擦掉的地方不算；``see(图片, x, y)`` 说图片在这里看不看得见，伸出页外的部分点不中。锁定的点不中，要点锁定的给
+ * ``want``，它说哪些算。
  */
-export function pickAt(state, x, y, scale, { ink = true, text = true, see = () => true } = {}) {
+export function pickAt(state, x, y, scale, { ink = true, text = true, see = () => true, want = (stroke) => !stroke.lock } = {}) {
   const reach = NEAR_PX / scale;
   let best = null;
   let bestRank = 9;
   for (const stroke of state.near(x, y, x, y, reach)) {
     let rank = 9;
     const kind = kindOf(stroke);
-    if (kind.unknown) continue;
+    if (kind.unknown || !want(stroke)) continue;
     if (!kind.traced) {
       if (!(isText(stroke) ? text : ink)) continue;
       const b = strokeBBox(stroke);
@@ -112,7 +113,7 @@ export class MacHover {
     }
     const [x, y] = this.app.toWorld(...this.at);
     const hit = pickAt(this.app.state, x, y, this.app.viewport.scale, { ink: lasso.active, see: lasso.see });
-    const chosen = hit && (hit.id === text.selected || hit.id === pictureTool.selected || (lasso.selection && lasso.selection.ids.includes(hit.id)));
+    const chosen = hit && (hit.id === text.selected || pictureTool.ids().includes(hit.id) || (lasso.selection && lasso.selection.ids.includes(hit.id)));
     if (!hit || chosen) {
       this.clear();
       return;

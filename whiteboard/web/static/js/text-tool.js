@@ -397,13 +397,13 @@ export class TextTool {
     return this.app.viewport.scale;
   }
 
-  /** 世界坐标 (x, y) 上最上面的那个文字框。 */
+  /** 世界坐标 (x, y) 上最上面的那个文字框，锁定的不算。 */
   textAt(x, y) {
     const slop = 4 / this.scale;
     const strokes = this.app.state.near(x, y, x, y, slop);
     let best = null;
     for (const stroke of strokes) {
-      if (!isText(stroke)) continue;
+      if (!isText(stroke) || stroke.lock) continue;
       const b = textBBox(stroke);
       if (x < b.x0 - slop || x > b.x1 + slop || y < b.y0 - slop || y > b.y1 + slop) continue;
       if (!best || (stroke.n || 0) > (best.n || 0)) best = stroke;
@@ -594,7 +594,7 @@ export class TextTool {
     let best = null;
     const reach = [rule.left, rule.ys[0] - rule.gap, rule.right, rule.ys[rule.ys.length - 1] + rule.gap];
     for (const stroke of this.app.state.near(...reach, 0)) {
-      const first = isText(stroke) ? firstLine(stroke, rule) : null;
+      const first = isText(stroke) && !stroke.lock ? firstLine(stroke, rule) : null;
       if (first === null) continue;
       const row = rule.index - first; // 点的是它的第几行
       const away = row < 0 ? 1000 - row : row - rowsOf(stroke);
@@ -1501,6 +1501,7 @@ export class TextTool {
         tap = null;
         if (!quick || this.input.fingerDraw || this.enabled === false || !this.canEdit()) return;
         const line = this.lineAt(this.toWorld(x, y));
+        if (!this.session && this.app.groups.takes(x, y)) return; // 点在一组上：picture-tool.js 的 tap 选中整组
         if (line) this.writeLine(line);
         else if (this.session) this.finish();
         // 点在图片上是选中图片（picture-tool.js），拿着文字工具也一样，不在上面放新框
@@ -1849,6 +1850,7 @@ export class TextTool {
         if (session.before) this.app.pushHistory({ type: "removed", strokes: [session.before] });
       } else {
         this.app.previewStrokes([final]);
+        if (!session.before) this.app.groups.wrote(session.id);
         const after = stripCache(this.app.state.byId.get(session.id) || final);
         if (!session.before) this.app.pushHistory({ type: "added", ids: [session.id], strokes: [after] });
         else if (changed(session.before, after)) this.app.pushHistory({ type: "updated", before: [session.before], after: [after] });
@@ -2058,7 +2060,7 @@ export class TextTool {
     // 同一时间只有一处选中：文字框的细框，或者选择工具的选区
     else {
       this.app.pictureTool.select(null);
-      if (this.desk && this.app.lasso.selection) this.app.lasso.clear();
+      if ((this.desk || !this.app.lasso.active) && this.app.lasso.selection) this.app.lasso.clear();
     }
     this.renderSelection();
   }

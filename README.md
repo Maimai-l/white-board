@@ -393,7 +393,20 @@ To select a picture, click it with the select tool on the Mac, or tap it with a 
 | Double-click (on touch devices, double-tap or tap 裁剪 (Crop)) | Crops: drag the frame to change the area, or drag the picture inside it. 完成 (Done), `return` or a click outside the picture finishes; 取消 (Cancel) or `Esc` discards. |
 | 旋转 (Rotate) | Turns it 90° clockwise. |
 
-What reaches past the edge of the page is neither shown nor exported, but the picture is kept whole and shows again when it is dragged back. On the Mac the options strip has 裁剪 (Crop), 向右旋转 (Rotate right), 复制 (Duplicate) and 删除 (Delete), and the right-click menu and `⌘X`, `⌘C`, `⌘D` and `⌫` work too. Touch devices have a bar under the picture, with 剪切 (Cut), 拷贝 (Copy) and 复制 (Duplicate) under 更多 (More). The erasers do not erase pictures.
+What reaches past the edge of the page is neither shown nor exported, but the picture is kept whole and shows again when it is dragged back. On the Mac the options strip has 裁剪 (Crop), 向右旋转 (Rotate right), 锁定 (Lock), 复制 (Duplicate) and 删除 (Delete), and the right-click menu and `⌘X`, `⌘C`, `⌘D` and `⌫` work too. Touch devices have a bar under the picture, with 剪切 (Cut), 拷贝 (Copy) and 复制 (Duplicate) under 更多 (More). The erasers do not erase pictures.
+
+**Groups.** Ink written on a picture forms a group with it: it moves, scales, turns, duplicates and is deleted with the picture, in one undo step. What was already on the page, or lies covered by the picture, does not join.
+
+| Action | Effect |
+| --- | --- |
+| Click or tap anything in a group | Selects the whole group. With only a picture and ink in it, the sides still crop the picture and leave the ink in place; a group with a text box or several pictures has only the corners. |
+| Double-click on the Mac, tap again on touch devices | Goes into the group and selects that one item; click outside to leave. A third tap deselects it. |
+| 分组 (Group), `⌘G` on the Mac | With two or more items selected. There is one level: when a selected item is in another group, that whole group joins. The lasso selects only what it circles. |
+| 取消分组 (Ungroup), `⇧⌘G` | With a group selected. Ink that was ungrouped does not join again on its own. |
+
+On touch devices both are under 更多 (More) on the bar.
+
+**Locking.** Locked content behaves as if printed on the page: it cannot be selected, circled or erased, a finger drag across it turns the page, and the pen writes on it as usual. To unlock, right-click it, or touch and hold it on a touch device, and choose 解锁 (Unlock). With 用手指绘图 (Draw with finger) on there is no such menu; turn it off first. Clearing the board also deletes locked content.
 
 JPEG, PNG, GIF (first frame only), WebP, HEIC and others are supported. Pictures can be added while disconnected and are sent to the other devices on reconnection; HEIC and a few other formats need the connection to the Mac.
 

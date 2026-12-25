@@ -1,8 +1,8 @@
 // Mac 选项条上随选中的东西变的两种内容（docs/backlog/025-mac-ui-excalidraw.md 第 2 步，照用户给的原型）：
 //
 //   * 文字：字号（菜单里四档各用自己的大小写着，下面是放大、缩小）、粗体、六种颜色、删除；
-//   * 选中笔迹或好几件东西：已选几项、复制、删除；
-//   * 选中一张图片：裁剪、向右旋转、复制、删除；裁剪时换成取消、完成。
+//   * 选中笔迹或好几件东西：分组（选中的是一组时是取消分组）、已选几项、锁定、复制、删除；
+//   * 选中一张图片：裁剪、向右旋转、锁定、复制、删除，和写在上面的一组时最前面是取消分组；裁剪时换成取消、完成。
 //
 // 都只建一次，之后在原地改：打字、平移白板时状态一直在变，每次重建的话，按到一半的按钮会被换掉。
 // 选项条是哪一种由 ui.js 的 renderProps 决定。触摸设备上文字的选项还是框上方的格式条（text-format.js）。
@@ -112,33 +112,60 @@ export class TextStrip {
   }
 }
 
+/** 最前面的分组、取消分组：图标加文字，同一个位置，都不能做时没有。 */
+class GroupingButton {
+  constructor(act) {
+    const button = (name, label, key) => barButton(name, label, () => act(name), { key, cls: "group-btn", label });
+    this.buttons = { group: button("group", "分组", "⌘G"), ungroup: button("ungroup", "取消分组", "⇧⌘G") };
+    this.sep = el("i", { class: "strip-sep" });
+  }
+
+  /** ``kind``："group"、"ungroup" 或者 ""，放在 ``node`` 的最前面。 */
+  update(node, kind) {
+    if (kind === (this.kind || "")) return;
+    this.kind = kind;
+    for (const one of [...Object.values(this.buttons), this.sep]) one.remove();
+    if (kind) node.prepend(this.buttons[kind], this.sep);
+  }
+}
+
 export class SelectionStrip {
-  /** ``actions``：``duplicate()``、``remove()``。 */
+  /** ``actions``：``duplicate()``、``remove()``、``group(动作)``（group、ungroup、lock）。 */
   constructor(actions) {
     this.note = el("span", { class: "strip-note" });
+    this.grouping = new GroupingButton(actions.group);
     this.node = el("div", { class: "strip-part" }, [
       this.note,
       el("i", { class: "strip-sep" }),
+      barButton("lock", "锁定", () => actions.group("lock")),
       barButton("dup", "复制", () => actions.duplicate(), { key: "⌘D" }),
       barButton("trash", "删除", () => actions.remove(), { key: "⌫" }),
     ]);
   }
 
-  update(count) {
+  update(count, grouping) {
     this.note.textContent = `已选 ${count} 项`;
+    this.grouping.update(this.node, grouping);
   }
 }
 
 export class PictureStrip {
-  /** ``act(动作)``：startCrop、turn、duplicate、remove。锁定（第 4 步）排在旋转后面，取消分组排在最前面。 */
+  /** ``act(动作)``：startCrop、turn、lock、duplicate、remove、ungroup。 */
   constructor(act) {
+    this.grouping = new GroupingButton(act);
     this.node = el("div", { class: "strip-part" }, [
       barButton("crop", "裁剪", () => act("startCrop")),
       barButton("turn", "向右旋转", () => act("turn")),
+      barButton("lock", "锁定", () => act("lock")),
       el("i", { class: "strip-sep" }),
       barButton("dup", "复制", () => act("duplicate"), { key: "⌘D" }),
       barButton("trash", "删除", () => act("remove"), { key: "⌫" }),
     ]);
+  }
+
+  /** 选中的是图片和写在上面的一组吗。 */
+  update(whole) {
+    this.grouping.update(this.node, whole ? "ungroup" : "");
   }
 }
 

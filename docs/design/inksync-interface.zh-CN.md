@@ -261,7 +261,7 @@ class Principal:
 | `rebased` | `{id, from, to}` | 这台改过、还没回执的文字框，别的设备把它从 `from` 改成了 `to`；正开着的编辑器据此改自己的撤销记录。 |
 | `merged` | `{ids}` | 这些文字框换成了和别人的改动合并后的样子。大小和换行的位置要重新量。 |
 | `leave` | `{board}` | 马上要换到另一块白板。这时做的改动还算 `board` 的。别的设备换了白板而本机的笔还按着时，等这一笔写完才换。 |
-| `strokestart`、`strokeend` | 笔画 | 本机一笔开始、结束。 |
+| `strokestart`、`strokeend` | 笔画 | 本机一笔开始、结束。结束时还没放上白板，在这里写上的 `grp` 会一起发出去。 |
 | `locked` | `{board, locked, unlock}` | 白板进入或解除只读。`caps.unlock` 为 true 时，调用 `unlock()` 请求服务端允许编辑。 |
 | `caps` | `caps` | 权限变化。 |
 | `deleted` | `{board}` | 当前白板被删除。 |

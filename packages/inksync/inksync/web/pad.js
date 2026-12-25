@@ -545,7 +545,8 @@ export class InkPad {
         });
       },
       onStrokeEnd: (stroke, hand, eaten) => {
-        this.emit("strokeend", stroke);
+        this.emit("strokeend", stroke); // 应用可以在这里给它分组
+        if (hand) setMarks(hand, marksOf(stroke));
         this.sendLive({ t: "live", id: stroke.id, phase: "e" });
         this.commitStroke(stroke, hand, eaten);
       },

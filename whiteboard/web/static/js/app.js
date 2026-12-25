@@ -7,7 +7,7 @@ import { InkPad, deviceClientId } from "/inksync/pad.js";
 import { penAltitude } from "/inksync/input.js";
 import { Renderer } from "/inksync/renderer.js";
 import { Ruler } from "/inksync/ruler.js";
-import { NO_FEEDBACK, NO_LASSO, NO_PICTURES, NO_SCRUBBER, NO_TEXT, brokenParts, build, onBrokenPart, partsSettled } from "./parts.js";
+import { NO_FEEDBACK, NO_GROUPS, NO_LASSO, NO_PICTURES, NO_SCRUBBER, NO_TEXT, brokenParts, build, onBrokenPart, partsSettled } from "./parts.js";
 import { TOOL_KEYS, UI, installParts } from "./ui.js";
 import {
   strokePaths,
@@ -125,6 +125,8 @@ class App extends InkPad {
     this.text.setEnabled(this.ui.tools.textOn);
     // 图片：放进来、选中一张之后挪动、裁剪，见 picture-tool.js（this.pictures 是 inksync 收图片文件的）
     this.pictureTool = build("pictures", ({ PictureTool }) => new PictureTool(this)) || NO_PICTURES;
+    // 分组和锁定，见 groups.js
+    this.groups = build("groups", ({ Groups }) => new Groups(this)) || NO_GROUPS;
     this.ui.tools.onChange((changed) => this.followTools(changed));
     if (this.lasso.missing) this.ui.tools.setBroken("lasso", this.ui.touchDevice ? "套索" : "选择工具");
     if (this.text.missing) this.ui.tools.setBroken("text", "文字工具");
@@ -348,6 +350,8 @@ class App extends InkPad {
       if (event.defaultPrevented || overlayOpen()) return;
       // 在输入框里打字时这些键归输入框：⌘Z 撤销的是打的字，⌘+ ⌘- 也不该缩放白板
       if (isTextField(event.target)) return;
+      // ⌘G 分组，⇧⌘G 取消分组
+      if (this.groups.onKey(event)) return;
       // 选中图片时：⌘X ⌘C ⌘D ⌫ Esc；裁剪时回车是完成、Esc 是取消
       if (this.pictureTool.onKey(event)) return;
       // 套索的选区在：⌘X ⌘C ⌘D ⌫ Esc 归它；拷贝过东西时 ⌘V 也归它
@@ -480,26 +484,36 @@ class App extends InkPad {
       this.lasso.aim(clientX, clientY);
       // 套索：落在选区里是选区的菜单（剪切、拷贝、复制、删除）；拷贝过东西时别处多一项粘贴
       const lasso = this.lasso.contextItems(clientX, clientY);
+      if (this.pictureTool.crop) return true; // 正在裁剪：没有菜单
+      // 这里有锁定的东西：不管哪种菜单，最后都有解锁
+      const unlock = this.groups.unlockItems(clientX, clientY);
+      const also = unlock.length ? ["-", ...unlock] : [];
       if (lasso && this.lasso.hits(clientX, clientY, "mouse")) {
-        this.ui.contextMenu(lasso, at, "套索");
+        this.ui.contextMenu([...lasso, ...also], at, "套索");
         return true;
       }
-      if (this.pictureTool.crop) return true; // 正在裁剪：没有菜单
+      const group = this.groups.contextItems(clientX, clientY);
+      if (group) {
+        this.ui.contextMenu([...group, ...also], at, "组");
+        return true;
+      }
       // 文字框：编辑、剪切、拷贝、复制、删除。Mac 上右键，触摸设备上长按；文档板上排在页面菜单前面
       const text = this.text ? this.text.contextItems(clientX, clientY) : null;
       if (text) {
-        this.ui.contextMenu(text, at, "文字");
+        this.ui.contextMenu([...text, ...also], at, "文字");
         return true;
       }
       // 触摸设备上没有 ⌘V、不能拖文件：菜单里有粘贴、插入图片…，它的粘贴也贴页面里拷的
       const touch = this.ui.touchDevice;
       const place = touch ? this.pictureTool.placeItems(clientX, clientY) : [];
-      const extra = place.length ? place : lasso;
+      const paste = place.length ? place : lasso || [];
       const picture = this.pictureTool.contextItems(clientX, clientY);
       if (picture) {
-        this.ui.contextMenu(extra ? [...picture, "-", ...extra] : picture, at, "图片");
+        this.ui.contextMenu([...picture, ...also, ...(paste.length ? ["-", ...paste] : [])], at, "图片");
         return true;
       }
+      const both = unlock.length && paste.length ? [...unlock, "-", ...paste] : [...unlock, ...paste];
+      const extra = both.length ? both : null;
       const page = this.ui.may("manage") && !this.locked ? this.docPageAt(clientX, clientY) : null;
       if (page) {
         this.ui.pageMenu(page, at, (action) => this.changePages(action, page.index), extra);
@@ -1124,6 +1138,7 @@ class App extends InkPad {
       onDuplicate: () => this.lasso.run("duplicate"),
       onRemove: () => this.lasso.run("delete"),
       onPicture: (action) => this.pictureTool.act(action),
+      onGroup: (action) => this.groups.act(action),
       onRedo: () => this.redo(),
       onClear: () => {
         this.pictureTool.finishCrop();

@@ -5,12 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import {
-  insideFraction,
-  lassoPick,
-  selectionBounds,
-  transformStroke,
-} from "../../packages/inksync/inksync/web/selection.js";
+import { insideFraction, lassoPick, selectionBounds, transformStroke, turnStroke } from "../../packages/inksync/inksync/web/selection.js";
 
 const square = [0, 0, 100, 0, 100, 100, 0, 100]; // 套索：一个正方形，[x0, y0, x1, y1, …]
 
@@ -69,4 +64,14 @@ test("a moved stroke does not keep the outline cached for its old place", () => 
   assert.equal(moved._path, undefined);
   assert.equal(moved._bbox, undefined);
   assert.ok(stroke._pts, "the original keeps its cache");
+});
+
+test("turnStroke turns the ink and its rubbed out parts clockwise, four times is where it was", () => {
+  const stroke = { id: "a", w: 3, p: [10, 0, 0.5, 20, 5, 0.6], m: [[2, 10, 0, 20, 5]] };
+  const once = turnStroke(stroke, 0, 0);
+  assert.deepEqual(once.p.map((v) => v + 0), [0, 10, 0.5, -5, 20, 0.6]);
+  assert.deepEqual(once.m.map((chain) => chain.map((v) => v + 0)), [[2, 0, 10, -5, 20]]);
+  let round = stroke;
+  for (let i = 0; i < 4; i += 1) round = turnStroke(round, 7, 9);
+  assert.deepEqual(round, stroke);
 });

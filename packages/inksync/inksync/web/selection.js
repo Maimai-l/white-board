@@ -111,3 +111,15 @@ export function transformStroke(stroke, { dx = 0, dy = 0, scale = 1, ox = 0, oy 
   }
   return next;
 }
+
+/** 笔迹绕 (cx, cy) 顺时针转 90 度，擦掉的地方一起转。写在图片上的字跟着图片转。 */
+export function turnStroke(stroke, cx, cy) {
+  const turn = (values, from, step) => {
+    const out = values.slice();
+    for (let i = from; i + 1 < out.length; i += step) [out[i], out[i + 1]] = [cx - (values[i + 1] - cy), cy + (values[i] - cx)];
+    return out;
+  };
+  const next = dropCache({ ...stroke, p: turn(stroke.p, 0, 3) });
+  if (stroke.m) next.m = stroke.m.map((chain) => turn(chain, 1, 2));
+  return next;
+}
