@@ -143,14 +143,28 @@ def renamed(old: Path, new: Path) -> list:
 def main(app: str, out: Path, old: str = "", claims: Path | None = None) -> int:
     problems = run(app, out / "new", out / "home")
     print("没有问题，再看一遍截图" if not problems else f"{len(problems)} 处不对", out / "new")
-    if not old or problems:
+    if not old:
         return 1 if problems else 0
-    import compare_screens  # 要有 Pillow，只走一遍时不用
-
     print("上一版：")
     run(old, out / "old", out / "home")  # 上一版本来就没有的，下面会列成「多了」
+    return max(compare(out, claims), 1 if problems else 0)
+
+
+def compare(out: Path, claims: Path | None) -> int:
+    import compare_screens  # 要有 Pillow，只走一遍时不用
+
+    absent = [f"{side}/{step}" for side in ("old", "new") for step, _, _ in STEPS if not whole(out / side / step)]
+    if absent:
+        print("没走到，没法比：", "、".join(absent))
+        return 2
     print("\n".join(renamed(out / "old", out / "new")) or "名字都一样")
     return compare_screens.main(out / "old", out / "new", out / "diff", claims)
+
+
+def whole(step: Path) -> bool:
+    """这一步的截图和名字都存下了。名字是空的说明没读到窗口，不能当成什么都没有。"""
+    listed = step.with_suffix(".json")
+    return step.with_suffix(".png").exists() and listed.exists() and bool(json.loads(listed.read_text("utf-8")))
 
 
 if __name__ == "__main__":
