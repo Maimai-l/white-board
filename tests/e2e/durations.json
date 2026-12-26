@@ -71,6 +71,7 @@
  "test_shared_icons.py": 14.0,
  "test_shell_input.py": 8.8,
  "test_sketch_page.py": 6.2,
+ "test_small_lost_things.py": 26.0,
  "test_sparse_ink.py": 18.0,
  "test_sync.py": 14.3,
  "test_sync_on_screen.py": 13.1,
