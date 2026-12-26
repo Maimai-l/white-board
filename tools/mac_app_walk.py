@@ -10,7 +10,7 @@
 每一步存一张截图。脚本只核对该有的名字在不在，**排版、重叠、颜色要自己把截图看一遍**。
 
 给了上一个正式版，就用同一份白板数据把两版各走一遍，列出所有不一样的地方（docs/backlog/044-compare-with-last-release.md）：
-多了、少了哪些名字，截图哪里变了（``diff/`` 里新旧并排，挨张看）。认领文件写明每处为什么变，格式见 ``compare_screens.py``；
+多了、少了哪些名字，截图和导出的 PDF、图片哪里变了（``diff/`` 里新旧并排，挨张看）。认领文件写明每处为什么变，格式见 ``compare_screens.py``；
 有一处没有说明，或者有一步没走到，返回值就不是 0。
 """
 
@@ -23,6 +23,7 @@ import signal
 import subprocess
 import sys
 import time
+import urllib.request
 import zlib
 from pathlib import Path
 
@@ -141,13 +142,61 @@ def add_ink(data: Path) -> None:
     (data / "index.json").write_text(json.dumps(index), "utf-8")
 
 
-def run(app: str, out: Path, home: Path) -> list:
+def add_original(data: Path) -> None:
+    """样例里那块文档板没有原件，补一份：两页 A4，每页几条横线和一块灰底。"""
+    parts = [b"<</Type/Catalog/Pages 2 0 R>>", b"<</Type/Pages/Count 2/Kids[3 0 R 5 0 R]>>"]
+    for page, tint in enumerate((".85", ".7")):
+        rules = " ".join(f"60 {760 - 40 * row} m 535 {760 - 40 * row} l S" for row in range(8))
+        drawn = f"{tint} g 60 120 475 200 re f 0 G {rules}".encode()
+        parts.append(
+            b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 595.28 841.89]/Resources<<>>/Contents %d 0 R>>" % (4 + 2 * page)
+        )
+        parts.append(b"<</Length %d>>stream\n%s\nendstream" % (len(drawn), drawn))
+    body, starts = b"%PDF-1.4\n", []
+    for number, part in enumerate(parts, 1):
+        starts.append(len(body))
+        body += b"%d 0 obj%s endobj\n" % (number, part)
+    table = b"".join(b"%010d 00000 n \n" % start for start in starts)
+    end = b"xref\n0 %d\n0000000000 65535 f \n%strailer<</Size %d/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF"
+    body += end % (len(parts) + 1, table, len(parts) + 1, len(body))
+    (data / "docs").mkdir(exist_ok=True)
+    (data / "docs/compatdoc001.pdf").write_bytes(body)
+
+
+def exports(out: Path, port: int = PORT) -> list:
+    """每块白板导出成 PDF、写笔迹的那块再导出一张 PNG，按页存成图片，和截图一起比。返回导不出来的。"""
+    import pypdfium2 as pdfium  # 只走一遍时不用
+
+    with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/boards", timeout=20) as response:
+        boards = [board["id"] for board in json.load(response)["boards"]]
+    asked = [(board, "pdf") for board in boards] + [("walkink00001", "png")]
+    problems = []
+    for board, kind in asked:
+        address = f"http://127.0.0.1:{port}/api/export/{board}"
+        body = json.dumps({"format": kind, "frames": "whole" if kind == "png" else "auto"}).encode()
+        request = urllib.request.Request(address, body, {"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response:
+                got = response.read()
+        except OSError as error:
+            problems.append(f"{board} 导不出 {kind}：{error}")
+            continue
+        if kind == "png":
+            (out / f"export-{board}.png").write_bytes(got)
+            continue
+        for number, page in enumerate(pdfium.PdfDocument(got), 1):
+            page.render(scale=2).to_pil().convert("RGB").save(out / f"export-{board}-{number}.png")
+    return problems
+
+
+def run(app: str, out: Path, home: Path, export: bool = False) -> list:
     """开着 ``app`` 走一遍，返回不对的地方。``home`` 每次从头建：两版用同一个位置，界面上显示的路径才一样。"""
     shutil.rmtree(out, ignore_errors=True)
     shutil.rmtree(home, ignore_errors=True)
     out.mkdir(parents=True)
     shutil.copytree(SAMPLE, home / "data")
     add_ink(home / "data")
+    add_original(home / "data")
     command = [str(Path(app).resolve() / "Contents/MacOS/Whiteboard"), "--port", str(PORT)]
     command += ["--no-bonjour", "--no-mdns", "--data-dir", str(home / "data")]
     with (out / "app.log").open("wb") as log:
@@ -165,6 +214,8 @@ def run(app: str, out: Path, home: Path) -> list:
     try:
         found = until(window, 30)
         problems = walk(found, out) if found else ["30 秒没有等到窗口"]
+        if export and found:
+            problems += ["导出：" + reason for reason in exports(out)]
     finally:
         process.send_signal(signal.SIGTERM)
         try:
@@ -185,12 +236,12 @@ def renamed(old: Path, new: Path) -> list:
 
 
 def main(app: str, out: Path, old: str = "", claims: Path | None = None) -> int:
-    problems = run(app, out / "new", out / "home")
-    print("没有问题，再看一遍截图" if not problems else f"{len(problems)} 处不对", out / "new")
+    problems = run(app, out / "new", out / "home", export=bool(old))
+    print("没有问题，再看一遍截图" if not problems else "\n".join([*problems, f"{len(problems)} 处不对"]), out / "new")
     if not old:
         return 1 if problems else 0
     print("上一版：")
-    run(old, out / "old", out / "home")  # 上一版本来就没有的，下面会列成「多了」
+    run(old, out / "old", out / "home", export=True)  # 上一版本来就没有的，下面会列成「多了」
     return max(compare(out, claims), 1 if problems else 0)
 
 

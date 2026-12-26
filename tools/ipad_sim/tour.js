@@ -30,7 +30,7 @@ const step = async (name, act) => {
   const texts = document.createTreeWalker(q("#ui"), NodeFilter.SHOW_TEXT);
   while (texts.nextNode()) texts.currentNode.data = texts.currentNode.data.replace(/^\s*\d\d:\d\d\s*$/, "09:41");
   // 图片跟着动画变大小时画过的样子会留着，停下来以后重画一次
-  const pictures = [...document.querySelectorAll("#ui img")].filter(seen);
+  const pictures = [...document.querySelectorAll('#ui img, #ui [style*="background-image"]')].filter(seen);
   for (const shown of ["hidden", ""]) {
     for (const el of pictures) el.style.visibility = shown;
     await nap(100);
