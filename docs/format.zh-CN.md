@@ -699,7 +699,7 @@ for stroke in payload["strokes"]:
 | 支持的原件 | 扩展名 |
 | --- | --- |
 | PDF | `.pdf` |
-| 图片 | `.png`、`.jpg`、`.jpeg`、`.gif`、`.bmp`、`.webp`、`.tif`、`.tiff` |
+| 图片 | `.png`、`.jpg`、`.jpeg`、`.gif`、`.bmp`、`.webp`、`.tif`、`.tiff`；`.heic`、`.heif` 在 macOS 上转换成 JPEG（质量 95）再存，扩展名是 `.jpg` |
 
 新建的文档板以去掉扩展名的文件名作为 `name`，`background` 为 `blank`，原件保存为 `docs/<白板 id><扩展名>`。文档板在别处改过、另存成新白板时，新白板的原件是原来那份的硬链接；磁盘不支持硬链接时才复制。
 

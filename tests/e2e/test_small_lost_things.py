@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 
 import pytest
+from playwright.sync_api import expect
 
 from e2e.screen import ink
 from e2e.support import draw, fire, go_offline, open_mac, open_pages, wait_strokes
@@ -71,16 +72,21 @@ def shows(page, want, **at):
     return False
 
 
-def test_a_photo_taken_upright_is_imported_upright(browser, server, tmp_path):
-    """竖着拍的手机照片：文件里横着存，另记着要转 90 度。左上红、右上蓝，下半绿，导入后屏幕上（按宽放大，看得到上半）也是这样。"""
+def tall_photo(path):
+    """竖着拍的手机照片：文件里横着存，另记着要转 90 度。左上红、右上蓝，下半绿。"""
     photo = Image.new("RGB", (300, 400), (220, 30, 30))
     photo.paste((30, 30, 220), (150, 0, 300, 200))
     photo.paste((30, 160, 60), (0, 200, 300, 400))
     exif = Image.Exif()
     exif[0x0112] = 6
-    photo.transpose(Image.Transpose.ROTATE_90).save(tmp_path / "a.jpg", exif=exif, quality=95)
+    photo.transpose(Image.Transpose.ROTATE_90).save(path, exif=exif, quality=95)
+    return path
+
+
+def test_a_photo_taken_upright_is_imported_upright(browser, server, tmp_path):
+    """导入后屏幕上（按宽放大，看得到上半）左上红、右上蓝。"""
     mac = open_mac(browser, server.port)
-    import_image(mac, tmp_path / "a.jpg")
+    import_image(mac, tall_photo(tmp_path / "a.jpg"))
     mac.wait_for_function("() => __t.pagesDrawn() > 0")
     assert shows(mac, (220, 30, 30), dx=-200) and shows(mac, (30, 30, 220), dx=200)
 
@@ -93,3 +99,21 @@ def test_the_clear_parts_of_a_picture_are_not_black(browser, server, tmp_path):
     import_image(mac, tmp_path / "a.png")
     mac.wait_for_function("() => __t.pagesDrawn() > 0")
     assert shows(mac, (255, 255, 255))
+
+
+def test_an_iphone_heic_photo_opens_as_a_board(browser, server, tmp_path, monkeypatch):
+    """白板库里导入 iPhone 的 HEIC 照片：和 JPEG 一样建成新白板，正着放，名字是原来的文件名。"""
+    sips = tmp_path / "sips"  # 冒充 macOS 自带的转换命令，别的系统上没有
+    sips.write_text(
+        '#!/bin/sh\nif [ "$1" = -g ]; then echo "pixelWidth: 400"; echo "pixelHeight: 300"; exit; fi\n'
+        f'for last; do :; done\ncp "{tall_photo(tmp_path / "out.jpg")}" "$last"\n'
+    )
+    sips.chmod(0o755)
+    monkeypatch.setattr("whiteboard.picturefiles.SIPS", sips)
+    photo = tmp_path / "海边.heic"
+    photo.write_bytes(b"\0\0\0\x18ftypheic\0\0\0\0mif1heic" + b"\0" * 40)
+    mac = open_mac(browser, server.port)
+    import_image(mac, photo)
+    mac.wait_for_function("() => __t.pagesDrawn() > 0")
+    assert shows(mac, (220, 30, 30), dx=-200) and shows(mac, (30, 30, 220), dx=200)
+    expect(mac.locator("body")).to_contain_text("海边")

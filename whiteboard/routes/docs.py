@@ -245,7 +245,7 @@ async def open_local_file(hub: Hub, path: Path, folder: str = "") -> Dict[str, A
 
     folder = models.sanitize_folder(folder)
     suffix = path.suffix.lower()
-    if suffix in docs.SUFFIXES:
+    if suffix in docs.IMPORT_SUFFIXES:
         try:
             size = path.stat().st_size
             if size > MAX_DOC_BYTES:

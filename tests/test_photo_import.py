@@ -83,3 +83,12 @@ def test_pages_made_from_pictures_have_a_version_in_their_address():
     meta = {"data": {"doc": {"type": "image"}}, "layers": layers}
     assert models._screen_meta(meta)["layers"][0]["src"] == f"/api/doc/b1/0?w={{w}}&v={models.IMAGE_RENDER}"
     assert layers[0]["src"] == "/api/doc/b1/0?w={w}"
+
+
+@pytest.mark.parametrize("name", ["a.heic", "a.HEIF", "a.jpg"])
+def test_heic_is_stored_as_jpeg_whatever_it_is_called(tmp_path, monkeypatch, name):
+    monkeypatch.setattr("whiteboard.store.from_heic", lambda data: photo())
+    store = BoardStore(tmp_path)
+    heic = b"\0\0\0\x18ftypheic" + b"\0" * 40
+    for done in (store.prepare_doc(heic, name), store.stage_doc(heic, name, 5)):
+        assert (done["info"]["ext"], done["info"]["name"], done["info"]["pages"]) == (".jpg", name, [[300.0, 400.0]])

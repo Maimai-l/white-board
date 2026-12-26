@@ -154,6 +154,7 @@ app = BUNDLE(
                     "com.microsoft.bmp",
                     "org.webmproject.webp",
                     "public.tiff",
+                    "public.heic",
                 ],
             },
         ],

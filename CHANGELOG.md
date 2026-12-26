@@ -2,6 +2,8 @@
 
 This file lists the notable changes to the board app and to inksync. The section of a version is used as its GitHub release notes and is shown in the in-app update dialog. Entries follow [docs/changelog-style.md](docs/changelog-style.md).
 
+## 1.3.8 (unreleased)
+
 ## 1.3.7 (2026-12-26)
 
 Ink is no longer lost when the Mac loses power or its disk is full, and photos are imported upright.

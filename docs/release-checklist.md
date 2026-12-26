@@ -93,7 +93,7 @@ Do these in the app opened with a double-click in Finder: it finds `gh` and the 
 
 CI cannot check these items: they depend on the packaged app's Info.plist and on Finder.
 
-- [ ] In Finder, “打开方式” (Open With) for a PDF and a JPEG lists the app; the default app for those files is unchanged.
+- [ ] In Finder, “打开方式” (Open With) for a PDF, a JPEG and a HEIC file lists the app; the default app for those files is unchanged.
 - [ ] With the app closed, opening a PDF with it launches the app and creates a document board; a PDF of several pages opens the import dialog first.
 - [ ] With the library showing a folder, opening an image with the app puts the new board in that folder.
 - [ ] Double-clicking a `.wbz` from `backups/upgrade/` imports it as a new board, and the file in `backups/` is unchanged.
