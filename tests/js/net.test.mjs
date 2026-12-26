@@ -636,3 +636,131 @@ test("上次打开页面时写的、内容到了才从本地读出来：也换�
   assert.deepEqual(sent.op.masks[0].m, [[4, 0, 1324, 5, 1324]]);
   assert.equal(sent.epoch, "q.2.0f0f0f0f.beef-s");
 });
+
+// 回执比存盘早几秒：这几秒里服务端断电、退出，收下的就没了（docs/backlog/033 的 A13）
+const from = (run, more = {}) => ({
+  t: "init", board: { id: "b" }, epoch: `${run}.1.0f0f0f0f-s`, seq: 1, strokes: [], server: { run }, applied: [], ...more,
+});
+const opsOf = (socket) => socket.sent.filter((msg) => msg.t === "op").map((msg) => msg.op.strokes[0].id);
+
+function accepted(...ids) {
+  for (const id of ids) {
+    const cid = net.sendOp({ op: "add", strokes: [pen(id)] });
+    latest().receive({ t: "ack", cid, board: "b", seq: 2 });
+  }
+}
+
+function comeBack(message) {
+  latest().die();
+  pass(5000);
+  latest().open();
+  const { pending } = latest().sent[0];
+  latest().receive(typeof message === "function" ? message(pending) : message);
+  return pending;
+}
+
+test("服务端重启过：刚收下、没存上的再发一次，存上的不发，先后不变", () => {
+  latest().open();
+  latest().receive(from("1"));
+  accepted("saved", "one", "two");
+  latest().die();
+  net.sendOp({ op: "add", strokes: [pen("offline")] });
+  const pending = comeBack((asked) => from("2", { applied: [asked[0]] }));
+  assert.equal(pending.length, 4);
+  assert.deepEqual(opsOf(latest()), ["one", "two", "offline"]);
+});
+
+test("只是断了一下、服务端没重启：收下的不再发", () => {
+  latest().open();
+  latest().receive(from("1"));
+  accepted("one");
+  comeBack(from("1"));
+  assert.deepEqual(opsOf(latest()), []);
+  assert.equal(net.status, "online");
+});
+
+test("收下很久的早就存了，不留；服务端说存不进去时一直留着", () => {
+  latest().open();
+  latest().receive(from("1"));
+  accepted("old");
+  pass(40_000, true);
+  assert.equal(comeBack(from("1")).length, 0);
+  latest().receive({ t: "unsaved", reason: "full" });
+  accepted("stuck");
+  pass(40_000, true);
+  comeBack(from("2"));
+  assert.deepEqual(opsOf(latest()), ["stuck"]);
+});
+
+test("断开之后过多久都不算存过", () => {
+  latest().open();
+  latest().receive(from("1"));
+  accepted("one");
+  latest().die();
+  pass(600_000);
+  latest().open();
+  latest().receive(from("2"));
+  assert.deepEqual(opsOf(latest()), ["one"]);
+});
+
+test("只读打开时不问也不发，换成能写的再补", () => {
+  latest().open();
+  latest().receive(from("1"));
+  accepted("one");
+  net.target.readonly = true;
+  assert.deepEqual(comeBack(from("2")), []);
+  assert.deepEqual(opsOf(latest()), []);
+  net.open("b");
+  latest().receive(from("2", { t: "switch" }));
+  assert.deepEqual(opsOf(latest()), ["one"]);
+});
+
+test("重启后的服务端先来了别的消息又断开、不收这次握手：等多久都还记着要补", () => {
+  latest().open();
+  latest().receive(from("1"));
+  accepted("one");
+  latest().die();
+  pass(61_500);
+  latest().open();
+  latest().receive({ t: "boards", boards: [] });
+  latest().receive({ t: "unsaved", reason: null });
+  assert.equal(comeBack(from("2")).length, 1);
+  assert.deepEqual(opsOf(latest()), ["one"]);
+});
+
+test("只读开了很久再换成能写的：照样补", () => {
+  latest().open();
+  latest().receive(from("1"));
+  accepted("one");
+  net.target.readonly = true;
+  comeBack(from("2"));
+  pass(40_000, true);
+  net.open("b");
+  latest().receive(from("2", { t: "switch" }));
+  assert.deepEqual(opsOf(latest()), ["one"]);
+});
+
+test("早就存好的白板后来被彻底删掉：不说没有同步，也不留在队列里", () => {
+  const heard = [];
+  net.onMessage = (msg) => heard.push(msg.t);
+  latest().open();
+  latest().receive(from("1"));
+  accepted("one");
+  comeBack(from("2", { board: { id: "other" } }));
+  const [op] = latest().sent.filter((msg) => msg.t === "op");
+  assert.equal(op.board, "b");
+  latest().receive({ t: "ack", cid: op.cid, board: "b", seq: 0, rejected: "deleted" });
+  assert.ok(!heard.includes("rejected"));
+  assert.equal(net.outbox.length, 0);
+  assert.equal(net.status, "online");
+});
+
+test("清空之前写的不补，之后写的补", () => {
+  latest().open();
+  latest().receive(from("1"));
+  accepted("before");
+  latest().receive({ t: "ack", cid: net.sendOp({ op: "clear" }), board: "b", seq: 3 });
+  accepted("after");
+  comeBack(from("2"));
+  assert.deepEqual(opsOf(latest()), ["after"]);
+});

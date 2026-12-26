@@ -26,6 +26,8 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence, Set, Tuple
 
+from inksync.storage import atomic_write
+
 from . import annots, docproc, inkpdf, inkraster, pagecontent, pdfcopy, pdfpages, picturepdf
 from .docworker import SCAN_WIDTH, DocError, scan_text_size
 
@@ -157,12 +159,51 @@ def render_page(path: str | Path, index: int, width: int) -> Tuple[bytes, str]:
         raise DocError("页码超出范围")
     with Image.open(path) as source:
         source.load()
-        has_alpha = source.mode in ("RGBA", "LA", "P") and "transparency" in source.info
+        has_alpha = source.mode in ("RGBA", "LA", "PA") or "transparency" in source.info
         image = source.convert("RGBA" if has_alpha else "RGB")
+        profile = _profile_of(source)
         if image.width != width:
             height = max(1, round(image.height * width / image.width))
             image = image.resize((width, height), Image.LANCZOS)
-    return _encode(image, "png" if has_alpha else "jpeg")
+    return _encode(image, "png" if has_alpha else "jpeg", profile)
+
+
+def _profile_of(source) -> Dict[str, Any]:
+    """存图时要带上的颜色描述文件：iPhone 的照片是 Display P3，丢了它颜色会变淡。"""
+    data = source.info.get("icc_profile")
+    return {"icc_profile": data} if data and source.mode in ("RGB", "RGBA") else {}
+
+
+def stand_upright(path: str | Path) -> None:
+    """手机照片常常横着存，另写一行「看的时候转 90 度」（EXIF 的方向）。导入时照它转正、存回去：
+    页面大小、屏幕上和导出时就都是正的，不用各处再转。本来就是正的、不是图片的不动。"""
+    path = Path(path)
+    if kind_of(path) != "image":
+        return
+    Image = _pil()
+    from PIL import ImageOps  # noqa: WPS433
+
+    try:
+        with Image.open(path) as source:
+            turn = source.getexif().get(0x0112, 1)
+            if source.format not in ("JPEG", "PNG", "WEBP") or turn not in range(2, 9):
+                return
+            source.load()
+            kept: Dict[str, Any] = dict(_profile_of(source))
+            if source.format == "JPEG":
+                kept["qtables"] = source.quantization
+            elif source.format == "WEBP":
+                kept["lossless"] = True
+            image = ImageOps.exif_transpose(source)
+            if image.info.get("exif"):
+                kept["exif"] = image.info["exif"]
+            buffer = io.BytesIO()
+            image.save(buffer, source.format, **kept)
+    except Exception as exc:  # noqa: BLE001 - 转不了就照存着的样子导入，读不出来的由 probe 报错
+        log.warning("docs.stand_upright：%s 没能转正，照原样导入：%r", path.name, exc)
+        return
+    atomic_write(path, buffer.getvalue())
+    log.info("docs.stand_upright：%s 记着方向 %s，转正了", path.name, turn)
 
 
 # 画好的页图留着这么多字节：两台设备看同一块板时，第二台要的同一张图不用再画（清楚的一张要 0.1 秒）。
@@ -251,13 +292,14 @@ def page_marks(path: str | Path, index: int) -> Dict[str, List[List[float]]]:
     return docproc.call("page_marks", path, index, remember=False, limit=TEXT_LIMIT).value
 
 
-def _encode(image, fmt: str) -> Tuple[bytes, str]:
+def _encode(image, fmt: str, profile: Optional[Dict[str, Any]] = None) -> Tuple[bytes, str]:
+    kept = profile or {}
     buffer = io.BytesIO()
     if fmt == "png":
-        image.save(buffer, "PNG", optimize=True)
+        image.save(buffer, "PNG", optimize=True, **kept)
         return buffer.getvalue(), "image/png"
     # 不开 optimize：清楚的一张要多花 20 ms（一共 110 ms 左右），只小 5%；这时翻页的人在等
-    image.save(buffer, "JPEG", quality=82, progressive=False)
+    image.save(buffer, "JPEG", quality=82, progressive=False, **kept)
     return buffer.getvalue(), "image/jpeg"
 
 
@@ -684,6 +726,7 @@ def export_image(src: str | Path, strokes: Sequence[Dict[str, Any]], out: str | 
             except Exception as exc:  # noqa: BLE001  # pragma: no cover - 取不到就用默认
                 log.info("docs.export_image：读不出 JPEG 的色度抽样，用默认值：%s", exc)
                 subsampling = None
+        profile = _profile_of(source)
         canvas = source.convert("RGBA")
 
     inkraster.paint_strokes(canvas, strokes)
@@ -691,7 +734,7 @@ def export_image(src: str | Path, strokes: Sequence[Dict[str, Any]], out: str | 
     out = Path(out)
     suffix = out.suffix.lower()
     if suffix in (".jpg", ".jpeg"):
-        options: Dict[str, Any] = {"optimize": True}
+        options: Dict[str, Any] = {"optimize": True, **profile}
         if quantization:
             options["qtables"] = quantization
         else:
@@ -700,7 +743,7 @@ def export_image(src: str | Path, strokes: Sequence[Dict[str, Any]], out: str | 
             options["subsampling"] = subsampling
         canvas.convert("RGB").save(out, "JPEG", **options)
     else:
-        canvas.save(out, "PNG", optimize=True)
+        canvas.save(out, "PNG", optimize=True, **profile)
     return out
 
 

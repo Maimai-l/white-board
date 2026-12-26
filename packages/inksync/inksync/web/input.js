@@ -580,6 +580,7 @@ export class InputController {
     if (role === "draw" && !this.withinLimits(event)) role = "gesture";
     // 套索不写字：圈选由宿主接管（setClaim），没接管的那一下（只读、导出时调整页框）就是拖动画布
     if (role === "draw" && this.getTool().tool === "lasso") role = "gesture";
+    if (role === "draw") this.finishLost(event);
 
     this.capture(event.pointerId, true);
     this.pointers.set(event.pointerId, { type: event.pointerType, role });
@@ -600,6 +601,22 @@ export class InputController {
       this.cancelDraw();
     }
     this.startGesture(event);
+  }
+
+  /**
+   * 又落笔了，上一笔却没有收到抬笔（菜单、系统手势把那一下拿走了）：先把上一笔收好，不然它直接消失。
+   * 手指写着的时候笔落下，那根手指是手掌，照旧不要。
+   */
+  finishLost(event) {
+    const lost = this.draw || this.erase;
+    if (!lost) return;
+    console.warn(`input.finishLost 上一笔没有收到抬笔（${lost.type || "erase"}），现在收好`);
+    this.pointers.delete(lost.pointerId);
+    this.capture(lost.pointerId, false);
+    if (this.erase) this.endErase(null);
+    if (!this.draw) return;
+    if (this.draw.type === "touch" && event.pointerType === "pen") this.cancelDraw();
+    else this.endDraw(event, true);
   }
 
   onMove(event) {

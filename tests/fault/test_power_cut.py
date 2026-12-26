@@ -10,20 +10,17 @@ import aiohttp
 import ink
 import pytest
 from device import Device
+from tests.node_here import node_path
 from world import World
 
 WAIT = 30.0
 
 
-def todo(reason):
-    return pytest.mark.xfail(strict=True, reason=reason, raises=AssertionError)
-
-
 @contextlib.asynccontextmanager
-async def connected(server):
+async def connected(server, device=Device):
     """连着 ``server`` 的几台设备，第一台已经打开白板。"""
     async with aiohttp.ClientSession() as http:
-        world = World(server, http, Device, exact=False)
+        world = World(server, http, device, exact=False)
         await world.create()
         await world.do(("enter", 0))
         try:
@@ -97,10 +94,10 @@ def test_a_write_cut_short_leaves_nothing_behind(backend, tmp_path):
     assert [name for name in left if name.startswith(".tmp")] == []
 
 
-async def power_cut_after_ack(backend, root):
+async def power_cut_after_ack(backend, root, device):
     child = backend.Child(root, autosave=3600)
     try:
-        async with connected(child) as (world, device):
+        async with connected(child, device) as (world, device):
             await wrote(world, device, ink.stroke("acked"))
             child.kill()
             server = await reopened(backend, world, root)
@@ -112,9 +109,10 @@ async def power_cut_after_ack(backend, root):
         child.kill()
 
 
-@todo("033 的 A13：回执在存盘之前发出，设备收到回执就不再留着这一笔，马上断电就没了（034 第 11 条）")
-def test_what_was_acknowledged_survives_a_power_cut(backend, tmp_path):
-    assert "acked" in asyncio.run(power_cut_after_ack(backend, tmp_path))
+@pytest.mark.skipif(node_path() is None, reason="没有 node")
+def test_what_was_acknowledged_survives_a_power_cut(backend, tmp_path, page_device):
+    """回执比存盘早几秒：页面把刚收下的多留一会儿，服务端重启过就再发一次。"""
+    assert "acked" in asyncio.run(power_cut_after_ack(backend, tmp_path, page_device))
 
 
 def test_what_was_not_acknowledged_is_sent_again_after_a_power_cut(backend, tmp_path):
@@ -177,7 +175,6 @@ def test_ink_written_while_the_disk_is_full_is_saved_once_there_is_room(backend,
     assert set(strokes) == {"before", "during"}
 
 
-@todo("033 的 A8：没存上只写日志，设备上看不到（034 第 11 条）")
 def test_devices_are_told_when_the_disk_is_full(backend, tmp_path):
     told, _strokes = asyncio.run(disk_fills_up(backend, tmp_path))
     assert told

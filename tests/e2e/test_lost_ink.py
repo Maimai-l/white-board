@@ -114,6 +114,29 @@ def test_ink_written_offline_survives_a_restart_of_the_mac_app(browser, server, 
     wait_strokes(mac, 3)
 
 
+def test_ink_the_mac_took_but_had_not_saved_survives_a_power_cut(browser, server, make_server, monkeypatch):
+    """iPad 写了三笔，Mac 上已经显示，还没存盘就断电：Mac 再开时 iPad 补上，两边都是三笔，存进了文件。"""
+    server.hub.core.autosave = 3600
+    mac, ipad = open_mac(browser, server.port), remote_ipad(browser, server.port)
+    old = current(mac)
+    write_lines(ipad)
+    wait_delivered(ipad)
+    wait_strokes(mac, 3)
+    with monkeypatch.context() as power_cut:
+        power_cut.setattr(type(server.hub.core), "save_all", lambda self: None)
+        server.stop()
+    again = make_server(port=server.port)
+    for page in (mac, ipad):
+        page.wait_for_function("() => __t.online()", timeout=15_000)
+        wait_board(page, old)
+    wait_strokes(ipad, 3)
+    wait_strokes(mac, 3)
+    wait_delivered(ipad)
+    again.save_now()
+    assert len(again.hub.store.core.read_file(old)[1]) == 3
+    assert ipad.locator(UNSENT).count() == 0
+
+
 @pytest.mark.parametrize("why", ["old version", "a month ago"])
 def test_ink_the_mac_refuses_is_kept_and_said_and_sent_later(browser, server, monkeypatch, why):
     """Mac 上是旧版本，还是不收换白板之前写的；或者那是一个多月前打开的：iPad 说出来，内容留着，回到那块

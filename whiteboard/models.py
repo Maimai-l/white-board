@@ -168,6 +168,8 @@ def doc_layers(board_id: str, doc: Dict[str, Any], gap: float = DOC_PAGE_GAP) ->
 # 页图画法的版本。画出来的样子变了（docworker.shown_page、docs.render_page，或者换了 pdfium）就加一：
 # 浏览器把页图存一年，地址变了才会来取新的。1 是没有写版本的（1.3.0 和以前），2 起画出表单里填的内容
 DOC_RENDER = 2
+# 图片做的文档板也一样。2 起透明的地方不再是黑的
+IMAGE_RENDER = 2
 _DOC_SRC = "/api/doc/"
 
 
@@ -181,15 +183,16 @@ def _plain_src(src: Any) -> Any:
 
 
 def _screen_meta(meta: Any) -> Any:
-    """发给页面的元数据：PDF 的页图地址带上 :data:`DOC_RENDER`。另做一份，传进来的不改（可能就是内存里那份）。"""
+    """发给页面的元数据：页图地址带上 :data:`DOC_RENDER`、:data:`IMAGE_RENDER`。另做一份，传进来的不改（可能就是内存里那份）。"""
     doc = (meta.get("data") or {}).get("doc") if isinstance(meta, dict) else None
-    if not isinstance(doc, dict) or doc.get("type") != "pdf":
+    if not isinstance(doc, dict) or doc.get("type") not in DOC_TYPES:
         return meta
+    version = DOC_RENDER if doc["type"] == "pdf" else IMAGE_RENDER
     layers = []
     for layer in meta.get("layers") or []:
         src = _plain_src(layer.get("src"))
         if isinstance(src, str) and src.startswith(_DOC_SRC):
-            layer = dict(layer, src=f"{src}{'&' if '?' in src else '?'}v={DOC_RENDER}")
+            layer = dict(layer, src=f"{src}{'&' if '?' in src else '?'}v={version}")
         layers.append(layer)
     return dict(meta, layers=layers)
 

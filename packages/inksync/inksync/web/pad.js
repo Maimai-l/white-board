@@ -59,6 +59,7 @@ const SAVE_IDLE = 1500;
 const SNAP_RATIO = 0.08;
 const SNAP_MS = 180;
 const REMOTE_LIVE_TTL = 5000;
+const REMOTE_LIVE_QUIET = 10000; // 别的设备正在写的一笔，这么久没有动静就先收起来
 // 笔还按着时别的设备换了白板：等这一笔写完再换。这么久没有新的采样就当抬笔的信号丢了，见 receive
 const LIFT_LOST = 3000;
 
@@ -159,6 +160,7 @@ export class InkPad {
     this.admitted = !!this.target.readonly; // 最近一次打开成功的是不是只读
     this.caps = { ...DEFAULT_CAPS };
     this.info = {};
+    this.unsaved = null; // 服务端写不进磁盘的原因，见 setUnsaved
     this.shell = { active: false, version: "", bridge: 0 };
     this.version = VERSION;
     this.outdatedFor = null;
@@ -994,9 +996,14 @@ export class InkPad {
       case "init":
       case "switch":
         this.onSnapshot(msg);
+        this.setUnsaved(msg.unsaved);
         break;
       case "sync":
         this.onSync(msg);
+        this.setUnsaved(msg.unsaved);
+        break;
+      case "unsaved":
+        this.setUnsaved(msg.reason);
         break;
       case "op":
         if (msg.board && msg.board !== this.state.id) break; // 切走之前那块白板的回执
@@ -1081,6 +1088,13 @@ export class InkPad {
     this.caps = this.currentCaps();
     this.updateReadOnly();
     this.emit("caps", { ...this.caps });
+  }
+
+  /** 服务端有没有写不进磁盘的内容：原因，都存上了是 null。变了才发事件。 */
+  setUnsaved(reason) {
+    if ((reason || null) === this.unsaved) return;
+    this.unsaved = reason || null;
+    this.emit("unsaved", { reason: this.unsaved });
   }
 
   updateReadOnly() {
@@ -1497,10 +1511,15 @@ export class InkPad {
       };
       this.remoteLive.set(msg.id, stroke);
       this.renderer.setLive(key, stroke);
+      this.hideWhenQuiet(stroke);
       return;
     }
     const stroke = this.remoteLive.get(msg.id);
     if (!stroke) return;
+    if (msg.phase === "m") {
+      if (stroke.hidden) this.renderer.setLive(key, stroke); // 只是停了很久，又接着写了
+      this.hideWhenQuiet(stroke);
+    }
     if (msg.phase === "m" && msg.p) {
       stroke.p.push(...msg.p);
       clearStrokeCache(stroke);
@@ -1514,8 +1533,22 @@ export class InkPad {
     }
   }
 
+  /**
+   * 别的设备写到一半就没了声音（断网、关了页面）：半截笔迹不会再有下文，收起来。它连回来时会把整笔送到。
+   */
+  hideWhenQuiet(stroke) {
+    clearTimeout(stroke.quiet);
+    stroke.hidden = false;
+    stroke.quiet = setTimeout(() => {
+      if (this.remoteLive.get(stroke.id) !== stroke) return;
+      stroke.hidden = true;
+      this.renderer.setLive(`r:${stroke.id}`, null);
+    }, REMOTE_LIVE_QUIET);
+  }
+
   dropRemoteLive(id) {
     if (!this.remoteLive.has(id)) return;
+    clearTimeout(this.remoteLive.get(id).quiet);
     this.remoteLive.delete(id);
     this.renderer.setLive(`r:${id}`, null);
   }

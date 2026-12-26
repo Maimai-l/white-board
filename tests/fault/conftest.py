@@ -17,6 +17,16 @@ import breakages  # noqa: E402
 breakages.install_from_env()
 
 
+@pytest.fixture(scope="module")
+def page_device(tmp_path_factory):
+    """真的页面代码当设备，在 node 里跑。"""
+    from device import Pages
+
+    pages = Pages(tmp_path_factory.mktemp("pages"))
+    yield pages.device
+    pages.close()
+
+
 @pytest.fixture(scope="session")
 def backend():
     return importlib.import_module(os.environ.get("WB_FAULT_SERVER", "server_inksync"))

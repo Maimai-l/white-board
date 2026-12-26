@@ -472,7 +472,6 @@ def test_autosave_tries_again_once_the_disk_has_room(adapter, tmp_path):
     run(scenario())
 
 
-@todo("033 的 A8、034 的 failed 事件：没存上只写日志，别人不知道（第 11 条）")
 def test_a_save_that_failed_is_announced(adapter, tmp_path):
     async def scenario():
         kernel = await opened(adapter, tmp_path)

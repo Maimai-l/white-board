@@ -127,6 +127,7 @@ Every operation first goes into the outbox and leaves it only when the matching 
 - Ink operations that the server rejects are not dropped silently; see [Acknowledgements](#acknowledgements).
 - When a snapshot of another board arrives while the pen is down, the client finishes the stroke first and keeps the messages in order until then. The stroke, the erasing and the text being edited are sent with the `board` they were made on. After 3 seconds without a new sample the client assumes that the pen-up was lost and ends the stroke there.
 - `pending` in `hello` and `open` lists every `cid` in the outbox, including the ones being kept, and their `covers`, and `applied` in the snapshot names those the server has already applied although the acknowledgement never arrived. The client removes them from the outbox before sending the rest.
+- An acknowledgement only says that the server accepted the operation; it is saved to disk a few seconds later. The client therefore keeps a copy of the drawing operations accepted in the last 30 seconds, for as long as it takes while the server reports `unsaved`, and lists them in `pending` as well. If `server.run` has changed after reconnecting, the server restarted: the ones missing from `applied` go back into the outbox and are sent again, so a power cut in those seconds loses nothing. If the server did not restart they are not sent again.
 - A board that was deleted and created again with the same ID is another board; the mark in its `epoch` differs. An `add`, `restore` or `update` made on the earlier one is not sent. It stays in the outbox and raises `rejected` (`deleted`, with `held` true); other operations are dropped. It is sent when the earlier board is open again. A board whose file was moved away and put back is the same board.
 - The server answers for the whole of `pending`, however long. Of the `cid`s it has not applied it reserves only the first 5000 for this connection (`hub.MAX_CLAIMS`), so that a long list does not push out what other clients reserved. The rest can still be sent and are still recognised if already applied, but lack the protection described under "Old connections". If the board of a `cid` exists but is not in memory, it is loaded first and the list in its file decides; if it cannot be read, the `cid` is left out of `applied`.
 - A connection opened with `readonly` does not send the outbox, its `pending` is an empty array, and the page does not read what was stored earlier: the server rejects everything on such a connection, so the content waits for one that may write. A board that is temporarily read-only (`locked`) is different: operations are sent, and rejected ones are kept and sent again when it is unlocked.
@@ -187,6 +188,7 @@ The server does not validate or store `live` messages.
 | `pong` | Sender of the `ping` | `ts` |
 | `caps` | Connections whose permissions changed | `caps`: `{write, clear, meta, unlock}` |
 | `locked` | Connections showing the board | `board`, `locked`: the board became read-only or stopped being read-only |
+| `unsaved` | All connections | `reason`: why some content could not be written to disk, `full` (no space left) or `error`; `null` once everything is saved. Sent only when the reason changes |
 | `deleted` | Connections showing the board | `board`: the board was deleted |
 | `error` | Sender of a handshake or `open` | `reason`, optionally `detail`, `board`, `supported` |
 
@@ -223,6 +225,7 @@ The server does not validate or store `live` messages.
 | `caps` | object | What this connection may do on this board: `write`, `clear`, `meta` (edit metadata), `unlock`. |
 | `readonly` | boolean | Whether the connection is read-only. |
 | `transient` | boolean | Present, as `true`, only in snapshots of temporary boards: the board exists only in the server's memory, and front ends do not cache its content, view or pending operations. See [Sketch](sketch.md). |
+| `unsaved` | string | Present only while some content cannot be written to disk; the values are those of `reason` in the `unsaved` message. |
 
 The whiteboard app's `info`:
 

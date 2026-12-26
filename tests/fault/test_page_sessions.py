@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import ink
 import pytest
-from device import Pages
 from tests.node_here import node_path
 from test_random_sessions import ROUNDS, many, replay
 from world import EVERYDAY
@@ -16,13 +15,6 @@ pytestmark = pytest.mark.skipif(node_path() is None, reason="没有 node")
 
 # 服务端重开时回执也丢了的单独一条，和 test_random_sessions.py 一样
 PAGE = {**EVERYDAY, "cut-unheard": 3}
-
-
-@pytest.fixture(scope="module")
-def page_device(tmp_path_factory):
-    pages = Pages(tmp_path_factory.mktemp("pages"))
-    yield pages.device
-    pages.close()
 
 
 def test_pages_end_up_with_the_same_board(backend, page_device):

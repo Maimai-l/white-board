@@ -13,6 +13,7 @@ import subprocess
 import sys
 import threading
 import webbrowser
+from concurrent.futures import CancelledError
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
@@ -29,10 +30,11 @@ from . import (
     sparkle,
     startup,
     titlebar,
+    unsaved,
 )
 from .config import Config
 from .page import HAS_BOARDS, Page, PageError, page_url
-from .runner import ServerThread
+from .runner import NotSaved, ServerThread
 from .server import list_apps, running_build
 
 log = logging.getLogger(__name__)
@@ -655,10 +657,21 @@ def run(
     if ready:
         _on_ready()
 
-    def _on_closing() -> None:
+    def _on_closing() -> Optional[bool]:
+        """返回 False 就不退出。在主线程上执行。"""
         # 按 Cmd+Q 时这个函数一返回进程就没了，后面的都不会执行；正在换目录的话，等原来的存完
-        if not api.server.try_save("app._on_closing：退出之前"):
-            api.server.stop()  # 停的时候还会再存一次：可能只是一时存不了
+        try:
+            api.server.save_now()
+            return None
+        except Exception as exc:  # noqa: BLE001 - 不管什么原因
+            log.exception("app._on_closing：退出之前保存失败")
+            # 服务端没有在跑的（RuntimeError）没有东西可存，别的都算没存上，磁盘没有响应、等不到结果的也是
+            running = isinstance(exc, NotSaved) or not isinstance(exc, (RuntimeError, CancelledError))
+            if running and not unsaved.may_quit(api.server.unsaved):
+                log.info("app._on_closing：没存上，用户取消了退出")
+                return False
+        api.server.stop()  # 停的时候还会再存一次：可能只是一时存不了
+        return None
 
     window.events.closing += _on_closing
 

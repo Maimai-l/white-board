@@ -29,7 +29,7 @@ export class Notices {
   }
 
   /**
-   * 显示一条，``ms`` 毫秒后收起，点一下也收起。返回收起它的函数，上面还有：
+   * 显示一条，``ms`` 毫秒后收起（``Infinity`` 是一直留着），点一下也收起。返回收起它的函数，上面还有：
    * ``update(text, icon, ms)`` 原地换成另一句（进行中的变成结果）、重新计时，已经收起了就另起一条；
    * ``open()`` 还在屏幕上（或者在等位置）。
    * ``more``：``action`` 是右边的按钮 ``{ label, run }``，点了也收起；``keep`` 是这一条要给用户看到。
@@ -79,7 +79,7 @@ export class Notices {
 
   count(note) {
     clearTimeout(note.timer);
-    note.timer = setTimeout(() => this.close(note), note.ms);
+    if (Number.isFinite(note.ms)) note.timer = setTimeout(() => this.close(note), note.ms);
   }
 
   drop(note) {

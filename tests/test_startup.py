@@ -45,9 +45,9 @@ class Event:
         return self
 
     def set(self):
+        """和 pywebview 一样：有一个处理函数返回 False 就是取消（关窗口时不关）。"""
         self.flag.set()
-        for handler in list(self.handlers):
-            handler()
+        return any([handler() is False for handler in list(self.handlers)])
 
     def wait(self, timeout=None):
         return self.flag.wait(timeout)
@@ -785,6 +785,96 @@ def test_an_error_while_saving_does_not_skip_the_rest_of_quitting(tmp_path, desk
     assert not servers[0]._thread.is_alive()
     assert Config(path=config.path).last_version == "没有存过的"
     assert "Input/output error" in caplog.text
+
+
+def test_quitting_with_strokes_that_cannot_be_saved_asks_first(tmp_path, desktop, monkeypatch):
+    """磁盘满，写的只在内存里：先问用户，取消就不退出；腾出地方再退出时不再问，写的都在。"""
+    config, copy, asked = make_config(tmp_path, 8541), tmp_path / "copy", []
+
+    def ask(reason):
+        asked.append(reason)
+        return False
+
+    monkeypatch.setattr(app.unsaved, "may_quit", ask)
+
+    def use(window):
+        back_to_normal = disk_full(monkeypatch)
+        server = window.options["js_api"].server
+        draw(server)
+        assert window.events.closing.set()  # 没有退出
+        assert asked == ["full"]
+        assert server._thread.is_alive() and boards(window.shown[-1])
+        back_to_normal()
+        assert not window.events.closing.set()
+        shutil.copytree(tmp_path / "data", copy, ignore=shutil.ignore_patterns(".lock"))
+        assert asked == ["full"]
+
+    desktop.use = use
+    start_app(config)
+    assert drawn_in(copy) == ["last"]
+
+
+def test_quitting_asks_when_the_disk_does_not_answer(tmp_path, desktop, monkeypatch):
+    """网络盘没有响应，等不到存完：不知道存上没有，也要先问。"""
+    config, asked = make_config(tmp_path, 8543), []
+
+    async def no_answer(*args):
+        raise TimeoutError("磁盘没有响应")
+
+    def use(window):
+        server = window.options["js_api"].server
+        with monkeypatch.context() as patch:
+            patch.setattr(runner, "_call_save", no_answer)
+            patch.setattr(app.unsaved, "may_quit", lambda reason: asked.append(reason) or False)
+            assert window.events.closing.set()
+        assert len(asked) == 1 and server._thread.is_alive()
+
+    desktop.use = use
+    start_app(config)
+
+
+def test_the_question_says_the_disk_is_full_for_boards_of_other_apps(tmp_path, desktop, monkeypatch):
+    """没存上的是 apps/ 下应用的白板：一样说磁盘空间不足。"""
+    (tmp_path / "data" / "apps" / "demo").mkdir(parents=True)
+    (tmp_path / "data" / "apps" / "demo" / "index.html").write_text("demo")
+    config, asked = make_config(tmp_path, 8544), []
+
+    def use(window):
+        server = window.options["js_api"].server
+
+        async def board():
+            space = server.app[server_module.SPACES_KEY].get("demo")
+            await space.create_board("b1")
+            back_to_normal = disk_full(monkeypatch)
+            await space.edit_meta("b1", {"name": "新名字"})
+            return back_to_normal
+
+        back_to_normal = server.run_coroutine(board()).result(10)
+        monkeypatch.setattr(app.unsaved, "may_quit", lambda reason: asked.append(reason) or False)
+        assert window.events.closing.set()
+        assert asked == ["full"]
+        back_to_normal()
+
+    desktop.use = use
+    start_app(config)
+
+
+def test_quitting_anyway_closes_the_app(tmp_path, desktop, monkeypatch):
+    """磁盘一直满，用户仍要退出：关得掉。"""
+    config, asked = make_config(tmp_path, 8542), []
+    monkeypatch.setattr(app.unsaved, "may_quit", lambda reason: asked.append(reason) or True)
+    servers = []
+
+    def use(window):
+        disk_full(monkeypatch)
+        servers.append(window.options["js_api"].server)
+        draw(servers[0])
+        assert not window.events.closing.set()
+        assert not servers[0]._thread or not servers[0]._thread.is_alive()
+
+    desktop.use = use
+    start_app(config)
+    assert asked[0] == "full"
 
 
 def test_quitting_saves_once_more_when_saving_failed(tmp_path, desktop, monkeypatch):

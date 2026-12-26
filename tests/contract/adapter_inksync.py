@@ -83,7 +83,7 @@ class InksyncKernel(Kernel):
 
     async def flush(self):
         await self.hub.flush()
-        # Hub.flush 自己不说哪块没存上（033 的 A8），从「还有没存的改动」推出来
+        # Hub.flush 只说有没有没存上的（unsaved），哪几块从「还有没存的改动」推出来
         behind = [board for board in self.hub.loaded() if self.hub.runtime(board).dirty]
         return {board: "没存上" for board in behind}
 
