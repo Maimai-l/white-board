@@ -605,6 +605,10 @@ class Hub:
         """已经在内存中的白板；没有载入时返回 None。"""
         return self._runtimes.get(board_id)
 
+    def is_loading(self, board_id: str) -> bool:
+        """正在从磁盘读进来。"""
+        return board_id in self._loading
+
     def loaded(self) -> List[str]:
         return list(self._runtimes)
 

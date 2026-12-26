@@ -278,6 +278,34 @@ def test_ipad_picker_works_around_a_missing_part(browser, server, missing):
         assert "null" not in page.locator("#pk-host .pk-pop").inner_text()
 
 
+@pytest.mark.page_errors("出错，别的照常")
+@pytest.mark.parametrize(
+    "file, line, button, says",
+    [
+        ("ui-boards.js", "  async openBoards(nav = null) {", "白板库", "无法打开白板库"),
+        ("ui-boards.js", "  renderBoards({ opening = true } = {}) {", "白板库", "无法打开白板库"),
+        ("ui-settings.js", "  openPanel(kind, anchor) {", "白板设置", "无法打开白板设置"),
+        ("ui-settings.js", "    this.panel = state;", "白板设置", "无法打开白板设置"),
+    ],
+    ids=["library", "library-halfway", "settings", "settings-halfway"],
+)
+def test_an_entry_that_fails_when_clicked_says_so(browser, server, caplog, file, line, button, says):
+    """载入时没事，点开才抛错（033 的 B36）：说一句打不开，不留半个面板，接着能写。"""
+    page = mac_page(browser)
+    throw_in(page, file, line)
+    go(page, server)
+    assert page.locator(".notice").count() == 0
+    for _ in range(2):  # 再点一次也一样
+        page.click(f'button[aria-label="{button}"]')
+        notice(page, says)
+        page.locator(".notice", has_text=says).click()
+        page.wait_for_selector(".notice", state="detached")
+    assert page.locator(".panel, .gallery").count() == 0
+    wait_log(caplog, "附属模块坏了", "broken")
+    draw(page, LINE, pointer_type="mouse")
+    wait_strokes(page, 1)
+
+
 def test_an_export_dialog_that_fails_to_open_says_so(browser, server, caplog):
     page = mac_page(browser)
     throw_in(page, "ui-export.js", "    this.host = host;")

@@ -67,6 +67,29 @@ export function build(key, make) {
   }
 }
 
+/**
+ * 载入时好好的，点开时才抛错：``ui`` 上这几个入口接住，记下来，改用没载入时的那个（UI_WITHOUT），
+ * 说一句打不开（B36）。
+ */
+export function guard(key, ui, ...names) {
+  for (const name of names) {
+    const open = ui[name];
+    ui[name] = function guarded(...args) {
+      const failed = (err) => {
+        console.error(`parts ${key} ${name} 出错，别的照常`, err);
+        markBroken(key, `${name} 出错`, err);
+        return UI_WITHOUT[key][name].apply(this, args);
+      };
+      try {
+        const opened = open.apply(this, args);
+        return opened instanceof Promise ? opened.catch(failed) : opened;
+      } catch (err) {
+        return failed(err);
+      }
+    };
+  }
+}
+
 /** 到现在为止坏了哪些：``{ keys, names, details }``，names 是界面上的叫法，只算 ``chrome`` 这种外框用得到的。 */
 export function brokenParts(chrome) {
   const names = [];
@@ -236,6 +259,7 @@ export const UI_WITHOUT = {
       this.currentBoardId = currentId;
     },
     openBoards() {
+      if (this.gallery) this.closeGallery(); // 打开到一半的
       this.message("无法打开白板库", "close");
     },
     openBoard(id) {
@@ -249,6 +273,10 @@ export const UI_WITHOUT = {
   },
   settings: {
     togglePanel(kind) {
+      if (this.panel) {
+        this.panel.node.remove(); // 打开到一半的，还没登记到 overlays.js
+        this.panel = null;
+      }
       this.message(PANELS[kind], "close");
     },
     librarySettings: () => sorry("无法显示设置", "gallery-empty"),

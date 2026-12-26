@@ -18,7 +18,7 @@ import { inShell } from "/inksync/shell.js";
 import { boardLabel, chromeBoxes, iconButton } from "./ui-common.js";
 import { barButton, macIcon, watchTips } from "./mac-chrome.js";
 import { installDialogs } from "./ui-dialogs.js";
-import { UI_WITHOUT, build, part } from "./parts.js";
+import { UI_WITHOUT, build, guard, part } from "./parts.js";
 import { ALL_TOOLS, COLORS, ERASER_MODES, INK_TOOLS, PICKABLE_TOOLS, ToolState, WIDTHS } from "./tools-state.js";
 import { closeMenu, dropChromeFocus, showMenu } from "./ui-menu.js";
 import { leave } from "./motion.js";
@@ -948,6 +948,9 @@ export function installParts() {
   build("library", ({ installBoards }) => installBoards(UI.prototype));
   build("settings", ({ installSettings }) => installSettings(UI.prototype));
   build("touch", ({ installTouch }) => installTouch(UI.prototype));
+  guard("library", UI.prototype, "openBoards");
+  guard("settings", UI.prototype, "togglePanel", "librarySettings");
+  guard("touch", UI.prototype, "moreContent");
 }
 
 export { boardLabel };
