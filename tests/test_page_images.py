@@ -124,8 +124,8 @@ def test_the_version_is_never_saved(tmp_path):
     run(main())
 
 
-def test_only_page_images_of_a_pdf_change(tmp_path):
-    """图片做的文档板、别的图片层地址不变；已经带着别的参数、旧版本号的，拼出来也对。"""
+def test_only_page_images_change(tmp_path):
+    """图片做的文档板用自己的版本号；别的图片层地址不变；已经带着别的参数、旧版本号的，拼出来也对。"""
 
     async def main():
         async with make_client(tmp_path) as (client, app):
@@ -135,7 +135,7 @@ def test_only_page_images_of_a_pdf_change(tmp_path):
             photo = (await made.json())["board"]["id"]
             ws = await client.ws_connect("/ws")
             init = await hello_v2(ws, "mac")
-            assert addresses(init["board"]) == [f"/api/doc/{photo}/0?w={{w}}"]
+            assert addresses(init["board"]) == [f"/api/doc/{photo}/0?w={{w}}&v={models.IMAGE_RENDER}"]
 
             board_id = await import_pdf(client, PDF)
             await _receive(ws, "switch")

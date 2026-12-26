@@ -441,6 +441,7 @@ class BoardStore:
         board_id = models.new_id()
         target = self.docs_dir / f"{board_id}{suffix}"
         atomic_write(target, data)
+        docs.stand_upright(target)
         try:
             info = docs.probe(target)
         except Exception:
@@ -469,6 +470,7 @@ class BoardStore:
         self.staging_dir.mkdir(parents=True, exist_ok=True)
         target = self.staging_dir / f"{stage_id}{suffix}"
         atomic_write(target, data)
+        docs.stand_upright(target)
         try:
             info = docs.probe(target, limit=limit)
         except Exception:
