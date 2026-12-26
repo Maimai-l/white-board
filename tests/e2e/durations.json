@@ -1,7 +1,7 @@
 {
  "test_audit_1222.py": 21.8,
  "test_audit_1222_offline.py": 19.4,
- "test_broken_parts.py": 16.6,
+ "test_broken_parts.py": 24.0,
  "test_brushes.py": 25.0,
  "test_canvas.py": 13.7,
  "test_chrome.py": 19.6,
@@ -61,6 +61,7 @@
  "test_place_pictures.py": 200.0,
  "test_reconnect.py": 35.0,
  "test_refresh.py": 118.2,
+ "test_refused_ink.py": 3.0,
  "test_repaint_order.py": 4.0,
  "test_resize_guards.py": 3.2,
  "test_ruler.py": 5.6,

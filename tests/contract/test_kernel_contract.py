@@ -645,22 +645,33 @@ def test_replacing_with_something_invalid_changes_nothing(adapter, tmp_path, bad
 def test_renaming_while_a_save_is_going_on_is_saved_right_after(adapter, tmp_path, way):
     """上一次保存还没写完时又改了名字：写完接着就存，不等自动保存。那之前断电的话，改的名字就没了。"""
 
-    async def scenario():
-        kernel = await opened(adapter, tmp_path, stroke("a", points=60_000))  # 存一次要一会儿
+    async def renamed_halfway(root):
+        kernel = await opened(adapter, root, stroke("a", points=60_000))  # 存一次要一会儿
         events = Events.of(kernel)
         for name in ("一", "二", "三"):
             if way == "op":
                 assert (await kernel.apply(B, name, rename(name))).status == "applied"
             else:
                 assert await kernel.edit_meta(B, {"name": name})
-            assert not events.named("saved"), "这一次存得太快，没有测到存到一半时改名"
+            if events.named("saved"):  # 机器忙，改完名字之前就存完了：没有测到存到一半时改名
+                await kernel.close()
+                return False
         last = (await kernel.snapshot(B)).seq
         while events.saved_seq(B) < last:
             await asyncio.sleep(0.002)
         await kernel.crash()
-        again = adapter.open_kernel(tmp_path)
+        again = adapter.open_kernel(root)
         assert (await again.open(B)).meta["name"] == "三"
         await again.close()
+        return True
+
+    async def scenario():
+        for attempt in range(10):
+            root = tmp_path / str(attempt)
+            root.mkdir()
+            if await renamed_halfway(root):
+                return
+        raise AssertionError("十次都存得太快，没有测到存到一半时改名")
 
     run(scenario())
 

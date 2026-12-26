@@ -149,6 +149,19 @@ def test_mac_shortcuts_cut_and_paste(browser, server):
     wait_strokes(other, 2)
 
 
+def test_circling_the_slowly_written_fifth_of_a_stroke_does_not_select_it(browser, server):
+    """一笔开头写得慢（点密）、后面一下划过去：只圈住开头那五分之一不选中，圈住后面的大半才选中。"""
+    mac, other = open_pages(browser, server.port)
+    mouse_path(mac, [(400 + 2 * i, 300) for i in range(31)] + [(460 + 40 * i, 300) for i in range(1, 7)])
+    wait_strokes(other, 1)
+    mac.click(LASSO_MAC)
+    mouse_path(mac, [(380, 250), (470, 250), (470, 350), (380, 350), (380, 250)])
+    mac.wait_for_timeout(300)
+    assert not mac.locator(OUTLINE).is_visible()
+    mouse_path(mac, [(480, 250), (740, 250), (740, 350), (480, 350), (480, 250)])
+    mac.wait_for_selector(OUTLINE, state="visible")
+
+
 def test_a_loop_around_empty_paper_selects_nothing(browser, server):
     mac = open_mac(browser, server.port)
     mouse_path(mac, INK)

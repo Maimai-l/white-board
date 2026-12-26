@@ -352,6 +352,36 @@ def test_a_board_whose_file_is_away_is_not_changed_only_in_the_list(tmp_path, op
     asyncio.run(asyncio.wait_for(main(), 20))
 
 
+def test_a_rename_just_as_the_board_is_read_is_kept(tmp_path, monkeypatch):
+    """白板的文件刚读完、还没装进内存时改名（033 的 A5 剩下的一小段）：名字留着，不会被读进来的那份盖掉。"""
+
+    async def main():
+        store = BoardStore(tmp_path)
+        board = store.create_board("线性代数", make_current=False)["id"]
+        store.save_board(store.get_meta(board), [stroke("s1")])
+        hub, read, go_on = Hub(store, autosave=0.01), threading.Event(), threading.Event()
+        read_file = store.core.read_file
+
+        def slowly(board_id):
+            result = read_file(board_id)
+            read.set()
+            go_on.wait(5)
+            return result
+
+        monkeypatch.setattr(store.core, "read_file", slowly)
+        opening = asyncio.create_task(hub.core.load(board))
+        await asyncio.to_thread(read.wait, 5)
+        renaming = asyncio.create_task(hub.rename_board(board, "高等代数"))
+        await asyncio.sleep(0.05)
+        go_on.set()
+        assert await renaming and await opening is not None
+        await hub.core.flush()
+        assert hub.core.board_meta(board)["name"] == "高等代数"
+        assert BoardStore(tmp_path).get_meta(board)["name"] == "高等代数"
+
+    asyncio.run(main())
+
+
 @pytest.mark.parametrize("change", ["rename", "delete"])
 @pytest.mark.parametrize("others", [0, 1])
 def test_a_folder_keeps_the_board_whose_file_is_away(tmp_path, change, others):

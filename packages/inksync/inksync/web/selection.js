@@ -5,8 +5,10 @@
 
 import { kindOf } from "./kinds.js";
 
-// 一笔有多少比例的点落在圈里才算选中
+// 一笔有多长的一部分（比例）落在圈里才算选中
 export const PICK_FRACTION = 0.5;
+// 量长度时，一段最长是整笔的这么多分之一：直线这类只有几个点的也量得准
+const PIECES = 64;
 
 /**
  * 算几何用的点列。笔迹就是它自己；文字框这样只存了两个角的，换成整个外框（含往下长出来的部分）的
@@ -36,12 +38,33 @@ export function insideLoop(loop, x, y) {
   return inside;
 }
 
-/** 这一笔有多大比例的点落在套索圈里（0 到 1）。这一版不认识的看不见，圈不住。 */
+/** 笔迹有多大比例落在圈里，按长度算：写得慢的地方点密，按点数算会偏向那里。原地点一下的看那个点。 */
+function lengthInside(p, count, loop) {
+  const at = (i) => [p[i * 3], p[i * 3 + 1]];
+  const lengths = [];
+  for (let i = 1; i < count; i++) lengths.push(Math.hypot(p[i * 3] - p[i * 3 - 3], p[i * 3 + 1] - p[i * 3 - 2]));
+  const total = lengths.reduce((sum, length) => sum + length, 0);
+  if (!total) return insideLoop(loop, ...at(0)) ? 1 : 0;
+  let hit = 0;
+  lengths.forEach((length, i) => {
+    if (!length) return;
+    const [[x0, y0], [x1, y1]] = [at(i), at(i + 1)];
+    const parts = Math.ceil((length / total) * PIECES);
+    for (let k = 0; k < parts; k++) {
+      const t = (k + 0.5) / parts;
+      if (insideLoop(loop, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t)) hit += length / parts;
+    }
+  });
+  return hit / total;
+}
+
+/** 这一笔有多大比例落在套索圈里（0 到 1）。这一版不认识的看不见，圈不住。 */
 export function insideFraction(stroke, loop) {
   if (kindOf(stroke).unknown) return 0;
   const p = shapeOf(stroke).p || [];
   const count = Math.floor(p.length / 3);
   if (!count || loop.length < 6) return 0;
+  if (kindOf(stroke).traced) return lengthInside(p, count, loop);
   let hits = 0;
   for (let i = 0; i < count; i++) {
     if (insideLoop(loop, p[i * 3], p[i * 3 + 1])) hits += 1;
@@ -49,7 +72,7 @@ export function insideFraction(stroke, loop) {
   return hits / count;
 }
 
-/** 套索圈中的笔画：一笔有一半以上的点在圈里就算。锁定的圈不中。圈的角少于三个时什么都不选。 */
+/** 套索圈中的笔画：一笔有一半以上在圈里就算。锁定的圈不中。圈的角少于三个时什么都不选。 */
 export function lassoPick(strokes, loop) {
   if (!loop || loop.length < 6) return [];
   return strokes.filter((stroke) => !stroke.lock && insideFraction(stroke, loop) > PICK_FRACTION - 1e-9);

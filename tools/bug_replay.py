@@ -33,6 +33,7 @@ from __future__ import annotations
 import os
 import re
 import runpy
+import signal
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -160,6 +161,8 @@ def run(replay: Replay) -> str:
 
 
 def main(argv: List[str]) -> int:
+    # 被终止时（timeout、取消）也走 finally，把改坏的代码还原
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     part, parts = 1, 1
     if argv[:1] == ["--shard"]:
         shard = re.fullmatch(r"([1-9]\d*)/([1-9]\d*)", argv[1] if len(argv) > 1 else "")

@@ -479,8 +479,9 @@ class Hub:
     # ------------------------------------------------------------ 白板管理
 
     async def _edit(self, board_id: str, patch: Dict[str, Any]) -> bool:
-        """整理动作（改名、归类）：不改 ``updated``。已载入的白板经过内存，其余直接改文件。"""
-        if self.core.runtime(board_id) is not None:
+        """整理动作（改名、归类）：不改 ``updated``。已载入、正在载入的白板经过内存，其余直接改文件：
+        读完文件、还没装进内存时改文件，改的会被装进来的那份盖掉。"""
+        if self.core.runtime(board_id) is not None or self.core.is_loading(board_id):
             return await self.core.edit_meta(board_id, patch, touch=False, quiet=True) is not None
         return self.store.edit_meta(board_id, **patch)
 
