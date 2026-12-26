@@ -1,5 +1,6 @@
 """两版安装包并排走（tools/mac_app_walk.py）里不用开窗口的部分：名字的差别、没走到的不能当成没变。"""
 
+import io
 import json
 import shutil
 import sys
@@ -67,3 +68,37 @@ def test_the_board_with_ink_opens_and_keeps_its_strokes(tmp_path):
 def test_a_window_that_could_not_be_read_is_not_unchanged(out):
     (out / "new" / "board.json").write_text("[]", "utf-8")
     assert mac_app_walk.compare(out, None) == 2
+
+
+def test_every_board_is_exported_as_pictures(tmp_path):
+    from whiteboard.config import Config
+    from whiteboard.runner import ServerThread
+
+    data = tmp_path / "data"
+    shutil.copytree(mac_app_walk.SAMPLE, data)
+    mac_app_walk.add_ink(data)
+    mac_app_walk.add_original(data)
+    config = Config(path=tmp_path / "config.json")
+    config.data_dir, config.port = data, 8493
+    server = ServerThread(config, advertise=False, bonjour=False)
+    server.start()
+    try:
+        assert mac_app_walk.exports(tmp_path, server.port) == []
+        made = {path.stem for path in tmp_path.glob("export-*.png")}
+        assert {"export-walkink00001", "export-walkink00001-1", "export-compatdoc001-2"} <= made, made
+        ink = Image.open(tmp_path / "export-walkink00001-1.png").convert("L")
+        assert ink.getextrema()[0] < 60, "导出的那页上没有笔迹"
+    finally:
+        server.stop()
+
+
+def test_an_export_that_fails_is_reported(tmp_path, monkeypatch):
+    """导不出来要说，不能当成没有变化。"""
+
+    def answer(asked, *args, **options):
+        if isinstance(asked, str):
+            return io.BytesIO(b'{"boards": []}')
+        raise OSError("HTTP Error 500")
+
+    monkeypatch.setattr(mac_app_walk.urllib.request, "urlopen", answer)
+    assert mac_app_walk.exports(tmp_path) == ["walkink00001 导不出 png：HTTP Error 500"]

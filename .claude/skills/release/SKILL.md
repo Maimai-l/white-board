@@ -13,7 +13,7 @@ description: 发正式版（stable）：冻结、重放、审校、在测试机�
    **先像人一样操作一遍**：`python3 tools/mac_app_walk.py <候选的 Whiteboard.app> <输出目录> <上一个正式版的 Whiteboard.app> [<认领文件>]`，
    把每张截图和 `diff/` 里的并排图看一遍。它列出两版所有不一样的地方：每处都要对得上这一版的更新日志，
    写进认领文件（格式同合并请求里的界面变化说明），对不上的就是问题，查清楚再发；
-   这一版改过的界面逐个用 `agent-desktop` 点开看，iPad 的用 `axe` 在模拟器里点（`docs/agent/pitfalls/devices.zh-CN.md`）。没做这一步不发。
+   这一版改过的界面逐个用 `agent-desktop` 点开看，iPad 的先比两版：`bash tools/ipad_sim/check.sh <PDF> <Python> <候选> <上一个正式版> [<认领文件>]`（约 2 分钟），再用 `axe` 在模拟器里点（`docs/agent/pitfalls/devices.zh-CN.md`）。没做这一步不发。
    再拿这个安装包跑一遍浏览器测试：`python tools/packaged_tests.py <Whiteboard.app> --shard 1/3`，三份可以同时跑，约 10 分钟；
    先对源代码跑一次同样的文件，两边都失败的不是安装包的问题。
    需要真 iPad 的，列成一张短清单给用户，说明哪些没有验证；他没空测也说清楚风险，由他决定发不发。
