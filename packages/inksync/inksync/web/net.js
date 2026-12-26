@@ -40,6 +40,10 @@ const BACKOFF = [400, 800, 1500, 3000];
 // 服务端不收时留在队列里的操作：写上去的和擦掉的一起留，先写后擦的东西才不会只留下写的
 const INK_OPS = new Set(["add", "restore", "update", "remove", "mask", "tag"]);
 const CONTENT_OPS = new Set(["add", "restore", "update"]);
+// 服务端收下之后过几秒才存盘（自动保存一轮 3 秒，卡住的 20 秒后算没存上）。这么久之内收下的多留一份：
+// 那几秒里断电、应用退出了，重连后再发一次，见 _bringBack
+const UNSAVED_FOR = 30000;
+const RECENT_LIMIT = 4000;
 const HOLD_REASONS = new Set(["denied", "locked", "deleted", "error"]);
 
 /**
@@ -80,6 +84,9 @@ export class Net {
     // 重连后按序重发。n 是写的先后；held 是服务端不收的原因：内容留着，见 _hold，since 是什么时候开始的；covers 是
     // 并进这一条的操作编号；run、link 是发给了服务端的哪一次运行、从哪条连接发的
     this.outbox = [];
+    this._recent = []; // 刚收下、服务端可能还没存盘的操作：[{item, at}]，见 UNSAVED_FOR
+    this._heardAt = 0; // 最近一次收到消息的时刻：断开之后不再往前走
+    this._unsaved = false; // 服务端说有白板存不进去，留着的就一直留
     this.merges = true;
     this.run = null; // 现在这个服务端进程的编号
     this._link = 0; // 第几条连接
@@ -101,6 +108,7 @@ export class Net {
     this._watchedAt = 0;
     this._pingAt = 0;
     this._silentSince = 0; // 最近一次收到消息的时刻
+    this._restarted = false; // 服务端重启过，收下的还没核对，见 _bringBack
     this._closed = false;
 
     this._onOnline = () => this.connect(true);
@@ -241,7 +249,7 @@ export class Net {
     };
 
     ws.onmessage = (event) => {
-      this._silentSince = Date.now();
+      this._silentSince = this._heardAt = Date.now();
       let msg;
       try {
         msg = JSON.parse(event.data);
@@ -272,12 +280,14 @@ export class Net {
       this.refused = msg.reason || "error";
     }
     const snapshot = kind === "init" || kind === "sync" || kind === "switch";
+    if (snapshot || kind === "unsaved") this._unsaved = !!(kind === "unsaved" ? msg.reason : msg.unsaved);
     if (snapshot) {
       this.beforeSnapshot();
       this._joined = true;
       this._loading = false;
       this.attempt = 0;
       if (msg.server) {
+        if (this.run && msg.server.run !== this.run) this._restarted = true;
         this.run = msg.server.run || null;
         this.merges = !!this.run;
       }
@@ -439,7 +449,37 @@ export class Net {
    */
   _pending() {
     if (this.target.readonly) return []; // 不由这条连接发：说了的话，别的页面反而发不成
-    return this.outbox.flatMap((item) => [item.cid, ...(item.covers || [])]);
+    this._forgetSaved();
+    return [...this._recent.map(({ item }) => item), ...this.outbox].flatMap((item) => [item.cid, ...(item.covers || [])]);
+  }
+
+  /** 收下了的一项：先留着，等服务端存了盘。 */
+  _keepRecent(item) {
+    if (item.transient || !INK_OPS.has(item.op.op)) return;
+    this._recent.push({ item, at: Date.now() });
+    this._forgetSaved();
+  }
+
+  /** 收下很久的不用再留。按最后一次收到消息的时刻算：断开以后服务端可能已经不在了，等多久都不算存过。 */
+  _forgetSaved() {
+    if (!this._unsaved) this._recent = this._recent.filter(({ at }) => this._heardAt - at < UNSAVED_FOR);
+    if (this._recent.length > RECENT_LIMIT) this._recent = this._recent.slice(-RECENT_LIMIT);
+  }
+
+  /**
+   * 服务端重启过：它收下了、没来得及存盘就没了的几项，放回待发队列。存过的在 ``applied`` 里，不再发；
+   * 写在别的白板上的它现在说不清，照样发，它按编号认得出收过的。
+   */
+  _bringBack(applied) {
+    if (this.target.readonly) return; // 没问过，留着，换成能写的再说
+    const done = new Set(applied || []);
+    const lost = this._recent.map(({ item }) => item).filter((item) => !done.has(item.cid));
+    this._recent = [];
+    this._restarted = false;
+    if (!lost.length) return;
+    console.warn(`net._bringBack 服务端重启过，${lost.length} 步收下了没存盘，再发一次`);
+    this.outbox = [...lost.map((item) => ({ ...item, link: 0 })), ...this.outbox].sort((a, b) => (a.n || 0) - (b.n || 0));
+    this.onOutboxChange();
   }
 
   /** 写在另一块白板上的：那块已经删掉，同一个 id 又新建了一块。不写进新的这块，留着。 */
@@ -466,6 +506,7 @@ export class Net {
    */
   _settlePending(msg) {
     const { applied } = msg;
+    if (this._restarted) this._bringBack(applied);
     this._carryPending(msg);
     if (this.target.readonly) return;
     this._keepFromNamesake();
@@ -552,6 +593,7 @@ export class Net {
     const held = !!item && !!msg.rejected && this._hold(item, msg.rejected);
     if (item) {
       if (!held) this.outbox.splice(this.outbox.indexOf(item), 1);
+      if (!msg.rejected) this._keepRecent(item);
       this.onOutboxChange();
     }
     const board = msg.board || (item && item.board) || this.boardId;
