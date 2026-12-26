@@ -1,19 +1,24 @@
 #!/usr/bin/env python3
 """在测试 Mac 上像人一样操作装好的应用：发正式版之前和改了 Mac 界面之后跑。
 
-    python3 tools/mac_app_walk.py <Whiteboard.app> <输出目录>
+    python3 tools/mac_app_walk.py <Whiteboard.app> <输出目录> [<上一个正式版的 Whiteboard.app> [<认领文件>]]
 
 用 ``agent-desktop``（那台机器上已装好、已授权）按名字找按钮再点，看到的是系统辅助功能读出来的内容：
 不往页面里注入脚本，不动鼠标，也不用窗口在最前。应用用自己的 HOME 和存储目录，不碰这台机器上已有的白板；
 只操作自己启动的那个进程的窗口。
 
 每一步存一张截图。脚本只核对该有的名字在不在，**排版、重叠、颜色要自己把截图看一遍**。
+
+给了上一个正式版，就用同一份白板数据把两版各走一遍，列出所有不一样的地方（docs/backlog/044-compare-with-last-release.md）：
+多了、少了哪些名字，截图哪里变了（``diff/`` 里新旧并排，挨张看）。认领文件写明每处为什么变，格式见 ``compare_screens.py``；
+有一处没有说明，或者有一步没走到，返回值就不是 0。
 """
 
 from __future__ import annotations
 
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -21,6 +26,7 @@ import time
 from pathlib import Path
 
 PORT = 8959
+SAMPLE = Path(__file__).resolve().parents[1] / "tests/fixtures/compat/data"  # 两版都打开的那几块白板
 # 点哪个按钮（依次），之后窗口里必须有这些内容。名字带「…」的点不了：agent-desktop 当成要抢到前台的对话框
 STEPS = (
     ("board", (), ("白板库", "导出", "白板设置", "连接其他设备", "钢笔", "荧光笔")),
@@ -86,15 +92,18 @@ def walk(window: str, out: Path) -> list:
             until(lambda: not missing(window, wanted))
             failed = [f"没有「{text}」" for text in missing(window, wanted)]
         ad("screenshot", "--window-id", window, str(out / f"{step}.png"))
+        (out / f"{step}.json").write_text(json.dumps(sorted(names(window)), ensure_ascii=False), "utf-8")
         print(f"{step}：{'；'.join(failed) or '都在'}", flush=True)
         problems += failed
     return problems
 
 
-def main(app: str, out: Path) -> int:
-    out.mkdir(parents=True, exist_ok=True)
-    home = out / "home"
-    home.mkdir(exist_ok=True)
+def run(app: str, out: Path, home: Path) -> list:
+    """开着 ``app`` 走一遍，返回不对的地方。``home`` 每次从头建：两版用同一个位置，界面上显示的路径才一样。"""
+    shutil.rmtree(out, ignore_errors=True)
+    shutil.rmtree(home, ignore_errors=True)
+    out.mkdir(parents=True)
+    shutil.copytree(SAMPLE, home / "data")
     command = [str(Path(app).resolve() / "Contents/MacOS/Whiteboard"), "--port", str(PORT)]
     command += ["--no-bonjour", "--no-mdns", "--data-dir", str(home / "data")]
     with (out / "app.log").open("wb") as log:
@@ -118,11 +127,34 @@ def main(app: str, out: Path) -> int:
             process.wait(15)
         except subprocess.TimeoutExpired:
             process.kill()
-    print("没有问题，再看一遍截图" if not problems else f"{len(problems)} 处不对", out)
-    return 1 if problems else 0
+    return problems
+
+
+def renamed(old: Path, new: Path) -> list:
+    """每一步多了、少了哪些名字。"""
+    found = []
+    for step, _, _ in STEPS:
+        was, now = (set(json.loads((side / f"{step}.json").read_text("utf-8"))) for side in (old, new))
+        found += [f"{step}：少了「{name}」" for name in sorted(was - now)]
+        found += [f"{step}：多了「{name}」" for name in sorted(now - was)]
+    return found
+
+
+def main(app: str, out: Path, old: str = "", claims: Path | None = None) -> int:
+    problems = run(app, out / "new", out / "home")
+    print("没有问题，再看一遍截图" if not problems else f"{len(problems)} 处不对", out / "new")
+    if not old or problems:
+        return 1 if problems else 0
+    import compare_screens  # 要有 Pillow，只走一遍时不用
+
+    print("上一版：")
+    run(old, out / "old", out / "home")  # 上一版本来就没有的，下面会列成「多了」
+    print("\n".join(renamed(out / "old", out / "new")) or "名字都一样")
+    return compare_screens.main(out / "old", out / "new", out / "diff", claims)
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
+    if not 3 <= len(sys.argv) <= 5:
         raise SystemExit(__doc__)
-    raise SystemExit(main(sys.argv[1], Path(sys.argv[2]).resolve()))
+    given = [Path(arg).resolve() for arg in sys.argv[1:]]
+    raise SystemExit(main(str(given[0]), given[1], *map(str, given[2:3]), *given[3:]))
