@@ -187,6 +187,7 @@ The server does not validate or store `live` messages.
 | `pong` | Sender of the `ping` | `ts` |
 | `caps` | Connections whose permissions changed | `caps`: `{write, clear, meta, unlock}` |
 | `locked` | Connections showing the board | `board`, `locked`: the board became read-only or stopped being read-only |
+| `unsaved` | All connections | `reason`: why some content could not be written to disk, `full` (no space left) or `error`; `null` once everything is saved. Sent only when the reason changes |
 | `deleted` | Connections showing the board | `board`: the board was deleted |
 | `error` | Sender of a handshake or `open` | `reason`, optionally `detail`, `board`, `supported` |
 
@@ -223,6 +224,7 @@ The server does not validate or store `live` messages.
 | `caps` | object | What this connection may do on this board: `write`, `clear`, `meta` (edit metadata), `unlock`. |
 | `readonly` | boolean | Whether the connection is read-only. |
 | `transient` | boolean | Present, as `true`, only in snapshots of temporary boards: the board exists only in the server's memory, and front ends do not cache its content, view or pending operations. See [Sketch](sketch.md). |
+| `unsaved` | string | Present only while some content cannot be written to disk; the values are those of `reason` in the `unsaved` message. |
 
 The whiteboard app's `info`:
 

@@ -177,7 +177,6 @@ def test_ink_written_while_the_disk_is_full_is_saved_once_there_is_room(backend,
     assert set(strokes) == {"before", "during"}
 
 
-@todo("033 的 A8：没存上只写日志，设备上看不到（034 第 11 条）")
 def test_devices_are_told_when_the_disk_is_full(backend, tmp_path):
     told, _strokes = asyncio.run(disk_fills_up(backend, tmp_path))
     assert told

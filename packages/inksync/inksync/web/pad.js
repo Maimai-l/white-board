@@ -159,6 +159,7 @@ export class InkPad {
     this.admitted = !!this.target.readonly; // 最近一次打开成功的是不是只读
     this.caps = { ...DEFAULT_CAPS };
     this.info = {};
+    this.unsaved = null; // 服务端写不进磁盘的原因，见 setUnsaved
     this.shell = { active: false, version: "", bridge: 0 };
     this.version = VERSION;
     this.outdatedFor = null;
@@ -994,9 +995,14 @@ export class InkPad {
       case "init":
       case "switch":
         this.onSnapshot(msg);
+        this.setUnsaved(msg.unsaved);
         break;
       case "sync":
         this.onSync(msg);
+        this.setUnsaved(msg.unsaved);
+        break;
+      case "unsaved":
+        this.setUnsaved(msg.reason);
         break;
       case "op":
         if (msg.board && msg.board !== this.state.id) break; // 切走之前那块白板的回执
@@ -1081,6 +1087,13 @@ export class InkPad {
     this.caps = this.currentCaps();
     this.updateReadOnly();
     this.emit("caps", { ...this.caps });
+  }
+
+  /** 服务端有没有写不进磁盘的内容：原因，都存上了是 null。变了才发事件。 */
+  setUnsaved(reason) {
+    if ((reason || null) === this.unsaved) return;
+    this.unsaved = reason || null;
+    this.emit("unsaved", { reason: this.unsaved });
   }
 
   updateReadOnly() {

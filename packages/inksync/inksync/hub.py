@@ -437,6 +437,9 @@ class Hub:
         self._runtimes: Dict[str, BoardRuntime] = {}
         self._retained: Dict[str, Released] = {}
         self._check: Optional[asyncio.Task] = None
+        self._unsaved: Dict[str, str] = {}  # 没存上、还在内存里的白板和原因，见 _not_saved
+        self._told: Optional[str] = None  # 上次告诉各设备的原因，None 是都存上了
+        self._telling: Set[asyncio.Task] = set()
         self._loading: Dict[str, "asyncio.Future[Optional[BoardRuntime]]"] = {}
         self._deleted: set = set()
         # 临时白板：只在内存中，不写盘、不进索引，见 create_transient
@@ -525,7 +528,8 @@ class Hub:
     # ------------------------------------------------------------ 扩展
 
     def on(self, event: str, callback: Callable[..., Any]) -> Callable[[], None]:
-        """``created``、``saved``、``deleted``：``callback(board_id, meta)``；``kept``：
+        """``created``、``saved``、``deleted``：``callback(board_id, meta)``；``failed``：``callback(board_id, reason)``，
+        没存上，内容还在内存里、之后会再试，``reason`` 是 ``full``（磁盘满）或 ``error``，存上之前只说一次；``kept``：
         ``callback(board_id, meta)``，文件在别处改过，那一份另存成了这块新白板（在 ``created`` 之后）；
         ``changed``：``callback(board_id, meta, op)``；``attached``：``callback(conn)``，握手完成、
         连接登记之后（第一份快照发出之前）；``detached``：``callback(conn)``，连接断开时。
@@ -938,6 +942,8 @@ class Hub:
         }
         if runtime.meta["id"] in self._transient:
             common["transient"] = True
+        if self.unsaved:
+            common["unsaved"] = self.unsaved
         # 断线重连：白板没换、epoch 一致且历史够长时只补差量，避免整块白板重传。
         if (
             reply == "init"
@@ -1409,27 +1415,68 @@ class Hub:
             return
         try:
             self._start_save(board_id, runtime)
-        except Exception:  # noqa: BLE001 - 改动还在内存里，自动保存会再存
+        except Exception as exc:  # noqa: BLE001 - 改动还在内存里，自动保存会再存
             log.exception("hub._save_soon：白板 %s 开始保存失败", board_id)
+            self._not_saved(board_id, exc)
 
     def _save_done(self, board_id: str, runtime: BoardRuntime, version: int, fut: Future) -> None:
         if runtime.saving is fut:
             runtime.saving = None
         try:
             mtime = fut.result()
-        except Exception:  # noqa: BLE001 - 失败时已保存版本不变，下一轮重试
+        except Exception as exc:  # noqa: BLE001 - 失败时已保存版本不变，下一轮重试
             log.exception("白板 %s 保存失败", board_id)
+            self._not_saved(board_id, exc)
             self._announce_copies()  # 别处那份可能已经留好了，只是这一份没写成
             return
         if mtime is None or board_id in self._deleted:
             return
         runtime.saved_version = max(runtime.saved_version, version)
+        # 又写了新的、还没轮到存的，也算存得上了
+        self._unsaved.pop(board_id, None)
+        self._tell_unsaved()
         if self._runtimes.get(board_id) is runtime:
             self.storage.put_meta(runtime.meta, mtime)
             if runtime.save_again and runtime.saving is None and runtime.dirty:
                 self._save_soon(board_id, runtime)
         self._emit("saved", board_id, _copy_meta(runtime.meta))
         self._announce_copies()
+
+    def _not_saved(self, board_id: str, exc: BaseException) -> None:
+        """一块没存上：告诉使用者和各设备。之后每一轮再试，存上之前不重复说。"""
+        if board_id in self._deleted:
+            return
+        first = board_id not in self._unsaved
+        reason = "full" if getattr(exc, "errno", None) in (errno.ENOSPC, errno.EDQUOT) else "error"
+        self._unsaved[board_id] = reason
+        if first:
+            self._emit("failed", board_id, reason)
+        self._tell_unsaved()
+
+    @property
+    def unsaved(self) -> Optional[str]:
+        """没存上的原因，都存上了是 None。几块的原因不一样时说磁盘满：腾出地方才谈得上别的。"""
+        if not self._unsaved:
+            return None
+        return "full" if "full" in self._unsaved.values() else "error"
+
+    def _tell_unsaved(self) -> None:
+        """没存上的又存上了、删掉了的不再算；和上次说的不一样时告诉每一台连着的设备。"""
+        for board_id in list(self._unsaved):
+            runtime = self._runtimes.get(board_id)
+            if runtime is None or not runtime.dirty or board_id in self._deleted:
+                del self._unsaved[board_id]
+        reason = self.unsaved
+        if reason == self._told:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:  # 忽略：不在事件循环里（测试、命令行直接调 save_all），没有连着的设备
+            return
+        self._told = reason
+        task = loop.create_task(self.broadcast({"t": "unsaved", "reason": reason}))
+        self._telling.add(task)
+        task.add_done_callback(self._telling.discard)
 
     def _announce_copies(self) -> None:
         """文件在别处改过、那一份另存成了新白板：告诉使用者，列表马上就能更新。"""
@@ -1528,6 +1575,7 @@ class Hub:
     def tick(self) -> None:
         """自动保存的一轮：开始保存有改动的白板，释放长期未用的白板，看看文件有没有在别处变过。"""
         self._announce_copies()
+        self._tell_unsaved()
         boards: Dict[str, BoardRuntime] = {}
         for board_id, runtime in list(self._runtimes.items()):
             if runtime.saving is not None or board_id in self._transient:
@@ -1538,8 +1586,9 @@ class Hub:
             if runtime.dirty:
                 try:
                     self._start_save(board_id, runtime)
-                except Exception:  # noqa: BLE001
+                except Exception as exc:  # noqa: BLE001 - 一块开始不了不影响别的，下一轮再试
                     log.exception("白板 %s 开始保存失败", board_id)
+                    self._not_saved(board_id, exc)
                 del boards[board_id]
                 continue
             # 文件被换掉、不在了的先不释放：这份内容可能只剩内存里有
@@ -1580,12 +1629,14 @@ class Hub:
                     log.warning("hub.save_all：白板 %s 的文件换成了旧的一份，把内存里的写回去", board_id)
                     runtime.unsave()
                 mtime = self.storage.write_file(meta, strokes, None, cids)
-            except Exception:  # noqa: BLE001 - 任何一块出错都不能挡住其余几块
+            except Exception as exc:  # noqa: BLE001 - 任何一块出错都不能挡住其余几块
                 log.exception("白板 %s 保存失败", board_id)
+                self._not_saved(board_id, exc)
                 continue
             runtime.saved_version = max(runtime.saved_version, version)
             self.storage.put_meta(runtime.meta, mtime)
             self._emit("saved", board_id, _copy_meta(runtime.meta))
+        self._tell_unsaved()
         self._announce_copies()
 
     async def flush(self) -> None:

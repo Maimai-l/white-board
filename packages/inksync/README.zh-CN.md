@@ -144,7 +144,7 @@ from inksync.netinfo import advertise, is_local_request
 
 | 方法 | 说明 |
 | --- | --- |
-| `hub.on(event, callback)` | `"created"`、`"saved"`、`"deleted"`：`callback(board_id, meta)`。`"kept"`：`callback(board_id, meta)`，白板文件被其他程序改过，那一份已另存为这块新白板；在它的 `"created"` 之后触发。`"changed"`：`callback(board_id, meta, op)`，每个被接受的操作一次。`"attached"`：`callback(conn)`，握手完成、连接登记之后，第一份快照发出之前。`"detached"`：`callback(conn)`，连接断开时。回调在事件循环线程中调用，不能阻塞。返回取消订阅的函数。 |
+| `hub.on(event, callback)` | `"created"`、`"saved"`、`"deleted"`：`callback(board_id, meta)`。`"failed"`：`callback(board_id, reason)`，这块没有存上，内容留在内存里，每一轮自动保存会再试；存上之前只触发一次，`reason` 是 `full` 或 `error`，全部白板合起来的见 `hub.unsaved`。`"kept"`：`callback(board_id, meta)`，白板文件被其他程序改过，那一份已另存为这块新白板；在它的 `"created"` 之后触发。`"changed"`：`callback(board_id, meta, op)`，每个被接受的操作一次。`"attached"`：`callback(conn)`，握手完成、连接登记之后，第一份快照发出之前。`"detached"`：`callback(conn)`，连接断开时。回调在事件循环线程中调用，不能阻塞。返回取消订阅的函数。 |
 | `hub.board_meta(board_id)` | 元数据，不存在时为 None。 |
 | `hub.list_boards(offset=0, limit=100, prefix="", order="updated")` | 元数据列表（取自内存中的索引，不读白板文件）。`order` 为 `updated`、`created`（从新到旧）、`name`（升序），或一个白板 id 的列表（列表中的在前，按列表顺序）。`limit` 为 None 时不限。 |
 | `hub.count(prefix="")` | 白板数。 |
@@ -271,6 +271,7 @@ class Principal:
 | `deleted` | `{board}` | 当前白板被删除。 |
 | `error` | `{reason, detail}` | 服务端拒绝：`board`（不存在且没有 `create`）、`create`（`create` 不合法）、`denied`（规则拒绝）、`rate`（新建过于频繁）、`space`、`version`。 |
 | `rejected` | `{board, op, reason, held, again}` | 本机的操作被服务端拒绝（`denied`、`locked`、`deleted`、`invalid`、`error`）。`held` 为真时内容还留在待发队列里，之后会再发（`deleted` 的不再发）；`again` 为真时这个操作以前已经被拒绝过。`held` 为假时手写板重新载入服务端的内容。 |
+| `unsaved` | `{reason}` | 服务端有内容写不进磁盘：`full`（磁盘空间不足）或 `error`；`null` 是都存上了。这时服务端退出会丢失没有写入的内容。 |
 | `interrupted` | `{count}` | 笔画连续被系统打断。 |
 | `outdated` | `{sdk, server}` | 服务端已升级，页面仍在使用旧的前端文件。宿主决定何时重新载入页面。 |
 | `picture` | `{src, state: "refused", reason}` | 服务端不收用 `pad.pictures.add` 放的图片；`reason` 可以直接给用户看。见 `pictures` 选项。 |

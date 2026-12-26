@@ -83,6 +83,8 @@ async function macAnswers() {
 const LOST_NOTICE_MS = 3000;
 // 部分内容无法同步的提示显示多久（毫秒），这期间不再说第二次
 const NOT_SYNCED_MS = 10000;
+// Mac 写不进磁盘的原因（unsaved 消息），用户能做的事
+const NOT_SAVED = { full: "请清理 Mac 的磁盘空间", error: "请检查存储目录所在的磁盘" };
 const NOT_SYNCED = {
   denied: "在 Mac 上打开原来的白板后将自动重试",
   locked: "白板解除只读后将自动重试",
@@ -212,6 +214,16 @@ class App extends InkPad {
     });
     this.on("change", () => this.uploadThumbSoon());
     this.on("rejected", (rejected) => this.sayNotSynced(rejected));
+    this.on("unsaved", ({ reason }) => this.sayNotSaved(reason));
+  }
+
+  /**
+   * Mac 收下了、却写不进磁盘：这时退出 Mac 上的白板，写的就没了。提示一直留着，存上了自己收起；用户点掉的，
+   * 存上之前不再出来。
+   */
+  sayNotSaved(reason) {
+    if (this.notSaved) this.notSaved();
+    this.notSaved = reason ? this.ui.message(["无法保存白板", NOT_SAVED[reason] || NOT_SAVED.error], "close", Infinity) : null;
   }
 
   /**

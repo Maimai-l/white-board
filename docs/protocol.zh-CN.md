@@ -187,6 +187,7 @@ WebSocket 握手请求先检查来源，不符合的返回 403、不建立连接
 | `pong` | `ping` 的发送方 | `ts` |
 | `caps` | 权限发生变化的连接 | `caps`：`{write, clear, meta, unlock}` |
 | `locked` | 显示这块白板的连接 | `board`、`locked`：白板进入或解除只读 |
+| `unsaved` | 所有连接 | `reason`：有内容写不进磁盘的原因，`full`（磁盘空间不足）或 `error`；`null` 是都存上了。原因变化时才发 |
 | `deleted` | 显示这块白板的连接 | `board`：白板被删除 |
 | `error` | 握手或 `open` 的发送方 | `reason`，可选 `detail`、`board`、`supported` |
 
@@ -223,6 +224,7 @@ WebSocket 握手请求先检查来源，不符合的返回 403、不建立连接
 | `caps` | 对象 | 这条连接在这块白板上能做什么：`write`（书写）、`clear`（清空）、`meta`（改元数据）、`unlock`（解除只读）。 |
 | `readonly` | 布尔值 | 连接是否只读。 |
 | `transient` | 布尔值 | 只在临时白板的快照中出现，值为 `true`：白板只在服务端内存中，前端不缓存它的内容、视图和待发操作。见[速写](sketch.zh-CN.md)。 |
+| `unsaved` | 字符串 | 只在有内容写不进磁盘时出现，取值同 `unsaved` 消息的 `reason`。 |
 
 白板应用的 `info`：
 

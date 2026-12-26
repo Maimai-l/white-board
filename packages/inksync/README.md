@@ -144,7 +144,7 @@ The runtime of one space. All methods are called on the event loop thread.
 
 | Method | Description |
 | --- | --- |
-| `hub.on(event, callback)` | `"created"`, `"saved"`, `"deleted"`: `callback(board_id, meta)`. `"kept"`: `callback(board_id, meta)`, after `"created"`, when a board file was changed by another program and that version was stored as this new board. `"changed"`: `callback(board_id, meta, op)`, once per accepted operation. `"attached"`: `callback(conn)`, after the handshake when the connection is registered, before its first snapshot is sent. `"detached"`: `callback(conn)`, when a connection closes. Callbacks run on the event loop thread and must not block. Returns a function that unsubscribes. |
+| `hub.on(event, callback)` | `"created"`, `"saved"`, `"deleted"`: `callback(board_id, meta)`. `"failed"`: `callback(board_id, reason)`, when a board could not be saved; its content stays in memory and every autosave tries again. Fires once until the board is saved; `reason` is `full` or `error`, and `hub.unsaved` gives it for all boards together. `"kept"`: `callback(board_id, meta)`, after `"created"`, when a board file was changed by another program and that version was stored as this new board. `"changed"`: `callback(board_id, meta, op)`, once per accepted operation. `"attached"`: `callback(conn)`, after the handshake when the connection is registered, before its first snapshot is sent. `"detached"`: `callback(conn)`, when a connection closes. Callbacks run on the event loop thread and must not block. Returns a function that unsubscribes. |
 | `hub.board_meta(board_id)` | The metadata, or None when the board does not exist. |
 | `hub.list_boards(offset=0, limit=100, prefix="", order="updated")` | A list of metadata, taken from the in-memory index without reading board files. `order` is `updated`, `created` (newest first), `name` (ascending), or a list of board ids (listed boards first, in list order). `limit=None` means no limit. |
 | `hub.count(prefix="")` | The number of boards. |
@@ -271,6 +271,7 @@ Read-only properties:
 | `deleted` | `{board}` | The current board was deleted. |
 | `error` | `{reason, detail}` | The server refused: `board` (missing and no `create`), `create` (invalid `create`), `denied` (refused by the rules), `rate` (creating too fast), `space`, `version`. |
 | `rejected` | `{board, op, reason, held, again}` | An operation of this device was rejected by the server (`denied`, `locked`, `deleted`, `invalid`, `error`). When `held` is true, the content stays in the outbox and is sent again later (except for `deleted`); `again` is true when the same operation was rejected before. When `held` is false, the pad reloads the server's content. |
+| `unsaved` | `{reason}` | The server cannot write some content to disk: `full` (no space left) or `error`; `null` once everything is saved. Content that has not been written is lost if the server quits. |
 | `interrupted` | `{count}` | Strokes were repeatedly interrupted by the system. |
 | `outdated` | `{sdk, server}` | The server was upgraded while the page still runs the old front-end files. The host decides when to reload the page. |
 | `picture` | `{src, state: "refused", reason}` | The server refused a picture added with `pad.pictures.add`; `reason` can be shown to the user. See the `pictures` option. |
