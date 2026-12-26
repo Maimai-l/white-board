@@ -85,7 +85,7 @@ export class Net {
     // 并进这一条的操作编号；run、link 是发给了服务端的哪一次运行、从哪条连接发的
     this.outbox = [];
     this._recent = []; // 刚收下、服务端可能还没存盘的操作：[{item, at}]，见 UNSAVED_FOR
-    this._heardAt = 0; // 最近一次收到消息的时刻：断开之后不再往前走
+    this._heardAt = 0; // 收下它们的那个服务端最近一次有消息的时刻：断开、重启之后不再往前走
     this._unsaved = false; // 服务端说有白板存不进去，留着的就一直留
     this.merges = true;
     this.run = null; // 现在这个服务端进程的编号
@@ -249,7 +249,7 @@ export class Net {
     };
 
     ws.onmessage = (event) => {
-      this._silentSince = this._heardAt = Date.now();
+      this._silentSince = Date.now();
       let msg;
       try {
         msg = JSON.parse(event.data);
@@ -265,6 +265,8 @@ export class Net {
 
   _receive(msg) {
     const kind = msg.t;
+    // 内容还没到的时候不算：可能已经是重启过的那个，它没有收过这几项
+    if (this._joined && !this._restarted) this._heardAt = Date.now();
     if (kind === "pong") {
       // 应答是按顺序来的：要白板之后才发的 ping 都有回音了，白板还没来，就是不会来了（服务端读那块白板时出错）。
       // 不重连的话会一直显示连着，写的都不发
@@ -280,7 +282,7 @@ export class Net {
       this.refused = msg.reason || "error";
     }
     const snapshot = kind === "init" || kind === "sync" || kind === "switch";
-    if (snapshot || kind === "unsaved") this._unsaved = !!(kind === "unsaved" ? msg.reason : msg.unsaved);
+    if (snapshot || (kind === "unsaved" && this._joined)) this._unsaved = !!(kind === "unsaved" ? msg.reason : msg.unsaved);
     if (snapshot) {
       this.beforeSnapshot();
       this._joined = true;
@@ -460,9 +462,9 @@ export class Net {
     this._forgetSaved();
   }
 
-  /** 收下很久的不用再留。按最后一次收到消息的时刻算：断开以后服务端可能已经不在了，等多久都不算存过。 */
+  /** 收下很久的不用再留。按那个服务端最后一次有消息的时刻算：断开以后它可能已经不在了，等多久都不算存过。 */
   _forgetSaved() {
-    if (!this._unsaved) this._recent = this._recent.filter(({ at }) => this._heardAt - at < UNSAVED_FOR);
+    if (!this._unsaved && !this._restarted) this._recent = this._recent.filter(({ at }) => this._heardAt - at < UNSAVED_FOR);
     if (this._recent.length > RECENT_LIMIT) this._recent = this._recent.slice(-RECENT_LIMIT);
   }
 
@@ -478,7 +480,7 @@ export class Net {
     this._restarted = false;
     if (!lost.length) return;
     console.warn(`net._bringBack 服务端重启过，${lost.length} 步收下了没存盘，再发一次`);
-    this.outbox = [...lost.map((item) => ({ ...item, link: 0 })), ...this.outbox].sort((a, b) => (a.n || 0) - (b.n || 0));
+    this.outbox = [...lost.map((item) => ({ ...item, link: 0, resent: true })), ...this.outbox].sort((a, b) => (a.n || 0) - (b.n || 0));
     this.onOutboxChange();
   }
 
@@ -488,7 +490,7 @@ export class Net {
       item.held !== "deleted" && !item.transient && item.board === this.boardId && !sameBoard(item.epoch, this.epoch)
     ));
     if (!strays.length) return;
-    const kept = strays.filter((item) => CONTENT_OPS.has(item.op.op));
+    const kept = strays.filter((item) => CONTENT_OPS.has(item.op.op) && !item.resent);
     this.outbox = this.outbox.filter((item) => !strays.includes(item) || kept.includes(item));
     for (const item of kept) {
       const again = !!item.held;
@@ -587,6 +589,14 @@ export class Net {
       this._lost();
       return;
     }
+    if (item && item.resent && msg.rejected === "deleted") {
+      // 补发的早就收到过回执，多半也存过；白板是后来有人删掉的，不是没送到，不用告诉用户
+      console.warn(`net._ack 补发的 ${item.cid} 所在的白板已经删掉，不再发`);
+      this.outbox.splice(this.outbox.indexOf(item), 1);
+      this.onOutboxChange();
+      this._settle();
+      return;
+    }
     if (item && !msg.rejected) this._forgetHeld(item);
     if (item && msg.rejected === "invalid" && this._sendApart(item)) return;
     const again = !!(item && item.held);
@@ -633,6 +643,8 @@ export class Net {
   _forgetHeld(done) {
     const { op } = done;
     if (op.op !== "remove" && op.op !== "clear") return;
+    // 清空不补发，它之前写的也就不能补
+    if (op.op === "clear") this._recent = this._recent.filter(({ item }) => item.n > done.n || !sameItemBoard(item, done));
     const gone = op.op === "clear" ? null : new Set(op.ids);
     const at = this.outbox.indexOf(done);
     this.outbox = this.outbox.filter((item, i) => {
