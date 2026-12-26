@@ -12,8 +12,8 @@ import re
 import pytest
 
 from e2e.screen import shot
-from e2e.support import IPAD_UA, new_page, open_mac, prepare, wait_online
-from e2e.test_chrome import NATIVE_WITH_URL, native_mac, remote_ipad
+from e2e.support import IPAD_UA, native_stub, new_page, open_mac, prepare, wait_online
+from e2e.test_chrome import native_mac, remote_ipad
 from e2e.test_doc_pages import drop_pdf, wait_doc
 
 SETTINGS = '#topbar button[aria-label="白板设置"]'
@@ -108,7 +108,7 @@ def test_panels_and_the_zoom_menu_are_solid(browser, server, theme, raised):
     """底是实色，白板上的字和格子透不上来；深色外观是比顶栏亮一点的灰。"""
     context = browser.new_context(viewport={"width": 1180, "height": 820}, color_scheme=theme)
     mac = prepare(context.new_page())
-    mac.add_init_script(NATIVE_WITH_URL)
+    mac.add_init_script(native_stub())
     mac.goto(f"http://127.0.0.1:{server.port}/?role=mac")
     wait_online(mac)
     mac.wait_for_function("() => whiteboard.ui.info && whiteboard.ui.info.native === true")
@@ -225,7 +225,7 @@ def test_the_storage_path_shows_whole_when_pointed_at(browser, server):
 def test_the_home_choice_is_a_named_row_in_its_own_card(browser, server):
     """装了应用时多一段「首页」：名字在左、下拉框在右，和别的段一样是一张卡。"""
     mac = prepare(new_page(browser, viewport=(1180, 820)))
-    mac.add_init_script(NATIVE_WITH_URL.replace("apps: []", "apps: ['物理', '错题本']"))
+    mac.add_init_script(native_stub(apps=["物理", "错题本"]))
     mac.goto(f"http://127.0.0.1:{server.port}/?role=mac")
     wait_online(mac)
     mac.wait_for_function("() => whiteboard.ui.info && whiteboard.ui.info.native === true")

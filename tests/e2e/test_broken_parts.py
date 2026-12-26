@@ -114,6 +114,10 @@ def wait_log(caplog, *needles):
     raise AssertionError(f"日志里没有 {needles}：{[record.getMessage() for record in caplog.records]}")
 
 
+# 这里的用例都故意让一部分载入不了或者抛错；载入不了时应用自己会在控制台报一条，见 parts.js
+pytestmark = pytest.mark.page_errors("载入失败，别的照常", "建的时候出错，别的照常")
+
+
 # ------------------------------------------------------------ 核心照常
 
 

@@ -25,6 +25,7 @@ from e2e.support import (
     go_online,
     new_page,
     open_gallery,
+    open_mac,
     prepare,
     wait_online,
     wait_strokes,
@@ -373,10 +374,9 @@ def login_from_the_list(page):
     return page.locator(LOGIN)
 
 
-def catch_links(page):
-    """记下页面打开的网址，不真的打开。"""
-    page.evaluate("() => { window.opened = []; window.open = (url) => window.opened.push(url); }")
-    return lambda: page.evaluate("() => window.opened")
+def opened(page):
+    """Mac 窗口交给系统浏览器打开的网址。"""
+    return page.evaluate("() => (window.__asked.open_external || []).map(([url]) => url)")
 
 
 def buttons(dialog):
@@ -396,7 +396,6 @@ def test_logging_in_sends_what_was_waiting(browser, start, github, logfile):
     asked.wait_for()
     row = page.locator(".feedback-waiting", has_text="从平板交的")
     assert row.get_by_role("button").inner_text() == "登录…"
-    opened = catch_links(page)
     asked.get_by_role("button", name="登录…").click()
     dialog = page.get_by_role("dialog", name="登录 GitHub")
     dialog.get_by_text(CODE).wait_for()
@@ -409,12 +408,12 @@ def test_logging_in_sends_what_was_waiting(browser, start, github, logfile):
     dialog.get_by_role("button", name="拷贝并打开 GitHub").click()
     dialog.get_by_text("正在等待登录…").wait_for()
     assert page.evaluate("() => window.copied") == [CODE]
-    (url,) = opened()
+    (url,) = opened(page)
     assert "/login/device" in url
     assert dialog.get_by_text(CODE).is_visible()
     assert buttons(dialog) == ["取消", "重新打开 GitHub"]
     dialog.get_by_role("button", name="重新打开 GitHub").click()
-    assert opened() == [url, url]
+    assert opened(page) == [url, url]
     github.approve_login()
     dialog.wait_for(state="detached")
     notice(page, "已登录 GitHub").wait_for()
@@ -449,7 +448,6 @@ def test_a_login_that_was_not_finished(browser, start, github):
     github.logged_in = False
     page = mac(browser, start().port)
     submit(page, "登录失效")
-    catch_links(page)
     dialog = login_from_the_list(page)
     dialog.get_by_role("button", name="拷贝并打开 GitHub").click()
     dialog.get_by_text("正在等待登录…").wait_for()
@@ -472,13 +470,12 @@ def test_login_without_the_github_cli(browser, start, github, monkeypatch, tmp_p
     submit(page, "没有装")
     page.locator(".feedback-waiting").get_by_role("button", name="登录…").wait_for()
     monkeypatch.setenv(ghsend.GH_ENV, str(tmp_path / "没有这个文件"))
-    opened = catch_links(page)
     dialog = login_from_the_list(page)
     dialog.get_by_role("heading", name="需要安装 GitHub CLI").wait_for()
     assert dialog.get_by_text("安装后重新登录").is_visible()
     assert buttons(dialog) == ["取消", "下载"]
     dialog.get_by_role("button", name="下载").click()
-    assert opened() == ["https://cli.github.com"]
+    assert opened(page) == ["https://cli.github.com"]
     page.keyboard.press("Escape")
     dialog.wait_for(state="detached")
     assert page.locator(".feedback-waiting").count() == 1
@@ -724,9 +721,15 @@ def test_copying_the_log_on_the_ipad(browser, start, logfile):
 def test_copying_the_log_from_the_mac_settings(browser, start, logfile):
     write_log(logfile, 40 * 60, "四十分钟以前的一行")
     write_log(logfile, 300, "五分钟以前的一行")
-    page = mac(browser, start().port)
-    group = settings(page)
-    group.get_by_role("button", name="拷贝").click()
+    port = start().port
+    # Mac 应用的窗口由应用自己拷（NativeApi.copy_log，见 tests/test_appmenu.py）
+    page = mac(browser, port)
+    settings(page).get_by_role("button", name="拷贝").click()
+    notice(page, "已拷贝最近的日志").wait_for()
+    assert page.evaluate("() => window.__asked.copy_log.length") == 1
+    # 在 Mac 上用浏览器打开的，由页面拷
+    page = open_mac(browser, port)
+    settings(page).get_by_role("button", name="拷贝").click()
     notice(page, "已拷贝最近的日志").wait_for()
     text = pasted(page)
     assert "设备：Mac" in text and "五分钟以前的一行" in text and "四十分钟以前的一行" not in text

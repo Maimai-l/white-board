@@ -13,7 +13,7 @@ PYTEST_ARGS ?=
 LOCK_ARGS ?=
 REPORTS ?= reports
 
-.PHONY: backlog changelog deps lock checks unit e2e webkit js inksync fast test plan e2e-durations replay
+.PHONY: backlog changelog deps lock checks unit e2e webkit js inksync fast test plan e2e-durations replay explore
 
 deps:
 	$(PY) -m pip install --require-hashes -r requirements-test.lock
@@ -63,6 +63,14 @@ fast: checks unit js
 # 所以平时在 CI 上分四台机器跑（test-audit.yml）。只跑几条：make replay REPLAY=<id 里的一段>；只跑一份：SHARD=2/4
 replay:
 	$(PY) tools/bug_replay.py $(if $(SHARD),--shard $(SHARD)) $(REPLAY)
+
+# 不按写好的步骤走：随机操作界面、发异常请求、把同步消息改坏，看会不会出没想到的错。每样跑 SECONDS 秒，约十分钟
+SECONDS ?= 60
+explore:
+	$(PY) tools/explore/messages.py $(SECONDS)
+	$(PY) tools/explore/api.py $(SECONDS)
+	for role in mac ipad; do for board in note doc; do \
+	  $(PY) tools/explore/browser.py $(SECONDS) --role $$role --board $$board || exit 1; done; done
 
 test: checks unit js inksync e2e
 

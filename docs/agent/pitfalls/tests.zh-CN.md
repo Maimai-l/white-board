@@ -99,7 +99,8 @@
   可能比界面建好早，也可能晚。页面以前只在建界面时看一眼（`app.js` 的 `native: !!nativeApi()`），靠的是界面建得慢：7b9672b 让附属模块提前下载，
   界面从 220 ms 提早到 150 ms 建好，1.3.3 的 Mac 窗口就每次都把自己当成电脑上的浏览器（设置里少了二维码、权限、存储位置）。
   测试在载入之前就放好了接口，所以一直是绿的。
-  Mac 窗口的测试一律用 `support.py` 的 `arriving_late`。同一页有两种样子的（Mac 应用里、电脑浏览器里），两种都要摆进 `test_ui_states.py`。
+  Mac 窗口的测试一律用 `support.py` 的 `native_window`（或 `as_native`），不再各写一份假接口：它像真的那样晚到，每次调用记在
+  `window.__asked`，`tests/test_native_stub.py` 拿它的键、方法名、参数个数和真的 `NativeApi` 核对。同一页有两种样子的（Mac 应用里、电脑浏览器里），两种都要摆进 `test_ui_states.py`。
 - **造的样例按自己想的样子错，不按真人的样子错。** 形状识别的门槛按造的笔画定，造的几乎全对，拿公开的真人笔画一量，三角、圆只有八成，
   一笔写的 x 一半变成三角形（037，2026-12-25）。先找许可证允许的真实数据，分成调的和验收的两份；造新的样例时先量真人的比例
   （起头短多少、边鼓多少），在旧代码上确认造出来的和真人的一样会错。
@@ -109,3 +110,9 @@
   `grant_permissions(["clipboard-read", "clipboard-write"])` 之后 `navigator.clipboard.write`（`test_place_pictures.py` 的 `copy_outside`）。
   WebKit 不让，那几条只在 Chromium 上跑，别的用例用 `paste_event`。
 - **重放中途被打断，改坏的源码会留在工作区**：`make replay` 停掉或者超时以后先看 `git status`，再接着改。
+- **页面里出了错，浏览器测试就不通过**（`conftest.py` 的 `no_page_errors`）：没人捕获的异常、没人接的 Promise、应用自己用 `console.error`
+  报的（中文的；浏览器自己报的断网、404 不算）。以前只看最后的画面，Mac 页面每次打开都报「没有图标」也没有人知道。
+  故意让页面出错的用例写 `@pytest.mark.page_errors("错误里的一段文字")`，只写这条用例弄出来的那种。
+- **写好的步骤只走得到想到过的地方**，所以另有 `make explore`（`tools/explore/`）：Bombadil 随机操作界面，Schemathesis 按路由表发异常请求，
+  `messages.py` 把合格的同步消息随机改坏。加了接口或操作，在 `api.py` 的 `BODIES`、`messages.py` 的 `BODIES` 里写上合格的样子，
+  不写的只试得到最外面一层检查。找到的问题照 bug 修：写固定的测试，不靠随机再碰到一次。

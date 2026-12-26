@@ -10,7 +10,7 @@ import zipfile
 
 import pytest
 
-from e2e.support import draw, gone, open_mac, serve_with_perms, wait_strokes
+from e2e.support import draw, gone, native_window, open_mac, serve_with_perms, wait_strokes
 
 pypdf = pytest.importorskip("pypdf")
 pdfium = pytest.importorskip("pypdfium2")
@@ -111,6 +111,29 @@ def test_an_export_that_fails_says_so_and_can_be_tried_again(browser, server):
     _name, body = download(mac, "导出 PDF")
     assert pdf_pages(body) == 1
     gone(mac, ".export-dialog")
+
+
+def test_in_the_mac_window_the_app_saves_the_file(browser, server):
+    """Mac 应用的窗口里由应用出文件、问存在哪，页面不下载：没存成说一声，取消了对话框还在，存好了才关。"""
+    mac = native_window(browser, server.port)
+    scribble(mac, 550, 300)
+    wait_strokes(mac, 3)
+    open_dialog(mac, 1)
+    mac.evaluate(
+        "() => { window.__given = []; const answers = [false, null, '/Users/me/Downloads/export.pdf'];"
+        " pywebview.api.export_doc = async (...given) => { __given.push(given); return answers[__given.length - 1]; }; }"
+    )
+    save = '.export-footer button:has-text("导出 PDF")'
+    mac.click(save)
+    mac.wait_for_selector('.notice:has-text("导出失败")')
+    mac.click(save)  # 这一次在保存窗口里点了取消
+    mac.wait_for_function("() => __given.length === 2")
+    mac.wait_for_selector('.notice:has-text("正在导出")', state="detached")
+    assert mac.locator(".export-dialog").is_visible()
+    mac.click(save)
+    gone(mac, ".export-dialog")
+    board = mac.evaluate("() => __t.toldBoard()")
+    assert [(one, options["format"]) for one, options in mac.evaluate("() => __given")] == [(board, "pdf")] * 3
 
 
 def test_deselected_pages_are_left_out_of_the_pdf(browser, server):

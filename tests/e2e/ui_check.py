@@ -26,7 +26,7 @@ import json
 import os
 from pathlib import Path
 
-from e2e.support import arriving_late, new_page, wait_online
+from e2e.support import native_stub, new_page, wait_online
 
 SHOTS = Path(__file__).resolve().parents[2] / "test-results" / "ui-states"
 # 每个菜单、面板摆在哪个状态里（tools/ui_surfaces.py），那时屏幕上该看得见什么
@@ -240,23 +240,7 @@ def mac_window(browser, port, size, joined=True, **info):
     ``joined=False``：不等白板读进来（读不全的白板一直不会）。
     """
     page = new_page(browser, viewport=size)
-    known = {
-        "native": True,
-        "version": "1.3.0",
-        "packaged": True,
-        "hostname": "MacBook.local",
-        "port": port,
-        "urls": [f"http://127.0.0.1:{port}/"],
-        "data_dir": "/Users/me/Documents/白板",
-        "remote_permissions": {"manage": True, "settings": False, "clear": False, "export": True},
-        "apps": [],
-        **info,
-    }
-    page.add_init_script(
-        arriving_late(
-            f"window.pywebview = {{ api: {{ info: async () => ({json.dumps(known)}), set_remote_permission: async () => ({{}}) }} }};"
-        )
-    )
+    page.add_init_script(native_stub(**info))
     page.goto(f"http://127.0.0.1:{port}/?role=mac&window=inset")
     if joined:
         wait_online(page)

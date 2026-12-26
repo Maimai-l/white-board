@@ -49,10 +49,13 @@ function openDb(name) {
 
 /** 等事务真的存下。只等一个请求成功的话，之后空间不够还会整个撤回。 */
 function txDone(tx) {
-  return new Promise((resolve, reject) => {
+  const done = new Promise((resolve, reject) => {
     tx.oncomplete = () => resolve();
     tx.onerror = tx.onabort = () => reject(tx.error || new Error("没有存下"));
   });
+  // 忽略：等着它的照样收到。放进去那一步当场就抛错时没有人等它，原因由接住那个错的地方记
+  done.catch(() => {});
+  return done;
 }
 
 export class Cache {

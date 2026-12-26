@@ -342,7 +342,7 @@ async def serve_ws(
             if msg.type != WSMsgType.TEXT:
                 continue
             try:
-                payload = json.loads(msg.data)
+                payload = models.parse_json(msg.data)
             except ValueError as exc:
                 log.debug("serve_ws：收到的消息不是 JSON，丢掉：%s", exc)
                 continue

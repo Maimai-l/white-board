@@ -472,7 +472,7 @@ class Hub:
         return self._epoch_key
 
     def _sign(self, board_id: str, nonce: str) -> str:
-        return hmac.new(self._key(), f"{board_id}:{nonce}".encode("utf-8"), hashlib.sha256).hexdigest()[:32]
+        return hmac.new(self._key(), f"{board_id}:{nonce}".encode("utf-8", "replace"), hashlib.sha256).hexdigest()[:32]
 
     @staticmethod
     def _tag(meta: Dict[str, Any]) -> str:

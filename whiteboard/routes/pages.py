@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Optional
 
 from aiohttp import web
@@ -16,6 +17,7 @@ from .diagnostics import running_build
 from .docs import doc_thumb
 
 MAX_THUMB_BYTES = 512 * 1024
+HOST_RE = re.compile(r"[\w.:%\[\]-]{1,255}")  # 主机名或 IP 地址（IPv6 带方括号）
 
 
 def detect_role(user_agent: str, override: Optional[str] = None) -> str:
@@ -52,7 +54,10 @@ async def handle_index(request: web.Request) -> web.Response:
 
 async def handle_profile(request: web.Request) -> web.Response:
     config: Config = request.app[CONFIG_KEY]
-    host = request.query.get("host") or netinfo.local_hostname()
+    host = request.query.get("host")
+    if host and not HOST_RE.fullmatch(host):
+        raise web.HTTPBadRequest(text="host 不是主机名或 IP 地址")
+    host = host or netinfo.local_hostname()
     url = f"http://{host}:{config.port}/"
     return web.Response(
         body=profile.build_profile(url),

@@ -369,7 +369,7 @@ def test_a_permission_can_be_turned_off_again(browser, server, place):
     switch = mac.locator(f'{row} [role="switch"]')
     for on in (True, False):
         mac.click(row)
-        mac.wait_for_function("(on) => window.__perms.manage === on", arg=on)
+        mac.wait_for_function("(on) => String(__asked.set_remote_permission?.at(-1)) === `manage,${on}`", arg=on)
         expect(switch).to_be_checked(checked=on)
     # 重新打开这一段还是关着
     if place == "panel":

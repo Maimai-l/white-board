@@ -9,17 +9,8 @@ from __future__ import annotations
 
 import pytest
 
-from e2e.support import ENGINE, arriving_late, new_board, new_page, open_gallery, open_mac, wait_online
+from e2e.support import ENGINE, native_window, new_board, new_page, open_gallery, open_mac, wait_online
 
-# 本地进程的接口：有它才有顶栏上的连接其他设备按钮和设置里的存储位置
-NATIVE = arriving_late("""
-  window.pywebview = { api: {
-    info: async () => ({ native: true, version: '1.3.0', packaged: true, hostname: 'MacBook.local',
-      port: Number(location.port), urls: [location.origin + '/'], data_dir: '/Users/me/Documents/白板',
-      remote_permissions: { manage: true, settings: false, clear: false, export: true }, apps: [] }),
-    set_remote_permission: async () => ({}),
-  }};
-""")
 
 # 在 root 里找出看得见、能点的控件，给每个编一个号。当前选中的那一个（当前工具、
 # 分段控件里选中的那段、当前所在的边栏项）不算：它已经是高亮的样子了。
@@ -93,12 +84,7 @@ def dead_controls(page, root, start=0):
 
 
 def native_mac(browser, port, size=(1200, 800)):
-    page = new_page(browser, viewport=size)
-    page.add_init_script(NATIVE)
-    page.goto(f"http://127.0.0.1:{port}/?role=mac")
-    wait_online(page)
-    page.wait_for_function("() => whiteboard.ui.info && whiteboard.ui.info.native === true", timeout=15000)
-    return page
+    return native_window(browser, port, size)
 
 
 def test_every_control_in_the_mac_window_answers_the_pointer(browser, server):

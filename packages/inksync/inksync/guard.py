@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import errno
 import ipaddress
 import logging
 import socket
@@ -116,14 +117,24 @@ def reject(request: Any, reason: str) -> web.Response:
 
 
 def guard_middleware(allowed_origins: Iterable[str] = (), allowed_hosts: AllowedHosts = None):
-    """aiohttp 中间件：对所有路由做同样的检查。``allowed_origins`` 可以之后再改（传入列表或集合）。"""
+    """aiohttp 中间件：对所有路由做同样的检查。``allowed_origins`` 可以之后再改（传入列表或集合）。
+
+    地址里的名字太长或带空字符，去磁盘上一查就报错：这样的文件一定没有，取它的请求答 404，不是 500。"""
 
     @web.middleware
     async def guard(request: web.Request, handler):
         reason = check(request, allowed_origins, allowed_hosts)
         if reason:
             return reject(request, reason)
-        return await handler(request)
+        if "\0" in request.path:
+            raise web.HTTPNotFound()
+        try:
+            return await handler(request)
+        except OSError as exc:
+            if exc.errno != errno.ENAMETOOLONG or request.method not in ("GET", "HEAD"):
+                raise
+            log.info("guard：%.80s 的名字太长，当作没有", request.path)
+            raise web.HTTPNotFound() from exc
 
     return guard
 

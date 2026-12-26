@@ -6,7 +6,16 @@
 from __future__ import annotations
 
 from e2e.more import more_items
-from e2e.support import TABLET_UA, as_native, open_mac, open_touch, prepare, serve_with_perms, wait_online
+from e2e.support import (
+    NO_PERMISSIONS,
+    TABLET_UA,
+    as_native,
+    open_mac,
+    open_touch,
+    prepare,
+    serve_with_perms,
+    wait_online,
+)
 
 # Mac 顶栏里的入口
 ENTRIES = (
@@ -18,7 +27,7 @@ ENTRIES = (
 def test_permission_switches_are_separate(browser, server):
     """四项权限各一个开关，互不牵连，改的是本地进程里的配置。"""
     mac = open_mac(browser, server.port)
-    as_native(mac)
+    as_native(mac, remote_permissions=NO_PERMISSIONS)
     mac.click('#topright button[aria-label="白板设置"]')
     mac.wait_for_selector(".panel-settings .perm-row")
 
@@ -45,7 +54,7 @@ def test_permission_switches_are_separate(browser, server):
     mac.locator(".panel-settings .perm-list:not(.device-switches) .perm-row input").nth(3).click()
     mac.wait_for_function("() => whiteboard.ui.info.remote_permissions.export === true")
     assert mac.evaluate(rows) == [False, False, False, True]
-    assert mac.evaluate("() => window.__perms") == {
+    assert mac.evaluate("async () => (await pywebview.api.info()).remote_permissions") == {
         "manage": False,
         "settings": False,
         "clear": False,
@@ -59,7 +68,7 @@ def test_the_ui_only_draws_the_entries_it_is_allowed(browser, server):
 
     # 本机：权限齐全，但连接其他设备要本地进程才有
     assert mac.evaluate(ENTRIES) == ["白板库", "导出", "白板设置"]
-    as_native(mac)
+    as_native(mac, remote_permissions=NO_PERMISSIONS)
     assert mac.evaluate(ENTRIES) == ["白板库", "连接其他设备", "导出", "白板设置"]
     assert mac.locator('#topbar button[aria-label="更多"]').count() == 0  # 关于白板在菜单栏的应用菜单里
 

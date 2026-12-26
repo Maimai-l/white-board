@@ -14,7 +14,7 @@ export function macIcon(name, size = 20) {
 
 /**
  * 顶栏和选项条上的按钮：没有 title（悬停提示是 watchTips 画的，带快捷键），aria-label 给读屏。
- * ``key`` 是快捷键，写在提示里；``label`` 是图标后面的字，``size`` 是图标的大小。
+ * ``name`` 是图标，空串就不画；``key`` 是快捷键，写在提示里；``label`` 是图标后面的字，``size`` 是图标的大小。
  */
 export function barButton(name, tip, onClick, { key = null, cls = "", label = "", size = 20 } = {}) {
   return el("button", {
@@ -23,7 +23,7 @@ export function barButton(name, tip, onClick, { key = null, cls = "", label = ""
     "aria-label": tip,
     "data-tip": tip,
     "data-key": key || undefined,
-    html: macIcon(name, size),
+    html: name ? macIcon(name, size) : "",
     onclick: onClick,
   }, label ? [el("span", { class: "lbl", text: label })] : []);
 }

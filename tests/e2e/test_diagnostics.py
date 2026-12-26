@@ -30,6 +30,7 @@ def toggle_diagnostics(page):
     triple_tap_status(page)
 
 
+@pytest.mark.page_errors("故意炸一个", "单帧异常")
 def test_page_errors_are_reported_to_the_server(browser, server):
     """iPad 上看不到控制台，页面报错必须能在 Mac 的终端里看到。"""
     mac, ipad = open_pages(browser, server.port)
@@ -190,6 +191,7 @@ def test_recorder_panel_rides_the_diagnostics_toggle(browser, server):
     assert ipad.locator("#rec").is_hidden()
 
 
+@pytest.mark.page_errors("处理里炸一个")
 def test_an_error_in_an_event_handler_is_reported_to_the_server(browser, server):
     """事件处理出错以前只打在控制台里，iPad 上等于吞掉（2026-12-13）。"""
     ipad = open_touch(browser, server.port)

@@ -234,6 +234,7 @@ def test_plain_browser(browser, make_server, size):
 
 
 @pytest.mark.parametrize("size_name", list(TOUCH_SIZES))
+@pytest.mark.page_errors("载入失败，别的照常")
 def test_mac_not_found_page(browser, server, size_name):
     page = new_page(browser, viewport=TOUCH_SIZES[size_name], user_agent=IPAD_UA, touch=True)
     problems = []

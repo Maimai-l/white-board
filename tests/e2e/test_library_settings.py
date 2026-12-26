@@ -7,28 +7,25 @@
 
 from __future__ import annotations
 
-from e2e.support import LIBRARY, IPAD_UA, arriving_late, gone, new_page, open_gallery, open_mac, open_touch, wait_online
+from e2e.support import (
+    LIBRARY,
+    IPAD_UA,
+    NO_PERMISSIONS,
+    native_window,
+    gone,
+    new_page,
+    open_gallery,
+    open_mac,
+    open_touch,
+    wait_online,
+)
 
-NATIVE = arriving_late("""
-  window.__perms = { manage: false, settings: false, clear: false, export: false };
-  window.pywebview = { api: {
-    info: async () => ({ native: true, version: '1.3.0', packaged: true, hostname: 'MacBook.local',
-      port: Number(location.port), urls: [location.origin + '/'], data_dir: '/Users/me/Documents/白板',
-      remote_permissions: Object.assign({}, window.__perms), apps: [] }),
-    set_remote_permission: async (name, on) => { window.__perms[name] = !!on; return Object.assign({}, window.__perms); },
-  }};
-""")
 
 SECTION_TITLES = "() => [...document.querySelectorAll('.lib-settings .settings-title')].map((h) => h.textContent)"
 
 
 def native_mac(browser, port):
-    page = new_page(browser, viewport=(1200, 800))
-    page.add_init_script(NATIVE)
-    page.goto(f"http://127.0.0.1:{port}/?role=mac")
-    wait_online(page)
-    page.wait_for_function("() => whiteboard.ui.info && whiteboard.ui.info.native === true", timeout=15000)
-    return page
+    return native_window(browser, port, remote_permissions=NO_PERMISSIONS)
 
 
 def test_the_library_has_settings_at_the_bottom_left(browser, server):
@@ -46,7 +43,7 @@ def test_the_library_has_settings_at_the_bottom_left(browser, server):
     assert mac.locator('.lib-settings .group-title:has-text("已连接")').count() == 1
     # 权限开关在这里也能改，改的就是本地进程里那一份
     mac.click('.lib-settings .perm-row:has-text("导出白板")')
-    mac.wait_for_function("() => window.__perms.export === true")
+    mac.wait_for_function("() => __asked.set_remote_permission?.some(([name, on]) => name === 'export' && on)")
 
 
 def test_board_settings_keep_their_switches_and_lead_to_all_settings(browser, server):

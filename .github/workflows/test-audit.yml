@@ -40,3 +40,23 @@ jobs:
             cat replay.txt 2>/dev/null || echo "没有输出"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # 不按写好的步骤走：随机操作界面、发异常请求、把同步消息改坏，看会不会出没想到的错
+  explore:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+      - uses: ./.github/actions/playwright
+        id: pw
+      - run: docker exec playwright /venv/bin/python -m pip install --quiet uv==0.11.32
+      - run: make explore SECONDS=180 PY="${{ steps.pw.outputs.py }}"
+      - name: 出错时留下操作记录
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: explore
+          path: test-results/explore
+          if-no-files-found: ignore

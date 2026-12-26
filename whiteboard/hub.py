@@ -74,9 +74,7 @@ def parse_view(raw: Any) -> Optional[Dict[str, Any]]:
     out: Dict[str, Any] = {"board": raw["board"][:64]}
     for key in ("x0", "y0", "x1", "y1"):
         value = raw.get(key)
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            return None
-        if not math.isfinite(value) or abs(value) > VIEW_LIMIT:
+        if not models.is_number(value) or abs(value) > VIEW_LIMIT:
             return None
         out[key] = round(float(value), 2)
     if out["x1"] <= out["x0"] or out["y1"] <= out["y0"]:

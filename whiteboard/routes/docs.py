@@ -79,7 +79,7 @@ async def handle_doc_pages_change(request: web.Request) -> web.Response:
     hub: Hub = request.app[HUB_KEY]
     board_id = request.match_info["board_id"]
     try:
-        body = await request.json()
+        body = await request.json(loads=models.parse_json)
     except (ValueError, UnicodeDecodeError) as exc:
         raise web.HTTPBadRequest(text="请求不是 JSON") from exc
     action = body.get("action") if isinstance(body, dict) else None
@@ -174,7 +174,7 @@ async def handle_doc_stage_create(request: web.Request) -> web.Response:
     hub: Hub = request.app[HUB_KEY]
     stage_id = request.match_info["stage_id"]
     try:
-        body = await request.json()
+        body = await request.json(loads=models.parse_json)
     except (ValueError, UnicodeDecodeError) as exc:
         raise web.HTTPBadRequest(text="请求不是 JSON") from exc
     if not isinstance(body, dict) or not isinstance(body.get("pages"), list):

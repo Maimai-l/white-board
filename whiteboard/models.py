@@ -22,6 +22,7 @@ from inksync.models import (  # noqa: F401
     NOTE_WIDTH,
     _ID_RE,
     is_number,
+    parse_json,
     new_id,
     sanitize_canvas,
     sanitize_meta,

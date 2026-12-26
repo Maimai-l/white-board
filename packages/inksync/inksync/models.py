@@ -29,7 +29,7 @@ import math
 import re
 import time
 import uuid
-from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple, Union
 
 from . import kinds
 from .moves import sanitize_moves
@@ -115,6 +115,24 @@ def is_number(value: Any) -> bool:
         return math.isfinite(value)
     except OverflowError:  # 忽略：当成不合格的数丢掉；JSON 里能写几百位的整数，放不进浮点数
         return False
+
+
+def _seconds(raw: Any, default: float) -> float:
+    """元数据里的时刻。坏了的换成 ``default``；无穷大和 NaN 也算坏：写进 JSON 后浏览器整条读不了。"""
+    try:
+        value = float(raw)
+    except (OverflowError, TypeError, ValueError):  # 忽略：见上面的说明
+        return default
+    return value if math.isfinite(value) else default
+
+
+def parse_json(text: Union[str, bytes]) -> Any:
+    """读别处发来的 JSON，读不了一律是 ValueError。嵌套几万层的（不到 100 KB 就能写出来）
+    ``json.loads`` 报的是 RecursionError，不接住的话一条请求答 500，一条同步消息断开连接。"""
+    try:
+        return json.loads(text)
+    except RecursionError as exc:
+        raise ValueError("JSON 嵌套太深") from exc
 
 
 def well_formed(text: str) -> str:
@@ -273,14 +291,8 @@ def sanitize_meta(raw: Dict[str, Any], allow_src: Callable[[str], bool] = defaul
     board_id = raw.get("id")
     if not is_board_id(board_id):
         board_id = new_id()
-    try:
-        created = float(raw.get("created", now()))
-    except (TypeError, ValueError):  # 忽略：坏了的元数据项换成默认值，见上面的说明
-        created = now()
-    try:
-        updated = float(raw.get("updated", created))
-    except (TypeError, ValueError):  # 忽略：同上
-        updated = created
+    created = _seconds(raw.get("created"), now())
+    updated = _seconds(raw.get("updated"), created)
 
     meta: Dict[str, Any] = {
         "id": board_id,
@@ -483,7 +495,7 @@ def sanitize_ink(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         tool = "pen"
     try:
         width = float(raw.get("w", 3.0))
-    except (TypeError, ValueError):  # 忽略：笔画里坏了的笔宽换成默认值，笔画照样保留
+    except (OverflowError, TypeError, ValueError):  # 忽略：笔画里坏了的笔宽换成默认值，笔画照样保留
         width = 3.0
     if math.isnan(width):
         width = 3.0  # NaN 比较全是 False，clamp 会原样放行
