@@ -1,7 +1,7 @@
 {
   "test_audit_1222.py": 10,
   "test_audit_1222_offline.py": 7,
-  "test_chrome.py": 13,
+  "test_chrome.py": 11,
   "test_device_jump.py": 18,
   "test_devices.py": 12,
   "test_diagnostics.py": 19,
@@ -21,7 +21,6 @@
   "test_lasso.py": 12,
   "test_lasso_on_screen.py": 7,
   "test_library_back.py": 11,
-  "test_library_settings.py": 2,
   "test_locked.py": 3,
   "test_mac_export.py": 10,
   "test_mac_library.py": 16,
@@ -29,7 +28,7 @@
   "test_mac_panels.py": 6,
   "test_mac_select.py": 24,
   "test_messages.py": 11,
-  "test_motion.py": 5,
+  "test_motion.py": 3,
   "test_page_scrubber.py": 13,
   "test_pages_on_screen.py": 7,
   "test_pan_render.py": 13,
@@ -47,6 +46,5 @@
   "test_toolbar.py": 5,
   "test_typing.py": 5,
   "test_update.py": 5,
-  "test_window.py": 2,
   "test_window_resize.py": 4
 }

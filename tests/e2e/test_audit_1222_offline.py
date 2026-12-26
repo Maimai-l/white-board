@@ -127,6 +127,7 @@ def test_a_page_that_stays_old_reloads_only_once(browser, server):
         inksync_server.BUILD = original
 
 
+@pytest.mark.page_errors("载入失败，别的照常")
 def test_a_page_that_never_starts_stops_reloading_and_keeps_the_button(browser, server):
     """Mac 在、脚本却一直取不到：自己重新载入三次就停下，留着重试，点了能好。"""
     page = browser.new_context(user_agent=IPAD_UA, has_touch=True).new_page()

@@ -160,6 +160,7 @@ def test_one_stroke_the_mac_refuses_does_not_take_the_others_with_it(two):
         wait_strokes(other, before + 1)
 
 
+@pytest.mark.page_errors("测试里故意让这条消息处理不成")
 def test_a_fault_while_showing_the_board_does_not_hold_back_what_was_written(two):
     """B4：连上时界面出了错，断线时写的照样送出去。"""
     here, there = two
@@ -173,6 +174,7 @@ def test_a_fault_while_showing_the_board_does_not_hold_back_what_was_written(two
     wait_strokes(there, 2)
 
 
+@pytest.mark.page_errors("测试里故意让这条消息处理不成")
 def test_what_a_fault_kept_off_the_screen_is_there_after_a_refresh(two):
     """别人写的一笔到了，界面这时出错，没有显示。这台接着写，存下来以后刷新：那一笔要看得到。"""
     here, there = two
@@ -193,6 +195,7 @@ def test_what_a_fault_kept_off_the_screen_is_there_after_a_refresh(two):
     assert drawn(here, LINE_BOX) and drawn(here, OTHER_BOX)
 
 
+@pytest.mark.page_errors("测试里故意让这条消息处理不成")
 def test_what_a_fault_kept_off_the_screen_is_there_after_another_board(two):
     """同上，但不刷新：换到别的白板，断线时换回来，再连上，那一笔要看得到。"""
     here, there = two

@@ -285,6 +285,7 @@ def test_a_box_emptied_right_before_the_board_changes_stays_gone(browser, server
     assert mac.evaluate("() => __t.texts()") == []
 
 
+@pytest.mark.page_errors("测试里故意让这条消息处理不成")
 def test_after_a_fault_only_one_reconnect_fetches_the_whole_board(two):
     """处理别人的一笔时出了错：下次连上取整块，补上漏掉的。补上之后再断，又只取差量，不是每次都重传。"""
     here, there = two
