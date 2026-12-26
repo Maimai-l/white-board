@@ -26,6 +26,9 @@ const step = async (name, act) => {
     const r = el.getBoundingClientRect();
     return [`${el.tagName.toLowerCase()}.${classes(el)} < ${classes(el.parentElement)}`, ...[r.left, r.top, r.width, r.height].map(Math.round)];
   });
+  // 白板卡片上的时间换成固定的：两版前后走，时间总是不同
+  const texts = document.createTreeWalker(q("#ui"), NodeFilter.SHOW_TEXT);
+  while (texts.nextNode()) texts.currentNode.data = texts.currentNode.data.replace(/^\s*\d\d:\d\d\s*$/, "09:41");
   webkit.messageHandlers.shot.postMessage(name);
   await nap(1800); // 等 check.sh 截好图
 };

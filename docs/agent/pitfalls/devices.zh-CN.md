@@ -80,6 +80,7 @@
   新系统上是 20 点）。改了 iPad 界面，在测试 Mac 上跑 `bash tools/ipad_sim/check.sh ~/projects/whiteboard/.wt/rel/讲义.pdf <venv 的 python>`：
   iOS 15.5 和 18.2 的模拟器各走一遍，控件大小对不上就报错。**还要看一遍 `test-results/ipad-sim/sheet.png`**（每个界面左旧右新）：旧系统的搜索框里
   自带一个放大镜，和我们画的重复，比大小比不出来，看图才发现。
+  后面再给两个安装包（候选、上一个正式版），就在 iOS 15.5 上各走一遍，列出截图里所有不一样的地方。
 - **拿打包好的应用跑浏览器测试**用 `tools/packaged_tests.py`：每条测试启动一次应用。后台任务里起的进程默认不理 SIGINT，
   应用收不到退出，每条要多等 20 秒，所以启动前要把它恢复。带 `X-Forwarded-For` 头的请求当成局域网来的，没有「管理白板」权限。
   用 `~/projects/whiteboard/.venv` 的 python 跑（`.wt/venv` 没有 Playwright，会全部跳过，看着像通过），
