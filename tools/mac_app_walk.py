@@ -23,10 +23,13 @@ import signal
 import subprocess
 import sys
 import time
+import zlib
 from pathlib import Path
 
 PORT = 8959
-SAMPLE = Path(__file__).resolve().parents[1] / "tests/fixtures/compat/data"  # 两版都打开的那几块白板
+ROOT = Path(__file__).resolve().parents[1]
+SAMPLE = ROOT / "tests/fixtures/compat/data"  # 两版都打开的那几块白板
+INK = ROOT / "tests/fixtures/outlines/samples.json"  # 一打开看到的那块：各种笔的标准样例
 # 点哪个按钮（依次），之后窗口里必须有这些内容。名字带「…」的点不了：agent-desktop 当成要抢到前台的对话框
 STEPS = (
     ("board", (), ("白板库", "导出", "白板设置", "连接其他设备", "钢笔", "荧光笔")),
@@ -98,12 +101,48 @@ def walk(window: str, out: Path) -> list:
     return problems
 
 
+def lay_out(cases: list, across: float = 1100, gap: float = 30) -> list:
+    """把一笔一笔的样例从左到右、从上到下排开，返回能存进白板文件的笔画。"""
+    sys.path.insert(0, str(ROOT / "packages/inksync"))
+    from inksync.codec import encode_points_b64  # 要有 inksync 的依赖
+
+    placed, x, y, tall = [], 0.0, 0.0, 0.0
+    for case in cases:
+        points = case["p"]
+        xs, ys = points[0::3], points[1::3]
+        wide, high = max(xs) - min(xs) + case["w"], max(ys) - min(ys) + case["w"]
+        if x and x + wide > across:
+            x, y, tall = 0.0, y + tall + gap, 0.0
+        moved = list(points)
+        moved[0::3] = [value - min(xs) + x + case["w"] / 2 for value in xs]
+        moved[1::3] = [value - min(ys) + y + case["w"] / 2 for value in ys]
+        color = "#ffcc00" if case["tool"] == "highlighter" else "#1b1b1f"
+        stroke = {"id": f"ink-{len(placed)}", "tool": case["tool"], "color": color, "w": float(case["w"])}
+        stroke |= {"n": len(placed), "dev": "ipad", "p": encode_points_b64(moved)}
+        placed.append(stroke | ({"cut": case["cut"]} if case.get("cut") else {}))
+        x, tall = x + wide + gap, max(tall, high)
+    return placed
+
+
+def add_ink(data: Path) -> None:
+    """放一块写着各种笔迹的白板，让它一打开就在屏幕上：笔迹变了样，截图就不一样。"""
+    meta = {"id": "walkink00001", "name": "笔迹", "kind": "board", "background": "blank"}
+    meta |= {"created": 1700000700.0, "updated": 1700000700.0}
+    board = {"v": 1, "meta": meta, "strokes": lay_out(json.loads(INK.read_text("utf-8"))["cases"])}
+    (data / "boards" / f"{meta['id']}.wbz").write_bytes(zlib.compress(json.dumps(board).encode()))
+    index = json.loads((data / "index.json").read_text("utf-8"))
+    index["boards"].insert(0, meta)
+    index["current"] = meta["id"]
+    (data / "index.json").write_text(json.dumps(index), "utf-8")
+
+
 def run(app: str, out: Path, home: Path) -> list:
     """开着 ``app`` 走一遍，返回不对的地方。``home`` 每次从头建：两版用同一个位置，界面上显示的路径才一样。"""
     shutil.rmtree(out, ignore_errors=True)
     shutil.rmtree(home, ignore_errors=True)
     out.mkdir(parents=True)
     shutil.copytree(SAMPLE, home / "data")
+    add_ink(home / "data")
     command = [str(Path(app).resolve() / "Contents/MacOS/Whiteboard"), "--port", str(PORT)]
     command += ["--no-bonjour", "--no-mdns", "--data-dir", str(home / "data")]
     with (out / "app.log").open("wb") as log:

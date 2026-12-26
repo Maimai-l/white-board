@@ -1,6 +1,7 @@
 """两版安装包并排走（tools/mac_app_walk.py）里不用开窗口的部分：名字的差别、没走到的不能当成没变。"""
 
 import json
+import shutil
 import sys
 from pathlib import Path
 
@@ -49,6 +50,18 @@ def test_a_step_that_was_not_reached_is_not_unchanged(out, lost, capsys):
     (out / lost).unlink()
     assert mac_app_walk.compare(out, None) == 2
     assert "library" in capsys.readouterr().out
+
+
+def test_the_board_with_ink_opens_and_keeps_every_stroke(tmp_path):
+    from whiteboard.store import BoardStore
+
+    data = tmp_path / "data"
+    shutil.copytree(mac_app_walk.SAMPLE, data)
+    mac_app_walk.add_ink(data)
+    store = BoardStore(data)
+    cases = json.loads(mac_app_walk.INK.read_text("utf-8"))["cases"]
+    assert store.current_id == "walkink00001"
+    assert len(store.load_board("walkink00001")[1]) == len(cases)
 
 
 def test_a_window_that_could_not_be_read_is_not_unchanged(out):
