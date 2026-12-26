@@ -42,6 +42,8 @@ MAX_RENDER_WIDTH = 2600
 PDF_SUFFIXES = {".pdf"}
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".tif", ".tiff"}
 SUFFIXES = PDF_SUFFIXES | IMAGE_SUFFIXES
+HEIC_SUFFIXES = {".heic", ".heif"}  # iPhone 的照片：导入时转换成 JPEG 再存（store.py 的 _original）
+IMPORT_SUFFIXES = SUFFIXES | HEIC_SUFFIXES
 
 
 def _pil():

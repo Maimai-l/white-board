@@ -142,7 +142,7 @@ class PictureFiles:
             raise Incomplete("图片没有传完整")
         kind = kind_of(body)
         if kind == "HEIC":
-            body = _from_heic(body)
+            body = from_heic(body)
             kind = kind_of(body)
         if kind not in SUFFIXES:
             raise DocError("不支持这种图片")
@@ -333,7 +333,7 @@ def _used_by(payload: Any) -> Set[str]:
     return {src for src in found if isinstance(src, str) and pictures.NAME_RE.fullmatch(src)}
 
 
-def _from_heic(body: bytes) -> bytes:
+def from_heic(body: bytes) -> bytes:
     """iPhone 的 HEIC 换成 JPEG。macOS 自带的 ``sips`` 在自己的进程里解，坏文件影响不到应用。
 
     没有 sips 的（Linux、Windows）不收，说清楚怎么办。大小先问过再解：和别的图片同一个上限。
@@ -353,7 +353,7 @@ def _from_heic(body: bytes) -> bytes:
         try:
             return out.read_bytes()
         except OSError as exc:
-            log.warning("picturefiles._from_heic：sips 没有写出文件：%s", exc)
+            log.warning("picturefiles.from_heic：sips 没有写出文件：%s", exc)
             raise DocError("无法打开这张图片") from exc
 
 

@@ -19,7 +19,7 @@ import os
 import shutil
 import zlib
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from inksync import tempfiles
 from inksync.storage import (  # noqa: F401 - 白板应用和测试沿用这些名字
@@ -32,7 +32,7 @@ from inksync.storage import (  # noqa: F401 - 白板应用和测试沿用这些�
 )
 
 from . import contentkinds, models  # noqa: F401 - 打开白板之前要把各种内容都登记好
-from .picturefiles import PictureFiles
+from .picturefiles import PictureFiles, from_heic, kind_of
 
 log = logging.getLogger(__name__)
 
@@ -42,6 +42,20 @@ FILE_VERSION = newest_version()
 
 def _safe(board_id: str) -> str:
     return "".join(ch for ch in board_id if ch.isalnum() or ch in "-_")
+
+
+def _original(data: bytes, filename: str) -> Tuple[bytes, str]:
+    """导入的文件存成什么、扩展名是什么。iPhone 的 HEIC 转换成 JPEG，扩展名写成 .jpg 的也认得出来。"""
+    from . import docs
+
+    suffix = Path(filename or "").suffix.lower()
+    if suffix not in docs.IMPORT_SUFFIXES:
+        raise docs.DocError(f"不支持的文件类型：{suffix or '无扩展名'}")
+    if not data:
+        raise docs.DocError("文件是空的")
+    if suffix in docs.HEIC_SUFFIXES or (suffix in docs.IMAGE_SUFFIXES and kind_of(data) == "HEIC"):
+        return from_heic(data), ".jpg"
+    return data, suffix
 
 
 def _place_original(original: Path, target: Path) -> None:
@@ -432,12 +446,7 @@ class BoardStore:
         """
         from . import docs  # 局部导入：没装 pypdf / pypdfium2 时其余功能照常
 
-        suffix = Path(filename or "").suffix.lower()
-        if suffix not in docs.SUFFIXES:
-            raise docs.DocError(f"不支持的文件类型：{suffix or '无扩展名'}")
-        if not data:
-            raise docs.DocError("文件是空的")
-
+        data, suffix = _original(data, filename)
         board_id = models.new_id()
         target = self.docs_dir / f"{board_id}{suffix}"
         atomic_write(target, data)
@@ -461,11 +470,7 @@ class BoardStore:
         """把原件写进 docs/staging/ 并读出最多 ``limit`` 页的尺寸，返回和 prepare_doc 一样的结构。"""
         from . import docs  # 局部导入：没装 pypdf / pypdfium2 时其余功能照常
 
-        suffix = Path(filename or "").suffix.lower()
-        if suffix not in docs.SUFFIXES:
-            raise docs.DocError(f"不支持的文件类型：{suffix or '无扩展名'}")
-        if not data:
-            raise docs.DocError("文件是空的")
+        data, suffix = _original(data, filename)
         stage_id = models.new_id()
         self.staging_dir.mkdir(parents=True, exist_ok=True)
         target = self.staging_dir / f"{stage_id}{suffix}"
