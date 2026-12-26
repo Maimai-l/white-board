@@ -278,7 +278,7 @@ def test_ipad_picker_works_around_a_missing_part(browser, server, missing):
         assert "null" not in page.locator("#pk-host .pk-pop").inner_text()
 
 
-@pytest.mark.page_errors("出错，别的照常")
+@pytest.mark.page_errors(" 出错")
 @pytest.mark.parametrize(
     "file, line, button, says",
     [

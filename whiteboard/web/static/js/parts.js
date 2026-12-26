@@ -75,16 +75,17 @@ export function guard(key, ui, ...names) {
   for (const name of names) {
     const open = ui[name];
     ui[name] = function guarded(...args) {
-      const failed = (err) => {
-        console.error(`parts ${key} ${name} 出错，别的照常`, err);
+      const where = `parts ${key} ${name} 出错`;
+      const without = (err) => {
         markBroken(key, `${name} 出错`, err);
         return UI_WITHOUT[key][name].apply(this, args);
       };
       try {
         const opened = open.apply(this, args);
-        return opened instanceof Promise ? opened.catch(failed) : opened;
+        return opened instanceof Promise ? opened.catch((err) => (console.error(where, err), without(err))) : opened;
       } catch (err) {
-        return failed(err);
+        console.error(where, err);
+        return without(err);
       }
     };
   }
