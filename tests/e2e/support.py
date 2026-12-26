@@ -6,6 +6,7 @@ fixture 在 conftest.py 里；这里只放普通函数和常量，用例直接 i
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import socket
@@ -743,25 +744,88 @@ def arriving_late(script):
     )
 
 
-# 「关于」「连接其他设备」「存储目录」这几段只有本地进程里才有意义，界面按
-# window.pywebview 在不在来决定给不给。
-NATIVE_STUB = arriving_late("""
-  window.__perms = { manage: false, settings: false, clear: false, export: false };
-  window.pywebview = { api: {
-    info: async () => ({ native: true, version: '0.9.4', packaged: true,
-      data_dir: '/tmp/boards',
-      remote_permissions: Object.assign({}, window.__perms),
-      releases: 'https://github.com/Maimai-l/white-board/releases' }),
-    set_remote_permission: async (name, on) => {
-      window.__perms[name] = !!on;
-      return Object.assign({}, window.__perms);
+# 假的本地接口（真的是 whiteboard/app.py 的 NativeApi）。全部测试只用这一份，
+# tests/test_native_stub.py 核对方法名、参数个数和 info() 报的每一项都和真的一样：真的改了，那里先红。
+NATIVE_INFO = {
+    "native": True,
+    "version": "1.3.0",
+    "packaged": True,
+    "hostname": "MacBook.local",
+    "port": 0,  # 0 和空的 urls 换成这一页自己的
+    "urls": [],
+    "data_dir": "/Users/me/Documents/白板",
+    "remote_permissions": {"manage": True, "settings": False, "clear": False, "export": True},
+    "apps": [],
+    "ipad_home": "",
+    "log": "/Users/me/Library/Logs/Whiteboard/whiteboard.log",
+    "releases": "https://github.com/Maimai-l/white-board/releases",
+    "updates": {
+        "updater": "sparkle",
+        "version": "1.3.0",
+        "build": "20261201.000000",
+        "channel": "stable",
+        "feed": "",
+        "framework": "",
+        "public_key": True,
+        "started": True,
+        "error": None,
     },
-  }};
+}
+# 用户还没给别的设备放开任何一项
+NO_PERMISSIONS = dict.fromkeys(NATIVE_INFO["remote_permissions"], False)
+# 每个方法在页面里怎么回。known 是 info() 报的那一份，改了的留着
+NATIVE_METHODS = {
+    "info": "() => structuredClone(known)",
+    "copy_log": "() => true",
+    "zoom_window": "() => true",
+    "check_update_now": "() => ({ status: 'sparkle', version: known.version })",
+    "set_remote_permission": "(name, on) => { known.remote_permissions[name] = !!on; return { ...known.remote_permissions }; }",
+    "set_ipad_home": "(name) => (known.ipad_home = name)",
+    "save_png": "(data, suggested) => `/Users/me/Downloads/${suggested}`",
+    "save_profile": "() => '/Users/me/Downloads/whiteboard.mobileconfig'",
+    "export_doc": "(board, options) => '/Users/me/Downloads/export.pdf'",
+    "choose_data_dir": "() => null",
+    "open_data_dir": "() => true",
+    "open_external": "(url) => true",
+}
+
+
+def native_stub(**info):
+    """Mac 窗口里的那份接口，给 ``add_init_script`` 用；``info`` 盖住 info() 报的那几项。
+
+    页面叫过它什么记在 ``window.__asked``：方法名 → 每次的参数。
+    """
+    unknown = set(info) - set(NATIVE_INFO)
+    assert not unknown, f"真的接口不报这几项：{unknown}"
+    known = json.dumps({**NATIVE_INFO, **info}, ensure_ascii=False)
+    methods = ", ".join(f"{name}: {body}" for name, body in NATIVE_METHODS.items())
+    return arriving_late(f"""
+  const known = {known};
+  known.port = known.port || Number(location.port);
+  if (!known.urls.length) known.urls = [location.origin + '/'];
+  window.__asked = {{}};
+  window.pywebview = {{ api: {{}} }};
+  for (const [name, answer] of Object.entries({{ {methods} }})) {{
+    window.pywebview.api[name] = async (...given) => {{
+      (window.__asked[name] = window.__asked[name] || []).push(given);
+      return answer(...given);
+    }};
+  }}
 """)
 
 
-def as_native(page):
+def native_window(browser, port, size=(1200, 800), query="", **info):
+    """Mac 应用的窗口，打开白板并拿到了本地接口。"""
+    page = new_page(browser, viewport=size)
+    page.add_init_script(native_stub(**info))
+    page.goto(f"http://127.0.0.1:{port}/?role=mac{query}")
+    wait_online(page)
+    page.wait_for_function("() => __t.nativeReady()", timeout=15000)
+    return page
+
+
+def as_native(page, **info):
     """把这一页变成「本地进程里的那个窗口」，重新加载后生效。"""
-    page.add_init_script(NATIVE_STUB)
+    page.add_init_script(native_stub(**info))
     reload(page)
     page.wait_for_function("() => __t.nativeReady()", timeout=15000)

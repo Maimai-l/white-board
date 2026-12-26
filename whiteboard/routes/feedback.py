@@ -8,7 +8,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import math
 import platform
 import subprocess
 import sys
@@ -16,6 +15,7 @@ import time
 from typing import Any, Callable, Dict, List, Mapping, Optional
 
 from aiohttp import web
+from aiohttp.http_exceptions import BadHttpMessage
 from inksync import server as inksync_server
 from inksync.hub import Conn
 
@@ -145,10 +145,10 @@ async def _read_form(request: web.Request) -> "tuple[Dict[str, Any], bytes]":
     try:
         async for part in await request.multipart():
             if getattr(part, "name", None) == "meta":
-                meta = json.loads(await _read_part(part, MAX_META))
+                meta = models.parse_json(await _read_part(part, MAX_META))
             elif getattr(part, "name", None) == "screen":
                 screen = await _read_part(part, feedback.MAX_SCREEN)
-    except ValueError as exc:
+    except (ValueError, BadHttpMessage) as exc:  # BadHttpMessage：某一段的头不合格
         raise web.HTTPBadRequest(text="请求体读不出来") from exc
     if not isinstance(meta, dict):
         raise web.HTTPBadRequest(text="缺少 meta")
@@ -162,7 +162,7 @@ def _age(meta: Mapping[str, Any]) -> float:
     times = [meta.get("submitted_at"), meta.get("sent_at")]
     if times == [None, None]:
         return 0.0
-    if any(isinstance(at, bool) or not isinstance(at, (int, float)) or not math.isfinite(at) for at in times):
+    if not all(map(models.is_number, times)):
         raise web.HTTPBadRequest(text="submitted_at 和 sent_at 要一起给，是毫秒数")
     return min(max(0.0, (times[1] - times[0]) / 1000), MAX_AGE)
 

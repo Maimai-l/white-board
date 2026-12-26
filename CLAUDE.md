@@ -60,6 +60,7 @@ make e2e SHARD=2/3     # 只跑三份里的第二份（CI 分三台机器跑）
 make plan FILES="whiteboard/app.py"   # 这些改动在 CI 里会跑哪些 job
 make backlog   # 没做完的需求和状态
 make replay    # 把报过的 bug 放回代码里，测试必须抓住（发正式版前跑）
+make explore   # 随机操作界面、发异常请求和改坏的同步消息，看会不会出没想到的错（发正式版前跑，要有 uv）
 make lock      # 改了 requirements*.txt 后重新生成锁文件（要有 uv），和输入单独成一个提交
 ```
 

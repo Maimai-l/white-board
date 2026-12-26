@@ -136,7 +136,7 @@ async def handle_page_export(request: web.Request) -> web.StreamResponse:
     try:
         if request.method == "POST":
             try:
-                raw = await request.json()
+                raw = await request.json(loads=models.parse_json)
             except ValueError as exc:
                 raise export.ExportError("the request body must be JSON") from exc
             options = export.parse_options(raw)

@@ -84,7 +84,7 @@ class Options:
 
 
 def _number(value: Any, name: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+    if not models.is_number(value):
         raise ExportError(f"{name} must be a finite number")
     return float(value)
 
@@ -146,7 +146,7 @@ def parse_options(raw: Mapping[str, Any]) -> Options:
     try:
         given = raw.get("paper") or pagination.DEFAULT_PAPER
         paper = pagination.CONTENT_PAPER if pagination.is_content_paper(given) else pagination.paper_size(given)
-    except (TypeError, ValueError) as exc:
+    except (OverflowError, TypeError, ValueError) as exc:
         raise ExportError(str(exc)) from exc
 
     frames = raw.get("frames", "auto")

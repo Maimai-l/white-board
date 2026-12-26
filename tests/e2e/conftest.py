@@ -37,6 +37,9 @@ def pytest_addoption(parser):
 
 
 def pytest_configure(config):
+    config.addinivalue_line(
+        "markers", "page_errors(*texts): 这条用例故意让页面抛错，含有这些文字的不算失败，见 no_page_errors"
+    )
     config.addinivalue_line("markers", "webkit: 在 WebKit（iPad 的 Safari、Mac 应用的窗口）上再跑一遍，见 make webkit")
 
 
@@ -116,12 +119,49 @@ def browser():
                 instance = getattr(pw, ENGINE).launch()
         except Exception as exc:  # noqa: BLE001  # pragma: no cover - 环境没有浏览器，跳过并写明原因
             pytest.skip(f"没有可用的 {ENGINE}：{exc}")
-        yield instance
+        yield watched(instance)
         instance.close()
 
 
+def watched(instance):
+    """记下每个页面里出的错，放在 ``instance.page_errors``：没有被捕获的（抛出的和没人接的 Promise），
+    和应用接住之后自己用 console.error 报的。浏览器自己报的（断网、404）是英文，不算。"""
+    instance.page_errors = []
+    new_context = instance.new_context
+
+    def new_watched_context(*args, **options):
+        context = new_context(*args, **options)
+        context.on("weberror", lambda found: instance.page_errors.append(found.error.stack or found.error.message))
+        context.on("console", lambda said: said.type == "error" and note(said.text))
+        return context
+
+    def note(text):
+        if re.search("[\u4e00-\u9fff]", text):
+            instance.page_errors.append(text)
+
+    instance.new_context = new_watched_context
+    return instance
+
+
 @pytest.fixture(autouse=True)
-def close_pages(request):
+def no_page_errors(request):
+    """页面里出了错，用例就不通过，哪怕最后的画面是对的：用户那边可能正好少了一步。
+
+    故意让页面出错的用例写 ``@pytest.mark.page_errors("错误里的一段文字")``。
+    """
+    if "browser" not in request.fixturenames:
+        yield
+        return
+    seen = request.getfixturevalue("browser").page_errors
+    seen.clear()
+    yield
+    expected = [text for mark in request.node.iter_markers("page_errors") for text in mark.args]
+    wrong = [error for error in seen if not any(text in error for text in expected)]
+    assert not wrong, "页面里出了错：\n" + "\n".join(wrong)
+
+
+@pytest.fixture(autouse=True)
+def close_pages(request, no_page_errors):
     """每个用例结束时把它开的页面都关掉，用例中途失败也一样，不留给下一个用例。
 
     所以用例末尾不用再写 ``page.close()``。

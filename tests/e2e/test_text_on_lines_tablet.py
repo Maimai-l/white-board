@@ -525,8 +525,6 @@ def test_the_box_is_the_same_as_one_typed_on_the_mac(browser, server):
 
 def test_undo_empties_the_line_the_caret_is_in(pad):
     """光标在这一行的粗体里，撤销把这一行清空：WebKit 报的光标还是清空以前的位置，照着找就出错，撤销只做了一半，没有发出去。"""
-    errors = []
-    pad.on("pageerror", lambda error: errors.append(str(error)))
     tap_line(pad, 2)
     pad.keyboard.type("AB")
     pad.keyboard.press("ControlOrMeta+b")
@@ -539,7 +537,7 @@ def test_undo_empties_the_line_the_caret_is_in(pad):
     assert rows_shown(pad)[:4] == ["", "ABCD", "", ""]
     pad.wait_for_function(f"(third) => ({top})() < third - 20", arg=third)
     pad.keyboard.press(UNDO)
-    assert rows_shown(pad)[:4] == ["", "", "ABCD", ""] and errors == []
+    assert rows_shown(pad)[:4] == ["", "", "ABCD", ""]
     pad.wait_for_function(f"(third) => Math.abs(({top})() - third) < 1", arg=third)
 
 

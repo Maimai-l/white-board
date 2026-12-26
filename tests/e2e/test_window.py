@@ -9,18 +9,8 @@ Mac 应用打开页面时地址里带 ``window=inset``。这里像它一样打�
 
 from __future__ import annotations
 
-from e2e.support import LIBRARY, arriving_late, gone, new_board, new_page, open_gallery, wait_online
+from e2e.support import LIBRARY, native_window, gone, new_board, new_page, open_gallery, wait_online
 
-# 本地进程的接口：记下页面让它放大了几次窗口
-NATIVE = arriving_late("""
-  window.__zooms = 0;
-  window.pywebview = { api: {
-    info: async () => ({ native: true, version: '1.3.0', packaged: true, hostname: 'MacBook.local',
-      port: Number(location.port), urls: [location.origin + '/'], data_dir: '/Users/me/Documents/白板',
-      remote_permissions: {}, apps: [] }),
-    zoom_window: async () => { window.__zooms += 1; return true; },
-  }};
-""")
 
 # 红绿灯的中心：离左边 20 起，三个 12 的按钮间隔 8；竖直在 52 高的顶栏中线上
 LIGHTS = [(26, 26), (46, 26), (66, 26)]
@@ -32,12 +22,7 @@ HIT = """([x, y]) => {
 
 
 def mac_window(browser, port, query="&window=inset"):
-    page = new_page(browser, viewport=(1200, 800))
-    page.add_init_script(NATIVE)
-    page.goto(f"http://127.0.0.1:{port}/?role=mac{query}")
-    wait_online(page)
-    page.wait_for_function("() => whiteboard.ui.info && whiteboard.ui.info.native === true", timeout=15000)
-    return page
+    return native_window(browser, port, query=query, remote_permissions={})
 
 
 def box(page, selector):
@@ -87,12 +72,12 @@ def test_double_clicking_the_title_bar_zooms_the_window(browser, server):
     head = box(mac, "#topbar .topbar-title")
     tools = box(mac, "#toolbar")
     mac.mouse.dblclick((head["x"] + head["width"] + tools["x"]) / 2, 26)
-    mac.wait_for_function("() => window.__zooms === 1")
+    mac.wait_for_function("() => __asked.zoom_window?.length === 1")
     # 双击按钮是点两下按钮，不放大窗口
     mac.dblclick('#topbar button[aria-label="白板设置"]')
     mac.keyboard.press("Escape")
     gone(mac, ".panel")
-    assert mac.evaluate("() => window.__zooms") == 1
+    assert mac.evaluate("() => __asked.zoom_window.length") == 1
 
 
 def test_full_screen_gives_the_space_back(browser, server):

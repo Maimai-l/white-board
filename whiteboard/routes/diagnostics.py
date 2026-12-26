@@ -10,7 +10,7 @@ from typing import Callable
 
 from aiohttp import web
 
-from .. import __version__, netinfo
+from .. import __version__, models, netinfo
 from ..config import Config
 from ..hub import Hub
 from .access import require
@@ -65,7 +65,7 @@ async def handle_debug(request: web.Request) -> web.Response:
     iPad 上看不到开发者工具，这样用户把 Mac 终端里的输出贴出来就够定位了。
     """
     try:
-        payload = await request.json()
+        payload = await request.json(loads=models.parse_json)
     except (ValueError, TypeError):
         raise web.HTTPBadRequest()
     if not isinstance(payload, dict):
@@ -86,7 +86,7 @@ async def handle_recording(request: web.Request) -> web.Response:
     """
     body = await read_body(request, MAX_RECORDING_BYTES)
     try:
-        payload = json.loads(body)
+        payload = models.parse_json(body)
     except (ValueError, TypeError):
         raise web.HTTPBadRequest()
     if not isinstance(payload, dict) or not isinstance(payload.get("events"), list):
