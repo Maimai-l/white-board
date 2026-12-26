@@ -421,6 +421,7 @@ def test_mac_picture_states(browser, server, size_name):
     page = doc(browser, server)
     w, h = MAC_SIZES[size_name]
     page.set_viewport_size({"width": w, "height": h})
+    settle(page)  # 视野跟着窗口调整完再挪，不然落点有时差 10 个像素
     page.evaluate(
         "() => { const [x0, y0, x1] = __t.pageOnScreen(1); const [x, y] = __t.toBoard((x0 + x1) / 2, y0);"
         " __t.lookAt(x, y + 330, 0.9); }"
