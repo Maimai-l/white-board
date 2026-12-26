@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import asyncio
 import errno
+import json
+import threading
 import time
+import zlib
 
 import pytest
 from helpers import hello, send_op, serve, stroke
 
 from inksync import FileStorage, Hub
+from inksync import hub as hub_module
 
 
 class Disk(FileStorage):
@@ -18,8 +22,16 @@ class Disk(FileStorage):
     def __init__(self, *args):
         super().__init__(*args)
         self.broken = {}
+        self.answers = threading.Event()  # 没有响应的磁盘：清掉以后每次写都等着
+        self.answers.set()
+
+    def keep_ours(self, meta, *args, **kwargs):
+        if meta["id"] in self.broken:
+            raise OSError(self.broken[meta["id"]], "写不进去")
+        return super().keep_ours(meta, *args, **kwargs)
 
     def write_file(self, meta, *args, **kwargs):
+        assert self.answers.wait(30)
         if meta["id"] in self.broken:
             raise OSError(self.broken[meta["id"]], "写不进去")
         return super().write_file(meta, *args, **kwargs)
@@ -117,5 +129,59 @@ def test_a_deleted_board_is_no_longer_waiting_to_be_saved(tmp_path):
             await hub.delete_board("b1")
             hub.tick()
             assert await told(other) == [None]
+
+    asyncio.run(scenario())
+
+
+def test_a_copy_that_cannot_be_kept_is_reported_until_it_is(tmp_path):
+    """文件在别处换成了认不出先后的一份，磁盘又满：这里的只剩内存里有，退出就没了。腾出地方两份都在。"""
+
+    async def scenario():
+        hub, elsewhere = make_hub(tmp_path), Hub(FileStorage(tmp_path / "elsewhere"), autosave=3600)
+        async with serve(tmp_path, hub=hub) as (client, _), serve(tmp_path, hub=elsewhere) as (other, _):
+            here, _ = await hello(client, "b1", client_id="here")
+            await write_on(here, "mine")
+            await round_of_saving(hub)
+            there, _ = await hello(other, "b1", client_id="there")
+            await write_on(there, "theirs")
+            await round_of_saving(elsewhere)
+
+            hub.storage.broken["b1"] = errno.ENOSPC
+            hub.storage.board_path("b1").write_bytes(elsewhere.storage.board_path("b1").read_bytes())
+            hub.tick()
+            await hub._check
+            assert await told(here) == ["full"]
+            hub.save_all()  # 退出之前存的那次也没成
+            assert hub.unsaved == "full" and hub.runtime("b1").at_risk
+
+            hub.storage.broken.clear()
+            hub.tick()
+            await hub._check
+            hub.tick()
+            assert await told(here) == [None] and not hub.runtime("b1").at_risk
+        files = (tmp_path / "data/boards").glob("*.wbz")
+        kept = [stroke["id"] for file in files for stroke in json.loads(zlib.decompress(file.read_bytes()))["strokes"]]
+        assert sorted(kept) == ["mine", "theirs"]
+
+    asyncio.run(scenario())
+
+
+def test_a_disk_that_does_not_answer_is_reported(tmp_path, monkeypatch):
+    monkeypatch.setattr(hub_module, "SLOW_SAVE", 0.05)
+
+    async def scenario():
+        hub = make_hub(tmp_path)
+        async with serve(tmp_path, hub=hub) as (client, _):
+            ws, _ = await hello(client, "b1", client_id="one")
+            hub.storage.answers.clear()
+            await write_on(ws, "one")
+            hub.tick()
+            await asyncio.sleep(0.1)
+            hub.tick()
+            hub.tick()
+            assert await told(ws) == ["error"]
+            hub.storage.answers.set()
+            await round_of_saving(hub)
+            assert await told(ws) == [None]
 
     asyncio.run(scenario())

@@ -13,6 +13,7 @@ import subprocess
 import sys
 import threading
 import webbrowser
+from concurrent.futures import CancelledError
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
@@ -662,13 +663,13 @@ def run(
         try:
             api.server.save_now()
             return None
-        except NotSaved as exc:
-            log.error("app._on_closing：退出之前保存失败：%s", exc)
-            if not unsaved.may_quit(api.server.hub.core.unsaved):
+        except Exception as exc:  # noqa: BLE001 - 不管什么原因
+            log.exception("app._on_closing：退出之前保存失败")
+            # 服务端没有在跑的（RuntimeError）没有东西可存，别的都算没存上，磁盘没有响应、等不到结果的也是
+            running = isinstance(exc, NotSaved) or not isinstance(exc, (RuntimeError, CancelledError))
+            if running and not unsaved.may_quit(api.server.unsaved):
                 log.info("app._on_closing：没存上，用户取消了退出")
                 return False
-        except Exception:  # noqa: BLE001 - 不管什么原因
-            log.exception("app._on_closing：退出之前保存失败")
         api.server.stop()  # 停的时候还会再存一次：可能只是一时存不了
         return None
 

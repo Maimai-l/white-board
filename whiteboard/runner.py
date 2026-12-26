@@ -299,6 +299,16 @@ class ServerThread:
             return False
         return True
 
+    @property
+    def unsaved(self) -> Optional[str]:
+        """没存上的原因，各应用的空间也算；都存上了是 None。见同步内核的 ``Hub.unsaved``。"""
+        from .server import SPACES_KEY  # noqa: WPS433
+
+        spaces = self.app.get(SPACES_KEY) if self.app is not None else None
+        cores = [self.hub.core] if self.hub is not None else []
+        reasons = {core.unsaved for core in [*cores, *(spaces.hubs().values() if spaces is not None else ())]}
+        return "full" if "full" in reasons else "error" if "error" in reasons else None
+
     def save_now(self) -> None:
         """马上保存全部白板。有没存上的抛 :class:`NotSaved`。"""
         hub = self.hub
@@ -340,5 +350,5 @@ def _unsaved(core) -> List[str]:
     return [
         board_id
         for board_id, runtime in loaded
-        if runtime.dirty and not (runtime.locked or core.is_transient(board_id) or core.is_deleted(board_id))
+        if runtime.at_risk and not (runtime.locked or core.is_transient(board_id) or core.is_deleted(board_id))
     ]
