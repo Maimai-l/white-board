@@ -13,12 +13,24 @@ function line(id, x0, y0, x1, y1, extra = {}) {
   return { id, tool: "pen", color: "#000000", w: 4, p: [x0, y0, 0.5, (x0 + x1) / 2, (y0 + y1) / 2, 0.5, x1, y1, 0.5], ...extra };
 }
 
-test("a stroke is picked when more than half of its points are inside the loop", () => {
+test("a stroke is picked when more than half of it is inside the loop", () => {
   const inside = line("in", 10, 10, 90, 90);
-  const half = line("half", 50, 50, 130, 50); // 三个点（50、90、130）里两个在圈里
+  const half = line("half", 50, 50, 130, 50); // 从 50 到 130，圈到 100
   const out = line("out", 120, 10, 180, 90);
   assert.equal(insideFraction(inside, square), 1);
   assert.deepEqual(lassoPick([inside, half, out], square).map((s) => s.id), ["in", "half"]);
+});
+
+test("how much is inside goes by length, however close together the points are", () => {
+  const p = [];
+  for (let x = 80; x < 100; x += 1) p.push(x, 50, 0.5); // 写得慢：20 个点才走了 20
+  const slow = { ...line("slow", 0, 0, 0, 0), p: [...p, 100, 50, 0.5, 180, 50, 0.5] };
+  assert.ok(Math.abs(insideFraction(slow, square) - 0.2) < 0.02);
+  // 只有两个点的直线，一头在圈里
+  const straight = { ...line("two", 0, 0, 0, 0), p: [70, 50, 0.5, 170, 50, 0.5] };
+  assert.ok(Math.abs(insideFraction(straight, square) - 0.3) < 0.02);
+  const dot = { ...line("dot", 0, 0, 0, 0), p: [50, 50, 0.5] };
+  assert.deepEqual([insideFraction(dot, square), insideFraction({ ...dot, p: [150, 50, 0.5] }, square)], [1, 0]);
 });
 
 test("what is locked is not picked", () => {
