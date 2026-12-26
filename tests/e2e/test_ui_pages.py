@@ -256,10 +256,12 @@ def test_sketch_page_troubles(browser, server, monkeypatch, size):
     page.wait_for_function("() => window.sketchPad && sketchPad.status === 'online'")
     tour = Tour(page, f"sketch-{size[0]}")
     box = page.locator("#pad").bounding_box()
+    page.evaluate("() => sketchPad.on('view', () => (window.refitted = true))")
     page.mouse.move(box["x"] + 60, box["y"] + 80)
     page.mouse.down()
     page.mouse.move(box["x"] + 200, box["y"] + 160, steps=6)
     page.mouse.up()
+    page.wait_for_function("() => window.refitted")  # 抬笔后稍等才缩放到看得见全部笔迹
     tour("ink")
     monkeypatch.setattr(server_module, "permissions", lambda request: frozenset())
     denied = new_page(browser, viewport=size)
