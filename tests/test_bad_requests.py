@@ -139,3 +139,14 @@ def test_an_ordinary_address_goes_into_the_profile(tmp_path, host):
 
     status, body = asyncio.run(main())
     assert status == 200 and f"http://{host}:" in body
+
+
+def test_the_name_of_this_computer_is_not_refused(tmp_path, monkeypatch):
+    """本机的名字是系统给的，样子特别也照用：取不到描述文件，iPad 就装不上。"""
+    monkeypatch.setattr("whiteboard.netinfo.local_hostname", lambda: "Mac & co.local")
+
+    async def main():
+        async with Mac(tmp_path).running() as mac:
+            return (await mac.http.get("/profile.mobileconfig")).status
+
+    assert asyncio.run(main()) == 200

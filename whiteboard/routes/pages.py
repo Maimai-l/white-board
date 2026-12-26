@@ -54,9 +54,10 @@ async def handle_index(request: web.Request) -> web.Response:
 
 async def handle_profile(request: web.Request) -> web.Response:
     config: Config = request.app[CONFIG_KEY]
-    host = request.query.get("host") or netinfo.local_hostname()
-    if not HOST_RE.fullmatch(host):
+    host = request.query.get("host")
+    if host and not HOST_RE.fullmatch(host):
         raise web.HTTPBadRequest(text="host 不是主机名或 IP 地址")
+    host = host or netinfo.local_hostname()
     url = f"http://{host}:{config.port}/"
     return web.Response(
         body=profile.build_profile(url),
