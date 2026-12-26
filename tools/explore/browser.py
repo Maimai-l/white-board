@@ -43,6 +43,14 @@ def program():
     return path
 
 
+def own_chromium():
+    """Playwright 自己装的那一份（CI 的容器里）。"""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        return playwright.chromium.executable_path
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("seconds", nargs="?", type=int, default=60)
@@ -55,8 +63,7 @@ def main():
     options.out.mkdir(parents=True, exist_ok=True)
     # 页面只连本机；带着代理的设置，浏览器会把本机的请求也送出去
     env = {name: value for name, value in os.environ.items() if not name.lower().endswith("_proxy")}
-    if chromium_path():
-        env["CHROME"] = str(chromium_path())
+    env["CHROME"] = str(chromium_path() or own_chromium())
     with server.running() as (address, boards, _):
         page = f"{address}/?role={options.role}&board={boards[options.board]}"
         command = [program(), "browser", "test", "--headless", "--no-sandbox", "--time-limit", f"{options.seconds}s"]
