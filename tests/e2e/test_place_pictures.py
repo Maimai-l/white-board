@@ -118,6 +118,8 @@ def doc(browser, server, pages=2):
         mac.click(".import-dialog .lib-btn.primary")
     wait_doc(mac, before)
     mac.locator('.notice:has-text("正在导入")').wait_for(state="detached")
+    # 页面图画好了再缩放：没画好就缩小，用的是大图还是小图看哪张先到，纸边那一列像素不一样
+    mac.wait_for_function("() => __t.pagesDrawn()")
     return mac
 
 

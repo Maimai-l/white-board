@@ -370,7 +370,11 @@
   function pagesDrawn() {
     if (!window.whiteboard || !whiteboard.renderer) return true; // 白板还没起来，或者不是白板页
     const { painted, images } = whiteboard.renderer;
-    const busy = (index) => [...(images.entries.get(index)?.values() || [])].some(({ state }) => /^(loading|loaded|decoding)$/.test(state));
+    if (!painted.size && whiteboard.state.layers.some((layer) => layer.src)) return false; // 一页都还没画过
+    // 只算现在要的：放大时取的图，缩小之后就停在「下载完」，不会再画
+    const wanted = (index) => images.plan.filter((item) => item.index === index && !item.later);
+    const state = ({ index, width }) => images.entries.get(index)?.get(width)?.state;
+    const busy = (index) => wanted(index).some((item) => /^(loading|loaded|decoding)$/.test(state(item)));
     return [...painted].every(([index, width]) => width > 0 && !busy(index));
   }
 
