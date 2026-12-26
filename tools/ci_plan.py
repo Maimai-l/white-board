@@ -43,6 +43,7 @@ MERGED = WEB | {"inksync", "extension", "window"}
 # 多查一步更新日志，打包在 updates 里做，都照旧跑
 REUSABLE = frozenset({"unit", "e2e", "webkit", "js", "inksync", "window", "extension"})
 E2E_PARTS = 3  # ci.yml 里 e2e 分成几份
+LOOK_BACK = 10  # 往前最多看几个提交
 
 # 按顺序匹配，每个文件取第一条命中的规则。前缀以 / 结尾的是目录。
 RULES: Sequence[tuple] = (
@@ -172,6 +173,39 @@ def passed_jobs(check_runs: Iterable[Mapping[str, Any]]) -> Set[str]:
     return good & REUSABLE
 
 
+def tried_jobs(check_runs: Iterable[Mapping[str, Any]]) -> Set[str]:
+    """一个提交上跑过的 job，不管结果（跳过的不算）。"""
+    names = {
+        "e2e" if run["name"].startswith("e2e (") else run["name"]
+        for run in check_runs
+        if (run.get("app") or {}).get("slug") == "github-actions" and run.get("conclusion") != "skipped"
+    }
+    return names & REUSABLE
+
+
+def passed_before(commits: Iterable[str], runs_on, changed_since) -> Set[str]:
+    """正式版的提交不用再跑的 job：它自己通过的，或者前面的提交通过、之后的改动和这个 job 无关的。
+
+    发版前的最后一个提交往往只写更新日志，``dev`` 上它的测试都跳过了，通过的记录在前一个提交上。
+
+    ``commits`` 从正式版的提交开始，由新到旧；``runs_on(提交)`` 是它的检查记录；``changed_since(提交)`` 是从它到
+    正式版改了哪些文件，拿不到是 None。每个 job 只看离得最近的那次结果：近的没过，更早通过的不算。
+    """
+    passed: Set[str] = set()
+    left = set(REUSABLE)
+    for commit in commits:
+        files = changed_since(commit)
+        if files is None:
+            break
+        left -= jobs_for_files(files, [])
+        if not left:
+            break
+        runs = list(runs_on(commit))
+        passed |= passed_jobs(runs) & left
+        left -= tried_jobs(runs)
+    return passed
+
+
 def plan(
     event: str,
     ref: str,
@@ -183,7 +217,7 @@ def plan(
 ) -> Plan:
     """决定跑哪些 job。``changed`` 为 None 表示拿不到改动列表（比如浅克隆里找不到分叉点）。
 
-    ``passed`` 是这个提交上已经通过的 job（``passed_jobs``），只有标签用它。
+    ``passed`` 是已经通过、不用再跑的 job（``passed_before``），只有标签用它。
     """
     if republish.strip():
         # 那次运行已经过了完整门禁、签好了名，这里只把同样的内容再部署一遍
@@ -227,7 +261,7 @@ def plan(
         done = jobs & set(passed) & REUSABLE
         jobs -= done
         if done:
-            reasons.append(f"这个提交已经通过，不再跑一遍：{', '.join(sorted(done))}")
+            reasons.append(f"这份代码已经通过，不再跑一遍：{', '.join(sorted(done))}")
         # 预发布 tag（v1.3.0-rc.1）和以前一样不推给所有用户：只进 alpha 通道
         publish = "alpha" if "-" in ref else "stable"
     elif is_alpha:
@@ -348,6 +382,17 @@ def check_runs(repository: str, sha: str) -> List[Dict[str, Any]]:
         return []
 
 
+def lately(sha: str) -> List[str]:
+    """``sha`` 和它前面的几个提交，由新到旧，合并提交只沿第一个父提交走。拿不到就只有它自己，并记一行警告。"""
+    result = subprocess.run(
+        ["git", "rev-list", "--first-parent", f"--max-count={LOOK_BACK}", sha], cwd=ROOT, capture_output=True, text=True
+    )
+    if result.returncode != 0:
+        print(f"::warning::git rev-list {sha} 失败：{result.stderr.strip()}", file=sys.stderr)
+        return [sha]
+    return result.stdout.split()
+
+
 def merge_base(a: str, b: str) -> str:
     """两个提交的分叉点；拿不到（例如没有 origin/dev）返回空串并记一行警告。"""
     result = subprocess.run(["git", "merge-base", a, b], cwd=ROOT, capture_output=True, text=True)
@@ -409,7 +454,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         changed = changed_files(event, ref, env.get("BEFORE", ""), env.get("SHA", "HEAD"))
     passed: Set[str] = set()
     if ref.startswith("refs/tags/v") and env.get("GITHUB_REPOSITORY"):
-        passed = passed_jobs(check_runs(env["GITHUB_REPOSITORY"], env.get("SHA", "")))
+        sha = env.get("SHA", "")
+        passed = passed_before(
+            lately(sha),
+            lambda commit: check_runs(env["GITHUB_REPOSITORY"], commit),
+            lambda commit: [] if commit == sha else git_changed(commit, sha, "--no-renames"),
+        )
     try:
         result = plan(
             event,

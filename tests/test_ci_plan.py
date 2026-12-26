@@ -158,6 +158,38 @@ def test_only_what_really_passed_on_the_commit_is_not_repeated():
     assert ci_plan.passed_jobs(forged) == set() and ci_plan.passed_jobs([]) == set()
 
 
+def passed_before(history, changed):
+    """``history``：每个提交的检查记录，由新到旧；``changed``：从那个提交到正式版改了什么。"""
+    return ci_plan.passed_before(range(len(history)), history.__getitem__, changed.__getitem__)
+
+
+NOTES = ["CHANGELOG.md", "changelog.d/fix.md", "docs/agent/memory.zh-CN.md"]
+SKIPPED = dict.fromkeys(["unit", "e2e (1/3)", "e2e (2/3)", "e2e (3/3)", "webkit", "js", "inksync", "window"], "skipped")
+
+
+def test_release_notes_written_after_the_tests_do_not_repeat_them():
+    """1.3.7 最后一个提交只写更新日志，它的测试在 dev 上跳过了，标签又花 21 分钟全部跑了一遍。"""
+    everything = ci_plan.passed_jobs(on_commit())
+    assert passed_before([on_commit(**SKIPPED, extension="skipped"), on_commit()], [[], NOTES]) == everything
+
+
+def test_a_change_after_the_tests_repeats_the_tests_it_needs():
+    notes = on_commit(**SKIPPED, extension="skipped")
+    everything = ci_plan.passed_jobs(on_commit())
+    script = "whiteboard/web/static/js/app.js"
+    left = passed_before([notes, on_commit()], [[], [*NOTES, script]])
+    assert left == everything - ci_plan.jobs_for_file(script) and "e2e" not in left
+    assert passed_before([notes, on_commit()], [[], ["something/new.cfg"]]) == set()
+    assert passed_before([notes, on_commit()], [[], None]) == set(), "不知道改了什么，就当成都要跑"
+
+
+def test_a_newer_failure_outweighs_an_older_pass():
+    everything = ci_plan.passed_jobs(on_commit())
+    for end in ("failure", "cancelled", None):
+        newest = on_commit(**{**SKIPPED, "e2e (2/3)": end, "webkit": end})
+        assert passed_before([newest, on_commit()], [[], NOTES]) == everything - {"e2e", "webkit"}, end
+
+
 def test_only_releases_reuse_earlier_results():
     passed = ci_plan.passed_jobs(on_commit())
     alpha = ci_plan.plan("push", "refs/heads/dev", ["whiteboard/server.py"], "Merge\n\n[alpha]", passed=passed)
