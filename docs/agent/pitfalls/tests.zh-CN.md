@@ -116,3 +116,5 @@
 - **写好的步骤只走得到想到过的地方**，所以另有 `make explore`（`tools/explore/`）：Bombadil 随机操作界面，Schemathesis 按路由表发异常请求，
   `messages.py` 把合格的同步消息随机改坏。加了接口或操作，在 `api.py` 的 `BODIES`、`messages.py` 的 `BODIES` 里写上合格的样子，
   不写的只试得到最外面一层检查。找到的问题照 bug 修：写固定的测试，不靠随机再碰到一次。
+- **推送前跑一遍不开浏览器的全部测试**（`make fast`，放后台），不要只挑「有关的」：`test_no_silent_catch`、`test_ui_text` 这类扫全部源码的，
+  新写的几行就能让它们红，等 CI 说出来要多花一轮。

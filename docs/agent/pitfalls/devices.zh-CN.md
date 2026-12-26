@@ -98,3 +98,5 @@
 - **iOS 15.5 模拟器怎么装的**：Xcode 16 的下载页不再列它，从苹果的 `com.apple.pkg.iPhoneSimulatorSDK15_5-15.5.1.1653527639.dmg`
   （devimages-cdn.apple.com，5.4 GB）里用 `pkgutil --expand-full` 解出 `Payload`，放到
   `~/Library/Developer/CoreSimulator/Profiles/Runtimes/iOS 15.5.simruntime`，不用管理员权限，Xcode 16.2 直接认得。
+- **测试 Mac 上所有命令要是起不来，报 `Working directory does not exist`**：共用的会话停在一个被删掉的目录里（后台命令的 `cd` 也会带走它）。
+  用写文件的工具在那个目录里写一个文件，目录就回来了，再 `cd ~/projects/whiteboard`。
