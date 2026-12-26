@@ -59,6 +59,7 @@ const SAVE_IDLE = 1500;
 const SNAP_RATIO = 0.08;
 const SNAP_MS = 180;
 const REMOTE_LIVE_TTL = 5000;
+const REMOTE_LIVE_QUIET = 10000; // 别的设备正在写的一笔，这么久没有动静就先收起来
 // 笔还按着时别的设备换了白板：等这一笔写完再换。这么久没有新的采样就当抬笔的信号丢了，见 receive
 const LIFT_LOST = 3000;
 
@@ -1497,10 +1498,15 @@ export class InkPad {
       };
       this.remoteLive.set(msg.id, stroke);
       this.renderer.setLive(key, stroke);
+      this.hideWhenQuiet(stroke);
       return;
     }
     const stroke = this.remoteLive.get(msg.id);
     if (!stroke) return;
+    if (msg.phase === "m") {
+      if (stroke.hidden) this.renderer.setLive(key, stroke); // 只是停了很久，又接着写了
+      this.hideWhenQuiet(stroke);
+    }
     if (msg.phase === "m" && msg.p) {
       stroke.p.push(...msg.p);
       clearStrokeCache(stroke);
@@ -1514,8 +1520,22 @@ export class InkPad {
     }
   }
 
+  /**
+   * 别的设备写到一半就没了声音（断网、关了页面）：半截笔迹不会再有下文，收起来。它连回来时会把整笔送到。
+   */
+  hideWhenQuiet(stroke) {
+    clearTimeout(stroke.quiet);
+    stroke.hidden = false;
+    stroke.quiet = setTimeout(() => {
+      if (this.remoteLive.get(stroke.id) !== stroke) return;
+      stroke.hidden = true;
+      this.renderer.setLive(`r:${stroke.id}`, null);
+    }, REMOTE_LIVE_QUIET);
+  }
+
   dropRemoteLive(id) {
     if (!this.remoteLive.has(id)) return;
+    clearTimeout(this.remoteLive.get(id).quiet);
     this.remoteLive.delete(id);
     this.renderer.setLive(`r:${id}`, null);
   }

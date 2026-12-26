@@ -92,9 +92,9 @@ A1 到 A3、C1、C2 是平时就会碰到的，先修。
 | --- | --- | --- | --- |
 | C1 | iPad 外接键盘按 E 换成橡皮，笔具盘仍显示钢笔，再点钢笔也换不回来。长按文字框选「编辑文字」也一样 | `ui.js:714`、`pkpicker.js:1086` | 已修，`claude/tool-state`（`tests/e2e/test_tool_state.py`） |
 | C2 | iPad 外接键盘，导出对话框开着时，快捷键仍然作用在白板上，⌘Z 会撤掉笔画 | `ui-export.js:234` | 已修（`tests/e2e/test_overlays.py`） |
-| C3 | 笔抬起的信号丢了，再落笔时前一笔直接消失 | `input.js:1089` | 审查说 |
-| C4 | 设备写到一半断开，别的设备上一直留着半截笔迹 | `pad.js:1008` | 审查说 |
-| C5 | EXIF 里带旋转的照片横着显示；透明 PNG 变黑底 | `docs.py:194` | 审查说 |
+| C3 | 笔抬起的信号丢了，再落笔时前一笔直接消失 | `input.js:1089` | 已修，`claude/small-lost-things`（`tests/e2e/test_small_lost_things.py`） |
+| C4 | 设备写到一半断开，别的设备上一直留着半截笔迹 | `pad.js:1008` | 已修，`claude/small-lost-things`（`tests/e2e/test_small_lost_things.py`） |
+| C5 | EXIF 里带旋转的照片横着显示；透明 PNG 变黑底 | `docs.py:194` | 已修，`claude/small-lost-things`（`tests/e2e/test_small_lost_things.py`） |
 | C6 | 白板打不开时，给每台设备的原因里带着这台电脑上的完整路径（含用户名） | 核心 `storage.py:406` 的 `detail` | 已重现（`tests/contract/`） |
 | C7 | 没有改动的操作，回执抢在别人的改动前面发出去：回执说「第 5 步以前都有了」，第 5 步还在路上。这时断线，那一步要等下次整块重传才补得回来 | 核心 `hub.py` 的 `handle_op`，没有改动时直接发回执 | 已修，`claude/offline-state`：没有改动的回执 `seq` 是 0（`tests/fault/test_random_sessions.py`） |
 | C8 | 写盘写到一半进程被杀，`boards/` 里留下 `.tmp-` 开头的临时文件，没有人清，每次一份 | 核心 `storage.py` 的 `atomic_write` | 已重现（`tests/fault/test_power_cut.py`） |
