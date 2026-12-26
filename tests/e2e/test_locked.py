@@ -18,6 +18,7 @@ from e2e.support import (
     serve_with_perms,
     stroke_count,
     wait_delivered,
+    wait_online,
     wait_strokes,
 )
 from e2e.test_lost_ink import UNSENT, current, pick_board, write_lines
@@ -123,6 +124,8 @@ def test_a_board_whose_file_is_not_there_yet_does_not_offer_to_edit(browser, ser
     wait_delivered(mac)
     board = current(mac)
     new_board(mac)
+    mac.reload()  # 刚写的那一笔不用再补发：补发会让服务端先把这块白板读进来
+    wait_online(mac)
     server.stop()  # 重新打开应用：这块白板还没有读进内存
     again = make_server(port=server.port)
     go_online(mac)

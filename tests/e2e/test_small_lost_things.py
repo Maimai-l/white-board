@@ -7,7 +7,7 @@ import io
 import pytest
 
 from e2e.screen import ink
-from e2e.support import draw, fire, go_offline, open_mac, open_pages, poll_page, wait_strokes
+from e2e.support import draw, fire, go_offline, open_mac, open_pages, wait_strokes
 from e2e.test_export_matches_screen import import_image
 
 Image = pytest.importorskip("PIL.Image")
@@ -33,7 +33,7 @@ def test_a_stroke_whose_pen_up_never_came_is_kept(browser, server, next_pointer)
 def test_a_palm_drawing_when_the_pen_lands_leaves_nothing(browser, server):
     """打开了手指书写，手掌先碰到、画出了一点，笔再落下：手掌那点不留。"""
     _mac, ipad = open_pages(browser, server.port)
-    ipad.evaluate("() => whiteboard.input.setFingerDraw(true)")
+    ipad.evaluate("() => __t.writeWithFingers()")
     fire(ipad, "down", 700, 600, "touch", 5)
     fire(ipad, "move", 710, 605, "touch", 5)
     draw(ipad, LINE)
@@ -47,10 +47,9 @@ def test_half_a_stroke_goes_away_when_its_device_is_gone(browser, server):
     fire(ipad, "down", *LINE[0])
     for x, y in LINE[1:]:
         fire(ipad, "move", x, y)
-    shown = "() => [...whiteboard.renderer.liveStrokes.keys()].length"
-    assert poll_page(mac, shown, timeout=5000)
+    mac.wait_for_function("() => __t.othersWriting() === 1", timeout=5000)
     go_offline(ipad)
-    mac.wait_for_function(f"() => !({shown})()", timeout=20_000)
+    mac.wait_for_function("() => __t.othersWriting() === 0", timeout=20_000)
 
 
 def middle(page, dx=0, dy=0):
