@@ -52,16 +52,16 @@ def test_a_step_that_was_not_reached_is_not_unchanged(out, lost, capsys):
     assert "library" in capsys.readouterr().out
 
 
-def test_the_board_with_ink_opens_and_keeps_every_stroke(tmp_path):
+def test_the_board_with_ink_opens_and_keeps_its_strokes(tmp_path):
     from whiteboard.store import BoardStore
 
     data = tmp_path / "data"
     shutil.copytree(mac_app_walk.SAMPLE, data)
     mac_app_walk.add_ink(data)
     store = BoardStore(data)
-    cases = json.loads(mac_app_walk.INK.read_text("utf-8"))["cases"]
     assert store.current_id == "walkink00001"
-    assert len(store.load_board("walkink00001")[1]) == len(cases)
+    strokes = store.load_board("walkink00001")[1]
+    assert len(strokes) >= 30 and {stroke["tool"] for stroke in strokes} == {"pen", "marker", "highlighter"}
 
 
 def test_a_window_that_could_not_be_read_is_not_unchanged(out):

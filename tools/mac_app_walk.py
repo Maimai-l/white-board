@@ -101,8 +101,11 @@ def walk(window: str, out: Path) -> list:
     return problems
 
 
-def lay_out(cases: list, across: float = 1100, gap: float = 30) -> list:
-    """把一笔一笔的样例从左到右、从上到下排开，返回能存进白板文件的笔画。"""
+def lay_out(cases: list, across: float = 1000, gap: float = 30, largest: float = 400) -> list:
+    """把一笔一笔的样例从左到右、从上到下排开，返回能存进白板文件的笔画。
+
+    比 ``largest`` 大的几笔不放：整页会缩得很小，别的笔迹就看不清。
+    """
     sys.path.insert(0, str(ROOT / "packages/inksync"))
     from inksync.codec import encode_points_b64  # 要有 inksync 的依赖
 
@@ -111,6 +114,8 @@ def lay_out(cases: list, across: float = 1100, gap: float = 30) -> list:
         points = case["p"]
         xs, ys = points[0::3], points[1::3]
         wide, high = max(xs) - min(xs) + case["w"], max(ys) - min(ys) + case["w"]
+        if max(wide, high) > largest:
+            continue
         if x and x + wide > across:
             x, y, tall = 0.0, y + tall + gap, 0.0
         moved = list(points)
