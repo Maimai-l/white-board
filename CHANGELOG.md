@@ -2,7 +2,31 @@
 
 This file lists the notable changes to the board app and to inksync. The section of a version is used as its GitHub release notes and is shown in the in-app update dialog. Entries follow [docs/changelog-style.md](docs/changelog-style.md).
 
-## 1.3.7 (unreleased)
+## 1.3.7 (2026-12-26)
+
+Ink is no longer lost when the Mac loses power or its disk is full, and photos are imported upright.
+
+### Upgrade notes
+
+- Documents: Photos that an earlier version imported on their side stay that way. Import them again to turn them upright.
+
+### Added
+
+- Storage: When boards cannot be saved, for example because the disk is full, the Mac and every connected iPad show a message until they are saved.
+- Mac: Quitting while something could not be saved asks first.
+
+### Fixed
+
+- Sync: Strokes written on the iPad in the last few seconds before the Mac lost power or the app crashed were lost.
+- Ink: A stroke disappeared when the page did not notice the pen being lifted and the next stroke began.
+- Sync: Half a stroke stayed on the other screens when a device lost its connection while writing.
+- Sync: Content that the Mac refused disappeared from the screen without a message.
+- Documents: Photos taken upright with a phone were imported lying on their side.
+- Documents: Imported iPhone photos looked paler than the originals.
+- Documents: Transparent parts of imported PNG pictures were black.
+- Ink: Circling only a small, slowly written part of a stroke with the lasso selected the whole stroke.
+- Library: A new name was lost when a board was renamed at the moment it was being opened.
+- Interface: Clicking the library or settings button did nothing when it could not be opened, with no message.
 
 ## 1.3.6 (2026-12-25)
 
