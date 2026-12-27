@@ -208,12 +208,18 @@ def run(app: str, out: Path, home: Path, export: bool = False) -> list:
         )
 
     def window():
+        """里面的内容读得到的那个窗口：刚启动时列出来的可能还是空的，过一会儿换成另一个。"""
         listed = ad("list-windows").get("data") or []
-        return next((item["id"] for item in listed if item["pid"] == process.pid), None)
+        return next((item["id"] for item in listed if item["pid"] == process.pid and names(item["id"])), None)
 
     try:
-        found = until(window, 30)
-        problems = walk(found, out) if found else ["30 秒没有等到窗口"]
+        found = until(window, 60)
+        problems = walk(found, out) if found else ["60 秒没有等到读得到内容的窗口"]
+        if not found:
+            print(
+                ad("list-windows"), *(ad("snapshot", "--window-id", item["id"]) for item in ad("list-windows")["data"])
+            )
+            subprocess.run(["screencapture", "-x", str(out / "screen.png")], check=False)
         if export and found:
             problems += ["导出：" + reason for reason in exports(out)]
     finally:

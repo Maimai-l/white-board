@@ -3,8 +3,20 @@ name: Test audit
 # 查测试还管不管用：把用户报过的 bug 放回代码里（tools/bug_replay.py），当初为它写的测试必须失败。
 # 放过去的就是测试失效了。和 ci.yml 分开：不发布任何东西，只在 dev 上跑。不定时：发正式版之前和
 # 用户要求时手动运行（docs/design/test-audit.zh-CN.md）
+#
+# 填了 new_app 就只拿两个真的安装包（.zip 的地址）来查：真窗口两版各走一遍、列出不一样的地方，旧版真的更新到新版。
+#   gh api -X POST repos/Maimai-l/white-board/actions/workflows/test-audit.yml/dispatches -f ref=dev \
+#     -f 'inputs[old_app]=…' -f 'inputs[new_app]=…' -f 'inputs[channel]=alpha'
 on:
   workflow_dispatch:
+    inputs:
+      new_app:
+        description: 候选版 .zip 的地址
+      old_app:
+        description: 上一个正式版 .zip 的地址
+      channel:
+        description: 候选版发在哪个更新通道（alpha 或 stable）
+        default: alpha
 
 permissions:
   contents: read
@@ -17,6 +29,7 @@ jobs:
   # 一条要跑两次测试（改坏之前、之后），一台机器跑不完，分四份
   replay:
     name: replay (${{ matrix.shard }})
+    if: ${{ !inputs.new_app }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -43,6 +56,7 @@ jobs:
 
   # 不按写好的步骤走：随机操作界面、发异常请求、把同步消息改坏，看会不会出没想到的错
   explore:
+    if: ${{ !inputs.new_app }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -60,3 +74,46 @@ jobs:
           name: explore
           path: test-results/explore
           if-no-files-found: ignore
+
+  packages:
+    if: ${{ inputs.new_app }}
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      NEW_APP: ${{ inputs.new_app }}
+      OLD_APP: ${{ inputs.old_app }}
+      CHANNEL: ${{ inputs.channel }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-test.lock
+      - run: python -m pip install --require-hashes -r requirements-test.lock
+      - name: 取两个安装包
+        run: |
+          for side in old new; do
+            name=$(tr a-z A-Z <<<"$side")_APP
+            curl -fsSL --retry 5 -o $side.zip "${!name}"; ditto -xk $side.zip $side; rm $side.zip
+            plutil -extract CFBundleVersion raw $side/Whiteboard.app/Contents/Info.plist
+          done
+      - name: 真的更新一次
+        run: |
+          build=$(plutil -extract CFBundleVersion raw new/Whiteboard.app/Contents/Info.plist)
+          python tools/update_check.py old/Whiteboard.app "$CHANNEL" "$build" test-results/update
+      - name: 真窗口，两版对照
+        if: ${{ !cancelled() }}
+        run: |
+          npm install --global --ignore-scripts agent-desktop@1.4.1
+          agent-desktop permissions || true
+          python tools/mac_app_walk.py new/Whiteboard.app test-results/walk old/Whiteboard.app
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: |
+            test-results/walk/new
+            test-results/walk/old
+            test-results/walk/diff
+            test-results/update/*.log

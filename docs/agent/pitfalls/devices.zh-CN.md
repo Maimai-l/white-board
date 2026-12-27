@@ -1,5 +1,10 @@
 # 踩过的坑：iPad 外壳和测试 Mac
 
+- **要 Mac 的检查先用 GitHub 的 Mac，不依赖测试 Mac**（2026-12-27 起）。测试 Mac 换了运行环境，现在没有桌面会话：Mac 窗口、`agent-desktop`、
+  整屏截图都不能用，原来装好的模拟器和旧版安装包也不在；有人正在用它时模拟器会被停掉。下面写着「测试 Mac」的做法，凡是要开窗口的都要等它恢复。
+  GitHub 上有三样：`ipad-offline.yml`（外壳离线，`system=old` 是 iPadOS 15，另比两版安装包）、`test-audit.yml`（填了 `new_app` 就是两版真窗口
+  和真的更新）、`ci.yml` 的 `window`（开发中的代码在真窗口里）。启动命令在 `.claude/skills/release/SKILL.md` 第 3 步。
+  GitHub 的 Mac 排不上会被直接取消，等一会儿 `rerun-failed-jobs`。
 - **测试 Mac 上第一次起服务可能被系统防火墙拦一下**（新装的 Python 第一次监听端口），test_runner 的 mDNS 用例会超时一次，再跑就过。
 - **iPad 随手写挂在 WKContentView 上**（推断，待真机确认）：外壳收 `scribbleOn` / `scribbleOff` 摘下、挂回。
 - **外壳是不是旧的**，看 `ipad/` 的改动和日志 User-Agent 里的构建号对应哪次 CI，不看日期。

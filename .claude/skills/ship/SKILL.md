@@ -26,11 +26,12 @@ description: 把做好的工作分支合进 dev，需要时发一个 alpha，确
 
 什么时候发：一组相关的改动都合进来了，或者有用户在等的修复。不要每合一次就发一次，只改文档的不发。
 
-1. **先自己测。** 在测试 Mac 上从 `dev` 跑起来，把这一批改动逐条试过，截图。做法见 `docs/agent/pitfalls/devices.zh-CN.md`。
+1. **先自己测。** 从 `dev` 跑起来，把这一批改动逐条试过，截图。只有 Mac 或 iPad 上才有的，用 GitHub 的 Mac 上的检查
+   （`docs/agent/pitfalls/devices.zh-CN.md` 开头）。
    测出问题走 `/fix-bug`，不带着问题发。
 2. 最后一个合并的提交说明正文里写 `[alpha]`，`dev` 的那次运行就会跑全部 job、打包并发布。
 3. 确认发出去了：那次运行的 `updates` 是 success，并且
    `curl -s https://maimai-l.github.io/white-board/appcast.xml | grep -o "shortVersionString>[^<]*" | head -1` 是这次的版本。
    macOS 机器排不上就 `rerun-failed-jobs`。
-4. 需求池「最近的修复和改动」表最上面加行：版本、改了什么、怎么测的、状态。测过的写「已在测试 Mac 上测过」。
+4. 需求池「最近的修复和改动」表最上面加行：版本、改了什么、怎么测的、状态。写明在哪里测过。
 5. 告诉用户版本号、改了什么、自己测了什么。只有他的 iPad 才能看的合并成一张清单，最多三条。
