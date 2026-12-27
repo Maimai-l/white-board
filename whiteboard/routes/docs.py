@@ -339,13 +339,13 @@ async def handle_doc_text_lines(request: web.Request) -> web.Response:
     return web.json_response(marks)
 
 
-async def handle_doc_page(request: web.Request) -> web.StreamResponse:
-    """渲染文档板的某一页。原件不会变，画法变了地址里的版本也变（models.DOC_RENDER），所以可以长期缓存。"""
-    from .. import docs
+def _original_of(request: web.Request) -> Tuple[str, Path]:
+    """请求要的那块文档板的编号和原件。
 
+    只能写字的设备只看得到正在用的那块白板的页面；别的文档板要「管理白板」权限。
+    """
     hub: Hub = request.app[HUB_KEY]
     board_id = request.match_info["board_id"]
-    # 只能写字的设备只看得到正在用的那块白板的页面；别的文档板要「管理白板」权限
     if board_id != hub.current_id:
         require(request, "manage")
     meta = hub.store.get_meta(board_id)
@@ -354,6 +354,21 @@ async def handle_doc_page(request: web.Request) -> web.StreamResponse:
     path = hub.store.doc_path(board_id)
     if path is None:
         raise web.HTTPNotFound(text="原件已丢失")
+    return board_id, path
+
+
+async def handle_doc_original(request: web.Request) -> web.StreamResponse:
+    """``GET /api/doc/<id>/original``：原件本身。iPad App 存一份，Mac 不在时自己画页（docs/ipad-shell.md 第 13 节）。"""
+    _board_id, path = _original_of(request)
+    headers = {"Content-Type": "application/octet-stream", "X-Content-Type-Options": "nosniff"}
+    return web.FileResponse(path, headers=headers)
+
+
+async def handle_doc_page(request: web.Request) -> web.StreamResponse:
+    """渲染文档板的某一页。原件不会变，画法变了地址里的版本也变（models.DOC_RENDER），所以可以长期缓存。"""
+    from .. import docs
+
+    board_id, path = _original_of(request)
     try:
         index = int(request.match_info["index"])
         width = int(request.query.get("w", "1200"))
@@ -414,7 +429,8 @@ def setup(app: web.Application) -> None:
     app.router.add_get("/api/doc/stage/{stage_id}/{index}", handle_doc_stage_page)
     app.router.add_post("/api/doc/stage/{stage_id}", handle_doc_stage_create)
     app.router.add_delete("/api/doc/stage/{stage_id}", handle_doc_stage_drop)
-    # 顺序不能换：后一条的 {index} 也匹配得上 text-sizes
+    # 顺序不能换：{index} 那条也匹配得上 original 和 text-sizes
+    app.router.add_get("/api/doc/{board_id}/original", handle_doc_original)
     app.router.add_get("/api/doc/{board_id}/text-sizes", handle_doc_text_sizes)
     app.router.add_get("/api/doc/{board_id}/{index}", handle_doc_page)
     app.router.add_get("/api/doc/{board_id}/{index}/text", handle_doc_text_lines)

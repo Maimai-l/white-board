@@ -1,4 +1,6 @@
+import CoreGraphics
 import Foundation
+import ImageIO
 
 // ConnectionPlan 的用例：在 Mac 上直接编译运行，不要 iPad 模拟器。编译外壳时先跑（project.yml 的
 // preBuildScripts），也可以单独跑：sh ipad/Tests/run.sh
@@ -246,6 +248,11 @@ func pageAddresses() {
     check(target("wbapp://studio.local/_app/index") == .mac("/?role=ipad&home=1"), "Mac 的首页")
     check(target("wbapp://studio.local/api/doc?name=%E5%9B%BE%2B1.png&folder=") == .mac("/api/doc?name=%E5%9B%BE%2B1.png&folder="), "转给 Mac 的原样带着参数")
 
+    check(Page.sheet("/api/doc/8879e9793f0c/12?w=1600&v=2") == Page.Sheet(board: "8879e9793f0c", index: 12, width: 1600), "文档板的一页")
+    for other in ["/api/doc/a/1/text", "/api/doc/a/text-sizes", "/api/doc/a/original", "/api/doc/stage/3", "/api/doc/../3", "/api/doc/a/-1", "/api/thumb/a"] {
+        check(Page.sheet(other) == nil, "\(other) 不是一页")
+    }
+
     let at = MacAddress(host: "studio.local", port: 8848)!
     let own = URL(string: "wbapp://studio.local/?role=ipad")!
     let move = { (text: String, download: Bool) in Page.move(to: URL(string: text)!, download: download, from: own, mac: at) }
@@ -343,6 +350,76 @@ func keptFile() {
     }
 }
 
+/// 两页的 PDF，显示框是整页中间的一块，左下角四分之一宽、一半高是红的；第二页要转 90 度看。
+func cornerPDF() -> Data {
+    let paint = "1 0 0 rg 100 50 50 50 re f 0 0 1 rg 0 0 90 300 re f" // 蓝的在显示框外面，不能露出来
+    let page = "<</Type/Page/Parent 2 0 R/MediaBox[0 0 400 300]/CropBox[100 50 300 150]/Resources<<>>/Contents 5 0 R"
+    let objects = [
+        "<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R 4 0 R]/Count 2>>", "\(page)>>", "\(page)/Rotate 90>>",
+        "<</Length \(paint.utf8.count)>>stream\n\(paint)\nendstream",
+    ]
+    var text = "%PDF-1.7\n", offsets = ""
+    for (i, body) in objects.enumerated() {
+        offsets += String(format: "%010d 00000 n \n", text.utf8.count)
+        text += "\(i + 1) 0 obj\n\(body)\nendobj\n"
+    }
+    let start = text.utf8.count
+    text += "xref\n0 6\n0000000000 65535 f \n\(offsets)trailer\n<</Size 6/Root 1 0 R>>\nstartxref\n\(start)\n%%EOF"
+    return Data(text.utf8)
+}
+
+func pageDrawing() {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("drawing-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: file) }
+    /// 图的宽、高，和几个位置（按宽高的比例，从左上角数）是什么颜色：r 红、w 白、? 别的
+    func look(_ data: Data?, _ spots: [(Double, Double)]) -> String {
+        guard let data = data, let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
+        else { return "没有画出来" }
+        var pixels = [UInt8](repeating: 0, count: image.width * image.height * 4)
+        let context = CGContext(
+            data: &pixels, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        )!
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        context.flush()
+        let colors = spots.map { spot -> String in
+            let at = (Int(spot.1 * Double(image.height)) * image.width + Int(spot.0 * Double(image.width))) * 4
+            let (r, g, b) = (pixels[at], pixels[at + 1], pixels[at + 2])
+            if r > 200, g < 90, b < 90 { return "r" }
+            return r > 240 && g > 240 && b > 240 ? "w" : "?"
+        }
+        return "\(image.width)x\(image.height) \(colors.joined())"
+    }
+    let corners = [(0.1, 0.1), (0.9, 0.1), (0.1, 0.9), (0.9, 0.9)] // 左上、右上、左下、右下
+    do {
+        try cornerPDF().write(to: file)
+        let upright = look(PageDrawing.jpeg(of: file, page: 0, width: 800), corners)
+        check(upright == "800x400 wwrw", "一页只画显示框里的，实际 \(upright)")
+        let turned = look(PageDrawing.jpeg(of: file, page: 1, width: 400), corners)
+        check(turned == "400x800 rwww", "要转的页转好再画，实际 \(turned)")
+        check(PageDrawing.jpeg(of: file, page: 2, width: 400) == nil, "没有的页")
+        try Data("%PDF-1.7 坏的".utf8).write(to: file)
+        check(PageDrawing.jpeg(of: file, page: 0, width: 400) == nil, "坏的原件")
+
+        // 图片做的文档板：透明的地方是白的
+        let context = CGContext(
+            data: nil, width: 40, height: 20, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 10, height: 10))
+        let writer = CGImageDestinationCreateWithURL(file as CFURL, "public.png" as CFString, 1, nil)!
+        CGImageDestinationAddImage(writer, context.makeImage()!, nil)
+        check(CGImageDestinationFinalize(writer), "写测试图片")
+        let picture = look(PageDrawing.jpeg(of: file, page: 0, width: 400), corners)
+        check(picture == "400x200 wwrw", "图片，实际 \(picture)")
+    } catch {
+        check(false, "\(error)")
+    }
+}
+
+pageDrawing()
 macAsleepAtStart()
 portMovedWhileOpen()
 pageAddresses()

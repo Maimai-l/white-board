@@ -629,7 +629,7 @@ Q2 的结论与措施：
 | `/`、`/static/…`、`/inksync/…` | 包里的 `pages/`，编译时由 `ipad/pages.sh` 放入。 |
 | `/_app/unsent` | 这台 Mac 没送到的操作（13.3 节）。 |
 | `/_app/index` | 转给 Mac 的 `/?role=ipad&home=1`，网页从中读出权限（`away.js`）。 |
-| 其余 | 用 `URLSession` 转给 Mac。页图和封面（`/api/doc/…`、`/api/thumb/…`）另存在 `Caches/mac-pages`，Mac 不在时用存着的。 |
+| 其余 | 用 `URLSession` 转给 Mac。页图和封面（`/api/doc/…`、`/api/thumb/…`）另存在 `Caches/mac-pages`，Mac 不在时用存着的；没存过的页用原件自己画（13.6 节）。 |
 
 外壳在 `documentStart` 放入 `window.whiteboardApp = {mac: {host, port, name}}`，网页据此知道自己是外壳带着的（`app-host.js` 的 `appHost`）。
 
@@ -726,13 +726,22 @@ Q2 的结论与措施：
 - 还没提交的反馈（`whiteboard-feedback` 库）。
 - 1.0.x 的库（`whiteboard`）。1.1.0 起的页面第一次打开时会把它迁进 `inksync:`，所以只有在这台 iPad 上从没打开过 1.1.0 或更新版本的白板时才还有。
 
-### 13.6 限制
+### 13.6 Mac 不在时的 PDF
+
+看过的文档板，每一页在 Mac 不在时都清楚，没翻到过的页也一样。外壳存的是原件，不是每一页的图：一份原件通常几 MB，每页存一张清楚的图就要 1 到 2 MB。
+
+- 从 Mac 看到一份文档板的任何一页时，外壳在后台取 `GET /api/doc/{board}/original`，一次一份，优先级比笔迹和页图低（`Originals.swift`）。没取完就断开的，下次看到这份时重新取。
+- 存在 `Application Support/Originals/<主机名>/<白板>`，系统清理空间时不删，也不进 iCloud 备份。一共最多 2 GB，超过时先删最久没看的。
+- Mac 不在时，页图先用 `Caches/mac-pages` 里存着的，没有再用原件画（`PageDrawing.swift`，PDFKit）。显示的范围、方向、批注和表单里填的内容与 Mac 画的相同；没有嵌入的字体由各自的系统替换，字形可能略有不同。
+- 1.3.7 和更早的 Mac 应用没有这个接口，这时只有存过页图的页能看。
+
+### 13.7 限制
 
 - 一台 Mac 一份，按主机名分。Mac 改了名字，没送到的要等再用原来的名字连上才发。
 - 从没在这台 iPad 上打开过的白板，Mac 不在时打不开。
 - 新建、改名、删除、导入、导出要连接 Mac。
 
-### 13.7 检查
+### 13.8 检查
 
 `tests/e2e/test_ipad_away.py` 用假的外壳查网页这一半。真的协议处理器、代连、文件和搬家用 `tools/ipad_offline/check.sh` 在 iOS 模拟器里查。调试构建有两个只供检查用的开关：启动参数 `-shell_no_browse YES` 不找局域网里的 Mac，环境变量 `WB_JS` 在页面打开后跑一段脚本。搬家另有两个环境变量：`WB_STOP_MOVE` 在某一步之后结束 App，`WB_SLOW_MOVE` 让某一步晚回来。
 
@@ -740,7 +749,7 @@ Q2 的结论与措施：
 
 | 部分 | 位置 |
 |---|---|
-| 外壳（第 4 节） | `ipad/Whiteboard/`：`AppDelegate.swift`（窗口、URL scheme、回到前台），`PencilCapture.swift`（4.2、5.1），`ConnectionPlan.swift`（4.1 的每一步怎么走，用例在 `ipad/Tests/`），`ShellViewController.swift`（4.1、4.1.1、4.3、5.2、8.3），`StatusView.swift`（查找、列表、错误页面），`PageHost.swift`、`PageAddress.swift`、`KeptFile.swift`、`OldPages.swift`、`move.js`（第 13 节），`MacDiscovery.swift`（Bonjour 查找、更新检查），`MacAddress.swift`（地址、本机保存、版本比较），`Settings.bundle`（「重新查找 Mac」、版本号、当前 Mac），`Info.plist`；`ipad/project.yml`、`ipad/make_icon.py` |
+| 外壳（第 4 节） | `ipad/Whiteboard/`：`AppDelegate.swift`（窗口、URL scheme、回到前台），`PencilCapture.swift`（4.2、5.1），`ConnectionPlan.swift`（4.1 的每一步怎么走，用例在 `ipad/Tests/`），`ShellViewController.swift`（4.1、4.1.1、4.3、5.2、8.3），`StatusView.swift`（查找、列表、错误页面），`PageHost.swift`、`PageAddress.swift`、`KeptFile.swift`、`Originals.swift`、`PageDrawing.swift`、`OldPages.swift`、`move.js`（第 13 节），`MacDiscovery.swift`（Bonjour 查找、更新检查），`MacAddress.swift`（地址、本机保存、版本比较），`Settings.bundle`（「重新查找 Mac」、版本号、当前 Mac），`Info.plist`；`ipad/project.yml`、`ipad/make_icon.py` |
 | 网页（第 7 节） | `input.js` 的外壳输入部分（输入来源、坐标偏差、估计属性更新、预测），`shell-fallback.js`（0.9.43 版外壳的补救逻辑），`shell.js`（握手），`recorder.js`（7.3），`perf.js`（7.4），`ui.js`（外壳中的笔具盘），`ui-settings.js`（「连接其他设备」面板中的安装页二维码、iPad 上的连接状态和「换一台 Mac」），`exporter.js`（4.1.1） |
 | Mac 端服务（第 8 节） | `whiteboard/ipadshell.py`（`/ipad`、`/ipad/version`、`/ipad/Whiteboard.ipa`），`whiteboard/routes/shell.py` 中的路由，`netinfo.BonjourService`（8.4），`runner.py`，`run.py`（`--no-bonjour`） |
 | 构建（8.1 节） | `.github/workflows/ci.yml` 的 `ipad` 和 `package` 任务；`packaging/whiteboard.spec`；`packaging/smoke_ipad.py`（检查打包后的应用能提供 IPA 和安装页） |
