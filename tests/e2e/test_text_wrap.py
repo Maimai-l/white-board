@@ -389,6 +389,28 @@ def test_bigger_text_at_the_edge_moves_left_until_two_characters_fit(browser, se
     assert right_of_ink(mac, paper(mac, 400, PAGE + 200, 360, 480)) < PAGE - 2
 
 
+WIDER_FONT = """() => {
+  const style = document.createElement("style");
+  style.textContent = '@font-face { font-family: "PingFang SC"; size-adjust: 100.5%; '
+    + 'src: local("WenQuanYi Zen Hei"), local("Noto Sans CJK SC"), local("Liberation Sans"), local("Arial"); }';
+  document.head.append(style);
+  return document.fonts.load('100px "PingFang SC"', "页").then((faces) => faces.length);
+}"""
+
+
+def test_two_characters_fit_at_the_edge_when_the_font_is_a_little_wider_than_its_size(browser, server):
+    """Mac 上的字比字号宽一点点：贴着页边的框还是放得下两个字，不会竖成一个字一行。"""
+    mac = open_mac(browser, server.port)
+    assert mac.evaluate(WIDER_FONT) == 1
+    open_pdf(mac)
+    click_board(mac, PAGE - 3, 380)
+    mac.keyboard.type("页边的字")
+    mac.keyboard.press("Escape")
+    mac.wait_for_selector(SELECTION, state="visible")
+    assert lines(mac) == ["页边", "的字"]
+    assert right_of_ink(mac, paper(mac, 400, PAGE + 200, 360, 480)) < PAGE - 2
+
+
 def test_a_new_colour_does_not_wrap_text_stored_past_the_edge(browser, server):
     """以前写出页面的字只换个颜色：一个字都没改，不重新换行。"""
     mac, other = open_pages(browser, server.port)
