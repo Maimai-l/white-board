@@ -248,6 +248,11 @@ jobs:
           cache-dependency-path: requirements.lock
       - run: python -m pip install --require-hashes -r requirements.lock
       - run: bash packaging/check_window.sh window-check python run.py
+      # 字体只有 Mac 上才是真的：换行、粗体、导出的字和屏幕对不对得上，在这里再跑一遍
+      - run: python -m pip install --require-hashes -r requirements-test.lock && python -m playwright install chromium
+        if: success() || failure()
+      - run: PYTHONPATH=tests:packages/inksync:. python -m pytest -q tests/test_textpdf.py tests/e2e/test_text_wrap.py tests/e2e/test_text_export.py tests/e2e/test_text_emoji.py tests/e2e/test_export_pens_on_screen.py
+        if: success() || failure()
       - uses: actions/upload-artifact@v4
         if: always()
         with:

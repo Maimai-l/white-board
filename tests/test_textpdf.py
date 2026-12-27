@@ -371,13 +371,18 @@ def _cid_keyed_font(path, glyphs):
 def test_a_cid_keyed_font_draws_each_letter_with_its_own_glyph(tmp_path, monkeypatch):
     """Mac 上导出的 PNG 里「Acceleration」只剩几个「A」：苹方是按 CID 编号的 CFF，截子集后 CID 和字形序号对不上，
     pdfium 画错了字（预览里看着是对的）。这里用一份同样编号的字体导出，看每个字画出来的方块宽度对不对。"""
+    font = _cid_keyed_font(tmp_path / "cid.otf", {"A": (36, 100), "c": (70, 300), "e": (72, 600)})
+    face = textpdf.Face(str(font))
+    monkeypatch.setattr(textpdf, "font_chain", lambda: (textpdf.FacePair(face, face),))
+    _check_three_boxes()
+
+
+def _check_three_boxes():
+    """导出「Ace」：三个方块，宽 100、300、600 单位。"""
     from PIL import Image
 
     from whiteboard import inkraster
 
-    font = _cid_keyed_font(tmp_path / "cid.otf", {"A": (36, 100), "c": (70, 300), "e": (72, 600)})
-    face = textpdf.Face(str(font))
-    monkeypatch.setattr(textpdf, "font_chain", lambda: (textpdf.FacePair(face, face),))
     strokes = [text_box(0, "Ace", at=(10, 10), width=900, fs=100, br=[])]
     canvas = Image.new("RGBA", (1000, 200), (255, 255, 255, 255))
     inkraster.paint_strokes(canvas, strokes)
@@ -395,3 +400,25 @@ def test_a_cid_keyed_font_draws_each_letter_with_its_own_glyph(tmp_path, monkeyp
             length = 0
     assert len(runs) == 3, runs
     assert [round(run / 10) for run in runs] == [1, 3, 6], runs  # 方块宽 100、300、600 单位，字号 100
+
+
+def test_a_font_only_the_system_can_draw_is_asked_for_its_outlines(tmp_path, monkeypatch):
+    """macOS 15 起苹方的轮廓只有系统画得出来，导出曾退到冬青黑体，字宽和屏幕上不同。
+    字体文件里只用字符表（里面的宽度是错的），宽度和轮廓都按系统给的。"""
+    font = _cid_keyed_font(tmp_path / "ui.otf", {"A": (36, 900), "c": (70, 900), "e": (72, 900)})
+    face = textpdf.SystemFace(str(font), 0, "PingFangSC-Regular")
+    widths = {
+        face.font.getGlyphID(name): width for name, width in (("cid00036", 100), ("cid00070", 300), ("cid00072", 600))
+    }
+
+    def outline(name, glyph_id):
+        width = widths.get(glyph_id)
+        if width is None:
+            return 500, []
+        corners = [(50, 0), (50 + width, 0), (50 + width, 700), (50, 700)]
+        return width + 100, [("moveTo", (corners[0],)), *(("lineTo", (at,)) for at in corners[1:])]  # 没写明封闭
+
+    monkeypatch.setattr(textpdf, "_system_outline", outline)
+    monkeypatch.setattr(textpdf, "font_chain", lambda: (textpdf.FacePair(face, face),))
+    assert textpdf._advance(face, "e") == 0.7
+    _check_three_boxes()

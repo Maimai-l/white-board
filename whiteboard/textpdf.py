@@ -291,6 +291,96 @@ class Face:
         return self.is_cff or ("glyf" in self.font and "sbix" not in self.font)
 
 
+Outline = List[Tuple[str, Tuple[Tuple[float, float], ...]]]
+
+
+def _mac_outline(name: str, glyph_id: int) -> Tuple[float, Outline]:
+    """系统字体里一个字形的宽度和轮廓，单位是 1/1000 em：``[(moveTo / lineTo / curveTo / closePath, 点)]``。"""
+    import AppKit
+
+    font = AppKit.NSFont.fontWithName_size_(name, 1000)
+    path = AppKit.NSBezierPath.bezierPath()
+    path.moveToPoint_((0, 0))  # 没有当前点时 AppKit 不肯往里加字形
+    path.appendBezierPathWithCGGlyph_inFont_(glyph_id, font)
+    names = {0: "moveTo", 1: "lineTo", 2: "curveTo", 3: "closePath"}
+    out: Outline = []
+    for k in range(path.elementCount()):
+        kind, points = path.elementAtIndex_associatedPoints_(k)
+        points = () if kind == 3 else tuple((point.x, point.y) for point in points)
+        if kind == 0 and out and out[-1][0] == "moveTo":
+            out.pop()  # 上面垫的那个点、连着的两个起点：只留后一个
+        out.append((names[kind], points))
+    if out and out[-1][0] == "moveTo":
+        out.pop()
+    return font.advancementForCGGlyph_(glyph_id).width, out
+
+
+class SystemFace(Face):
+    """轮廓只有系统画得出来的字体：macOS 15 起的苹方（PingFangUI.ttc）用苹果自己的可变字体格式（``hvgl``），
+    fontTools 读得了字符表，读不了轮廓。字形的宽度和轮廓问系统要，用到的字现造一个字体嵌进 PDF。"""
+
+    def __init__(self, path: str, index: int, name: str):
+        super().__init__(path, index)
+        self.name = name
+
+    def __repr__(self) -> str:
+        return f"SystemFace({self.name})"
+
+    @property
+    def is_cff(self) -> bool:
+        return True
+
+    def advance(self, glyph: str) -> int:
+        return round(_system_outline(self.name, self.font.getGlyphID(glyph))[0] * self.upem / 1000)
+
+    def postscript_name(self) -> str:
+        return self.name
+
+    def is_bold(self) -> bool:
+        return "Semibold" in self.name
+
+    def has_outlines(self) -> bool:
+        return True
+
+    def subset(self, chars: str) -> bytes:
+        """只含这些字的字体（CFF）。"""
+        from fontTools.fontBuilder import FontBuilder
+        from fontTools.pens.t2CharStringPen import T2CharStringPen
+
+        cmap = self.cmap
+        used = {code: cmap[code] for code in sorted({ord(ch) for ch in chars}) if code in cmap}
+        order = [".notdef"] + sorted(set(used.values()) - {".notdef"})
+        names = {glyph: f"g{index}" if index else ".notdef" for index, glyph in enumerate(order)}
+        strings, widths = {}, {}
+        for glyph in order:
+            width, outline = _system_outline(self.name, self.font.getGlyphID(glyph))
+            pen = T2CharStringPen(round(width), None)
+            for index, (kind, points) in enumerate(outline):
+                getattr(pen, kind)(*points)
+                if kind != "closePath" and (index + 1 == len(outline) or outline[index + 1][0] == "moveTo"):
+                    pen.closePath()  # 字形都是封闭的，没写明的这里补上
+            strings[names[glyph]] = pen.getCharString()
+            widths[names[glyph]] = (round(width), 0)
+        ascent, descent = (round(value * 1000) for value in self.metrics())
+        builder = FontBuilder(1000, isTTF=False)
+        builder.setupGlyphOrder([names[glyph] for glyph in order])
+        builder.setupCharacterMap({code: names[glyph] for code, glyph in used.items()})
+        builder.setupCFF(self.name, {"FullName": self.name}, strings, {})
+        builder.setupHorizontalMetrics(widths)
+        builder.setupHorizontalHeader(ascent=ascent, descent=-descent)
+        builder.setupNameTable({"familyName": self.name, "styleName": "Regular", "psName": self.name})
+        builder.setupOS2(sCapHeight=round(getattr(self.font["OS/2"], "sCapHeight", 0) * 1000 / self.upem))
+        builder.setupPost()
+        buffer = io.BytesIO()
+        builder.save(buffer)
+        return buffer.getvalue()
+
+
+@lru_cache(maxsize=4096)
+def _system_outline(name: str, glyph_id: int) -> Tuple[float, Outline]:
+    return _mac_outline(name, glyph_id)
+
+
 class FacePair(NamedTuple):
     regular: Face
     bold: Optional[Face]  # None：没有粗体字形，用描边加粗
@@ -314,8 +404,39 @@ def _pick(faces: Sequence[Face], family: str, styles: Sequence[str]) -> Optional
     return None
 
 
+def _system_face(name: str, family: str) -> Optional[SystemFace]:
+    """按名字问系统要一个字体。没有这个字体，或者它的文件里没有 ``family`` 的字符表时是 None。"""
+    import AppKit
+
+    font = AppKit.NSFont.fontWithName_size_(name, 16)
+    if font is None or str(font.fontName()) != name:
+        return None
+    url = _core_text()["CTFontCopyAttribute"](font, "NSCTFontFileURLAttribute")
+    if url is None:
+        return None
+    path = str(url.path())
+    # 一个文件里有简体、繁体、香港几套，同一个字用的字形不同，要拿对那一套的字符表
+    for face in _ttc_faces(path):
+        if face.family().lstrip(".") == family or face.postscript_name().lstrip(".").startswith(
+            family.replace(" ", "")
+        ):
+            return SystemFace(path, face.index, name)
+    log.warning("textpdf._system_face：%s 里没有 %s", path, family)
+    return None
+
+
+def _system_pingfang() -> List[FacePair]:
+    """macOS 15 起的苹方：文件换了地方和格式，只能通过系统用。"""
+    try:
+        regular = _system_face("PingFangSC-Regular", "PingFang SC")
+        return [FacePair(regular, _system_face("PingFangSC-Semibold", "PingFang SC"))] if regular else []
+    except Exception as exc:  # noqa: BLE001 - 问不到就用下面的字体，不能让整份导出失败
+        log.warning("textpdf._system_pingfang：问系统要苹方失败：%s", exc)
+        return []
+
+
 def _mac_chain() -> List[FacePair]:
-    """Mac：苹方（系统字体新的版本放在 AssetsV2 里），没有就用冬青黑体、华文黑体。"""
+    """Mac：苹方（系统字体新的版本放在 AssetsV2 里，macOS 15 起要问系统），没有就用冬青黑体、华文黑体。"""
     candidates = [
         ("PingFang SC", ["/System/Library/Fonts/PingFang.ttc"]),
         (
@@ -326,6 +447,10 @@ def _mac_chain() -> List[FacePair]:
         ("Heiti SC", ["/System/Library/Fonts/STHeiti Medium.ttc", "/System/Library/Fonts/STHeiti Light.ttc"]),
     ]
     for family, paths in candidates:
+        if family != "PingFang SC":
+            chain = _system_pingfang()
+            if chain:
+                return chain
         for path in paths:
             if not os.path.exists(path):
                 continue
@@ -640,6 +765,9 @@ def _subset(face: Face, chars: str) -> Tuple[bytes, Any]:
         "CPAL",
         "DSIG",
     ]
+    if isinstance(face, SystemFace):
+        data = face.subset(chars)
+        return data, TTFont(io.BytesIO(data))
     font = TTFont(face.path, fontNumber=face.index)
     subsetter = subset.Subsetter(options)
     subsetter.populate(unicodes=sorted({ord(c) for c in chars}))

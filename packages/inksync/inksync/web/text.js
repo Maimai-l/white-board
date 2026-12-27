@@ -20,6 +20,7 @@ export const PAD_X = 0.4; // 框内左右留白 = 字号 × 0.4
 export const PAD_Y = 0.3; // 框内上下留白 = 字号 × 0.3
 export const BOLD_WEIGHT = 600;
 const MEASURE_SIZE = 100; // 量换行时统一放大到 100px 量，避开浏览器的最小字号和取整
+const TRACKED = 50; // 量字距时排几个字：字多了，浏览器的取整摊得开
 
 export function isText(stroke) {
   return !!stroke && stroke.tool === TEXT_TOOL;
@@ -213,6 +214,29 @@ export function baselineRatio(bold = false) {
   return ratio;
 }
 
+const trackingCache = new Map();
+/**
+ * 编辑器里的字距（em）。macOS 15 起的苹方字号越小、字距越松（16 号的字宽 2%），而换行是按 MEASURE_SIZE 量的：
+ * 不把多出来的收回去，打字时换行的地方就和存下来、画出来的不一样。别的字体各个字号一样宽，是 0。
+ */
+export function trackingAt(fs) {
+  if (!trackingCache.has(fs)) {
+    if (!canMeasure()) return 0;
+    const el = measurer();
+    const wide = (size) => {
+      el.style.fontSize = `${size}px`;
+      return el.getBoundingClientRect().width / size;
+    };
+    el.style.width = "max-content";
+    el.textContent = "国".repeat(TRACKED);
+    const looser = (wide(fs) - wide(MEASURE_SIZE)) / TRACKED;
+    el.style.fontSize = `${MEASURE_SIZE}px`;
+    el.textContent = "";
+    trackingCache.set(fs, Math.abs(looser) < 0.001 ? 0 : -looser); // 差不到千分之一的是取整
+  }
+  return trackingCache.get(fs);
+}
+
 /** 在画布上画字。ctx 已经是世界坐标。 */
 export function drawText(ctx, stroke) {
   const text = stroke.x || "";
@@ -220,19 +244,23 @@ export function drawText(ctx, stroke) {
   const layout = textLayout(stroke);
   const frame = textFrame(stroke);
   const { fs, padX } = layout;
+  const zoom = fs / MEASURE_SIZE; // 和量换行时用同一个字号，再缩放：字距随字号变的字体（trackingAt）也一样宽
   ctx.save();
   ctx.fillStyle = stroke.color || "#1b1b1f";
   ctx.textBaseline = "alphabetic";
   ctx.textAlign = "left";
   layout.lines.forEach((line, row) => {
-    let x = frame.x0 + padX;
-    const y = frame.y0 + baselineAt(stroke, row);
+    ctx.save();
+    ctx.translate(frame.x0 + padX, frame.y0 + baselineAt(stroke, row));
+    ctx.scale(zoom, zoom);
+    let x = 0;
     for (const run of runsOf(stroke, line.start, line.end, layout.bold)) {
       const piece = text.slice(run.start, run.end);
-      ctx.font = fontFor(fs, run.bold);
-      ctx.fillText(piece, x, y);
+      ctx.font = fontFor(MEASURE_SIZE, run.bold);
+      ctx.fillText(piece, x, 0);
       x += ctx.measureText(piece).width;
     }
+    ctx.restore();
   });
   ctx.restore();
 }

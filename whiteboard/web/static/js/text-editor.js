@@ -5,7 +5,7 @@
 //   * text-lines.js 的 LineEditor：触摸设备上写答题横线用，每条线一个输入框，随手写落在哪条线就进哪条线。
 
 import { el } from "/inksync/util.js";
-import { BOLD_WEIGHT, PAD_X, PAD_Y, TEXT_FONT, fillRuns, rowHeight, textFrame, wellFormed } from "/inksync/text.js";
+import { BOLD_WEIGHT, PAD_X, PAD_Y, TEXT_FONT, fillRuns, rowHeight, textFrame, trackingAt, wellFormed } from "/inksync/text.js";
 
 /**
  * 编辑器里最后一个看得见的节点（跳过空的文字和零宽字符），不管套在几层 span、b 里面。
@@ -309,6 +309,7 @@ export class BoxEditor {
     style.whiteSpace = stroke.aw ? "pre" : "pre-wrap";
     style.minHeight = auto ? "" : `${frame.y1 - frame.y0}px`;
     style.fontSize = `${fs}px`;
+    style.letterSpacing = `${trackingAt(fs)}em`;
     style.lineHeight = `${rowHeight(stroke)}px`;
     style.padding = `${fs * PAD_Y}px ${fs * PAD_X}px`;
     style.color = stroke.color;
