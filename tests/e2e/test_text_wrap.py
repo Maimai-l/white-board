@@ -411,14 +411,18 @@ def test_two_characters_fit_at_the_edge_when_the_font_is_a_little_wider_than_its
     assert right_of_ink(mac, paper(mac, 400, PAGE + 200, 360, 480)) < PAGE - 2
 
 
+@pytest.mark.webkit
+@pytest.mark.parametrize("bold", [False, True])
 @pytest.mark.parametrize("fs", [11, 16])
-def test_small_text_breaks_in_the_same_place_while_it_is_edited(browser, server, fs):
+def test_small_text_breaks_in_the_same_place_while_it_is_edited(browser, server, fs, bold):
     """刚好写满两行的小字：点进去改的时候还是两行，一样宽。macOS 15 起的苹方字号小字距就松，曾经一进去就变成三行。"""
     mac = open_mac(browser, server.port)
     open_pdf(mac)
     row = 30
     p = [60, 370, 0, 60 + (row * 1.008 + 0.8) * fs, 370 + 3.4 * fs, 0]
     box = {"id": "full", "tool": "text", "color": "#1b1b1f", "w": 1, "p": p, "x": "国" * row * 2, "fs": fs, "br": [row]}
+    if bold:
+        box["b"] = [0, row * 2]
     mac.evaluate("(box) => __t.addStrokes([box])", box)
     mac.wait_for_function("() => __t.texts().length === 1")
     look(mac)
@@ -427,7 +431,7 @@ def test_small_text_breaks_in_the_same_place_while_it_is_edited(browser, server,
     assert drawn == pytest.approx(60 + (row + 0.4) * fs, abs=0.2 * fs)
     mac.mouse.dblclick(*to_window(mac, 60 + 5 * fs, 370 + fs))
     mac.wait_for_selector(EDITOR, state="visible")
-    mac.keyboard.type("国")  # 改了才重新换行
+    mac.keyboard.type("国")  # 多一个字就放不下
     assert rows(mac, around(mac)) == 3
     mac.keyboard.press("Backspace")
     assert rows(mac, around(mac)) == 2

@@ -310,6 +310,7 @@ export class BoxEditor {
     style.minHeight = auto ? "" : `${frame.y1 - frame.y0}px`;
     style.fontSize = `${fs}px`;
     style.letterSpacing = `${trackingAt(fs)}em`;
+    style.setProperty("--bold-spacing", `${trackingAt(fs, true)}em`);
     style.lineHeight = `${rowHeight(stroke)}px`;
     style.padding = `${fs * PAD_Y}px ${fs * PAD_X}px`;
     style.color = stroke.color;

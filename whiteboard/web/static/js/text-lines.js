@@ -272,6 +272,7 @@ export class LineEditor {
     style.width = `${frame.x1 - frame.x0}px`;
     style.fontSize = `${fs}px`;
     style.letterSpacing = `${trackingAt(fs)}em`;
+    style.setProperty("--bold-spacing", `${trackingAt(fs, true)}em`);
     style.lineHeight = `${rowHeight(stroke)}px`;
     style.padding = `${fs * PAD_Y}px 0`;
     style.color = stroke.color;

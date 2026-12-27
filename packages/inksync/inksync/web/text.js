@@ -218,9 +218,11 @@ const trackingCache = new Map();
 /**
  * 编辑器里的字距（em）。macOS 15 起的苹方字号越小、字距越松（16 号的字宽 2%），而换行是按 MEASURE_SIZE 量的：
  * 不把多出来的收回去，打字时换行的地方就和存下来、画出来的不一样。别的字体各个字号一样宽，是 0。
+ * 粗体单独量：Mac 应用的窗口（WebKit）里只有粗体的字距会变，Chrome 里两种都变。
  */
-export function trackingAt(fs) {
-  if (!trackingCache.has(fs)) {
+export function trackingAt(fs, bold = false) {
+  const key = `${fs}/${bold}`;
+  if (!trackingCache.has(key)) {
     if (!canMeasure()) return 0;
     const el = measurer();
     const wide = (size) => {
@@ -228,13 +230,14 @@ export function trackingAt(fs) {
       return el.getBoundingClientRect().width / size;
     };
     el.style.width = "max-content";
-    el.textContent = "国".repeat(TRACKED);
+    const text = "国".repeat(TRACKED);
+    fillRuns(el, { x: text, b: bold ? [0, TRACKED] : [] });
     const looser = (wide(fs) - wide(MEASURE_SIZE)) / TRACKED;
     el.style.fontSize = `${MEASURE_SIZE}px`;
     el.textContent = "";
-    trackingCache.set(fs, Math.abs(looser) < 0.001 ? 0 : -looser); // 差不到千分之一的是取整
+    trackingCache.set(key, Math.abs(looser) < 0.001 ? 0 : -looser); // 差不到千分之一的是取整
   }
-  return trackingCache.get(fs);
+  return trackingCache.get(key);
 }
 
 /** 在画布上画字。ctx 已经是世界坐标。 */

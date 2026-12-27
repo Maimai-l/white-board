@@ -9,7 +9,7 @@
   测试里用 fontTools 现造一份（test_textpdf 的 `_cid_keyed_font`）。只在 Linux 上测过的导出，要在测试 Mac 上再跑一遍。
 - **macOS 15 起苹方换了地方和格式**：在 `FontServices.framework` 里的 `PingFangUI.ttc`，轮廓是苹果自己的 `hvgl`，fontTools 读不了。
   导出曾悄悄退到冬青黑体（A 宽 0.75，苹方 0.66）。现在轮廓问 AppKit 要，现造一个 CFF 嵌进去（`textpdf.SystemFace`）。测试 Mac 是 14.5，碰不到。
-- **macOS 15 起苹方小字号的字距更松**：16 号宽 2%，11 号宽 2.2%，100 号 0.4%。量换行、画、编辑都要折成同一个字号（`text.js` 的 `trackingAt`）。
+- **macOS 15 起苹方小字号的字距更松**：16 号宽 2%，11 号宽 2.2%，100 号 0.4%。Mac 应用的窗口里只有粗体这样，Chrome 里两种都是。量换行、画、编辑都要折成同一个字号（`text.js` 的 `trackingAt`）。
 - **字体的问题只有 Mac 上看得到**：CI 的 `window` job 在 macOS 26 上再跑一遍文字和导出的测试。
 - **苹方里没有韩文，也没有 ⇒ ⊂ ✓ ℝ 这些符号**：屏幕上由系统换别的字体画，导出要问系统（CoreText 的
   `CTFontCreateForString`，和 WebKit 同一个接口）才对得上。哪个字体都没有的字系统给 LastResort（画方框），要排除。
