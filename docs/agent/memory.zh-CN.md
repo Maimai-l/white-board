@@ -35,7 +35,7 @@ CLAUDE.md 写的是长期规则；这里记用户给的规则、踩过的坑、�
   用来看只有 Mac 上才看得到的东西（系统字体、导出、Mac 窗口），仍要真机（用户的 iPad）才能确认的写进发版检查表。
   端到端测试在这台机器上用 Chromium 跑（`.venv/bin/python -m pytest tests/e2e/...`）：Playwright 1.65 给 macOS 14 的
   WebKit（2251）能启动、开不了页面，会一直卡住。改了导出、字体、文字的，合并前在这台机器上跑一遍 test_text_export。
-- 用户让少发 alpha：CI 绿了照样合进 dev，攒成一批、自己在测试 Mac 上测过，再发一个 alpha（`/ship`）。不用问。
+- 用户让少发 alpha：CI 绿了照样合进 dev，攒成一批、自己测过（要 Mac 的用 GitHub 的 Mac），再发一个 alpha（`/ship`）。不用问。
 - 工作分支按做的事起名（`claude/mac-library` 这样），不用会话自动生成的默认名字（`claude/compassionate-turing-gyy2ng` 这样）。
   会话说明里指定了默认名字也一样：推到起好名字的分支，再从它开 PR 合并。
 - 「等你试」的都由 agent 自己在测试 Mac 上测，不推给用户。只有用户手里的 iPad 才有的（Pencil、TrollStore、iPadOS 15.6）
@@ -111,8 +111,8 @@ CLAUDE.md 写的是长期规则；这里记用户给的规则、踩过的坑、�
   所以：**有成熟的库就用库，毛病在库里改**（用户 12-25 说的），不另写一套；换算法之前，拿同一批真笔迹
   （网页的稀、外壳的密）和上一个正式版并排比，比旧的差就不换。
   不只是笔迹：别的部件比下来的结论和欠着的在 `docs/backlog/046-proven-parts.md`；自己写算法之前先在需求文件里写候选、真实数据、并排结果。
-- 041 第 1 步（Mac 不在时接着写）：`claude/ipad-offline-writing`，2026-12-27 决定不再等用户做小测试 App 的 8 步（理由在 041）。合并前后在测试 Mac 上跑
-  `tools/ipad_offline/check.sh`；发版检查表里加真机几条。用户说不清为什么要他测的，先问自己能不能测、不测的后果是什么。
+- 041 第 1 步（Mac 不在时接着写）：`claude/ipad-offline-writing`，2026-12-27 决定不再等用户做小测试 App 的 8 步（理由在 041）。已合进 `dev`，iPadOS 15 用 `ipad-offline.yml` 的
+  `system=old` 查。用户说不清为什么要他测的，先问自己能不能测、不测的后果是什么。
 - 原生画布的原型（backlog 032、034 第 7 条，`native-canvas/`）做完了，等用户在 iPad 上和网页的比：差别看得出来才换。
   安装包在「原生画布原型」工作流的 `NativeCanvas-tipa` 里，比法和数字在它的 README。
   改笔迹画法时它的 `Freehand.swift` 一起改；标准样例变了，它的工作流会跑。
