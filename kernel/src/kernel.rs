@@ -80,17 +80,18 @@ pub struct Kernel {
     _lock: File,
 }
 
-/// 打开的白板现在的样子，写成 JSON：`{"meta", "strokes", "seq", "epoch", "locked"}`。
+/// 打开的白板现在的样子，写成 JSON：`{"meta", "strokes", "seq", "epoch", "layout", "locked"}`。
 struct Snapshot<'a>(&'a Board);
 
 impl Serialize for Snapshot<'_> {
     fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
-        let mut map = to.serialize_map(Some(5))?;
+        let mut map = to.serialize_map(Some(6))?;
         map.serialize_entry("meta", &self.0.shown_meta())?;
         map.serialize_entry("strokes", &self.0.shown().into_iter().map(|item| self.0.wire(item)).collect::<Vec<_>>())?;
         map.serialize_entry("seq", &self.0.seq)?;
         map.serialize_entry("epoch", &*self.0.epoch)?;
+        map.serialize_entry("layout", &self.0.layout().map_or_else(String::new, |layout| layout.name()))?;
         map.serialize_entry("locked", &Value::Null)?;
         map.end()
     }
@@ -237,7 +238,11 @@ impl Kernel {
         let (Ok(op), Ok(before)) = (parse_json(op), before) else {
             return Receipt::Rejected { seq, reason: "invalid" };
         };
+        let epoch = slot.board.epoch.clone();
         let receipt = slot.board.apply(cid, &op, &before, clock, (self.now)());
+        if slot.board.epoch != epoch {
+            state.events.push(Event::Reset(id.into()));
+        }
         let done = slot.board.recent(seq).cloned();
         state.events.extend(done.map(|op| Event::Changed(id.into(), op)));
         receipt

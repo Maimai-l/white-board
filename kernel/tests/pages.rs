@@ -5,10 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use common::{add, content, remove, stroke, sync, text, update, with, Device};
 use serde_json::{json, Value};
-use whiteboard_kernel::board::Board;
+use whiteboard_kernel::board::{Board, Receipt};
 use whiteboard_kernel::clock::{Clock, Stamp};
 use whiteboard_kernel::disk;
 use whiteboard_kernel::meta::Meta;
+use whiteboard_kernel::pages::Spot;
 use whiteboard_kernel::wbz;
 
 const TALL: f64 = 841.89;
@@ -122,6 +123,79 @@ fn writing_on_a_page_someone_else_deleted_brings_it_back() {
     assert_eq!(sources(&b), json!([0, 1]));
 }
 
+/// 照 `layout` 这份版面写的一条操作。
+fn on(layout: &str, op: Value) -> Value {
+    with(op, json!({"layout": layout}))
+}
+
+fn layout(device: &Device) -> String {
+    device.snapshot()["layout"].as_str().unwrap().into()
+}
+
+/// 断线的网页不知道插过页：它写的、挪的、擦的、改的字，都还在它看到的那一页的那个地方。
+#[test]
+fn what_a_page_wrote_before_it_heard_of_a_new_page_stays_on_its_page() {
+    let mut a = device(2, 1000);
+    let words = with(text("t", "旧"), json!({"p": [50.0, STEP + 300.0, 0.0, 250.0, STEP + 340.0, 0.0]}));
+    a.did(add(&[at("moved", 100.0), at("rubbed", STEP + 100.0), words.clone()]));
+    let old = layout(&a);
+    turn(&mut a, "insert-before", 0).unwrap();
+    turn(&mut a, "insert-after", 1).unwrap();
+    assert_eq!(sources(&a), json!([null, 0, null, 1]));
+    a.did(on(&old, add(&[at("new", STEP + 200.0)])));
+    a.did(on(&old, update(&[at("moved", STEP + 500.0)])));
+    assert!(near(top(&a, "new"), 3.0 * STEP + 200.0) && near(top(&a, "moved"), 3.0 * STEP + 500.0));
+
+    let mask = json!([[6.0, 40.0, STEP + 104.0, 70.0, STEP + 104.0]]);
+    let receipt = a.apply(on(&old, json!({"op": "mask", "masks": [{"id": "rubbed", "m": mask}]})));
+    let Receipt::Applied { op, .. } = receipt else { panic!("{receipt:?}") };
+    let told: Value = serde_json::from_str(&op).unwrap();
+    for rubbed in [&told["masks"][0]["m"], &a.shown("rubbed").unwrap()["m"]] {
+        assert!(near(rubbed[0][2].as_f64().unwrap(), 3.0 * STEP + 104.0), "{rubbed}");
+    }
+
+    // 别人挪过这个框，断线的那台只改了字：两样都在
+    let seen = a.shown("t").unwrap();
+    a.did(update(&[with(seen, json!({"p": [50.0, 60.0, 0.0, 250.0, 100.0, 0.0]}))]));
+    let typed = on(&old, update(&[with(words.clone(), json!({"x": "旧的新字"}))]));
+    a.now += 1;
+    a.board.apply("", &typed, &json!({"t": words}), &mut a.clock, a.now);
+    assert_eq!((a.words("t"), top(&a, "t")), ("旧的新字".into(), 60.0));
+
+    // 名字认不出：照现在的版面收下
+    a.did(on("0123456789", add(&[at("odd", 30.0)]))).did(on("01234567", add(&[at("lost", 40.0)])));
+    assert!(near(top(&a, "odd"), 30.0) && near(top(&a, "lost"), 40.0));
+}
+
+/// 断线的网页写在别人已经删掉的一页上：页回来，和两台设备之间一样。网页要重取整块。
+#[test]
+fn a_page_deleted_in_the_meantime_comes_back_when_written_on() {
+    let mut a = device(2, 1000);
+    turn(&mut a, "insert-after", 0).unwrap();
+    a.did(add(&[at("gone", STEP + 10.0), at("below", 2.0 * STEP + 10.0)]));
+    let (old, stale) = (layout(&a), a.shown("gone").unwrap());
+    turn(&mut a, "delete", 1).unwrap();
+    // 只是擦、只是删，不算写
+    let epoch = a.board.epoch.clone();
+    a.apply(on(&old, remove("gone")));
+    a.apply(on(&old, json!({"op": "mask", "masks": [{"id": "gone", "m": [[6.0, 40.0, STEP, 70.0, STEP]]}]})));
+    assert!(sources(&a) == json!([0, 1]) && a.board.epoch == epoch);
+    a.did(on(&old, add(&[at("new", STEP + 40.0)])));
+    assert!(sources(&a) == json!([0, null, 1]) && a.board.epoch != epoch && layout(&a) == old);
+    assert!(near(top(&a, "new"), STEP + 40.0) && near(top(&a, "below"), 2.0 * STEP + 10.0));
+    assert!(a.shown("gone").is_none());
+    a.restart(9);
+    assert_eq!(sources(&a), json!([0, null, 1]));
+
+    // 擦掉以后页又删了，再撤销：照现在的版面，落在接替它的那一页，页不回来
+    a.did(remove("new"));
+    turn(&mut a, "delete", 1).unwrap();
+    a.did(json!({"op": "restore", "strokes": [stale]}));
+    assert_eq!((sources(&a), top(&a, "gone")), (json!([0, 1]), stale["p"][1].as_f64().unwrap()));
+    a.restart(10);
+    assert_eq!(sources(&a), json!([0, 1]));
+}
+
 #[test]
 fn a_page_after_a_deleted_page_stays_where_it_was() {
     let (mut a, mut b) = pair();
@@ -215,7 +289,7 @@ fn replacing_the_whole_board_can_add_and_drop_pages() {
     sync(&mut a, &mut b);
 }
 
-/// 乱来：几台随便插页、删页、写、挪、擦、同步、重开。最后每一笔没擦过的都在，而且还在它那一页的老地方。
+/// 乱来：几台随便插页、删页、写、挪、擦、同步、重开，写的时候看到的可能还是以前的版面。最后每一笔没擦过的都在，而且还在它那一页的老地方。
 #[test]
 fn ink_stays_on_its_page_whatever_happens() {
     let rounds: u64 = std::env::var("WB_KERNEL_ROUNDS").ok().and_then(|one| one.parse().ok()).unwrap_or(1000) / 4;
@@ -234,26 +308,33 @@ fn round(seed: u64) {
     // 每一笔最后写在哪一页的哪里；同一笔只由一台挪，免得要在这里再写一遍谁后谁先
     let mut wrote: BTreeMap<String, (String, f64)> = BTreeMap::new();
     let mut erased = BTreeSet::new();
+    // 每台的网页看到的版面，不一定跟得上
+    let seen = |device: &Device| (layout(device), device.board.layout().unwrap().spots.clone());
+    let mut views: Vec<(String, Vec<Spot>)> = all.iter().map(seen).collect();
     for step in 0..10 + below(50) {
         let who = below(3);
         let device = &mut all[who];
         device.now += 1 + below(5) as u64;
-        let spots = device.board.layout().unwrap().spots.clone();
+        let what = below(10);
+        if what > 3 || below(2) == 0 {
+            views[who] = seen(device);
+        }
+        let (name, spots) = &views[who];
         let which = below(spots.len());
         let (spot, inside) = (&spots[which], 20.0 + below(700) as f64);
-        match below(10) {
+        match what {
             0..=2 => {
                 let id = format!("s{who}-{step}");
-                device.did(add(&[at(&id, ((spot.y + inside) * 8.0).round() / 8.0)]));
+                device.did(on(name, add(&[at(&id, ((spot.y + inside) * 8.0).round() / 8.0)])));
                 wrote.insert(id, (spot.id.to_string(), inside));
             }
             3 => {
                 let mine = wrote.keys().filter(|id| id.starts_with(&format!("s{who}-")) && device.shown(id).is_some());
                 let Some(id) = mine.last().cloned() else { continue };
-                if near(top(device, &id), spot.y + inside) {
+                if wrote[&id] == (spot.id.to_string(), inside) {
                     continue;
                 }
-                device.did(update(&[at(&id, ((spot.y + inside) * 8.0).round() / 8.0)]));
+                device.did(on(name, update(&[at(&id, ((spot.y + inside) * 8.0).round() / 8.0)])));
                 wrote.insert(id, (spot.id.to_string(), inside));
             }
             4 => {

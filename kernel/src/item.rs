@@ -476,7 +476,8 @@ impl Draft {
     /// 归到页上。和 `like` 在同一个地方的留在它那一页，不然没挪过的也会变成挪过。
     pub fn placed(self, layout: Option<&Layout>, like: Option<&Draft>) -> Option<Draft> {
         let Some(layout) = layout else { return Some(self) };
-        if let Some(like) = like {
+        // 那一页不在这份版面上：写的人看到的它在别处，位置一样只是凑巧
+        if let Some(like) = like.filter(|like| layout.has(like.page())) {
             let kept = self.clone().onto(like.page(), layout.shift(like.page()))?;
             if kept.same_spot(like) {
                 return Some(kept);

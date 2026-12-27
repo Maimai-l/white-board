@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use crate::clock::Stamp;
 use crate::meta::cents;
 use crate::points::QUANT;
+use crate::wire::crc;
 
 const GAP: f64 = 24.0;
 /// 再多就不能插入了，和 models.MAX_DOC_PAGES 一样。合并时两边加起来超过了照样都留。
@@ -20,6 +21,11 @@ type Size = (f64, f64);
 /// 插入的一页接在哪一页后面：空的是最前面，`@3` 是原件的第 4 页（从 0 起），其他是插入的那一页的编号。
 pub fn original(index: usize) -> Box<str> {
     format!("@{index}").into()
+}
+
+/// 插入的一页在版面的名字里怎么写。
+pub fn tag(id: &str) -> String {
+    format!("{:08x}", crc(id.as_bytes()))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -99,6 +105,16 @@ impl Layout {
         let spots: Vec<Spot> = order.into_iter().map(place).collect();
         let places = spots.iter().enumerate().map(|(index, spot)| (spot.id.clone(), index)).collect();
         Layout { spots, places }
+    }
+
+    pub fn has(&self, page: &str) -> bool {
+        self.places.contains_key(page)
+    }
+
+    /// 这份版面的名字：看得见的有哪几张插入的页，每张 8 个字符。原件的页总在，插入的删了也还记着，
+    /// 所以照名字就能重新排出来（[`tag`]），不用另外存以前的版面。
+    pub fn name(&self) -> String {
+        self.spots.iter().filter(|spot| spot.base.is_none()).map(|spot| tag(&spot.id)).collect()
     }
 
     /// 这一页的位置。还没收到的页上的笔迹先跟着最后一页。

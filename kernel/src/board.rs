@@ -7,11 +7,12 @@ use serde::{Serialize, Serializer};
 use serde_json::{json, Value};
 
 use crate::clock::{Clock, Have, Num, Stamp};
-use crate::item::{is_id, mask, slide, Body, Draft, Item, PageBody, Tag, Wire};
+use crate::item::{is_id, mask, slide, Body, Chains, Draft, Item, PageBody, Tag, Wire};
 use crate::meta::Meta;
 use crate::pages::{self, Added, Layout};
 use crate::things::{completed, slid, Rest};
 use crate::wire::Changes;
+use crate::words::fingerprint;
 
 /// 给断线的网页补发用的历史：最多这么多条、这么多字节，再旧的让它重取整块
 const HISTORY: usize = 4000;
@@ -101,6 +102,10 @@ pub struct Merged {
     pub reset: bool,
 }
 
+fn plain(chains: &Chains) -> Vec<Vec<f64>> {
+    chains.iter().map(|one| one.iter().map(|n| n.0).collect()).collect()
+}
+
 struct Op<'a, T: Serialize>(&'a str, Option<(&'a str, T)>, u64);
 
 impl<T: Serialize> Serialize for Op<'_, T> {
@@ -167,37 +172,53 @@ impl Board {
     ///
     /// 删掉的一页上，有删的人没见过的改动：页还在，写的也在。
     fn arrange(&mut self) -> bool {
-        let Some(base) = pages::base(&self.meta.json(&self.id)) else {
-            return self.layout.take().is_some();
-        };
-        let all: Vec<_> = self.items.values().filter(|item| item.is_page()).collect();
-        let gone: HashMap<&str, &Item> =
-            all.iter().filter(|page| !page.alive()).map(|page| (&*page.id, &***page)).collect();
+        let pages = self.items.values().filter(|item| item.is_page() && !item.alive());
+        let gone: HashMap<&str, &Item> = pages.map(|page| (&*page.id, &**page)).collect();
         let mut back = HashSet::new();
         for item in self.items.values().filter(|item| !gone.is_empty() && !item.is_page()) {
             if gone.get(item.on()).is_some_and(|page| item.alive() || !page.seen.covers(&item.edits)) {
                 back.insert(item.on());
             }
         }
-        let added = all.iter().filter_map(|item| {
-            let Body::Page(page) = &item.body else { return None };
-            Some(Added {
-                id: &item.id,
-                after: &page.value.after,
-                size: (page.value.width.0, page.value.height.0),
-                at: page.at,
-                visible: item.alive() || back.contains(&*item.id),
-            })
-        });
-        let layout = Some(Layout::new(&base, added.collect()));
+        let layout = self.laid_out(|page| page.alive() || back.contains(&*page.id));
         let changed = self.layout != layout;
         self.unsaved.pages |= changed; // 文件头里的元数据带着所有的页
         self.layout = layout;
         changed
     }
 
+    /// 看得见的插入页是这几张时的版面；不是文档板返回 None。
+    fn laid_out(&self, visible: impl Fn(&Item) -> bool) -> Option<Layout> {
+        let base = pages::base(&self.meta.json(&self.id))?;
+        let added = self.items.values().filter_map(|item| {
+            let Body::Page(page) = &item.body else { return None };
+            Some(Added {
+                id: &item.id,
+                after: &page.value.after,
+                size: (page.value.width.0, page.value.height.0),
+                at: page.at,
+                visible: visible(item),
+            })
+        });
+        Some(Layout::new(&base, added.collect()))
+    }
+
     pub fn layout(&self) -> Option<&Layout> {
         self.layout.as_ref()
+    }
+
+    /// 网页是照 `name` 这份以前的版面写的（[`Layout::name`]）。就是现在这份、或者认不出，返回 None。
+    fn old_layout(&self, name: &str) -> Option<Layout> {
+        if self.layout.as_ref()?.name() == name {
+            return None;
+        }
+        let tags = name.as_bytes().chunks(8).map(std::str::from_utf8).collect::<Result<HashSet<_>, _>>().ok()?;
+        let old = self.laid_out(|page| tags.contains(&*pages::tag(&page.id)))?;
+        if old.name() != name {
+            eprintln!("old_layout：{} 上没有 {name} 这份版面，照现在的收下", self.id);
+            return None;
+        }
+        Some(old)
     }
 
     /// 它那一页的位置。
@@ -388,6 +409,9 @@ impl Board {
     /// 一条操作：整条接受或整条拒绝；同一个 `cid` 只生效一次。
     ///
     /// `before`：网页改之前看到的那几笔 `{编号: 整笔}`。和现在的不一样，就是别人在它不知道的时候改过。
+    /// 操作里的 `layout` 是网页照着写的那份版面的名字（快照里给的）。之后别人插过页、删过页的，照旧版面认出写在
+    /// 哪一页的哪里，不会落到别的页上；那一页已经删了的，页回来。
+    ///
     /// 一条操作可能记成两条（改了几笔，又有几笔从删除里回来），回执里是后一条。
     pub fn apply(&mut self, cid: &str, op: &Value, before: &Value, clock: &mut Clock, now_ms: u64) -> Receipt {
         let seq = self.seq;
@@ -395,9 +419,15 @@ impl Board {
             return Receipt::Unchanged { seq };
         }
         let at = clock.tick(now_ms);
-        match self.perform(op, before, at, now_ms as f64 / 1000.0) {
+        let old = op.get("layout").and_then(Value::as_str).and_then(|name| self.old_layout(name));
+        match self.perform(op, before, old.as_ref(), at, now_ms as f64 / 1000.0) {
             Err(reason) => Receipt::Rejected { seq, reason },
             Ok(done) => {
+                // 写在已经删掉的一页上，那一页回来了：版面变了，和插页一样要重取整块
+                if old.is_some() && self.arrange() {
+                    let stamp = [at.time.to_le_bytes(), at.replica.to_le_bytes()].concat();
+                    self.reset(format!("{:012x}", fingerprint(stamp) & 0xffff_ffff_ffff));
+                }
                 if !cid.is_empty() {
                     self.cids.add(cid);
                     self.unsaved.cids.push(cid.into());
@@ -409,12 +439,13 @@ impl Board {
     }
 
     /// 校验收到的一笔。旧页面不认识的种类，缺的字段照现在这份补。
-    fn received(&self, raw: &Value, back: bool) -> Option<Draft> {
+    fn received(&self, raw: &Value, back: bool, old: Option<&Layout>) -> Option<Draft> {
         let known = raw.get("id").and_then(Value::as_str).and_then(|id| self.items.get(id));
         let known = known.and_then(|item| match &item.body {
             Body::Thing(thing) => {
                 let rest = thing.rest.value.clone();
-                Some(Rest { own: slid(&rest.own, self.shift(item)).into(), ..rest })
+                let shift = old.map_or_else(|| self.shift(item), |old| old.shift(item.on()));
+                Some(Rest { own: slid(&rest.own, shift).into(), ..rest })
             }
             _ => None,
         });
@@ -422,11 +453,18 @@ impl Board {
         Draft::parse(&whole, false)
     }
 
-    fn perform(&mut self, op: &Value, before: &Value, at: Stamp, now: f64) -> Result<Option<Arc<str>>, &'static str> {
+    fn perform(
+        &mut self,
+        op: &Value,
+        before: &Value,
+        was: Option<&Layout>,
+        at: Stamp,
+        now: f64,
+    ) -> Result<Option<Arc<str>>, &'static str> {
         const INVALID: &str = "invalid";
         let list = |key: &str| op.get(key).and_then(Value::as_array).ok_or(INVALID);
         let drafts = |back: bool| {
-            let drafts = list("strokes")?.iter().map(|raw| self.received(raw, back)).collect::<Option<Vec<_>>>();
+            let drafts = list("strokes")?.iter().map(|raw| self.received(raw, back, was)).collect::<Option<Vec<_>>>();
             let page = |draft: &Draft| self.items.get(&draft.id).is_some_and(|item| item.is_page());
             drafts.filter(|drafts| !drafts.is_empty() && !drafts.iter().any(page)).ok_or(INVALID)
         };
@@ -439,7 +477,11 @@ impl Board {
                 .or_else(|| board.items.get(id).filter(|item| !item.is_page()).map(|item| (**item).clone()))
         };
         let seen = |id: &str| {
-            before.get(id).filter(|raw| !raw.is_null()).and_then(|raw| self.received(raw, false)).map(Draft::unmarked)
+            before
+                .get(id)
+                .filter(|raw| !raw.is_null())
+                .and_then(|raw| self.received(raw, false, was))
+                .map(Draft::unmarked)
         };
         let kind = op.get("op").and_then(Value::as_str).ok_or(INVALID)?;
         match kind {
@@ -450,7 +492,7 @@ impl Board {
                     let wanted = draft.n.filter(|_| keep_order);
                     let old = current(self, &staged, &draft.id);
                     let like = old.as_ref().and_then(Item::draft);
-                    let draft = draft.placed(self.layout(), like.as_ref()).ok_or(INVALID)?;
+                    let draft = draft.placed(was.or(self.layout()), like.as_ref()).ok_or(INVALID)?;
                     let item = match old {
                         // 已经有的不管；删掉的只有 restore（撤销）能要回来，重发的 add 不能
                         Some(item) if item.alive() || !keep_order => continue,
@@ -479,8 +521,8 @@ impl Board {
                         let Some(mut item) = current(self, &staged, &draft.id) else { continue };
                         let shown = item.draft().ok_or(INVALID)?;
                         let before = seen(&draft.id).filter(|before| *before != draft);
-                        let before = before.and_then(|before| before.placed(self.layout(), Some(&shown)));
-                        draft = draft.placed(self.layout(), before.as_ref().or(Some(&shown))).ok_or(INVALID)?;
+                        let before = before.and_then(|before| before.placed(was.or(self.layout()), Some(&shown)));
+                        draft = draft.placed(was.or(self.layout()), before.as_ref().or(Some(&shown))).ok_or(INVALID)?;
                         // 改的人不知道它被删了：留下，带着这次改的
                         let gone = !item.alive();
                         if gone && before.is_none() {
@@ -525,7 +567,7 @@ impl Board {
                     if let Some(mut item) = current(self, &staged, &id).filter(Item::alive) {
                         // 删的人没见过别人后来改的：留下
                         let shown = item.draft().ok_or(INVALID)?;
-                        let before = seen(&id).and_then(|before| before.placed(self.layout(), Some(&shown)));
+                        let before = seen(&id).and_then(|before| before.placed(was.or(self.layout()), Some(&shown)));
                         if before.is_some_and(|before| before != shown) {
                             continue;
                         }
@@ -542,12 +584,23 @@ impl Board {
                 for raw in list("masks")? {
                     let id = raw.get("id").and_then(Value::as_str).filter(|id| is_id(id)).ok_or(INVALID)?;
                     let mut chains = mask(raw.get("m"), false).ok_or(INVALID)?;
-                    let shown: Vec<Vec<f64>> = chains.iter().map(|one| one.iter().map(|n| n.0).collect()).collect();
+                    let shown = plain(&chains);
                     if let Some(mut item) = current(self, &staged, id).filter(Item::alive) {
-                        let (x, y) = self.shift(&item);
+                        // 写的人看到它的时候，它不在现在这一页上：照哪里擦的说不清，不擦
+                        if was.is_some_and(|was| !was.has(item.on())) {
+                            continue;
+                        }
+                        let (now_x, now_y) = self.shift(&item);
+                        let (x, y) = was.map_or((now_x, now_y), |was| was.shift(item.on()));
                         slide(&mut chains, (-x, -y));
-                        if item.set_mask(at, chains) {
+                        if item.set_mask(at, chains.clone()) {
                             staged.insert(item.id.clone(), item);
+                            let shown = if (x, y) == (now_x, now_y) {
+                                shown
+                            } else {
+                                slide(&mut chains, (now_x, now_y));
+                                plain(&chains)
+                            };
                             changed.push(json!({"id": id, "m": shown}));
                         }
                     }

@@ -184,6 +184,21 @@ MUTATIONS = {
         "(!theirs.includes(have)).then(",
         "(!theirs.includes(have) || true).then(",
     ),
+    "照旧版面写的当成照现在的": (
+        "src/board.rs",
+        ".and_then(|name| self.old_layout(name));",
+        ".and_then(|name| self.old_layout(name).filter(|_| false));",
+    ),
+    "删掉的页写回来以后不重排": (
+        "src/board.rs",
+        "if old.is_some() && self.arrange() {",
+        "if false && self.arrange() {",
+    ),
+    "位置凑巧一样就放回删掉的页": (
+        "src/item.rs",
+        "like.filter(|like| layout.has(like.page()))",
+        "like",
+    ),
     "行距不合并": (
         "src/item.rs",
         "mine.spacing.join(&theirs.spacing)",

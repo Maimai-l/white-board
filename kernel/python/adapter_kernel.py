@@ -15,7 +15,10 @@ from seams import Kernel, Receipt, Snapshot, Storage
 
 
 def _snapshot(found: Any) -> Optional[Snapshot]:
-    return None if found is None else Snapshot(**found)
+    if found is None:
+        return None
+    # 版面的名字由服务端放进发给网页的 epoch，契约里没有这一项（docs/backlog/034-decoupling.md）
+    return Snapshot(**{name: value for name, value in found.items() if name != "layout"})
 
 
 class RustKernel(Kernel):
