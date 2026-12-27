@@ -16,8 +16,8 @@ use serde_json::{json, Value};
 use crate::board::{Board, Merged, Receipt, Segment};
 use crate::clock::Clock;
 use crate::disk::{self, Place};
-use crate::item::Wire;
 use crate::meta::Meta;
+use crate::pages;
 use crate::wbz;
 use crate::wire::{unpack, Changes, Reader, Writer};
 
@@ -76,8 +76,8 @@ impl Serialize for Snapshot<'_> {
     fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
         let mut map = to.serialize_map(Some(5))?;
-        map.serialize_entry("meta", &self.0.meta.json(&self.0.id))?;
-        map.serialize_entry("strokes", &self.0.shown().into_iter().map(|item| Wire(item)).collect::<Vec<_>>())?;
+        map.serialize_entry("meta", &self.0.shown_meta())?;
+        map.serialize_entry("strokes", &self.0.shown().into_iter().map(|item| self.0.wire(item)).collect::<Vec<_>>())?;
         map.serialize_entry("seq", &self.0.seq)?;
         map.serialize_entry("epoch", &*self.0.epoch)?;
         map.serialize_entry("locked", &Value::Null)?;
@@ -193,8 +193,10 @@ impl Kernel {
         }
         let ms = (self.now)();
         let at = state.clock.as_mut().ok_or("没有时钟")?.tick(ms);
-        let meta = Meta::create(spec, at, ms as f64 / 1000.0).ok_or("新建的内容不合法")?;
-        let board = Board::new(id, new_epoch(), meta);
+        let mut spec = spec.clone();
+        let added = pages::split(&mut spec);
+        let meta = Meta::create(&spec, at, ms as f64 / 1000.0).ok_or("新建的内容不合法")?;
+        let board = Board::new(id, new_epoch(), meta).with_pages(added, at);
         let shown = snapshot_json(&board);
         self.insert(state, board);
         Ok(Some(shown))
@@ -241,7 +243,7 @@ impl Kernel {
         for (id, slot) in &state.open {
             out.remove(&**id);
             if slot.board.alive() {
-                out.insert(id, slot.board.meta.json(id));
+                out.insert(id, slot.board.shown_meta());
             }
         }
         json!(out)
@@ -253,7 +255,7 @@ impl Kernel {
         let slot = state.open.get_mut(id)?;
         let op = slot.board.edit_meta(patch, quiet, state.clock.as_mut()?, (self.now)())?;
         state.events.extend(op.map(|op| Event::Changed(id.into(), op)));
-        Some(slot.board.meta.json(id))
+        Some(slot.board.shown_meta())
     }
 
     pub fn replace(&self, id: &str, meta: &Value, strokes: &[Value]) -> Option<Value> {
@@ -261,7 +263,16 @@ impl Kernel {
         self.load(state, id).filter(|slot| slot.board.alive())?;
         let slot = state.open.get_mut(id)?;
         slot.board.replace(meta, strokes, new_epoch(), state.clock.as_mut()?, (self.now)())?;
-        Some(slot.board.meta.json(id))
+        Some(slot.board.shown_meta())
+    }
+
+    /// 文档板插入、删除一页空白，见 [`Board::edit_pages`]。之后网页要重取整块。
+    pub fn edit_pages(&self, id: &str, action: &str, index: usize) -> Option<Value> {
+        let state = &mut *self.state();
+        self.load(state, id).filter(|slot| slot.board.alive())?;
+        let slot = state.open.get_mut(id)?;
+        slot.board.edit_pages(action, index, new_epoch(), state.clock.as_mut()?, (self.now)())?;
+        Some(slot.board.shown_meta())
     }
 
     /// 删整块。别的设备在不知道的情况下写过，同步之后它会回来。

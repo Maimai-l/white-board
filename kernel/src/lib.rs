@@ -7,6 +7,7 @@ pub mod ffi;
 pub mod item;
 pub mod kernel;
 pub mod meta;
+pub mod pages;
 pub mod points;
 pub mod wbz;
 pub mod wire;

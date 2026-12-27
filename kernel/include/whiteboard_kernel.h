@@ -35,6 +35,7 @@ wbk_result wbk_ops_since(const wbk_kernel *kernel, const char *id, const char *e
 wbk_result wbk_boards(const wbk_kernel *kernel);
 wbk_result wbk_edit_meta(const wbk_kernel *kernel, const char *id, const char *patch_json, bool quiet);
 wbk_result wbk_replace(const wbk_kernel *kernel, const char *id, const char *meta_json, const char *strokes_json);
+wbk_result wbk_edit_pages(const wbk_kernel *kernel, const char *id, const char *action, size_t index);
 wbk_result wbk_delete(const wbk_kernel *kernel, const char *id);
 wbk_result wbk_flush(const wbk_kernel *kernel);
 wbk_result wbk_events(const wbk_kernel *kernel);

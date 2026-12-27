@@ -225,6 +225,21 @@ pub unsafe extern "C" fn wbk_replace(
     })
 }
 
+/// 文档板插入、删除一页空白：`insert-before`、`insert-after`、`delete` 第几页（从 0 起）。结果是新的元数据，做不了时没有
+/// 结果。之后要重取整块。
+///
+/// # Safety
+/// 同 `wbk_open_board`。
+#[no_mangle]
+pub unsafe extern "C" fn wbk_edit_pages(
+    kernel: &Kernel,
+    id: *const c_char,
+    action: *const c_char,
+    index: usize,
+) -> WbkResult {
+    guard(|| kernel.edit_pages(text(id)?, text(action)?, index).map_or(Ok(None), |meta| write(&meta)))
+}
+
 /// 删整块。没有这块时没有结果。
 ///
 /// # Safety

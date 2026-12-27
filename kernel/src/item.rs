@@ -12,6 +12,7 @@ use serde::{Serialize, Serializer};
 use serde_json::Value;
 
 use crate::clock::{Dots, Num, Reg, Stamp};
+use crate::pages::Layout;
 use crate::points;
 use crate::words::{self, fingerprint, Words};
 
@@ -29,6 +30,8 @@ pub type Chains = Vec<Vec<Num>>;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Shape {
+    /// 在哪一页（pages.rs），点是页内的位置；不是文档板的是空的
+    pub page: Box<str>,
     /// 编码后的点列（points.rs）
     pub points: Arc<[u8]>,
     /// 缩放时和点一起变，所以不单独合
@@ -58,10 +61,26 @@ pub struct Ink {
     pub mask: Option<Box<Reg<Mask>>>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Corner {
+    pub page: Box<str>,
+    pub x: i64,
+    pub y: i64,
+}
+
+/// 插入的一页空白，放上来以后不变。
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PageBody {
+    /// 接在哪一页后面，见 pages.rs
+    pub after: Box<str>,
+    pub width: Num,
+    pub height: Num,
+}
+
 #[derive(Clone, Debug)]
 pub struct TextBox {
     /// 左上角和大小分开合：打字会让框变大，另一台同时在挪它，两样都要留下。单位 1/8
-    pub corner: Reg<(i64, i64)>,
+    pub corner: Reg<Corner>,
     pub size: Reg<(i64, i64)>,
     pub font: Reg<Num>,
     pub auto: Reg<bool>,
@@ -73,6 +92,7 @@ pub struct TextBox {
 pub enum Body {
     Ink(Ink),
     Text(Box<TextBox>),
+    Page(Reg<PageBody>),
 }
 
 /// 分组和锁定。只有 `tag` 操作改它们：`update` 里带来的不算，撤销删除也不会带回旧的。
@@ -127,7 +147,7 @@ enum DraftBody {
 
 #[derive(Clone, Debug, PartialEq)]
 struct DraftText {
-    corner: (i64, i64),
+    corner: Corner,
     size: (i64, i64),
     font: Num,
     auto: bool,
@@ -286,7 +306,7 @@ impl Draft {
                 chains => chains?,
             };
             let tool = TOOLS.iter().position(|one| *one == tool).unwrap_or(0) as u8;
-            DraftBody::Ink { tool, shape: Shape { points: encoded, width: Num(width), cut }, chains }
+            DraftBody::Ink { tool, shape: Shape { page: "".into(), points: encoded, width: Num(width), cut }, chains }
         };
         let marks = Marks { group: raw.get("grp").and_then(group), lock: raw.get("lock").is_some_and(lock) };
         Some(Draft { id, n, dev: dev.into(), color: color(raw.get("color")), marks, body })
@@ -307,7 +327,7 @@ impl Draft {
         let length = plain.encode_utf16().count();
         let auto = matches!(raw.get("aw"), Some(aw) if aw.as_u64() == Some(1) || aw.as_bool() == Some(true));
         Some(DraftBody::Text(Box::new(DraftText {
-            corner: (units(left), units(top)),
+            corner: Corner { page: "".into(), x: units(left), y: units(top) },
             size: (units(right - left), units(bottom - top)),
             font: Num(raw.get("fs").and_then(Value::as_f64).unwrap_or(18.0).clamp(1.0, 4000.0)),
             auto,
@@ -353,7 +373,7 @@ impl Draft {
                 let (plain, bold) =
                     words::merge((&old.plain, &old.bold), (&now.plain, &now.bold), (&new.plain, &new.bold))?;
                 let mut out = Box::new(DraftText {
-                    corner: pick(new.corner, &old.corner, &now.corner),
+                    corner: pick(new.corner.clone(), &old.corner, &now.corner),
                     size: pick(new.size, &old.size, &now.size),
                     font: pick(new.font, &old.font, &now.font),
                     auto: pick(new.auto, &old.auto, &now.auto),
@@ -380,6 +400,74 @@ impl Draft {
             marks: self.marks,
             body,
         })
+    }
+}
+
+/// 橡皮的位置挪 `(dx, dy)`（单位 1/8）。取三位小数，来回挪不走样。
+pub fn slide(chains: &mut Chains, (dx, dy): (i64, i64)) {
+    for chain in chains.iter_mut().filter(|_| (dx, dy) != (0, 0)) {
+        for (index, one) in chain.iter_mut().enumerate().skip(1) {
+            let by = if index % 2 == 1 { dx } else { dy };
+            one.0 = ((one.0 + by as f64 / points::QUANT) * 1000.0).round() / 1000.0;
+        }
+    }
+}
+
+impl Draft {
+    fn page(&self) -> &str {
+        match &self.body {
+            DraftBody::Ink { shape, .. } => &shape.page,
+            DraftBody::Text(text) => &text.corner.page,
+        }
+    }
+
+    /// 上下的正中，单位 1/8。
+    fn middle(&self) -> f64 {
+        match &self.body {
+            DraftBody::Ink { shape, .. } => {
+                let flat = points::decode(&shape.points).unwrap_or_default();
+                let ends =
+                    flat.chunks_exact(3).fold((f64::MAX, f64::MIN), |(a, b), one| (a.min(one[1]), b.max(one[1])));
+                (ends.0 + ends.1) / 2.0 * points::QUANT
+            }
+            DraftBody::Text(text) => text.corner.y as f64 + text.size.1 as f64 / 2.0,
+        }
+    }
+
+    /// 整块的坐标换成 `page` 里的。
+    fn onto(mut self, page: &str, (x, y): (i64, i64)) -> Option<Draft> {
+        match &mut self.body {
+            DraftBody::Ink { shape, chains, .. } => {
+                shape.page = page.into();
+                shape.points = points::shifted(&shape.points, (-x, -y))?.into();
+                slide(chains, (-x, -y));
+            }
+            DraftBody::Text(text) => {
+                text.corner = Corner { page: page.into(), x: text.corner.x - x, y: text.corner.y - y };
+            }
+        }
+        Some(self)
+    }
+
+    fn same_spot(&self, other: &Draft) -> bool {
+        match (&self.body, &other.body) {
+            (DraftBody::Ink { shape: a, .. }, DraftBody::Ink { shape: b, .. }) => a == b,
+            (DraftBody::Text(a), DraftBody::Text(b)) => a.corner == b.corner,
+            _ => false,
+        }
+    }
+
+    /// 归到页上。和 `like` 在同一个地方的留在它那一页，不然没挪过的也会变成挪过。
+    pub fn placed(self, layout: Option<&Layout>, like: Option<&Draft>) -> Option<Draft> {
+        let Some(layout) = layout else { return Some(self) };
+        if let Some(like) = like {
+            let kept = self.clone().onto(like.page(), layout.shift(like.page()))?;
+            if kept.same_spot(like) {
+                return Some(kept);
+            }
+        }
+        let page = layout.nearest(self.middle());
+        self.onto(page, layout.shift(page))
     }
 }
 
@@ -453,6 +541,42 @@ impl Item {
         })
     }
 
+    /// 插入的一页。
+    pub fn page(id: &str, body: PageBody, at: Stamp) -> Item {
+        let touched = Dots::of(at);
+        Item {
+            id: id.into(),
+            log: touched.clone(),
+            edits: touched,
+            seen: Dots::default(),
+            n: Reg::new(at, 0),
+            dev: Reg::new(at, "".into()),
+            color: Reg::new(at, INK),
+            group: Reg::new(at, None),
+            lock: Reg::new(at, false),
+            body: Body::Page(Reg::new(at, body)),
+        }
+    }
+
+    pub fn is_page(&self) -> bool {
+        matches!(self.body, Body::Page(_))
+    }
+
+    /// 在哪一页上。
+    pub fn on(&self) -> &str {
+        match &self.body {
+            Body::Ink(ink) => &ink.shape.value.page,
+            Body::Text(text) => &text.corner.value.page,
+            Body::Page(_) => "",
+        }
+    }
+
+    /// 删掉一页：连它上面 `known` 这些改动都见过。
+    pub fn remove_page(&mut self, at: Stamp, known: &Dots) {
+        self.seen.join(known);
+        self.remove(at);
+    }
+
     pub fn alive(&self) -> bool {
         !self.seen.covers(&self.edits)
     }
@@ -462,14 +586,14 @@ impl Item {
         self.edits.raise(at);
     }
 
-    /// 现在的样子，不带分组和锁定。
-    pub fn draft(&self) -> Draft {
+    /// 现在的样子，不带分组和锁定，位置是页内的。页没有。
+    pub fn draft(&self) -> Option<Draft> {
         let body = match &self.body {
             Body::Ink(ink) => {
                 DraftBody::Ink { tool: ink.tool.value, shape: ink.shape.value.clone(), chains: ink.chains().to_vec() }
             }
             Body::Text(text) => DraftBody::Text(Box::new(DraftText {
-                corner: text.corner.value,
+                corner: text.corner.value.clone(),
                 size: text.size.value,
                 font: text.font.value,
                 auto: text.auto.value,
@@ -477,9 +601,10 @@ impl Item {
                 plain: text.words.plain.to_string(),
                 bold: text.words.bold.to_vec(),
             })),
+            Body::Page(_) => return None,
         };
         let (dev, color) = (self.dev.value.clone(), self.color.value);
-        Draft { id: self.id.clone(), n: None, dev, color, marks: Marks::default(), body }
+        Some(Draft { id: self.id.clone(), n: None, dev, color, marks: Marks::default(), body })
     }
 
     pub fn same_kind(&self, draft: &Draft) -> bool {
@@ -602,12 +727,20 @@ impl Item {
                     | mine.auto.join(&theirs.auto)
                     | mine.breaks.join(&theirs.breaks)
             }
-            // id 是随机的，撞上只可能是坏数据。总得选一个，两边选得一样：留文字
-            (mine @ Body::Ink(_), theirs @ Body::Text(_)) => {
-                *mine = theirs.clone();
-                true
+            (Body::Page(mine), Body::Page(theirs)) => mine.join(theirs),
+            // id 是随机的，撞上只可能是坏数据。总得选一个，两边选得一样：留页，再是文字
+            (mine, theirs) => {
+                let rank = |body: &Body| match body {
+                    Body::Ink(_) => 0,
+                    Body::Text(_) => 1,
+                    Body::Page(_) => 2,
+                };
+                let taken = rank(theirs) > rank(mine);
+                if taken {
+                    *mine = theirs.clone();
+                }
+                taken
             }
-            (Body::Text(_), Body::Ink(_)) => false,
         };
         changed |= self.group.join(&other.group) | self.lock.join(&other.lock);
         changed |= self.n.join(&other.n) | self.dev.join(&other.dev) | self.color.join(&other.color);
@@ -621,10 +754,11 @@ impl Item {
     }
 }
 
-/// 线上和快照里的样子（`p` 是数组）。直接写出去，不经过 `Value`：五万笔的点变成 `Value` 要几百 MB。
-pub struct Wire<'a>(pub &'a Item);
+/// 线上和快照里的样子（`p` 是数组），第二项是它那一页的位置。直接写出去，不经过 `Value`：五万笔的点变成
+/// `Value` 要几百 MB。由 [`crate::board::Board::wire`] 给出。
+pub struct Wire<'a>(pub &'a Item, pub (i64, i64));
 /// `.wbz` 里的样子（`p` 是 base64），字段和顺序同 storage.encode。
-pub struct Filed<'a>(pub &'a Item);
+pub struct Filed<'a>(pub &'a Item, pub (i64, i64));
 
 struct Flat<'a>(&'a [u8]);
 
@@ -645,7 +779,7 @@ impl Serialize for Numbers<'_> {
     }
 }
 
-fn show<M: SerializeMap>(item: &Item, map: &mut M, filed: bool) -> Result<(), M::Error> {
+fn show<M: SerializeMap>(item: &Item, shift: (i64, i64), map: &mut M, filed: bool) -> Result<(), M::Error> {
     let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
     map.serialize_entry("id", &*item.id)?;
     map.serialize_entry("color", &text(&item.color.value))?;
@@ -665,18 +799,22 @@ fn show<M: SerializeMap>(item: &Item, map: &mut M, filed: bool) -> Result<(), M:
         Body::Ink(ink) => {
             map.serialize_entry("tool", TOOLS[usize::from(ink.tool.value).min(2)])?;
             map.serialize_entry("w", &ink.shape.value.width.0)?;
-            points(map, &ink.shape.value.points)?;
+            let moved = points::shifted(&ink.shape.value.points, shift);
+            points(map, &moved.ok_or_else(|| serde::ser::Error::custom("点列坏了"))?)?;
             if ink.shape.value.cut > 0 {
                 map.serialize_entry("cut", &ink.shape.value.cut)?;
             }
             if !ink.chains().is_empty() {
-                map.serialize_entry("m", &Numbers(ink.chains()))?;
+                let mut chains = ink.chains().to_vec();
+                slide(&mut chains, shift);
+                map.serialize_entry("m", &Numbers(&chains))?;
             }
         }
         Body::Text(text) => {
             map.serialize_entry("tool", TEXT)?;
             map.serialize_entry("w", &1.0)?;
-            let (corner, size) = (text.corner.value, text.size.value);
+            let (corner, size) = (&text.corner.value, text.size.value);
+            let corner = (corner.x + shift.0, corner.y + shift.1);
             let unit = |value: i64| value as f64 / points::QUANT;
             let flat = [unit(corner.0), unit(corner.1), 0.0, unit(corner.0 + size.0), unit(corner.1 + size.1), 0.0];
             points(map, &points::encode(&flat).ok_or_else(|| serde::ser::Error::custom("框的位置坏了"))?)?;
@@ -691,6 +829,7 @@ fn show<M: SerializeMap>(item: &Item, map: &mut M, filed: bool) -> Result<(), M:
                 map.serialize_entry("br", text.breaks())?;
             }
         }
+        Body::Page(_) => {}
     }
     Ok(())
 }
@@ -698,7 +837,7 @@ fn show<M: SerializeMap>(item: &Item, map: &mut M, filed: bool) -> Result<(), M:
 impl Serialize for Wire<'_> {
     fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
         let mut map = to.serialize_map(None)?;
-        show(self.0, &mut map, false)?;
+        show(self.0, self.1, &mut map, false)?;
         map.end()
     }
 }
@@ -706,7 +845,7 @@ impl Serialize for Wire<'_> {
 impl Serialize for Filed<'_> {
     fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
         let mut map = to.serialize_map(None)?;
-        show(self.0, &mut map, true)?;
+        show(self.0, self.1, &mut map, true)?;
         map.end()
     }
 }

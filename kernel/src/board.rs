@@ -7,8 +7,9 @@ use serde::{Serialize, Serializer};
 use serde_json::{json, Value};
 
 use crate::clock::{Clock, Have, Num, Stamp};
-use crate::item::{is_id, mask, Draft, Item, Tag, Wire};
+use crate::item::{is_id, mask, slide, Body, Draft, Item, PageBody, Tag, Wire};
 use crate::meta::Meta;
+use crate::pages::{self, Added, Layout};
 use crate::wire::Changes;
 
 /// 给断线的网页补发用的历史：最多这么多条、这么多字节，再旧的让它重取整块
@@ -49,6 +50,7 @@ impl Cids {
 struct Unsaved {
     items: BTreeSet<Box<str>>,
     meta: bool,
+    pages: bool,
     cids: Vec<Box<str>>,
 }
 
@@ -57,6 +59,8 @@ pub struct Segment {
     pub changes: Changes,
     pub cids: Vec<Box<str>>,
     pub alive: bool,
+    /// 名字、页这些变了的话，现在整份的样子：列白板时只看它
+    pub meta: Option<Value>,
 }
 
 #[derive(Clone, Debug)]
@@ -75,6 +79,8 @@ pub struct Board {
     /// 上次存盘以来动过的
     unsaved: Unsaved,
     have: Have,
+    /// 文档板每一页在哪里；别的板没有
+    layout: Option<Layout>,
     /// 见过的最晚的时间
     latest: u64,
     next_n: i64,
@@ -123,12 +129,91 @@ impl Board {
             items: HashMap::new(),
             by_time: HashMap::new(),
             unsaved: Unsaved::default(),
+            layout: None,
             next_n: 0,
             history: VecDeque::new(),
             history_bytes: 0,
         };
         board.version = 1;
+        board.arrange();
         board
+    }
+
+    /// 放上插入的页：每张接在原件的第几页后面、多大。编号由 `at` 算，同一个文件在几台上导入是同样几页。
+    pub fn with_pages(mut self, added: Vec<(Option<usize>, (f64, f64))>, at: Stamp) -> Board {
+        self.add_pages(added, at);
+        self.arrange();
+        self
+    }
+
+    fn add_pages(&mut self, added: Vec<(Option<usize>, (f64, f64))>, at: Stamp) {
+        let mut last: Option<(Option<usize>, Box<str>)> = None;
+        for (index, (base, (width, height))) in added.into_iter().enumerate() {
+            let id: Box<str> = format!("page.{:x}.{:x}.{index}", at.time, at.replica).into();
+            let after = match last {
+                Some((same, before)) if same == base => before,
+                _ => base.map_or_else(Box::default, pages::original),
+            };
+            self.keep(Arc::new(Item::page(&id, PageBody { after, width: Num(width), height: Num(height) }, at)));
+            last = Some((base, id));
+        }
+    }
+
+    /// 重新排每一页的位置，返回有没有变。
+    ///
+    /// 删掉的一页上，有删的人没见过的改动：页还在，写的也在。
+    fn arrange(&mut self) -> bool {
+        let Some(base) = pages::base(&self.meta.json(&self.id)) else {
+            return self.layout.take().is_some();
+        };
+        let all: Vec<_> = self.items.values().filter(|item| item.is_page()).collect();
+        let gone: HashMap<&str, &Item> =
+            all.iter().filter(|page| !page.alive()).map(|page| (&*page.id, &***page)).collect();
+        let mut back = HashSet::new();
+        for item in self.items.values().filter(|item| !gone.is_empty() && !item.is_page()) {
+            if gone.get(item.on()).is_some_and(|page| item.alive() || !page.seen.covers(&item.edits)) {
+                back.insert(item.on());
+            }
+        }
+        let added = all.iter().filter_map(|item| {
+            let Body::Page(page) = &item.body else { return None };
+            Some(Added {
+                id: &item.id,
+                after: &page.value.after,
+                size: (page.value.width.0, page.value.height.0),
+                at: page.at,
+                visible: item.alive() || back.contains(&*item.id),
+            })
+        });
+        let layout = Some(Layout::new(&base, added.collect()));
+        let changed = self.layout != layout;
+        self.unsaved.pages |= changed; // 文件头里的元数据带着所有的页
+        self.layout = layout;
+        changed
+    }
+
+    pub fn layout(&self) -> Option<&Layout> {
+        self.layout.as_ref()
+    }
+
+    /// 它那一页的位置。
+    pub fn shift(&self, item: &Item) -> (i64, i64) {
+        self.layout.as_ref().map_or((0, 0), |layout| layout.shift(item.on()))
+    }
+
+    pub fn wire<'a>(&self, item: &'a Item) -> Wire<'a> {
+        Wire(item, self.shift(item))
+    }
+
+    fn wires<'a>(&self, items: &[&'a Item]) -> Vec<Wire<'a>> {
+        items.iter().map(|item| self.wire(item)).collect()
+    }
+
+    /// 给网页看的元数据，插入的页也在里面。
+    pub fn shown_meta(&self) -> Value {
+        let mut meta = self.meta.json(&self.id);
+        self.layout.iter().for_each(|layout| layout.show(&mut meta));
+        meta
     }
 
     /// 从存盘的全部改动载入。
@@ -140,6 +225,7 @@ impl Board {
         for item in changes.items {
             board.keep(item);
         }
+        board.arrange();
         board.unsaved = Unsaved::default();
         Some(board)
     }
@@ -158,6 +244,7 @@ impl Board {
         for item in changes.items {
             self.keep(item);
         }
+        self.arrange();
         self.unsaved = Unsaved::default();
         Some(())
     }
@@ -166,6 +253,7 @@ impl Board {
     pub fn take_unsaved(&mut self) -> Segment {
         let unsaved = std::mem::take(&mut self.unsaved);
         let items = unsaved.items.iter().filter_map(|id| self.items.get(id).cloned()).collect();
+        let meta = (unsaved.meta || unsaved.pages).then(|| self.shown_meta());
         let changes = Changes {
             board: self.id.clone(),
             from: Have::default(),
@@ -174,10 +262,10 @@ impl Board {
             meta: unsaved.meta.then(|| self.meta.clone()),
             items,
         };
-        Segment { changes, cids: unsaved.cids, alive: self.alive() }
+        Segment { changes, cids: unsaved.cids, alive: self.alive(), meta }
     }
 
-    fn keep(&mut self, item: Arc<Item>) {
+    pub(crate) fn keep(&mut self, item: Arc<Item>) {
         self.latest = self.latest.max(item.log.latest());
         self.next_n = self.next_n.max(item.n.value + 1);
         self.unsaved.items.insert(item.id.clone());
@@ -194,7 +282,7 @@ impl Board {
 
     /// 元数据里除了「最近改过」的时间。那一项每次都变，不值得单独通知网页
     fn named(&self) -> Value {
-        let mut meta = self.meta.json(&self.id);
+        let mut meta = self.shown_meta();
         meta.as_object_mut().map(|meta| meta.remove("updated"));
         meta
     }
@@ -224,9 +312,9 @@ impl Board {
         self.any(id).filter(|item| item.alive())
     }
 
-    /// 看得见的，从下往上。
+    /// 看得见的，从下往上。页不算。
     pub fn shown(&self) -> Vec<&Arc<Item>> {
-        let mut shown: Vec<_> = self.items.values().filter(|item| item.alive()).collect();
+        let mut shown: Vec<_> = self.items.values().filter(|item| item.alive() && !item.is_page()).collect();
         shown.sort_unstable_by(|a, b| a.order(b));
         shown
     }
@@ -268,6 +356,15 @@ impl Board {
 
     /// 本机的一条改动落定。
     fn commit(&mut self, at: Stamp, staged: Staged, now: f64) {
+        // 删掉的页因为别人写过又回来了，现在本机也在上面写或擦：算本机把它要回来了，不会擦完最后一笔页就没了
+        let gone = |item: &Item| self.items.get(item.on()).filter(|page| page.is_page() && !page.alive()).cloned();
+        let back: BTreeMap<Box<str>, _> =
+            staged.values().filter_map(gone).map(|page| (page.id.clone(), page)).collect();
+        for page in back.into_values() {
+            let mut page = (*page).clone();
+            page.revive(at);
+            self.keep(Arc::new(page));
+        }
         for (_, item) in staged {
             self.keep(Arc::new(item));
         }
@@ -310,12 +407,16 @@ impl Board {
         let list = |key: &str| op.get(key).and_then(Value::as_array).ok_or(INVALID);
         let drafts = || {
             let drafts = list("strokes")?.iter().map(|raw| Draft::parse(raw, false)).collect::<Option<Vec<_>>>();
-            drafts.filter(|drafts| !drafts.is_empty()).ok_or(INVALID)
+            let page = |draft: &Draft| self.items.get(&draft.id).is_some_and(|item| item.is_page());
+            drafts.filter(|drafts| !drafts.is_empty() && !drafts.iter().any(page)).ok_or(INVALID)
         };
         let mut staged = Staged::new();
         // 这条操作里前面改过的，接着那一份改
         let current = |board: &Board, staged: &Staged, id: &str| {
-            staged.get(id).cloned().or_else(|| board.items.get(id).map(|item| (**item).clone()))
+            staged
+                .get(id)
+                .cloned()
+                .or_else(|| board.items.get(id).filter(|item| !item.is_page()).map(|item| (**item).clone()))
         };
         let seen = |id: &str| {
             before.get(id).filter(|raw| !raw.is_null()).and_then(|raw| Draft::parse(raw, false)).map(Draft::unmarked)
@@ -327,7 +428,10 @@ impl Board {
                 let mut next = self.next_n;
                 for draft in drafts()? {
                     let wanted = draft.n.filter(|_| keep_order);
-                    let item = match current(self, &staged, &draft.id) {
+                    let old = current(self, &staged, &draft.id);
+                    let like = old.as_ref().and_then(Item::draft);
+                    let draft = draft.placed(self.layout(), like.as_ref()).ok_or(INVALID)?;
+                    let item = match old {
                         // 已经有的不管；删掉的只有 restore（撤销）能要回来，重发的 add 不能
                         Some(item) if item.alive() || !keep_order => continue,
                         Some(mut item) => {
@@ -345,21 +449,25 @@ impl Board {
                 }
                 let mut shown: Vec<_> = staged.values().collect();
                 shown.sort_unstable_by(|a, b| a.order(b));
-                self.finish("add", shown.is_empty(), at, now, staged.clone(), Some(("strokes", wires(&shown))))
+                let body = Some(("strokes", self.wires(&shown)));
+                self.finish("add", shown.is_empty(), at, now, staged.clone(), body)
             }
             "update" | "splice" => {
                 let mut back = Staged::new();
                 if kind == "update" {
                     for mut draft in drafts()?.into_iter().map(Draft::unmarked) {
-                        let before = seen(&draft.id).filter(|before| *before != draft);
                         let Some(mut item) = current(self, &staged, &draft.id) else { continue };
+                        let shown = item.draft().ok_or(INVALID)?;
+                        let before = seen(&draft.id).filter(|before| *before != draft);
+                        let before = before.and_then(|before| before.placed(self.layout(), Some(&shown)));
+                        draft = draft.placed(self.layout(), before.as_ref().or(Some(&shown))).ok_or(INVALID)?;
                         // 改的人不知道它被删了：留下，带着这次改的
                         let gone = !item.alive();
                         if gone && before.is_none() {
                             continue;
                         }
                         if let Some(before) = before {
-                            draft = draft.rebase(&before, &item.draft()).ok_or(INVALID)?;
+                            draft = draft.rebase(&before, &shown).ok_or(INVALID)?;
                         }
                         if item.update(draft, at).ok_or(INVALID)? || gone {
                             item.revive(at);
@@ -380,13 +488,14 @@ impl Board {
                 for (kind, some) in [("update", staged), ("add", back)].into_iter().filter(|(_, some)| !some.is_empty())
                 {
                     let shown: Vec<_> = some.values().collect();
-                    done = self.finish(kind, false, at, now, some.clone(), Some(("strokes", wires(&shown))));
+                    let body = Some(("strokes", self.wires(&shown)));
+                    done = self.finish(kind, false, at, now, some.clone(), body);
                 }
                 done
             }
             "remove" | "clear" => {
                 let ids: Vec<Box<str>> = if kind == "clear" {
-                    self.items.values().filter(|item| item.alive()).map(|item| item.id.clone()).collect()
+                    self.shown().iter().map(|item| item.id.clone()).collect()
                 } else {
                     let read = |raw: &Value| raw.as_str().filter(|id| is_id(id)).map(Box::from);
                     list("ids")?.iter().map(read).collect::<Option<_>>().ok_or(INVALID)?
@@ -395,7 +504,9 @@ impl Board {
                 for id in ids {
                     if let Some(mut item) = current(self, &staged, &id).filter(Item::alive) {
                         // 删的人没见过别人后来改的：留下
-                        if seen(&id).is_some_and(|before| before != item.draft()) {
+                        let shown = item.draft().ok_or(INVALID)?;
+                        let before = seen(&id).and_then(|before| before.placed(self.layout(), Some(&shown)));
+                        if before.is_some_and(|before| before != shown) {
                             continue;
                         }
                         item.remove(at);
@@ -410,9 +521,11 @@ impl Board {
                 let mut changed = Vec::new();
                 for raw in list("masks")? {
                     let id = raw.get("id").and_then(Value::as_str).filter(|id| is_id(id)).ok_or(INVALID)?;
-                    let chains = mask(raw.get("m"), false).ok_or(INVALID)?;
+                    let mut chains = mask(raw.get("m"), false).ok_or(INVALID)?;
                     let shown: Vec<Vec<f64>> = chains.iter().map(|one| one.iter().map(|n| n.0).collect()).collect();
                     if let Some(mut item) = current(self, &staged, id).filter(Item::alive) {
+                        let (x, y) = self.shift(&item);
+                        slide(&mut chains, (-x, -y));
                         if item.set_mask(at, chains) {
                             staged.insert(item.id.clone(), item);
                             changed.push(json!({"id": id, "m": shown}));
@@ -435,9 +548,9 @@ impl Board {
                 self.finish("tag", changed.is_empty(), at, now, staged, Some(("tags", changed)))
             }
             "meta" => {
-                let changed = self.meta.patch(op.get("meta").ok_or(INVALID)?, at).ok_or(INVALID)?;
+                let changed = self.patch(op.get("meta").ok_or(INVALID)?, at).ok_or(INVALID)?;
                 self.unsaved.meta |= changed;
-                let shown = self.meta.json(&self.id);
+                let shown = self.shown_meta();
                 self.finish("meta", !changed, at, now, staged, Some(("meta", shown)))
             }
             _ => Err(INVALID),
@@ -460,6 +573,61 @@ impl Board {
         Ok(Some(self.record(kind, body)))
     }
 
+    /// 文档板的页只由 [`Board::edit_pages`] 和 [`Board::replace`] 改：从这里改，别人插入的页就没了。
+    fn patch(&mut self, patch: &Value, at: Stamp) -> Option<bool> {
+        let pages = patch.get("layers").or_else(|| patch.get("data")?.get("doc"));
+        (self.layout.is_none() || pages.is_none()).then(|| self.meta.patch(patch, at))?
+    }
+
+    /// 插入一页和第 `index` 页一样大的空白（`insert-before`、`insert-after`），或者把这一页空白连同上面的笔迹删掉
+    /// （`delete`）。做不了返回 None。
+    pub fn edit_pages(
+        &mut self,
+        action: &str,
+        index: usize,
+        epoch: String,
+        clock: &mut Clock,
+        now_ms: u64,
+    ) -> Option<()> {
+        let spots = &self.layout.as_ref()?.spots;
+        let spot = spots.get(index)?.clone();
+        let at = clock.tick(now_ms);
+        match action {
+            "insert-before" | "insert-after" if spots.len() < pages::MAX_PAGES => {
+                let above = if action == "insert-after" { Some(index) } else { index.checked_sub(1) };
+                let after = above.map_or_else(Box::default, |index| spots[index].id.clone());
+                let body = PageBody { after, width: Num(spot.size.0), height: Num(spot.size.1) };
+                self.keep(Arc::new(Item::page(&format!("page.{:x}.{:x}", at.time, at.replica), body, at)));
+            }
+            "delete" if spot.base.is_none() => {
+                self.drop_page(&spot.id, at)?;
+            }
+            _ => return None,
+        }
+        self.settle(at, Some(now_ms as f64 / 1000.0));
+        self.arrange();
+        self.reset(epoch);
+        Some(())
+    }
+
+    /// 删掉插入的一页，连同上面的笔迹。
+    fn drop_page(&mut self, id: &str, at: Stamp) -> Option<()> {
+        let mut known = self.have.upto.clone();
+        let on: Vec<_> = self.items.values().filter(|item| item.on() == id).cloned().collect();
+        for item in on {
+            known.join(&item.edits);
+            if item.alive() {
+                let mut item = (*item).clone();
+                item.remove(at);
+                self.keep(Arc::new(item));
+            }
+        }
+        let mut page = (**self.items.get(id)?).clone();
+        page.remove_page(at, &known);
+        self.keep(Arc::new(page));
+        Some(())
+    }
+
     /// 服务端改元数据。`quiet`：不记操作，由调用方自己通知。不合法返回 None。
     pub fn edit_meta(
         &mut self,
@@ -469,13 +637,13 @@ impl Board {
         now_ms: u64,
     ) -> Option<Option<Arc<str>>> {
         let at = clock.tick(now_ms);
-        if !self.meta.patch(patch, at)? {
+        if !self.patch(patch, at)? {
             return Some(None);
         }
         self.unsaved.meta = true;
         // 改名、归档不改「最近改过」的时间
         self.settle(at, None);
-        let shown = self.meta.json(&self.id);
+        let shown = self.shown_meta();
         Some((!quiet).then(|| self.record("meta", Some(("meta", shown)))))
     }
 
@@ -490,12 +658,38 @@ impl Board {
     ) -> Option<()> {
         let at = clock.tick(now_ms);
         let now = now_ms as f64 / 1000.0;
-        let next_meta = Meta::create(meta, at, now)?;
+        let same = pages::outline(&self.shown_meta()) == pages::outline(meta);
+        let mut spec = meta.clone();
+        let added = pages::split(&mut spec);
+        let next_meta = Meta::create(&spec, at, now)?;
         let drafts = strokes.iter().map(|raw| Draft::parse(raw, false)).collect::<Option<Vec<_>>>()?;
+        let mut next = self.clone();
+        next.meta.become_like(&next_meta, at);
+        if !same {
+            let old: Vec<_> = next.items.values().filter(|item| item.is_page() && item.alive()).cloned().collect();
+            for page in old {
+                next.drop_page(&page.id, at)?;
+            }
+            next.add_pages(added, at);
+        }
+        next.arrange();
+        next.fill(drafts, at, now, same)?;
+        next.unsaved.meta = true;
+        next.arrange();
+        next.reset(epoch);
+        *self = next;
+        Some(())
+    }
+
+    /// 内容换成 `drafts` 这些。`same`：页没有变过。
+    fn fill(&mut self, drafts: Vec<Draft>, at: Stamp, now: f64, same: bool) -> Option<()> {
         let mut staged = Staged::new();
         for (index, draft) in drafts.into_iter().enumerate() {
             let n = draft.n.unwrap_or(index as i64);
-            let item = match self.items.get(&draft.id) {
+            let old = self.items.get(&draft.id);
+            let like = old.filter(|_| same).and_then(|old| old.draft());
+            let draft = draft.placed(self.layout(), like.as_ref())?;
+            let item = match old {
                 Some(old) => {
                     let (mut item, marks) = ((**old).clone(), draft.marks.clone());
                     item.update(draft, at)?;
@@ -510,17 +704,14 @@ impl Board {
             };
             staged.insert(item.id.clone(), item);
         }
-        for item in self.items.values().filter(|item| item.alive()) {
+        for item in self.shown() {
             if !staged.contains_key(&item.id) {
                 let mut item = (**item).clone();
                 item.remove(at);
                 staged.insert(item.id.clone(), item);
             }
         }
-        self.meta.become_like(&next_meta, at);
-        self.unsaved.meta = true;
         self.commit(at, staged, now);
-        self.reset(epoch);
         Some(())
     }
 
@@ -577,6 +768,10 @@ impl Board {
         let (mut added, mut updated, mut removed, mut tags) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for (before, after) in staged {
             merged.changed = true;
+            if after.is_page() {
+                self.keep(after);
+                continue;
+            }
             match (before.filter(|item| item.alive()), after.alive()) {
                 (None, true) => added.push(after.clone()),
                 (Some(before), false) => removed.push(before.id.clone()),
@@ -588,7 +783,8 @@ impl Board {
                         tags.push(Tag::of(&after));
                         (before.group, before.lock) = (after.group.clone(), after.lock.clone());
                     }
-                    if serde_json::to_string(&Wire(&before)).ok() != serde_json::to_string(&Wire(&after)).ok() {
+                    if serde_json::to_string(&self.wire(&before)).ok() != serde_json::to_string(&self.wire(&after)).ok()
+                    {
                         updated.push(after.clone());
                     }
                 }
@@ -603,6 +799,7 @@ impl Board {
             merged.changed |= joined;
             self.latest = self.latest.max(self.meta.log.latest());
         }
+        merged.reset |= merged.changed && self.arrange();
         if changes.updated > self.meta.updated {
             self.meta.updated = changes.updated;
             merged.changed = true;
@@ -619,7 +816,7 @@ impl Board {
             return Ok(merged);
         }
         if self.named() != shown {
-            let now = self.meta.json(&self.id);
+            let now = self.shown_meta();
             merged.ops.push(self.record("meta", Some(("meta", now))));
         }
         if !removed.is_empty() {
@@ -629,7 +826,8 @@ impl Board {
             if !items.is_empty() {
                 items.sort_unstable_by(|a, b| a.order(b));
                 let items: Vec<&Item> = items.iter().map(|item| &**item).collect();
-                merged.ops.push(self.record(kind, Some(("strokes", wires(&items)))));
+                let items = self.wires(&items);
+                merged.ops.push(self.record(kind, Some(("strokes", items))));
             }
         }
         if !tags.is_empty() {
@@ -637,8 +835,4 @@ impl Board {
         }
         Ok(merged)
     }
-}
-
-fn wires<'a>(items: &[&'a Item]) -> Vec<Wire<'a>> {
-    items.iter().map(|item| Wire(item)).collect()
 }

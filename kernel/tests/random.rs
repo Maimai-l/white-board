@@ -353,7 +353,7 @@ macro_rules! check {
 }
 
 fn any(board: &Board, id: &str) -> Option<Value> {
-    board.any(id).map(|item| serde_json::to_value(Wire(item)).unwrap())
+    board.any(id).map(|item| serde_json::to_value(board.wire(item)).unwrap())
 }
 
 fn snapshot(board: &Board) -> Value {

@@ -143,3 +143,61 @@ def test_random_boards_written_by_the_app_survive_the_round_trip(tmp_path):
     first, second = (json.loads(zlib.decompress(blob)) for blob in (before, after))
     assert [one["p"] for one in second["strokes"]] == [one["p"] for one in first["strokes"]]
     assert read_with_the_app(tmp_path / "1", "b", after) == read_with_the_app(tmp_path / "2", "b", before)
+
+
+def test_pages_are_laid_out_as_the_app_does(tmp_path):
+    """随便插页、删页、写字，页的位置和每一笔的位置都和应用现在的 doc_pages.py 一样；重开以后也一样。"""
+    from whiteboard import doc_pages, models
+
+    rng = random.Random(7)
+    sizes = [[595.28, 841.89], [841.89, 595.28], [300.0, 1200.55]]
+
+    def stroke(name, page):
+        y = page["y"] + rng.uniform(30, page["height"] - 60)
+        x = page["x"] + 40.5
+        flat = [round(value * 8) / 8 for value in (x, y, 0, x + 20, y + 12.25, 0)]
+        return {"id": name, "tool": "pen", "color": "#112233", "w": 2, "p": [*flat[:2], 1.0, *flat[3:5], 1.0]}
+
+    def near(mine, theirs):
+        assert [one["id"] for one in mine] == [one["id"] for one in theirs]
+        for one, other in zip(mine, theirs):
+            assert one["p"] == pytest.approx(other["p"], abs=0.7), one["id"]  # 应用每挪一次取整一次
+
+    async def scenario():
+        kernel = Kernel(tmp_path / "a")
+        doc = models.sanitize_doc({"type": "pdf", "name": "讲义.pdf", "ext": ".pdf", "pages": sizes})
+        fields = {"name": "讲义", "background": {"pattern": "blank"}, "data": {"doc": doc}}
+        fields.update(canvas=models.doc_canvas(doc), layers=models.doc_layers("b", doc))
+        meta = {"id": "b", **fields}
+        assert await kernel.open("b", fields) is not None
+        strokes = []
+        for step in range(60):
+            layers = models.doc_layers("b", models.doc_of(meta))
+            page = rng.randrange(len(layers))
+            action = rng.choice(["insert-before", "insert-after", "delete", "write", "write"])
+            if action == "write":
+                strokes.append(stroke(f"s{step}", layers[page]))
+                await kernel.apply("b", str(step), {"op": "add", "strokes": [strokes[-1]]})
+                continue
+            try:
+                if action == "delete":
+                    meta, strokes = doc_pages.delete_blank(meta, strokes, page)
+                else:
+                    meta, strokes = doc_pages.insert_blank(meta, strokes, page, after=action == "insert-after")
+            except doc_pages.PageError:
+                assert await kernel.edit_pages("b", action, page) is None
+                continue
+            found = await kernel.edit_pages("b", action, page)
+            for key in ("canvas", "layers", "data"):
+                assert found[key] == meta[key], (step, action, page, key)
+            near((await kernel.snapshot("b"))["strokes"], strokes)
+        assert len(models.doc_of(meta)["pages"]) > 5
+        assert await kernel.edit_pages("b", "delete", -1) is None
+        await kernel.close()
+        kernel = Kernel(tmp_path / "a")
+        found = await kernel.snapshot("b")
+        assert (await kernel.boards())["b"]["layers"] == found["meta"]["layers"] == meta["layers"]
+        near(found["strokes"], strokes)
+        await kernel.close()
+
+    run(scenario())

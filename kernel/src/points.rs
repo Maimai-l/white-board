@@ -70,6 +70,18 @@ pub fn encode(flat: &[f64]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// 整笔挪 `(dx, dy)`（单位 1/8）：别的点记的都是和前一点的差，只改第一个。
+pub fn shifted(data: &[u8], (dx, dy): (i64, i64)) -> Option<Vec<u8>> {
+    let mut rest = data;
+    let (count, x, y) = (get(&mut rest)?, get_signed(&mut rest)?, get_signed(&mut rest)?);
+    let mut out = Vec::with_capacity(data.len() + 4);
+    put(&mut out, count);
+    put_signed(&mut out, x.checked_add(dx)?);
+    put_signed(&mut out, y.checked_add(dy)?);
+    out.extend_from_slice(rest);
+    Some(out)
+}
+
 pub fn decode(data: &[u8]) -> Option<Vec<f64>> {
     let mut rest = data;
     let count = get(&mut rest)? as usize;

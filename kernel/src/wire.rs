@@ -9,7 +9,7 @@ use std::sync::Arc;
 use flate2::{read::DeflateDecoder, write::DeflateEncoder, Compression, Crc};
 
 use crate::clock::{Dots, Have, Num, Reg, Stamp, MAX_TIME};
-use crate::item::{is_id, Body, Breaks, Ink, Item, Mask, Shape, TextBox};
+use crate::item::{is_id, Body, Breaks, Corner, Ink, Item, Mask, PageBody, Shape, TextBox};
 use crate::meta::Meta;
 use crate::points::{decode, get, get_signed, put, put_signed};
 use crate::words::Words;
@@ -132,6 +132,7 @@ impl Writer {
                 self.stamp(ink.tool.at);
                 self.out.push(ink.tool.value);
                 self.stamp(ink.shape.at);
+                self.bytes(ink.shape.value.page.as_bytes());
                 self.float(ink.shape.value.width);
                 self.out.push(ink.shape.value.cut);
                 self.bytes(&ink.shape.value.points);
@@ -147,11 +148,14 @@ impl Writer {
             }
             Body::Text(text) => {
                 self.number(2);
-                for pair in [&text.corner, &text.size] {
-                    self.stamp(pair.at);
-                    put_signed(&mut self.out, pair.value.0);
-                    put_signed(&mut self.out, pair.value.1);
-                }
+                let corner = &text.corner.value;
+                self.stamp(text.corner.at);
+                self.bytes(corner.page.as_bytes());
+                put_signed(&mut self.out, corner.x);
+                put_signed(&mut self.out, corner.y);
+                self.stamp(text.size.at);
+                put_signed(&mut self.out, text.size.value.0);
+                put_signed(&mut self.out, text.size.value.1);
                 self.stamp(text.font.at);
                 self.float(text.font.value);
                 self.stamp(text.auto.at);
@@ -163,6 +167,13 @@ impl Writer {
                 self.bytes(&text.words.blob);
                 self.bytes(text.words.plain.as_bytes());
                 self.numbers(&text.words.bold);
+            }
+            Body::Page(page) => {
+                self.number(3);
+                self.stamp(page.at);
+                self.bytes(page.value.after.as_bytes());
+                self.float(page.value.width);
+                self.float(page.value.height);
             }
         }
     }
@@ -341,6 +352,10 @@ impl<'a> Reader<'a> {
         };
         let body = match self.number()? {
             2 => Body::Text(Box::new(self.text_box()?)),
+            3 => {
+                let (at, after) = (self.stamp()?, self.text()?.into());
+                Body::Page(Reg::new(at, PageBody { after, width: self.float()?, height: self.float()? }))
+            }
             masked => Body::Ink(self.ink(masked == 1)?),
         };
         Some(Item { id, log, edits, seen, n, dev, color, group, lock, body })
@@ -349,9 +364,10 @@ impl<'a> Reader<'a> {
     fn ink(&mut self, masked: bool) -> Option<Ink> {
         let tool = Reg::new(self.stamp()?, self.byte()?);
         let at = self.stamp()?;
+        let page = self.text()?.into();
         let (width, cut, points) = (self.float()?, self.byte()?, self.bytes()?);
         decode(points)?;
-        let shape = Reg::new(at, Shape { points: points.into(), width, cut });
+        let shape = Reg::new(at, Shape { page, points: points.into(), width, cut });
         let mut ink = Ink { tool, shape, mask: None };
         if masked {
             let (at, on) = (self.stamp()?, self.stamp()?);
@@ -361,13 +377,18 @@ impl<'a> Reader<'a> {
         Some(ink)
     }
 
+    fn corner(&mut self) -> Option<Reg<Corner>> {
+        let (at, page) = (self.stamp()?, self.text()?.into());
+        Some(Reg::new(at, Corner { page, x: get_signed(&mut self.data)?, y: get_signed(&mut self.data)? }))
+    }
+
     fn pair(&mut self) -> Option<Reg<(i64, i64)>> {
         Some(Reg::new(self.stamp()?, (get_signed(&mut self.data)?, get_signed(&mut self.data)?)))
     }
 
     fn text_box(&mut self) -> Option<TextBox> {
         Some(TextBox {
-            corner: self.pair()?,
+            corner: self.corner()?,
             size: self.pair()?,
             font: Reg::new(self.stamp()?, self.float()?),
             auto: Reg::new(self.stamp()?, self.number()? == 1),

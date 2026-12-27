@@ -66,7 +66,7 @@ fn pack<'a>(cids: impl ExactSizeIterator<Item = &'a Box<str>>, write: impl FnOnc
 
 /// 整块写成一个文件。
 pub fn whole(board: &Board) -> (Vec<u8>, Place) {
-    let head = json!({"meta": board.meta.json(&board.id), "alive": board.alive()});
+    let head = json!({"meta": board.shown_meta(), "alive": board.alive()});
     let body = pack(board.cids.iter(), |writer| writer.changes(&board.changes(&Default::default())), 6);
     let blob = [&MAGIC[..], &[VERSION], &seal(&head, &body)].concat();
     let length = blob.len() as u64;
@@ -77,8 +77,8 @@ pub fn whole(board: &Board) -> (Vec<u8>, Place) {
 pub fn part(segment: &Segment) -> Vec<u8> {
     let changes = &segment.changes;
     let mut head = json!({"alive": segment.alive, "updated": changes.updated.0});
-    if let Some(meta) = &changes.meta {
-        head["meta"] = meta.json(&changes.board);
+    if let Some(meta) = &segment.meta {
+        head["meta"] = meta.clone();
     }
     seal(&head, &pack(segment.cids.iter(), |writer| writer.changes(changes), 6))
 }

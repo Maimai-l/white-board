@@ -119,6 +119,36 @@ MUTATIONS = {
         "        self.meta.seen.join(&self.have);",
         "        self.meta.seen = Have::of(self.have.upto.clone()); for item in self.items.values() { self.meta.seen.upto.join(&item.log); }",
     ),
+    "删掉的页上有新写的也不回来": (
+        "src/board.rs",
+        "is_some_and(|page| item.alive() || !page.seen.covers(&item.edits))",
+        "is_some_and(|_| false)",
+    ),
+    "擦完最后一笔页又没了": (
+        "src/board.rs",
+        "            page.revive(at);\n",
+        "            page.set_marks(at, None, None);\n",
+    ),
+    "插在同一页后面的先插的在前": (
+        "src/pages.rs",
+        "(b.at, b.id).cmp(&(a.at, a.id))",
+        "(a.at, a.id).cmp(&(b.at, b.id))",
+    ),
+    "接在删掉的页后面的跑到最后": (
+        "src/pages.rs",
+        "                stack.extend(after.get(one.id).into_iter().flatten().rev());",
+        "                if one.visible {\n                    stack.extend(after.get(one.id).into_iter().flatten().rev());\n                }",
+    ),
+    "没挪过的重新归页": (
+        "src/item.rs",
+        "            if kept.same_spot(like) {",
+        "            if kept.same_spot(like) && false {",
+    ),
+    "橡皮的位置不换成页内的": (
+        "src/board.rs",
+        "                        slide(&mut chains, (-x, -y));",
+        "                        slide(&mut chains, (x * 0, y * 0));",
+    ),
 }
 
 
