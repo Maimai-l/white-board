@@ -35,8 +35,7 @@ const step = async (name, act) => {
     for (const el of pictures) el.style.visibility = shown;
     await nap(100);
   }
-  webkit.messageHandlers.shot.postMessage(name);
-  await nap(1800); // 等 check.sh 截好图
+  await webkit.messageHandlers.shot.postMessage(name); // 截好图才回答
 };
 const escape = () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
 

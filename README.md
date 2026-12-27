@@ -710,6 +710,7 @@ To check your boards before upgrading, run `python tools/check_boards.py`.
 - When a text box edited offline conflicts with another device, both edits are merged in the same box: position, size, font size, colour, bold and text are each merged on their own. Small edits from both sides are kept; where both changed the same place, the two texts stand next to each other. When both sides changed much of the same passage, some characters can be lost. A box that someone else deleted comes back if it was edited offline.
 - A reconnecting client sends its epoch and sequence number. A restarted server has a new epoch and sends the whole board, so the iPad never keeps stale or blank content.
 - When the Mac is off, asleep or on another network, an open board shows 找不到 Mac (Mac not found) within about 10 s and stays writable. It reconnects by itself; 重试 (Retry) in the panel under the connection icon at the top left tries at once. A page that was only partly loaded shows the same message and loads again when the Mac is back.
+- The iPad shell opens without the Mac too. It shows the last board; in the library, every board that was opened on this iPad can be opened and written on, with every PDF page sharp, and boards that were never opened are dimmed. The changes are sent to the Mac on reconnection.
 - Resizing or rotating repaints everything; panning and zooming repaint only the strokes in view.
 - Thumbnails frame the content with a margin.
 
