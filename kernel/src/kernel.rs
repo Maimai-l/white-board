@@ -14,10 +14,11 @@ use serde::{Serialize, Serializer};
 use serde_json::{json, Value};
 
 use crate::board::{Board, Merged, Receipt, Segment};
-use crate::clock::Clock;
-use crate::disk::{self, Place};
-use crate::item::Wire;
+use crate::clock::{Clock, Have};
+use crate::disk::{self, Listing, Place};
 use crate::meta::Meta;
+use crate::pages;
+use crate::things::parse_json;
 use crate::wbz;
 use crate::wire::{unpack, Changes, Reader, Writer};
 
@@ -53,11 +54,21 @@ enum Job {
 struct State {
     clock: Option<Clock>,
     open: HashMap<Box<str>, Slot>,
-    /// 没打开过的：只读了文件头
-    listed: BTreeMap<Box<str>, Value>,
+    /// 没打开过的，包括删掉的：只读了文件头
+    listed: BTreeMap<Box<str>, Listing>,
     /// 读不全的：不改、不写
     locked: HashMap<Box<str>, Value>,
     events: Vec<Event>,
+}
+
+impl State {
+    /// 每块读得出的白板有了哪些改动，按编号排。
+    fn haves(&self) -> BTreeMap<&str, &Have> {
+        let listed = self.listed.iter().filter(|(id, _)| !self.locked.contains_key(*id));
+        let mut out: BTreeMap<_, _> = listed.map(|(id, listing)| (&**id, &listing.have)).collect();
+        out.extend(self.open.iter().map(|(id, slot)| (&**id, slot.board.have())));
+        out
+    }
 }
 
 pub struct Kernel {
@@ -69,17 +80,18 @@ pub struct Kernel {
     _lock: File,
 }
 
-/// 打开的白板现在的样子，写成 JSON：`{"meta", "strokes", "seq", "epoch", "locked"}`。
+/// 打开的白板现在的样子，写成 JSON：`{"meta", "strokes", "seq", "epoch", "layout", "locked"}`。
 struct Snapshot<'a>(&'a Board);
 
 impl Serialize for Snapshot<'_> {
     fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
-        let mut map = to.serialize_map(Some(5))?;
-        map.serialize_entry("meta", &self.0.meta.json(&self.0.id))?;
-        map.serialize_entry("strokes", &self.0.shown().into_iter().map(|item| Wire(item)).collect::<Vec<_>>())?;
+        let mut map = to.serialize_map(Some(6))?;
+        map.serialize_entry("meta", &self.0.shown_meta())?;
+        map.serialize_entry("strokes", &self.0.shown().into_iter().map(|item| self.0.wire(item)).collect::<Vec<_>>())?;
         map.serialize_entry("seq", &self.0.seq)?;
         map.serialize_entry("epoch", &*self.0.epoch)?;
+        map.serialize_entry("layout", &self.0.layout().map_or_else(String::new, |layout| layout.name()))?;
         map.serialize_entry("locked", &Value::Null)?;
         map.end()
     }
@@ -108,6 +120,11 @@ pub fn is_board_id(id: &str) -> bool {
     (1..=64).contains(&id.len()) && id.bytes().all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
 }
 
+fn read_file(path: &Path) -> Result<(Board, Option<Place>), Value> {
+    let blob = fs::read(path).map_err(|exc| disk::unreadable(&exc))?;
+    disk::read(&blob, new_epoch())
+}
+
 impl Kernel {
     pub fn open(root: &Path) -> Result<Kernel, String> {
         Self::with(root, Arc::new(system_now), random(1))
@@ -129,17 +146,12 @@ impl Kernel {
             if path.extension().is_none_or(|one| one != SUFFIX) || !is_board_id(id) {
                 continue;
             }
-            match disk::listing(&path) {
-                Ok(head) => {
-                    if head["alive"] == true {
-                        state.listed.insert(id.into(), head["meta"].clone());
-                    }
-                }
-                Err(problem) => {
-                    state.listed.insert(id.into(), Meta::blank().json(id));
-                    state.locked.insert(id.into(), problem);
-                }
-            }
+            let read = File::open(&path).map_err(|exc| disk::unreadable(&exc));
+            let listing = read.and_then(|mut file| disk::listing(&mut file)).unwrap_or_else(|problem| {
+                state.locked.insert(id.into(), problem);
+                Listing { meta: Meta::blank().json(id), alive: true, have: Have::default() }
+            });
+            state.listed.insert(id.into(), listing);
         }
         Ok(Kernel { root: root.into(), now, state: Mutex::new(state), writing: Mutex::new(()), _lock: lock })
     }
@@ -162,8 +174,7 @@ impl Kernel {
             if !is_board_id(id) || !path.exists() {
                 return None;
             }
-            let read = fs::read(&path).map_err(|exc| disk::unreadable(&exc));
-            match read.and_then(|blob| disk::read(&blob, new_epoch())) {
+            match read_file(&path) {
                 Ok((board, place)) => {
                     state.clock.as_mut()?.observe(board.latest());
                     state.open.insert(id.into(), Slot { saved: board.version, board, place });
@@ -193,8 +204,10 @@ impl Kernel {
         }
         let ms = (self.now)();
         let at = state.clock.as_mut().ok_or("没有时钟")?.tick(ms);
-        let meta = Meta::create(spec, at, ms as f64 / 1000.0).ok_or("新建的内容不合法")?;
-        let board = Board::new(id, new_epoch(), meta);
+        let mut spec = spec.clone();
+        let added = pages::split(&mut spec);
+        let meta = Meta::create(&spec, at, ms as f64 / 1000.0).ok_or("新建的内容不合法")?;
+        let board = Board::new(id, new_epoch(), meta).with_pages(added, at);
         let shown = snapshot_json(&board);
         self.insert(state, board);
         Ok(Some(shown))
@@ -206,7 +219,7 @@ impl Kernel {
             return slot.board.alive().then(|| snapshot_json(&slot.board));
         }
         let problem = state.locked.get(id)?;
-        let meta = state.listed.get(id)?;
+        let meta = &state.listed.get(id)?.meta;
         Some(json!({"meta": meta, "strokes": [], "seq": 0, "epoch": "locked", "locked": problem}).to_string())
     }
 
@@ -221,11 +234,15 @@ impl Kernel {
             return Receipt::Rejected { seq: 0, reason: "missing" };
         };
         let seq = slot.board.seq;
-        let before = if before.is_empty() { Ok(Value::Null) } else { serde_json::from_str(before) };
-        let (Ok(op), Ok(before)) = (serde_json::from_str::<Value>(op), before) else {
+        let before = if before.is_empty() { Ok(Value::Null) } else { parse_json(before) };
+        let (Ok(op), Ok(before)) = (parse_json(op), before) else {
             return Receipt::Rejected { seq, reason: "invalid" };
         };
+        let epoch = slot.board.epoch.clone();
         let receipt = slot.board.apply(cid, &op, &before, clock, (self.now)());
+        if slot.board.epoch != epoch {
+            state.events.push(Event::Reset(id.into()));
+        }
         let done = slot.board.recent(seq).cloned();
         state.events.extend(done.map(|op| Event::Changed(id.into(), op)));
         receipt
@@ -237,11 +254,12 @@ impl Kernel {
 
     pub fn boards(&self) -> Value {
         let state = &*self.state();
-        let mut out: BTreeMap<&str, Value> = state.listed.iter().map(|(id, meta)| (&**id, meta.clone())).collect();
+        let alive = state.listed.iter().filter(|(_, listing)| listing.alive);
+        let mut out: BTreeMap<&str, Value> = alive.map(|(id, listing)| (&**id, listing.meta.clone())).collect();
         for (id, slot) in &state.open {
             out.remove(&**id);
             if slot.board.alive() {
-                out.insert(id, slot.board.meta.json(id));
+                out.insert(id, slot.board.shown_meta());
             }
         }
         json!(out)
@@ -253,7 +271,7 @@ impl Kernel {
         let slot = state.open.get_mut(id)?;
         let op = slot.board.edit_meta(patch, quiet, state.clock.as_mut()?, (self.now)())?;
         state.events.extend(op.map(|op| Event::Changed(id.into(), op)));
-        Some(slot.board.meta.json(id))
+        Some(slot.board.shown_meta())
     }
 
     pub fn replace(&self, id: &str, meta: &Value, strokes: &[Value]) -> Option<Value> {
@@ -261,7 +279,16 @@ impl Kernel {
         self.load(state, id).filter(|slot| slot.board.alive())?;
         let slot = state.open.get_mut(id)?;
         slot.board.replace(meta, strokes, new_epoch(), state.clock.as_mut()?, (self.now)())?;
-        Some(slot.board.meta.json(id))
+        Some(slot.board.shown_meta())
+    }
+
+    /// 文档板插入、删除一页空白，见 [`Board::edit_pages`]。之后网页要重取整块。
+    pub fn edit_pages(&self, id: &str, action: &str, index: usize) -> Option<Value> {
+        let state = &mut *self.state();
+        self.load(state, id).filter(|slot| slot.board.alive())?;
+        let slot = state.open.get_mut(id)?;
+        slot.board.edit_pages(action, index, new_epoch(), state.clock.as_mut()?, (self.now)())?;
+        Some(slot.board.shown_meta())
     }
 
     /// 删整块。别的设备在不知道的情况下写过，同步之后它会回来。
@@ -272,7 +299,6 @@ impl Kernel {
         }
         let (Some(slot), Some(clock)) = (state.open.get_mut(id), state.clock.as_mut()) else { return false };
         slot.board.delete(clock, (self.now)());
-        state.listed.remove(id);
         true
     }
 
@@ -331,39 +357,20 @@ impl Kernel {
 
     // -------------------------------------------------------- 设备之间
 
-    /// 每块白板（包括删掉的）有了哪些改动。发给对方，对方据此给出这边缺的。
-    pub fn have(&self) -> Result<Vec<u8>, String> {
-        let ids: Vec<Box<str>> = self.every_board()?;
-        let state = &mut *self.state();
+    /// 每块白板（包括删掉的）有了哪些改动。发给对方，对方据此给出这边缺的。没打开过的照文件头说，不读内容。
+    pub fn have(&self) -> Vec<u8> {
+        let state = &*self.state();
         let mut writer = Writer::default();
-        let mut haves = Vec::new();
-        for id in ids {
-            if let Some(slot) = self.load(state, &id) {
-                haves.push((id, slot.board.have().clone()));
-            }
-        }
+        let haves = state.haves();
         writer.number(haves.len() as u64);
         for (id, have) in haves {
             writer.bytes(id.as_bytes());
-            writer.have(&have);
+            writer.have(have);
         }
-        Ok(writer.finish(1))
+        writer.finish(1)
     }
 
-    fn every_board(&self) -> Result<Vec<Box<str>>, String> {
-        let mut ids: Vec<Box<str>> = self.state().open.keys().cloned().collect();
-        for entry in fs::read_dir(self.root.join("boards")).map_err(|exc| exc.to_string())? {
-            let path = entry.map_err(|exc| exc.to_string())?.path();
-            if path.extension().is_some_and(|one| one == SUFFIX) {
-                ids.extend(path.file_stem().and_then(|stem| stem.to_str()).filter(|id| is_board_id(id)).map(Box::from));
-            }
-        }
-        ids.sort_unstable();
-        ids.dedup();
-        Ok(ids)
-    }
-
-    /// 对方缺的：每块一段。`theirs` 是对方的 [`Kernel::have`]。
+    /// 对方缺的：每块一段。`theirs` 是对方的 [`Kernel::have`]。没打开过的读出来，挑完就放掉。
     pub fn changes_for(&self, theirs: &[u8]) -> Result<Vec<Vec<u8>>, String> {
         let plain = unpack(theirs)?;
         let read = || {
@@ -374,14 +381,25 @@ impl Kernel {
             }
             Some(haves)
         };
-        let haves = read().ok_or("内容不合法")?;
-        let ids = self.every_board()?;
+        let mut theirs = read().ok_or("内容不合法")?;
         let state = &mut *self.state();
+        let missing = |(id, have): (&str, &Have)| {
+            let theirs = theirs.remove(id).unwrap_or_default();
+            (!theirs.includes(have)).then(|| (Box::from(id), theirs))
+        };
+        let missing: Vec<(Box<str>, Have)> = state.haves().into_iter().filter_map(missing).collect();
         let mut out = Vec::new();
-        for id in ids {
-            let Some(slot) = self.load(state, &id) else { continue };
-            let have = haves.get(&*id).cloned().unwrap_or_default();
-            let changes = slot.board.changes(&have);
+        for (id, theirs) in missing {
+            let changes = match state.open.get(&id) {
+                Some(slot) => slot.board.changes(&theirs),
+                None => match read_file(&self.path(&id)) {
+                    Ok((board, _)) => board.changes(&theirs),
+                    Err(problem) => {
+                        state.locked.insert(id, problem);
+                        continue;
+                    }
+                },
+            };
             if !changes.is_empty() {
                 out.push(changes.pack());
             }

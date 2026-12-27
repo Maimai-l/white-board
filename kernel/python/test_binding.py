@@ -143,3 +143,122 @@ def test_random_boards_written_by_the_app_survive_the_round_trip(tmp_path):
     first, second = (json.loads(zlib.decompress(blob)) for blob in (before, after))
     assert [one["p"] for one in second["strokes"]] == [one["p"] for one in first["strokes"]]
     assert read_with_the_app(tmp_path / "1", "b", after) == read_with_the_app(tmp_path / "2", "b", before)
+
+
+def test_pages_are_laid_out_as_the_app_does(tmp_path):
+    """随便插页、删页、写字，页的位置和每一笔的位置都和应用现在的 doc_pages.py 一样；重开以后也一样。"""
+    from whiteboard import doc_pages, models
+
+    rng = random.Random(7)
+    sizes = [[595.28, 841.89], [841.89, 595.28], [300.0, 1200.55]]
+
+    def stroke(name, page):
+        y = page["y"] + rng.uniform(30, page["height"] - 60)
+        x = page["x"] + 40.5
+        flat = [round(value * 8) / 8 for value in (x, y, 0, x + 20, y + 12.25, 0)]
+        return {"id": name, "tool": "pen", "color": "#112233", "w": 2, "p": [*flat[:2], 1.0, *flat[3:5], 1.0]}
+
+    def near(mine, theirs):
+        assert [one["id"] for one in mine] == [one["id"] for one in theirs]
+        for one, other in zip(mine, theirs):
+            assert one["p"] == pytest.approx(other["p"], abs=0.7), one["id"]  # 应用每挪一次取整一次
+
+    async def scenario():
+        kernel = Kernel(tmp_path / "a")
+        doc = models.sanitize_doc({"type": "pdf", "name": "讲义.pdf", "ext": ".pdf", "pages": sizes})
+        fields = {"name": "讲义", "background": {"pattern": "blank"}, "data": {"doc": doc}}
+        fields.update(canvas=models.doc_canvas(doc), layers=models.doc_layers("b", doc))
+        meta = {"id": "b", **fields}
+        assert await kernel.open("b", fields) is not None
+        strokes = []
+        for step in range(60):
+            layers = models.doc_layers("b", models.doc_of(meta))
+            page = rng.randrange(len(layers))
+            action = rng.choice(["insert-before", "insert-after", "delete", "write", "write"])
+            if action == "write":
+                strokes.append(stroke(f"s{step}", layers[page]))
+                await kernel.apply("b", str(step), {"op": "add", "strokes": [strokes[-1]]})
+                continue
+            try:
+                if action == "delete":
+                    meta, strokes = doc_pages.delete_blank(meta, strokes, page)
+                else:
+                    meta, strokes = doc_pages.insert_blank(meta, strokes, page, after=action == "insert-after")
+            except doc_pages.PageError:
+                assert await kernel.edit_pages("b", action, page) is None
+                continue
+            found = await kernel.edit_pages("b", action, page)
+            for key in ("canvas", "layers", "data"):
+                assert found[key] == meta[key], (step, action, page, key)
+            near((await kernel.snapshot("b"))["strokes"], strokes)
+        assert len(models.doc_of(meta)["pages"]) > 5
+        assert await kernel.edit_pages("b", "delete", -1) is None
+        await kernel.close()
+        kernel = Kernel(tmp_path / "a")
+        found = await kernel.snapshot("b")
+        assert (await kernel.boards())["b"]["layers"] == found["meta"]["layers"] == meta["layers"]
+        near(found["strokes"], strokes)
+        await kernel.close()
+
+    run(scenario())
+
+
+def test_the_same_things_are_taken_in_as_by_the_app(tmp_path):
+    """图片、不认识的种类、行距，随便凑：应用收的内核也收，留下的一样；应用不收的内核也不收。"""
+    from inksync import models
+    from whiteboard import contentkinds  # noqa: F401  登记图片
+
+    rng = random.Random(11)
+    fields = {
+        "tool": ["image", "image", "image", "chart", "text", "坏名字"],
+        "color": ["#112233", "红", None],
+        "w": [1, 2.5, 500, "宽", None],
+        "src": ["ab" * 20, "AB" * 20, "ab" * 19, 5],
+        "size": [[200, 100], [200, 100], [100, 200], [0, 100], [60000, 1], [20000, 20000], [200.0, 100], "大"],
+        "crop": [[0, 0, 0, 0], [100, 0, 0, 0], [50, 0.5, 50, 0.5], [199.5, 0, 0, 0], [-1, 0, 0, 0], [0, 0, 0], None],
+        "rot": [0, 1, 2, 3, 4, -1, True, 1.0, None],
+        "p": [
+            *([0, 0, 0, 200, 100, 0], [0, 0, 0, 100, 100, 0], [10, 10, 0, 60, 110, 0], [5, 5, 0, 5.25, 5.25, 0]),
+            *([0, 0, 0, 200, 100, 0], [200, 100, 0, 0, 0, 0], [0, 0, 1], [0, 0, 1, 1e16, 0, 1], [0, "一", 0]),
+        ],
+        "x": ["字", "半个\ud83d表情", 5],
+        "fs": [18, 0.1, "大"],
+        "lh": [30, 1, 0.9, 20000, 20001, True, None],
+        "rows": [[1, {"甲": None}], [], False, "\ude00"],
+        "m": [[], [[5, 0, 0, 9, 9]]],  # 笔迹带着坏遮罩时，应用只丢遮罩，内核整笔不收
+        "cut": [0, 2, 9],
+        "_box": [[1, 2]],
+        "grp": ["g1", "有空格 的", None],
+        "lock": [1, 0, True],
+    }
+
+    def pick(values):  # 每一项的第一个都合格，多挑它，不然几乎没有一张图片合格
+        return values[0] if rng.random() < 0.6 else rng.choice(values)
+
+    needed = {"image": ("src", "size", "p"), "text": ("x", "p")}
+    counts = {}
+
+    async def scenario():
+        kernel = Kernel(tmp_path)
+        await kernel.open("b", {})
+        for index in range(4000):
+            raw = {"id": f"s{index}", "tool": rng.choice(fields["tool"]), "p": pick(fields["p"])}
+            for key, values in fields.items():
+                if key not in raw and (key in needed.get(raw["tool"], ()) or rng.random() < 0.25):
+                    raw[key] = pick(values)
+            wanted = models.incoming_stroke(raw)
+            done = await kernel.apply("b", raw["id"], {"op": "add", "strokes": [raw]})
+            assert (done["status"] == "applied") == (wanted is not None), (raw, wanted, done)
+            kind = (raw["tool"], wanted is not None)
+            counts[kind] = counts.get(kind, 0) + 1
+            if wanted is None:
+                continue
+            found = done["op"]["strokes"][0]
+            assert found.pop("n") >= 0
+            wanted.pop("n", None)
+            assert found.pop("p") == pytest.approx(wanted.pop("p"), abs=0.07), raw  # 内核收下时就取整到 1/8
+            assert found == wanted, raw
+        assert len(counts) > 6 and min(counts.values()) > 50, counts
+        await kernel.close()
+
+    run(scenario())

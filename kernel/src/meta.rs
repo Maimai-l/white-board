@@ -34,7 +34,7 @@ fn number(raw: Option<&Value>) -> Option<f64> {
 }
 
 /// 取两位小数，和 Python 的 round(x, 2) 一样按真实值取近，逢半取偶。
-fn cents(value: f64) -> f64 {
+pub fn cents(value: f64) -> f64 {
     format!("{value:.2}").parse().unwrap_or(value)
 }
 

@@ -583,6 +583,7 @@ inksync 的每条连接有一个身份（`Principal`：`id`、`local`、`address
 | DELETE | `/api/doc/stage/{stage}` | `manage` | 丢掉暂存的 PDF（取消导入） |
 | POST | `/api/board/{board}/pages` | `manage` | 在文档板上插入或删除空白页 |
 | GET | `/api/doc/{board}/{页码}?w=<宽度>` | 当前白板不需要，其他白板需要 `manage` | 渲染后的页面图像 |
+| GET | `/api/doc/{board}/original` | 当前白板不需要，其他白板需要 `manage` | PDF 或图片的原件，内容不变，类型为 `application/octet-stream` |
 | POST | `/api/pictures?client=<客户端编号>&src=<名字>` | 连着的设备 | 上传贴在白板上的图片。请求体为图片文件，最大 64 MB |
 | GET | `/api/pictures/{src}?w=<长边>` | — | 图片给屏幕用的缩小版；名字就是钥匙，见下 |
 | GET | `/api/apps` | — | `apps`（已安装的应用名称）、`ipad_home` |

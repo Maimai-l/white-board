@@ -24,7 +24,6 @@ use serde_json::{json, Value};
 use whiteboard_kernel::board::{Board, Receipt};
 use whiteboard_kernel::clock::{Clock, Have};
 use whiteboard_kernel::disk::{self, Place};
-use whiteboard_kernel::item::Wire;
 use whiteboard_kernel::kernel::snapshot_json;
 use whiteboard_kernel::wire::Changes;
 
@@ -353,7 +352,7 @@ macro_rules! check {
 }
 
 fn any(board: &Board, id: &str) -> Option<Value> {
-    board.any(id).map(|item| serde_json::to_value(Wire(item)).unwrap())
+    board.any(id).map(|item| serde_json::to_value(board.wire(item)).unwrap())
 }
 
 fn snapshot(board: &Board) -> Value {
@@ -528,8 +527,13 @@ impl World {
             Draw(d) => {
                 self.ids += 1;
                 let x = self.ids as f64;
-                let one = json!({"id": format!("s{}", self.ids), "tool": "pen", "color": "#000000", "w": 3.0, "dev": "",
-                    "p": [x, 0.0, 1.0, x + 5.0, 5.0, 0.0]});
+                let mut one = json!({"id": format!("s{}", self.ids), "tool": "pen", "color": "#000000", "w": 3.0,
+                    "dev": "", "p": [x, 0.0, 1.0, x + 5.0, 5.0, 0.0]});
+                // 隔几笔来一样以后的版本才有的
+                if self.ids % 6 == 0 {
+                    one["tool"] = "chart".into();
+                    one["rows"] = json!([[1, null], "甲"]);
+                }
                 self.act(d, json!({"op": "add", "strokes": [one]}), true)
             }
             NewBox(d, n) => {
@@ -589,6 +593,9 @@ impl World {
             }
             Colour(d, which, n) => {
                 let Some(one) = self.pick(d, which, n % 2 == 0) else { return Ok(()) };
+                if one.get("rows").is_some() && n % 3 == 0 {
+                    return self.act(d, changed(one, "rows", json!([n, [], false])), true);
+                }
                 self.act(d, changed(one, "color", json!(format!("#{n:06}"))), true)
             }
             Font(d, which, n) => {
@@ -739,7 +746,11 @@ impl World {
         let replica = self.replica();
         let phone = &mut self.phones[d];
         let read = disk::read(&phone.disk.blob, "e".into());
+        let listing = disk::listing(&mut std::io::Cursor::new(&phone.disk.blob));
         (phone.board, phone.disk.place) = read.map_err(|why| format!("存的盘读不回来：{why}"))?;
+        let listing = listing.map_err(|why| format!("存的盘列不出来：{why}"))?;
+        check!(&listing.have == phone.board.have(), "文件头里说有的和读出来的不一样");
+        check!(listing.meta == phone.board.shown_meta(), "文件头里的元数据和读出来的不一样");
         phone.known = phone.disk.known.clone();
         phone.clock = Clock::new(replica);
         phone.clock.observe(phone.board.latest());

@@ -135,8 +135,11 @@ ready() { # <名字>：干净的模拟器、装好外壳、空的数据目录
 check() { # <名字>
   ready "$1"
   # 没有 Mac、也没连过：停在找不到 Mac，不去找局域网里别人的
-  launch 自带 again; sleep 9
+  launch 自带 again
+  # 等它说不找，不固定等几秒：机器慢时起来要十几秒。说之前就打开了页面的，马上停
+  for _ in $(seq 1 240); do grep -qaE 'shell_no_browse|^@@ ' "$log" && break; sleep .25; done
   grep -qa 'shell_no_browse' "$log" || { say "没过：外壳可能在找局域网里的 Mac，不往下跑"; kill_app; exit 1; }
+  sleep 3 # 说完不找之后，也没有打开页面
   ! grep -qaE '^@@ ' "$log" || { say "没过：没有 Mac 却打开了页面"; exit 1; }
   kill_app; say "  不找局域网里的 Mac；没连过时不打开空页面"
 
@@ -150,10 +153,14 @@ check() { # <名字>
 
   # 别的网页借 App 的协议找 Mac：都要被拒
   mkdir -p "$out/stranger"; cp "$here/stranger.html" "$out/paper.pdf" "$out/stranger/"
-  (cd "$out/stranger" && exec "$python" -m http.server --bind 127.0.0.1 $((port + 6))) >"$out/stranger.txt" 2>&1 &
+  # 不用 python -m http.server：它启动时要反查主机名，在 GitHub 的机器上几十秒都不应答
+  (cd "$out/stranger" && exec "$python" -c 'import http.server, socketserver, sys
+socketserver.ThreadingTCPServer.allow_reuse_address = True
+socketserver.ThreadingTCPServer(("127.0.0.1", int(sys.argv[1])), http.server.SimpleHTTPRequestHandler).serve_forever()' \
+    $((port + 6))) >"$out/stranger.txt" 2>&1 &
   other=$!
-  # 起得慢（它先查这台机器的名字，GitHub 的机器上要好几秒）：能答了再让外壳打开
-  for _ in $(seq 1 240); do curl -sf -o /dev/null -m 2 "http://127.0.0.1:$((port + 6))/stranger.html" && break; sleep .25; done
+  curl -sf --retry 40 --retry-delay 1 --retry-connrefused -m 60 "http://127.0.0.1:$((port + 6))/stranger.html" >/dev/null ||
+    { say "没过：测试用的网页没有起来"; cat "$out/stranger.txt"; exit 1; }
   step 自带 "stranger http://127.0.0.1:$((port + 6))/stranger.html?mac=$host" "打开别的网页"
   heard STRANGER; stop_other
   grep -qa '^@@ STRANGER 成了 0 样' "$log" || { say "没过：$(grep -a '^@@ STRANGER' "$log")"; exit 1; }
@@ -169,7 +176,19 @@ check() { # <名字>
   grep -qa '没有回音' "$log" || { say "没过：外壳不知道 Mac 没有回音"; exit 1; }
   kill -CONT "$server"; heard 'POST 200'; say "  睡着时发的封面，醒来收到了"; quit
 
+  # 看过的 PDF：原件跟着存下来，Mac 不在时没看过的页也有（1.3.7 和更早的 Mac 应用没有这个接口）
+  local whole=
+  if grep -q handle_doc_original "$mac/whiteboard/routes/docs.py"; then whole=1; fi
+  if [ -n "$whole" ]; then
+    step 自带 "look $doc" "看 PDF"
+    local kept; kept="$(container)/Library/Application Support/Originals"
+    for _ in $(seq 1 120); do cmp -s "$out/paper.pdf" "$kept/$host/$doc" && break; sleep .25; done
+    cmp "$out/paper.pdf" "$kept/$host/$doc" || { say "没过：原件没有存下来"; exit 1; }
+    quit
+  fi
+
   stop_mac
+  if [ -n "$whole" ]; then step 自带 "sheets $doc" "Mac 不在，看 PDF"; quit; fi
   step 自带 "away $second $first" "Mac 不在，写 20 笔，换一块再写 3 笔"; quit
   step 自带 "again $first 5" "划掉再打开"; quit
   xcrun simctl install "$device" "$APP"

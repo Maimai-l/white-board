@@ -310,6 +310,47 @@ def test_only_a_tag_changes_the_group_and_the_lock(adapter, tmp_path):
     run(scenario())
 
 
+# 以后的版本才有的一种
+CHART = {**stroke("chart"), "tool": "chart", "w": 400.5, "rows": [[1, None], {"甲": False}], "empty": []}
+
+
+def test_what_this_version_does_not_know_keeps_every_field(adapter, tmp_path):
+    """更早的页面挪它、撤销清空时，发来的没有它自己的字段：照原来的补，不存成钢笔。"""
+
+    async def scenario():
+        kernel = await opened(adapter, tmp_path, CHART)
+        old = {key: value for key, value in stroke("chart", 100).items() if key != "tool"}
+        await kernel.apply(B, "c1", update({**old, "tool": "chart"}))
+        moved = {**CHART, "p": old["p"]}
+        found = by_id((await content(kernel))[1])["chart"]
+        assert {key: found.get(key) for key in moved} == moved
+        await kernel.apply(B, "c2", CLEAR)
+        await kernel.apply(B, "c3", restore({**old, "tool": "chart", "n": 0}))
+        await kernel.close()
+        again = adapter.open_kernel(tmp_path)
+        found = by_id((await again.open(B)).strokes)["chart"]
+        assert {key: found.get(key) for key in moved} == moved
+        # 没有原来那份，补不出来
+        receipt = await again.apply(B, "c4", restore({**old, "id": "other", "tool": "chart", "n": 1}))
+        assert receipt.status == "rejected"
+        await again.close()
+
+    run(scenario())
+
+
+def test_line_spacing_and_half_an_emoji(adapter, tmp_path):
+    async def scenario():
+        box = {**text("t", "半个\ud83d表情"), "lh": 42.5}
+        kernel = await opened(adapter, tmp_path, box, {**text("wide", "字"), "lh": 30000})
+        await kernel.close()
+        again = adapter.open_kernel(tmp_path)
+        found = by_id((await again.open(B)).strokes)
+        await again.close()
+        assert (found["t"]["x"], found["t"]["lh"]) == ("半个\ufffd表情", 42.5) and "lh" not in found["wide"]
+
+    run(scenario())
+
+
 def test_ink_very_far_away_is_kept_exactly(adapter, tmp_path):
     """上限只挡到不了的地方：再远一点，页面分不清相邻的格子会卡死，文件也读不回来（033 的 B5）。"""
 

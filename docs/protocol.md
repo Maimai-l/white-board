@@ -577,6 +577,7 @@ The role (`mac` or `ipad`) selects the interface layout.
 | POST | `/api/recording` | — | Save an input recording to `recordings/`. Body: JSON object with an `events` array, at most 32 MB. The newest 50 files, up to 256 MB in total, are kept. See [recording.md](recording.md). |
 | POST | `/api/doc?name=<file name>&folder=<folder>` | `manage` | Create a document board from a PDF or image. Body: the file, at most 256 MB. |
 | GET | `/api/doc/{board}/{page}?w=<width>` | — for the current board, `manage` otherwise | Rendered page image; `page` is a page of the original |
+| GET | `/api/doc/{board}/original` | — for the current board, `manage` otherwise | The original PDF or image, unchanged, as `application/octet-stream` |
 | POST | `/api/doc/stage?name=<file name>` | `manage` | Keep a PDF for the import dialog without creating a board. Body: the file, at most 256 MB. |
 | GET | `/api/doc/stage/{stage}/{page}?w=<width>` | `manage` | Thumbnail of a page of a staged PDF |
 | POST | `/api/doc/stage/{stage}` | `manage` | Create a document board from chosen pages of a staged PDF |

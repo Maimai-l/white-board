@@ -159,6 +159,8 @@ def test_document_pages_of_other_boards_need_manage(tmp_path, monkeypatch):
             monkeypatch.setattr(netinfo, "is_local_request", lambda request: False)
             assert (await client.get(f"/api/doc/{doc['id']}/0?w=320")).status == 200
             assert (await client.get(f"/api/doc/{hidden['id']}/0?w=320")).status == 403
+            assert (await client.get(f"/api/doc/{doc['id']}/original")).status == 200
+            assert (await client.get(f"/api/doc/{hidden['id']}/original")).status == 403
 
     run(main())
 
