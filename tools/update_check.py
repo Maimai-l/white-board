@@ -22,6 +22,7 @@ import urllib.request
 from pathlib import Path
 
 PORT = 8938
+IDENTIFIER = "local.whiteboard"
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLE = ROOT / "tests/fixtures/compat/data"
 # Sparkle 的设置由系统按用户保存，不随 HOME 走，正式版也不会自己下载：用启动参数临时指定，应用不认识的参数会忽略
@@ -91,18 +92,27 @@ def main(old: str, channel: str, wanted: str, out: Path) -> int:
     (settings / "config.json").write_text(json.dumps(config), "utf-8")
     print("旧版", build(app), flush=True)
 
-    def downloaded() -> bool:
-        found = subprocess.run(["pgrep", "-f", f"{app}/.*Autoupdate"], capture_output=True)
-        return found.returncode == 0
+    # 装的程序在下载完就启动，那时还没解开：解开的新版放在缓存里，看到它才算准备好
+    caches = [base / "Library/Caches" / IDENTIFIER / "org.sparkle-project.Sparkle" for base in (home, Path.home())]
+
+    def ready() -> bool:
+        return any(build(found) == wanted for cache in caches for found in cache.rglob("Whiteboard.app"))
 
     running = start(app, home, out / "old.log")
     try:
-        wait(downloaded, 600, "更新下载好")
+        wait(ready, 600, "更新下载、解开")
+        time.sleep(5)  # 忽略：没有别的办法知道它验完了签名；没验完就退出的话不会装，下面会等不到
     finally:
         stop(running)
         print("\n".join(line for line in (out / "old.log").read_text("utf-8").splitlines() if "parkle" in line))
     before = contents(settings / "data", out / "before")
-    wait(lambda: build(app) == wanted, 90, f"换成 {wanted}（现在是 {build(app)}）")
+    try:
+        wait(lambda: build(app) == wanted, 90, f"换成 {wanted}（现在是 {build(app)}）")
+    except SystemExit:
+        about = 'process == "Autoupdate" OR process == "Updater" OR subsystem CONTAINS "sparkle"'
+        subprocess.run(["log", "show", "--last", "5m", "--style", "compact", "--predicate", about], check=False)
+        print("\n".join(str(found) for cache in caches for found in cache.glob("**/*") if len(found.parts) < 14))
+        raise
     subprocess.run(["codesign", "--verify", "--deep", str(app)], check=True)
     print("更新成", build(app), flush=True)
 
