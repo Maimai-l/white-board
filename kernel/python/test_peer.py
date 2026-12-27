@@ -15,10 +15,11 @@ import shutil
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
-from whiteboard_kernel import Host, Peer
+from whiteboard_kernel import Host, KernelError, Peer
 
 from whiteboard import models
 from whiteboard.config import Config
+from whiteboard.pairing import authorization
 from whiteboard.routes import access
 from whiteboard.server import HUB_KEY, create_app
 from whiteboard.store import BoardStore
@@ -59,10 +60,11 @@ class Mac:
         config = Config(path=self.root / f"config{self.generation}.json")
         config.data_dir = self.data
         app = create_app(config, BoardStore(self.data))
-        app[access.PAIRED_KEY] = lambda request: "pad"
+        pairing = app[access.PAIRING_KEY]
+        _, key = pairing.claim(pairing.open()["code"], "pad", "iPad")
         self.hub = app[HUB_KEY]
         self.hub.core.autosave = 3600  # 什么时候存由测试决定
-        self.client = TestClient(TestServer(app))
+        self.client = TestClient(TestServer(app), headers={"Authorization": authorization("pad", key)})
         await self.client.start_server()
 
     async def cut(self):
@@ -165,7 +167,8 @@ class Link:
         self.mac, self.pad, self.log = mac, pad, []
         self.trouble = lambda method, path: None
 
-    async def sync(self):
+    async def sync(self, files=0):
+        """同步一轮白板；``files``：改要缺的原件和图片，最多这么多个。"""
         loop = asyncio.get_running_loop()
 
         async def send(method, path, body):
@@ -180,13 +183,15 @@ class Link:
             self.log.append((method, path, status))
             return (0, b"") if trouble == "answer" else (status, content)
 
-        return await loop.run_in_executor(None, self.pad.host.sync, self.pad.peer, ask)
+        return await loop.run_in_executor(None, self.pad.host.sync, self.pad.peer, ask, files)
 
     async def settle(self):
         self.trouble = lambda method, path: None
         for _ in range(8):
             assert (found := await self.sync())["failed"] == {}, (found, self.log[-8:])
-            if found == {"done": 0, "files": 0, "failed": {}}:
+            files = await self.sync(100)
+            assert files["left"] == 0 and files["failed"] == {}, (files, self.log[-8:])
+            if found["done"] == files["files"] == 0:
                 return
         raise AssertionError(f"一直在同步，停不下来：{self.log[-8:]}")
 
@@ -321,6 +326,98 @@ def test_documents_come_with_their_files(tmp_path):
         await link.settle()
         same(await mac.shown(), pad.shown())
         assert len(pad.shown()[board][0]["pages"]) == 5
+
+    play(tmp_path, scenario)
+
+
+def test_a_document_is_marked_until_its_file_is_here(tmp_path):
+    """白板先到，原件一个一个地要；没到的在列表里标着。"""
+
+    async def scenario(mac, pad, link):
+        boards = [(await mac.hub.import_doc(pdf(), f"{n}.pdf"))["id"] for n in range(3)]
+        await link.sync()
+        count = len(mac.hub.store.list_metas())
+        assert pad.peer.progress[1] == count and len(pad.boards()) == count
+
+        def absent():
+            listed = pad.say({"t": "sel", "board": boards[0]}) or pad.say({"t": "sel", "board": boards[1]})
+            found = next(one for one in reversed(listed) if "boards" in one)
+            return {one["id"] for one in found["boards"] if one.get("absent")}
+
+        assert absent() == set(boards)
+        found = await link.sync(1)
+        assert (found["files"], found["left"]) == (1, 2)
+        told = [json.loads(words) for _, words in pad.host.outgoing() if words]
+        assert sum(bool(one.get("absent")) for one in told[-1]["boards"]) == 2
+
+        link.trouble = lambda method, path: "ask" if "/file/" in path else None
+        with pytest.raises(KernelError):
+            await link.sync(9)
+        await link.settle()
+        assert absent() == set()
+
+    play(tmp_path, scenario)
+
+
+async def both(mac, pad, board, cid, op, before=None):
+    """网页发给 Mac、Mac 收下了，换到 iPad 自己的库又发了一遍：同一个编号。"""
+    await mac.hub.core.apply_batch(board, [op], cid)
+    ask = {"t": "op", "cid": cid, "board": board, "op": op, **({"base": before} if before else {})}
+    assert next(one for one in pad.say(ask) if one["t"] == "ack")["cid"] == cid
+
+
+@pytest.mark.parametrize("later", [False, True])
+def test_what_was_sent_to_both_is_there_once(tmp_path, later):
+    """走出 Wi-Fi 的那一刻：Mac 收下的最后几步，iPad 又做了一遍，接着往下写。"""
+
+    async def scenario(mac, pad, link):
+        board = (await mac.hub.create_board())["id"]
+        old = text("t", "买牛奶")
+        await mac.do(board, {"op": "add", "strokes": [old]})
+        await link.settle()
+        new = text("t", "买牛奶和鸡蛋")
+        await both(mac, pad, board, "page-1", {"op": "add", "strokes": [pen("a")]})
+        await both(mac, pad, board, "page-2", {"op": "update", "strokes": [new]}, {"t": old})
+        await both(mac, pad, board, "page-3", {"op": "add", "strokes": [text("u", "作业", 80)]})
+        want = "买牛奶和鸡蛋"
+        if later:
+            want = "买牛奶和鸡蛋、面包"
+            pad.do(board, {"op": "update", "strokes": [text("t", want)]})
+        await link.settle()
+        same(await mac.shown(), pad.shown())
+        strokes = [one for one, _ in pad.shown()[board][1]]
+        assert {one["id"]: one.get("x") for one in strokes} == {"a": None, "t": want, "u": "作业"}
+
+    play(tmp_path, scenario)
+
+
+def test_each_side_knows_what_the_other_was_sent(tmp_path):
+    """换一边连，网页把刚发过的再发一遍：已经同步过去的不再做。"""
+
+    async def scenario(mac, pad, link):
+        board = (await mac.hub.create_board())["id"]
+        old, new = text("t", "买"), text("t", "买牛奶")
+        await mac.do(board, {"op": "add", "strokes": [old]})
+        await mac.hub.core.apply_batch(board, [{"op": "update", "strokes": [new]}], "page-1")
+        await link.settle()
+        pad.say(
+            {"t": "op", "cid": "page-1", "board": board, "op": {"op": "update", "strokes": [new]}, "base": {"t": old}}
+        )
+        newer = text("t", "买牛奶面包")
+        pad.say(
+            {"t": "op", "cid": "page-2", "board": board, "op": {"op": "update", "strokes": [newer]}, "base": {"t": new}}
+        )
+        pad.say({"t": "sel", "create": {}})
+        fresh = next(iter(set(pad.boards()) - {board}))
+        pad.say({"t": "op", "cid": "page-3", "board": fresh, "op": {"op": "add", "strokes": [pen("a")]}})
+        await link.settle()
+        assert "page-2" in (await mac.hub.core.load(board)).cids
+        assert "page-3" in (await mac.hub.core.load(fresh)).cids
+        same(await mac.shown(), pad.shown())
+        assert [one["x"] for one, _ in pad.shown()[board][1]] == ["买牛奶面包"]
+        count = len(link.log)
+        await link.sync()
+        assert len(link.log) == count + 1  # 只问了有哪些白板
 
     play(tmp_path, scenario)
 

@@ -21,7 +21,7 @@ use serde_json::{json, Map, Value};
 use crate::board::Receipt;
 use crate::disk;
 use crate::kernel::{is_board_id, new_id, Event, Kernel, Now};
-use crate::peer::{Ask, Own, Peer, Round};
+use crate::peer::{Ask, Own, Peer, Round, Twice};
 use crate::shelf::{folder_name, folder_of, id_of, trashed_at, Shelf};
 use crate::wire::Changes;
 use crate::words::fingerprint;
@@ -294,6 +294,7 @@ impl Host {
         }
         let follow = msg["follow"] == true || msg["board"].is_null();
         let board = if follow {
+            self.lead(room, msg);
             self.ensure_current(room);
             room.shelf.current.clone()
         } else {
@@ -325,6 +326,14 @@ impl Host {
         };
         self.show(room, conn, &board, "init", msg, extra.into());
         self.tell_devices(room);
+    }
+
+    /// 换到这边连的页面（`lead`）在这之前自己选过白板：接着看那块，不跳到这边上次的。
+    fn lead(&self, room: &mut Room, msg: &Value) {
+        let board = text(msg, "board");
+        if msg["lead"] == true && self.meta(board).is_some_and(|meta| trashed_at(&meta).is_none()) {
+            room.shelf.select(board);
+        }
     }
 
     /// 能不能打开；没有时按 `create` 新建。
@@ -586,7 +595,15 @@ impl Host {
     }
 
     fn listed(&self, room: &Room) -> Message {
-        Message::from([("boards", raw(&self.metas(room))), ("folders", raw(&room.shelf.folders))])
+        let mut metas = self.metas(room);
+        let here = self.kept();
+        for meta in &mut metas {
+            // 原件还没从 Mac 传过来
+            if meta["data"]["doc"].is_object() && !here.contains(id_of(meta)) {
+                meta["absent"] = true.into();
+            }
+        }
+        Message::from([("boards", raw(&metas)), ("folders", raw(&room.shelf.folders))])
     }
 
     fn meta(&self, board: &str) -> Option<Value> {
@@ -812,14 +829,19 @@ impl Host {
 
     // ------------------------------------------------------------ 存盘
 
-    /// 存下所有改动，返回有没有都存下。写盘时不挡别的。隔一会儿就要调一次：到时候要做的事也在这里做。
-    /// 和配对的 Mac 同步一轮（peer.rs）。中间不占着连接，网页照常写。
-    pub fn sync(&self, peer: &Peer, ask: Ask) -> Result<Round, String> {
+    /// 和配对的 Mac 同步一轮（peer.rs）。`files` 是 0 时同步白板，否则去要缺的原件和图片，最多这么多个。
+    /// 中间不占着连接，网页照常写。
+    pub fn sync(&self, peer: &Peer, files: usize, ask: Ask) -> Result<Round, String> {
         let known: BTreeSet<String> =
             self.work(|room| self.metas(room).iter().map(|meta| id_of(meta).into()).collect());
         // 占着连接合：正好这时发来的操作，不会把合进来的当成自己的
-        let join = |changes: &Changes| self.work(|_| self.kernel.join(changes).map(|_| ()));
-        let round = peer.sync(&Own { kernel: &self.kernel, docs: &self.root.join("docs"), join: &join }, ask);
+        let join = |changes: &Changes, twice: &[Twice]| self.work(|_| self.kernel.join_once(changes, twice));
+        let cover = |id: &str, cids: &[&str]| self.work(|_| self.kernel.covers(id, cids));
+        let own = Own { kernel: &self.kernel, docs: &self.root.join("docs"), join: &join, cover: &cover };
+        let round = if files > 0 { peer.files(&own, files, ask) } else { peer.sync(&own, ask) };
+        if matches!(&round, Ok(round) if round.done + round.files == 0) {
+            return round;
+        }
         // 断在中间也一样：已经合进来的那几块要告诉网页
         self.work(|room| {
             let metas = self.metas(room);
@@ -849,6 +871,7 @@ impl Host {
         round
     }
 
+    /// 存下所有改动，返回有没有都存下。写盘时不挡别的。隔一会儿就要调一次：到时候要做的事也在这里做。
     pub fn flush(&self) -> bool {
         let failed = self.kernel.flush();
         for (id, reason) in &failed {

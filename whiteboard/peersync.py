@@ -122,6 +122,11 @@ def _missing(hub: "Hub", strokes: Any, meta: Any = None) -> Tuple[str, ...]:
     return tuple(dict.fromkeys(out))
 
 
+def _cids(raw: Any) -> List[str]:
+    """iPad 收过、并在这里面的操作编号：网页换到这边连，会把刚发过的再发一遍。"""
+    return [one for one in raw if isinstance(one, str) and 0 < len(one) <= 80] if isinstance(raw, list) else []
+
+
 def _tags(strokes: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return [{"id": one["id"], **{key: one.get(key) for key in core_models.MARKS}} for one in strokes]
 
@@ -175,7 +180,7 @@ async def apply(hub: "Hub", board_id: str, asked: Dict[str, Any]) -> Dict[str, A
     ops += [{"op": "tag", "tags": _tags(put)}] if put else []
     ops += [{"op": "meta", "meta": patch}] if patch else []
     try:
-        version = await hub.core.apply_batch(board_id, ops, cid)
+        version = await hub.core.apply_batch(board_id, ops, cid, _cids(asked.get("cids")))
     except ValueError as exc:
         raise Refused(400, f"不收：{exc}") from exc
     if patch:
@@ -215,12 +220,15 @@ async def create(hub: "Hub", board_id: str, data: bytes) -> Dict[str, Any]:
     except (OSError, BoardFileError) as exc:
         log.error("peersync.create：白板 %s 收不下：%s", board_id, exc)
         raise Refused(400 if isinstance(exc, BoardFileError) else 507, "收不下") from exc
+    cids, version = _cids(payload.get("cids")), None
+    if cids:
+        version = await hub.core.apply_batch(board_id, [], cids[-1], cids)
     hub.shared.bring_back(board_id)
     hub.store.put_front(board_id)
     _register_folder(hub, board_id)
     await hub.broadcast_boards()
     log.info("peersync.create：收下 iPad 上的白板 %s", board_id)
-    return await _saved(hub, board_id)
+    return await _saved(hub, board_id, version)
 
 
 def _register_folder(hub: "Hub", board_id: str) -> None:

@@ -402,13 +402,30 @@ pub unsafe extern "C" fn wbk_peer_close(peer: *mut Peer) {
     }
 }
 
-/// 同步一轮，要等好几个请求，放在后台线程里调。结果是 `{"done", "files", "failed": {编号: 原因}}`；连不上时出错，
-/// `data` 是原因。之后用 `wbk_host_next` 取要告诉网页的。
+/// 这一轮看过几块白板、一共几块。
+///
+/// # Safety
+/// `peer` 还没关，`total` 能写。别的线程正在同步时也能调。
+#[no_mangle]
+pub unsafe extern "C" fn wbk_peer_progress(peer: &Peer, total: &mut usize) -> usize {
+    let (seen, all) = peer.progress();
+    *total = all;
+    seen
+}
+
+/// 同步一轮，要等好几个请求，放在后台线程里调。`files` 是 0 时同步白板；否则去要缺的原件和图片，最多这么多个，
+/// 可以和前一种同时调。结果是 `{"done", "files", "left", "failed": {编号: 原因}}`；连不上时出错，`data` 是原因。之后用 `wbk_host_next` 取要告诉网页的。
 ///
 /// # Safety
 /// `host`、`peer` 还没关；`ask` 能在这个线程上调，`context` 原样给它。
 #[no_mangle]
-pub unsafe extern "C" fn wbk_host_sync(host: &Host, peer: &Peer, ask: WbkAsk, context: *mut c_void) -> WbkResult {
+pub unsafe extern "C" fn wbk_host_sync(
+    host: &Host,
+    peer: &Peer,
+    files: usize,
+    ask: WbkAsk,
+    context: *mut c_void,
+) -> WbkResult {
     guard(|| {
         let call = |request: Request| {
             let (Ok(method), Ok(path)) = (CString::new(request.method), CString::new(request.path)) else {
@@ -419,8 +436,8 @@ pub unsafe extern "C" fn wbk_host_sync(host: &Host, peer: &Peer, ask: WbkAsk, co
             let status = ask(context, method.as_ptr(), path.as_ptr(), data, len, &mut body);
             Answer { status, body }
         };
-        let round = host.sync(peer, &call)?;
-        write(&json!({"done": round.done, "files": round.files, "failed": round.failed}))
+        let round = host.sync(peer, files, &call)?;
+        write(&json!({"done": round.done, "files": round.files, "left": round.left, "failed": round.failed}))
     })
 }
 

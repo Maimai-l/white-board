@@ -8,7 +8,8 @@ import json
 from aiohttp import web
 
 from .. import models, peersync
-from .access import require_paired
+from ..pairing import PROTOCOL
+from .access import PAIRING_KEY, require_paired
 from .common import HUB_KEY, log, read_body
 from .docs import MAX_DOC_BYTES
 
@@ -26,8 +27,8 @@ def _framed(head: dict, body: bytes) -> web.Response:
 
 
 async def handle_sync_list(request: web.Request) -> web.Response:
-    require_paired(request)
-    return web.json_response(peersync.listing(request.app[HUB_KEY]))
+    request.app[PAIRING_KEY].synced(require_paired(request))
+    return web.json_response({"protocol": PROTOCOL, **peersync.listing(request.app[HUB_KEY])})
 
 
 async def handle_sync_get(request: web.Request) -> web.Response:

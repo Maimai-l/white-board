@@ -62,13 +62,17 @@ pub fn import(id: &str, blob: &[u8], epoch: String, now_ms: u64) -> Result<Board
     Ok(board)
 }
 
-struct File<'a>(&'a Board);
+struct File<'a> {
+    board: &'a Board,
+    /// 带上收过的操作编号
+    cids: bool,
+}
 
 impl Serialize for File<'_> {
     fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
-        let shown = self.0.shown();
-        let mut map = to.serialize_map(Some(3))?;
+        let shown = self.board.shown();
+        let mut map = to.serialize_map(None)?;
         // 每种内容要几版才认识，取最大的：只有笔迹的旧版应用照常打开
         let version = |item: &&Arc<Item>| match &item.body {
             Body::Text(_) => 3,
@@ -77,17 +81,29 @@ impl Serialize for File<'_> {
             _ => 2,
         };
         map.serialize_entry("v", &shown.iter().map(version).max().unwrap_or(2))?;
-        map.serialize_entry("meta", &self.0.shown_meta())?;
+        map.serialize_entry("meta", &self.board.shown_meta())?;
         map.serialize_entry(
             "strokes",
-            &shown.into_iter().map(|item| Filed(item, self.0.shift(item))).collect::<Vec<_>>(),
+            &shown.into_iter().map(|item| Filed(item, self.board.shift(item))).collect::<Vec<_>>(),
         )?;
+        if self.cids {
+            map.serialize_entry("cids", &self.board.cids().collect::<Vec<_>>())?;
+        }
         map.end()
     }
 }
 
 pub fn export(board: &Board) -> Vec<u8> {
+    pack(&File { board, cids: false })
+}
+
+/// 发给配对的 Mac 的：带上收过的操作编号，网页换过去再发一遍时它认得出来。
+pub fn export_with_cids(board: &Board) -> Vec<u8> {
+    pack(&File { board, cids: true })
+}
+
+fn pack(file: &File) -> Vec<u8> {
     let mut packer = ZlibEncoder::new(Vec::new(), Compression::new(6));
-    serde_json::to_writer(&mut packer, &File(board)).expect("都是能写成 JSON 的值");
+    serde_json::to_writer(&mut packer, file).expect("都是能写成 JSON 的值");
     packer.flush().and_then(|()| packer.finish()).expect("写进内存不会失败")
 }

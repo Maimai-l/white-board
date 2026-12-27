@@ -15,7 +15,8 @@ from inksync import server as inksync_server
 from . import __version__, netinfo
 from .config import Config
 from .hub import Hub
-from .routes import access, apps, diagnostics, docs, export, feedback, pages, pictures, shell, sync
+from .pairing import Pairing
+from .routes import access, apps, diagnostics, docs, export, feedback, pages, pairing, pictures, shell, sync
 from .routes.access import authenticate, permissions, refresh_permissions  # noqa: F401
 from .routes.apps import list_apps, space_factory  # noqa: F401
 from .routes.common import CONFIG_KEY, HUB_KEY, SPACES_KEY, WEB_DIR
@@ -77,13 +78,13 @@ def create_app(config: Config, store: Optional[BoardStore] = None) -> web.Applic
     app[HUB_KEY] = hub
     # 每次按名字取，而不是在这里存下函数本身：测试会替换 permissions
     app[access.PERMISSIONS_KEY] = lambda request: permissions(request)
-    app[access.PAIRED_KEY] = lambda request: None  # 配对做好之前谁都不能同步
+    app[access.PAIRING_KEY] = Pairing(config.path.with_name("paired.json"))
     app[diagnostics.PRUNE_KEY] = prune_recordings
 
     spaces = mount(app, Spaces(space_factory(config, hub)), path="/ws", authenticate=authenticate, info=server_info)
     app[SPACES_KEY] = spaces
     hub.open_cores = lambda: list({id(core): core for core in (hub.core, *spaces.hubs().values())}.values())
-    for module in (pages, shell, diagnostics, docs, pictures, export, apps, feedback, sync):
+    for module in (pages, shell, diagnostics, docs, pictures, export, apps, feedback, sync, pairing):
         module.setup(app)
     app.router.add_static("/static/", WEB_DIR / "static", name="static")
     serve_sdk(app, prefix="/inksync/")

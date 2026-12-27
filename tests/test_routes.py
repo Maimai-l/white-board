@@ -67,7 +67,15 @@ ROUTES = [
     ("POST", "/api/feedback/screen", "handle_screen", "local"),
     ("POST", "/api/feedback/login", "handle_login", "local"),
     ("GET", "/api/feedback/{id}", "handle_state", "connected"),
-    # 只给配对过的设备，现在还没有
+    ("POST", "/api/pair", "handle_claim", None),
+    ("POST", "/api/pair/ask", "handle_ask", None),
+    ("POST", "/api/pair/leave", "handle_leave", "paired"),
+    ("POST", "/api/pair/code", "handle_open", "local"),
+    ("DELETE", "/api/pair/code/{code_id}", "handle_close", "local"),
+    ("GET", "/api/pair/devices", "handle_devices", "local"),
+    ("POST", "/api/pair/devices/{device}", "handle_rename", "local"),
+    ("DELETE", "/api/pair/devices/{device}", "handle_remove", "local"),
+    # 只给配对过的设备
     ("GET", "/api/sync", "handle_sync_list", "paired"),
     ("GET", "/api/sync/file/{name}", "handle_sync_file_get", "paired"),
     ("PUT", "/api/sync/file/{name}", "handle_sync_file_put", "paired"),
@@ -131,7 +139,15 @@ def test_each_route_asks_for_its_own_permission(app, monkeypatch, granted):
         async with TestClient(TestServer(app)) as client:
             for method, path, _handler, needs in ROUTES:
                 url = path.format(
-                    board_id="other", stage_id="gone", index="0", name="demo", tail="x", id="1", src="0" * 40
+                    board_id="other",
+                    stage_id="gone",
+                    index="0",
+                    name="demo",
+                    tail="x",
+                    id="1",
+                    src="0" * 40,
+                    code_id="0",
+                    device="pad",
                 )
                 response = await client.request(method, url, data=b"{}", allow_redirects=False)
                 refused = response.status == 403 and await response.text() == "这台设备没有这个权限"
@@ -162,6 +178,7 @@ def test_route_modules_depend_on_each_other_in_one_direction():
         "docs": {".common", ".access"},
         "export": {".common", ".access"},
         "feedback": {".common", ".access"},
+        "pairing": {".common", ".access"},
         "pictures": {".common", ".access"},
         "sync": {".common", ".access", ".docs"},
         "pages": {".common", ".access", ".apps", ".diagnostics", ".docs"},

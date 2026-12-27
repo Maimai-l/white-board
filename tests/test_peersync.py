@@ -12,6 +12,7 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from whiteboard import peersync
 from whiteboard.config import Config
+from whiteboard.pairing import authorization
 from whiteboard.routes import access
 from whiteboard.server import HUB_KEY, create_app
 from whiteboard.store import BoardStore
@@ -26,8 +27,9 @@ def play(tmp_path, scenario):
         config = Config(path=tmp_path / "config.json")
         config.data_dir = tmp_path / "data"
         app = create_app(config, BoardStore(config.data_dir))
-        app[access.PAIRED_KEY] = lambda request: "pad"
-        async with TestClient(TestServer(app)) as client:
+        pairing = app[access.PAIRING_KEY]
+        _, key = pairing.claim(pairing.open()["code"], "pad", "iPad")
+        async with TestClient(TestServer(app), headers={"Authorization": authorization("pad", key)}) as client:
             board = (await app[HUB_KEY].create_board())["id"]
             await scenario(app[HUB_KEY], client, board)
 

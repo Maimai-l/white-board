@@ -71,8 +71,10 @@ void wbk_answer(wbk_body *answer, const uint8_t *data, size_t len);
 
 wbk_peer *wbk_peer_open(const char *root, wbk_result *problem);
 void wbk_peer_close(wbk_peer *peer);
-// 同步一轮，要等好几个请求，放在后台线程里
-wbk_result wbk_host_sync(const wbk_host *host, const wbk_peer *peer, wbk_ask ask, void *context);
+// 这一轮看过几块白板，*total 是一共几块。别的线程正在同步时也能问
+size_t wbk_peer_progress(const wbk_peer *peer, size_t *total);
+// 同步一轮，要等好几个请求，放在后台线程里。files 是 0 时同步白板，否则去要缺的原件和图片，最多这么多个
+wbk_result wbk_host_sync(const wbk_host *host, const wbk_peer *peer, size_t files, wbk_ask ask, void *context);
 
 #ifdef __cplusplus
 }

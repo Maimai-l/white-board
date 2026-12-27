@@ -233,7 +233,10 @@ class Hub:
     # ------------------------------------------------------------ 连接
 
     async def _hello(self, conn: Conn, msg: Dict[str, Any]) -> Optional[str]:
-        """白板应用的页面总是跟随当前白板。"""
+        """白板应用的页面总是跟随当前白板。``lead``：iPad 刚才自己用着，连回来时大家跟着看它那块。"""
+        board_id = msg.get("board")
+        if msg.get("lead") is True and self._may(conn, "manage") and isinstance(board_id, str):
+            await self.select_board(board_id)
         conn.ext["follow"] = True
         return self.follow_target()
 
@@ -300,6 +303,12 @@ class Hub:
     async def _send_boards(self, conn: Conn) -> None:
         board = self.core.board_meta(conn.board) if conn.board else None
         await conn.send({"t": "boards", **self.boards_payload(conn), "board": board})
+
+    async def tell_mac(self, msg: Dict[str, Any]) -> None:
+        """告诉这台 Mac 上开着的白板页面，别的设备不发。"""
+        for conn in self.followers():
+            if conn.principal is not None and conn.principal.local and not conn.legacy:
+                await conn.send(msg)
 
     async def send_perms(self, conns: List[Conn]) -> None:
         """权限变了：告诉这些连接新的权限，并按新权限重发白板列表。"""

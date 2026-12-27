@@ -1691,8 +1691,8 @@ class Hub:
                 return False
         return True
 
-    async def apply_batch(self, board_id: str, raws: List[Dict[str, Any]], cid: str) -> int:
-        """服务端一次做几个操作，记下编号 ``cid``，发给看着这块白板的连接。中间不插别的，没有改动的跳过。
+    async def apply_batch(self, board_id: str, raws: List[Dict[str, Any]], cid: str, also: Iterable[str] = ()) -> int:
+        """服务端一次做几个操作，记下编号 ``cid`` 和 ``also``（已经并在里面的别的操作），发给看着这块白板的连接。中间不插别的，没有改动的跳过。
         看得出不合法的，一样都不做；做的时候有不收的，别的照做，编号不记。两种都抛 ValueError。返回做完那一刻的 ``runtime.version``。权限由调用方先查过。"""
         runtime = await self.load(board_id)
         if runtime is None or runtime.locked:
@@ -1714,7 +1714,8 @@ class Hub:
             elif reason is not None:
                 refused = f"{raw.get('op')} {reason}"
         if not refused:  # 有一样没做成，就不能算这一批做过了：对方会以为都在
-            self._note(runtime.cids, cid)
+            for one in (*also, cid):
+                self._note(runtime.cids, one)
         runtime.version += 1
         version = runtime.version
         if ops:

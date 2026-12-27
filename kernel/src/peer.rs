@@ -14,11 +14,12 @@
 //! - 白板整块不见了，只有 Mac 说是它彻底删除的才算，不然重新发过去；
 //! - Mac 的文件从这边看过以后又变了，这一批它不做，从头再来。
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -38,6 +39,8 @@ const MARKS_KEPT_THERE: usize = 1000;
 const MARKS_KEPT: usize = 30;
 /// 它一直在写、一批总是做不了时，这一轮试几次
 const TRIES: usize = 3;
+/// 每批告诉它这边最近收过的几个操作编号：网页只会把半分钟之内的再发一遍
+const CIDS_SENT: usize = 1000;
 
 /// 发给 Mac 的一个请求。
 pub struct Request {
@@ -55,13 +58,20 @@ pub struct Answer {
 /// 发请求、等回答，由外壳做。
 pub type Ask<'a> = &'a dyn Fn(Request) -> Answer;
 
+/// 两边各做了一遍的文字框：编号，都没做之前的字，它那边现在的字。
+pub type Twice = (Box<str>, Arc<str>, Arc<str>);
+
+/// 合进自己的白板库（[`Kernel::join_once`]）
+pub type Join<'a> = &'a dyn Fn(&Changes, &[Twice]) -> Result<(), String>;
+
 /// 同步要用到的自己这一边。
 pub struct Own<'a> {
     pub kernel: &'a Kernel,
     /// 放原件和图片的目录
     pub docs: &'a Path,
-    /// 合进自己的白板库
-    pub join: &'a dyn Fn(&Changes) -> Result<(), String>,
+    pub join: Join<'a>,
+    /// 这块白板收过这几个操作编号
+    pub cover: &'a dyn Fn(&str, &[&str]),
 }
 
 /// 一块白板上次同步到哪里。
@@ -88,6 +98,8 @@ pub struct Round {
     pub done: usize,
     /// 收下了几个原件和图片
     pub files: usize,
+    /// 还缺几个
+    pub left: usize,
     /// 没同步成的和原因，下一轮再试
     pub failed: BTreeMap<Box<str>, String>,
 }
@@ -116,6 +128,8 @@ pub struct Peer {
     replica: u64,
     /// 一次只有一轮
     busy: Mutex<()>,
+    seen: AtomicUsize,
+    total: AtomicUsize,
 }
 
 /// 连不上、它说不行：这一轮到此为止，不是哪一块的问题。
@@ -152,7 +166,8 @@ impl Peer {
     /// `root` 是给这台 Mac 的这个白板库单独的目录。
     pub fn open(root: &Path, now: Now) -> Result<Peer, String> {
         fs::create_dir_all(root).map_err(|exc| format!("建不了同步的目录：{exc}"))?;
-        Ok(Peer { root: root.into(), now, replica: random(2), busy: Mutex::new(()) })
+        let (seen, total) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        Ok(Peer { root: root.into(), now, replica: random(2), busy: Mutex::new(()), seen, total })
     }
 
     fn path(&self, id: &str, what: &str) -> PathBuf {
@@ -188,7 +203,7 @@ impl Peer {
         self.write(&board.id, "wbk", &disk::whole(board).0)
     }
 
-    /// 同步一轮：两边都没有变过的不看。先白板，后原件和图片。
+    /// 同步一轮：两边都没有变过的不看。原件和图片另外要（[`Peer::files`]）。
     pub fn sync(&self, own: &Own, ask: Ask) -> Result<Round, String> {
         let _busy = self.busy.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let answer = ask(Request { method: "GET", path: "/api/sync".into(), body: Vec::new() });
@@ -201,14 +216,12 @@ impl Peer {
             serde_json::from_slice(&answer.body).map_err(|exc| format!("Mac 的回答看不懂：{exc}"))?;
         let haves = own.kernel.haves();
         let mut ids: BTreeSet<Box<str>> = listing.boards.keys().chain(haves.keys()).cloned().collect();
-        for entry in fs::read_dir(&self.root).map_err(|exc| format!("同步的目录读不出来：{exc}"))?.flatten() {
-            let name = entry.file_name();
-            ids.extend(name.to_str().and_then(|name| name.strip_suffix(".json")).map(Box::from));
-        }
+        ids.extend(self.known()?);
         let mut round = Round::default();
         ids.retain(|id| is_board_id(id));
-        for id in &ids {
-            let id = id.clone();
+        self.total.store(ids.len(), Ordering::Relaxed);
+        for (seen, id) in ids.into_iter().enumerate() {
+            self.seen.store(seen, Ordering::Relaxed);
             let theirs = listing.boards.get(&id).map(String::as_str);
             let done = self.note(&id).map_err(Trouble::from).and_then(|note| {
                 if self.settled(&note, theirs, haves.get(&id)) {
@@ -225,26 +238,56 @@ impl Peer {
                 Err(Trouble::Offline(Offline(why))) => return Err(why),
             }
         }
-        for id in ids {
-            let mut note = self.note(&id)?;
-            let (had, mut still) = (std::mem::take(&mut note.wants), BTreeSet::new());
-            for name in had.iter().cloned() {
+        Ok(round)
+    }
+
+    /// 要这边缺的原件和图片，最多 `most` 个。要的时候不占着 `busy`：一份几十 MB 的 PDF 传着，写的字照样能同步。
+    pub fn files(&self, own: &Own, most: usize, ask: Ask) -> Result<Round, String> {
+        let mut round = Round::default();
+        for id in self.known()? {
+            for name in self.with_note(&id, |note| note.wants.clone())? {
+                if round.files >= most {
+                    round.left += 1;
+                    continue;
+                }
                 match self.fetch(own.docs, &name, ask) {
                     Ok(got) => round.files += usize::from(got),
                     Err(Trouble::Offline(Offline(why))) => return Err(why),
                     Err(Trouble::Board(why)) => {
-                        eprintln!("Peer::sync：白板 {id} 的文件 {name} 没有收到：{why}");
+                        eprintln!("Peer::files：白板 {id} 的文件 {name} 没有收到：{why}");
                         round.failed.insert(id.clone(), why);
-                        still.insert(name);
+                        round.left += 1;
+                        continue;
                     }
                 }
-            }
-            if !had.is_empty() {
-                note.wants = still;
-                self.write_note(&id, &note)?;
+                self.with_note(&id, |note| note.wants.remove(&name))?;
             }
         }
         Ok(round)
+    }
+
+    /// 同步过的白板。
+    fn known(&self) -> Result<BTreeSet<Box<str>>, String> {
+        let entries = fs::read_dir(&self.root).map_err(|exc| format!("同步的目录读不出来：{exc}"))?;
+        let names = entries.flatten().filter_map(|entry| entry.file_name().into_string().ok());
+        Ok(names.filter_map(|name| name.strip_suffix(".json").filter(|id| is_board_id(id)).map(Box::from)).collect())
+    }
+
+    /// 看一眼、改一下这块的记录，改了才存。
+    fn with_note<T>(&self, id: &str, change: impl FnOnce(&mut Note) -> T) -> Result<T, String> {
+        let _busy = self.busy.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut note = self.note(id)?;
+        let before = note.wants.len();
+        let out = change(&mut note);
+        if note.wants.len() != before {
+            self.write_note(id, &note)?;
+        }
+        Ok(out)
+    }
+
+    /// 这一轮看过几块、一共几块。别的线程随时可以问。
+    pub fn progress(&self) -> (usize, usize) {
+        (self.seen.load(Ordering::Relaxed), self.total.load(Ordering::Relaxed))
     }
 
     /// 要一个原件或者图片。已经有了的不要。
@@ -339,9 +382,17 @@ impl Peer {
                 }
             }
             // `there` 是它现在有的，`board` 是新的底稿：只有它换成了别的一份时，两个才不一样
+            let (mut before, mut again) = (HashMap::new(), false);
             let (mut board, there) = match draft.take() {
                 Some(mut board) => {
                     let opened = wbz::open(file)?;
+                    // 网页换一边连时，会把刚发过的几步再发一遍：两边都有的编号，就是各做了一遍
+                    let known: HashSet<Box<str>> = own.kernel.cids(id, usize::MAX).into_iter().collect();
+                    if head.cids.iter().any(|cid| known.contains(cid.as_str()) && !board.knows(cid)) {
+                        let words = |id: &str| Some((Box::from(id), board.words(id)?));
+                        before = board.boxes().into_iter().filter_map(words).collect();
+                        again = true;
+                    }
                     let apart = (!follows(&note.marks, &head.marks)).then(|| board.clone());
                     board.absorb(&opened, apart.is_some(), self.replica)?;
                     let there = match apart {
@@ -356,6 +407,13 @@ impl Peer {
                 }
                 None => (wbz::import(id, file, new_id(), (self.now)())?, None),
             };
+            head.cids.iter().for_each(|cid| board.cover(cid));
+            let mut twice: Vec<Twice> = Vec::new();
+            for one in board.boxes().into_iter().filter(|_| again) {
+                let was = before.get(one).cloned().unwrap_or_default();
+                let now = board.words(one).filter(|now| *now != was);
+                twice.extend(now.map(|now| (one.into(), was, now)));
+            }
             // 先存底稿再合：自己这边不能有底稿里没有的号，不然重启以后同一处改动会记成两次
             self.write_draft(&board)?;
             let marks = head.marks[head.marks.len().saturating_sub(MARKS_KEPT)..].to_vec();
@@ -368,7 +426,7 @@ impl Peer {
             note.wants = self.wants(own.docs, &board);
             self.keep_note(id, &mut note, &board)?;
 
-            let (after, changes) = self.join(own, &board)?;
+            let (mut after, changes) = self.join(own, &board, &twice)?;
             let steps = there.as_ref().unwrap_or(&board).steps_to(&after);
             let Some(mut steps) = steps else {
                 (note.stamp, note.marks) = (head.stamp, marks);
@@ -379,6 +437,9 @@ impl Peer {
             let cid = format!("{}-1", new_id());
             steps["cid"] = json!(cid);
             steps["base"] = json!(head.stamp);
+            let done = own.kernel.cids(id, CIDS_SENT);
+            let fresh: Vec<&Box<str>> = done.iter().filter(|cid| !head.cids.contains(&***cid)).collect();
+            steps["cids"] = json!(fresh);
             self.write(id, "sent", &changes.pack())?;
             note.sent = Some(cid);
             self.keep_note(id, &mut note, &board)?;
@@ -387,6 +448,7 @@ impl Peer {
             match answer.status {
                 200 => {
                     note.marks = marks;
+                    done.iter().for_each(|cid| after.cover(cid));
                     return self.accepted(id, note, &after, &answer.body);
                 }
                 409 => {
@@ -407,7 +469,7 @@ impl Peer {
             self.write_draft(&draft)?;
             self.keep_note(id, &mut note, &draft)?;
         }
-        let (after, changes) = self.join(own, &draft)?;
+        let (mut after, changes) = self.join(own, &draft, &[])?;
         if *after.have() == Have::default() {
             // 两边都没有：新建了还没存盘就断电的
             return Ok(self.write_note(id, &Note::default())?);
@@ -420,7 +482,8 @@ impl Peer {
         self.write(id, "sent", &changes.pack())?;
         note.sent = Some(format!("{}-1", new_id()));
         self.write_note(id, &note)?;
-        let answer = self.send(own.docs, "PUT", id, &wbz::export(&after), ask)?;
+        own.kernel.cids(id, CIDS_SENT).iter().for_each(|cid| after.cover(cid));
+        let answer = self.send(own.docs, "PUT", id, &wbz::export_with_cids(&after), ask)?;
         match answer.status {
             200 => self.accepted(id, note, &after, &answer.body),
             other => Err(why(other)),
@@ -428,11 +491,16 @@ impl Peer {
     }
 
     /// 底稿合进自己的，再把自己多的合到底稿的复印件上。返回复印件和多的那些。
-    fn join(&self, own: &Own, draft: &Board) -> Result<(Board, Changes), String> {
+    fn join(&self, own: &Own, draft: &Board, twice: &[Twice]) -> Result<(Board, Changes), String> {
         let mine = own.kernel.haves().remove(&draft.id).unwrap_or_default();
         let coming = draft.changes(&mine);
         if !coming.is_empty() && !(mine == Have::default() && !draft.alive()) {
-            (own.join)(&coming)?;
+            (own.join)(&coming, twice)?;
+        }
+        let known: HashSet<Box<str>> = own.kernel.cids(&draft.id, usize::MAX).into_iter().collect();
+        let fresh: Vec<&str> = draft.cids().map(|cid| &**cid).filter(|cid| !known.contains(*cid)).collect();
+        if !fresh.is_empty() {
+            (own.cover)(&draft.id, &fresh);
         }
         let nothing = || Changes {
             from: draft.have().clone(),
