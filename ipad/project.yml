@@ -15,7 +15,7 @@ settings:
   base:
     MARKETING_VERSION: "0.0.0"
     CURRENT_PROJECT_VERSION: "1"
-    # 外壳源码的指纹，CI 写入 ipad/ 目录的 git tree（.github/actions/ipad-shell）
+    # 外壳和它带着的网页的指纹，CI 写入（.github/actions/ipad-shell）
     WB_SHELL_REV: "dev"
     SWIFT_VERSION: "5.0"
     TARGETED_DEVICE_FAMILY: "2"
@@ -34,6 +34,11 @@ targets:
     preBuildScripts:
       - name: 连接逻辑的用例
         script: sh "$SRCROOT/Tests/run.sh"
+        basedOnDependencyAnalysis: false
+    # 白板的网页放进包里：Mac 不在也打得开（docs/ipad-shell.md 第 13 节）
+    postCompileScripts:
+      - name: 放入网页
+        script: sh "$SRCROOT/pages.sh" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/pages"
         basedOnDependencyAnalysis: false
     settings:
       base:

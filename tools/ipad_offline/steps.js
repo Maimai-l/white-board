@@ -1,0 +1,272 @@
+// check.sh 在 iPad 模拟器的外壳里跑的每一步：step 是哪一步，返回的话打到标准输出。
+// 页面打开之后由外壳（调试构建的 ShellCheck.swift）调用。
+const [name, a, b] = step.split(" ");
+const started = performance.timeOrigin;
+
+const until = async (what, check, limit = 15000) => {
+  const end = performance.now() + limit;
+  for (;;) {
+    const value = await check();
+    if (value) return value;
+    if (performance.now() > end) throw new Error(`等不到：${what}`);
+    await new Promise((done) => setTimeout(done, 20));
+  }
+};
+
+const pad = name === "service" ? null : await until("页面跑起来", () => window.whiteboard);
+const count = () => pad.state.strokes.length;
+const sent = () => until("都送到 Mac", () => pad.net.joined && pad.net.outbox.length === 0, 30000);
+const frame = () => new Promise((done) => requestAnimationFrame(done));
+
+/** Pencil 写一笔：和外壳送来的采样一样，240 个点一秒，每帧四个。 */
+let pen = Math.floor(performance.now()) % 100000;
+async function stroke(x, y) {
+  const id = (pen += 1);
+  const fmax = 4.1666666667;
+  let t = performance.now() / 1000;
+  for (let i = 0; i < 40; i += 4) {
+    const samples = [0, 1, 2, 3].map((k) => ({
+      id, ph: i + k === 0 ? "down" : i + k === 39 ? "up" : "move", k: "real", t: (t += 1 / 240),
+      x: x + 3 * (i + k) + 0.37, y: y + Math.sin((i + k) / 6) * 8, f: 1.2, fmax, alt: 0.95, az: 2.21, est: [], ui: null,
+    }));
+    window.whiteboardShell.receive({ bridge: 1, samples, pred: null, updates: [] });
+    if (i === 36) return performance.now(); // 抬笔的时候
+    await frame();
+  }
+}
+
+// 别的手写服务（examples/qb-server）的页面，它的库和白板同名。a 是写几笔，b 是写完该有几笔
+if (name === "service") {
+  const page = await until("刷题页跑起来", () => window.pad && window.pad.board && window.pad);
+  const strokes = () => page.snapshot().strokes.length;
+  if (Number(a)) {
+    await until("连上", () => page.status === "online" && page.shell.active);
+    webkit.messageHandlers.whiteboard.postMessage({ type: "say", text: "SERVICE" });
+    await until("服务关了", () => page.status === "offline", 40000);
+    for (let i = 0; i < Number(a); i += 1) await stroke(100, 420 + i * 30);
+    await new Promise((done) => setTimeout(done, 1500)); // 等它进库
+  } else await until("送到了", () => page.status === "online");
+  await until(`${b} 笔，现在 ${strokes()}`, () => strokes() === Number(b));
+  return `刷题页 ${strokes()} 笔`;
+}
+
+async function write(n, x) {
+  const before = count();
+  for (let i = 0; i < n; i += 1) await stroke(x, 120 + (i % 20) * 28);
+  await until(`写上 ${n} 笔`, () => count() === before + n);
+}
+const say = (text) => webkit.messageHandlers.whiteboard.postMessage({ type: "say", text });
+const kind = () => (window.whiteboardApp ? "自己带的页面" : "Mac 的页面");
+const saved = async () => {
+  pad.persist();
+  await pad.cache.get("last");
+  await until("存进网页的库", async () => {
+    const board = await pad.cache.loadBoard(pad.state.id);
+    return board && board.strokes.length === count();
+  });
+};
+const newBoard = async () => {
+  const before = pad.state.id;
+  pad.net.send({ t: "newboard", kind: "board" });
+  await until("新建白板", () => pad.state.id !== before);
+  return pad.state.id;
+};
+
+const steps = {
+  /** 连着 Mac：两块白板各写两笔。 */
+  async online() {
+    await until("连上 Mac", () => pad.net.joined);
+    await until("Pencil 走外壳", () => document.documentElement.dataset.shell === "active");
+    const first = await newBoard();
+    await write(2, 80);
+    await sent();
+    const second = await newBoard();
+    await write(2, 80);
+    await sent();
+    // 封面走 ArrayBuffer
+    const blob = await new Promise((done) => document.querySelector("#base").toBlob(done));
+    const { postFile } = await import("/inksync/app-host.js").catch(() => ({}));
+    if (postFile) {
+      const answer = await postFile(`/api/thumb/${second}`, blob);
+      if (!answer.ok) throw new Error(`封面没有收下：${answer.status}`);
+      const back = await (await fetch(`/api/thumb/${second}?v=1`)).blob();
+      if (Math.abs(back.size - blob.size) > 0) throw new Error(`封面 ${blob.size} 字节，Mac 上 ${back.size}`);
+    }
+    await saved();
+    return `${first} ${second}`;
+  },
+
+  /** 导出：网页里做好的（blob）和 Mac 做好的各下载一份，白板的页面不能被换掉。a 是一块文档板。 */
+  async files() {
+    await until("连上 Mac", () => pad.net.joined);
+    const { downloadURL } = await import("/inksync/exporter.js");
+    downloadURL(URL.createObjectURL(new Blob(["一二三"], { type: "text/plain" })), "页面.txt");
+    await new Promise((done) => setTimeout(done, 3000)); // 等分享面板出来再点下一个
+    downloadURL(`/api/export/${a}?format=pdf`, "文档.pdf");
+    await new Promise((done) => setTimeout(done, 3000));
+    if (!pad.net.joined) throw new Error("下载之后和 Mac 断开了");
+    return "点了两次下载，页面还在";
+  },
+
+  /** Mac 不在：马上看到上次那块（a），写 20 笔，换到另一块（b）写 3 笔。 */
+  async away() {
+    await until("上次那块", () => pad.state.id === a && count() === 2, 5000);
+    await frame();
+    const shown = Math.round(performance.timeOrigin + performance.now() - started);
+    if (pad.net.joined) throw new Error("Mac 还连着，这一步没有意义");
+    await write(20, 300);
+    const { ui } = pad;
+    await ui.openBoards();
+    const card = await until("白板库里有另一块", () => document.querySelector(`.board-item[data-board="${b}"]:not([aria-disabled])`));
+    if (!card) throw new Error("看过的白板变灰了");
+    ui.openBoard(b);
+    await until("换到另一块", () => pad.state.id === b && count() === 2);
+    await write(3, 300);
+    return `${shown} 毫秒看到`;
+  },
+
+  /** 重新打开：a 是现在该看到的白板，b 是该有几笔。 */
+  async again() {
+    await until(`${b} 笔都在，现在 ${count()}`, () => pad.state.id === a && count() === Number(b), 5000);
+    return `${kind()}，${count()} 笔，页面起来到看见 ${Math.round(performance.now())} 毫秒`;
+  },
+
+  /**
+   * 打开白板库，两块看过的白板（a、b）的封面都要出来。先连着 Mac 看一次（covers），再在 Mac 睡着的时候看（asleep）：
+   * 连得上、没有回音，不能一直等它。
+   */
+  async covers() {
+    await sent();
+    return steps.library();
+  },
+  /** 睡着时发出去的一张封面，断了线也不能不管它：Mac 醒来要收到，外壳要说收到了（check.sh 等 POST 200）。 */
+  async asleep() {
+    const { postFile } = await import("/inksync/app-host.js");
+    const blob = await new Promise((done) => document.querySelector("#base").toBlob(done));
+    postFile(`/api/thumb/${a}`, blob).then((answer) => say(`POST ${answer.status}`), (err) => say(`POST 没送到 ${err}`));
+    return steps.library();
+  },
+  async library() {
+    await until("看过的白板", () => count() > 0, 5000);
+    await pad.ui.openBoards();
+    for (const id of [a, b]) {
+      const cover = await until(`${id} 的封面`, () =>
+        [...document.querySelectorAll(`.board-item[data-board="${id}"] *`)].find((node) => node.style.backgroundImage.includes("/api/thumb/")));
+      const image = new Image();
+      image.src = cover.style.backgroundImage.slice(5, -2);
+      await Promise.race([image.decode(), new Promise((_, no) => setTimeout(() => no(new Error(`${id} 的封面出不来`)), 12000))]);
+    }
+    return `页面起来到封面都在 ${Math.round(performance.now())} 毫秒`;
+  },
+
+  /** 从自己带的页面去别的网页（a 是地址），看它能不能借 App 的协议找 Mac。结果由那一页说（stranger.html）。 */
+  async stranger() {
+    await until("连上 Mac", () => pad.net.joined);
+    setTimeout(() => (location.href = a), 300);
+    return "去别的网页";
+  },
+
+  /** 搬家超时，先打开了页面，那一步晚几秒才回来：这几秒里一直写、一直送到。 */
+  async late() {
+    await until("连上 Mac", () => pad.net.joined);
+    for (let i = 0; i < Number(a); i += 1) {
+      await write(1, 500);
+      await sent();
+      pad.persist();
+      await new Promise((done) => setTimeout(done, 1000));
+    }
+    return `${pad.state.id} ${count()} 笔`;
+  },
+
+  /** Mac 回来了：都送到。 */
+  async back() {
+    await sent();
+    await until("App 的文件空了", async () => {
+      pad.persist();
+      return !(await (await fetch("/_app/unsent")).text()).trim();
+    });
+    return `送到了，${pad.state.id} ${count()} 笔`;
+  },
+
+  /** 接着上次那块再写 a 笔，说是哪块、现在几笔。 */
+  async more() {
+    await until("上次那块", () => count() > 0, 5000);
+    await write(Number(a), 500);
+    return `${pad.state.id} ${count()}`;
+  },
+
+  /** 在 Mac 的页面里（和升级之前一样）：连着写两笔，等 Mac 没了再写五笔，加一个文字里有半个表情的文字框。 */
+  async before() {
+    if (window.whiteboardApp) throw new Error("这应该是 Mac 的页面");
+    await until("连上 Mac", () => pad.net.joined);
+    const board = await newBoard();
+    await write(2, 80);
+    await sent();
+    await saved();
+    say(`BOARD ${board}`);
+    await until("Mac 关了", () => !pad.net.joined, 40000);
+    await write(5, 300);
+    const text = { id: `half-${Date.now()}`, tool: "text", x: "半\ud83d", p: [500, 100, 0, 640, 140, 0], color: "#000000", w: 3, fs: 18 };
+    pad.insertStrokes([text]);
+    await saved();
+    return "写了";
+  },
+
+  /**
+   * 连着 Mac 时快不快（speed.sh）：写字时的帧间隔、一笔抬起到收到回执、换到一块大白板、页图到手。Mac 的页面和
+   * 自己带的页面各量一遍，只看前后差多少。a 是大白板有几笔，b 是一份 PDF（base64 之后太长，由服务端的数据目录给）。
+   */
+  async speed() {
+    await until("连上 Mac", () => pad.net.joined);
+    await until("Pencil 走外壳", () => document.documentElement.dataset.shell === "active");
+    const at = (list, part) => list.sort((x, y) => x - y)[Math.floor((list.length - 1) * part)].toFixed(1);
+    const shown = (list) => `${at(list, 0.5)}/${at(list, 0.95)}`;
+    const big = await newBoard();
+    const gaps = [];
+    const trips = [];
+    let last = 0;
+    let recording = true;
+    requestAnimationFrame(function loop(now) {
+      if (last) gaps.push(now - last);
+      last = now;
+      if (recording) requestAnimationFrame(loop);
+    });
+    for (let i = 0; i < Number(a); i += 1) {
+      const lifted = await stroke(60 + (i % 5) * 140, 100 + (i % 20) * 30);
+      await new Promise((done) => {
+        const look = () => (count() > i && !pad.net.outbox.length ? done() : setTimeout(look, 0));
+        look();
+      });
+      trips.push(performance.now() - lifted);
+      await frame();
+    }
+    recording = false;
+    const small = await newBoard();
+    await write(1, 80);
+    await sent();
+    const switches = [];
+    for (let i = 0; i < 10; i += 1) {
+      for (const [id, n] of [[big, Number(a)], [small, 1]]) {
+        const asked = performance.now();
+        pad.net.send({ t: "sel", board: id });
+        while (!(pad.state.id === id && count() === n)) await new Promise((done) => setTimeout(done, 0));
+        if (id === big) switches.push(performance.now() - asked);
+      }
+    }
+    // 翻页要的页图：每张都是第一次要，浏览器和外壳都没有存着
+    const pages = [];
+    for (let i = 0; i < 30; i += 1) {
+      const url = new URL(b, location.origin);
+      url.searchParams.set("n", `${Date.now()}-${i}`);
+      const asked = performance.now();
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      pages.push(performance.now() - asked);
+    }
+    return `${kind()}：帧间隔 ${shown(gaps)}，抬笔到回执 ${shown(trips)}，换到大白板 ${shown(switches)}，页图 ${shown(pages)}`;
+  },
+};
+
+if (!steps[name]) throw new Error(`没有这一步：${name}`);
+return await steps[name]();

@@ -8,6 +8,7 @@
 // 界面上的代码读 kind / folder / doc 这几个名字，boardView 把它们补到元数据上。
 
 import { thumbBlob } from "/inksync/exporter.js";
+import { postFile } from "/inksync/app-host.js";
 import { reportError } from "/inksync/report.js";
 
 export function docOf(meta) {
@@ -75,7 +76,7 @@ export async function prepareThumb(state, boardId) {
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), THUMB_TIMEOUT);
     try {
-      const response = await fetch(`/api/thumb/${boardId}`, { method: "POST", body: blob, signal: abort.signal });
+      const response = await postFile(`/api/thumb/${boardId}`, blob, { signal: abort.signal });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       return true;
     } catch (err) {

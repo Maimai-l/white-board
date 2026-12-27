@@ -127,6 +127,7 @@ enum ShellSettings {
     private static let currentKey = "shell_current_mac"
     private static let rediscoverKey = "shell_rediscover"
     private static let wantedKey = "shell_source"
+    private static let openedKey = "mac.opened"
 
     static var defaults: UserDefaults { .standard }
 
@@ -148,6 +149,16 @@ enum ShellSettings {
         defaults.set(mac.source, forKey: sourceKey)
         defaults.set(mac.path, forKey: pathKey)
         defaults.set(mac.label, forKey: currentKey)
+    }
+
+    /// 这台 Mac 的白板库连上过（或者从旧版搬来过）：Mac 不在时也打得开。
+    static func opened(_ library: String) -> Bool {
+        (defaults.stringArray(forKey: openedKey) ?? []).contains(library)
+    }
+
+    static func setOpened(_ library: String) {
+        guard !opened(library) else { return }
+        defaults.set((defaults.stringArray(forKey: openedKey) ?? []) + [library], forKey: openedKey)
     }
 
     static func forget() {
@@ -199,14 +210,13 @@ enum ShellVersion {
         (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String) ?? "0"
     }
 
-    /// 外壳源码的指纹：CI 写入的 ``ipad/`` 目录的 git tree，本地编译是 ``dev``。
+    /// 外壳和它带着的网页的指纹，CI 写入，本地编译是 ``dev``。
     static var revision: String {
         (Bundle.main.object(forInfoDictionaryKey: "WBShellRevision") as? String) ?? "dev"
     }
 
     /// Mac 附带的外壳要不要装（docs/ipad-shell.md 8.3 节）。版本号更新就提示；版本号相同
-    /// （alpha 之间都是 1.3.0）时，外壳源码变了、而且 Mac 带的那份构建得更晚才提示。
-    /// 只改了网页的 alpha 指纹不变，不打扰。
+    /// （alpha 之间都是 1.3.0）时，外壳或者它带的网页变了、而且 Mac 带的那份构建得更晚才提示。
     static func offers(version: String, build: String?, revision: String?) -> Bool {
         if isNewer(version, than: current) {
             return true

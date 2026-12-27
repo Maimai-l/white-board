@@ -261,6 +261,21 @@ test("不留的：宿主不让写正显示的白板、内容不合法、速写�
   assert.deepEqual(rejected.map(({ held }) => held), [false, false, false]);
 });
 
+test("iPad App 带的页面和 Mac 版本不一样：说不合法的留着，两边一样了再送", () => {
+  join();
+  net.keepInvalid = true;
+  const rejected = recordRejected();
+  net.sendOp({ op: "add", n: 1 });
+  reject(net.outbox[0], "invalid");
+  assert.deepEqual(rejected.map(({ held }) => held), [true]);
+  assert.equal(net.outbox.length, 1);
+  latest().receive({ t: "sync", board: { id: "b" }, epoch: "e", seq: 0, ops: [] });
+  assert.equal(opsSent().length, 2, "下次连上再试");
+  net.keepInvalid = false;
+  reject(net.outbox[0], "invalid");
+  assert.equal(net.outbox.length, 0, "版本一样还不收的，再发也一样");
+});
+
 test("只读期间没收下的，解除只读后再发", () => {
   join();
   net.sendOp({ op: "add", n: 1 });

@@ -29,6 +29,7 @@
 //   message   服务端发来的扩展消息
 
 import { BoardState } from "./boardstate.js";
+import { AppSocket, Keeper, appHost } from "./app-host.js";
 import { Cache, Journal, Views } from "./cache.js";
 import { InputController } from "./input.js";
 import { LocalTransport, Net, sameBoard } from "./net.js";
@@ -204,16 +205,24 @@ export class InkPad {
       resized: () => this.correctPictures(),
     });
     // 刚写的一项马上记下，页面接着就没了也不丢；别的（收到回执等）和白板内容一起等空闲再写
+    // iPad App 自己带着页面：默认空间没送到的操作在 App 的文件里再存一份（应用的空间不走这条路）
+    const keeper = appHost() && this.storage === "inksync:" && !this.target.readonly
+      ? new Keeper((message) => reportError("pad App 存的没送到的操作有问题", { message }))
+      : null;
     this.journal = new Journal(this.cache, () => {
       reportError("pad 没送到的操作记不进这台设备，页面关掉就没了", { board: this.state.id });
-    });
+    }, keeper);
     this.net.onOutboxChange = (added) => {
       if (added && !added.transient) this.journal.add(added);
       this.saveCache();
     };
     // 攒着没发的擦除是照现在的内容擦的：换上新内容之前先进待发队列
-    this.net.beforeSnapshot = () => {
+    this.net.beforeSnapshot = (msg) => {
       if (this.eraseFlush) this.flushErase();
+      // iPad App：离开的这块 Mac 不在时也要打得开，内容现在就存，不等空闲（那时已经是下一块了）。笔还没抬的
+      // 先不换（receive），换的时候再存（release）
+      const next = msg.board && msg.board.id;
+      if (appHost() && this.uncached && next && next !== this.state.id && !this.input.busy()) this.persist();
     };
 
     this.input = new InputController({
@@ -240,7 +249,13 @@ export class InkPad {
     // iPad 外壳：在外壳里时 Pencil 的采样由外壳提供，见 shell.js
     if (options.shell !== false) connectShell(this);
 
-    this.saveCache = debounce(() => this.persistWhenIdle(), SAVE_DEBOUNCE);
+    this.passing = false; // 服务端给的是另一块，这里还停在原来那块上，见 staysHere
+    this.uncached = false; // 内容变了、还没存进缓存
+    const saveSoon = debounce(() => this.persistWhenIdle(), SAVE_DEBOUNCE);
+    this.saveCache = () => {
+      this.uncached = true;
+      saveSoon();
+    };
     this.saveView = debounce(() => this.persistView(), 400);
   }
 
@@ -350,7 +365,7 @@ export class InkPad {
 
   /** 实时笔迹。已经被带到下一块白板了就不发：服务端会把它转给看着那一块的设备。 */
   sendLive(msg) {
-    if (!this.waiting) this.net.sendLive(msg);
+    if (!this.waiting && !this.passing) this.net.sendLive(msg);
   }
 
   /** 内容变了：写、擦、撤销、清空之后调用。 */
@@ -364,7 +379,9 @@ export class InkPad {
     // 先用本地缓存把上次的内容画出来，网络就绪后再对齐服务端。
     const lastId = this.target.follow ? await this.cache.getLast() : this.target.board;
     if (lastId) {
-      const cached = await this.cache.loadBoard(lastId);
+      let cached = await this.cache.loadBoard(lastId);
+      // 刚换到一块、内容还没存下 App 就没了，Mac 又不在：打开再前面看过的，不留一片空白、什么都写不了
+      if (!(cached && cached.meta) && appHost() && this.target.follow) cached = await this.cache.loadRecent();
       if (cached && cached.meta) {
         this.applyBoard(cached.meta, cached.strokes || [], 0, { fromCache: true });
         this.net.boardId = cached.meta.id;
@@ -956,11 +973,31 @@ export class InkPad {
   receive(msg) {
     const snapshot = msg.t === "switch" || msg.t === "init" || msg.t === "sync";
     const next = snapshot && msg.board ? msg.board.id : null;
-    if (!this.waiting && next && this.state.id && next !== this.state.id && this.input.busy()) {
+    const other = !this.waiting && next && this.state.id && next !== this.state.id;
+    if (other && this.staysHere(msg)) {
+      this.passing = msg.passed = true;
+    } else if (other && this.input.busy()) {
       this.waiting = { queue: [], timer: setInterval(() => this.release(), 500) };
     }
     if (this.waiting) this.waiting.queue.push(msg);
     else this.onMessage(msg);
+  }
+
+  /**
+   * 服务端给了另一块白板（``msg``），这里要不要还停在正显示的这块上。宿主覆盖它：离线时换过白板的，先请服务端
+   * 也换过来（whiteboard 的 away.js）。返回 true 时那一块不画、不存，写的照样送到正显示的这块；宿主要保证
+   * 之后有结果：要么这块的内容来了，要么 ``resync``。
+   */
+  staysHere() {
+    return false;
+  }
+
+  /** 停在原来那块上：那条消息里只取和白板无关的。下次握手照正显示的这块问，取整块。 */
+  passOver(msg) {
+    this.takeServer(msg);
+    this.net.boardId = this.state.id;
+    this.net.epoch = null;
+    this.net.lastSeq = 0;
   }
 
   /** 笔抬起来了就处理记下的消息。每帧看一次；页面不画帧时由计时器看。 */
@@ -972,6 +1009,7 @@ export class InkPad {
       input.settle();
     }
     clearInterval(waiting.timer);
+    if (appHost() && this.uncached) this.persist(); // 见 beforeSnapshot
     this.waiting = null;
     for (const msg of waiting.queue) {
       try {
@@ -995,11 +1033,13 @@ export class InkPad {
     switch (msg.t) {
       case "init":
       case "switch":
-        this.onSnapshot(msg);
-        this.setUnsaved(msg.unsaved);
-        break;
       case "sync":
-        this.onSync(msg);
+        if (msg.passed) this.passOver(msg);
+        else {
+          this.passing = false;
+          if (msg.t === "sync") this.onSync(msg);
+          else this.onSnapshot(msg);
+        }
         this.setUnsaved(msg.unsaved);
         break;
       case "unsaved":
@@ -1015,7 +1055,7 @@ export class InkPad {
         this.emit("change", { board: this.state.id });
         break;
       case "live":
-        this.onRemoteLive(msg);
+        if (!this.passing) this.onRemoteLive(msg); // 那是写在另一块上的
         break;
       case "picture":
         pictureFiles.arrived(msg.src);
@@ -1109,20 +1149,26 @@ export class InkPad {
 
   /** 服务端的构建号和前端的不同：页面是旧的。每个构建号只报一次。 */
   checkVersion(server) {
-    if (!server || !server.build || !BUILD || server.build === BUILD) return;
+    if (!server || !server.build || !BUILD) return;
+    this.net.keepInvalid = !!appHost() && server.build !== BUILD;
+    if (server.build === BUILD) return;
     if (this.outdatedFor === server.build) return;
     this.outdatedFor = server.build;
     this.emit("outdated", { sdk: BUILD, server: server.build });
   }
 
-  onSnapshot(msg) {
-    const switched = this.state.id !== msg.board.id;
-    if (switched) this.leaveBoard();
+  takeServer(msg) {
     if (msg.info) {
       this.info = msg.info;
       this.emit("info", msg.info);
     }
     this.checkVersion(msg.server);
+  }
+
+  onSnapshot(msg) {
+    const switched = this.state.id !== msg.board.id;
+    if (switched) this.leaveBoard();
+    this.takeServer(msg);
     if (msg.readonly !== undefined) this.admitted = !!msg.readonly;
     else this.admitted = !!this.target.readonly;
     if (msg.caps) this.setCaps(msg.caps, this.admitted);
@@ -1156,11 +1202,7 @@ export class InkPad {
   }
 
   onSync(msg) {
-    if (msg.info) {
-      this.info = msg.info;
-      this.emit("info", msg.info);
-    }
-    this.checkVersion(msg.server);
+    this.takeServer(msg);
     if (msg.epoch) this.boardEpoch = msg.epoch;
     if (msg.readonly !== undefined) this.admitted = !!msg.readonly;
     else this.admitted = !!this.target.readonly;
@@ -1654,6 +1696,40 @@ export class InkPad {
     return done;
   }
 
+  /**
+   * 连不上服务端时，跟随当前白板的页面换到本机存着的另一块（没跟随的用 open）。没存着、或者这期间连上了，
+   * 不换，返回 false。没送到的照样各送各的白板；连上之后服务端给的是哪块，由宿主接着说（whiteboard 的 away.js）。
+   */
+  async openCached(board) {
+    const turn = (this.turn = (this.turn || 0) + 1);
+    this.input.settle();
+    if (this.waiting) this.release();
+    const cached = await this.cache.loadBoard(board);
+    const unsent = await this.restoreUnsent();
+    await this.lifted(); // 等的时候落的笔算原来那块的
+    if (turn !== this.turn || this.net.joined || !cached || !cached.meta) return false;
+    this.leaveBoard();
+    this.persist();
+    this.undoStack = [];
+    this.redoStack = [];
+    this.syncHistory();
+    this.setLocked(board, null);
+    this.transient = false;
+    this.remoteLive.clear();
+    this.renderer.clearLive();
+    const waiting = new Set(this.net.outbox.map((item) => item.cid));
+    const whole = !cached.epoch || unsent.some((item) => item.board === board && waiting.has(item.cid)); // 同 open
+    this.net.boardId = board;
+    this.net.epoch = whole ? null : cached.epoch;
+    this.net.lastSeq = whole ? 0 : cached.seq || 0;
+    this.boardEpoch = cached.opened || cached.epoch || null;
+    this.applyBoard(cached.meta, cached.strokes || [], 0, { fromCache: true });
+    this.reapplyPending("raw");
+    // 正在握手：那边答的是照着原来那块问的，差量会贴到这一块上。重新问
+    if (this.net.online) this.net.connect(true);
+    return true;
+  }
+
   /** 等手上这一笔写完；抬笔的信号丢了就写到哪算到哪。 */
   async lifted() {
     while (!this.destroyed && this.input.busy() && performance.now() - this.input.lastInputAt < LIFT_LOST) {
@@ -1686,6 +1762,7 @@ export class InkPad {
       this.journal.sync(this.lasting());
       return;
     }
+    this.uncached = false;
     const started = performance.now();
     // 几种时候这份缓存不带序号，回来时取整块：等这一笔写完再换白板时，net 记的已经是下一块的；改掉、删掉的
     // 文字框，还有清空，没有回执时，回执可能在换走之后才到，服务端上的不一定是这里的样子；有消息没处理成时，
@@ -1816,5 +1893,5 @@ export function createTransport(transport, handlers) {
   if (transport === "local" || transport === null) return new LocalTransport(handlers);
   if (typeof transport === "function") return transport(handlers);
   if (transport && typeof transport === "object") return new Net({ ...handlers, url: transport.url });
-  return new Net(handlers);
+  return new Net(appHost() ? { ...handlers, Socket: AppSocket } : handlers);
 }

@@ -64,8 +64,11 @@ export class Net {
    * @param {string} [options.device]   只用于服务端日志，例如 "ipad"
    * @param {object} [options.target]   {space, board, create, readonly, follow}
    * @param {string} [options.url]      WebSocket 地址；省略时连本页所在服务的 /ws
+   * @param {Function} [options.Socket] 用什么连，默认是浏览器的 WebSocket；iPad App 代连时是 app-host.js 的
+   *     AppSocket（接口相同）
    */
-  constructor({ clientId, device, target, url, onMessage, onStatus }) {
+  constructor({ clientId, device, target, url, Socket, onMessage, onStatus }) {
+    this.Socket = Socket || null; // 没给就在连的时候取 window 上的：宿主页面可能后来才换掉它
     this.clientId = clientId;
     this.device = device || "";
     this.url = url || null;
@@ -73,7 +76,7 @@ export class Net {
     this.onMessage = onMessage;
     this.onStatus = onStatus || (() => {});
     this.onOutboxChange = () => {}; // 参数是刚写的一项；别的变化没有参数
-    this.beforeSnapshot = () => {}; // 要换上收到的白板了：还攒着没写进待发队列的，现在写
+    this.beforeSnapshot = () => {}; // 要换上收到的白板了（参数是那条消息）：还攒着没写进待发队列的，现在写
     this._order = 0;
     this.ws = null;
     // 当前显示的白板；跟随模式下由服务端决定
@@ -94,6 +97,9 @@ export class Net {
     this.status = "offline";
     this.attempt = 0;
     this.refused = null; // 服务端拒绝了握手的原因；之后不再重连
+    // 页面和服务端不是同一个版本，又不能重新载入成一样的（iPad App 自己带着页面，pad.js 的 checkVersion）：说
+    // 不合法的也许只是另一个版本还不认得，留着，等两边一样了再送
+    this.keepInvalid = false;
     this._joined = false;
     this._admitted = !!this.target.readonly; // 服务端上现在是不是只读的，见 _answered
     this._asks = 0; // 要了几次白板，还没回答
@@ -142,9 +148,9 @@ export class Net {
 
   /**
    * 扔下现在这条连接。先摘掉它的回调：对方没有回音时，它的 onclose 可能几十秒后才来，
-   * 那时新的连接早就好了，不能再被它标成断开。
+   * 那时新的连接早就好了，不能再被它标成断开。``lost``：不是不要它了，是对方没了。
    */
-  _drop() {
+  _drop(lost = false) {
     clearTimeout(this._connectTimer);
     clearInterval(this._watchTimer);
     const ws = this.ws;
@@ -153,7 +159,8 @@ export class Net {
     if (!ws) return;
     ws.onopen = ws.onmessage = ws.onclose = ws.onerror = null;
     try {
-      ws.close();
+      if (lost && ws.lost) ws.lost(); // iPad App 代连的（app-host.js 的 AppSocket）：App 也要知道
+      else ws.close();
     } catch (err) {
       /* 忽略：本来就是要丢掉这条连接 */
     }
@@ -161,7 +168,7 @@ export class Net {
 
   /** 这条连接没用了（对方关了，或者没有回音）：标成断开，过一会儿再连。 */
   _lost() {
-    this._drop();
+    this._drop(true);
     this._setStatus("offline");
     this._scheduleReconnect();
   }
@@ -237,7 +244,8 @@ export class Net {
     this._drop();
 
     const protocol = location.protocol === "https:" ? "wss:" : "ws:";
-    const ws = new WebSocket(this.url || `${protocol}//${location.host}/ws`);
+    const Socket = this.Socket || WebSocket;
+    const ws = new Socket(this.url || `${protocol}//${location.host}/ws`);
     this.ws = ws;
     this._setStatus("syncing");
     this._connectTimer = setTimeout(() => this._lost(), CONNECT_TIMEOUT);
@@ -284,7 +292,7 @@ export class Net {
     const snapshot = kind === "init" || kind === "sync" || kind === "switch";
     if (snapshot || (kind === "unsaved" && this._joined)) this._unsaved = !!(kind === "unsaved" ? msg.reason : msg.unsaved);
     if (snapshot) {
-      this.beforeSnapshot();
+      this.beforeSnapshot(msg);
       this._joined = true;
       this._loading = false;
       this.attempt = 0;
@@ -668,7 +676,8 @@ export class Net {
       const at = this.outbox.indexOf(item);
       this.outbox = this.outbox.filter((one, i) => i >= at || !one.held || !sameItemBoard(one, item));
     }
-    if (!INK_OPS.has(item.op.op) || !HOLD_REASONS.has(reason) || item.transient) return false;
+    const holdable = HOLD_REASONS.has(reason) || (reason === "invalid" && this.keepInvalid);
+    if (!INK_OPS.has(item.op.op) || !holdable || item.transient) return false;
     if (reason === "denied" && item.board === this.boardId) return false;
     if (reason === "deleted" && !CONTENT_OPS.has(item.op.op)) return false;
     if (item.held !== reason) item.since = Date.now();

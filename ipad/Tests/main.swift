@@ -225,7 +225,129 @@ func severalMacsAndSources() {
     check(shell.screen == .list([other]), "到点还没有，把找到的都列出来")
 }
 
+/// 页面是 App 自己带的：Mac 换了端口不用重新载入，换一台才算另一台。
+func portMovedWhileOpen() {
+    var shell = Shell()
+    shell.openPage(mac)
+    check(!shell.plan.moved(to: mac), "没变")
+    check(!shell.plan.moved(to: other), "别的 Mac 不能自己换过去")
+    check(shell.plan.moved(to: moved) && shell.plan.opened == moved && shell.plan.target == moved, "同一台换了端口")
+    check(shell.screen == .page && shell.loads == 1, "页面不动")
+}
+
+func pageAddresses() {
+    typealias Page = PageAddress
+    let target = { (text: String) in Page.target(of: URL(string: text)!) }
+    check(Page.home(MacAddress(host: "Studio.local", port: 8848)!).absoluteString == "wbapp://studio.local/?role=ipad", "同一台 Mac 一个来源，不带端口")
+    check(target("wbapp://studio.local/?role=ipad") == .file("index.html"), "首页")
+    check(target("wbapp://studio.local/static/js/app.js?v=1") == .file("static/js/app.js"), "包里的文件")
+    check(target("wbapp://studio.local/static/%2E%2E/%2E%2E/Info.plist") == .file("不存在"), "不能走出 pages")
+    check(target("wbapp://studio.local/_app/unsent") == .unsent, "没送到的")
+    check(target("wbapp://studio.local/_app/index") == .mac("/?role=ipad&home=1"), "Mac 的首页")
+    check(target("wbapp://studio.local/api/doc?name=%E5%9B%BE%2B1.png&folder=") == .mac("/api/doc?name=%E5%9B%BE%2B1.png&folder="), "转给 Mac 的原样带着参数")
+
+    let at = MacAddress(host: "studio.local", port: 8848)!
+    let own = URL(string: "wbapp://studio.local/?role=ipad")!
+    let move = { (text: String, download: Bool) in Page.move(to: URL(string: text)!, download: download, from: own, mac: at) }
+    check(move("wbapp://studio.local/?role=ipad", false) == .allow, "自己的页面")
+    check(move("wbapp://studio.local/apps/qb/", false) == .mac("/apps/qb/"), "应用的页面从 Mac 来")
+    check(move("wbapp://studio.local/profile.mobileconfig", false) == .download("/profile.mobileconfig"), "描述文件")
+    check(move("http://studio.local:8848/?home=1", false) == .home, "从应用回白板")
+    check(move("http://studio.local:8848/apps/qb/", false) == .allow, "应用里面")
+    check(move("http://air.local:8848/", false) == .allow, "别的 Mac")
+    for from in ["http://studio.local:8900/", "wbapp://air.local/", nil] { // 别的网页让外壳弹出下载
+        let stray = { (path: String, download: Bool) in
+            Page.move(to: URL(string: "wbapp://studio.local\(path)")!, download: download, from: from.flatMap(URL.init(string:)), mac: at)
+        }
+        check(stray("/api/export/1?format=pdf", true) == .refuse && stray("/api/export/1", false) == .refuse, "\(from ?? "不知道哪个")网页要下载")
+        check(stray("/apps/qb/", false) == .refuse && stray("/?role=ipad", false) == .allow, "别的网页只能回自带的页面")
+    }
+    check(!Page.carries(MacAddress(host: "a.local", port: 1, source: "qb", path: "/")!), "别的服务用它自己的页面")
+    let trusts = { (document: String?, origin: String?) in
+        Page.trusts(document: document.flatMap(URL.init(string:)), origin: origin, library: "studio.local")
+    }
+    check(trusts(own.absoluteString, nil) && trusts("wbapp://Studio.local/", "wbapp://studio.local"), "自己的页面")
+    check(!trusts("http://studio.local:8900/", nil), "别的服务的页面，没带来源")
+    check(!trusts("http://studio.local:8900/", "wbapp://studio.local"), "主文档不是自带的页面")
+    check(!trusts(own.absoluteString, "http://studio.local:8900") && !trusts(own.absoluteString, "null"), "自带的页面里嵌着别人的")
+    check(!trusts("wbapp://air.local/", nil) && !trusts("wbapp://air.local/", "wbapp://air.local"), "刚才那台 Mac 的页面")
+    check(!trusts(nil, nil), "说不出是哪个页面")
+    check(!Page.passes(header: "Origin") && Page.passes(header: "Content-Type"), "来源不带给 Mac")
+}
+
+/// 以前用过的每个地址都要找到，连端口。WebKit 自己列的名单里没有 .local 的，所以看它存东西的目录。
+func oldAddresses() {
+    let web = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("web-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: web) }
+    let text = { (value: String) in Data([UInt8(value.utf8.count), 0, 0, 0, 1]) + Data(value.utf8) }
+    let origin = { (scheme: String, host: String, port: UInt16?) -> Data in
+        text(scheme) + text(host) + (port.map { Data([1, UInt8($0 & 255), UInt8($0 >> 8)]) } ?? Data([0]))
+    }
+    do {
+        let make = { (path: String, data: Data?) in
+            let url = web.appendingPathComponent(path)
+            let folder = data == nil ? url : url.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try data?.write(to: url)
+        }
+        // iOS 15：目录名、文件名里就有
+        try make("WebsiteData/IndexedDB/v1/http_studio.local_8850/9B93", nil)
+        try make("WebsiteData/LocalStorage/http_192.168.1.5_8848.localstorage", Data())
+        try make("WebsiteData/IndexedDB/v1/https_example.com_0", nil)
+        // iOS 17 起：目录名是乱码，旁边的 origin 文件里写着
+        try make("WebsiteData/Default/ZQG/ZQG/origin", origin("http", "air.local", 8850) + origin("http", "air.local", 8850))
+        try make("WebsiteData/Default/ABC/ABC/origin", origin("wbapp", "air.local", nil) + origin("wbapp", "air.local", nil))
+        try make("WebsiteData/Default/BAD/BAD/origin", Data([4, 0, 0, 0, 1, 104]))
+    } catch {
+        check(false, "\(error)")
+    }
+    let old = PageAddress.oldPages(in: web, saved: MacAddress(host: "Studio.local", port: 9000)!).map(\.absoluteString)
+    check(old.first == "http://studio.local:9000/", "正在用的那个最先搬")
+    check(Set(old) == [
+        "http://studio.local:9000/", "http://studio.local:8850/", "http://192.168.1.5:8848/", "http://air.local:8850/",
+    ] && old.count == 4, "用过的每个地址，不多不少：\(old)")
+}
+
+func keptFile() {
+    let folder = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("kept-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let file = KeptFile(folder: folder, library: "studio.local")
+    let lines = { String(decoding: (try? file.read()) ?? Data(), as: UTF8.self).split(separator: "\n").map(String.init) }
+    do {
+        check(try file.read().isEmpty, "还没有文件")
+        try file.append("一")
+        try file.append("二")
+        check(lines() == ["一", "二"], "往后加")
+        // 写到一半断电：最后一行没有写完，也没有换行
+        let handle = try FileHandle(forWritingTo: file.url)
+        handle.seekToEndOfFile()
+        handle.write(Data("\n{\"put\":[{".utf8))
+        handle.closeFile()
+        try file.append("三")
+        check(lines() == ["一", "二", "{\"put\":[{", "三"], "后来的不接在坏的一行后面")
+        // 换一份新的时断电：新的写到一半，旧的还是原来的
+        try Data("半".utf8).write(to: file.url.appendingPathExtension("new"))
+        check(lines().count == 4, "没换成的不算")
+        try file.replace("四", aside: true)
+        check(lines() == ["四"], "整个换掉")
+        // 和网页的算法一样：坏的一行跳过，去掉的不算
+        let text = "{\"put\":[{\"cid\":\"1\",\"op\":{}},{\"cid\":\"2\",\"op\":{}},{\"cid\":\"没有操作\"}]}\n\n{\"put\":[{\"cid\":\"9\"\n"
+            + "\n{\"put\":[{\"cid\":\"3\",\"op\":{}}],\"drop\":[\"1\"]}\n"
+        check(KeptFile.cids(in: Data(text.utf8)) == ["2", "3"], "文件里还有哪些")
+        let names = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        check(names.contains { $0.contains("bad-") }, "读不全的旧文件另存一份")
+        try file.replace("", aside: false)
+        check(try file.read().isEmpty, "都送到了就空了")
+    } catch {
+        check(false, "\(error)")
+    }
+}
+
 macAsleepAtStart()
+portMovedWhileOpen()
+pageAddresses()
+oldAddresses()
+keptFile()
 portMoved()
 staleBonjourRecord()
 firstTimeWithoutAMac()

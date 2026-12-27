@@ -17,6 +17,7 @@ PART_FILES = set(re.findall(r'import\("\./([\w-]+\.js)"\)', PARTS))
 # 核心：这些坏了页面就起不来。要加一个，先想它是不是打开、书写、同步、保存离不了的，或者几处都要用的小工具
 CORE = {
     "app.js",
+    "away.js",
     "boards.js",
     "devices.js",
     "icons.js",

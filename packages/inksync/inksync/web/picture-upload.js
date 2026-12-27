@@ -8,6 +8,7 @@
 //   {src, state: "refused", reason}   服务端不收（格式不支持、坏的、太大），reason 是能给用户看的话；不再传了
 //   {src, state: "unsaved"}           这台设备存不下，又一时传不上去：传到之前关掉页面，图片就没了
 
+import { appHost } from "./app-host.js";
 import { LEVELS, pictureFiles } from "./picture-files.js";
 import { unsureOfTurn } from "./picture-turn.js";
 import { reportError } from "./report.js";
@@ -25,10 +26,13 @@ const RETRY_MAX_MS = 60000;
 const STALLED_MS = 120000;
 
 /** 发出去，``moved()`` 在每传出一段时叫一次。fetch 不报上传到哪里了，所以用 XMLHttpRequest。 */
-function sendWatched(url, { body, signal, moved }) {
+async function sendWatched(url, { body, signal, moved }) {
+  // iPad App 的协议收不到 Blob，送到的是空的（app-host.js 的 postFile 也是这样）
+  const data = appHost() ? await body.arrayBuffer() : body;
   return new Promise((ok, fail) => {
     const request = new XMLHttpRequest();
     request.open("POST", url);
+    if (body.type) request.setRequestHeader("Content-Type", body.type);
     request.responseType = "text";
     request.upload.onprogress = moved;
     request.onload = () => {
@@ -38,7 +42,7 @@ function sendWatched(url, { body, signal, moved }) {
     request.onerror = () => fail(new TypeError("upload failed"));
     request.onabort = () => fail(new DOMException("upload gave no progress", "AbortError"));
     signal.addEventListener("abort", () => request.abort());
-    request.send(body);
+    request.send(data);
   });
 }
 
