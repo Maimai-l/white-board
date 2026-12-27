@@ -2,6 +2,8 @@
 
 This file lists the notable changes to the board app and to inksync. The section of a version is used as its GitHub release notes and is shown in the in-app update dialog. Entries follow [docs/changelog-style.md](docs/changelog-style.md).
 
+## 1.3.9 (unreleased)
+
 ## 1.3.8 (2026-12-27)
 
 The iPad app opens and can be written on without the Mac, and PDF boards stay sharp.
