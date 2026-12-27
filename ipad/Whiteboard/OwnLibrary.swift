@@ -39,7 +39,7 @@ final class OwnLibrary {
         var problem = wbk_result()
         let opened = wbk_host_open(folder.path, words, &problem)
         _ = try OwnLibrary.take(problem)
-        guard let opened = opened else { throw OwnLibrary.failure("打不开白板库") }
+        guard let opened = opened else { throw OwnLibrary.failure("无法打开白板库") }
         host = opened
         // 没有改动时也要调：同一个调用里还清理回收站、放开没有声音的设备占着的文字框
         let timer = DispatchSource.makeTimerSource(queue: queue)

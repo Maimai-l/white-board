@@ -745,11 +745,19 @@ Every page of a document board that was opened on this iPad is sharp without the
 
 `tests/e2e/test_ipad_away.py` checks the page's half with a fake shell. `tools/ipad_offline/check.sh` checks the real scheme handler, connection, file and move in the iOS simulator. The debug build has two switches for this only: the launch argument `-shell_no_browse YES` does not look for Macs on the local network, and the environment variable `WB_JS` runs a script after the page opens. Two more environment variables are for the move: `WB_STOP_MOVE` ends the app after a step, and `WB_SLOW_MOVE` makes a step return late.
 
+### 13.9 The iPad's own library (not open yet)
+
+With the launch argument `-shell_own_boards YES` the shell opens a library kept on this iPad and does not look for a Mac. The page is the same one, at `wbapp://this-ipad/`. `OwnLibrary.swift` hands its messages and requests to the sync kernel (`kernel/src/host.rs`), which answers in the same words as the Mac app (docs/protocol.md).
+
+- Boards are in `Application Support/Boards`, which the system does not clear. Accepted changes are on disk within a second, and at once when the app goes to the background.
+- Boards can be created, renamed, filed, ordered, duplicated, moved to the trash and restored. Import, sketches, embedded apps and export are missing; they are left out of the permissions in the index page, so the page does not show them.
+- `ipad/kernel.sh` compiles the kernel when the shell is built. It needs `rustup`.
+
 ## 14. Phase 1 implementation map
 
 | Part | Location |
 |---|---|
-| Shell (section 4) | `ipad/Whiteboard/`: `AppDelegate.swift` (window, URL scheme, foreground), `PencilCapture.swift` (4.2, 5.1), `ConnectionPlan.swift` (the steps of 4.1; tests in `ipad/Tests/`), `ShellViewController.swift` (4.1, 4.1.1, 4.3, 5.2, 8.3), `StatusView.swift` (search, list, error screens), `PageHost.swift`, `PageAddress.swift`, `KeptFile.swift`, `Originals.swift`, `PageDrawing.swift`, `OldPages.swift`, `move.js` (section 13), `MacDiscovery.swift` (Bonjour browsing, update check), `MacAddress.swift` (address, saved settings, version comparison), `Settings.bundle` (“重新查找 Mac”, version, current Mac), `Info.plist`; `ipad/project.yml`, `ipad/make_icon.py` |
+| Shell (section 4) | `ipad/Whiteboard/`: `AppDelegate.swift` (window, URL scheme, foreground), `PencilCapture.swift` (4.2, 5.1), `ConnectionPlan.swift` (the steps of 4.1; tests in `ipad/Tests/`), `ShellViewController.swift` (4.1, 4.1.1, 4.3, 5.2, 8.3), `StatusView.swift` (search, list, error screens), `PageHost.swift`, `PageAddress.swift`, `KeptFile.swift`, `Originals.swift`, `PageDrawing.swift`, `OldPages.swift`, `OwnLibrary.swift`, `move.js` (section 13), `MacDiscovery.swift` (Bonjour browsing, update check), `MacAddress.swift` (address, saved settings, version comparison), `Settings.bundle` (“重新查找 Mac”, version, current Mac), `Info.plist`; `ipad/project.yml`, `ipad/make_icon.py` |
 | Web page (section 7) | `input.js` shell input section (input source, coordinate deviation, estimate updates, prediction), `shell-fallback.js` (fallback for 0.9.43 shells), `shell.js` (handshake), `recorder.js` (7.3), `perf.js` (7.4), `ui.js` (tool picker in the shell), `ui-settings.js` (install page QR code in the Connect iPad panel, connection status and “换一台 Mac” on the iPad), `exporter.js` (4.1.1) |
 | Mac server (section 8) | `whiteboard/ipadshell.py` (`/ipad`, `/ipad/version`, `/ipad/Whiteboard.ipa`), routes in `whiteboard/routes/shell.py`, `netinfo.BonjourService` (8.4), `runner.py`, `run.py` (`--no-bonjour`) |
 | Build (section 8.1) | `ipad` and `package` jobs in `.github/workflows/ci.yml`; `packaging/whiteboard.spec`; `packaging/smoke_ipad.py` (checks that the packaged app serves the IPA and the install page) |
