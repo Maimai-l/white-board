@@ -167,7 +167,19 @@ check() { # <名字>
   grep -qa '没有回音' "$log" || { say "没过：外壳不知道 Mac 没有回音"; exit 1; }
   kill -CONT "$server"; heard 'POST 200'; say "  睡着时发的封面，醒来收到了"; quit
 
+  # 看过的 PDF：原件跟着存下来，Mac 不在时没看过的页也有（1.3.7 和更早的 Mac 应用没有这个接口）
+  local whole=
+  if grep -q handle_doc_original "$mac/whiteboard/routes/docs.py"; then whole=1; fi
+  if [ -n "$whole" ]; then
+    step 自带 "look $doc" "看 PDF"
+    local kept; kept="$(container)/Library/Application Support/Originals"
+    for _ in $(seq 1 120); do cmp -s "$out/paper.pdf" "$kept/$host/$doc" && break; sleep .25; done
+    cmp "$out/paper.pdf" "$kept/$host/$doc" || { say "没过：原件没有存下来"; exit 1; }
+    quit
+  fi
+
   stop_mac
+  if [ -n "$whole" ]; then step 自带 "sheets $doc" "Mac 不在，看 PDF"; quit; fi
   step 自带 "away $second $first" "Mac 不在，写 20 笔，换一块再写 3 笔"; quit
   step 自带 "again $first 5" "划掉再打开"; quit
   xcrun simctl install "$device" "$APP"

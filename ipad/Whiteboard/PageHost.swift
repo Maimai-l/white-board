@@ -34,6 +34,7 @@ final class PageHost: NSObject, WKURLSchemeHandler, URLSessionDataDelegate, URLS
 
     private let files = DispatchQueue(label: "whiteboard.kept", qos: .userInitiated)
     private let keptFolder: URL
+    private let originals: Originals
     private let pages = URLCache(memoryCapacity: 32 << 20, diskCapacity: 512 << 20, directory: PageHost.cacheFolder)
 
     private lazy var session: URLSession = {
@@ -53,6 +54,7 @@ final class PageHost: NSObject, WKURLSchemeHandler, URLSessionDataDelegate, URLS
     override init() {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         keptFolder = support.appendingPathComponent("Unsent")
+        originals = Originals(folder: support.appendingPathComponent("Originals"))
         super.init()
     }
 
@@ -174,8 +176,10 @@ final class PageHost: NSObject, WKURLSchemeHandler, URLSessionDataDelegate, URLS
         if request.httpMethod == "GET", let saved = saved(path) {
             // 内容不会变的页图不用再问；Mac 不在时，存过的都拿来用
             let forever = saved.response.value(forHTTPHeaderField: "Cache-Control")?.contains("immutable") == true
+            if reachable { seen(path) }
             if forever || !reachable { return send(saved.response, saved.data, to: task) }
         }
+        if request.httpMethod == "GET", !reachable, drawn(path, for: task) { return }
         var onward = URLRequest(url: mac.url(path), cachePolicy: request.cachePolicy, timeoutInterval: PageHost.patience)
         onward.httpMethod = request.httpMethod
         for (name, value) in request.allHTTPHeaderFields ?? [:] where PageAddress.passes(header: name) {
@@ -274,13 +278,38 @@ final class PageHost: NSObject, WKURLSchemeHandler, URLSessionDataDelegate, URLS
             waiting.remove(ObjectIdentifier(exchange.task))
             exchange.task.didFinish()
             if let response = exchange.response, let body = exchange.body { save(response, body, exchange.path) }
+            if exchange.response?.statusCode == 200 { seen(exchange.path) }
             return
         }
-        // 还什么都没给，而且存过：用存着的
-        if exchange.response == nil, let saved = saved(exchange.path) {
-            return send(saved.response, saved.data, to: exchange.task)
+        // 还什么都没给：用存着的，或者自己画
+        if exchange.response == nil, exchange.task.request.httpMethod == "GET" {
+            return without(exchange.path, exchange.task, error)
         }
         fail(exchange.task, error)
+    }
+
+    /// Mac 没有给：存过的用存着的，有原件的页自己画，别的说拿不到。
+    private func without(_ path: String, _ task: WKURLSchemeTask, _ error: Error) {
+        if let saved = saved(path) { return send(saved.response, saved.data, to: task) }
+        if !drawn(path, for: task) { fail(task, error) }
+    }
+
+    // MARK: - 自己画的页
+
+    /// 刚从 Mac 看到这一页：把它的原件也存下来。
+    private func seen(_ path: String) {
+        guard let mac = mac, let sheet = PageAddress.sheet(path) else { return }
+        originals.want(sheet.board, from: mac)
+    }
+
+    /// 是文档板的一页，而且有原件：自己画了给网页，返回 true。
+    private func drawn(_ path: String, for task: WKURLSchemeTask) -> Bool {
+        guard let mac = mac, let sheet = PageAddress.sheet(path) else { return false }
+        return originals.draw(sheet, library: PageAddress.library(mac.host)) { [weak self] data in
+            guard let self = self else { return }
+            guard let data = data else { return self.fail(task, URLError(.cannotDecodeContentData)) }
+            self.answer(task, status: 200, type: "image/jpeg", body: data)
+        }
     }
 
     // MARK: - 存着的页图和封面
@@ -397,7 +426,7 @@ final class PageHost: NSObject, WKURLSchemeHandler, URLSessionDataDelegate, URLS
         unanswered(error.map { ($0 as NSError).localizedDescription } ?? "对方关了")
     }
 
-    /// Mac 没了。正等着它给的都不接着等：页图和封面存过的就用存着的，别的说拿不到，让网页往下走。例如白板库打开前
+    /// Mac 没了。正等着它给的都不接着等：页图和封面用存着的或者自己画，别的说拿不到，让网页往下走。例如白板库打开前
     /// 要问有哪些应用，等着的话整个白板库都出不来。发东西的（POST）不动：Mac 可能已经收到了。
     private func unanswered(_ why: String) {
         NSLog("白板外壳：和 Mac 的连接断了 %@", why)
@@ -405,11 +434,7 @@ final class PageHost: NSObject, WKURLSchemeHandler, URLSessionDataDelegate, URLS
         for (id, exchange) in exchanges where exchange.task.request.httpMethod == "GET" && exchange.response == nil {
             exchanges[id] = nil
             exchange.work.cancel()
-            if let saved = saved(exchange.path) {
-                send(saved.response, saved.data, to: exchange.task)
-            } else {
-                fail(exchange.task, URLError(.timedOut))
-            }
+            without(exchange.path, exchange.task, URLError(.timedOut))
         }
         onSocket?(false)
     }

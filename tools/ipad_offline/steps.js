@@ -72,6 +72,30 @@ const newBoard = async () => {
   return pad.state.id;
 };
 
+const picture = (src) => new Promise((done, fail) => {
+  const img = new Image();
+  img.onload = () => done(img);
+  img.onerror = () => fail(new Error(`没有 ${src}`));
+  img.src = src;
+});
+/** 缩成 48×68 的灰度，只看版面和内容。 */
+const gist = (img) => {
+  const canvas = Object.assign(document.createElement("canvas"), { width: 48, height: 68 });
+  const g = canvas.getContext("2d");
+  // 先缩一半再缩一半，直接缩到这么小有的浏览器只取几个点
+  let [from, w, h] = [img, img.naturalWidth, img.naturalHeight];
+  while (w > 96) {
+    [w, h] = [Math.round(w / 2), Math.round(h / 2)];
+    const half = Object.assign(document.createElement("canvas"), { width: w, height: h });
+    half.getContext("2d").drawImage(from, 0, 0, w, h);
+    from = half;
+  }
+  g.drawImage(from, 0, 0, 48, 68);
+  const { data } = g.getImageData(0, 0, 48, 68);
+  return Array.from({ length: 48 * 68 }, (_, i) => Math.round((data[i * 4] + data[i * 4 + 1] + data[i * 4 + 2]) / 3));
+};
+const apart = (one, two) => one.reduce((sum, value, i) => sum + Math.abs(value - two[i]), 0) / one.length;
+
 const steps = {
   /** 连着 Mac：两块白板各写两笔。 */
   async online() {
@@ -106,6 +130,33 @@ const steps = {
     await new Promise((done) => setTimeout(done, 3000));
     if (!pad.net.joined) throw new Error("下载之后和 Mac 断开了");
     return "点了两次下载，页面还在";
+  },
+
+  /** 连着 Mac：看一份 PDF（a）的第一页，记下 Mac 画的第一页和最后一页是什么样子（只取小的）。 */
+  async look() {
+    await until("连上 Mac", () => pad.net.joined);
+    const [first, last] = [await picture(`/api/doc/${a}/0?w=640&v=2`), await picture(`/api/doc/${a}/2?w=640&v=2`)];
+    localStorage.setItem("check:sheets", JSON.stringify([gist(first), gist(last)]));
+    return "看过第一页";
+  },
+
+  /** Mac 不在：a 的每一页都清楚，没看过的也是；最后一页和 Mac 画的一样。 */
+  async sheets() {
+    await until("不连了", () => !pad.net.joined);
+    const before = performance.now();
+    let found = "";
+    for (const index of [0, 1, 2]) {
+      const page = await picture(`/api/doc/${a}/${index}?w=1600&v=2`);
+      if (page.naturalWidth !== 1600) throw new Error(`第 ${index + 1} 页宽 ${page.naturalWidth}`);
+      if (index < 2) continue;
+      // 字的边缘两边画得不完全一样，所以和另一页比：是同一页的话，差得远没有另一页多
+      const [other, same] = JSON.parse(localStorage.getItem("check:sheets")).map((macs) => apart(gist(page), macs));
+      if (!(same < other / 2)) throw new Error(`最后一页和 Mac 画的差 ${same.toFixed(1)}，和第一页差 ${other.toFixed(1)}`);
+      found = `和 Mac 画的差 ${same.toFixed(1)}（另一页 ${other.toFixed(1)}）`;
+    }
+    const spent = performance.now() - before;
+    if (await picture(`/api/doc/${a}/9?w=1600&v=2`).then(() => true, () => false)) throw new Error("没有的一页也给了图");
+    return `三页都有，平均 ${Math.round(spent / 3)} 毫秒，${found}`;
   },
 
   /** Mac 不在：马上看到上次那块（a），写 20 笔，换到另一块（b）写 3 笔。 */
