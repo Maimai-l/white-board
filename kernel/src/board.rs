@@ -1,6 +1,6 @@
 //! 一块白板：内容、给网页补发用的操作历史、和别的设备合并。
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use serde::{Serialize, Serializer};
@@ -45,6 +45,20 @@ impl Cids {
     }
 }
 
+#[derive(Clone, Debug, Default)]
+struct Unsaved {
+    items: BTreeSet<Box<str>>,
+    meta: bool,
+    cids: Vec<Box<str>>,
+}
+
+/// 上次存盘以来的全部改动，接在文件后面的一段（disk.rs）。
+pub struct Segment {
+    pub changes: Changes,
+    pub cids: Vec<Box<str>>,
+    pub alive: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct Board {
     pub id: Box<str>,
@@ -56,6 +70,10 @@ pub struct Board {
     pub meta: Meta,
     pub cids: Cids,
     items: HashMap<Box<str>, Arc<Item>>,
+    /// 每个号按时间排的：哪一刻动了哪样。找别人缺的只看他没有的那一截，不用从头扫
+    by_time: HashMap<u64, BTreeSet<(u64, Box<str>)>>,
+    /// 上次存盘以来动过的
+    unsaved: Unsaved,
     have: Have,
     /// 见过的最晚的时间
     latest: u64,
@@ -103,6 +121,8 @@ impl Board {
             meta,
             cids: Cids::default(),
             items: HashMap::new(),
+            by_time: HashMap::new(),
+            unsaved: Unsaved::default(),
             next_n: 0,
             history: VecDeque::new(),
             history_bytes: 0,
@@ -120,13 +140,56 @@ impl Board {
         for item in changes.items {
             board.keep(item);
         }
+        board.unsaved = Unsaved::default();
         Some(board)
+    }
+
+    /// 载入时接上后面的一段：里面每样都是那时的整份，直接换上。
+    pub fn replay(&mut self, changes: Changes) -> Option<()> {
+        if changes.board != self.id {
+            return None;
+        }
+        if let Some(meta) = changes.meta {
+            self.latest = self.latest.max(meta.log.latest());
+            self.meta = meta;
+        }
+        self.meta.updated = changes.updated;
+        self.have = changes.to;
+        for item in changes.items {
+            self.keep(item);
+        }
+        self.unsaved = Unsaved::default();
+        Some(())
+    }
+
+    /// 取走还没存的。没存成时别放回来，整块重写（`changes(空)` 什么都有）。
+    pub fn take_unsaved(&mut self) -> Segment {
+        let unsaved = std::mem::take(&mut self.unsaved);
+        let items = unsaved.items.iter().filter_map(|id| self.items.get(id).cloned()).collect();
+        let changes = Changes {
+            board: self.id.clone(),
+            from: Have::default(),
+            to: self.have.clone(),
+            updated: self.meta.updated,
+            meta: unsaved.meta.then(|| self.meta.clone()),
+            items,
+        };
+        Segment { changes, cids: unsaved.cids, alive: self.alive() }
     }
 
     fn keep(&mut self, item: Arc<Item>) {
         self.latest = self.latest.max(item.log.latest());
         self.next_n = self.next_n.max(item.n.value + 1);
-        self.items.insert(item.id.clone(), item);
+        self.unsaved.items.insert(item.id.clone());
+        let old = self.items.insert(item.id.clone(), item.clone());
+        for at in old.iter().flat_map(|old| old.log.iter()).filter(|at| item.log.get(at.replica) != at.time) {
+            if let Some(times) = self.by_time.get_mut(&at.replica) {
+                times.remove(&(at.time, item.id.clone()));
+            }
+        }
+        for at in item.log.iter() {
+            self.by_time.entry(at.replica).or_default().insert((at.time, item.id.clone()));
+        }
     }
 
     /// 元数据里除了「最近改过」的时间。那一项每次都变，不值得单独通知网页
@@ -234,6 +297,7 @@ impl Board {
             Ok(done) => {
                 if !cid.is_empty() {
                     self.cids.add(cid);
+                    self.unsaved.cids.push(cid.into());
                     self.version += 1;
                 }
                 done.map_or(Receipt::Unchanged { seq }, |op| Receipt::Applied { seq: self.seq, op })
@@ -357,6 +421,7 @@ impl Board {
             }
             "meta" => {
                 let changed = self.meta.patch(op.get("meta").ok_or(INVALID)?, at).ok_or(INVALID)?;
+                self.unsaved.meta |= changed;
                 let shown = self.meta.json(&self.id);
                 self.finish("meta", !changed, at, now, staged, Some(("meta", shown)))
             }
@@ -392,6 +457,7 @@ impl Board {
         if !self.meta.patch(patch, at)? {
             return Some(None);
         }
+        self.unsaved.meta = true;
         // 改名、归档不改「最近改过」的时间
         self.settle(at, None);
         let shown = self.meta.json(&self.id);
@@ -436,6 +502,7 @@ impl Board {
             }
         }
         self.meta.become_like(&next_meta, at);
+        self.unsaved.meta = true;
         self.commit(at, staged, now);
         self.reset(epoch);
         Some(())
@@ -447,12 +514,20 @@ impl Board {
         self.have.upto.raise(at);
         self.meta.log.raise(at);
         self.meta.seen.join(&self.have);
+        self.unsaved.meta = true;
         self.version += 1;
     }
 
     /// 对方缺的：它有 `from`。
     pub fn changes(&self, from: &Have) -> Changes {
-        let mut items: Vec<_> = self.items.values().filter(|item| !from.covers(&item.id, &item.log)).cloned().collect();
+        let later = |(replica, times): (&u64, &BTreeSet<(u64, Box<str>)>)| {
+            let after = (from.upto.get(*replica) + 1, Box::default());
+            times.range(after..).map(|(_, id)| id.clone()).collect::<Vec<_>>()
+        };
+        // 一样东西几个号都动过时会出现几次
+        let ids: BTreeSet<Box<str>> = self.by_time.iter().flat_map(later).collect();
+        let items = ids.iter().filter_map(|id| self.items.get(id));
+        let mut items: Vec<_> = items.filter(|item| !from.covers(&item.id, &item.log)).cloned().collect();
         items.sort_unstable_by(|a, b| a.order(b));
         let meta = (!from.covers("", &self.meta.log)).then(|| self.meta.clone());
         Changes {
@@ -501,7 +576,9 @@ impl Board {
         }
         let shown = self.named();
         if let Some(meta) = &changes.meta {
-            merged.changed |= self.meta.join(meta);
+            let joined = self.meta.join(meta);
+            self.unsaved.meta |= joined;
+            merged.changed |= joined;
             self.latest = self.latest.max(self.meta.log.latest());
         }
         if changes.updated > self.meta.updated {

@@ -23,8 +23,9 @@ use common::made;
 use serde_json::{json, Value};
 use whiteboard_kernel::board::{Board, Receipt};
 use whiteboard_kernel::clock::{Clock, Have};
+use whiteboard_kernel::disk::{self, Place};
 use whiteboard_kernel::item::Wire;
-use whiteboard_kernel::kernel::{decode, encode, snapshot_json};
+use whiteboard_kernel::kernel::snapshot_json;
 use whiteboard_kernel::wire::Changes;
 
 // ---------------------------------------------------------------- 步骤
@@ -287,11 +288,18 @@ struct Phone {
     clock: Clock,
     known: Known,
     skew: i64,
-    disk: (Vec<u8>, Known),
+    disk: Disk,
     page: Page,
     undo: Vec<Vec<Value>>,
     sent: Vec<Value>,
     marks: Vec<Have>,
+}
+
+/// 盘上的文件。
+struct Disk {
+    blob: Vec<u8>,
+    place: Option<Place>,
+    known: Known,
 }
 
 struct Packet {
@@ -349,12 +357,13 @@ impl World {
         };
         for _ in 0..devices {
             let board = Board::new("b", "e".into(), made());
+            let (blob, place) = disk::whole(&board);
             let mut page = Page::default();
             page.take(&snapshot(&board));
             let mut clock = Clock::new(world.replica());
             clock.observe(board.latest());
             world.phones.push(Phone {
-                disk: (encode(&board), known.clone()),
+                disk: Disk { blob, place: Some(place), known: known.clone() },
                 clock,
                 board,
                 known: known.clone(),
@@ -640,9 +649,21 @@ impl World {
             }
             Restart(d) => {
                 self.save(d);
+                let before = disk::whole(&self.phones[d].board).0;
+                self.boot(d)?;
+                check!(disk::whole(&self.phones[d].board).0 == before, "重启之后和之前不一样");
+                Ok(())
+            }
+            Crash(d) => {
+                // 正写到一半：接在后面的那段只有前面一截
+                let phone = &mut self.phones[d];
+                let part = disk::part(&phone.board.take_unsaved());
+                // 末尾已经有没写完的一段时不会再往后接，整块重写是换文件，断电留下的还是旧的
+                if phone.disk.place.is_some() {
+                    phone.disk.blob.extend(&part[..self.time as usize % part.len()]);
+                }
                 self.boot(d)
             }
-            Crash(d) => self.boot(d),
             Skew(d, n) => {
                 // 差几毫秒到前后三十年
                 let sizes = [5, 1000, 3_600_000, 86_400_000 * 3, 86_400_000 * 365 * 30];
@@ -659,14 +680,24 @@ impl World {
 
     fn save(&mut self, d: usize) {
         let phone = &mut self.phones[d];
-        phone.disk = (encode(&phone.board), phone.known.clone());
+        let segment = phone.board.take_unsaved();
+        if let Some(place) = &mut phone.disk.place {
+            let part = disk::part(&segment);
+            place.length += part.len() as u64;
+            phone.disk.blob.extend(part);
+        } else {
+            let (blob, place) = disk::whole(&phone.board);
+            (phone.disk.blob, phone.disk.place) = (blob, Some(place));
+        }
+        phone.disk.known = phone.known.clone();
     }
 
     fn boot(&mut self, d: usize) -> Result<(), String> {
         let replica = self.replica();
         let phone = &mut self.phones[d];
-        phone.board = decode(&phone.disk.0, "e".into()).map_err(|why| format!("存的盘读不回来：{why}"))?;
-        phone.known = phone.disk.1.clone();
+        let read = disk::read(&phone.disk.blob, "e".into());
+        (phone.board, phone.disk.place) = read.map_err(|why| format!("存的盘读不回来：{why}"))?;
+        phone.known = phone.disk.known.clone();
         phone.clock = Clock::new(replica);
         phone.clock.observe(phone.board.latest());
         phone.page.take(&snapshot(&phone.board));
@@ -942,6 +973,10 @@ fn the_three_rules_hold_whatever_happens() {
 fn kept() {
     #[rustfmt::skip]
     let kept: &[(usize, &[Step])] = &[
+        // 一台给一个字加粗，另一台删掉它、又在旁边打字：几段到的先后不同，一台显示粗体、一台不显示
+        (4, &[Offer(3, 1), Offer(3, 1), Deliver(0, 49, 2), NewBox(3, 0), Offer(3, 1), Type(3, 29, 23, 0, 1), Offer(2, 1), Deliver(0, 43, 0),
+              Offer(0, 2), Push(2, 39), Offer(1, 3), Offer(1, 0), Offer(3, 0), Deliver(1, 62, 3), Type(0, 4, 44, 1, 3),
+              Type(3, 63, 40, 1, 2), Bold(1, 39, 41), Offer(1, 0), Push(3, 27)]),
         // 光标处什么都没删没打，也当成一次改动
         (2, &[NewBox(0, 0), Type(0, 49, 8, 3, 0)]),
         // 比较前后两份文字时，把没动过的字也删了重打：另一台删掉的那个字又回来了

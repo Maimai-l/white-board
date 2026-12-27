@@ -18,7 +18,8 @@ use crate::words::{self, fingerprint, Words};
 pub const TOOLS: [&str; 3] = ["pen", "marker", "highlighter"];
 const TEXT: &str = "text";
 const MAX_POINTS: usize = 20_000;
-const MAX_TEXT: usize = 20_000;
+/// 页面里打到 20000 个字为止，几台合起来可以更长：不能为了上限丢字（docs/protocol.zh-CN.md「合并文字框」）
+const MAX_TEXT: usize = 200_000;
 const MAX_MASK_SEGMENTS: usize = 1024;
 const INK: Color = *b"#1b1b1f";
 

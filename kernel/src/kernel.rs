@@ -6,23 +6,22 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File, TryLockError};
 use std::hash::{BuildHasher, Hasher};
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde::{Serialize, Serializer};
 use serde_json::{json, Value};
 
-use crate::board::{Board, Cids, Merged, Receipt};
-use crate::clock::{Clock, Have};
+use crate::board::{Board, Merged, Receipt, Segment};
+use crate::clock::Clock;
+use crate::disk::{self, Place};
 use crate::item::Wire;
 use crate::meta::Meta;
 use crate::wbz;
-use crate::wire::{crc, unpack, Changes, Reader, Writer};
+use crate::wire::{unpack, Changes, Reader, Writer};
 
 const SUFFIX: &str = "wbk";
-const MAGIC: &[u8; 4] = b"WBK1";
-const VERSION: u64 = 1;
 
 /// 给出现在的毫秒数。测试里换成会乱走的钟。
 pub type Now = Arc<dyn Fn() -> u64 + Send + Sync>;
@@ -40,6 +39,14 @@ struct Slot {
     board: Board,
     /// 盘上的是哪个 version
     saved: u64,
+    /// 接着写的地方；没有就整块重写
+    place: Option<Place>,
+}
+
+/// 要写的：整块，或者接上一段。
+enum Job {
+    Whole(Box<Board>),
+    Part(Place, Box<Segment>),
 }
 
 #[derive(Default)]
@@ -101,73 +108,6 @@ pub fn is_board_id(id: &str) -> bool {
     (1..=64).contains(&id.len()) && id.bytes().all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
 }
 
-/// 存盘的内容：头（没打开时列表用）加上从头到现在的全部改动、做过的操作。
-pub fn encode(board: &Board) -> Vec<u8> {
-    let head = json!({"meta": board.meta.json(&board.id), "alive": board.alive()}).to_string();
-    let mut writer = Writer::default();
-    writer.number(board.cids.iter().len() as u64);
-    board.cids.iter().for_each(|cid| writer.bytes(cid.as_bytes()));
-    writer.changes(&board.changes(&Have::default()));
-    let mut out = MAGIC.to_vec();
-    crate::points::put(&mut out, VERSION);
-    crate::points::put(&mut out, head.len() as u64);
-    out.extend_from_slice(head.as_bytes());
-    out.extend_from_slice(&crc(head.as_bytes()).to_le_bytes());
-    out.extend_from_slice(&writer.finish(6));
-    out
-}
-
-fn split(blob: &[u8]) -> Result<(Value, &[u8]), Value> {
-    let corrupt = |detail: &str| json!({"reason": "corrupt", "detail": detail});
-    let mut rest = blob.strip_prefix(MAGIC).ok_or_else(|| corrupt("不是白板文件"))?;
-    let version = crate::points::get(&mut rest).ok_or_else(|| corrupt("文件头不完整"))?;
-    if version > VERSION {
-        return Err(json!({"reason": "newer", "version": version}));
-    }
-    let mut split = || {
-        let length = crate::points::get(&mut rest)? as usize;
-        let (head, rest) = rest.split_at_checked(length)?;
-        let (sum, rest) = rest.split_first_chunk::<4>()?;
-        (crc(head) == u32::from_le_bytes(*sum)).then_some((serde_json::from_slice(head).ok()?, rest))
-    };
-    split().ok_or_else(|| corrupt("文件头不完整"))
-}
-
-pub fn decode(blob: &[u8], epoch: String) -> Result<Board, Value> {
-    let corrupt = |detail: String| json!({"reason": "corrupt", "detail": detail});
-    let (_, body) = split(blob)?;
-    let plain = unpack(body).map_err(corrupt)?;
-    let read = || {
-        let mut reader = Reader::new(&plain)?;
-        let mut cids = Cids::default();
-        for _ in 0..reader.count(1)? {
-            cids.add(reader.text()?);
-        }
-        Board::load(reader.changes()?, cids, epoch)
-    };
-    read().ok_or_else(|| corrupt("内容不合法".into()))
-}
-
-/// 先写临时文件再换上去：断电时盘上不是旧的就是新的，写不下时不留半截。
-fn write_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let aside = path.with_extension("tmp");
-    let write = || {
-        let mut file = File::create(&aside)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        fs::rename(&aside, path)?;
-        // 目录也要落盘，不然断电后可能还是旧的名字
-        path.parent().map_or(Ok(()), |dir| File::open(dir)?.sync_all())
-    };
-    write().inspect_err(|_| {
-        if let Err(exc) = fs::remove_file(&aside) {
-            if exc.kind() != io::ErrorKind::NotFound {
-                eprintln!("write_whole：删不掉写了一半的 {}：{exc}", aside.display());
-            }
-        }
-    })
-}
-
 impl Kernel {
     pub fn open(root: &Path) -> Result<Kernel, String> {
         Self::with(root, Arc::new(system_now), random(1))
@@ -189,9 +129,7 @@ impl Kernel {
             if path.extension().is_none_or(|one| one != SUFFIX) || !is_board_id(id) {
                 continue;
             }
-            // 原型：整个读进来只用头。正式版只读前面一小段
-            let head = fs::read(&path).map_err(|exc| json!({"reason": "unreadable", "detail": exc.kind().to_string()}));
-            match head.and_then(|blob| split(&blob).map(|(head, _)| head)) {
+            match disk::listing(&path) {
                 Ok(head) => {
                     if head["alive"] == true {
                         state.listed.insert(id.into(), head["meta"].clone());
@@ -224,11 +162,11 @@ impl Kernel {
             if !is_board_id(id) || !path.exists() {
                 return None;
             }
-            let read = fs::read(&path).map_err(|exc| json!({"reason": "unreadable", "detail": exc.kind().to_string()}));
-            match read.and_then(|blob| decode(&blob, new_epoch())) {
-                Ok(board) => {
+            let read = fs::read(&path).map_err(|exc| disk::unreadable(&exc));
+            match read.and_then(|blob| disk::read(&blob, new_epoch())) {
+                Ok((board, place)) => {
                     state.clock.as_mut()?.observe(board.latest());
-                    state.open.insert(id.into(), Slot { saved: board.version, board });
+                    state.open.insert(id.into(), Slot { saved: board.version, board, place });
                 }
                 Err(problem) => {
                     state.locked.insert(id.into(), problem);
@@ -240,7 +178,7 @@ impl Kernel {
     }
 
     fn insert(&self, state: &mut State, board: Board) {
-        state.open.insert(board.id.clone(), Slot { board, saved: 0 });
+        state.open.insert(board.id.clone(), Slot { board, saved: 0, place: None });
     }
 
     /// 打开一块；没有时按 `create` 新建，没给 `create` 返回 None。
@@ -341,26 +279,45 @@ impl Kernel {
     /// 把没存的都存下去，返回没存上的和原因。
     pub fn flush(&self) -> BTreeMap<Box<str>, String> {
         let _writing = self.writing.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        // 一样东西是一个 Arc，复制整块只是加计数，锁很快就放开
-        let dirty: Vec<Board> = {
-            let state = self.state();
-            state.open.values().filter(|slot| slot.board.version > slot.saved).map(|slot| slot.board.clone()).collect()
+        // 拿着锁时只挑出要写的，编码和写盘在外面。整块复制也只是给每样东西加计数
+        let jobs: Vec<_> = {
+            let state = &mut *self.state();
+            let dirty = state.open.values_mut().filter(|slot| slot.board.version > slot.saved);
+            let job = |slot: &mut Slot| {
+                let segment = slot.board.take_unsaved();
+                let (id, version, seq) = (slot.board.id.clone(), slot.board.version, slot.board.seq);
+                let job = match slot.place.filter(|place| !place.is_full()) {
+                    Some(place) => Job::Part(place, Box::new(segment)),
+                    None => Job::Whole(Box::new(slot.board.clone())),
+                };
+                (id, version, seq, job)
+            };
+            dirty.map(job).collect()
         };
         let mut failed = BTreeMap::new();
-        for board in dirty {
-            let written = write_whole(&self.path(&board.id), &encode(&board));
-            let state = &mut *self.state();
-            match written {
-                Ok(()) => {
-                    if let Some(slot) = state.open.get_mut(&board.id) {
-                        slot.saved = slot.saved.max(board.version);
-                    }
-                    state.events.push(Event::Saved(board.id.clone(), board.seq));
+        for (id, version, seq, job) in jobs {
+            let path = self.path(&id);
+            let written = match job {
+                Job::Part(place, segment) => disk::append(&path, place, &disk::part(&segment)),
+                Job::Whole(board) => {
+                    let (blob, place) = disk::whole(&board);
+                    disk::write_whole(&path, &blob).map(|()| place)
                 }
+            };
+            let state = &mut *self.state();
+            // 没写成的下次整块重写：这一段已经从 board 里取走了
+            let slot = state.open.get_mut(&id);
+            let place = written.as_ref().ok().copied();
+            if let Some(slot) = slot {
+                slot.place = place;
+                slot.saved = if place.is_some() { slot.saved.max(version) } else { slot.saved };
+            }
+            match written {
+                Ok(_) => state.events.push(Event::Saved(id, seq)),
                 Err(exc) => {
                     let reason = exc.kind().to_string();
-                    state.events.push(Event::Failed(board.id.clone(), reason.clone()));
-                    failed.insert(board.id.clone(), reason);
+                    state.events.push(Event::Failed(id.clone(), reason.clone()));
+                    failed.insert(id, reason);
                 }
             }
         }

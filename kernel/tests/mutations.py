@@ -31,6 +31,29 @@ MUTATIONS = {
         "before.upto.get(end.replica) >= from.upto.get(end.replica) && skipped",
         "skipped",
     ),
+    "找缺的时候漏掉紧接着的一刻": (
+        "src/board.rs",
+        "(from.upto.get(*replica) + 1, Box::default())",
+        "(from.upto.get(*replica) + 2, Box::default())",
+    ),
+    "合进来的不接着存": (
+        "src/board.rs",
+        "        self.unsaved.items.insert(item.id.clone());",
+        "        if self.items.contains_key(&item.id) { self.unsaved.items.insert(item.id.clone()); }",
+    ),
+    "中间坏了当成没写完": (
+        "src/disk.rs",
+        "if any_part(file, place.length + 1, length).map_err(failed)? {",
+        "if false {",
+    ),
+    "没写完的后面接着写": ("src/disk.rs", "(place.length == length).then_some(place)", "Some(place)"),
+    "列白板时不看后面改的名字": (
+        "src/disk.rs",
+        'if out.is_null() || !part.head["meta"].is_null() {',
+        "if out.is_null() {",
+    ),
+    "一直接着写不整理": ("src/disk.rs", "self.length - self.base > self.base.max(ROOM)", "false"),
+    "库顺手清掉空了的粗体标记": ("src/words/doc.rs", "cleanup_formatting = false", "cleanup_formatting = true"),
     "单独先到的不记": (
         "src/clock.rs",
         "        logs.for_each(|(id, log)| self.note(id, log));",

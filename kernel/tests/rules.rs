@@ -37,6 +37,21 @@ fn words_typed_in_different_places_are_all_kept() {
     assert_eq!(a.words("t"), "买两盒牛奶和鸡蛋");
 }
 
+/// 页面里打到 20000 个字为止。两边合起来超过了照样收下，存盘、再打开、接着改都行。
+#[test]
+fn words_that_together_pass_the_typing_limit_are_all_kept() {
+    let (mut a, mut b) = pair(&[text("t", "中间")]);
+    a.write(&format!("{}中间", "前".repeat(15_000)));
+    b.write(&format!("中间{}", "后".repeat(15_000)));
+    sync(&mut a, &mut b);
+    let both = format!("{}中间{}", "前".repeat(15_000), "后".repeat(15_000));
+    assert_eq!(a.words("t"), both);
+    a.restart(21);
+    a.write(&format!("{both}！"));
+    sync(&mut a, &mut b);
+    assert_eq!(b.words("t"), format!("{both}！"));
+}
+
 #[test]
 fn the_same_place_changed_twice_keeps_both_next_to_each_other() {
     let (mut a, mut b) = pair(&[text("t", "买牛奶")]);
