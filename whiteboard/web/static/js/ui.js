@@ -925,6 +925,27 @@ export class UI {
     this.syncFirstSync();
   }
 
+  /** 「同步切换白板」开着没有（Mac 说的）。旧的 Mac、iPad 自己的白板库不说，那时没有这个开关。 */
+  setTogether(on) {
+    if (this.together === on) return;
+    this.together = on;
+    if (this.panel && (this.panel.kind === "connect" || this.panel.kind === "status")) this.refreshPanel();
+  }
+
+  /** 连接面板里那一行开关；用不了时是 null。 */
+  togetherRow(kind) {
+    if (typeof this.together !== "boolean" || !this.may("manage")) return null;
+    const title = "同步切换白板";
+    const input = el("input", { type: "checkbox", role: "switch", "aria-label": title });
+    input.checked = this.together;
+    input.addEventListener("change", () => {
+      const on = input.checked;
+      if (this.actions.onTogether(on)) this.together = on; // 先记下，消息回来时面板不用重画
+      else input.checked = !on;
+    });
+    return el("label", { class: `${kind} together-row` }, [el("span", { text: title }), input]);
+  }
+
   refreshSettings() {
     if (this.gallery && this.libNav === "settings") this.renderMain();
   }

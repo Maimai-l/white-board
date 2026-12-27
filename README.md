@@ -166,6 +166,8 @@ The 连接其他设备 panel in the Mac window and the panel under the connectio
 
 Where each device is looking is kept only in the Mac's memory, never in the board file.
 
+**同步切换白板 (Switch boards together).** A switch in the same panel, on the Mac and on iPads with the Manage boards permission. It is on by default: when one device changes boards, the others follow. When it is off, the iPad and the Mac window each keep their own board, and a new or imported board opens only on the device that made it; devices without the Manage boards permission still follow the Mac window. Turning it on again brings the other devices to the board of the device where it was turned on.
+
 ### Pairing with an iPad
 
 A paired iPad keeps every board and stays the same as the Mac by itself. Without the Mac, any board can be opened, written on, created, renamed or deleted on the iPad, and PDFs and pictures can be imported; the two are merged when they are connected again. This needs the [iPad shell](#ipad-shell).

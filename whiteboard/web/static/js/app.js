@@ -323,6 +323,11 @@ class App extends InkPad {
     return false;
   }
 
+  /** 导入好了：同步切换白板时服务端让大家一起换过去，关着时自己打开。 */
+  openMade(board) {
+    if (board && this.ui.together === false && board.id !== this.state.id) this.askMac({ t: "sel", board: board.id });
+  }
+
   /** iPad App 离线时换过白板：Mac 换过来之前停在正写着的这块（away.js）。 */
   staysHere(msg) {
     return !!this.away && this.away.stays(msg);
@@ -337,6 +342,7 @@ class App extends InkPad {
     }
     if (Array.isArray(msg.boards)) {
       this.ui.setBoards(msg.boards.map(boardView), this.state.id, msg.folders);
+      this.ui.setTogether(msg.together);
     }
     if (msg.t === "feedback" || msg.t === "feedback-login") this.feedback.onMessage(msg);
     if (msg.t === "pairing") this.ui.pairingMessage(msg);
@@ -962,6 +968,7 @@ class App extends InkPad {
         this.ui.message(`无法打开 ${name}`, "close", 6000);
         return;
       }
+      this.openMade((await response.json()).board);
     } catch (err) {
       reportError("app.importStaged 建板请求失败", { name, message: String(err) });
       this.ui.message(`无法打开 ${name}`, "close", 6000);
@@ -973,7 +980,7 @@ class App extends InkPad {
     }
   }
 
-  /** 上传一份 PDF / 图片，服务端建好板之后会广播切换，这里不用自己跳。 */
+  /** 上传一份 PDF / 图片，由服务端建板。 */
   async importDoc(file, folder = "") {
     // 一个文件只有一条消息：进行中的那条，出错时原地换成打不开，成功就收起
     const done = this.ui.message(`正在导入 ${file.name}…`, "doc", 60000);
@@ -987,6 +994,7 @@ class App extends InkPad {
         const body = await response.json();
         const imported = body.board?.data?.doc?.pages?.length || 0;
         if (body.total > imported) partial = imported;
+        this.openMade(body.board);
       } else {
         const text = (await response.text()) || `${response.status}`;
         reportError("app.importDoc 打不开文件", { name: file.name, status: response.status, message: text.slice(0, 200) });
@@ -1234,6 +1242,7 @@ class App extends InkPad {
         this.askMac({ t: "sel", board: boardId });
         if (sendThumb) sendThumb();
       },
+      onTogether: (on) => this.askMac({ t: "together", on }),
       onNewBoard: async (kind, folder = "") => {
         if (this.net.online) await uploadThumb(this.state, this.state.id);
         this.askMac({ t: "newboard", kind, folder });

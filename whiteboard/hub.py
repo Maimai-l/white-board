@@ -180,6 +180,7 @@ class Hub:
             ("purge", self._on_purge),
             ("emptytrash", self._on_empty_trash),
             ("view", self._on_view),
+            ("together", self._on_together),
         ):
             self.core.register(name, handler)
         self.core.on("attached", self._on_attached)
@@ -207,6 +208,22 @@ class Hub:
         """跟随的连接应该显示哪块白板：速写进行中且没有被打断时是速写板，否则是当前白板。"""
         return SKETCH_ID if self.sketch_follow and self.sketch_active else self.current_id
 
+    @property
+    def together(self) -> bool:
+        """「同步切换白板」：一台设备换白板，别的跟着换。"""
+        return self.store.kv.get("together") is not False
+
+    def on_its_own(self, conn: Conn) -> bool:
+        """自己选看哪块的连接：关了「同步切换白板」以后，能管理白板的别的设备。Mac 窗口和没有这项权限的
+        浏览器还是一起看当前白板。"""
+        who = conn.principal
+        return not self.together and who is not None and not who.local and self._may(conn, "manage")
+
+    def _is_live(self, board_id: Any) -> bool:
+        if not isinstance(board_id, str) or self.core.is_transient(board_id):
+            return False
+        return self.core.exists(board_id) and not self.is_trashed(board_id)
+
     def followers(self) -> List[Conn]:
         return [c for c in self.core.connections() if c.ext.get("follow")]
 
@@ -228,13 +245,16 @@ class Hub:
         if conn is not None and "manage" not in perms_of(conn.principal):
             metas = [m for m in metas if m["id"] == conn.board]
             folders = []
-        return {"boards": metas, "folders": folders}
+        return {"boards": metas, "folders": folders, "together": self.together}
 
     # ------------------------------------------------------------ 连接
 
     async def _hello(self, conn: Conn, msg: Dict[str, Any]) -> Optional[str]:
         """白板应用的页面总是跟随当前白板。``lead``：iPad 刚才自己用着，连回来时大家跟着看它那块。"""
         board_id = msg.get("board")
+        if self.on_its_own(conn) and self._is_live(board_id):
+            conn.ext["follow"] = True
+            return board_id
         if msg.get("lead") is True and self._may(conn, "manage") and isinstance(board_id, str):
             await self.select_board(board_id)
         conn.ext["follow"] = True
@@ -285,15 +305,28 @@ class Hub:
         self.sketch_follow = False
         current = self.current_id
         for conn in self.followers():
-            await self.core.open(conn, current, reply="switch")
+            if not (self.on_its_own(conn) and self._is_live(conn.board)):
+                await self.core.open(conn, current, reply="switch")
 
     async def announce(self, previous: Optional[str]) -> None:
         """白板列表变了之后通知跟随的连接：当前白板换了（``previous`` 是之前那块）就整块
         切换，否则只刷列表。"""
         if self.current_id != previous:
             await self.broadcast_switch()
-        else:
+            return
+        await self.broadcast_boards()
+        for conn in self.followers():
+            if self.on_its_own(conn) and not self._is_live(conn.board):  # 它自己看着的那块没了
+                await self.core.open(conn, self.current_id, reply="switch")
+
+    async def settle(self, previous: Optional[str], own: bool) -> None:
+        """新建好了白板（已经是当前白板）。``own``：是自己选看哪块的设备建的，当前白板换回 ``previous``，
+        别的设备只刷列表，它自己再去打开。"""
+        if own and previous and self._is_live(previous):
+            self.store.set_current(previous)
             await self.broadcast_boards()
+        else:
+            await self.broadcast_switch()
 
     async def broadcast_boards(self) -> None:
         """只刷白板列表：改的可能不是当前这块，没必要让所有人重载笔画。"""
@@ -316,6 +349,8 @@ class Hub:
             await conn.send({"t": "perms", "perms": sorted(perms_of(conn.principal))})
             if conn.ext.get("follow"):
                 await self._send_boards(conn)
+                if not self.together and not self.on_its_own(conn) and conn.board not in (self.current_id, SKETCH_ID):
+                    await self.core.open(conn, self.current_id, reply="switch")  # 不能再自己选了
 
     # ------------------------------------------------------------ 连接的设备
 
@@ -444,7 +479,7 @@ class Hub:
             self.core.create_transient(SKETCH_ID, SKETCH_SPEC)
         self.sketch_follow = True
         for conn in self.followers():
-            if conn.board != SKETCH_ID:
+            if conn.board != SKETCH_ID and not self.on_its_own(conn):
                 await self.core.open(conn, SKETCH_ID, reply="switch")
         return self.core.board_meta(SKETCH_ID) or {}
 
@@ -853,14 +888,41 @@ class Hub:
 
     async def _on_select(self, conn: Conn, msg: Dict[str, Any]) -> None:
         board_id = msg.get("board")
-        if self._may(conn, "manage") and isinstance(board_id, str):
+        if not self._may(conn, "manage") or not isinstance(board_id, str):
+            return
+        if not self.on_its_own(conn):
             await self.select_board(board_id)
+        elif board_id != conn.board and self._is_live(board_id):
+            await self._open_alone(conn, board_id)
+
+    async def _open_alone(self, conn: Conn, board_id: str) -> None:
+        runtime = self.core.runtime(board_id)
+        if runtime is not None and runtime.locked and not any(c.board == board_id for c in self.core.connections()):
+            self.core.forget(board_id)  # 和 select_board 一样：没读全的重新读一遍
+        await self.core.open(conn, board_id, reply="switch")
+
+    async def _on_together(self, conn: Conn, msg: Dict[str, Any]) -> None:
+        """「同步切换白板」的开关。打开时大家换到打开它的那台设备正在看的白板。"""
+        on = msg.get("on")
+        if not self._may(conn, "manage") or not isinstance(on, bool) or on == self.together:
+            return
+        self.store.kv.set("together", on)
+        log.info("hub._on_together：同步切换白板 %s", "开" if on else "关")
+        if on and self._is_live(conn.board):
+            self.store.set_current(conn.board)
+        await self.broadcast_boards()
+        for other in self.followers():
+            if on and other.board != self.current_id and other.board != SKETCH_ID:
+                await self.core.open(other, self.current_id, reply="switch")
 
     async def _on_new_board(self, conn: Conn, msg: Dict[str, Any]) -> None:
         if not self._may(conn, "manage"):
             return
-        await self.create_board(msg.get("kind") or "board", msg.get("folder") or "")
-        await self.broadcast_switch()
+        previous, own = self.current_id, self.on_its_own(conn)
+        meta = await self.create_board(msg.get("kind") or "board", msg.get("folder") or "")
+        await self.settle(previous, own)
+        if own:
+            await self._open_alone(conn, meta["id"])
 
     async def _on_delete_board(self, conn: Conn, msg: Dict[str, Any]) -> None:
         """删除就是移进回收站；彻底删除走 ``purge``。"""

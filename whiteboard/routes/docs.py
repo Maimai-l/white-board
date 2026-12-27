@@ -14,9 +14,9 @@ from weakref import WeakValueDictionary
 
 from aiohttp import web
 
-from .. import doc_pages, docproc, models
+from .. import doc_pages, docproc, models, netinfo
 from ..hub import Hub
-from .access import require
+from .access import granted, require
 from .common import HUB_KEY, log, read_body
 
 MAX_DOC_BYTES = 256 * 1024 * 1024
@@ -53,6 +53,13 @@ TEXT_SIZE_KEY: "web.AppKey[dict]" = web.AppKey("text_sizes")
 READING_KEY: "web.AppKey[threading.Event]" = web.AppKey("reading", threading.Event)
 
 
+def _picks_its_own(request: web.Request) -> bool:
+    """同 ``Hub.on_its_own``，问的是发请求的设备：它建的白板只有它自己去打开。"""
+    if request.app[HUB_KEY].together or netinfo.is_local_request(request):
+        return False
+    return "manage" in granted(request)
+
+
 async def handle_doc_upload(request: web.Request) -> web.Response:
     """上传一份 PDF / 图片，新建文档板并切过去。"""
     require(request, "manage")  # 建板算管理操作
@@ -62,7 +69,7 @@ async def handle_doc_upload(request: web.Request) -> web.Response:
     folder = models.sanitize_folder(request.query.get("folder"))
     body = await read_body(request, MAX_DOC_BYTES)
     try:
-        meta, total = await _create_doc(hub, body, filename, folder)
+        meta, total = await _create_doc(hub, body, filename, folder, own=_picks_its_own(request))
     except OpenFileError as exc:
         raise web.HTTPBadRequest(text=str(exc)) from exc
     # total：原件一共有几页。比板上的页多，说明超过了上限只导入了前面的，页面据此提示
@@ -180,12 +187,13 @@ async def handle_doc_stage_create(request: web.Request) -> web.Response:
     if not isinstance(body, dict) or not isinstance(body.get("pages"), list):
         raise web.HTTPBadRequest(text="pages 必须是页码列表")
     folder = models.sanitize_folder(body.get("folder"))
+    previous = hub.current_id
     try:
         meta = await hub.create_from_stage(stage_id, body["pages"], blanks=body.get("blanks") is True, folder=folder)
     except doc_pages.PageError as exc:
         log.warning("server.handle_doc_stage_create：暂存 %s 建板没做成：%s", stage_id, exc)
         raise web.HTTPBadRequest(text=str(exc)) from exc
-    await hub.broadcast_switch()
+    await hub.settle(previous, _picks_its_own(request))
     return web.json_response({"board": meta})
 
 
@@ -201,8 +209,10 @@ class OpenFileError(Exception):
     """文件打不开或不能建板。消息写进日志和接口的回复；界面上只说打不开哪个文件（docs/ui-text.md）。"""
 
 
-async def _create_doc(hub: Hub, body: bytes, filename: str, folder: str) -> Tuple[Dict[str, Any], int]:
-    """由一份 PDF / 图片新建文档板，放进 ``folder``（存在的话），并让所有设备切过去。
+async def _create_doc(
+    hub: Hub, body: bytes, filename: str, folder: str, own: bool = False
+) -> Tuple[Dict[str, Any], int]:
+    """由一份 PDF / 图片新建文档板，放进 ``folder``（存在的话），并让所有设备切过去（``own`` 见 ``Hub.settle``）。
 
     返回新板的元数据和原件一共的页数。
     """
@@ -212,6 +222,7 @@ async def _create_doc(hub: Hub, body: bytes, filename: str, folder: str) -> Tupl
         # 读 PDF 可能要好一会儿，放到工作线程；建板要改索引和 hub 的状态，
         # 必须回到事件循环上做，否则会和自动保存、别的连接同时改同一份数据
         prepared = await asyncio.to_thread(hub.store.prepare_doc, body, filename)
+        previous = hub.current_id
         meta = await hub.add_doc(prepared, folder)
     except docs.DocError as exc:
         log.warning("导入文档失败：%s", exc)
@@ -219,7 +230,7 @@ async def _create_doc(hub: Hub, body: bytes, filename: str, folder: str) -> Tupl
     except Exception as exc:  # noqa: BLE001 - 坏文件不该把服务端带崩
         log.exception("导入文档出错")
         raise OpenFileError("文件读不出来") from exc
-    await hub.broadcast_switch()
+    await hub.settle(previous, own)
     return meta, int(prepared["info"].get("total") or len(prepared["info"]["pages"]))
 
 

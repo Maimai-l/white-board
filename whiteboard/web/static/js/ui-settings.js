@@ -421,6 +421,7 @@ const methods = {
         children: [
           el("h2", { class: "group-title", text: "已连接" }),
           el("div", { class: "connect-devices" }, rows),
+          this.togetherRow("perm-row"),
           el("button", {
             class: "connect-add",
             type: "button",
@@ -429,7 +430,7 @@ const methods = {
               this.refreshPanel();
             },
           }, [el("span", { text: "添加设备" }), el("span", { class: "connect-add-mark", html: icon("right", 14) })]),
-        ],
+        ].filter(Boolean),
       };
     }
     const parts = this.connectParts(() => this.refreshPanel());

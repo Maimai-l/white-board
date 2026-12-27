@@ -175,7 +175,8 @@ const methods = {
         ? this.linkRow(mac, host)
         : this.pairRow(host, "", online ? null : el("button", { class: "pair-go", type: "button", text: "重试", onclick: () => this.actions.onReconnect() }), { class: "device-row mac-row" }),
       ...others.map((device) => this.linkRow(device, device.label)),
-    ];
+      online ? this.togetherRow("set-row") : null,
+    ].filter(Boolean);
     if (inShell()) {
       rows.push(el("div", { class: "more-rule" }));
       if (pair) rows.push(this.pairButton(pair));
@@ -206,7 +207,8 @@ const methods = {
     return [
       mac ? this.linkRow(mac, name) : this.pairRow(name, sub, here || going ? null : again, { class: "device-row mac-row" }),
       ...(here ? this.devices.filter((device) => device !== mac) : []).map((device) => this.linkRow(device, device.label)),
-    ];
+      here ? this.togetherRow("set-row") : null,
+    ].filter(Boolean);
   },
 
   pairButton(pair) {

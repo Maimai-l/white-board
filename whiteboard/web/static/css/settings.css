@@ -71,3 +71,14 @@
 .set-value { color: var(--on-surface-variant); font-variant-numeric: tabular-nums; }
 /* 白板设置面板底部的所有设置… */
 .panel .panel-more { align-self: flex-start; }
+/* 连接面板里的「同步切换白板」：iPad 上照面板别的行，Mac 上在设备和「添加设备」中间 */
+#ui .panel-status .together-row { width: auto; min-height: 50px; margin: 0 16px; border-top: 1px solid var(--hairline); font-size: 16px; }
+:root[data-chrome="bar"] .panel-connect .perm-row.together-row {
+  justify-content: space-between;
+  height: 40px;
+  margin-bottom: 4px;
+  padding: 0 3px 0 5px;
+  border-top: 1px solid var(--mac-line-2);
+  font-size: 13px;
+  color: var(--mac-text);
+}
