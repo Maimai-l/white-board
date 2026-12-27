@@ -8,12 +8,21 @@ description: 发正式版（stable）：冻结、重放、审校、在测试机�
 1. **冻结。** 这一版要做的都在 `dev` 上，`dev` 最新提交全绿。之后只合修 bug 的。
 2. **测试审校。** `make replay` 每条都要「抓住」；另找没参与开发的 agent 按 `docs/design/test-audit.zh-CN.md` 独立审一遍，
    审出来的当 bug 修。
-3. **发一个 alpha 当候选**（`/ship`），在测试 Mac 上装打包好的应用，过一遍 `docs/release-checklist.zh-CN.md`：
+3. **发一个 alpha 当候选**（`/ship`），再拿它和上一个正式版在 GitHub 的 Mac 上比（两个地址都是 `.zip`：alpha 的在 appcast 的 `enclosure` 里，
+   正式版的在 GitHub Release 里）。三次运行可以一起启动，都要通过，下载产物把截图看一遍：
+
+   ```bash
+   W=repos/Maimai-l/white-board/actions/workflows; NEW=<候选 .zip>; OLD=<上一个正式版 .zip>
+   gh api -X POST $W/test-audit.yml/dispatches -f ref=dev -f "inputs[new_app]=$NEW" -f "inputs[old_app]=$OLD" -f 'inputs[channel]=alpha'
+   gh api -X POST $W/ipad-offline.yml/dispatches -f ref=dev -f 'inputs[system]=old' -f "inputs[new_app]=$NEW" -f "inputs[old_app]=$OLD"
+   gh api -X POST $W/test-audit.yml/dispatches -f ref=dev
+   ```
+
+   第一次在真的 Mac 窗口里两版各走一遍、从旧版真的更新到候选版；第二次在 iPadOS 15 上比新旧系统、比两版、走一遍离线；
+   第三次是第 2 步的重放。再过一遍 `docs/release-checklist.zh-CN.md`：
    能测的都自己测，每条记下结果和证据。包括从上一个正式版升级、旧数据打开。
-   **先像人一样操作一遍**：`python3 tools/mac_app_walk.py <候选的 Whiteboard.app> <输出目录> <上一个正式版的 Whiteboard.app> [<认领文件>]`，
-   把每张截图和 `diff/` 里的并排图看一遍。它列出两版所有不一样的地方：每处都要对得上这一版的更新日志，
-   写进认领文件（格式同合并请求里的界面变化说明），对不上的就是问题，查清楚再发；
-   这一版改过的界面逐个用 `agent-desktop` 点开看，iPad 的先比两版：`bash tools/ipad_sim/check.sh <PDF> <Python> <候选> <上一个正式版> [<认领文件>]`（约 2 分钟），再用 `axe` 在模拟器里点（`docs/agent/pitfalls/devices.zh-CN.md`）。没做这一步不发。
+   两版所有不一样的地方都列在运行的输出里，并排图在 `diff/`：每处都要对得上这一版的更新日志，对不上的就是问题，查清楚再发；
+   这一版改过的界面，截图里没有的要另外打开看。没做这一步不发。
    再拿这个安装包跑一遍浏览器测试：`python tools/packaged_tests.py <Whiteboard.app> --shard 1/3`，三份可以同时跑，约 10 分钟；
    先对源代码跑一次同样的文件，两边都失败的不是安装包的问题。
    需要真 iPad 的，列成一张短清单给用户，说明哪些没有验证；他没空测也说清楚风险，由他决定发不发。
@@ -29,7 +38,7 @@ description: 发正式版（stable）：冻结、重放、审校、在测试机�
    日期在那个分支上改，改完再合进 `dev`。
    它红了就是核对没过（日志里写着原因），什么都没发；改好后重跑。
 7. **确认发出去了**（运行全绿还不算，要看线上的 appcast）：标签上的那次运行全绿，GitHub Release 有 `.zip` 和 `.ipa`、说明是这一节，appcast 里有不带
-   `sparkle:channel` 的这个版本。在测试 Mac 上从上一个正式版实际更新一次。
+   `sparkle:channel` 的这个版本。再启动一次上面的第一种检查，两个地址都换成正式版的、`inputs[channel]=stable`：从上一个正式版实际更新一次。
 8. `dev` 上把 `whiteboard/__init__.py` 改成下一个版本号，CHANGELOG 加新的 `(unreleased)` 一节。
 9. 需求池和 backlog 里这一版的条目改成「完成」。
 

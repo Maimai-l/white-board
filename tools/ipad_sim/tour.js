@@ -46,7 +46,7 @@ const doc = boards.find((b) => b.name === "ipad-sim");
 whiteboard.open(doc.id);
 await until(() => whiteboard.net.joined && q("#topleft").textContent.includes("ipad-sim"), "文档板");
 await nap(1500);
-await step("editor", () => {});
+await step("editor", () => until(() => q(".scrubber").dataset.state === "hidden", "页码滑条淡出"));
 // 荧光笔盖在黑字上：看字有没有变淡，写着的时候（highlighting）和抬笔以后（highlighted）颜色一不一样
 const pen = (type, x, y) => whiteboard.input.stage.dispatchEvent(new PointerEvent(type, {
   clientX: x, clientY: y, pointerType: "pen", pointerId: 7, isPrimary: true, pressure: type === "pointerup" ? 0 : 0.05,

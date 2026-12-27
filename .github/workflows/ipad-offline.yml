@@ -2,7 +2,8 @@ name: iPad 离线
 
 # 真的 iPad 外壳在模拟器里：Mac 不在时打开、写、补发、更新、搬家（tools/ipad_offline/check.sh）。
 # 单独的一套，不进 ci.yml，发版不等它：只有外壳、它和网页之间的那一层、或者检查本身变了才跑。
-# 这里只有新系统；iPadOS 15 的那一遍在测试 Mac 上跑（docs/release-checklist.zh-CN.md）。
+# 推送时只跑新系统。用户的 iPad 停在 iPadOS 15，发正式版之前手动跑一次 old-system（docs/release-checklist.zh-CN.md）：
+#   gh api -X POST repos/Maimai-l/white-board/actions/workflows/ipad-offline.yml/dispatches -f ref=<分支> -f 'inputs[system]=old'
 on:
   push:
     branches-ignore: [stable]
@@ -15,9 +16,17 @@ on:
       - "tools/ipad_offline/**"
       - ".github/workflows/ipad-offline.yml"
   workflow_dispatch:
+    inputs:
+      system:
+        description: 用哪个系统（new 或 old）
+        default: old
+      new_app:
+        description: 候选版 Mac 应用 .zip 的地址（只有 old 用）：和上一个正式版比 iPad 界面
+      old_app:
+        description: 上一个正式版 .zip 的地址
 
 concurrency:
-  group: ipad-offline-${{ github.ref }}
+  group: ipad-offline-${{ github.ref }}-${{ inputs.system || 'new' }}
   cancel-in-progress: true
 
 permissions:
@@ -25,6 +34,7 @@ permissions:
 
 jobs:
   offline:
+    if: inputs.system != 'old'
     runs-on: macos-26
     timeout-minutes: 45
     steps:
@@ -55,5 +65,79 @@ jobs:
         with:
           name: ipad-offline
           path: |
+            ${{ runner.temp }}/offline/*.txt
+            ${{ runner.temp }}/offline/*.png
+
+  # iPadOS 15：主要界面和新系统逐个比大小、截图，再走一遍离线
+  old-system:
+    if: inputs.system == 'old'
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: 选 Xcode 16
+        run: |
+          xcode=$(ls -d /Applications/Xcode_16*.app | sort -V | tail -1); echo "$xcode"
+          sudo xcode-select -s "$xcode"
+          df -h / | tail -1; xcrun simctl list runtimes
+      # Xcode 16 的下载页不再列 iOS 15.5，苹果的安装包还在：解出来放进自己的目录，Xcode 就认得
+      - name: 装 iOS 15.5 模拟器
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsS --retry 5 -C - -o ios.dmg https://devimages-cdn.apple.com/downloads/xcode/simulators/com.apple.pkg.iPhoneSimulatorSDK15_5-15.5.1.1653527639.dmg
+          hdiutil attach -quiet -nobrowse -mountpoint "$PWD/dmg" ios.dmg
+          pkgutil --check-signature dmg/*.pkg | head -3
+          pkgutil --expand-full dmg/*.pkg pkg
+          hdiutil detach -quiet dmg; rm ios.dmg
+          runtimes=~/Library/Developer/CoreSimulator/Profiles/Runtimes; mkdir -p "$runtimes"
+          mv "$(find pkg -type d -name Payload | head -1)" "$runtimes/iOS 15.5.simruntime"
+          ls "$runtimes/iOS 15.5.simruntime"; df -h / | tail -1
+          for _ in 1 2 3 4 5 6; do xcrun simctl list runtimes | grep 'iOS 15' && exit; sleep 5; done
+          echo "::error::Xcode 不认这个模拟器"; exit 1
+      - name: 建两个 iPad 模拟器，先启动
+        run: |
+          kind=com.apple.CoreSimulator.SimDeviceType
+          # 不用 iOS 26：状态栏高度和 15 不同，Xcode 16 也常常启动不了上面的应用
+          new=$(xcrun simctl list runtimes | grep '^iOS 18' | tail -1 | sed -E 's/.* - //')
+          xcrun simctl boot "$(xcrun simctl create wb-old $kind.iPad-Air--4th-generation- com.apple.CoreSimulator.SimRuntime.iOS-15-5)"
+          xcrun simctl boot "$(xcrun simctl create wb-new $kind.iPad-Air-11-inch-M2 "$new")"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-test.lock
+      - run: python -m pip install --require-hashes -r requirements-test.lock
+      - run: brew install xcodegen
+      - name: 主要界面，新旧系统对照
+        run: |
+          python -c 'import sys; sys.path.insert(0, "tests"); from fixtures.paper_pdf import paper_pdf
+          open(sys.argv[1], "wb").write(paper_pdf(3))' "$RUNNER_TEMP/paper.pdf"
+          bash tools/ipad_sim/check.sh "$RUNNER_TEMP/paper.pdf" python || failed=1
+          mv test-results/ipad-sim "$RUNNER_TEMP/tour"; exit ${failed:-0}
+      - name: 主要界面，两版安装包对照
+        if: ${{ !cancelled() && inputs.new_app }}
+        env:
+          NEW_APP: ${{ inputs.new_app }}
+          OLD_APP: ${{ inputs.old_app }}
+        run: |
+          for side in old new; do
+            name=$(tr a-z A-Z <<<"$side")_APP
+            curl -fsSL --retry 5 -o $side.zip "${!name}"; ditto -xk $side.zip "$RUNNER_TEMP/$side"; rm $side.zip
+          done
+          bash tools/ipad_sim/check.sh "$RUNNER_TEMP/paper.pdf" python "$RUNNER_TEMP/new/Whiteboard.app" "$RUNNER_TEMP/old/Whiteboard.app"
+      - name: 离线
+        if: ${{ !cancelled() }}
+        run: DEVICES=wb-old PYTHON=python bash tools/ipad_offline/check.sh "$RUNNER_TEMP/offline"
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ipad-old-system
+          path: |
+            ${{ runner.temp }}/tour/*.txt
+            ${{ runner.temp }}/tour/*.png
+            test-results/ipad-sim/*.txt
+            test-results/ipad-sim/old
+            test-results/ipad-sim/new
+            test-results/ipad-sim/diff
             ${{ runner.temp }}/offline/*.txt
             ${{ runner.temp }}/offline/*.png
