@@ -373,8 +373,9 @@ fn round(seed: u64) {
                 wrote.insert(id, (spot.id.to_string(), inside));
             }
             3 => {
-                let mine = wrote.keys().filter(|id| id.starts_with(&format!("s{who}-")) && device.shown(id).is_some());
-                let Some(id) = mine.iter().next_back().cloned() else { continue };
+                let mut mine =
+                    wrote.keys().filter(|id| id.starts_with(&format!("s{who}-")) && device.shown(id).is_some());
+                let Some(id) = mine.next_back().cloned() else { continue };
                 if wrote[&id] == (spot.id.to_string(), inside) {
                     continue;
                 }
