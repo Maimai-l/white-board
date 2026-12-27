@@ -64,6 +64,8 @@ const SIDE_HIT_PX = 5;
 const MIN_DIAGONAL_PX = 24;
 // Mac：缩放、换内容停下这么久，再重算下一个新框的字号
 const IDLE_MS = 150;
+// 两个字有几倍字号宽：Mac 上的字比字号宽一点，正好两倍时一行只放得下一个
+const TWO_CHARACTERS = 2.1;
 // 框的右边和换行的地方差不到这么多就是同一处（坐标存两位小数）
 const EDGE_EPS = 0.02;
 // 页面上原有的一行字，点在哪里算在这一行上：从基线往上、往下多少个字号
@@ -1051,7 +1053,7 @@ export class TextTool {
     const edge = paper - fs / 2;
     const right = page ? this.bodyOf(page, "rights") : null;
     const body = right === null ? edge : Math.min(sheet.x + right, edge);
-    return body - x >= 2 * fs ? body : edge;
+    return body - x >= TWO_CHARACTERS * fs ? body : edge;
   }
 
   /** 自动宽度的框最右到哪里（比最后一个字多一截留白），没有边的白板是 null。 */
@@ -2259,7 +2261,7 @@ function editBetween(was, now, at) {
 
 /** 框最窄多宽：放得下两个字。 */
 function narrowest(fs) {
-  return 2 * fs + 2 * fs * PAD_X;
+  return TWO_CHARACTERS * fs + 2 * fs * PAD_X;
 }
 
 /** 字写到哪里（世界坐标的 y），不管框拖得有多高。 */
