@@ -9,5 +9,5 @@ env -i PATH="/usr/bin:/bin" HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" ${DEVELOPER_DI
   xcrun --sdk macosx swiftc -o "$out/tests" \
   "$here/../Whiteboard/MacAddress.swift" "$here/../Whiteboard/ConnectionPlan.swift" \
   "$here/../Whiteboard/PageAddress.swift" "$here/../Whiteboard/KeptFile.swift" \
-  "$here/../Whiteboard/PageDrawing.swift" "$here/main.swift"
+  "$here/../Whiteboard/PageDrawing.swift" "$here/../Whiteboard/OwnFiles.swift" "$here/main.swift"
 "$out/tests"

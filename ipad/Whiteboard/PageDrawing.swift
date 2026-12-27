@@ -34,10 +34,13 @@ enum PageDrawing {
         guard let document = PDFDocument(url: file), index >= 0, index < document.pageCount,
               let page = document.page(at: index)
         else { return nil }
+        return paint(size(of: page), width) { page.draw(with: .cropBox, to: $0) }
+    }
+
+    /// 转好方向的一页多大，单位 pt。
+    static func size(of page: PDFPage) -> CGSize {
         let box = page.bounds(for: .cropBox)
-        let sideways = page.rotation % 180 != 0
-        let size = sideways ? CGSize(width: box.height, height: box.width) : box.size
-        return paint(size, width) { page.draw(with: .cropBox, to: $0) }
+        return page.rotation % 180 != 0 ? CGSize(width: box.height, height: box.width) : box.size
     }
 
     /// 图片做的文档板只有一页。

@@ -153,6 +153,59 @@ const steps = {
     return `${count()} 笔，页面起来到写完 ${Math.round(performance.now())} 毫秒`;
   },
 
+  /** 自己的白板库里导入：图片直接建一块，三页的 PDF 选第 1、3 页；贴一张图片。a 是 PDF 的 base64。返回 PDF 那块。 */
+  async ownfiles() {
+    await until("打开自己的白板库", () => pad.net.joined);
+    const board = document.createElement("canvas");
+    [board.width, board.height] = [60, 40];
+    board.getContext("2d").fillRect(0, 0, 30, 40);
+    const png = await new Promise((done) => board.toBlob(done));
+    const shows = async (what, url, width, height) => {
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      if (image.naturalWidth !== width || Math.abs(image.naturalHeight - height) > 1) {
+        throw new Error(`${what} 是 ${image.naturalWidth}×${image.naturalHeight}`);
+      }
+    };
+    const page = (index, width) => pad.state.meta.layers[index].src.replace("{w}", width);
+
+    await newBoard();
+    const { src } = await pad.pictures.add(png);
+    await until("图片送到了", () => !pad.pictures.waiting.size);
+    await shows("贴上去的图片", `/api/pictures/${src}?w=640`, 60, 40);
+
+    await pad.importDocs([new File([png], "照片.png", { type: "image/png" })]);
+    await until("图片做的文档板", () => pad.state.meta.name === "照片" && pad.state.meta.layers.length === 1);
+    await shows("图片做的那一页", page(0, 600), 600, 400);
+
+    const paper = Uint8Array.from(atob(a), (one) => one.charCodeAt(0));
+    const importing = pad.importDocs([new File([paper], "讲义.pdf", { type: "application/pdf" })]);
+    const card = await until("选页的对话框", () => document.querySelector('.import-dialog [data-page="2"]'));
+    const small = card.querySelector("img");
+    small.loading = "eager";
+    await until("缩略图画出来了", () => small.complete && small.naturalWidth > 0);
+    card.click();
+    [...document.querySelectorAll(".import-dialog button")].find((one) => one.textContent.trim() === "导入 2 页").click();
+    await importing;
+    await until("PDF 的两页", () => pad.state.meta.name === "讲义" && pad.state.meta.layers.length === 2);
+    const [width, height] = pad.state.meta.data.doc.pages[1];
+    await shows("原件的第三页", page(1, 800), 800, (800 * height) / width);
+    await shows("封面", `/api/thumb/${pad.state.id}?v=new`, 420, (420 * height) / width);
+    await write(2, 80);
+    await sent();
+    return pad.state.id;
+  },
+
+  /** 再打开：导入的 PDF 还在，画得出来。 */
+  async ownfilesagain() {
+    await until("PDF 那块还开着", () => pad.net.joined && pad.state.id === a && count() === 2);
+    const image = new Image();
+    image.src = pad.state.meta.layers[0].src.replace("{w}", 400);
+    await image.decode();
+    return `${image.naturalWidth}×${image.naturalHeight}`;
+  },
+
   /** 导出：网页里做好的（blob）和 Mac 做好的各下载一份，白板的页面不能被换掉。a 是一块文档板。 */
   async files() {
     await until("连上 Mac", () => pad.net.joined);

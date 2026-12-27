@@ -750,7 +750,9 @@ Every page of a document board that was opened on this iPad is sharp without the
 With the launch argument `-shell_own_boards YES` the shell opens a library kept on this iPad and does not look for a Mac. The page is the same one, at `wbapp://this-ipad/`. `OwnLibrary.swift` hands its messages and requests to the sync kernel (`kernel/src/host.rs`), which answers in the same words as the Mac app (docs/protocol.md).
 
 - Boards are in `Application Support/Boards`, which the system does not clear. Accepted changes are on disk within a second, and at once when the app goes to the background.
-- Boards can be created, renamed, filed, ordered, duplicated, moved to the trash and restored. Import, sketches, embedded apps and export are missing; they are left out of the permissions in the index page, so the page does not show them.
+- Boards can be created, renamed, filed, ordered, duplicated, moved to the trash and restored. Sketches, embedded apps and export are missing; they are left out of the permissions in the index page, so the page does not show them.
+- PDFs and pictures can be imported (with a choice of pages), and pictures can be placed on a board. The kernel does not know these files: the shell counts and measures the pages and draws them for the page (`OwnFiles.swift`, `PageDrawing.swift`). Originals are in `Boards/docs`, named as in the Mac's storage folder. Files waiting for a choice of pages are in `Boards/incoming` and are dropped after an hour or when the app starts again. A PDF with a password cannot be opened.
+- Kernel addresses that start with `own/` are for the shell only: of the page's requests, only those that start with `/api/` are passed on.
 - `ipad/kernel.sh` compiles the kernel when the shell is built. It needs `rustup`.
 
 ## 14. Phase 1 implementation map

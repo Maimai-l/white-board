@@ -392,3 +392,140 @@ fn a_thumbnail_is_kept_and_other_addresses_are_not_here() {
     assert_eq!(library.host().request("POST", "/api/thumb/nothere", b"\x89PNG1234").status, 404);
     assert_eq!(library.host().request("GET", "/api/export/x", b"").status, 404);
 }
+
+fn ask(library: &mut Library, method: &str, path: &str, body: Value) -> (u16, Value) {
+    library.pass(1);
+    let reply = library.host().request(method, path, body.to_string().as_bytes());
+    (reply.status, serde_json::from_slice(&reply.body).unwrap_or_default())
+}
+
+/// 外壳收到一份三页的 PDF，存好、看过了。
+fn paper(library: &mut Library, id: &str, more: Value) -> (u16, Value) {
+    fs::write(library.path.join("incoming").join(format!("{id}.pdf")), b"%PDF-1.4 paper").unwrap();
+    let mut info = json!({"id": id, "name": "第 3 课.pdf", "type": "pdf", "ext": ".pdf", "total": 3,
+        "pages": [[595.276, 841.89], [842.0, 595.0], [595.276, 841.89]]});
+    info.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+    ask(library, "POST", "own/file", info)
+}
+
+fn folder(library: &Library, name: &str) -> Vec<String> {
+    let inside = fs::read_dir(library.path.join(name)).unwrap();
+    inside.map(|one| one.unwrap().file_name().into_string().unwrap()).collect()
+}
+
+#[test]
+fn a_file_becomes_a_board_with_the_picked_pages() {
+    let mut library = Library::new("import");
+    let (page, _) = library.page("A");
+    library.say(page, json!({"t": "newfolder", "name": "课"}));
+    library.heard(page);
+
+    let (status, staged) = paper(&mut library, "stage-1", json!({}));
+    assert_eq!((status, &staged["stage"], &staged["total"]), (200, &json!("stage-1"), &json!(3)), "{staged}");
+    assert_eq!(staged["pages"].as_array().unwrap().len(), 3);
+    assert!(library.heard(page).is_empty(), "还没选页，不能换白板");
+
+    let choice = json!({"pages": [2, 0], "blanks": true, "folder": "课"});
+    let (status, _) = ask(&mut library, "POST", "/api/doc/stage/stage-1", json!({"pages": [7]}));
+    assert_eq!(status, 400, "没有这一页");
+    let (status, made) = ask(&mut library, "POST", "/api/doc/stage/stage-1", choice);
+    assert_eq!(status, 200, "{made}");
+    let shown = library.one(page, "switch");
+    let meta = &shown["board"];
+    let id = meta["id"].as_str().unwrap().to_owned();
+    assert_eq!(meta["name"], "第 3 课");
+    assert_eq!(meta["data"]["folder"], "课");
+    assert_eq!(meta["data"]["doc"]["src"], json!([0, null, 2, null]));
+    assert_eq!(meta["data"]["doc"]["pages"].as_array().unwrap().len(), 4);
+    assert_eq!(meta["layers"][2]["src"], format!("/api/doc/{id}/2?w={{w}}"));
+    assert_eq!(meta["layers"][1]["y"], 865.89);
+    assert_eq!(library.boards()["current"], id.as_str());
+    assert_eq!(folder(&library, "docs"), [format!("{id}.pdf")]);
+    assert!(folder(&library, "incoming").is_empty());
+
+    // 写在第三页上的字，删掉它前面的空白页之后跟着上去，和别的文档板一样
+    let ink = json!({"id": "one", "tool": "pen", "color": "#112233", "w": 3.0, "dev": "", "p": [9.0, 1800.0, 0.5]});
+    library.say(page, json!({"t": "op", "board": id, "cid": "c1", "op": {"op": "add", "strokes": [ink]}}));
+    let (status, _) =
+        ask(&mut library, "POST", &format!("/api/board/{id}/pages"), json!({"action": "delete", "page": 1}));
+    assert_eq!(status, 200);
+
+    library.host().flush();
+    library.start();
+    let (_, first) = library.page("A");
+    assert_eq!(first["board"]["data"]["doc"]["src"], json!([0, 2, null]));
+    assert_eq!(first["ops"].as_array().map(Vec::len).unwrap_or(first["strokes"].as_array().unwrap().len()), 1);
+    assert_eq!(folder(&library, "docs"), [format!("{id}.pdf")]);
+}
+
+#[test]
+fn a_file_can_be_opened_whole_and_a_bad_one_leaves_nothing() {
+    let mut library = Library::new("import-whole");
+    let (page, _) = library.page("A");
+    let (status, made) = paper(&mut library, "stage-1", json!({"open": true, "total": 900}));
+    assert_eq!((status, &made["total"]), (200, &json!(900)), "{made}");
+    assert!(made["board"]["data"]["doc"].get("src").is_none(), "一页对一页的不写");
+    library.one(page, "switch");
+
+    for wrong in [json!({"type": "exe"}), json!({"pages": []}), json!({"pages": [[0, 5]]})] {
+        assert_eq!(paper(&mut library, "stage-2", wrong).0, 400);
+    }
+    assert_eq!(ask(&mut library, "POST", "own/file", json!({"id": "../library", "ext": ".json"})).0, 400);
+    // 取消的、放着没管的都丢掉；上次没导入完的下次打开时清掉
+    paper(&mut library, "stage-3", json!({}));
+    assert_eq!(ask(&mut library, "DELETE", "/api/doc/stage/stage-3", json!({})).0, 200);
+    assert!(folder(&library, "incoming").is_empty());
+    paper(&mut library, "stage-4", json!({}));
+    library.pass(2 * 3_600_000);
+    paper(&mut library, "stage-5", json!({}));
+    assert_eq!(folder(&library, "incoming"), ["stage-5.pdf"]);
+    assert_eq!(ask(&mut library, "POST", "/api/doc/stage/stage-4", json!({"pages": [0]})).0, 400);
+    library.start();
+    assert!(folder(&library, "incoming").is_empty());
+}
+
+#[test]
+fn a_copy_of_a_document_keeps_its_pages_when_the_first_is_gone() {
+    let mut library = Library::new("import-copy");
+    let (page, _) = library.page("A");
+    let made = paper(&mut library, "stage-1", json!({"open": true})).1;
+    let id = made["board"]["id"].as_str().unwrap().to_owned();
+    let cover = library.host().request("GET", &format!("/api/thumb/{id}"), b"");
+    assert_eq!((cover.status, cover.body), (307, format!("/api/doc/{id}/0?w=420").into_bytes()));
+
+    library.say(page, json!({"t": "duplicate", "board": id}));
+    let copy = library
+        .ids()
+        .into_iter()
+        .find(|one| *one != id && library.path.join("docs").join(format!("{one}.pdf")).exists());
+    let copy = copy.expect("复制出来的也有原件");
+    library.say(page, json!({"t": "sel", "board": copy}));
+    let shown = library.one(page, "switch");
+    assert_eq!(shown["board"]["layers"][1]["src"], format!("/api/doc/{copy}/1?w={{w}}"));
+
+    library.say(page, json!({"t": "delboard", "board": id}));
+    assert!(library.path.join("docs").join(format!("{id}.pdf")).exists(), "还在回收站里");
+    library.say(page, json!({"t": "purge", "board": id}));
+    assert_eq!(folder(&library, "docs"), [format!("{copy}.pdf")]);
+    assert_eq!(fs::read(library.path.join("docs").join(format!("{copy}.pdf"))).unwrap(), b"%PDF-1.4 paper");
+}
+
+#[test]
+fn a_picture_that_arrives_is_told_only_to_pages_that_show_it() {
+    let mut library = Library::new("picture");
+    let (page, _) = library.page("A");
+    let board = library.boards()["current"].clone();
+    let src = "0123456789abcdef0123456789abcdef01234567";
+    let picture = json!({"id": "pic", "tool": "image", "color": "#000000", "w": 1.0, "dev": "", "src": src,
+        "size": [40, 30], "p": [0.0, 0.0, 0.0, 40.0, 30.0, 0.0]});
+    library.say(page, json!({"t": "op", "board": board, "cid": "c1", "op": {"op": "add", "strokes": [picture]}}));
+    assert!(library.one(page, "ack").get("rejected").is_none());
+    assert_eq!(
+        ask(&mut library, "POST", "own/picture", json!({"src": "ffffffffffffffffffffffffffffffffffffffff"})).0,
+        200
+    );
+    assert!(library.heard(page).is_empty());
+    assert_eq!(ask(&mut library, "POST", "own/picture", json!({ "src": src })).0, 200);
+    assert_eq!(library.one(page, "picture")["src"], src);
+    assert_eq!(ask(&mut library, "POST", "own/picture", json!({"src": "../x"})).0, 400);
+}

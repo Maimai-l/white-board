@@ -750,7 +750,9 @@ Q2 的结论与措施：
 启动参数 `-shell_own_boards YES` 打开的是这台 iPad 自己的白板库，不找 Mac。页面还是自带的那一份，地址是 `wbapp://this-ipad/`；它的消息和请求由 `OwnLibrary.swift` 交给同步内核（`kernel/src/host.rs`）回答，说的话和 Mac 应用一样（docs/protocol.zh-CN.md）。
 
 - 白板存在 `Application Support/Boards`，系统不会清。收下的改动一秒内落盘，切到后台时马上落盘。
-- 能新建、改名、归类、排序、复制、删到回收站和恢复。导入、速写、嵌入应用、导出还没有，首页的权限清单里不给，页面就不显示入口。
+- 能新建、改名、归类、排序、复制、删到回收站和恢复。速写、嵌入应用、导出还没有，首页的权限清单里不给，页面就不显示入口。
+- 能导入 PDF 和图片（可以选页），也能把图片贴到白板上。内核不认识这些文件：有几页、多大、画出来给页面看，都由外壳做（`OwnFiles.swift`、`PageDrawing.swift`）。原件在 `Boards/docs`，名字和 Mac 的存储目录一样；等着选页的在 `Boards/incoming`，过一小时或者重新打开 App 就丢掉。带密码的 PDF 打不开。
+- 内核里 `own/` 开头的地址只给外壳用：页面的请求只有 `/api/` 开头的才转过去。
 - 编译外壳时由 `ipad/kernel.sh` 编译内核，要 `rustup`。
 
 ## 14. 第一阶段的实现位置

@@ -3,8 +3,10 @@
 //! 说的是和 Mac 一样的话（docs/protocol.md），网页分不出来。只进出文字和字节：连接由外面的人接
 //! （iPad 外壳、测试里的一个小服务），这里不碰网络。要发出去的攒在里面，用 [`Host::next`] 取。
 //!
-//! 对着 Mac 上的 whiteboard/hub.py 和 inksync 的 server.py、hub.py。没有做的：导入的文件和页面图片、
-//! 速写、嵌入的应用、导出；它们在 041 的第 4 步。
+//! 对着 Mac 上的 whiteboard/hub.py 和 inksync 的 server.py、hub.py。没有做的：速写、嵌入的应用、导出，
+//! 在 041 的第 4 步。
+
+mod files;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::fs;
@@ -84,6 +86,8 @@ struct Room {
     /// 存不下的原因，"" 是都存下了
     unsaved: &'static str,
     swept: f64,
+    /// 等着选页的
+    staged: Vec<files::Staged>,
 }
 
 pub struct Host {
@@ -102,6 +106,10 @@ fn raw(value: &(impl Serialize + ?Sized)) -> Box<RawValue> {
 
 fn raw_op(op: &Arc<str>) -> Box<RawValue> {
     RawValue::from_string(op.to_string()).expect("内核给的操作是 JSON")
+}
+
+fn reply(status: u16, value: Value) -> Reply {
+    Reply { status, kind: "application/json", body: value.to_string().into() }
 }
 
 fn text<'a>(msg: &'a Value, key: &str) -> &'a str {
@@ -189,8 +197,10 @@ impl Host {
             out: VecDeque::new(),
             unsaved: "",
             swept: f64::MIN,
+            staged: Vec::new(),
         };
         let host = Host { kernel, root: root.into(), now, about, run: new_id(), room: Mutex::new(room) };
+        host.make_folders().map_err(|exc| format!("打不开白板库：{exc}"))?;
         host.work(|room| {
             for meta in host.metas(room).iter().filter(|meta| trashed_at(meta).is_none()) {
                 room.shelf.add_folder(&folder_of(meta));
@@ -704,6 +714,7 @@ impl Host {
     /// 彻底删掉回收站里的一块。
     fn purge(&self, room: &mut Room, board: &str) -> bool {
         let trashed = self.meta(board).is_some_and(|meta| trashed_at(&meta).is_some());
+        let original = self.original(board); // 删了就查不到了
         if !trashed || !self.kernel.delete(board) {
             return false;
         }
@@ -713,11 +724,10 @@ impl Host {
             }
         }
         room.shelf.forget(board);
-        if let Err(exc) = fs::remove_file(self.thumb(board)) {
-            if exc.kind() != std::io::ErrorKind::NotFound {
-                eprintln!("Host::purge：删不掉 {board} 的缩略图：{exc}");
-            }
+        if let Some(original) = original {
+            self.remove(original);
         }
+        self.remove(self.thumb(board));
         self.ensure_current(room);
         true
     }
@@ -725,20 +735,21 @@ impl Host {
     fn duplicate(&self, room: &mut Room, board: &str) -> Option<()> {
         let whole: Value = serde_json::from_str(&self.kernel.snapshot(board)?).ok()?;
         let mut meta = whole["meta"].clone();
-        // 文档的原件还在 Mac 上，复制了也没有页面可看
-        if !whole["locked"].is_null() || trashed_at(&meta).is_some() || meta["data"]["doc"].is_object() {
+        if !whole["locked"].is_null() || trashed_at(&meta).is_some() {
             eprintln!("Host::duplicate：{board} 不能复制");
             return None;
         }
         let name: String = display_name(&meta).chars().take(NAME - COPY.chars().count()).collect();
         meta["name"] = format!("{}{COPY}", name.trim_end()).into();
         let id = new_id();
+        Self::readdress(&mut meta, board, &id);
         let copied = self.kernel.open_board(&id, Some(&meta)).ok().flatten();
         copied.and_then(|_| self.kernel.replace(&id, &meta, whole["strokes"].as_array()?)).or_else(|| {
             eprintln!("Host::duplicate：{board} 没有复制成");
             self.kernel.delete(&id);
             None
         })?;
+        self.copy_original(board, &id);
         if let Err(exc) = fs::copy(self.thumb(board), self.thumb(&id)) {
             if exc.kind() != std::io::ErrorKind::NotFound {
                 eprintln!("Host::duplicate：复制不了 {board} 的缩略图：{exc}");
@@ -836,10 +847,8 @@ impl Host {
         self.root.join("thumbs").join(format!("{board}.png"))
     }
 
-    /// `path` 不带查询参数。这里没有的返回 404。
+    /// `path` 不带查询参数。这里没有的返回 404；307 的内容是另一个地址，去要那个。
     pub fn request(&self, method: &str, path: &str, body: &[u8]) -> Reply {
-        let reply = |status, value: Value| Reply { status, kind: "application/json", body: value.to_string().into() };
-        let missing = || reply(404, json!({"error": "没有这个地址"}));
         let parts: Vec<_> = path.trim_matches('/').split('/').collect();
         match (method, &*parts) {
             ("GET", ["api", "boards"]) => {
@@ -849,8 +858,13 @@ impl Host {
             }
             ("GET", ["api", "apps"]) => reply(200, json!({"apps": [], "ipad_home": null})),
             ("GET", ["api", "thumb", board]) if is_board_id(board) => {
-                let body = fs::read(self.thumb(board)).unwrap_or_else(|_| BLANK.into()); // 忽略：还没有缩略图
-                Reply { status: 200, kind: "image/png", body }
+                let drawn = |body| Reply { status: 200, kind: "image/png", body };
+                // 忽略：还没有缩略图
+                fs::read(self.thumb(board))
+                    .ok()
+                    .map(drawn)
+                    .or_else(|| self.cover(board))
+                    .unwrap_or_else(|| drawn(BLANK.into()))
             }
             ("POST", ["api", "thumb", board]) if self.meta(board).is_some() => {
                 if !body.starts_with(b"\x89PNG") || body.len() > THUMB_BYTES {
@@ -876,7 +890,7 @@ impl Host {
                     None => reply(400, json!({"error": "改不了这一页"})),
                 }
             }),
-            _ => missing(),
+            _ => self.files(method, &parts, body).unwrap_or_else(|| reply(404, json!({"error": "没有这个地址"}))),
         }
     }
 }

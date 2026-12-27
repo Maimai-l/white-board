@@ -23,6 +23,9 @@ final class OwnLibrary {
     private static let saveAfter: TimeInterval = 1
 
     private let queue = DispatchQueue(label: "whiteboard.own", qos: .userInitiated)
+    /// 看文件、画页面：大文件要好一会儿，不能让写字等着
+    private let reading = DispatchQueue(label: "whiteboard.own.files", qos: .userInitiated)
+    private let files: OwnFiles
     private let host: OpaquePointer
     // 下面几样只在 queue 上碰
     private var sockets: [UInt64: String] = [:]
@@ -30,6 +33,7 @@ final class OwnLibrary {
 
     init(folder: URL) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        files = OwnFiles(folder: folder)
         let version = ShellVersion.current
         let about: [String: Any] = [
             "server": ["name": "whiteboard", "version": version, "build": version],
@@ -80,7 +84,113 @@ final class OwnLibrary {
     // MARK: - 页面的请求
 
     /// ``path`` 可以带查询参数。回答在主线程上给。
+    ///
+    /// 内核不认识 PDF 和图片，要看内容、要画出来的在这里做，别的都由它回答。
     func ask(_ method: String, _ path: String, _ body: Data, done: @escaping (Reply) -> Void) {
+        let parts = URLComponents(string: path)
+        let names = (parts?.path ?? "").split(separator: "/").map(String.init)
+        let query = { (name: String) in parts?.queryItems?.first { $0.name == name }?.value }
+        let span = query("w").flatMap(Int.init)
+        // ``own/`` 开头的只由这里自己问（kernel/src/host/files.rs）
+        guard names.first == "api" else { return done(Reply(status: 404, type: "text/plain", body: Data())) }
+
+        if method == "POST", names == ["api", "doc"] || names == ["api", "doc", "stage"] {
+            return take(body, name: query("name") ?? "", folder: query("folder"), stage: names.count == 3, done)
+        }
+        if method == "POST", names == ["api", "pictures"] {
+            return takePicture(body, named: query("src") ?? "", done)
+        }
+        if method == "GET", names.count == 3, names[1] == "pictures" {
+            return read(done) { [files] in
+                guard let file = files.picture(names[2]) else { return nil }
+                let view = try OwnFiles.view(of: file, span: span ?? 4096)
+                return Reply(status: 200, type: view.type, body: view.data)
+            }
+        }
+        if method == "GET", names.count == 5, names[1] == "doc", names[2] == "stage", let page = Int(names[4]) {
+            return draw(names[3], staged: true, page: page, width: span ?? 240, done)
+        }
+        if method == "GET", let sheet = PageAddress.sheet(path) {
+            return draw(sheet.board, staged: false, page: sheet.index, width: sheet.width, done)
+        }
+        kernel(method, path, body) { [self] reply in
+            guard reply.status == 307 else { return done(reply) } // 去要另一个地址
+            ask("GET", String(decoding: reply.body, as: UTF8.self), Data(), done: done)
+        }
+    }
+
+    // MARK: - 文件
+
+    private static let missing = Reply(status: 404, type: "text/plain", body: Data())
+
+    private static func refusal(_ status: Int, _ why: String) -> Reply {
+        Reply(status: status, type: "text/plain; charset=utf-8", body: Data(why.utf8))
+    }
+
+    /// 在另一条线程上做，回主线程回答。nil 是没有。出错的写进日志：``refused`` 是文件用不了，507 是这台 iPad 存不下。
+    private func read(refused: Int = 422, _ done: @escaping (Reply) -> Void, _ work: @escaping () throws -> Reply?) {
+        reading.async {
+            let reply = autoreleasepool { () -> Reply in
+                do {
+                    return try work() ?? OwnLibrary.missing
+                } catch let error as OwnFiles.Refused {
+                    NSLog("白板外壳：OwnLibrary 用不了这个文件：%@", error.why)
+                    return OwnLibrary.refusal(refused, error.why)
+                } catch is OwnFiles.Incomplete {
+                    NSLog("白板外壳：OwnLibrary 图片没有传完整，等页面再传")
+                    return OwnLibrary.refusal(400, "图片没有传完整")
+                } catch {
+                    NSLog("白板外壳：OwnLibrary 文件读写出错 %@", error.localizedDescription)
+                    return OwnLibrary.refusal(507, "无法保存文件")
+                }
+            }
+            DispatchQueue.main.async { done(reply) }
+        }
+    }
+
+    private func draw(_ id: String, staged: Bool, page: Int, width: Int, _ done: @escaping (Reply) -> Void) {
+        read(done) { [files] in
+            guard id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }),
+                  let file = files.original(id, staged: staged)
+            else { return nil }
+            guard let data = PageDrawing.jpeg(of: file, page: page, width: width) else {
+                NSLog("白板外壳：画不出 %@ 的第 %d 页", id, page + 1)
+                return nil
+            }
+            return Reply(status: 200, type: "image/jpeg", body: data)
+        }
+    }
+
+    /// 导入 PDF 或图片：存下、看过有几页，再交给内核建板，或者等着选页（``stage``）。
+    private func take(_ body: Data, name: String, folder: String?, stage: Bool, _ done: @escaping (Reply) -> Void) {
+        let id = UUID().uuidString.lowercased()
+        let told = { [self] (reply: Reply) in
+            guard reply.status == 200 else { return done(reply) }
+            kernel("POST", "own/file", reply.body, done: done)
+        }
+        read(refused: 400, told) { [files] in
+            let look = try files.take(body, as: id)
+            let info: [String: Any] = [
+                "id": id, "ext": look.ext, "name": (name as NSString).lastPathComponent, "type": look.type,
+                "pages": look.pages, "total": look.total, "open": !stage, "folder": folder ?? "",
+            ]
+            return Reply(status: 200, type: "application/json", body: try JSONSerialization.data(withJSONObject: info))
+        }
+    }
+
+    private func takePicture(_ body: Data, named: String, _ done: @escaping (Reply) -> Void) {
+        let told = { [self] (reply: Reply) in
+            done(reply)
+            if reply.status == 200 { kernel("POST", "own/picture", reply.body) { _ in } }
+        }
+        read(told) { [files] in
+            let picture = try files.takePicture(body, named: named)
+            let answer: [String: Any] = ["src": picture.src, "width": picture.width, "height": picture.height]
+            return Reply(status: 200, type: "application/json", body: try JSONSerialization.data(withJSONObject: answer))
+        }
+    }
+
+    private func kernel(_ method: String, _ path: String, _ body: Data, done: @escaping (Reply) -> Void) {
         queue.async { [self] in
             var status: UInt16 = 500
             let name = path.split(separator: "?", maxSplits: 1).first.map(String.init) ?? path

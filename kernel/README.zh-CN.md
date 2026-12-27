@@ -37,13 +37,16 @@ Mac 和 iPad 用同一份。iPad 外壳里已经有它，还没有入口（docs/
 `src/host.rs` 代替 Mac 应用回答网页：每条 WebSocket 消息和几个 HTTP 请求，文件夹、排序、当前是哪块、回收站（`src/shelf.rs`，
 存在 `library.json`），谁在线、谁在编辑哪个框。它只收发文字，不管连接和线程，所以测试和外壳用的是同一段。
 
+导入的 PDF 和图片它不认识（`src/host/files.rs`）：外面的人先把文件放进 `incoming/`，用 `POST own/file` 说清楚有几页、多大，
+它再建板；画页面、画图片也归外面的人。没有封面的文档板，`GET /api/thumb/…` 回答 307，正文是该去要的地址。
+
 现有的浏览器测试可以直接在它上面跑（`tests/e2e/own_library.py`），看和 Mac 应用有没有差别：
 
 ```bash
 WB_E2E_OWN=1 python -m pytest tests/e2e/test_sync.py
 ```
 
-直接看服务端内部、改它的设置、或者要导入导出的测试在这上面不会过。坐标存成 1/8 点，要求一字不差的也不会过。
+直接看服务端内部、改它的设置、或者要导出的测试在这上面不会过。坐标存成 1/8 点，要求一字不差的也不会过。
 
 ## 怎么存
 

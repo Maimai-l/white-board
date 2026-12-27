@@ -419,7 +419,80 @@ func pageDrawing() {
     }
 }
 
+/// iPad 自己收下的文件：认得是什么，照片转正，图片按内容起名。
+func ownFiles() {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("own-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let files = OwnFiles(folder: folder)
+    /// 宽 40、高 20 的图，``turn`` 是相机记的方向
+    func photo(_ type: String, turn: Int = 1, clear: Bool = false) -> Data {
+        let context = CGContext(
+            data: nil, width: 40, height: 20, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: (clear ? CGImageAlphaInfo.premultipliedLast : .noneSkipLast).rawValue
+        )!
+        context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 20, height: 20))
+        let data = NSMutableData()
+        let writer = CGImageDestinationCreateWithData(data, type as CFString, 1, nil)!
+        CGImageDestinationAddImage(writer, context.makeImage()!, [kCGImagePropertyOrientation: turn] as CFDictionary)
+        check(CGImageDestinationFinalize(writer), "写测试图片 \(type)")
+        return data as Data
+    }
+    func refuses(_ what: String, _ work: () throws -> Void) {
+        do {
+            try work()
+            check(false, "\(what) 不该收")
+        } catch is OwnFiles.Refused {
+        } catch { check(false, "\(what)：\(error)") }
+    }
+    func size(_ data: Data) -> String {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
+        else { return "打不开" }
+        return "\(image.width)x\(image.height)"
+    }
+    do {
+        for name in ["docs", "incoming"] {
+            try FileManager.default.createDirectory(at: folder.appendingPathComponent(name), withIntermediateDirectories: true)
+        }
+        let paper = try files.take(cornerPDF(), as: "a")
+        check(paper == .init(type: "pdf", ext: ".pdf", pages: [[200, 100], [100, 200]], total: 2), "PDF 的页，实际 \(paper)")
+        check(files.original("a", staged: true)?.lastPathComponent == "a.pdf" && files.original("a") == nil, "PDF 放在 incoming")
+        refuses("坏的 PDF") { _ = try files.take(Data("%PDF-1.7 坏的".utf8), as: "b") }
+        check(files.original("b", staged: true) == nil, "坏的 PDF 不留下")
+        refuses("不是图片的") { _ = try files.take(Data("你好".utf8), as: "c") }
+        refuses("空的") { _ = try files.take(Data(), as: "c") }
+
+        let turned = try files.take(photo("public.jpeg", turn: 6), as: "d")
+        check(turned == .init(type: "image", ext: ".jpg", pages: [[20, 40]], total: 1), "转 90 度的照片，实际 \(turned)")
+        let stored = try Data(contentsOf: files.original("d", staged: true)!)
+        check(size(stored) == "20x40", "存的是转正了的，实际 \(size(stored))")
+        let heic = try files.take(photo("public.heic"), as: "e")
+        check(heic.ext == ".jpg" && heic.pages == [[40, 20]], "HEIC 换成 JPEG，实际 \(heic)")
+        let plain = photo("public.png")
+        check(try files.take(plain, as: "f").ext == ".png", "PNG 照存")
+        check(try Data(contentsOf: files.original("f", staged: true)!) == plain, "PNG 一个字节也不改")
+
+        let camera = photo("public.jpeg", turn: 8)
+        let name = OwnFiles.name(of: camera)
+        let picture = try files.takePicture(camera, named: name)
+        check(picture == .init(src: name, width: 20, height: 40), "图片的名字和转正后的大小，实际 \(picture)")
+        check(try Data(contentsOf: files.picture(name)!) == camera, "图片原样存")
+        let view = try OwnFiles.view(of: files.picture(name)!, span: 4096)
+        check(view.type == "image/jpeg" && size(view.data) == "20x40", "给屏幕的转正、不放大，实际 \(view.type) \(size(view.data))")
+        let clear = try files.takePicture(photo("public.png", clear: true), named: "")
+        check(try OwnFiles.view(of: files.picture(clear.src)!, span: 640).type == "image/png", "有透明的给 PNG")
+        check(OwnFiles.name(of: Data("abc".utf8)) == "ba7816bf8f01cfea414140de5dae2223b00361a3", "名字的算法")
+        refuses("断在半路的图片") { _ = try files.takePicture(camera.prefix(camera.count / 2), named: "") }
+        check((try? files.takePicture(camera, named: String(repeating: "0", count: 40))) == nil, "名字对不上")
+        check(files.picture("../../docs/a") == nil && files.picture(String(repeating: "f", count: 40)) == nil, "没有的图片")
+    } catch {
+        check(false, "\(error)")
+    }
+}
+
 pageDrawing()
+ownFiles()
 macAsleepAtStart()
 portMovedWhileOpen()
 pageAddresses()
