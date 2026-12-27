@@ -546,6 +546,8 @@ func syncPace() {
     check(pace.take(.mac), "离开时写过，Mac 跟着看这块")
     check(!pace.take(.mac), "再连一次就不用了")
 
+    pace.began(99)
+    pace.ended(99.5, ok: true)
     pace.changed(100, mine: true)
     check(!pace.due(101) && pace.due(101.5), "停笔一会儿就同步")
     for second in 101 ... 110 { pace.changed(TimeInterval(second), mine: true) }
