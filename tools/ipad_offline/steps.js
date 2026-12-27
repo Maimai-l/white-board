@@ -132,12 +132,15 @@ const steps = {
     return "点了两次下载，页面还在";
   },
 
-  /** 连着 Mac：看一份 PDF（a）的第一页，记下 Mac 画的第一页和最后一页是什么样子（只取小的）。 */
+  /**
+   * 连着 Mac：看一份 PDF（a），记下 Mac 画的第 2 页和最后一页是什么样子（只取小的）。
+   * 宽度正好是 sheets 的一半：缩小时经过的尺寸要一样，不然一行行的字会缩出不同的条纹，同一页也差很多。
+   */
   async look() {
     await until("连上 Mac", () => pad.net.joined);
-    const [first, last] = [await picture(`/api/doc/${a}/0?w=640&v=2`), await picture(`/api/doc/${a}/2?w=640&v=2`)];
-    localStorage.setItem("check:sheets", JSON.stringify([gist(first), gist(last)]));
-    return "看过第一页";
+    const [second, last] = [await picture(`/api/doc/${a}/1?w=800&v=2`), await picture(`/api/doc/${a}/2?w=800&v=2`)];
+    localStorage.setItem("check:sheets", JSON.stringify([gist(second), gist(last)]));
+    return "看过两页";
   },
 
   /** Mac 不在：a 的每一页都清楚，没看过的也是；最后一页和 Mac 画的一样。 */
@@ -151,7 +154,7 @@ const steps = {
       if (index < 2) continue;
       // 字的边缘两边画得不完全一样，所以和另一页比：是同一页的话，差得远没有另一页多
       const [other, same] = JSON.parse(localStorage.getItem("check:sheets")).map((macs) => apart(gist(page), macs));
-      if (!(same < other / 2)) throw new Error(`最后一页和 Mac 画的差 ${same.toFixed(1)}，和第一页差 ${other.toFixed(1)}`);
+      if (!(same < other / 2)) throw new Error(`最后一页和 Mac 画的差 ${same.toFixed(1)}，和第 2 页差 ${other.toFixed(1)}`);
       found = `和 Mac 画的差 ${same.toFixed(1)}（另一页 ${other.toFixed(1)}）`;
     }
     const spent = performance.now() - before;
