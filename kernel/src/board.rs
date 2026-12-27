@@ -226,6 +226,25 @@ impl Board {
         self.layout.as_ref().map_or((0, 0), |layout| layout.shift(item.on()))
     }
 
+    /// 一样东西现在的样子；没有、删掉了、是页的返回 None。
+    pub fn stroke(&self, id: &str) -> Option<Value> {
+        let item = self.items.get(id).filter(|item| item.alive() && !item.is_page())?;
+        serde_json::to_value(self.wire(item)).ok()
+    }
+
+    pub fn knows(&self, cid: &str) -> bool {
+        self.cids.known.contains(cid)
+    }
+
+    /// 记下一个编号，它的内容已经在别的操作里做过了。
+    pub fn cover(&mut self, cid: &str) {
+        if !cid.is_empty() && !self.knows(cid) {
+            self.cids.add(cid);
+            self.unsaved.cids.push(cid.into());
+            self.version += 1;
+        }
+    }
+
     pub fn wire<'a>(&self, item: &'a Item) -> Wire<'a> {
         Wire(item, self.shift(item))
     }
@@ -428,11 +447,7 @@ impl Board {
                     let stamp = [at.time.to_le_bytes(), at.replica.to_le_bytes()].concat();
                     self.reset(format!("{:012x}", fingerprint(stamp) & 0xffff_ffff_ffff));
                 }
-                if !cid.is_empty() {
-                    self.cids.add(cid);
-                    self.unsaved.cids.push(cid.into());
-                    self.version += 1;
-                }
+                self.cover(cid);
                 done.map_or(Receipt::Unchanged { seq }, |op| Receipt::Applied { seq: self.seq, op })
             }
         }

@@ -12,6 +12,7 @@ use serde_json::value::RawValue;
 use serde_json::{json, Value};
 
 use crate::board::Receipt;
+use crate::host::Host;
 use crate::kernel::{Event, Kernel};
 use crate::things::parse_json;
 
@@ -346,4 +347,116 @@ pub unsafe extern "C" fn wbk_import(kernel: &Kernel, id: *const c_char, file: *c
 #[no_mangle]
 pub unsafe extern "C" fn wbk_export(kernel: &Kernel, id: *const c_char) -> WbkResult {
     guard(|| Ok(kernel.export_wbz(text(id)?)))
+}
+
+// ------------------------------------------------------------ iPad 自己的白板库（host.rs）
+
+/// 打开（没有就新建）一个白板库，网页的每条消息由它回答。`about` 是握手时告诉网页的 JSON。失败时返回空指针。
+///
+/// # Safety
+/// 同 `wbk_open`。
+#[no_mangle]
+pub unsafe extern "C" fn wbk_host_open(
+    root: *const c_char,
+    about: *const c_char,
+    problem: *mut WbkResult,
+) -> *mut Host {
+    let mut host = std::ptr::null_mut();
+    let result = guard(|| {
+        host = Box::into_raw(Box::new(Host::open(Path::new(text(root)?), parse(text(about)?)?)?));
+        Ok(None)
+    });
+    if problem.is_null() {
+        wbk_free(result);
+    } else {
+        problem.write(result);
+    }
+    host
+}
+
+/// 不存盘就关；要存先调 `wbk_host_flush`。
+///
+/// # Safety
+/// `host` 来自 `wbk_host_open`，只能关一次。
+#[no_mangle]
+pub unsafe extern "C" fn wbk_host_close(host: *mut Host) {
+    if !host.is_null() {
+        drop(Box::from_raw(host));
+    }
+}
+
+/// 网页要一条连接，返回它的号。
+///
+/// # Safety
+/// 下面每一个都一样：`host` 来自 `wbk_host_open` 还没关，文字以零结尾，字节的长度是对的。
+#[no_mangle]
+pub unsafe extern "C" fn wbk_host_connect(host: &Host) -> u64 {
+    host.connect()
+}
+
+/// 连接断了。
+///
+/// # Safety
+/// 同 `wbk_host_connect`。
+#[no_mangle]
+pub unsafe extern "C" fn wbk_host_gone(host: &Host, conn: u64) -> WbkResult {
+    guard(|| {
+        host.gone(conn);
+        Ok(None)
+    })
+}
+
+/// 网页在这条连接上发来一条。之后用 `wbk_host_next` 取要发出去的。
+///
+/// # Safety
+/// 同 `wbk_host_connect`。
+#[no_mangle]
+pub unsafe extern "C" fn wbk_host_receive(host: &Host, conn: u64, words: *const c_char) -> WbkResult {
+    guard(|| {
+        host.receive(conn, text(words)?);
+        Ok(None)
+    })
+}
+
+/// 下一条要发出去的，`conn` 里写上给哪条连接；空的是断开它。没有了返回 `WBK_NONE`。
+///
+/// # Safety
+/// 同 `wbk_host_connect`，`conn` 能写。
+#[no_mangle]
+pub unsafe extern "C" fn wbk_host_next(host: &Host, conn: *mut u64) -> WbkResult {
+    guard(|| {
+        Ok(host.next().map(|(to, words)| {
+            conn.write(to);
+            words.unwrap_or_default().into_bytes()
+        }))
+    })
+}
+
+/// 存下所有改动。都存下了返回 `WBK_OK`，没有都存下返回 `WBK_NONE`。可以在别的线程里调。
+///
+/// # Safety
+/// 同 `wbk_host_connect`。
+#[no_mangle]
+pub unsafe extern "C" fn wbk_host_flush(host: &Host) -> WbkResult {
+    guard(|| Ok(host.flush().then(Vec::new)))
+}
+
+/// 网页的一个 HTTP 请求。`status` 里写上状态码，结果是「类型、换行、内容」。
+///
+/// # Safety
+/// 同 `wbk_host_connect`，`status` 能写。
+#[no_mangle]
+pub unsafe extern "C" fn wbk_host_request(
+    host: &Host,
+    method: *const c_char,
+    path: *const c_char,
+    body: *const u8,
+    len: usize,
+    status: *mut u16,
+) -> WbkResult {
+    guard(|| {
+        let reply = host.request(text(method)?, text(path)?, slice(body, len));
+        status.write(reply.status);
+        Ok(Some([reply.kind.as_bytes(), b"\n", &reply.body].concat()))
+    })
 }

@@ -183,6 +183,19 @@ fn what_a_page_wrote_before_it_heard_of_a_new_page_stays_on_its_page() {
     assert!(near(top(&a, "odd"), 30.0) && near(top(&a, "lost"), 40.0));
 }
 
+/// 以后的版本才有的种类被擦过：前面插一页，遮罩和它一起往下挪。
+#[test]
+fn the_mask_of_an_unknown_kind_moves_with_its_page() {
+    let mut a = device(2, 1000);
+    let mask = json!([[6.0, 40.0, STEP + 104.0, 70.0, STEP + 104.0]]);
+    let chart = json!({"tool": "chart", "rows": [1, 2], "m": mask});
+    a.did(add(&[with(at("chart", STEP + 100.0), chart)]));
+    turn(&mut a, "insert-before", 0).unwrap();
+    let shown = a.shown("chart").unwrap();
+    assert!(near(top(&a, "chart"), 2.0 * STEP + 100.0));
+    assert!(near(shown["m"][0][2].as_f64().unwrap(), 2.0 * STEP + 104.0), "{shown}");
+}
+
 /// 断线的网页写在别人已经删掉的一页上：页回来，和两台设备之间一样。网页要重取整块。
 #[test]
 fn a_page_deleted_in_the_meantime_comes_back_when_written_on() {

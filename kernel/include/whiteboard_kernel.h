@@ -47,6 +47,19 @@ wbk_result wbk_merge(const wbk_kernel *kernel, const uint8_t *changes, size_t le
 wbk_result wbk_import(const wbk_kernel *kernel, const char *id, const uint8_t *file, size_t len);
 wbk_result wbk_export(const wbk_kernel *kernel, const char *id);
 
+// iPad 自己的白板库：网页的每条消息、每个请求由它回答（src/host.rs）
+typedef struct wbk_host wbk_host;
+
+wbk_host *wbk_host_open(const char *root, const char *about_json, wbk_result *problem);
+void wbk_host_close(wbk_host *host);  // 不存盘
+uint64_t wbk_host_connect(const wbk_host *host);
+wbk_result wbk_host_gone(const wbk_host *host, uint64_t conn);
+wbk_result wbk_host_receive(const wbk_host *host, uint64_t conn, const char *words);
+wbk_result wbk_host_next(const wbk_host *host, uint64_t *conn);  // WBK_NONE：没有了；空的：断开这条连接
+wbk_result wbk_host_flush(const wbk_host *host);                 // WBK_NONE：没有都存下
+wbk_result wbk_host_request(const wbk_host *host, const char *method, const char *path, const uint8_t *body,
+                            size_t len, uint16_t *status);  // 结果是「类型、换行、内容」
+
 #ifdef __cplusplus
 }
 #endif

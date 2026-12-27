@@ -4,7 +4,7 @@ mod common;
 use common::{add, content, remove, sync, text, update, with, Device};
 use serde_json::{json, Value};
 use whiteboard_kernel::board::Receipt;
-use whiteboard_kernel::things::well_formed;
+use whiteboard_kernel::things::{parse_json, well_formed};
 use whiteboard_kernel::wbz;
 
 fn picture() -> Value {
@@ -157,6 +157,7 @@ fn half_an_emoji_does_not_spoil_the_rest() {
     ];
     for (given, wanted) in cases {
         assert_eq!(well_formed(given), wanted);
+        assert_eq!(parse_json(given).unwrap(), serde_json::from_str::<Value>(wanted).unwrap());
     }
 }
 

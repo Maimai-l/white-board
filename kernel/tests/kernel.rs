@@ -95,6 +95,22 @@ fn what_was_saved_is_there_after_opening_again() {
     assert_eq!(shown(&kernel, "b")["strokes"].as_array().unwrap().len(), 3);
 }
 
+/// 什么都不缺时看文件头就够了：几百块白板每次连上都读一遍内容，要等很久。
+#[test]
+fn a_board_the_other_has_in_full_is_not_read() {
+    let dir = Dir::new("unread");
+    let kernel = open(&dir);
+    kernel.open_board("b", Some(&json!({}))).unwrap();
+    add(&kernel, "b", pen("s"));
+    let have = kernel.have();
+    kernel.flush();
+    drop(kernel);
+    let kernel = open(&dir);
+    fs::write(dir.file("b"), "读了就会认为是坏的").unwrap();
+    assert!(kernel.changes_for(&have).unwrap().is_empty());
+    assert_eq!(kernel.have(), have); // 认出是坏的就不会再说自己有
+}
+
 #[test]
 fn only_one_program_opens_the_same_library() {
     let dir = Dir::new("lock");
