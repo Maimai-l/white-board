@@ -105,6 +105,11 @@ fn system_now() -> u64 {
     std::time::UNIX_EPOCH.elapsed().map_or(0, |since| since.as_millis() as u64)
 }
 
+/// 这台设备的钟。
+pub fn clock() -> Now {
+    Arc::new(system_now)
+}
+
 /// 随机的号。标准库的散列种子来自系统的随机数；`salt` 让同一进程里的几个也不同。
 fn random(salt: u64) -> u64 {
     let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
@@ -112,7 +117,8 @@ fn random(salt: u64) -> u64 {
     (hasher.finish() >> 1).max(1)
 }
 
-fn new_epoch() -> String {
+/// 新的 epoch、白板编号：12 位十六进制。
+pub fn new_id() -> String {
     format!("{:012x}", random(system_now()) & 0xffff_ffff_ffff)
 }
 
@@ -122,12 +128,12 @@ pub fn is_board_id(id: &str) -> bool {
 
 fn read_file(path: &Path) -> Result<(Board, Option<Place>), Value> {
     let blob = fs::read(path).map_err(|exc| disk::unreadable(&exc))?;
-    disk::read(&blob, new_epoch())
+    disk::read(&blob, new_id())
 }
 
 impl Kernel {
     pub fn open(root: &Path) -> Result<Kernel, String> {
-        Self::with(root, Arc::new(system_now), random(1))
+        Self::with(root, clock(), random(1))
     }
 
     pub fn with(root: &Path, now: Now, replica: u64) -> Result<Kernel, String> {
@@ -207,7 +213,7 @@ impl Kernel {
         let mut spec = spec.clone();
         let added = pages::split(&mut spec);
         let meta = Meta::create(&spec, at, ms as f64 / 1000.0).ok_or("新建的内容不合法")?;
-        let board = Board::new(id, new_epoch(), meta).with_pages(added, at);
+        let board = Board::new(id, new_id(), meta).with_pages(added, at);
         let shown = snapshot_json(&board);
         self.insert(state, board);
         Ok(Some(shown))
@@ -221,6 +227,41 @@ impl Kernel {
         let problem = state.locked.get(id)?;
         let meta = &state.listed.get(id)?.meta;
         Some(json!({"meta": meta, "strokes": [], "seq": 0, "epoch": "locked", "locked": problem}).to_string())
+    }
+
+    /// 除了内容，[`Kernel::snapshot`] 里别的都有。
+    pub fn heading(&self, id: &str) -> Option<Value> {
+        let state = &mut *self.state();
+        if let Some(slot) = self.load(state, id) {
+            let board = &slot.board;
+            let layout = board.layout().map_or_else(String::new, |layout| layout.name());
+            return board.alive().then(|| {
+                json!({"meta": board.shown_meta(), "seq": board.seq, "epoch": &*board.epoch, "layout": layout,
+                    "locked": null})
+            });
+        }
+        let problem = state.locked.get(id)?;
+        let meta = &state.listed.get(id)?.meta;
+        Some(json!({"meta": meta, "seq": 0, "epoch": "locked", "layout": "", "locked": problem}))
+    }
+
+    /// 这几样现在的样子，没有的不在里面。
+    pub fn strokes(&self, id: &str, ids: &[&str]) -> HashMap<String, Value> {
+        let state = &mut *self.state();
+        let Some(slot) = self.load(state, id) else { return HashMap::new() };
+        ids.iter().filter_map(|one| Some(((*one).to_owned(), slot.board.stroke(one)?))).collect()
+    }
+
+    /// 打开着的白板里，有没有哪一块收过这个编号的操作。
+    pub fn knows(&self, cid: &str) -> bool {
+        self.state().open.values().any(|slot| slot.board.knows(cid))
+    }
+
+    /// 这几个编号的操作已经并进别的操作里做过了，再来不做。
+    pub fn covers(&self, id: &str, cids: &[&str]) {
+        if let Some(slot) = self.load(&mut self.state(), id) {
+            cids.iter().for_each(|cid| slot.board.cover(cid));
+        }
     }
 
     /// `before` 见 [`Board::apply`]，没有就是空的。
@@ -278,7 +319,7 @@ impl Kernel {
         let state = &mut *self.state();
         self.load(state, id).filter(|slot| slot.board.alive())?;
         let slot = state.open.get_mut(id)?;
-        slot.board.replace(meta, strokes, new_epoch(), state.clock.as_mut()?, (self.now)())?;
+        slot.board.replace(meta, strokes, new_id(), state.clock.as_mut()?, (self.now)())?;
         Some(slot.board.shown_meta())
     }
 
@@ -287,7 +328,7 @@ impl Kernel {
         let state = &mut *self.state();
         self.load(state, id).filter(|slot| slot.board.alive())?;
         let slot = state.open.get_mut(id)?;
-        slot.board.edit_pages(action, index, new_epoch(), state.clock.as_mut()?, (self.now)())?;
+        slot.board.edit_pages(action, index, new_id(), state.clock.as_mut()?, (self.now)())?;
         Some(slot.board.shown_meta())
     }
 
@@ -419,12 +460,12 @@ impl Kernel {
             if state.locked.contains_key(&id) {
                 return Err("这块白板在这台上读不全，先不合并".into());
             }
-            self.insert(state, Board::new(&id, new_epoch(), Meta::blank()));
+            self.insert(state, Board::new(&id, new_id(), Meta::blank()));
         }
         let (Some(slot), Some(clock)) = (state.open.get_mut(&id), state.clock.as_mut()) else {
             return Err("白板没有载入".into());
         };
-        let merged = slot.board.merge(&changes, clock, new_epoch())?;
+        let merged = slot.board.merge(&changes, clock, new_id())?;
         state.events.extend(merged.ops.iter().map(|op| Event::Changed(id.clone(), op.clone())));
         if merged.reset {
             state.events.push(Event::Reset(id));
@@ -440,7 +481,7 @@ impl Kernel {
         if !is_board_id(id) || state.open.contains_key(id) || self.path(id).exists() {
             return Err("已经有这块白板了".into());
         }
-        let board = wbz::import(id, blob, new_epoch(), (self.now)())?;
+        let board = wbz::import(id, blob, new_id(), (self.now)())?;
         state.clock.as_mut().ok_or("没有时钟")?.observe(board.latest());
         self.insert(state, board);
         Ok(())

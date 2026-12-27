@@ -745,11 +745,19 @@ Q2 的结论与措施：
 
 `tests/e2e/test_ipad_away.py` 用假的外壳查网页这一半。真的协议处理器、代连、文件和搬家用 `tools/ipad_offline/check.sh` 在 iOS 模拟器里查。调试构建有两个只供检查用的开关：启动参数 `-shell_no_browse YES` 不找局域网里的 Mac，环境变量 `WB_JS` 在页面打开后跑一段脚本。搬家另有两个环境变量：`WB_STOP_MOVE` 在某一步之后结束 App，`WB_SLOW_MOVE` 让某一步晚回来。
 
+### 13.9 iPad 自己的白板库（还没开放）
+
+启动参数 `-shell_own_boards YES` 打开的是这台 iPad 自己的白板库，不找 Mac。页面还是自带的那一份，地址是 `wbapp://this-ipad/`；它的消息和请求由 `OwnLibrary.swift` 交给同步内核（`kernel/src/host.rs`）回答，说的话和 Mac 应用一样（docs/protocol.zh-CN.md）。
+
+- 白板存在 `Application Support/Boards`，系统不会清。收下的改动一秒内落盘，切到后台时马上落盘。
+- 能新建、改名、归类、排序、复制、删到回收站和恢复。导入、速写、嵌入应用、导出还没有，首页的权限清单里不给，页面就不显示入口。
+- 编译外壳时由 `ipad/kernel.sh` 编译内核，要 `rustup`。
+
 ## 14. 第一阶段的实现位置
 
 | 部分 | 位置 |
 |---|---|
-| 外壳（第 4 节） | `ipad/Whiteboard/`：`AppDelegate.swift`（窗口、URL scheme、回到前台），`PencilCapture.swift`（4.2、5.1），`ConnectionPlan.swift`（4.1 的每一步怎么走，用例在 `ipad/Tests/`），`ShellViewController.swift`（4.1、4.1.1、4.3、5.2、8.3），`StatusView.swift`（查找、列表、错误页面），`PageHost.swift`、`PageAddress.swift`、`KeptFile.swift`、`Originals.swift`、`PageDrawing.swift`、`OldPages.swift`、`move.js`（第 13 节），`MacDiscovery.swift`（Bonjour 查找、更新检查），`MacAddress.swift`（地址、本机保存、版本比较），`Settings.bundle`（「重新查找 Mac」、版本号、当前 Mac），`Info.plist`；`ipad/project.yml`、`ipad/make_icon.py` |
+| 外壳（第 4 节） | `ipad/Whiteboard/`：`AppDelegate.swift`（窗口、URL scheme、回到前台），`PencilCapture.swift`（4.2、5.1），`ConnectionPlan.swift`（4.1 的每一步怎么走，用例在 `ipad/Tests/`），`ShellViewController.swift`（4.1、4.1.1、4.3、5.2、8.3），`StatusView.swift`（查找、列表、错误页面），`PageHost.swift`、`PageAddress.swift`、`KeptFile.swift`、`Originals.swift`、`PageDrawing.swift`、`OldPages.swift`、`OwnLibrary.swift`、`move.js`（第 13 节），`MacDiscovery.swift`（Bonjour 查找、更新检查），`MacAddress.swift`（地址、本机保存、版本比较），`Settings.bundle`（「重新查找 Mac」、版本号、当前 Mac），`Info.plist`；`ipad/project.yml`、`ipad/make_icon.py` |
 | 网页（第 7 节） | `input.js` 的外壳输入部分（输入来源、坐标偏差、估计属性更新、预测），`shell-fallback.js`（0.9.43 版外壳的补救逻辑），`shell.js`（握手），`recorder.js`（7.3），`perf.js`（7.4），`ui.js`（外壳中的笔具盘），`ui-settings.js`（「连接其他设备」面板中的安装页二维码、iPad 上的连接状态和「换一台 Mac」），`exporter.js`（4.1.1） |
 | Mac 端服务（第 8 节） | `whiteboard/ipadshell.py`（`/ipad`、`/ipad/version`、`/ipad/Whiteboard.ipa`），`whiteboard/routes/shell.py` 中的路由，`netinfo.BonjourService`（8.4），`runner.py`，`run.py`（`--no-bonjour`） |
 | 构建（8.1 节） | `.github/workflows/ci.yml` 的 `ipad` 和 `package` 任务；`packaging/whiteboard.spec`；`packaging/smoke_ipad.py`（检查打包后的应用能提供 IPA 和安装页） |

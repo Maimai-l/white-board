@@ -96,6 +96,12 @@ def test_ipad_shell_alone_compiles_only_the_shell():
     assert jobs(["ipad/Whiteboard/MacAddress.swift"]) == {"checks", "ipad"}
 
 
+def test_the_kernel_is_built_into_the_ipad_shell():
+    for path in ("kernel/src/host.rs", "kernel/include/whiteboard_kernel.h", "kernel/Cargo.lock"):
+        assert jobs([path]) == {"checks", "ipad"}, path
+    assert jobs(["kernel/tests/host.rs", "kernel/python/test_kernel.py"]) == {"checks"}
+
+
 def test_packaging_always_brings_the_ipad_shell():
     assert {"package", "ipad"} <= jobs(["packaging/whiteboard.spec"])
 

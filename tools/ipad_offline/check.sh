@@ -66,12 +66,13 @@ heard() { # <正则>：等外壳说这一句
 # 打开外壳跑一步，等结果；说 FAIL 就停。old：页面照升级之前那样从 Mac 载入（入口路径不是默认的，外壳就不用自带的）
 launch() { # <自带|Mac 的|刷题> <一步>
   local path='/?role=ipad' port=$port
-  case $1 in 自带) ;; 刷题) path=/; port=$((port + 5)) ;; *) path='/?role=ipad&home=1' ;; esac
+  local own=NO; [ "$1" != 自己 ] || own=YES # iPad 自己的白板库，不连 Mac
+  case $1 in 自带 | 自己) ;; 刷题) path=/; port=$((port + 5)) ;; *) path='/?role=ipad&home=1' ;; esac
   log="$out/$name-$(printf '%s' "$2" | tr -c 'a-z0-9' -)-$(date +%s).txt"; : >"$log"
   SIMCTL_CHILD_WB_STEP="$2" SIMCTL_CHILD_WB_JS="$(base64 <"$here/steps.js" | tr -d '\n')" \
     perl -e 'alarm 150; exec @ARGV' xcrun simctl launch --console-pty "$device" $id \
     -mac.host "$host" -mac.port $port -mac.source whiteboard -mac.path "$path" -shell_source whiteboard \
-    -shell_no_browse YES >"$log" 2>&1 &
+    -shell_no_browse YES -shell_own_boards $own >"$log" 2>&1 &
   app=$!
 }
 result() {
@@ -142,6 +143,17 @@ check() { # <名字>
   sleep 3 # 说完不找之后，也没有打开页面
   ! grep -qaE '^@@ ' "$log" || { say "没过：没有 Mac 却打开了页面"; exit 1; }
   kill_app; say "  不找局域网里的 Mac；没连过时不打开空页面"
+
+  # iPad 自己的白板库：没有 Mac 也能新建、改名、归类、删除。写完马上划掉、直接结束、更新外壳，都不能少
+  local own files
+  step 自己 "own 5" "自己的白板库，新建、写 5 笔、改名、归类、删除"; own=$answer; quit
+  step 自己 "ownagain $own 5" "划掉再打开"
+  files=$(cd "$(container)/Library/Application Support/Boards" && find . -type f | wc -l | tr -d ' ')
+  [ "$files" -ge 3 ] || { say "没过：白板没有存成 App 自己的文件，只有 $files 个"; exit 1; }
+  sleep 2; kill_app # 不到后台，直接结束
+  step 自己 "ownagain $own 8" "直接结束之后再打开"; quit
+  rm -rf "$(container)/Library/WebKit"; xcrun simctl install "$device" "$APP"
+  step 自己 "ownagain $own 11" "清掉网页的库、更新外壳之后"; quit
 
   start_mac
   local doc; doc=$(import_pdf)

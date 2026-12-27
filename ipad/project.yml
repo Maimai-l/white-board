@@ -35,6 +35,10 @@ targets:
       - name: 连接逻辑的用例
         script: sh "$SRCROOT/Tests/run.sh"
         basedOnDependencyAnalysis: false
+      # iPad 自己的白板库（OwnLibrary.swift）用它
+      - name: 同步内核
+        script: sh "$SRCROOT/kernel.sh" "$PLATFORM_NAME" "$TARGET_TEMP_DIR/kernel"
+        basedOnDependencyAnalysis: false
     # 白板的网页放进包里：Mac 不在也打得开（docs/ipad-shell.md 第 13 节）
     postCompileScripts:
       - name: 放入网页
@@ -45,5 +49,8 @@ targets:
         PRODUCT_NAME: Whiteboard
         PRODUCT_BUNDLE_IDENTIFIER: local.whiteboard.shell
         INFOPLIST_FILE: Whiteboard/Info.plist
+        SWIFT_OBJC_BRIDGING_HEADER: $(SRCROOT)/../kernel/include/whiteboard_kernel.h
+        LIBRARY_SEARCH_PATHS: $(TARGET_TEMP_DIR)/kernel
+        OTHER_LDFLAGS: -lwhiteboard_kernel
         GENERATE_INFOPLIST_FILE: "NO"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

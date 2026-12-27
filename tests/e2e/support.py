@@ -16,6 +16,8 @@ from pathlib import Path
 from whiteboard.config import Config
 from whiteboard.runner import ServerThread
 
+from e2e import own_library
+
 IPAD_UA = (
     "Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X) AppleWebKit/605.1.15 "
     "(KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
@@ -112,6 +114,8 @@ def start_server(tmp_path, port=None, prepare=None):
     调用方负责 ``stop()``；一般用 conftest 里的 ``server`` / ``make_server``。
     """
     config = make_config(tmp_path, port)
+    if os.environ.get("WB_E2E_OWN"):
+        own_library.install()
     if prepare is not None:
         prepare(config)
     thread = ServerThread(config, advertise=False)

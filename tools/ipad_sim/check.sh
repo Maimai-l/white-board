@@ -87,6 +87,19 @@ if [ -n "$app_new" ]; then
     grep -q "^@@ OK" "$out/$side.txt" || { echo "没走完，没法比：" >&2; tail -3 "$out/$side.txt" >&2; exit 2; }
     mkdir "$out/$side"
     for shot in "$out/$side"-*.png; do mv "$shot" "$out/$side/${shot##*/"$side"-}"; done
+    # 屏幕最下面那条横线是系统画的，过一会儿自己变淡，深浅只看截图的时刻：两版都涂掉再比
+    "$python" - "$out/$side" <<'PY'
+import sys
+from pathlib import Path
+
+from PIL import Image
+
+for path in Path(sys.argv[1]).glob("*.png"):
+    shot = Image.open(path).convert("RGB")
+    wide, high = shot.size
+    shot.paste((128, 128, 128), (wide // 3 - 2, high - 28, wide * 2 // 3 + 2, high - 12))
+    shot.save(path)
+PY
   done
   "$python" tools/compare_screens.py "$out/old" "$out/new" "$out/diff" ${claims:+"$claims"}
   exit

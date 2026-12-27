@@ -530,7 +530,7 @@ impl World {
                 let mut one = json!({"id": format!("s{}", self.ids), "tool": "pen", "color": "#000000", "w": 3.0,
                     "dev": "", "p": [x, 0.0, 1.0, x + 5.0, 5.0, 0.0]});
                 // 隔几笔来一样以后的版本才有的
-                if self.ids % 6 == 0 {
+                if self.ids.is_multiple_of(6) {
                     one["tool"] = "chart".into();
                     one["rows"] = json!([[1, null], "甲"]);
                 }

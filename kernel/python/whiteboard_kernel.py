@@ -11,9 +11,9 @@ import json
 import logging
 import os
 import sys
-from ctypes import POINTER, c_bool, c_char_p, c_int32, c_size_t, c_uint64, c_void_p
+from ctypes import POINTER, c_bool, c_char_p, c_int32, c_size_t, c_uint16, c_uint64, c_void_p
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 log = logging.getLogger(__name__)
 
@@ -67,6 +67,18 @@ def _load() -> ctypes.CDLL:
     lib.wbk_open.argtypes, lib.wbk_open.restype = [c_char_p, POINTER(_Result)], c_void_p
     lib.wbk_close.argtypes, lib.wbk_close.restype = [c_void_p], None
     lib.wbk_free.argtypes, lib.wbk_free.restype = [_Result], None
+    lib.wbk_host_open.argtypes, lib.wbk_host_open.restype = [c_char_p, c_char_p, POINTER(_Result)], c_void_p
+    lib.wbk_host_close.argtypes, lib.wbk_host_close.restype = [c_void_p], None
+    lib.wbk_host_connect.argtypes, lib.wbk_host_connect.restype = [c_void_p], c_uint64
+    for name, args in {
+        "wbk_host_gone": [c_uint64],
+        "wbk_host_receive": [c_uint64, c_char_p],
+        "wbk_host_next": [POINTER(c_uint64)],
+        "wbk_host_flush": [],
+        "wbk_host_request": [c_char_p, c_char_p, c_char_p, c_size_t, POINTER(c_uint16)],
+    }.items():
+        call = getattr(lib, name)
+        call.argtypes, call.restype = [c_void_p, *args], _Result
     return lib
 
 
@@ -258,3 +270,45 @@ class Kernel:
 
     async def export_wbz(self, board: str) -> Optional[bytes]:
         return self._call("wbk_export", _text(board))
+
+
+class Host:
+    """iPad 自己的白板库（src/host.rs）：网页的每条消息、每个请求由它回答。
+
+    :meth:`connect`、:meth:`receive`、:meth:`gone`、:meth:`flush`、:meth:`request` 之后，要发出去的用
+    :meth:`outgoing` 取。"""
+
+    def __init__(self, root: Path, about: Json):
+        problem = _Result()
+        self._handle = _lib.wbk_host_open(os.fsencode(root), _json(about), ctypes.byref(problem))
+        _take(problem)
+
+    def connect(self) -> int:
+        return _lib.wbk_host_connect(self._handle)
+
+    def gone(self, conn: int) -> None:
+        _take(_lib.wbk_host_gone(self._handle, conn))
+
+    def receive(self, conn: int, words: str) -> None:
+        _take(_lib.wbk_host_receive(self._handle, conn, _text(words)))
+
+    def outgoing(self) -> Iterator[Tuple[int, Optional[str]]]:
+        """``(给哪条连接, 说什么)``；None 是断开它。"""
+        conn = c_uint64()
+        while (words := _take(_lib.wbk_host_next(self._handle, ctypes.byref(conn)))) is not None:
+            yield conn.value, words.decode("utf-8") or None
+
+    def flush(self) -> bool:
+        return _take(_lib.wbk_host_flush(self._handle)) is not None
+
+    def request(self, method: str, path: str, body: bytes = b"") -> Tuple[int, str, bytes]:
+        """返回 ``(状态码, 类型, 内容)``。"""
+        status = c_uint16()
+        args = (_text(method), _text(path), body, len(body), ctypes.byref(status))
+        kind, _, content = (_take(_lib.wbk_host_request(self._handle, *args)) or b"").partition(b"\n")
+        return status.value, kind.decode(), content
+
+    def close(self) -> None:
+        handle, self._handle = self._handle, None
+        if handle is not None:
+            _lib.wbk_host_close(handle)
