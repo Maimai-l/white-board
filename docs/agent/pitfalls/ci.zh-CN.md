@@ -31,3 +31,5 @@
 - **`rerun-failed-jobs` 返回成功，运行却可能永远不开始**：状态是 `queued`、`run_attempt` 没有加一、没有新的 job，取消和再重跑都被拒绝（409、403）。
   几分钟后 `run_attempt` 还没变就不等了，用工作流的 `dispatches` 在同一个分支上新开一次（2026-12-27 白等了一个多小时）。
 - **截图对比里出现「昨天」「本周」**：旧的那次截图跨过了 UTC 午夜。看 `dev` 那次 e2e 的起止时间，对得上就在 PR 正文里说明，不是界面变了。
+- **测试里别用 `python -m http.server`**：它启动时反查主机名，GitHub 的 macOS 机器上几十秒都不应答。用 `socketserver.ThreadingTCPServer`，
+  并且先等到它应答再让 App 去打开（`tools/ipad_offline/check.sh`）。

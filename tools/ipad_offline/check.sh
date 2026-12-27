@@ -153,8 +153,14 @@ check() { # <名字>
 
   # 别的网页借 App 的协议找 Mac：都要被拒
   mkdir -p "$out/stranger"; cp "$here/stranger.html" "$out/paper.pdf" "$out/stranger/"
-  (cd "$out/stranger" && exec "$python" -m http.server --bind 127.0.0.1 $((port + 6))) >"$out/stranger.txt" 2>&1 &
+  # 不用 python -m http.server：它启动时要反查主机名，在 GitHub 的机器上几十秒都不应答
+  (cd "$out/stranger" && exec "$python" -c 'import http.server, socketserver, sys
+socketserver.ThreadingTCPServer.allow_reuse_address = True
+socketserver.ThreadingTCPServer(("127.0.0.1", int(sys.argv[1])), http.server.SimpleHTTPRequestHandler).serve_forever()' \
+    $((port + 6))) >"$out/stranger.txt" 2>&1 &
   other=$!
+  curl -sf --retry 40 --retry-delay 1 --retry-connrefused -m 60 "http://127.0.0.1:$((port + 6))/stranger.html" >/dev/null ||
+    { say "没过：测试用的网页没有起来"; cat "$out/stranger.txt"; exit 1; }
   step 自带 "stranger http://127.0.0.1:$((port + 6))/stranger.html?mac=$host" "打开别的网页"
   heard STRANGER; stop_other
   grep -qa '^@@ STRANGER 成了 0 样' "$log" || { say "没过：$(grep -a '^@@ STRANGER' "$log")"; exit 1; }
