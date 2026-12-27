@@ -44,6 +44,7 @@ ROUTES = [
     ("POST", "/api/doc/stage/{stage_id}", "handle_doc_stage_create", "manage"),
     ("DELETE", "/api/doc/stage/{stage_id}", "handle_doc_stage_drop", "manage"),
     # 正在用的那块白板谁都能看，别的白板要「管理白板」
+    ("GET", "/api/doc/{board_id}/original", "handle_doc_original", "manage"),
     ("GET", "/api/doc/{board_id}/text-sizes", "handle_doc_text_sizes", "manage"),
     ("GET", "/api/doc/{board_id}/{index}", "handle_doc_page", "manage"),
     ("GET", "/api/doc/{board_id}/{index}/text", "handle_doc_text_lines", "manage"),
@@ -95,6 +96,7 @@ def test_the_route_table(app):
         ("GET", "/api/doc/stage/3", "handle_doc_page"),
         ("GET", "/api/doc/stage/abc/3", "handle_doc_stage_page"),
         ("GET", "/api/doc/abc/text-sizes", "handle_doc_text_sizes"),
+        ("GET", "/api/doc/abc/original", "handle_doc_original"),
         ("GET", "/api/doc/abc/0", "handle_doc_page"),
         ("GET", "/api/doc/stage/text-sizes", "handle_doc_text_sizes"),
         ("GET", "/api/feedback/log", "handle_log"),

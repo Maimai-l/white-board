@@ -629,7 +629,7 @@ The address of the page is `wbapp://<host>/?role=ipad`, without a port, so what 
 | `/`, `/static/…`, `/inksync/…` | `pages/` in the bundle, put there at build time by `ipad/pages.sh`. |
 | `/_app/unsent` | The operations not delivered to this Mac (section 13.3). |
 | `/_app/index` | Forwarded to `/?role=ipad&home=1` on the Mac; the page reads its permissions from it (`away.js`). |
-| Everything else | Forwarded to the Mac with `URLSession`. Page images and covers (`/api/doc/…`, `/api/thumb/…`) are also stored in `Caches/mac-pages` and used when the Mac is away. |
+| Everything else | Forwarded to the Mac with `URLSession`. Page images and covers (`/api/doc/…`, `/api/thumb/…`) are also stored in `Caches/mac-pages` and used when the Mac is away; pages that are not stored are drawn from the original (section 13.6). |
 
 At `documentStart` the shell adds `window.whiteboardApp = {mac: {host, port, name}}`, which tells the page that the shell carries it (`appHost` in `app-host.js`).
 
@@ -726,13 +726,22 @@ Not moved, and left under the old address without being deleted:
 - Feedback that was not submitted (the `whiteboard-feedback` database).
 - The 1.0.x database (`whiteboard`). Pages from 1.1.0 on migrate it into `inksync:` when they first open, so it exists only if no whiteboard of version 1.1.0 or later was ever opened on this iPad.
 
-### 13.6 Limits
+### 13.6 PDFs without the Mac
+
+Every page of a document board that was opened on this iPad is sharp without the Mac, including pages that were never turned to. The shell keeps the original, not an image of each page: an original is usually a few MB, while one sharp image per page takes 1 to 2 MB.
+
+- When the shell gets any page of a document board from the Mac, it downloads `GET /api/doc/{board}/original` in the background, one at a time and at a lower priority than ink and page images (`Originals.swift`). A download that is cut off starts again the next time the board is seen.
+- Originals are stored in `Application Support/Originals/<host>/<board>`. The system does not delete them when it frees space, and they are left out of iCloud backups. They take at most 2 GB; above that, the ones seen longest ago are deleted first.
+- Without the Mac, a page image comes from `Caches/mac-pages` if it is stored there, and is otherwise drawn from the original (`PageDrawing.swift`, PDFKit). The visible area, the rotation, annotations and filled-in form fields are the same as in the Mac's image. Fonts that are not embedded are replaced by each system, so letter shapes can differ slightly.
+- The Mac app 1.3.7 and earlier has no such endpoint. Only pages whose images are stored can be seen then.
+
+### 13.7 Limits
 
 - There is one store for each Mac, by host name. If the Mac is renamed, undelivered operations are sent when it is connected under the old name again.
 - A board that was never opened on this iPad cannot be opened without the Mac.
 - Creating, renaming, deleting, importing and exporting need the Mac.
 
-### 13.7 Checks
+### 13.8 Checks
 
 `tests/e2e/test_ipad_away.py` checks the page's half with a fake shell. `tools/ipad_offline/check.sh` checks the real scheme handler, connection, file and move in the iOS simulator. The debug build has two switches for this only: the launch argument `-shell_no_browse YES` does not look for Macs on the local network, and the environment variable `WB_JS` runs a script after the page opens. Two more environment variables are for the move: `WB_STOP_MOVE` ends the app after a step, and `WB_SLOW_MOVE` makes a step return late.
 
@@ -740,7 +749,7 @@ Not moved, and left under the old address without being deleted:
 
 | Part | Location |
 |---|---|
-| Shell (section 4) | `ipad/Whiteboard/`: `AppDelegate.swift` (window, URL scheme, foreground), `PencilCapture.swift` (4.2, 5.1), `ConnectionPlan.swift` (the steps of 4.1; tests in `ipad/Tests/`), `ShellViewController.swift` (4.1, 4.1.1, 4.3, 5.2, 8.3), `StatusView.swift` (search, list, error screens), `PageHost.swift`, `PageAddress.swift`, `KeptFile.swift`, `OldPages.swift`, `move.js` (section 13), `MacDiscovery.swift` (Bonjour browsing, update check), `MacAddress.swift` (address, saved settings, version comparison), `Settings.bundle` (“重新查找 Mac”, version, current Mac), `Info.plist`; `ipad/project.yml`, `ipad/make_icon.py` |
+| Shell (section 4) | `ipad/Whiteboard/`: `AppDelegate.swift` (window, URL scheme, foreground), `PencilCapture.swift` (4.2, 5.1), `ConnectionPlan.swift` (the steps of 4.1; tests in `ipad/Tests/`), `ShellViewController.swift` (4.1, 4.1.1, 4.3, 5.2, 8.3), `StatusView.swift` (search, list, error screens), `PageHost.swift`, `PageAddress.swift`, `KeptFile.swift`, `Originals.swift`, `PageDrawing.swift`, `OldPages.swift`, `move.js` (section 13), `MacDiscovery.swift` (Bonjour browsing, update check), `MacAddress.swift` (address, saved settings, version comparison), `Settings.bundle` (“重新查找 Mac”, version, current Mac), `Info.plist`; `ipad/project.yml`, `ipad/make_icon.py` |
 | Web page (section 7) | `input.js` shell input section (input source, coordinate deviation, estimate updates, prediction), `shell-fallback.js` (fallback for 0.9.43 shells), `shell.js` (handshake), `recorder.js` (7.3), `perf.js` (7.4), `ui.js` (tool picker in the shell), `ui-settings.js` (install page QR code in the Connect iPad panel, connection status and “换一台 Mac” on the iPad), `exporter.js` (4.1.1) |
 | Mac server (section 8) | `whiteboard/ipadshell.py` (`/ipad`, `/ipad/version`, `/ipad/Whiteboard.ipa`), routes in `whiteboard/routes/shell.py`, `netinfo.BonjourService` (8.4), `runner.py`, `run.py` (`--no-bonjour`) |
 | Build (section 8.1) | `ipad` and `package` jobs in `.github/workflows/ci.yml`; `packaging/whiteboard.spec`; `packaging/smoke_ipad.py` (checks that the packaged app serves the IPA and the install page) |

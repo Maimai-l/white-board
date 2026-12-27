@@ -71,6 +71,25 @@ enum PageAddress {
         path.hasPrefix("/api/doc/") || path.hasPrefix("/api/thumb/")
     }
 
+    /// 文档板的一页：哪块白板、原件的第几页（从 0 数）、多少像素宽。
+    struct Sheet: Equatable {
+        let board: String
+        let index: Int
+        let width: Int
+    }
+
+    /// ``/api/doc/<白板>/<页码>?w=1600&v=2``。别的地址（``…/text``、``…/text-sizes``、暂存的页）是 nil。
+    static func sheet(_ path: String) -> Sheet? {
+        guard let parts = URLComponents(string: path) else { return nil }
+        let names = parts.path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        guard names.count == 5, names[0].isEmpty, names[1] == "api", names[2] == "doc", names[3] != "stage",
+              !names[3].isEmpty, names[3].allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }),
+              let index = Int(names[4]), index >= 0
+        else { return nil }
+        let width = parts.queryItems?.first { $0.name == "w" }?.value.flatMap(Int.init) ?? 1200
+        return Sheet(board: names[3], index: index, width: width)
+    }
+
     enum Move: Equatable {
         case allow
         /// 改开自带的页面
