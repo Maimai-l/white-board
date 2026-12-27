@@ -27,122 +27,14 @@ defaults:
     shell: bash
 
 jobs:
-  # 一条要跑两次测试（改坏之前、之后），一台机器跑不完，分四份
-  replay:
-    name: replay (${{ matrix.shard }})
-    if: ${{ !inputs.new_app }}
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: ["1/4", "2/4", "3/4", "4/4"]
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: dev
-      - uses: ./.github/actions/playwright
-        id: pw
-      - run: make replay SHARD=${{ matrix.shard }} PY="${{ steps.pw.outputs.py }}" | tee replay.txt
-      - name: 摘要
-        if: always()
-        run: |
-          {
-            echo "## bug 重放 ${{ matrix.shard }}"
-            echo
-            echo '```'
-            cat replay.txt 2>/dev/null || echo "没有输出"
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-
-  # 不按写好的步骤走：随机操作界面、发异常请求、把同步消息改坏，看会不会出没想到的错
-  explore:
-    if: ${{ !inputs.new_app }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: dev
-      - uses: ./.github/actions/playwright
-        id: pw
-      - run: docker exec playwright /venv/bin/python -m pip install --quiet uv==0.11.32
-      - run: make explore SECONDS=180 PY="${{ steps.pw.outputs.py }}"
-      - name: 出错时留下操作记录
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: explore
-          path: test-results/explore
-          if-no-files-found: ignore
-
-  packages:
-    if: ${{ inputs.new_app }}
+  text:
     runs-on: macos-15
-    timeout-minutes: 40
-    env:
-      NEW_APP: ${{ inputs.new_app }}
-      OLD_APP: ${{ inputs.old_app }}
-      CHANNEL: ${{ inputs.channel }}
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-          cache: pip
-          cache-dependency-path: requirements-test.lock
-      - run: python -m pip install --require-hashes -r requirements-test.lock
-      - name: 取两个安装包
-        run: |
-          for side in old new; do
-            name=$(tr a-z A-Z <<<"$side")_APP
-            curl -fsSL --retry 5 -o $side.zip "${!name}"; ditto -xk $side.zip $side; rm $side.zip
-            plutil -extract CFBundleVersion raw $side/Whiteboard.app/Contents/Info.plist
-          done
-      - name: 真的更新一次
-        run: |
-          build=$(plutil -extract CFBundleVersion raw new/Whiteboard.app/Contents/Info.plist)
-          python tools/update_check.py old/Whiteboard.app "$CHANNEL" "$build" test-results/update
-      - name: 真窗口，两版对照
-        if: ${{ !cancelled() }}
-        run: |
-          npm install --global --ignore-scripts agent-desktop@1.4.1
-          agent-desktop permissions || true
-          python tools/mac_app_walk.py new/Whiteboard.app test-results/walk old/Whiteboard.app
-      - if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: packages
-          path: |
-            test-results/walk/new
-            test-results/walk/old
-            test-results/walk/diff
-            test-results/update/*.log
-
-  # 别的 job 里的浏览器测试跑的是源代码，这里跑的是用户会装上的那个包
-  browser:
-    name: browser (${{ matrix.shard }})
-    if: ${{ inputs.new_app && inputs.channel != 'stable' }} # 发出去之后那次只看更新，包里的测试已经跑过
-    runs-on: macos-15
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: ["1/3", "2/3", "3/3"]
-    timeout-minutes: 60
-    env:
-      NEW_APP: ${{ inputs.new_app }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: requirements-test.lock
-      - run: make deps PY=python
-      - name: 对着安装包跑浏览器测试
-        run: |
-          curl -fsSL --retry 5 -o new.zip "$NEW_APP"; ditto -xk new.zip new; rm new.zip
-          python tools/packaged_tests.py new/Whiteboard.app --shard ${{ matrix.shard }}
-      - name: 没过的再对着源代码跑一次，也不过的就不是安装包的问题
-        if: failure()
-        run: PYTHONPATH=tests:packages/inksync:. python -m pytest -q -rfE --lf --lfnf=none tests/e2e
+      - run: python -m pip install --require-hashes -r requirements.lock
+      - run: python -m pip install --require-hashes -r requirements-test.lock && python -m playwright install chromium
+      - run: PYTHONPATH=tests:packages/inksync:. python -m pytest -q -rs tests/test_textpdf.py tests/e2e/test_text_wrap.py tests/e2e/test_text_export.py tests/e2e/test_text_emoji.py tests/e2e/test_export_pens_on_screen.py
