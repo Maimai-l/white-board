@@ -152,6 +152,8 @@ check() { # <名字>
   mkdir -p "$out/stranger"; cp "$here/stranger.html" "$out/paper.pdf" "$out/stranger/"
   (cd "$out/stranger" && exec "$python" -m http.server --bind 127.0.0.1 $((port + 6))) >"$out/stranger.txt" 2>&1 &
   other=$!
+  # 起得慢（它先查这台机器的名字，GitHub 的机器上要好几秒）：能答了再让外壳打开
+  for _ in $(seq 1 240); do curl -sf -o /dev/null -m 2 "http://127.0.0.1:$((port + 6))/stranger.html" && break; sleep .25; done
   step 自带 "stranger http://127.0.0.1:$((port + 6))/stranger.html?mac=$host" "打开别的网页"
   heard STRANGER; stop_other
   grep -qa '^@@ STRANGER 成了 0 样' "$log" || { say "没过：$(grep -a '^@@ STRANGER' "$log")"; exit 1; }

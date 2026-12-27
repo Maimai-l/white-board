@@ -90,7 +90,8 @@ if [ -n "$app_new" ]; then
   "$python" tools/compare_screens.py "$out/old" "$out/new" "$out/diff" ${claims:+"$claims"}
   exit
 fi
-new=$(device wb-new iPad-Air-11-inch-M2 '^iOS')
+# iPadOS 18 的状态栏和 15 一样高；26 的高 8 点，每个界面都会差这 8 点
+new=$(device wb-new iPad-Air-11-inch-M2 '^iOS 18')
 serve "$python" run.py
 run old "$old"; run new "$new"
 "$python" "$here/sheet.py" "$out"

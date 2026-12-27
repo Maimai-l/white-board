@@ -17,6 +17,10 @@ on:
       system:
         description: 用哪个系统（new 或 old）
         default: old
+      new_app:
+        description: 候选版 Mac 应用 .zip 的地址（只有 old 用）：和上一个正式版比 iPad 界面
+      old_app:
+        description: 上一个正式版 .zip 的地址
 
 concurrency:
   group: ipad-offline-${{ github.ref }}-${{ inputs.system || 'new' }}
@@ -100,7 +104,19 @@ jobs:
         run: |
           python -c 'import sys; sys.path.insert(0, "tests"); from fixtures.paper_pdf import paper_pdf
           open(sys.argv[1], "wb").write(paper_pdf(3))' "$RUNNER_TEMP/paper.pdf"
-          bash tools/ipad_sim/check.sh "$RUNNER_TEMP/paper.pdf" python
+          bash tools/ipad_sim/check.sh "$RUNNER_TEMP/paper.pdf" python || failed=1
+          mv test-results/ipad-sim "$RUNNER_TEMP/tour"; exit ${failed:-0}
+      - name: 主要界面，两版安装包对照
+        if: ${{ !cancelled() && inputs.new_app }}
+        env:
+          NEW_APP: ${{ inputs.new_app }}
+          OLD_APP: ${{ inputs.old_app }}
+        run: |
+          for side in old new; do
+            name=$(tr a-z A-Z <<<"$side")_APP
+            curl -fsSL --retry 5 -o $side.zip "${!name}"; ditto -xk $side.zip "$RUNNER_TEMP/$side"; rm $side.zip
+          done
+          bash tools/ipad_sim/check.sh "$RUNNER_TEMP/paper.pdf" python "$RUNNER_TEMP/new/Whiteboard.app" "$RUNNER_TEMP/old/Whiteboard.app"
       - name: 离线
         if: ${{ !cancelled() }}
         run: DEVICES=wb-old PYTHON=python bash tools/ipad_offline/check.sh "$RUNNER_TEMP/offline"
@@ -109,7 +125,11 @@ jobs:
         with:
           name: ipad-old-system
           path: |
+            ${{ runner.temp }}/tour/*.txt
+            ${{ runner.temp }}/tour/*.png
             test-results/ipad-sim/*.txt
-            test-results/ipad-sim/*.png
+            test-results/ipad-sim/old
+            test-results/ipad-sim/new
+            test-results/ipad-sim/diff
             ${{ runner.temp }}/offline/*.txt
             ${{ runner.temp }}/offline/*.png
