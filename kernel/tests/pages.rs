@@ -260,6 +260,21 @@ fn recolouring_does_not_count_as_moving() {
     }
 }
 
+/// 写在最后一页下面的，后来在那里加了一页：只改颜色不算挪到新的那页上，别人先挪的还算数。
+#[test]
+fn recolouring_ink_that_a_new_page_now_covers_does_not_count_as_moving() {
+    let (mut a, mut b) = pair();
+    a.did(add(&[at("low", 2.0 * STEP + 100.0)]));
+    turn(&mut a, "insert-after", 1).unwrap();
+    sync(&mut a, &mut b);
+    b.did(update(&[at("low", 300.0)]));
+    a.now = b.now + 1000;
+    a.did(update(&[with(a.shown("low").unwrap(), json!({"color": "#ff0000"}))]));
+    sync(&mut a, &mut b);
+    let low = a.shown("low").unwrap();
+    assert!(low["color"] == "#ff0000" && near(top(&a, "low"), 300.0), "{low}");
+}
+
 #[test]
 fn a_file_with_added_pages_goes_out_and_comes_back_the_same() {
     let (mut a, _) = pair();
