@@ -117,7 +117,7 @@ fn read(blob: &[u8]) -> usize {
     let board = disk::read(blob, "e".into()).unwrap().0;
     let points = |item: &&Arc<Item>| match &item.body {
         Body::Ink(ink) => points::decode(&ink.shape.value.points).unwrap().len(),
-        Body::Text(_) | Body::Page(_) => 0,
+        _ => 0,
     };
     board.shown().iter().map(points).sum()
 }

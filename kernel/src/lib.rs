@@ -9,6 +9,7 @@ pub mod kernel;
 pub mod meta;
 pub mod pages;
 pub mod points;
+pub mod things;
 pub mod wbz;
 pub mod wire;
 pub mod words;

@@ -54,7 +54,11 @@ MUTATIONS = {
     ),
     "一直接着写不整理": ("src/disk.rs", "self.length - self.base > self.base.max(ROOM)", "false"),
     "库顺手清掉空了的粗体标记": ("src/words/doc.rs", "cleanup_formatting = false", "cleanup_formatting = true"),
-    "合进来的分组不告诉网页": ("src/board.rs", "                        tags.push(Tag::of(&after));\n", ""),
+    "合进来的分组不告诉网页": (
+        "src/board.rs",
+        "tags.push(Tag::of(&after));",
+        "tags.extend(Some(Tag::of(&after)).filter(|_| false));",
+    ),
     "撤销删除带回旧的分组": (
         "src/item.rs",
         "        let mut changed = self.color.set(at, draft.color)",
@@ -127,7 +131,7 @@ MUTATIONS = {
     "擦完最后一笔页又没了": (
         "src/board.rs",
         "            page.revive(at);\n",
-        "            page.set_marks(at, None, None);\n",
+        "            let _ = (&page, at);\n",
     ),
     "插在同一页后面的先插的在前": (
         "src/pages.rs",
@@ -149,17 +153,54 @@ MUTATIONS = {
         "                        slide(&mut chains, (-x, -y));",
         "                        slide(&mut chains, (x * 0, y * 0));",
     ),
+    "旧页面挪过以后不认识的字段没了": (
+        "src/board.rs",
+        "completed(raw, known.as_ref(), back)",
+        "completed(raw, None, back)",
+    ),
+    "图片的位置和裁剪当成一样": (
+        "src/item.rs",
+        "mine.corner.join(&theirs.corner) | mine.rest.join(&theirs.rest),",
+        "{\n                if theirs.corner.at > mine.corner.at || theirs.rest.at > mine.rest.at {\n"
+        "                    *mine = theirs.clone();\n                }\n                true\n            }",
+    ),
+    "不认识的种类自己的遮罩不跟着页挪": (
+        "src/things.rs",
+        "    slide(&mut chains, shift);\n",
+        "    slide(&mut chains, (0, 0));\n",
+    ),
+    "半个表情让整批操作作废": (
+        "src/things.rs",
+        "        Cow::Owned(fixed) => serde_json::from_str(&fixed),",
+        "        Cow::Owned(_) => Err(exc),",
+    ),
+    "文件头里少写后来几段有的改动": (
+        "src/disk.rs",
+        '        out.have.join(&Have::parse(&part.head["have"])?);',
+        '        out.have = Have::parse(&part.head["have"])?;',
+    ),
+    "对方什么都不缺也读内容": (
+        "src/kernel.rs",
+        "(!theirs.includes(have)).then(",
+        "(!theirs.includes(have) || true).then(",
+    ),
+    "行距不合并": (
+        "src/item.rs",
+        "mine.spacing.join(&theirs.spacing)",
+        "false",
+    ),
 }
 
 
 def failing(copy: Path) -> list:
-    """改坏之后失败的测试。编译不过也算抓不住：那说明改法过时了。"""
+    """改坏之后失败的测试。编译不过也算抓不住：那说明改法过时了。后面的照样跑。"""
     target = os.environ.get("CARGO_TARGET_DIR", copy.parent / "target")
     env = {**os.environ, "CARGO_TARGET_DIR": f"{target}-mutations"}
     command = ["cargo", "test", "-j2", "--no-fail-fast", "--tests"]
     done = subprocess.run(command, cwd=copy, env=env, capture_output=True, text=True)
     if "test result" not in done.stdout:
-        sys.exit(f"编译不过：\n{done.stderr[-3000:]}")
+        print(f"编译不过，改法过时了：\n{done.stderr[-3000:]}")
+        return []
     lines = done.stdout.splitlines()
     return [line.split()[1] for line in lines if line.startswith("test ") and line.endswith("FAILED")]
 

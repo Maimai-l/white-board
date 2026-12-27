@@ -56,12 +56,12 @@ fn add(kernel: &Kernel, board: &str, one: Value) {
 
 fn sync(a: &Kernel, b: &Kernel) {
     for (from, to) in [(a, b), (b, a)] {
-        for blob in from.changes_for(&to.have().unwrap()).unwrap() {
+        for blob in from.changes_for(&to.have()).unwrap() {
             to.merge(&blob).unwrap();
         }
     }
-    assert!(a.changes_for(&b.have().unwrap()).unwrap().is_empty());
-    assert!(b.changes_for(&a.have().unwrap()).unwrap().is_empty());
+    assert!(a.changes_for(&b.have()).unwrap().is_empty());
+    assert!(b.changes_for(&a.have()).unwrap().is_empty());
     assert_eq!(a.boards(), b.boards());
 }
 
@@ -389,7 +389,7 @@ fn a_file_with_one_unreadable_stroke_is_refused_whole() {
     let kernel = open(&dir);
     for (blob, why) in [
         (json!({"v": 3, "meta": {}, "strokes": [{"id": "s", "tool": "pen", "p": "AAAA"}]}), "第 1 笔"),
-        (json!({"v": 4, "meta": {}, "strokes": []}), "更新的版本"),
+        (json!({"v": 5, "meta": {}, "strokes": []}), "更新的版本"),
     ] {
         let mut packer = flate2::write::ZlibEncoder::new(Vec::new(), Default::default());
         packer.write_all(blob.to_string().as_bytes()).unwrap();
@@ -398,4 +398,47 @@ fn a_file_with_one_unreadable_stroke_is_refused_whole() {
     }
     assert!(kernel.import_wbz("b", b"not a file").is_err());
     assert!(kernel.snapshot("b").is_none());
+}
+
+/// 弄坏开头那段的内容，头还是好的：只看文件头的话不会发现，一读内容就会。
+fn spoil_contents(dir: &Dir, id: &str) {
+    let mut blob = fs::read(dir.file(id)).unwrap();
+    let second = blob.windows(4).rposition(|four| four == b"WBP1").unwrap();
+    blob[second - 1] ^= 1;
+    fs::write(dir.file(id), blob).unwrap();
+}
+
+#[test]
+fn boards_nobody_needs_are_not_read_to_compare_two_libraries() {
+    let (left, right) = (Dir::new("left"), Dir::new("right"));
+    let (a, b) = (open(&left), open(&right));
+    for id in ["same", "changed", "gone"] {
+        a.open_board(id, Some(&json!({"name": id}))).unwrap();
+        add(&a, id, pen("s"));
+        a.flush();
+        // 接在文件后面的几段也要算进去
+        add(&a, id, text("t", id));
+        a.flush();
+    }
+    a.delete("gone");
+    a.flush();
+    sync(&a, &b);
+    b.flush();
+    add(&a, "changed", pen("more"));
+    a.flush();
+    let known = (a.have(), b.have());
+    drop((a, b));
+
+    // 没有改动的那块读一读就会发现坏了：没有发现，就是没有读
+    spoil_contents(&left, "same");
+    spoil_contents(&left, "gone");
+    let (a, b) = (open(&left), open(&right));
+    assert_eq!((a.have(), b.have()), known);
+    assert!(b.changes_for(&a.have()).unwrap().is_empty());
+    let blobs = a.changes_for(&b.have()).unwrap();
+    assert_eq!(blobs.len(), 1);
+    b.merge(&blobs[0]).unwrap();
+    assert_eq!(count(&b, "changed"), 3);
+    assert_eq!(a.boards().as_object().unwrap().len(), 2);
+    assert!(a.snapshot("same").unwrap().contains("corrupt"));
 }

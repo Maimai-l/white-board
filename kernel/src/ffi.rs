@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 
 use crate::board::Receipt;
 use crate::kernel::{Event, Kernel};
+use crate::things::parse_json;
 
 /// 做到了，`data` 是结果
 const OK: i32 = 0;
@@ -72,7 +73,7 @@ unsafe fn slice<'a>(at: *const u8, len: usize) -> &'a [u8] {
 }
 
 fn parse(text: &str) -> Result<Value, String> {
-    serde_json::from_str(text).map_err(|exc| format!("不是合法的 JSON：{exc}"))
+    parse_json(text).map_err(|exc| format!("不是合法的 JSON：{exc}"))
 }
 
 /// 操作本来就是一段 JSON，原样放进去，不解开再写一遍。
@@ -290,7 +291,7 @@ pub unsafe extern "C" fn wbk_events(kernel: &Kernel) -> WbkResult {
 /// 同 `wbk_open_board`。
 #[no_mangle]
 pub unsafe extern "C" fn wbk_have(kernel: &Kernel) -> WbkResult {
-    guard(|| kernel.have().map(Some))
+    guard(|| Ok(Some(kernel.have())))
 }
 
 /// 对方缺的，`have` 是对方的 `wbk_have`。什么都不缺时没有结果。整段交给对方的 `wbk_merge`。

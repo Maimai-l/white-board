@@ -10,6 +10,7 @@ use crate::clock::{Clock, Have, Num, Stamp};
 use crate::item::{is_id, mask, slide, Body, Draft, Item, PageBody, Tag, Wire};
 use crate::meta::Meta;
 use crate::pages::{self, Added, Layout};
+use crate::things::{completed, slid, Rest};
 use crate::wire::Changes;
 
 /// 给断线的网页补发用的历史：最多这么多条、这么多字节，再旧的让它重取整块
@@ -78,6 +79,8 @@ pub struct Board {
     by_time: HashMap<u64, BTreeSet<(u64, Box<str>)>>,
     /// 上次存盘以来动过的
     unsaved: Unsaved,
+    /// 盘上的文件里写着有的
+    stored: Have,
     have: Have,
     /// 文档板每一页在哪里；别的板没有
     layout: Option<Layout>,
@@ -129,6 +132,7 @@ impl Board {
             items: HashMap::new(),
             by_time: HashMap::new(),
             unsaved: Unsaved::default(),
+            stored: Have::default(),
             layout: None,
             next_n: 0,
             history: VecDeque::new(),
@@ -227,6 +231,7 @@ impl Board {
         }
         board.arrange();
         board.unsaved = Unsaved::default();
+        board.stored = board.have.clone();
         Some(board)
     }
 
@@ -240,12 +245,13 @@ impl Board {
             self.meta = meta;
         }
         self.meta.updated = changes.updated;
-        self.have = changes.to;
+        self.have.join(&changes.to);
         for item in changes.items {
             self.keep(item);
         }
         self.arrange();
         self.unsaved = Unsaved::default();
+        self.stored = self.have.clone();
         Some(())
     }
 
@@ -257,7 +263,7 @@ impl Board {
         let changes = Changes {
             board: self.id.clone(),
             from: Have::default(),
-            to: self.have.clone(),
+            to: self.have.since(&std::mem::replace(&mut self.stored, self.have.clone())),
             updated: self.meta.updated,
             meta: unsaved.meta.then(|| self.meta.clone()),
             items,
@@ -402,11 +408,25 @@ impl Board {
         }
     }
 
+    /// 校验收到的一笔。旧页面不认识的种类，缺的字段照现在这份补。
+    fn received(&self, raw: &Value, back: bool) -> Option<Draft> {
+        let known = raw.get("id").and_then(Value::as_str).and_then(|id| self.items.get(id));
+        let known = known.and_then(|item| match &item.body {
+            Body::Thing(thing) => {
+                let rest = thing.rest.value.clone();
+                Some(Rest { own: slid(&rest.own, self.shift(item)).into(), ..rest })
+            }
+            _ => None,
+        });
+        let whole = completed(raw, known.as_ref(), back)?;
+        Draft::parse(&whole, false)
+    }
+
     fn perform(&mut self, op: &Value, before: &Value, at: Stamp, now: f64) -> Result<Option<Arc<str>>, &'static str> {
         const INVALID: &str = "invalid";
         let list = |key: &str| op.get(key).and_then(Value::as_array).ok_or(INVALID);
-        let drafts = || {
-            let drafts = list("strokes")?.iter().map(|raw| Draft::parse(raw, false)).collect::<Option<Vec<_>>>();
+        let drafts = |back: bool| {
+            let drafts = list("strokes")?.iter().map(|raw| self.received(raw, back)).collect::<Option<Vec<_>>>();
             let page = |draft: &Draft| self.items.get(&draft.id).is_some_and(|item| item.is_page());
             drafts.filter(|drafts| !drafts.is_empty() && !drafts.iter().any(page)).ok_or(INVALID)
         };
@@ -419,14 +439,14 @@ impl Board {
                 .or_else(|| board.items.get(id).filter(|item| !item.is_page()).map(|item| (**item).clone()))
         };
         let seen = |id: &str| {
-            before.get(id).filter(|raw| !raw.is_null()).and_then(|raw| Draft::parse(raw, false)).map(Draft::unmarked)
+            before.get(id).filter(|raw| !raw.is_null()).and_then(|raw| self.received(raw, false)).map(Draft::unmarked)
         };
         let kind = op.get("op").and_then(Value::as_str).ok_or(INVALID)?;
         match kind {
             "add" | "restore" => {
                 let keep_order = kind == "restore";
                 let mut next = self.next_n;
-                for draft in drafts()? {
+                for draft in drafts(keep_order)? {
                     let wanted = draft.n.filter(|_| keep_order);
                     let old = current(self, &staged, &draft.id);
                     let like = old.as_ref().and_then(Item::draft);
@@ -455,7 +475,7 @@ impl Board {
             "update" | "splice" => {
                 let mut back = Staged::new();
                 if kind == "update" {
-                    for mut draft in drafts()?.into_iter().map(Draft::unmarked) {
+                    for mut draft in drafts(false)?.into_iter().map(Draft::unmarked) {
                         let Some(mut item) = current(self, &staged, &draft.id) else { continue };
                         let shown = item.draft().ok_or(INVALID)?;
                         let before = seen(&draft.id).filter(|before| *before != draft);

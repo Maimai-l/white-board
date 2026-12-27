@@ -201,3 +201,64 @@ def test_pages_are_laid_out_as_the_app_does(tmp_path):
         await kernel.close()
 
     run(scenario())
+
+
+def test_the_same_things_are_taken_in_as_by_the_app(tmp_path):
+    """图片、不认识的种类、行距，随便凑：应用收的内核也收，留下的一样；应用不收的内核也不收。"""
+    from inksync import models
+    from whiteboard import contentkinds  # noqa: F401  登记图片
+
+    rng = random.Random(11)
+    fields = {
+        "tool": ["image", "image", "image", "chart", "text", "坏名字"],
+        "color": ["#112233", "红", None],
+        "w": [1, 2.5, 500, "宽", None],
+        "src": ["ab" * 20, "AB" * 20, "ab" * 19, 5],
+        "size": [[200, 100], [200, 100], [100, 200], [0, 100], [60000, 1], [20000, 20000], [200.0, 100], "大"],
+        "crop": [[0, 0, 0, 0], [100, 0, 0, 0], [50, 0.5, 50, 0.5], [199.5, 0, 0, 0], [-1, 0, 0, 0], [0, 0, 0], None],
+        "rot": [0, 1, 2, 3, 4, -1, True, 1.0, None],
+        "p": [
+            *([0, 0, 0, 200, 100, 0], [0, 0, 0, 100, 100, 0], [10, 10, 0, 60, 110, 0], [5, 5, 0, 5.25, 5.25, 0]),
+            *([0, 0, 0, 200, 100, 0], [200, 100, 0, 0, 0, 0], [0, 0, 1], [0, 0, 1, 1e16, 0, 1], [0, "一", 0]),
+        ],
+        "x": ["字", "半个\ud83d表情", 5],
+        "fs": [18, 0.1, "大"],
+        "lh": [30, 1, 0.9, 20000, 20001, True, None],
+        "rows": [[1, {"甲": None}], [], False, "\ude00"],
+        "m": [[], [[5, 0, 0, 9, 9]]],  # 笔迹带着坏遮罩时，应用只丢遮罩，内核整笔不收
+        "cut": [0, 2, 9],
+        "_box": [[1, 2]],
+        "grp": ["g1", "有空格 的", None],
+        "lock": [1, 0, True],
+    }
+
+    def pick(values):  # 每一项的第一个都合格，多挑它，不然几乎没有一张图片合格
+        return values[0] if rng.random() < 0.6 else rng.choice(values)
+
+    needed = {"image": ("src", "size", "p"), "text": ("x", "p")}
+    counts = {}
+
+    async def scenario():
+        kernel = Kernel(tmp_path)
+        await kernel.open("b", {})
+        for index in range(4000):
+            raw = {"id": f"s{index}", "tool": rng.choice(fields["tool"]), "p": pick(fields["p"])}
+            for key, values in fields.items():
+                if key not in raw and (key in needed.get(raw["tool"], ()) or rng.random() < 0.25):
+                    raw[key] = pick(values)
+            wanted = models.incoming_stroke(raw)
+            done = await kernel.apply("b", raw["id"], {"op": "add", "strokes": [raw]})
+            assert (done["status"] == "applied") == (wanted is not None), (raw, wanted, done)
+            kind = (raw["tool"], wanted is not None)
+            counts[kind] = counts.get(kind, 0) + 1
+            if wanted is None:
+                continue
+            found = done["op"]["strokes"][0]
+            assert found.pop("n") >= 0
+            wanted.pop("n", None)
+            assert found.pop("p") == pytest.approx(wanted.pop("p"), abs=0.07), raw  # 内核收下时就取整到 1/8
+            assert found == wanted, raw
+        assert len(counts) > 6 and min(counts.values()) > 50, counts
+        await kernel.close()
+
+    run(scenario())

@@ -12,6 +12,7 @@ use crate::clock::{Dots, Have, Num, Reg, Stamp, MAX_TIME};
 use crate::item::{is_id, Body, Breaks, Corner, Ink, Item, Mask, PageBody, Shape, TextBox};
 use crate::meta::Meta;
 use crate::points::{decode, get, get_signed, put, put_signed};
+use crate::things::{Rest, Thing};
 use crate::words::Words;
 
 const MAGIC: &[u8; 4] = b"WBC1";
@@ -158,6 +159,9 @@ impl Writer {
                 put_signed(&mut self.out, text.size.value.1);
                 self.stamp(text.font.at);
                 self.float(text.font.value);
+                self.stamp(text.spacing.at);
+                self.number(text.spacing.value.is_some().into());
+                text.spacing.value.iter().for_each(|one| self.float(*one));
                 self.stamp(text.auto.at);
                 self.number(text.auto.value.into());
                 self.stamp(text.breaks.at);
@@ -167,6 +171,19 @@ impl Writer {
                 self.bytes(&text.words.blob);
                 self.bytes(text.words.plain.as_bytes());
                 self.numbers(&text.words.bold);
+            }
+            Body::Thing(thing) => {
+                self.number(4);
+                let (corner, rest) = (&thing.corner.value, &thing.rest.value);
+                self.stamp(thing.corner.at);
+                self.bytes(corner.page.as_bytes());
+                put_signed(&mut self.out, corner.x);
+                put_signed(&mut self.out, corner.y);
+                self.stamp(thing.rest.at);
+                self.bytes(rest.tool.as_bytes());
+                self.bytes(&rest.points);
+                self.float(rest.width);
+                self.bytes(rest.own.as_bytes());
             }
             Body::Page(page) => {
                 self.number(3);
@@ -356,7 +373,16 @@ impl<'a> Reader<'a> {
                 let (at, after) = (self.stamp()?, self.text()?.into());
                 Body::Page(Reg::new(at, PageBody { after, width: self.float()?, height: self.float()? }))
             }
-            masked => Body::Ink(self.ink(masked == 1)?),
+            4 => {
+                let (corner, at) = (self.corner()?, self.stamp()?);
+                let (tool, points, width, own) = (self.text()?.into(), self.bytes()?, self.float()?, self.text()?);
+                decode(points)?;
+                serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(own).ok()?;
+                let rest = Rest { tool, points: points.into(), width, own: own.into() };
+                Body::Thing(Box::new(Thing { corner, rest: Reg::new(at, rest) }))
+            }
+            masked @ 0..=1 => Body::Ink(self.ink(masked == 1)?),
+            _ => return None,
         };
         Some(Item { id, log, edits, seen, n, dev, color, group, lock, body })
     }
@@ -391,6 +417,7 @@ impl<'a> Reader<'a> {
             corner: self.corner()?,
             size: self.pair()?,
             font: Reg::new(self.stamp()?, self.float()?),
+            spacing: Reg::new(self.stamp()?, if self.number()? == 1 { Some(self.float()?) } else { None }),
             auto: Reg::new(self.stamp()?, self.number()? == 1),
             breaks: Reg::new(self.stamp()?, Breaks { of: u64::from_le_bytes(*self.array()?), at: self.numbers()? }),
             words: Words {

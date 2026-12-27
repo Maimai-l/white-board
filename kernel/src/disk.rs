@@ -15,6 +15,7 @@ use std::path::Path;
 use serde_json::{json, Value};
 
 use crate::board::{Board, Cids, Segment};
+use crate::clock::Have;
 use crate::wire::{crc, unpack, Reader, Writer};
 
 const MAGIC: &[u8; 4] = b"WBK1";
@@ -66,7 +67,7 @@ fn pack<'a>(cids: impl ExactSizeIterator<Item = &'a Box<str>>, write: impl FnOnc
 
 /// 整块写成一个文件。
 pub fn whole(board: &Board) -> (Vec<u8>, Place) {
-    let head = json!({"meta": board.shown_meta(), "alive": board.alive()});
+    let head = json!({"meta": board.shown_meta(), "alive": board.alive(), "have": board.have().json()});
     let body = pack(board.cids.iter(), |writer| writer.changes(&board.changes(&Default::default())), 6);
     let blob = [&MAGIC[..], &[VERSION], &seal(&head, &body)].concat();
     let length = blob.len() as u64;
@@ -76,7 +77,7 @@ pub fn whole(board: &Board) -> (Vec<u8>, Place) {
 /// 动过的写成一段，接在文件后面。
 pub fn part(segment: &Segment) -> Vec<u8> {
     let changes = &segment.changes;
-    let mut head = json!({"alive": segment.alive, "updated": changes.updated.0});
+    let mut head = json!({"alive": segment.alive, "updated": changes.updated.0, "have": changes.to.json()});
     if let Some(meta) = &segment.meta {
         head["meta"] = meta.clone();
     }
@@ -175,16 +176,26 @@ fn any_part(file: &mut (impl Read + Seek), at: u64, length: u64) -> io::Result<b
     Ok(false)
 }
 
-/// 列白板时要的：`{"meta", "alive"}`。只读每一段的头。
-pub fn listing(path: &Path) -> Result<Value, Value> {
-    let mut file = File::open(path).map_err(|exc| unreadable(&exc))?;
-    let mut out = Value::Null;
-    walk(&mut file, false, |part| {
-        if out.is_null() || !part.head["meta"].is_null() {
-            out = part.head;
+/// 没打开的白板，列出来和同步时要的。
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Listing {
+    pub meta: Value,
+    /// 假的是删掉的
+    pub alive: bool,
+    /// 有了哪些改动
+    pub have: Have,
+}
+
+/// 只读每一段的头。
+pub fn listing(file: &mut (impl Read + Seek)) -> Result<Listing, Value> {
+    let mut out = Listing::default();
+    walk(file, false, |mut part| {
+        out.alive = part.head["alive"].as_bool()?;
+        out.have.join(&Have::parse(&part.head["have"])?);
+        if part.head["meta"].is_object() {
+            out.meta = part.head["meta"].take();
         } else {
-            out["alive"] = part.head["alive"].clone();
-            out["meta"]["updated"] = part.head["updated"].clone();
+            out.meta.as_object_mut()?.insert("updated".into(), part.head["updated"].take());
         }
         Some(())
     })?;

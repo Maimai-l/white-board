@@ -5,6 +5,7 @@
 
 use std::collections::BTreeSet;
 
+use serde_json::{json, Value};
 use smallvec::SmallVec;
 
 /// 时间里低 16 位是同一毫秒内的计数。
@@ -100,6 +101,45 @@ impl Have {
 
     fn has(&self, id: &str, at: &Stamp) -> bool {
         self.upto.get(at.replica) >= at.time || (!self.loose.is_empty() && self.loose.contains(&(id.into(), *at)))
+    }
+
+    /// `other` 见过的这里都见过：对方是 `other` 时，这边什么都不缺。
+    pub fn includes(&self, other: &Have) -> bool {
+        self.upto.covers(&other.upto) && other.loose.iter().all(|(id, at)| self.has(id, at))
+    }
+
+    /// 比 `old` 多出来的，和 `old` 合在一起就是现在这份。
+    pub fn since(&self, old: &Have) -> Have {
+        let mut upto = Dots::default();
+        for at in self.upto.iter().filter(|at| old.upto.get(at.replica) < at.time) {
+            upto.raise(*at);
+        }
+        Have { upto, loose: self.loose.difference(&old.loose).cloned().collect() }
+    }
+
+    /// 写进文件头的样子。
+    pub fn json(&self) -> Value {
+        let upto: Vec<_> = self.upto.iter().map(|at| (at.replica, at.time)).collect();
+        let loose: Vec<_> = self.loose.iter().map(|(id, at)| (&**id, at.replica, at.time)).collect();
+        json!([upto, loose])
+    }
+
+    pub fn parse(raw: &Value) -> Option<Have> {
+        let [upto, loose] = raw.as_array()?.as_slice() else { return None };
+        let stamp = |replica: &Value, time: &Value| {
+            let time = time.as_u64().filter(|time| *time <= MAX_TIME)?;
+            Some(Stamp { time, replica: replica.as_u64()? })
+        };
+        let mut have = Have::default();
+        for one in upto.as_array()? {
+            let [replica, time] = one.as_array()?.as_slice() else { return None };
+            have.upto.raise(stamp(replica, time)?);
+        }
+        for one in loose.as_array()? {
+            let [id, replica, time] = one.as_array()?.as_slice() else { return None };
+            have.loose.insert((id.as_str()?.into(), stamp(replica, time)?));
+        }
+        Some(have)
     }
 
     /// 这样东西上的这些改动都见过了。

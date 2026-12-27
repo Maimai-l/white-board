@@ -14,10 +14,11 @@ use serde_json::Value;
 use crate::clock::{Dots, Num, Reg, Stamp};
 use crate::pages::Layout;
 use crate::points;
+use crate::things::{self, DraftThing, Thing};
 use crate::words::{self, fingerprint, Words};
 
 pub const TOOLS: [&str; 3] = ["pen", "marker", "highlighter"];
-const TEXT: &str = "text";
+pub const TEXT: &str = "text";
 const MAX_POINTS: usize = 20_000;
 /// 页面里打到 20000 个字为止，几台合起来可以更长：不能为了上限丢字（docs/protocol.zh-CN.md「合并文字框」）
 const MAX_TEXT: usize = 200_000;
@@ -83,6 +84,8 @@ pub struct TextBox {
     pub corner: Reg<Corner>,
     pub size: Reg<(i64, i64)>,
     pub font: Reg<Num>,
+    /// 行距，没有就按字号
+    pub spacing: Reg<Option<Num>>,
     pub auto: Reg<bool>,
     pub breaks: Reg<Breaks>,
     pub words: Words,
@@ -92,6 +95,8 @@ pub struct TextBox {
 pub enum Body {
     Ink(Ink),
     Text(Box<TextBox>),
+    /// 图片，和以后的版本才有的种类
+    Thing(Box<Thing>),
     Page(Reg<PageBody>),
 }
 
@@ -143,6 +148,7 @@ pub struct Draft {
 enum DraftBody {
     Ink { tool: u8, shape: Shape, chains: Chains },
     Text(Box<DraftText>),
+    Thing(Box<DraftThing>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -150,6 +156,7 @@ struct DraftText {
     corner: Corner,
     size: (i64, i64),
     font: Num,
+    spacing: Option<Num>,
     auto: bool,
     breaks: Vec<u32>,
     plain: String,
@@ -298,6 +305,8 @@ impl Draft {
         };
         let body = if tool == TEXT {
             Self::text(raw, &encoded)?
+        } else if let Some(thing) = DraftThing::parse(raw, &encoded, lenient) {
+            DraftBody::Thing(Box::new(thing?))
         } else {
             let width = raw.get("w").and_then(Value::as_f64).unwrap_or(3.0).clamp(0.5, 96.0);
             let cut = raw.get("cut").and_then(Value::as_u64).filter(|cut| (1..=3).contains(cut)).unwrap_or(0) as u8;
@@ -330,6 +339,7 @@ impl Draft {
             corner: Corner { page: "".into(), x: units(left), y: units(top) },
             size: (units(right - left), units(bottom - top)),
             font: Num(raw.get("fs").and_then(Value::as_f64).unwrap_or(18.0).clamp(1.0, 4000.0)),
+            spacing: raw.get("lh").and_then(Value::as_f64).filter(|one| (1.0..=20_000.0).contains(one)).map(Num),
             auto,
             breaks: if auto { Vec::new() } else { offsets(raw.get("br"), length, false) },
             bold: tidy(&plain, offsets(raw.get("b"), length, true)),
@@ -376,6 +386,7 @@ impl Draft {
                     corner: pick(new.corner.clone(), &old.corner, &now.corner),
                     size: pick(new.size, &old.size, &now.size),
                     font: pick(new.font, &old.font, &now.font),
+                    spacing: pick(new.spacing, &old.spacing, &now.spacing),
                     auto: pick(new.auto, &old.auto, &now.auto),
                     breaks: Vec::new(),
                     plain,
@@ -389,6 +400,12 @@ impl Draft {
                 let breaks = [&*new, &**now].into_iter().find(|one| laid(one)).map(|one| one.breaks.clone());
                 out.breaks = breaks.unwrap_or_default();
                 DraftBody::Text(out)
+            }
+            (DraftBody::Thing(new), DraftBody::Thing(old), DraftBody::Thing(now)) => {
+                DraftBody::Thing(Box::new(DraftThing {
+                    corner: pick(new.corner, &old.corner, &now.corner),
+                    rest: pick(new.rest, &old.rest, &now.rest),
+                }))
             }
             _ => return None,
         };
@@ -418,19 +435,16 @@ impl Draft {
         match &self.body {
             DraftBody::Ink { shape, .. } => &shape.page,
             DraftBody::Text(text) => &text.corner.page,
+            DraftBody::Thing(thing) => &thing.corner.page,
         }
     }
 
     /// 上下的正中，单位 1/8。
     fn middle(&self) -> f64 {
         match &self.body {
-            DraftBody::Ink { shape, .. } => {
-                let flat = points::decode(&shape.points).unwrap_or_default();
-                let ends =
-                    flat.chunks_exact(3).fold((f64::MAX, f64::MIN), |(a, b), one| (a.min(one[1]), b.max(one[1])));
-                (ends.0 + ends.1) / 2.0 * points::QUANT
-            }
+            DraftBody::Ink { shape, .. } => points::middle(&shape.points),
             DraftBody::Text(text) => text.corner.y as f64 + text.size.1 as f64 / 2.0,
+            DraftBody::Thing(thing) => thing.middle(),
         }
     }
 
@@ -445,6 +459,7 @@ impl Draft {
             DraftBody::Text(text) => {
                 text.corner = Corner { page: page.into(), x: text.corner.x - x, y: text.corner.y - y };
             }
+            DraftBody::Thing(thing) => **thing = thing.as_ref().clone().onto(page, (x, y)),
         }
         Some(self)
     }
@@ -453,6 +468,7 @@ impl Draft {
         match (&self.body, &other.body) {
             (DraftBody::Ink { shape: a, .. }, DraftBody::Ink { shape: b, .. }) => a == b,
             (DraftBody::Text(a), DraftBody::Text(b)) => a.corner == b.corner,
+            (DraftBody::Thing(a), DraftBody::Thing(b)) => a.corner == b.corner,
             _ => false,
         }
     }
@@ -513,17 +529,21 @@ impl Item {
                 Body::Ink(ink)
             }
             DraftBody::Text(draft_text) => {
-                let DraftText { corner, size, font, auto, breaks, plain, bold } = *draft_text;
+                let DraftText { corner, size, font, spacing, auto, breaks, plain, bold } = *draft_text;
                 let mut text = TextBox {
                     corner: Reg::new(at, corner),
                     size: Reg::new(at, size),
                     font: Reg::new(at, font),
+                    spacing: Reg::new(at, spacing),
                     auto: Reg::new(at, auto),
                     breaks: Reg::new(at, Breaks { of: 0, at: breaks }),
                     words: Words::new(&draft.id, &plain, &bold, at)?,
                 };
                 text.breaks.value.of = text.layout();
                 Body::Text(Box::new(text))
+            }
+            DraftBody::Thing(thing) => {
+                Body::Thing(Box::new(Thing { corner: Reg::new(at, thing.corner), rest: Reg::new(at, thing.rest) }))
             }
         };
         let touched = Dots::of(at);
@@ -567,6 +587,7 @@ impl Item {
         match &self.body {
             Body::Ink(ink) => &ink.shape.value.page,
             Body::Text(text) => &text.corner.value.page,
+            Body::Thing(thing) => &thing.corner.value.page,
             Body::Page(_) => "",
         }
     }
@@ -596,10 +617,15 @@ impl Item {
                 corner: text.corner.value.clone(),
                 size: text.size.value,
                 font: text.font.value,
+                spacing: text.spacing.value,
                 auto: text.auto.value,
                 breaks: text.breaks().to_vec(),
                 plain: text.words.plain.to_string(),
                 bold: text.words.bold.to_vec(),
+            })),
+            Body::Thing(thing) => DraftBody::Thing(Box::new(DraftThing {
+                corner: thing.corner.value.clone(),
+                rest: thing.rest.value.clone(),
             })),
             Body::Page(_) => return None,
         };
@@ -610,7 +636,9 @@ impl Item {
     pub fn same_kind(&self, draft: &Draft) -> bool {
         matches!(
             (&self.body, &draft.body),
-            (Body::Ink(_), DraftBody::Ink { .. }) | (Body::Text(_), DraftBody::Text { .. })
+            (Body::Ink(_), DraftBody::Ink { .. })
+                | (Body::Text(_), DraftBody::Text { .. })
+                | (Body::Thing(_), DraftBody::Thing(_))
         )
     }
 
@@ -623,9 +651,9 @@ impl Item {
                 changed |= ink.set_mask(at, chains);
             }
             (Body::Text(text), DraftBody::Text(new)) => {
-                let DraftText { corner, size, font, auto, breaks, plain, bold } = *new;
+                let DraftText { corner, size, font, spacing, auto, breaks, plain, bold } = *new;
                 changed |= text.corner.set(at, corner) | text.size.set(at, size);
-                changed |= text.font.set(at, font) | text.auto.set(at, auto);
+                changed |= text.font.set(at, font) | text.spacing.set(at, spacing) | text.auto.set(at, auto);
                 if let Some(words) = text.words.update(at, &plain, &bold)? {
                     text.words = words;
                     changed = true;
@@ -634,6 +662,9 @@ impl Item {
                     text.breaks = Reg::new(at, Breaks { of: text.layout(), at: breaks });
                     changed = true;
                 }
+            }
+            (Body::Thing(thing), DraftBody::Thing(new)) => {
+                changed |= thing.corner.set(at, new.corner) | thing.rest.set(at, new.rest);
             }
             _ => return None,
         }
@@ -724,16 +755,19 @@ impl Item {
                     | mine.corner.join(&theirs.corner)
                     | mine.size.join(&theirs.size)
                     | mine.font.join(&theirs.font)
+                    | mine.spacing.join(&theirs.spacing)
                     | mine.auto.join(&theirs.auto)
                     | mine.breaks.join(&theirs.breaks)
             }
+            (Body::Thing(mine), Body::Thing(theirs)) => mine.corner.join(&theirs.corner) | mine.rest.join(&theirs.rest),
             (Body::Page(mine), Body::Page(theirs)) => mine.join(theirs),
-            // id 是随机的，撞上只可能是坏数据。总得选一个，两边选得一样：留页，再是文字
+            // id 是随机的，撞上只可能是坏数据。总得选一个，两边选得一样
             (mine, theirs) => {
                 let rank = |body: &Body| match body {
                     Body::Ink(_) => 0,
                     Body::Text(_) => 1,
-                    Body::Page(_) => 2,
+                    Body::Thing(_) => 2,
+                    Body::Page(_) => 3,
                 };
                 let taken = rank(theirs) > rank(mine);
                 if taken {
@@ -820,6 +854,9 @@ fn show<M: SerializeMap>(item: &Item, shift: (i64, i64), map: &mut M, filed: boo
             points(map, &points::encode(&flat).ok_or_else(|| serde::ser::Error::custom("框的位置坏了"))?)?;
             map.serialize_entry("x", &*text.words.plain)?;
             map.serialize_entry("fs", &text.font.value.0)?;
+            if let Some(spacing) = text.spacing.value {
+                map.serialize_entry("lh", &spacing.0)?;
+            }
             if !text.words.bold.is_empty() {
                 map.serialize_entry("b", &*text.words.bold)?;
             }
@@ -828,6 +865,16 @@ fn show<M: SerializeMap>(item: &Item, shift: (i64, i64), map: &mut M, filed: boo
             } else if !text.breaks().is_empty() {
                 map.serialize_entry("br", text.breaks())?;
             }
+        }
+        Body::Thing(thing) => {
+            let rest = &thing.rest.value;
+            map.serialize_entry("tool", &rest.tool)?;
+            map.serialize_entry("w", &rest.width.0)?;
+            let moved = things::placed(thing, shift);
+            points(map, &moved.ok_or_else(|| serde::ser::Error::custom("点列坏了"))?)?;
+            let own: serde_json::Map<String, Value> =
+                serde_json::from_str(&things::slid(&rest.own, shift)).map_err(serde::ser::Error::custom)?;
+            own.iter().try_for_each(|(key, value)| map.serialize_entry(key, value))?;
         }
         Body::Page(_) => {}
     }
