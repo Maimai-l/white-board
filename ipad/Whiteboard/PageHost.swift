@@ -133,10 +133,11 @@ final class PageHost: NSObject, WKURLSchemeHandler, URLSessionDataDelegate, URLS
         ))
     }
 
-    /// 告诉页面的：地址，和配对的样子（没有配对时没有 ``paired``）。
+    /// 告诉页面的：地址，和配对的样子（没有配对时 ``paired`` 是 null）。
     private func about(_ mac: MacAddress) -> [String: Any] {
         var about: [String: Any] = ["mac": PageHost.about(mac), "own": mac.isOwn]
-        if let link = link { about["paired"] = link.state }
+        // 没有配对也要写出来：旧外壳没有这一项，页面靠它分得清
+        about["paired"] = link?.state ?? NSNull()
         return about
     }
 
@@ -151,7 +152,7 @@ final class PageHost: NSObject, WKURLSchemeHandler, URLSessionDataDelegate, URLS
         guard let mac = mac else { return }
         let about = PageHost.json(self.about(mac))
         run("""
-        window.whiteboardApp && (window.whiteboardApp.paired = null, Object.assign(window.whiteboardApp, \(about)), \
+        window.whiteboardApp && (Object.assign(window.whiteboardApp, \(about)), \
         window.whiteboardApp.changed && window.whiteboardApp.changed())
         """)
     }
@@ -211,6 +212,12 @@ final class PageHost: NSObject, WKURLSchemeHandler, URLSessionDataDelegate, URLS
         case .unsent:
             guard trusts(task, url.host ?? "") else { return }
             sendUnsent(to: task, library: PageAddress.library(url.host ?? ""))
+        case .space:
+            guard trusts(task, mac.map { PageAddress.library($0) } ?? "") else { return }
+            let tell = { [weak self] (bytes: Int) -> Void in
+                self?.answer(task, status: 200, type: "application/json", body: Data("{\"documents\": \(bytes)}".utf8))
+            }
+            if let own = own { own.documentSize(tell) } else { tell(0) }
         case let .mac(path):
             // 换 Mac 的一瞬间，旧页面还在：它的请求不能送到新的那台
             guard trusts(task, mac.map { PageAddress.library($0) } ?? "") else { return }

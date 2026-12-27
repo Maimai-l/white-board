@@ -245,6 +245,7 @@ func pageAddresses() {
     check(target("wbapp://studio.local/static/js/app.js?v=1") == .file("static/js/app.js"), "包里的文件")
     check(target("wbapp://studio.local/static/%2E%2E/%2E%2E/Info.plist") == .file("不存在"), "不能走出 pages")
     check(target("wbapp://studio.local/_app/unsent") == .unsent, "没送到的")
+    check(target("wbapp://studio.local/_app/space") == .space, "PDF 占多大")
     check(target("wbapp://studio.local/_app/index") == .mac("/?role=ipad&home=1"), "Mac 的首页")
     check(target("wbapp://studio.local/api/doc?name=%E5%9B%BE%2B1.png&folder=") == .mac("/api/doc?name=%E5%9B%BE%2B1.png&folder="), "转给 Mac 的原样带着参数")
 

@@ -36,11 +36,13 @@ def test_the_library_has_settings_at_the_bottom_left(browser, server):
     mac.click(f'{LIBRARY} .lib-nav:has-text("设置")')
     mac.wait_for_selector(f"{LIBRARY} .lib-settings")
     assert mac.locator(f"{LIBRARY} .lib-title").inner_text() == "设置"
-    assert mac.evaluate(SECTION_TITLES) == ["连接其他设备", "其他设备可以", "存储位置", "反馈"]
-    # 连接：二维码、地址、连着的设备都在这一页上，不用先打开一块白板
-    mac.wait_for_function("() => document.querySelector('.lib-settings .connect-qr')?.naturalWidth > 0")
-    assert mac.locator(".lib-settings .addr").first.inner_text().startswith("127.0.0.1:")
-    assert mac.locator('.lib-settings .group-title:has-text("已连接")').count() == 1
+    assert mac.evaluate(SECTION_TITLES) == ["已配对设备", "浏览器访问权限", "存储位置", "反馈"]
+    # 二维码、地址从这一页就能打开，不用先打开一块白板
+    mac.click('.lib-settings button:has-text("添加设备…")')
+    mac.wait_for_function("() => document.querySelector('.panel-connect .connect-qr')?.naturalWidth > 0")
+    assert mac.locator(".panel-connect .addr").inner_text().startswith("127.0.0.1:")
+    mac.keyboard.press("Escape")
+    gone(mac, ".panel")
     # 权限开关在这里也能改，改的就是本地进程里那一份
     mac.click('.lib-settings .perm-row:has-text("导出白板")')
     mac.wait_for_function("() => __asked.set_remote_permission?.some(([name, on]) => name === 'export' && on)")
@@ -54,7 +56,7 @@ def test_board_settings_keep_their_switches_and_lead_to_all_settings(browser, se
     titles = mac.evaluate(
         "() => [...document.querySelectorAll('.panel-settings .group-title')].map((h) => h.textContent)"
     )
-    assert titles == ["背景", "这台 Mac", "其他设备可以", "存储位置"]
+    assert titles == ["背景", "这台 Mac", "浏览器访问权限", "存储位置"]
     mac.click('.panel-settings button:has-text("所有设置…")')
     mac.wait_for_selector(f"{LIBRARY} .lib-settings")
     gone(mac, ".panel")
@@ -67,7 +69,7 @@ def test_the_mac_calls_every_device_another_device(browser, server):
     assert mac.locator('#topbar button[aria-label="连接其他设备"]').count() == 1
     mac.click("#status")
     mac.wait_for_selector(".panel-connect")
-    assert mac.locator(".panel-connect .panel-title").inner_text() == "连接其他设备"
+    assert mac.locator(".panel-connect .group-title").inner_text() == "连接其他设备"
     text = mac.locator(".panel-connect").inner_text()
     assert "iPad 可以" not in text and "连接 iPad" not in text
 

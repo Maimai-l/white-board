@@ -31,3 +31,11 @@ export function boardDate(seconds, now = Date.now()) {
   if (when.getFullYear() === new Date(now).getFullYear()) return `${when.getMonth() + 1}月${when.getDate()}日`;
   return `${when.getFullYear()}年${when.getMonth() + 1}月${when.getDate()}日`;
 }
+
+/** 上次同步：刚刚、今天 14:20、昨天 18:20、12月20日。 */
+export function syncedText(seconds, now = Date.now()) {
+  if (!seconds) return "尚未同步";
+  if (now - seconds * 1000 < 60 * 1000) return "上次同步 刚刚";
+  const when = boardDate(seconds, now);
+  return `上次同步 ${/^\d/.test(when) && when.includes(":") ? `今天 ${when}` : when}`;
+}

@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from e2e.support import LIBRARY, open_gallery
+from e2e.support import LIBRARY, open_gallery, open_mac
 from e2e.test_chrome import native_mac, remote_ipad
 from e2e.test_doc_pages import drop_pdf, page_point, wait_doc
 
@@ -109,8 +109,8 @@ def test_the_mac_sees_which_page_the_ipad_is_on_and_jumps_there(browser, server)
 
 def test_go_from_the_library_settings_closes_the_library_and_jumps(browser, server):
     """用户 2026-12-17 截图：白板库「设置」里「连接其他设备」那一栏，iPad 写着「第 6 页」，点「前往」没反应。
-    点了要关掉白板库，跳到 iPad 看的那一页。"""
-    mac = native_mac(browser, server.port)
+    点了要关掉白板库，跳到 iPad 看的那一页。现在电脑上的浏览器里还有这一栏，Mac 应用里在连接面板上。"""
+    mac = open_mac(browser, server.port)
     ipad = remote_ipad(browser, server.port)
     before = mac.evaluate("() => whiteboard.state.id")
     drop_pdf(mac, "讲义.pdf", 6)

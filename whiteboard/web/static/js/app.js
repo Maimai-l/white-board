@@ -35,6 +35,7 @@ import { reportError, reportUncaughtErrors, setReportURL } from "/inksync/report
 import { openOverlay, overlayOpen } from "./overlays.js";
 import { swallowLiftClick } from "./ui-common.js";
 import { shellCommand } from "/inksync/shell.js";
+import { pairState } from "./paired.js";
 import { appHost, postFile } from "/inksync/app-host.js";
 import { Away, rememberedPerms } from "./away.js";
 import { EDIT_REPORT_MS, VIEW_REPORT_MS, deviceName, devicePlace, viewForRect } from "./devices.js";
@@ -126,6 +127,13 @@ class App extends InkPad {
     });
     this.tool = this.ui.tools.forPad();
     this.away = appHost() ? new Away(this) : null;
+    if (appHost()) {
+      appHost().changed = () => this.ui.pairChanged();
+      appHost().pairedNow = () => {
+        this.ui.closePanel();
+        this.ui.message(`已与 ${pairState().mac || "Mac"} 配对`, "check");
+      };
+    }
     this.bindPad();
     // 套索：选区、拖动、菜单都在 lasso.js；上次停在套索上的话，这里接上它的输入
     this.lasso = build("lasso", ({ Lasso }) => new Lasso(this)) || NO_LASSO;
@@ -158,6 +166,24 @@ class App extends InkPad {
     this.watchNativeInfo();
     this.start();
     this.sayBrokenParts();
+    this.offerPairing();
+  }
+
+  /**
+   * 用系统相机扫了配对的二维码：码只有白板 App 能用，这里给一个打开它的按钮。码马上从地址里去掉，
+   * 不留在历史记录和分享出去的链接里。
+   */
+  offerPairing() {
+    const found = /^#pair=([\w-]+)$/.exec(location.hash);
+    if (!found) return;
+    history.replaceState(history.state, "", location.pathname + location.search);
+    if (!this.ui.picker || appHost()) return;
+    const port = location.port || 80;
+    const link = `whiteboard-shell://connect?host=${encodeURIComponent(location.hostname)}&port=${port}&pair=${found[1]}`;
+    const run = () => {
+      location.href = link;
+    };
+    this.ui.message("配对 Mac", "connect", Infinity, { action: { label: "在白板 App 中打开", run } });
   }
 
   /**
@@ -313,6 +339,7 @@ class App extends InkPad {
       this.ui.setBoards(msg.boards.map(boardView), this.state.id, msg.folders);
     }
     if (msg.t === "feedback" || msg.t === "feedback-login") this.feedback.onMessage(msg);
+    if (msg.t === "pairing") this.ui.pairingMessage(msg);
     if (msg.t === "perms") this.ui.setPerms(new Set(msg.perms || []));
     if (this.away) this.away.onMessage(msg);
     // 打开着白板的设备（自己也在里面）：init / sync 里带着一份，之后有变化单独发 devices
@@ -1184,6 +1211,7 @@ class App extends InkPad {
         this.syncZoom();
       },
       onReconnect: () => this.net.connect(true),
+      shellVersion: () => (this.shell && this.shell.version) || "",
       onZoomReset: () => this.actualSize(),
       onFit: () => {
         this.fit();

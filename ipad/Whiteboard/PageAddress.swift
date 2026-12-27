@@ -30,6 +30,8 @@ enum PageAddress {
         case file(String)
         /// 没送到的操作（KeptFile）
         case unsent
+        /// 自己存着的 PDF 占多大，设置里写着
+        case space
         /// 空白页，搬家用（OldPages）
         case blank
         /// 转给 Mac：路径和参数
@@ -44,6 +46,8 @@ enum PageAddress {
             return .file("index.html")
         case "/_app/unsent":
             return .unsent
+        case "/_app/space":
+            return .space
         case "/_app/blank":
             return .blank
         case "/_app/index":

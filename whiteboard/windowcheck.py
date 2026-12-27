@@ -21,11 +21,12 @@ log = logging.getLogger(__name__)
 # 白板打开之后每一样最多等几秒：几样都没有时，也要赶在外面的两分钟之前把缺了什么写下来
 LIMIT = 8.0
 
-SECTIONS = ["连接其他设备", "其他设备可以", "存储位置"]
+SECTIONS = ["已配对设备", "浏览器访问权限", "存储位置"]
 
 BUTTONS = "[...document.querySelectorAll('#topbar button')].map((b) => b.getAttribute('aria-label') || b.textContent)"
 TITLES = "[...document.querySelectorAll('.lib-settings .settings-title')].map((h) => h.textContent)"
 LIBRARY = "document.querySelector('#topbar button[aria-label=\"白板库\"]')"
+ADD = "document.querySelector('.lib-settings [data-panel-anchor=add]')"
 SETTINGS = "[...document.querySelectorAll('.lib-nav')].find((n) => n.textContent.includes('设置'))"
 
 
@@ -51,11 +52,12 @@ def look(page: Page, picture: Callable[[str], None]) -> Dict[str, Any]:
     expect("opened", f"({SETTINGS}.click(), true)", SETTINGS, "白板库里没有「设置」")
     wanted = json.dumps(SECTIONS, ensure_ascii=False)
     expect("sections", TITLES, f"{wanted}.every((t) => {TITLES}.includes(t))", f"设置里缺少其中的内容：{SECTIONS}")
+    expect("adding", f"({ADD}.click(), true)", ADD, "设置里没有「添加设备…」")
     expect(
         "code",
-        "document.querySelector('.lib-settings .connect-qr').naturalWidth",
-        "document.querySelector('.lib-settings .connect-qr')?.naturalWidth > 0",
-        "设置里没有二维码",
+        "document.querySelector('.panel-connect .connect-qr').naturalWidth",
+        "document.querySelector('.panel-connect .connect-qr')?.naturalWidth > 0",
+        "连接面板里没有二维码",
     )
     expect(
         "folder",

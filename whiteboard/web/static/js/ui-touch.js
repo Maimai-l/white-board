@@ -12,8 +12,17 @@ import { boardLabel } from "./ui-common.js";
 import { dropChromeFocus } from "./ui-menu.js";
 import { macOrigin } from "/inksync/app-host.js";
 import { inShell, shellCommand } from "/inksync/shell.js";
+import { syncedText } from "./library-days.js";
+import { firstSync, pairLabel, pairState, startPairing } from "./paired.js";
+import { showMenu } from "./ui-menu.js";
 import { el, isComposing } from "/inksync/util.js";
 import { reportError } from "/inksync/report.js";
+
+function sizeText(bytes) {
+  const mb = bytes / 1e6;
+  if (!mb) return "0 MB";
+  return mb < 1000 ? `${mb < 10 ? mb.toFixed(1) : Math.round(mb)} MB` : `${(mb / 1000).toFixed(1)} GB`;
+}
 
 export function installTouch(proto) {
   Object.assign(proto, methods);
@@ -155,6 +164,8 @@ const methods = {
    * 连没连上由图标的颜色说，这里不写。
    */
   connectionContent() {
+    const pair = pairState();
+    if (pair && (pair.paired || pair.own)) return { label: "连接", children: this.pairedRows(pair) };
     const online = this.netStatus === "online";
     const host = ((this.info && this.info.hostname) || "Mac").replace(/\.local$/, "");
     const mac = online ? this.devices.find((device) => device.role === "mac") : null;
@@ -166,8 +177,9 @@ const methods = {
       ...others.map((device) => this.linkRow(device, device.label)),
     ];
     if (inShell()) {
+      rows.push(el("div", { class: "more-rule" }));
+      if (pair) rows.push(this.pairButton(pair));
       rows.push(
-        el("div", { class: "more-rule" }),
         el("button", {
           class: "more-row",
           type: "button",
@@ -180,6 +192,101 @@ const methods = {
       if (online) rows.push(this.shellRow());
     }
     return { label: "连接", children: rows };
+  },
+
+  /** iPad 有自己的白板库：没配对只有配对那一行；配对了是那台 Mac，它不在时写着上次同步的时间。 */
+  pairedRows(pair) {
+    const { paired, mac: name } = pair;
+    if (!paired) return [this.pairButton(pair)];
+    const here = paired.here && this.netStatus === "online";
+    const mac = here ? this.devices.find((device) => device.role === "mac") : null;
+    const again = el("button", { class: "pair-go", type: "button", text: "重试", onclick: () => shellCommand("pairSync") });
+    const going = firstSync();
+    const sub = going ? `正在同步 ${going.seen} / ${going.total}` : here ? "" : syncedText(paired.synced);
+    return [
+      mac ? this.linkRow(mac, name) : this.pairRow(name, sub, here || going ? null : again, { class: "device-row mac-row" }),
+      ...(here ? this.devices.filter((device) => device !== mac) : []).map((device) => this.linkRow(device, device.label)),
+    ];
+  },
+
+  pairButton(pair) {
+    return el("button", {
+      class: "more-row pair-start",
+      type: "button",
+      text: pairLabel(pair),
+      onclick: () => {
+        if (startPairing()) this.closePanel();
+      },
+    });
+  },
+
+  // ------------------------------------------------------------ 设置里关于配对的几段
+
+  /** 白板库的设置页：已配对设备、PDF、iPad App。``section(标题, 内容)``、``card(行)`` 见 librarySettings。 */
+  pairedSettings(pair, section, card) {
+    const { paired, mac: name } = pair;
+    const device = paired
+      ? el("div", { class: "device-row" }, [
+          el("span", { class: "device-icon", html: icon("mac", 24) }),
+          el("span", { class: "device-text" }, [
+            el("span", { class: "device-name", text: name }),
+            el("span", { class: "device-place", text: syncedText(paired.synced) }),
+          ]),
+          el("button", {
+            class: "pair-more",
+            type: "button",
+            "aria-label": `${name} 的更多操作`,
+            "aria-haspopup": "menu",
+            html: icon("more", 20),
+            onclick: (event) => this.pairedMenu(name, event.currentTarget),
+          }),
+        ])
+      : el("button", { class: "set-row link", type: "button", text: pairLabel(pair), onclick: startPairing });
+    const sections = [section("已配对设备", [card([device], "pad-list")])];
+    if (paired) sections.push(section("PDF", [card([this.downloadRow(paired), this.spaceRow()], "pad-list")]));
+    if (paired || pair.own) sections.push(section("iPad App", [card([this.versionRow()], "pad-list")]));
+    return sections;
+  },
+
+  pairedMenu(name, anchor) {
+    const remove = () =>
+      this.confirm("mac", `移除 ${name}`, () => shellCommand("pairRemove"), {
+        verb: "移除",
+        note: ["移除后不再同步", "两端的白板均会保留"],
+      });
+    showMenu([{ label: "移除…", onSelect: remove }], anchor, { root: this.root, label: name, align: "right", toggle: true });
+  },
+
+  downloadRow(paired) {
+    const title = "自动下载 PDF";
+    const input = el("input", { type: "checkbox", role: "switch", "aria-label": title });
+    input.checked = !!paired.downloads;
+    input.addEventListener("change", () => shellCommand("pairDownloads", { on: input.checked }));
+    const note = paired.full && paired.left ? el("span", { class: "device-place", text: "iPad 储存空间不足" }) : null;
+    return el("label", { class: "set-row" }, [el("span", { class: "device-text" }, [el("span", { text: title }), note]), input]);
+  },
+
+  spaceRow() {
+    const size = el("span", { class: "set-value", text: this.documentSpace || "" });
+    fetch("/_app/space", { cache: "no-store" })
+      .then((response) => response.json())
+      .then(({ documents }) => {
+        this.documentSpace = size.textContent = sizeText(documents); // 设置一重画就有，不闪
+      })
+      .catch((err) => reportError("ui-touch.spaceRow 读不到 PDF 占用的空间", { message: String(err) }));
+    return el("div", { class: "set-row" }, [el("span", { text: "PDF 占用空间" }), size]);
+  },
+
+  /** 这台 iPad 上的 App；连着的 Mac 带着另一版时有「更新」。 */
+  versionRow() {
+    const row = el("div", { class: "set-row" }, [el("span", { text: `版本 ${this.actions.shellVersion()}` })]);
+    const { paired } = pairState() || {};
+    if (paired && paired.here) {
+      this.shellRelease().then((release) => {
+        if (release) row.append(el("a", { class: "link", href: release.href, text: "更新" }));
+      });
+    }
+    return row;
   },
 
   /** 一行：名字，下面一行小字，右边一个蓝字的动作。 */

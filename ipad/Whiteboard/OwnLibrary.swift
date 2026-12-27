@@ -24,6 +24,7 @@ final class OwnLibrary {
     /// 看文件、画页面：大文件要好一会儿，不能让写字等着
     private let reading = DispatchQueue(label: "whiteboard.own.files", qos: .userInitiated)
     private let files: OwnFiles
+    private let documents: URL
     private let host: OpaquePointer
     // 下面几样只在 queue 上碰
     private var sockets: [UInt64: String] = [:]
@@ -32,6 +33,7 @@ final class OwnLibrary {
     init(folder: URL) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         files = OwnFiles(folder: folder)
+        documents = folder.appendingPathComponent("docs")
         let version = ShellVersion.current
         let about: [String: Any] = [
             "server": ["name": "whiteboard", "version": version, "build": version],
@@ -54,6 +56,17 @@ final class OwnLibrary {
     deinit {
         timer?.cancel()
         wbk_host_close(host)
+    }
+
+    /// 存着的 PDF 和图片原件一共多少字节，在主线程上答。
+    func documentSize(_ done: @escaping (Int) -> Void) {
+        let folder = documents
+        reading.async {
+            // 忽略：一份也没有时没有这个目录
+            let names = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.fileSizeKey])) ?? []
+            let bytes = names.reduce(0) { $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0) }
+            DispatchQueue.main.async { done(bytes) }
+        }
     }
 
     // MARK: - 页面的连接

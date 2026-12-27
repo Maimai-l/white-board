@@ -231,13 +231,14 @@
   font-weight: 400;
 }
 .ask-icon { color: var(--error); display: flex; margin-bottom: 2px; }
-.ask-text { margin: 0; font-size: 13px; font-weight: 600; color: var(--on-surface); }
+.ask-text { overflow-wrap: anywhere; margin: 0; font-size: 13px; font-weight: 600; color: var(--on-surface); }
 .ask-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; align-self: stretch; margin-top: 8px; }
 .ask-actions:has(> :only-child) { grid-template-columns: 1fr; }
 .ask-actions .lib-btn { justify-content: center; }
 .lib-btn.danger { background: var(--error); color: #ffffff; font-weight: 500; box-shadow: var(--shadow-1); }
 /* 只读提示：话比确认框长，限宽；补充说明用小一号的字 */
 .dialog.ask.locked { max-width: min(420px, calc(100vw - 48px)); }
+.ask-note > span { display: block; }
 .ask-note { margin: 0; font-size: 12px; line-height: 1.5; color: var(--on-surface-variant); }
 
 /* 对话框打开时焦点在它身上（后面的按钮收不到回车），这不是走到某个按钮上，不描圈 */

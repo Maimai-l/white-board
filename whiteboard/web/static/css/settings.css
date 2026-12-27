@@ -7,6 +7,8 @@
 
 /* 边栏左下角设置那一页：照 macOS 系统设置，一段一个小标题，下面一张浅灰的卡（ui-settings.js 的 librarySettings） */
 .lib-settings {
+  box-sizing: border-box;
+  width: 100%;
   max-width: 640px;
   margin: 0 auto;
   padding: 24px 28px 40px;
@@ -25,10 +27,6 @@
   background: var(--fill-faint);
   box-shadow: inset 0 0 0 1px var(--hairline-soft);
 }
-.settings-card.connect { flex-direction: row; align-items: flex-start; gap: 20px; padding: 16px; }
-.settings-card.connect .connect-qr { flex: none; width: 132px; height: 132px; }
-.settings-connect { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
-.settings-connect .panel-note { margin: 0; }
 .settings-card.list { padding: 0 14px; }
 .settings-card .perm-list { border: 0; background: none; border-radius: 0; }
 .settings-card .perm-row { padding: 0; height: 40px; }
@@ -45,5 +43,31 @@
   font-size: 13px;
   color: var(--on-surface);
 }
+:root[data-role="ipad"] .lib-settings { max-width: 696px; }
+/* iPad App 的设置（ui-touch.js 的 pairedSettings）：照系统设置，一行 52，设备 64 */
+.settings-card.pad-list { gap: 0; padding: 0 16px; border-radius: 12px; }
+.pad-list .device-row { gap: 12px; min-height: 64px; font-size: 17px; }
+.pad-list .device-place { font-size: 13px; }
+.pad-list .pair-more { width: 44px; height: 44px; margin-right: -10px; color: var(--on-surface-variant); }
+.set-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 52px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 17px;
+  color: var(--on-surface);
+  text-align: left;
+}
+.set-row + .set-row { border-top: 1px solid var(--hairline-soft); }
+.set-row.link { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.set-row.link, .set-row .link { font-size: 17px; color: var(--link); text-decoration: none; }
+.set-row .link { display: flex; align-items: center; height: 44px; padding-left: 16px; }
+.set-value { color: var(--on-surface-variant); font-variant-numeric: tabular-nums; }
 /* 白板设置面板底部的所有设置… */
 .panel .panel-more { align-self: flex-start; }

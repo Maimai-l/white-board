@@ -271,6 +271,7 @@ export const UI_WITHOUT = {
     closeGallery: nothing,
     renderMain: nothing,
     showDrop: nothing,
+    syncFirstSync: nothing,
   },
   settings: {
     togglePanel(kind) {
@@ -283,6 +284,7 @@ export const UI_WITHOUT = {
     librarySettings: () => sorry("无法显示设置", "gallery-empty"),
     backgroundOptions: none,
     closePanel: nothing,
+    pairingMessage: nothing,
     placePanel: nothing,
     refreshPanel: nothing,
   },

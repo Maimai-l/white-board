@@ -12,6 +12,8 @@ import { leave } from "./motion.js";
 import { openOverlay } from "./overlays.js";
 import { el } from "/inksync/util.js";
 import { reportError } from "/inksync/report.js";
+import { pairState } from "./paired.js";
+import { MacPairing } from "./ui-pairing.js";
 
 // 可以放开给别的设备的权限，顺序就是设置面板里的顺序；键与 config.REMOTE_PERMISSIONS 一致。
 // 每一行只有名字，都是「动词 + 白板」，不加说明（docs/ui-text.md）。
@@ -65,8 +67,10 @@ const methods = {
     }
     const panel = el("div", { class: `panel panel-${kind}`, role: "dialog", "aria-label": body.label }, body.children);
     panel.addEventListener("pointerdown", (event) => event.stopPropagation());
+    // 白板库开着时它在白板库上面（设置里的「添加设备…」、iPad 请求配对）
+    panel.toggleAttribute("data-over", !!this.gallery);
     this.root.append(panel);
-    const state = { kind, anchor, node: panel };
+    const state = { kind, anchor, node: panel, again: anchor.dataset.panelAnchor };
     this.panel = state;
     this.placePanel(state);
     // Mac 顶栏的按钮开着面板时是按下的样子、不出悬停提示，和开着菜单时一样（.tb.open）
@@ -90,13 +94,21 @@ const methods = {
   },
 
   /** Mac：挂在按钮下面 10 点，右边比按钮宽出 4 点，从按钮正中的下面长出来（原型的 openPop）。 */
-  placeBarPanel({ anchor, node }) {
+  placeBarPanel(state) {
+    const { node } = state;
+    // 设置页重画过：按钮换了一个
+    if (!state.anchor.isConnected && state.again) {
+      state.anchor = this.root.querySelector(`[data-panel-anchor="${state.again}"]`) || state.anchor;
+    }
+    const { anchor } = state;
     const box = anchor.getBoundingClientRect();
     const width = node.offsetWidth;
-    const left = Math.max(8, Math.min(box.right + 4 - width, innerWidth - width - 8));
+    // 从设置页里打开的和按钮左边对齐：那一行按钮靠左
+    const start = state.again ? box.left - 14 : box.right + 4 - width;
+    const left = Math.max(8, Math.min(start, innerWidth - width - 8));
     let top = box.bottom + 10;
     // 工具下面浮着选项条：窗口窄的时候面板横向会碰到它，那就从选项条下沿开，不压住它
-    const strip = this.root.querySelector("#props:not([hidden])");
+    const strip = this.gallery ? null : this.root.querySelector("#props:not([hidden])");
     // 量它停下来的位置：正在长出来的时候 getBoundingClientRect 是动画走到一半的
     if (strip && left < strip.offsetLeft + strip.offsetWidth + 8 && left + width > strip.offsetLeft - 8) {
       top = Math.max(top, strip.offsetTop + strip.offsetHeight + 8);
@@ -116,6 +128,10 @@ const methods = {
     // 正在里面改名：先算改完，再关
     if (state.node.contains(document.activeElement)) document.activeElement.blur();
     this.panel = null;
+    if (state.kind === "connect") {
+      this.macPairing().closed();
+      this.connectInstall = false;
+    }
     state.dismiss();
     state.anchor.classList.remove("active", "open");
     document.documentElement.style.removeProperty("--notices-right");
@@ -165,7 +181,7 @@ const methods = {
     // 选目录要开本地文件对话框，只有 pywebview 窗口里才有；别的设备看不到这几段。
     // 像控制中心：常改的几项在这里随手改，完整的设置在白板库左下角（所有设置…）
     if (this.native) {
-      sections.push(this.section("其他设备可以", [this.permissionList()]));
+      sections.push(this.section("浏览器访问权限", [this.permissionList()]));
       sections.push(this.section("存储位置", [this.dataDirCard(macIcon("folder", 16))]));
       // 存储目录 apps/ 下装了应用时才有这一段
       const apps = (this.info && this.info.apps) || [];
@@ -215,7 +231,7 @@ const methods = {
     return el("div", { class: "perm-list device-switches" }, rows);
   },
 
-  /** 其他设备可以：四个权限开关。 */
+  /** 浏览器访问权限：四个权限开关。 */
   permissionList() {
     return el("div", { class: "perm-list" }, PERMISSIONS.map((item) => this.permissionRow(item)));
   },
@@ -324,18 +340,14 @@ const methods = {
 
   // ------------------------------------------------------------ 连接其他设备
 
-  /**
-   * 连接其他设备的几样东西：二维码、地址和拷贝、连着的设备、两个链接。顶栏的面板和白板库的
-   * 设置页用的是同一份，只是排法不同。下面那个链接把二维码换成 iPad 外壳的安装页。
-   * ``deviceIcon(kind)``：设备那一行的图标，不给就是白板库用的那套。
-   */
-  connectParts(refresh, deviceIcon) {
+  /** 连接面板里的几样东西：这台 Mac 的地址、iPad 上装外壳的二维码。``refresh`` 是换了一种码之后重画。 */
+  connectParts(refresh) {
     const urls = (this.info && this.info.urls) || [];
     const base = urls[0] || "";
     const install = !!this.connectInstall;
     const url = install && base ? `${base}ipad` : base;
     const qr = url
-      ? el("img", { class: "connect-qr", src: `/api/qr?text=${encodeURIComponent(url)}`, alt: "连接二维码", width: "156", height: "156" })
+      ? el("img", { class: "connect-qr", src: `/api/qr?text=${encodeURIComponent(url)}`, alt: "安装二维码", width: "104", height: "104" })
       : el("div", { class: "connect-qr empty" });
     const shown = url.replace(/^https?:\/\//, "").replace(/\/$/, "");
     const copy = el("button", {
@@ -362,54 +374,86 @@ const methods = {
     };
     sayCopied();
     this.sayCopied = sayCopied;
-    const rows = this.devices.map((device) => this.deviceRow(device, deviceIcon));
-    const devices = rows.length ? rows : [el("p", { class: "panel-note", text: "没有连接的设备" })];
-    // 说明的两半：有地方就连成一行，二维码旁边窄，分成两行
-    const noteParts = install ? ["用 iPad 相机扫码", "安装白板"] : ["用相机扫码", "或在浏览器中打开"];
     return {
-      note: noteParts.join(""),
-      noteParts,
-      rows,
+      base,
+      install,
       qr,
       address: el("div", { class: "panel-row boxed" }, [el("span", { class: "panel-row-text addr", text: shown }), copy]),
-      devices: el("div", { class: "panel-stack" }, [el("h3", { class: "group-title", text: "已连接" }), ...devices]),
-      links: el("div", { class: "panel-links" }, [
-        el("button", {
-          class: "link",
-          type: "button",
-          text: install ? "扫码连接白板" : "在 iPad 上安装白板",
-          onclick: () => {
-            this.connectInstall = !install;
-            refresh();
-          },
-        }),
-        el("button", { class: "link", type: "button", text: "存储描述文件", onclick: () => this.actions.onProfile() }),
-      ]),
+      installLink: el("button", {
+        class: "link",
+        type: "button",
+        text: install ? "扫码连接白板" : "在 iPad 上安装白板",
+        onclick: () => {
+          this.connectInstall = !install;
+          refresh();
+        },
+      }),
     };
   },
 
+  /** Mac 上的配对（ui-pairing.js）。 */
+  macPairing() {
+    return (this.pairing ||= new MacPairing(this));
+  },
+
+  /** 服务端说配对的事：有 iPad 请求配对、配好了、名单变了（app.js）。 */
+  pairingMessage(msg) {
+    this.macPairing().onMessage(msg);
+  },
+
   /**
-   * Mac 上顶栏的连接面板。没有设备连着时主要是让人连上来：标题、说明、大二维码。有设备连着时先列
-   * 设备（前往是这时候最常用的），二维码缩小放在下面。
+   * Mac 上顶栏的连接面板。有设备连着时先列设备（前往是这时候最常用的），底下「添加设备」；没有设备连着、
+   * 点了添加、有 iPad 请求配对时是二维码和配对码。码亮出来以后不会因为别的设备连上来就换掉：有人正在扫、
+   * 正在拷贝地址；配好了才换成名单。
    */
   connectContent() {
-    const parts = this.connectParts(() => this.refreshPanel(), macIcon);
-    const [first, second] = parts.noteParts;
-    const head = parts.rows.length
-      ? [
+    const label = "连接其他设备";
+    const pairing = this.macPairing();
+    if (this.status) delete this.status.dataset.asked;
+    const rows = this.devices.map((device) => this.deviceRow(device, macIcon));
+    if (!rows.length && pairing.fresh) rows.push(this.pairedRow(pairing.fresh));
+    const adding = !rows.length || pairing.adding;
+    pairing.adding = adding;
+    pairing.want(adding);
+    if (!adding) {
+      return {
+        label,
+        children: [
           el("h2", { class: "group-title", text: "已连接" }),
-          el("div", { class: "connect-devices" }, parts.rows),
-          el("div", { class: "connect-code" }, [
-            parts.qr,
-            el("p", { class: "panel-note" }, [document.createTextNode(first), el("br"), document.createTextNode(second)]),
-          ]),
-        ]
-      : [
-          el("h2", { class: "panel-title", text: "连接其他设备" }),
-          el("p", { class: "panel-note", text: parts.note }),
-          parts.qr,
-        ];
-    return { label: "连接其他设备", children: [...head, parts.address, parts.links] };
+          el("div", { class: "connect-devices" }, rows),
+          el("button", {
+            class: "connect-add",
+            type: "button",
+            onclick: () => {
+              pairing.adding = true;
+              this.refreshPanel();
+            },
+          }, [el("span", { text: "添加设备" }), el("span", { class: "connect-add-mark", html: icon("right", 14) })]),
+        ],
+      };
+    }
+    const parts = this.connectParts(() => this.refreshPanel());
+    const title = pairing.asked ? `${pairing.asked} 请求配对` : label;
+    return {
+      label,
+      children: [
+        el("h2", { class: "group-title", text: parts.install ? "在 iPad 上安装白板" : title }),
+        parts.install
+          ? el("div", { class: "connect-code" }, [parts.qr, el("div", { class: "pair-how" }, [el("p", { class: "pair-lead", text: "使用 iPad 相机扫码" })])])
+          : pairing.codeBlock(parts.base),
+        parts.install ? null : el("p", { class: "panel-note", text: "使用相机扫码或在浏览器中打开" }),
+        parts.address,
+        el("div", { class: "panel-links" }, [parts.installLink]),
+      ].filter(Boolean),
+    };
+  },
+
+  /** 刚配好、第一次同步还没连上来的那台。 */
+  pairedRow({ id, name }) {
+    return el("div", { class: "device-row", "data-device": id }, [
+      el("span", { class: "device-icon", html: macIcon("ipad") }),
+      el("span", { class: "device-text" }, [el("span", { class: "device-name", text: name }), el("span", { class: "device-place", text: "正在同步" })]),
+    ]);
   },
 
   // ------------------------------------------------------------ 白板库的设置页
@@ -424,13 +468,8 @@ const methods = {
       el("section", { class: "settings-section" }, [el("h2", { class: "settings-title", text: title }), ...children]);
     const sections = [];
     if (this.native) {
-      const parts = this.connectParts(() => this.renderMain(), this.touchDevice ? undefined : macIcon);
-      sections.push(
-        section("连接其他设备", [
-          card([parts.qr, el("div", { class: "settings-connect" }, [el("p", { class: "panel-note", text: parts.note }), parts.address, parts.devices, parts.links])], "connect"),
-        ])
-      );
-      sections.push(section("其他设备可以", [card([this.permissionList()], "list")]));
+      sections.push(section("已配对设备", [this.pairedCard()]));
+      sections.push(section("浏览器访问权限", [card([this.permissionList()], "list")]));
       sections.push(section("存储位置", [card([this.touchDevice ? this.dataDirCard() : this.dataDirCard(macIcon("folder", 16))])]));
       const apps = (this.info && this.info.apps) || [];
       if (apps.length) {
@@ -441,13 +480,29 @@ const methods = {
         );
       }
     } else {
-      const status = this.statusContent();
-      sections.push(section("连接", [card(status.children)]));
+      const pair = pairState();
+      if (pair) sections.push(...this.pairedSettings(pair, section, card));
+      const status = pair && (pair.paired || pair.own) ? null : this.statusContent();
+      if (status) sections.push(section("连接", [card(status.children)]));
     }
     // 触摸设备的在「更多」里（ui-touch.js）
     const feedback = this.touchDevice && !this.native ? null : this.actions.feedbackRows();
     if (feedback) sections.push(section("反馈", [feedback]));
     return el("div", { class: "lib-settings" }, sections);
+  },
+
+  /** 设置里的已配对设备，最后一行是添加、安装、存储描述文件。 */
+  pairedCard() {
+    const show = (install) => (event) => {
+      this.connectInstall = install;
+      this.macPairing().adding = true;
+      this.togglePanel("connect", event.currentTarget);
+    };
+    return this.macPairing().card([
+      el("button", { class: "link", type: "button", text: "添加设备…", "data-panel-anchor": "add", onclick: show(false) }),
+      el("button", { class: "link", type: "button", text: "在 iPad 上安装白板", "data-panel-anchor": "install", onclick: show(true) }),
+      el("button", { class: "link", type: "button", text: "存储描述文件", onclick: () => this.actions.onProfile() }),
+    ]);
   },
 
   /**

@@ -15,6 +15,7 @@
 import { icon, penIcon } from "./icons.js";
 import { loadFingerDraw, loadScrubber, loadShapeLines } from "./boards.js";
 import { inShell } from "/inksync/shell.js";
+import { pairState } from "./paired.js";
 import { boardLabel, chromeBoxes, iconButton } from "./ui-common.js";
 import { barButton, macIcon, watchTips } from "./mac-chrome.js";
 import { installDialogs } from "./ui-dialogs.js";
@@ -838,9 +839,12 @@ export class UI {
   setStatus(status) {
     this.netStatus = status;
     if (!this.status) return;
+    // iPad App 用着自己的白板库时，页面的连接是好的，但连的不是 Mac
+    const pair = pairState();
+    if (pair && (pair.own || (pair.paired && !pair.paired.here))) status = "offline";
     this.status.dataset.status = status;
     if (this.touchDevice) {
-      const host = (this.info && this.info.hostname) || "Mac";
+      const host = (pair && pair.mac) || (this.info && this.info.hostname) || "Mac";
       const label = status === "online" ? `已连接到 ${host}` : status === "connecting" ? "正在连接…" : "未连接";
       this.status.title = label;
       this.status.setAttribute("aria-label", label);
@@ -911,6 +915,14 @@ export class UI {
     this.closePanel();
     this.buildChrome();
     this.refreshSettings();
+  }
+
+  /** iPad 和 Mac 配对的样子变了（paired.js）。 */
+  pairChanged() {
+    this.setStatus(this.netStatus);
+    if (this.panel && this.panel.kind === "status") this.refreshPanel();
+    this.refreshSettings();
+    this.syncFirstSync();
   }
 
   refreshSettings() {
