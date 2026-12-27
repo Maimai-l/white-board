@@ -26,6 +26,15 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      # 第一次启动要忙几分钟，这时跑检查会处处超时（导出一份 PDF 超过一分钟）：最先启动，装依赖、编译时它忙完
+      - name: 建一个 iPad 模拟器，先启动
+        run: |
+          runtime=$(xcrun simctl list runtimes -j | python3 -c 'import json, sys
+          print([one["identifier"] for one in json.load(sys.stdin)["runtimes"] if one["isAvailable"] and one["platform"] == "iOS"][-1])')
+          kind=$(xcrun simctl list devicetypes -j | python3 -c 'import json, sys
+          print([one["identifier"] for one in json.load(sys.stdin)["devicetypes"] if "iPad-Air-11" in one["identifier"]][-1])')
+          echo "$runtime $kind"
+          xcrun simctl boot "$(xcrun simctl create wb-new "$kind" "$runtime")"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -33,14 +42,6 @@ jobs:
           cache-dependency-path: requirements-test.lock
       - run: python -m pip install --require-hashes -r requirements-test.lock
       - run: brew install xcodegen
-      - name: 建一个 iPad 模拟器
-        run: |
-          runtime=$(xcrun simctl list runtimes -j | python -c 'import json, sys
-          print([one["identifier"] for one in json.load(sys.stdin)["runtimes"] if one["isAvailable"] and one["platform"] == "iOS"][-1])')
-          kind=$(xcrun simctl list devicetypes -j | python -c 'import json, sys
-          print([one["identifier"] for one in json.load(sys.stdin)["devicetypes"] if "iPad-Air-11" in one["identifier"]][-1])')
-          echo "$runtime $kind"
-          xcrun simctl create wb-new "$kind" "$runtime"
       - run: DEVICES=wb-new PYTHON=python bash tools/ipad_offline/check.sh "$RUNNER_TEMP/offline"
       - if: failure()
         uses: actions/upload-artifact@v4
