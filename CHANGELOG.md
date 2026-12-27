@@ -2,7 +2,28 @@
 
 This file lists the notable changes to the board app and to inksync. The section of a version is used as its GitHub release notes and is shown in the in-app update dialog. Entries follow [docs/changelog-style.md](docs/changelog-style.md).
 
-## 1.3.8 (unreleased)
+## 1.3.8 (2026-12-27)
+
+The iPad app opens and can be written on without the Mac, and PDF boards stay sharp.
+
+### Upgrade notes
+
+- iPad: Update the iPad app as well. Writing without the Mac needs the app of this version.
+
+### Added
+
+- iPad: The iPad app opens without the Mac. The last board and any other board opened on this iPad can be written on, and the changes are sent when the Mac is back.
+- iPad: Without the Mac, boards that were never opened on this iPad are dimmed in the library.
+- iPad: Every page of a PDF board opened on this iPad is sharp without the Mac, including pages that were not looked at before.
+
+### Changed
+
+- iPad: Ink that the Mac has not received is also stored in a file in the iPad app, so it is kept when iPadOS clears web data.
+- iPad: The first launch after this update moves the stored boards and unsent ink to the new version of the app. The Mac is not needed for this.
+
+### Fixed
+
+- Documents: HEIC photos from an iPhone could not be imported as a new board on the Mac.
 
 ## 1.3.7 (2026-12-26)
 
