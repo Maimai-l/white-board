@@ -227,6 +227,10 @@ fn a_box_read_from_the_library_can_be_changed_and_deleted() {
     assert_eq!((&ack["op"]["strokes"][0]["x"], &ack["boxes"]), (&json!("买面包"), &Value::Null));
     library.say(page, json!({"t": "op", "cid": "page-two-2", "op": {"op": "remove", "ids": ["u"]}, "base": base}));
     assert_eq!(library.one(page, "ack")["op"]["ids"], json!(["u"]));
+    // 改了又撤销：等于没改，别人写的不动，告诉它现在的
+    let same = [base["t"].clone()];
+    library.say(page, json!({"t": "op", "cid": "page-two-4", "op": {"op": "update", "strokes": same}, "base": base}));
+    assert_eq!(library.one(page, "ack")["boxes"]["t"]["x"], "买面包");
     // 别人改过的那个，照着旧样子删：留下，告诉它现在的
     library.say(page, json!({"t": "op", "cid": "page-two-3", "op": {"op": "remove", "ids": ["t"]}, "base": base}));
     assert_eq!(library.one(page, "ack")["boxes"]["t"]["x"], "买面包");

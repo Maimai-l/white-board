@@ -535,7 +535,11 @@ impl Board {
                     for mut draft in drafts(false)?.into_iter().map(Draft::unmarked) {
                         let Some(mut item) = current(self, &staged, &draft.id) else { continue };
                         let shown = item.draft().ok_or(INVALID)?;
-                        let before = seen(&draft.id).filter(|before| *before != draft);
+                        let before = seen(&draft.id);
+                        // 和他看到的一样（改了又撤销）：等于没改，别人后来改的留着
+                        if before.as_ref() == Some(&draft) {
+                            continue;
+                        }
                         let before = before.and_then(|before| before.placed(was.or(self.layout()), Some(&shown)));
                         draft = draft.placed(was.or(self.layout()), before.as_ref().or(Some(&shown))).ok_or(INVALID)?;
                         // 改的人不知道它被删了：留下，带着这次改的
