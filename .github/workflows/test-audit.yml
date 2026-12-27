@@ -122,7 +122,7 @@ jobs:
   # 别的 job 里的浏览器测试跑的是源代码，这里跑的是用户会装上的那个包
   browser:
     name: browser (${{ matrix.shard }})
-    if: ${{ inputs.new_app }}
+    if: ${{ inputs.new_app && inputs.channel != 'stable' }} # 发出去之后那次只看更新，包里的测试已经跑过
     runs-on: macos-15
     strategy:
       fail-fast: false
