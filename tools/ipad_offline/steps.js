@@ -52,7 +52,8 @@ if (name === "service") {
 
 async function write(n, x) {
   const before = count();
-  for (let i = 0; i < n; i += 1) await stroke(x, 120 + (i % 20) * 28);
+  // 从 200 起：顶上的消息条最多到 150，笔落在上面是点它
+  for (let i = 0; i < n; i += 1) await stroke(x, 200 + (i % 20) * 28);
   await until(`写上 ${n} 笔`, () => count() === before + n);
 }
 const say = (text) => webkit.messageHandlers.whiteboard.postMessage({ type: "say", text });
