@@ -3,11 +3,9 @@ import Foundation
 /// iPad 自己的白板库：页面的消息和请求由同步内核（kernel/src/host.rs）回答，白板存成这台 iPad 上的文件。
 ///
 /// 内核只收发文字，不管连接；这里在一条线程上按先后交给它，再把它要说的带回主线程。
-/// 还没有入口：启动参数 ``-shell_own_boards YES`` 才打开（docs/backlog/041-ipad-standalone-steps.md 第 3 步）。
+/// 和 Mac 配对之后打开（PairLink.swift）；没有 Mac 时单独用还没有入口，启动参数 ``-shell_own_boards YES`` 才打开
+/// （docs/backlog/041-ipad-standalone-steps.md）。
 final class OwnLibrary {
-    /// 页面的地址里要有个主机名。不是网络上的地址，不会真的去连。
-    static let address = MacAddress(host: "this-ipad", port: 1, name: "iPad")!
-
     static var wanted: Bool { UserDefaults.standard.bool(forKey: "shell_own_boards") }
 
     struct Reply {
@@ -207,6 +205,63 @@ final class OwnLibrary {
         }
     }
 
+    // MARK: - 和 Mac 同步
+
+    /// 和一台 Mac 同步到哪里了，存在 ``folder``（kernel/src/peer.rs）。用完它的那一轮结束才放掉。
+    final class Peer {
+        fileprivate let pointer: OpaquePointer
+
+        init(folder: URL) throws {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            var problem = wbk_result()
+            let opened = wbk_peer_open(folder.path, &problem)
+            _ = try OwnLibrary.take(problem)
+            guard let opened = opened else { throw OwnLibrary.failure("无法打开同步的记录") }
+            pointer = opened
+        }
+
+        deinit {
+            wbk_peer_close(pointer)
+        }
+
+        /// 这一轮看过几块白板，一共几块。
+        var progress: (seen: Int, total: Int) {
+            var total = 0
+            let seen = wbk_peer_progress(pointer, &total)
+            return (seen, total)
+        }
+    }
+
+    struct Round: Decodable {
+        /// 要到了几个文件
+        let files: Int
+        /// 还缺几个
+        let left: Int
+        /// 没有同步成的白板和原因
+        let failed: [String: String]
+    }
+
+    typealias Ask = (_ method: String, _ path: String, _ body: Data) -> (Int, Data)
+
+    /// 同步一轮。要等好几个请求，在后台线程上调；``ask`` 也在那条线程上，等到回答才返回，连不上返回 0。
+    /// 内核自己管先后，页面的消息不用等它。
+    func sync(_ peer: Peer, files: Int, ask: @escaping Ask) throws -> Round {
+        let box = AskBox(ask)
+        let result = withExtendedLifetime(box) {
+            wbk_host_sync(host, peer.pointer, files, { context, method, path, body, length, answer in
+                guard let context = context, let method = method, let path = path else { return 0 }
+                let box = Unmanaged<AskBox>.fromOpaque(context).takeUnretainedValue()
+                let sent = body.map { Data(bytes: $0, count: length) } ?? Data()
+                let (status, data) = autoreleasepool { box.ask(String(cString: method), String(cString: path), sent) }
+                data.withUnsafeBytes { wbk_answer(answer, $0.bindMemory(to: UInt8.self).baseAddress, $0.count) }
+                return UInt16(clamping: status)
+            }, Unmanaged.passUnretained(box).toOpaque())
+        }
+        queue.async { [weak self] in self?.speak() } // 页面开着的白板改了
+        guard let data = try OwnLibrary.take(result) else { throw OwnLibrary.failure("同步没有结果") }
+        return try JSONDecoder().decode(Round.self, from: data)
+    }
+
     // MARK: - 存盘
 
     /// 都写下了再调 ``done``，在主线程上。
@@ -257,5 +312,14 @@ final class OwnLibrary {
 
     private static func failure(_ why: String) -> Error {
         NSError(domain: "whiteboard.own", code: 1, userInfo: [NSLocalizedDescriptionKey: why])
+    }
+}
+
+/// 从内核的 C 回调里找回 Swift 的闭包。
+private final class AskBox {
+    let ask: OwnLibrary.Ask
+
+    init(_ ask: @escaping OwnLibrary.Ask) {
+        self.ask = ask
     }
 }

@@ -776,6 +776,7 @@ iPad 通过 `<主机名>.local` 访问 Mac；程序还可以注册两个 DNS-SD 
 | `name` | 电脑名称 |
 | `source` | 服务名，白板应用为 `whiteboard`。iPad 外壳「来源」为 `@<名字>` 时只连接同名的服务。 |
 | `path` | 外壳连上之后打开的页面路径 |
+| `library` | 白板库的编号，见[配对与同步](#配对与同步)。Mac 改了主机名之后，配对的 iPad 靠它认出是同一台 |
 
 其他项目用 `inksync.netinfo.advertise(app, port, source, path)` 注册同一种服务。
 

@@ -775,6 +775,7 @@ iPads reach the Mac at `<host name>.local`; the application can also register tw
 | `name` | Computer name |
 | `source` | Service name, `whiteboard` for the whiteboard app. When the iPad shell's “来源” (Source) is `@<name>`, it connects only to services with that name. |
 | `path` | The page the shell opens after connecting |
+| `library` | ID of the library, see [Pairing and sync](#pairing-and-sync). A paired iPad uses it to recognize the Mac after its host name changes |
 
 Other projects register the same kind of service with `inksync.netinfo.advertise(app, port, source, path)`.
 

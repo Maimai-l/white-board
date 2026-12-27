@@ -100,6 +100,11 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
         self.webView = webView
         host.webView = webView
         host.onSocket = { [weak self] open in self?.socketChanged(open) }
+        host.onRemoved = { [weak self] in self?.unpaired() }
+        host.onMoved = { [weak self] in
+            guard let self = self, let mac = self.host.link?.paired.address else { return }
+            self.plan.relocated(to: mac)
+        }
     }
 
     private func configurationWithPages() -> WKWebViewConfiguration {
@@ -127,11 +132,14 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
         loadViewIfNeeded()
         ShellSettings.publishVersion()
         if OwnLibrary.wanted {
-            connect(to: OwnLibrary.address)
+            connect(to: MacAddress.own())
             return
         }
         if ShellSettings.takeRediscover() {
             ShellSettings.forget()
+        } else if let paired = Paired.saved(), ShellSettings.accepts(paired.address) {
+            perform(plan.open(paired.address))
+            return
         }
         // 保存的服务不是「设置」里要的那个来源时，重新查找
         if let saved = ShellSettings.savedMac(), ShellSettings.accepts(saved) {
@@ -150,7 +158,8 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
 
     /// 回到前台：检查「设置」里的「重新查找 Mac」，以及外壳有没有更新。上次没找到 Mac 的话马上再试。
     func didEnterForeground() {
-        guard isViewLoaded, plan.opened != OwnLibrary.address else { return }
+        guard isViewLoaded, !OwnLibrary.wanted else { return }
+        host.link?.wake()
         if ShellSettings.takeRediscover() {
             ShellSettings.forget()
             perform(plan.search())
@@ -173,7 +182,11 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
 
     func connect(to mac: MacAddress) {
         loadViewIfNeeded()
-        perform(plan.open(mac))
+        if let paired = Paired.saved(), paired.isActive, paired.matches(mac) {
+            perform(plan.open(paired.address))
+        } else {
+            perform(plan.open(mac))
+        }
     }
 
     /// 照着做 ``plan`` 给出的每一步。
@@ -227,9 +240,10 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
     /// 打开自己带的页面，不等 Mac。没连过、也没有搬来过东西的，打开也是一片空白：先看它在不在，不在就照旧说找不到。
     private func openOwnPage(_ mac: MacAddress) {
         let load = loads
-        if mac == OwnLibrary.address {
+        if mac.isOwn || mac.origin != nil {
             do {
-                try host.serveOwn()
+                let alone = Paired(origin: PageAddress.library(mac), host: "", port: 0, name: "", library: "", key: "")
+                try host.serve(mac.isOwn ? alone : Paired.saved() ?? alone)
                 webView.load(URLRequest(url: PageAddress.home(mac)))
             } catch {
                 NSLog("白板外壳：打不开 iPad 自己的白板库 %@", error.localizedDescription)
@@ -249,7 +263,7 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
             }
             return
         }
-        let library = PageAddress.library(mac.host)
+        let library = PageAddress.library(mac)
         let open = { [weak self] in
             guard let self = self, self.loads == load else { return }
             self.host.serve(mac)
@@ -271,9 +285,9 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
 
     /// 代连的 WebSocket 连上了，或者没连上、断了。断着的时候留意这台 Mac 是不是换了端口。
     private func socketChanged(_ open: Bool) {
-        guard let mac = host.mac else { return }
+        guard let mac = host.mac, host.link == nil else { return } // 配对了的由 PairLink 自己找
         if open {
-            ShellSettings.setOpened(PageAddress.library(mac.host))
+            ShellSettings.setOpened(PageAddress.library(mac))
             relocation.stop()
             relocation.onChange = nil
             return
@@ -350,9 +364,9 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
         perform(plan.pageReady())
         resumeURL = nil
         guard let mac = plan.opened else { return }
-        if mac != OwnLibrary.address { ShellSettings.save(mac) }
+        if !mac.isOwn { ShellSettings.save(mac) }
         checkUpdate(mac)
-        if askHome && mac != OwnLibrary.address && webView.url?.scheme == PageAddress.scheme {
+        if askHome && !mac.isOwn && webView.url?.scheme == PageAddress.scheme {
             home.ask(mac) { [weak self] path in
                 guard let self = self, self.plan.opened == mac else { return }
                 self.webView.load(URLRequest(url: mac.url(path)))
@@ -422,7 +436,7 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
                 return
             case .home:
                 decisionHandler(.cancel)
-                host.serve(mac)
+                if mac.origin == nil { host.serve(mac) }
                 webView.load(URLRequest(url: PageAddress.home(mac)))
                 return
             case let .mac(path):
@@ -559,6 +573,10 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
             perform(plan.search(switching: true))
             return
         }
+        if let type = body["type"] as? String, type.hasPrefix("pair") {
+            asked(type, body)
+            return
+        }
         // 页面说正在 / 不再编辑文字框：只在编辑时让随手写接手（用户 2026-12-17：平时写字左下角冒出「字」）
         if let type = body["type"] as? String, type == "scribbleOn" || type == "scribbleOff" {
             setScribble(enabled: type == "scribbleOn")
@@ -605,7 +623,7 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
     // MARK: - 更新（docs/ipad-shell.md 8.3 节）
 
     private func checkUpdate(_ mac: MacAddress) {
-        guard mac != OwnLibrary.address else { return }
+        guard !mac.isOwn else { return }
         updates.check(mac) { [weak self] version, build in
             self?.install(version, build: build, from: mac)
         }
@@ -618,7 +636,7 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
     private func install(_ version: String, build: String?, from mac: MacAddress) {
         let target = build ?? version
         do {
-            let left = try host.kept(library: PageAddress.library(mac.host)).count
+            let left = try host.kept(library: PageAddress.library(mac)).count
             guard left == 0 else {
                 NSLog("白板外壳：还有 %d 项没送到 Mac，先不更新到 %@", left, target)
                 return
@@ -673,6 +691,96 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
         let dialog = UIAlertController(title: title, message: message, preferredStyle: .alert)
         dialog.addAction(UIAlertAction(title: "好", style: .default))
         return dialog
+    }
+
+    // MARK: - 配对
+
+    /// 页面上点了和配对有关的：配对、移除、马上同步、自动下载 PDF 的开关。
+    private func asked(_ type: String, _ body: [String: Any]) {
+        switch type {
+        case "pair":
+            startPairing()
+        case "pairRemove":
+            guard let link = host.link else { return }
+            link.leave { [weak self] in self?.unpaired() }
+        case "pairSync":
+            host.link?.wake()
+        case "pairDownloads":
+            PairLink.downloads = body["on"] as? Bool ?? true
+            host.link?.load()
+            host.showState()
+        #if DEBUG
+        case "pairWith": // 模拟器没有相机（tools/ipad_offline/steps.js）
+            guard let code = (body["text"] as? String).flatMap(URL.init(string:)).flatMap(PairCode.init) else { return }
+            pair(code)
+        #endif
+        default:
+            NSLog("白板外壳：不认识页面要的 %@", type)
+        }
+    }
+
+    private func startPairing() {
+        guard presentedViewController == nil else { return }
+        let mac = plan.opened.flatMap { $0.isOwn ? nil : $0 }
+        present(PairViewController(mac: mac, origin: origin(for:), done: paired(_:)), animated: true)
+    }
+
+    /// 配对之后页面用哪个来源：已经有自己的白板库的接着用，不然就是这台 Mac 现在的。
+    private func origin(for mac: MacAddress) -> String {
+        Paired.saved()?.origin ?? (plan.opened?.isOwn == true ? PageAddress.library(MacAddress.own()) : PageAddress.library(mac))
+    }
+
+    /// 由链接来的：二维码用系统相机打开，再点「在白板 App 中打开」。
+    func pair(_ code: PairCode) {
+        loadViewIfNeeded()
+        PairRequest.claim(code.mac, code: code.secret, as: UIDevice.current.name, origin: origin(for: code.mac)) { [weak self] answer in
+            guard let self = self else { return }
+            switch answer {
+            case let .success(paired):
+                self.paired(paired)
+            case let .failure(why):
+                NSLog("白板外壳：用链接配对没有成 %@", String(describing: why))
+                self.connect(to: code.mac)
+                let expired = why == .wrongCode || why == .expiredCode
+                let title = expired ? "二维码已过期" : "无法与 \(code.mac.name ?? code.mac.host) 配对"
+                self.present(self.alert(title: title, message: nil), animated: true)
+            }
+        }
+    }
+
+    private func paired(_ paired: Paired) {
+        paired.save()
+        let address = paired.address
+        guard plan.phase == .open, let opened = plan.opened, PageAddress.library(opened) == paired.origin,
+              webView.url?.scheme == PageAddress.scheme
+        else { return perform(plan.open(address)) }
+        settle(paired)
+        webView.evaluateJavaScript("window.whiteboardApp && window.whiteboardApp.pairedNow && window.whiteboardApp.pairedNow()")
+    }
+
+    /// 移除了：白板都在这台 iPad 上，接着用自己的白板库。
+    private func unpaired() {
+        guard var paired = Paired.saved(), paired.isActive else { return }
+        paired.key = ""
+        paired.synced = 0
+        paired.save()
+        settle(paired)
+    }
+
+    /// 配对变了，页面不动，连接重新来。
+    private func settle(_ paired: Paired) {
+        do {
+            try host.serve(paired)
+        } catch {
+            NSLog("白板外壳：打不开 iPad 自己的白板库 %@", error.localizedDescription)
+            present(alert(title: "无法打开 iPad 上的白板库", message: error.localizedDescription), animated: true)
+            return
+        }
+        relocation.stop()
+        relocation.onChange = nil
+        plan.relocated(to: paired.address)
+        host.showState()
+        host.reconnect()
     }
 
     // MARK: - Scribble

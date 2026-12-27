@@ -48,6 +48,8 @@
 	<array>
 		<string>_whiteboard._tcp</string>
 	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>扫描 Mac 上显示的二维码。</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>查找并连接同一局域网内运行白板的 Mac。</string>
 	<key>UILaunchScreen</key>

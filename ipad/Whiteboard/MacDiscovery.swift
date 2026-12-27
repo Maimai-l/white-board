@@ -62,7 +62,9 @@ final class MacDiscovery {
         if name == nil || name?.isEmpty == true, case let .service(serviceName, _, _, _) = result.endpoint {
             name = serviceName
         }
-        return MacAddress(host: host, port: port, name: name, source: txt["source"], path: txt["path"])
+        var mac = MacAddress(host: host, port: port, name: name, source: txt["source"], path: txt["path"])
+        mac?.library = txt["library"]
+        return mac
     }
 }
 

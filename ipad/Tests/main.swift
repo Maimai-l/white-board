@@ -491,8 +491,88 @@ func ownFiles() {
     }
 }
 
+/// 配对之后页面的来源不变、认得出是同一台，二维码读得出来。
+func pairedMac() {
+    let paired = Paired(origin: "studio.local", host: "studio-2.local", port: 8849, name: "Studio", library: "aa", key: "k")
+    let mac = paired.address
+    check(PageAddress.home(mac).absoluteString == "wbapp://studio.local/?role=ipad", "Mac 改了名，页面的地址不变")
+    check(mac.url("/ws").absoluteString == "http://studio-2.local:8849/ws", "请求去新的地址")
+    var alone = paired
+    alone.key = ""
+    check(alone.address.isOwn && PageAddress.library(alone.address) == "studio.local", "移除之后用自己的白板库，来源还是那个")
+
+    var found = MacAddress(host: "other.local", port: 1)!
+    found.library = "aa"
+    check(paired.matches(found), "编号一样就是同一台")
+    found = MacAddress(host: "studio-2.local", port: 1)!
+    check(paired.matches(found), "没有编号的看主机名")
+    found.library = "bb"
+    check(!paired.matches(found), "主机名一样，白板库换了")
+    check(!paired.matches(MacAddress(host: "studio-2.local", port: 1, source: "qb", path: "/")!), "别的服务")
+
+    let code = { (text: String) in PairCode(URL(string: text)!) }
+    check(code("http://studio.local:8848/#pair=s3cret")?.secret == "s3cret", "二维码")
+    check(code("http://studio.local:8848/#pair=s3cret")?.mac.port == 8848, "二维码里的端口")
+    check(code("whiteboard-shell://connect?host=studio.local&port=8848&pair=s3cret")?.secret == "s3cret", "在 App 中打开")
+    for other in ["http://studio.local:8848/", "http://studio.local/#pair=", "https://example.com/#pair=x", "whiteboard-shell://connect?host=studio.local&port=8848"] {
+        check(code(other) == nil, "\(other) 不是配对的")
+    }
+}
+
+/// 什么时候同步、什么时候换边。
+func syncPace() {
+    var pace = SyncPace()
+    check(pace.due(0), "一打开就同步")
+    pace.began(0)
+    pace.ended(1, ok: false)
+    check(!pace.due(4) && pace.due(5), "没有回音，5 秒后再试")
+    for _ in 0 ..< 6 { pace.began(10); pace.ended(10, ok: false) }
+    check(!pace.due(39) && pace.due(40), "一直没有，30 秒试一次")
+    pace.poke()
+    check(pace.due(10), "网络变了马上试")
+
+    check(pace.take(.own), "自己的白板库总是跟着用户")
+    pace.changed(50, mine: true)
+    pace.began(52)
+    pace.changed(52.5, mine: true)
+    pace.ended(53, ok: true)
+    check(!pace.mayLeave(60), "同步的时候又写了，还不一样，不能换")
+    pace.began(60)
+    pace.ended(61, ok: true)
+    pace.moving(61.5)
+    check(!pace.mayLeave(63) && pace.mayLeave(64), "一样了，也要等手停下来")
+    check(pace.isFresh(64) && !pace.isFresh(67), "刚同步好的一会儿不用再来一轮")
+    check(pace.take(.mac), "离开时写过，Mac 跟着看这块")
+    check(!pace.take(.mac), "再连一次就不用了")
+
+    pace.changed(100, mine: true)
+    check(!pace.due(101) && pace.due(101.5), "停笔一会儿就同步")
+    for second in 101 ... 110 { pace.changed(TimeInterval(second), mine: true) }
+    check(pace.due(110), "一直写也不超过 10 秒")
+    pace.began(110)
+    pace.ended(111, ok: true)
+    check(!pace.due(124) && pace.due(125), "没事的时候 15 秒看一次")
+    pace.lost()
+    check(!pace.isFresh(112), "断了之后刚才的不算")
+}
+
+/// 配对的回答怎么读。
+func pairAnswers() {
+    let failure = { (status: Int, said: [String: Any]) -> PairRequest.Failure? in
+        if case let .failure(why) = PairRequest.read(status, said) { return why }
+        return nil
+    }
+    check(failure(200, [:]) == nil && failure(0, [:]) == .unreachable, "成了、连不上")
+    check(failure(403, ["reason": "wrong"]) == .wrongCode && failure(403, ["reason": "over"]) == .expiredCode, "码不对、过期")
+    check(failure(409, ["protocol": 2]) == .appTooOld && failure(409, ["protocol": 0]) == .macTooOld, "哪一边旧")
+    check(failure(404, [:]) == .macTooOld && failure(507, [:]) == .macFull, "没有配对的旧版本、存不下")
+}
+
 pageDrawing()
 ownFiles()
+pairedMac()
+syncPace()
+pairAnswers()
 macAsleepAtStart()
 portMovedWhileOpen()
 pageAddresses()

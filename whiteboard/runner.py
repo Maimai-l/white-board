@@ -182,7 +182,9 @@ class ServerThread:
         # 外壳的服务注册同样放在后台：端口已经定下来（顺延之后的值），TXT 里写的
         # 就是实际监听的端口
         if self.bonjour:
-            self._bonjour = BonjourService(self.port, __version__)
+            # 配对过的 iPad 靠编号认出是同一台 Mac，不靠会变的主机名
+            library = await asyncio.to_thread(self.app[HUB_KEY].shared.id)
+            self._bonjour = BonjourService(self.port, __version__, more={"library": library})
             self._bonjour_task = asyncio.create_task(self._register_bonjour())
 
     def _give_up_if_stopping(self) -> None:

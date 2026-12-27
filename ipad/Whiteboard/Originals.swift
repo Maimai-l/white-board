@@ -36,7 +36,7 @@ final class Originals {
 
     /// 正在看 ``mac`` 上的这块文档板：没有原件就排上去取，有就记下刚看过。
     func want(_ board: String, from mac: MacAddress) {
-        let file = file(board, PageAddress.library(mac.host))
+        let file = file(board, PageAddress.library(mac))
         if FileManager.default.fileExists(atPath: file.path) {
             try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
             return
@@ -50,7 +50,7 @@ final class Originals {
     private func fetchNext() {
         guard fetching == nil, !pending.isEmpty else { return }
         let (mac, board) = pending.removeFirst()
-        let file = file(board, PageAddress.library(mac.host))
+        let file = file(board, PageAddress.library(mac))
         fetching = file.path
         let task = session.downloadTask(with: mac.url("/api/doc/\(board)/original")) { [weak self] got, response, error in
             guard let self = self else { return }

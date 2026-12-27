@@ -169,6 +169,13 @@ struct ConnectionPlan {
         return true
     }
 
+    /// 配对的 Mac 换了地址、刚刚配好对、取消了配对：页面不动，之后算是这一台的。
+    mutating func relocated(to mac: MacAddress) {
+        guard phase == .open else { return }
+        opened = mac
+        target = mac
+    }
+
     // MARK: - 查找
 
     /// Bonjour 找到的有变化。``matches`` 是其中符合「设置」里来源的。

@@ -12,8 +12,12 @@ enum PageAddress {
         host.lowercased()
     }
 
+    static func library(_ mac: MacAddress) -> String {
+        mac.origin ?? library(mac.host)
+    }
+
     static func home(_ mac: MacAddress) -> URL {
-        URL(string: "\(scheme)://\(library(mac.host))/?role=ipad")!
+        URL(string: "\(scheme)://\(library(mac))/?role=ipad")!
     }
 
     /// 白板才用自带的页面；别的服务（例如 qb）的页面还是从它自己那里来。
@@ -107,7 +111,7 @@ enum PageAddress {
     static func move(to url: URL, download: Bool, from: URL?, mac: MacAddress) -> Move {
         if url.scheme == scheme {
             guard case let .mac(path) = target(of: url), url.path != "/_app/index" else { return .allow }
-            guard trusts(document: from, origin: nil, library: library(mac.host)) else { return .refuse }
+            guard trusts(document: from, origin: nil, library: library(mac)) else { return .refuse }
             return !download && path.hasPrefix("/apps/") ? .mac(path) : .download(path)
         }
         // 应用的页面里点「回到白板」：去的是 Mac 上的首页

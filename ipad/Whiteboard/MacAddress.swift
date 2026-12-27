@@ -16,6 +16,21 @@ struct MacAddress: Equatable {
     let source: String
     /// 入口页面的路径（TXT 记录的 ``path``）。
     let path: String
+    /// 白板库的编号（TXT 记录的 ``library``），1.3.9 起才有。Mac 改了名、换了地址也认得出是同一台。
+    var library: String?
+    /// 页面地址里的主机名，配对之后就不再跟着 Mac 变（Paired.swift）。空的就是 ``host``。
+    var origin: String?
+
+    /// iPad 自己的白板库也要有个地址，页面和存的东西按它分开。不是网络上的，不会真的去连。
+    static let ownHost = "this-ipad"
+
+    static func own(origin: String? = nil) -> MacAddress {
+        var address = MacAddress(host: ownHost, port: 1, name: "iPad")!
+        address.origin = origin
+        return address
+    }
+
+    var isOwn: Bool { host == MacAddress.ownHost }
 
     init?(host: String, port: Int, name: String? = nil, source: String? = nil, path: String? = nil) {
         // 主机名要拼进 URL，只收字母、数字、点和连字符，别让别的东西混进地址里

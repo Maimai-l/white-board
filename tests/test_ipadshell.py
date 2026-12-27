@@ -276,7 +276,7 @@ def test_bonjour_uses_the_system_responder_on_macos(monkeypatch):
     monkeypatch.setattr(netinfo, "computer_name", lambda: "Studio")
 
     async def main():
-        service = netinfo.BonjourService(8849, "1.3.0")
+        service = netinfo.BonjourService(8849, "1.3.0", more={"library": "a1b2"})
         assert await service.start() is True
         await service.stop()
 
@@ -288,6 +288,7 @@ def test_bonjour_uses_the_system_responder_on_macos(monkeypatch):
         "name": "Studio",
         "source": "whiteboard",
         "path": "/?role=ipad",
+        "library": "a1b2",
     }
     assert calls == [
         ("register", "Studio", "_whiteboard._tcp", 8849, netinfo.txt_record(fields)),
@@ -352,12 +353,13 @@ def make_config(tmp_path, port):
 
 def test_bonjour_registers_the_port_actually_in_use(tmp_path, monkeypatch):
     """端口被占用顺延之后，TXT 里写的是顺延后的端口：外壳下次启动就能连到新端口。"""
-    ports = []
+    ports, libraries = [], []
     registered = threading.Event()
 
     class Recording:
-        def __init__(self, port, version):
+        def __init__(self, port, version, more):
             ports.append(port)
+            libraries.append(more["library"])
             registered.set()
 
         async def start(self):
@@ -377,6 +379,7 @@ def test_bonjour_registers_the_port_actually_in_use(tmp_path, monkeypatch):
         assert port == first.port + 1
         assert registered.wait(timeout=5), "Bonjour 一直没有注册"
         assert ports == [port]
+        assert libraries == [second.hub.shared.id()]
     finally:
         second.stop()
         first.stop()
@@ -420,7 +423,7 @@ def test_the_shell_reads_the_source_setting_and_txt_fields():
     swift = (ipad / "MacAddress.swift").read_text("utf-8")
     assert "shell_source" in keys and '"shell_source"' in swift
     discovery = (ipad / "MacDiscovery.swift").read_text("utf-8")
-    assert 'txt["source"]' in discovery and 'txt["path"]' in discovery
+    assert 'txt["source"]' in discovery and 'txt["path"]' in discovery and 'txt["library"]' in discovery
     delegate = (ipad / "AppDelegate.swift").read_text("utf-8")
     assert 'url.host == "open"' in delegate
 
