@@ -220,14 +220,14 @@ def _marks_in(raw: bytes, payload: Dict[str, Any]) -> List[str]:
     return marks
 
 
-def recent(cids: Iterable[str], most: int = MAX_CIDS) -> List[str]:
-    """最近的 ``most`` 个操作编号，加上每个 iPad 的最后一批（:data:`BATCH_RE`）。次序不变。"""
+def recent(cids: Iterable[str]) -> List[str]:
+    """最近的 :data:`MAX_CIDS` 个操作编号，加上每个 iPad 的最后一批（:data:`BATCH_RE`）。次序不变。"""
     kept, last, count = [], set(), 0
     for cid in reversed(list(cids)):
         batch = BATCH_RE.fullmatch(cid)
         if batch is None:
             count += 1
-            if count <= most:
+            if count <= MAX_CIDS:
                 kept.append(cid)
         elif batch[1] not in last and len(last) < MAX_BATCHES:
             last.add(batch[1])

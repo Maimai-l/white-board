@@ -38,13 +38,11 @@ from .storage import (
     AWAY,
     BATCH_RE,
     MARK_RE,
-    MAX_BATCHES,
     NEWER,
     OLDER,
     BoardFileError,
     FileStorage,
     Look,
-    recent,
 )
 
 log = logging.getLogger(__name__)
@@ -1139,10 +1137,13 @@ class Hub:
             return
         book.pop(cid, None)
         book[cid] = value
-        if BATCH_RE.fullmatch(cid) or len(book) > APPLIED_HISTORY + MAX_BATCHES:
-            kept = set(recent(book, APPLIED_HISTORY))
-            for one in [one for one in book if one not in kept]:
+        batch = BATCH_RE.fullmatch(cid)
+        if batch:  # 每个 iPad 只留最后一批
+            same = f"sync.{batch[1]}."
+            for one in [one for one in book if one.startswith(same) and one != cid]:
                 del book[one]
+        while len(book) > APPLIED_HISTORY:
+            del book[next((one for one in book if not BATCH_RE.fullmatch(one)), next(iter(book)))]
 
     def _remember(self, conn: Conn, runtime: BoardRuntime, cid: Any, covers: Any = None) -> None:
         """记下收下的操作（没有改动的也算），同一个再到就不再做：重发新建会让期间被删的东西回来，重发清空会
