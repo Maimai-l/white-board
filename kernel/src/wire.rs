@@ -9,7 +9,7 @@ use std::sync::Arc;
 use flate2::{read::DeflateDecoder, write::DeflateEncoder, Compression, Crc};
 
 use crate::clock::{Dots, Have, Num, Reg, Stamp, MAX_TIME};
-use crate::item::{Body, Breaks, Ink, Item, Mask, Shape, TextBox};
+use crate::item::{is_id, Body, Breaks, Ink, Item, Mask, Shape, TextBox};
 use crate::meta::Meta;
 use crate::points::{decode, get, get_signed, put, put_signed};
 use crate::words::Words;
@@ -116,6 +116,16 @@ impl Writer {
         self.bytes(item.dev.value.as_bytes());
         self.stamp(item.color.at);
         self.out.extend_from_slice(&item.color.value);
+        // 多数没有分过组、没有锁过：一个字节
+        let plain = item.group.value.is_none() && !item.lock.value;
+        if plain && item.group.at == item.n.at && item.lock.at == item.n.at {
+            self.number(0);
+        } else {
+            self.number(if item.lock.value { 2 } else { 1 });
+            self.stamp(item.lock.at);
+            self.stamp(item.group.at);
+            self.bytes(item.group.value.as_deref().unwrap_or_default().as_bytes());
+        }
         match &item.body {
             Body::Ink(ink) => {
                 self.number(if ink.mask.is_some() { 1 } else { 0 });
@@ -319,11 +329,21 @@ impl<'a> Reader<'a> {
         let dev = Reg::new(self.stamp()?, self.text()?.into());
         let color = Reg::new(self.stamp()?, *self.array()?);
         std::str::from_utf8(&color.value).ok()?;
+        let (lock, group) = match self.number()? {
+            0 => (Reg::new(made, false), Reg::new(made, None)),
+            locked @ 1..=2 => {
+                let lock = Reg::new(self.stamp()?, locked == 2);
+                let (at, group) = (self.stamp()?, self.text()?);
+                (group.is_empty() || is_id(group)).then_some(())?;
+                (lock, Reg::new(at, (!group.is_empty()).then(|| group.into())))
+            }
+            _ => return None,
+        };
         let body = match self.number()? {
             2 => Body::Text(Box::new(self.text_box()?)),
             masked => Body::Ink(self.ink(masked == 1)?),
         };
-        Some(Item { id, log, edits, seen, n, dev, color, body })
+        Some(Item { id, log, edits, seen, n, dev, color, group, lock, body })
     }
 
     fn ink(&mut self, masked: bool) -> Option<Ink> {

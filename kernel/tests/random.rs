@@ -43,6 +43,8 @@ enum Step {
     Move(usize, usize, usize),
     Colour(usize, usize, usize),
     Font(usize, usize, usize),
+    Group(usize, usize, usize),
+    Lock(usize, usize, usize),
     Rub(usize, usize, usize),
     Remove(usize, usize),
     Clear(usize),
@@ -100,7 +102,9 @@ fn plan(seed: u64) -> (usize, Vec<Step>) {
                 32..=34 => Bold(d, r(64), r(64)),
                 35..=41 => Move(d, r(64), r(1000)),
                 42..=44 => Colour(d, r(64), r(1000)),
-                45..=46 => Font(d, r(64), r(1000)),
+                45 => Font(d, r(64), r(1000)),
+                46 if r(2) == 0 => Group(d, r(64), r(1000)),
+                46 => Lock(d, r(64), r(1000)),
                 47..=50 => Rub(d, r(64), r(1000)),
                 51..=56 => Remove(d, r(64)),
                 57 => Clear(d),
@@ -200,7 +204,9 @@ impl Ledger {
 fn fields(one: &Value) -> BTreeMap<&'static str, String> {
     let mut out = BTreeMap::new();
     let mut put = |key, value: Value| out.insert(key, value.to_string());
-    put("color", one["color"].clone());
+    ["color", "grp", "lock"].into_iter().for_each(|key| {
+        put(key, one[key].clone());
+    });
     if one["tool"] == "text" {
         let at = |i: usize| one["p"][i].as_f64().unwrap();
         put("corner", json!([at(0), at(1)]));
@@ -235,6 +241,14 @@ fn units(words: &[char]) -> usize {
 
 // ---------------------------------------------------------------- 设备
 
+fn mark(stroke: &mut Value, key: &str, value: Value) {
+    if value.is_null() {
+        stroke.as_object_mut().unwrap().remove(key);
+    } else {
+        stroke[key] = value;
+    }
+}
+
 /// 网页：只靠收到的操作维持自己的一份。
 #[derive(Default)]
 struct Page {
@@ -260,7 +274,12 @@ impl Page {
             }
             "update" => {
                 for one in list("strokes") {
-                    self.strokes.entry(one["id"].as_str().unwrap().into()).and_modify(|old| *old = one);
+                    self.strokes.entry(one["id"].as_str().unwrap().into()).and_modify(|old| {
+                        // 和页面一样：update 不动分组和锁定
+                        let marks = ["grp", "lock"].map(|key| (key, old[key].clone()));
+                        *old = one;
+                        marks.into_iter().for_each(|(key, value)| mark(old, key, value));
+                    });
                 }
             }
             "remove" => list("ids").iter().for_each(|id| {
@@ -273,6 +292,14 @@ impl Page {
                         stroke.as_object_mut().unwrap().remove("m");
                     } else {
                         stroke["m"] = one["m"].clone();
+                    }
+                }
+            }
+            "tag" => {
+                for one in list("tags") {
+                    let stroke = self.strokes.get_mut(one["id"].as_str().unwrap()).unwrap();
+                    for key in ["grp", "lock"].into_iter().filter(|key| one.get(key).is_some()) {
+                        mark(stroke, key, one[key].clone());
                     }
                 }
             }
@@ -402,6 +429,7 @@ impl World {
             "remove" => op["ids"].as_array().unwrap().iter().map(|id| id.as_str().unwrap().into()).collect(),
             "clear" => phone.board.shown().iter().map(|item| (*item.id).into()).collect(),
             "mask" => op["masks"].as_array().unwrap().iter().map(|one| one["id"].as_str().unwrap().into()).collect(),
+            "tag" => op["tags"].as_array().unwrap().iter().map(|one| one["id"].as_str().unwrap().into()).collect(),
             "splice" => vec![op["id"].as_str().unwrap().into()],
             "meta" => vec![BOARD.into()],
             _ => op["strokes"].as_array().unwrap().iter().map(|one| one["id"].as_str().unwrap().into()).collect(),
@@ -455,11 +483,16 @@ impl World {
                     }
                     self.ledger.pairs.insert(pair(&new));
                 }
-                inverse.push(match (was, is) {
-                    (true, true) => json!({"op": "update", "strokes": [old]}),
-                    (true, false) => json!({"op": "restore", "strokes": [old]}),
-                    _ => json!({"op": "remove", "ids": [&**id]}),
-                });
+                match (was, is) {
+                    (true, true) => {
+                        let was = old.as_ref().unwrap();
+                        let tag = json!({"id": &**id, "grp": was["grp"], "lock": was["lock"]});
+                        inverse.push(json!({"op": "update", "strokes": [was]}));
+                        inverse.push(json!({"op": "tag", "tags": [tag]}));
+                    }
+                    (true, false) => inverse.push(json!({"op": "restore", "strokes": [old]})),
+                    _ => inverse.push(json!({"op": "remove", "ids": [&**id]})),
+                }
             }
             known.insert(self.ledger.changes.len());
             self.ledger.changes.push(change);
@@ -561,6 +594,16 @@ impl World {
             Font(d, which, n) => {
                 let Some(one) = self.pick(d, which, true) else { return Ok(()) };
                 self.act(d, changed(one, "fs", json!(n as f64 + 1.0)), true)
+            }
+            Group(d, which, n) => {
+                let Some(one) = self.pick(d, which, n % 2 == 0) else { return Ok(()) };
+                let group = if n % 5 == 0 { Value::Null } else { json!(format!("g{}", n % 7)) };
+                self.act(d, json!({"op": "tag", "tags": [{"id": one["id"], "grp": group}]}), true)
+            }
+            Lock(d, which, n) => {
+                let Some(one) = self.pick(d, which, n % 2 == 0) else { return Ok(()) };
+                let lock = if n % 3 == 0 { Value::Null } else { json!(1) };
+                self.act(d, json!({"op": "tag", "tags": [{"id": one["id"], "lock": lock}]}), true)
             }
             Rub(d, which, n) => {
                 let Some(one) = self.pick(d, which, false) else { return Ok(()) };

@@ -7,7 +7,7 @@ use serde::{Serialize, Serializer};
 use serde_json::{json, Value};
 
 use crate::clock::{Clock, Have, Num, Stamp};
-use crate::item::{is_id, mask, Draft, Item, Wire};
+use crate::item::{is_id, mask, Draft, Item, Tag, Wire};
 use crate::meta::Meta;
 use crate::wire::Changes;
 
@@ -317,7 +317,9 @@ impl Board {
         let current = |board: &Board, staged: &Staged, id: &str| {
             staged.get(id).cloned().or_else(|| board.items.get(id).map(|item| (**item).clone()))
         };
-        let seen = |id: &str| before.get(id).filter(|raw| !raw.is_null()).and_then(|raw| Draft::parse(raw, false));
+        let seen = |id: &str| {
+            before.get(id).filter(|raw| !raw.is_null()).and_then(|raw| Draft::parse(raw, false)).map(Draft::unmarked)
+        };
         let kind = op.get("op").and_then(Value::as_str).ok_or(INVALID)?;
         match kind {
             "add" | "restore" => {
@@ -348,7 +350,7 @@ impl Board {
             "update" | "splice" => {
                 let mut back = Staged::new();
                 if kind == "update" {
-                    for mut draft in drafts()? {
+                    for mut draft in drafts()?.into_iter().map(Draft::unmarked) {
                         let before = seen(&draft.id).filter(|before| *before != draft);
                         let Some(mut item) = current(self, &staged, &draft.id) else { continue };
                         // 改的人不知道它被删了：留下，带着这次改的
@@ -419,6 +421,19 @@ impl Board {
                 }
                 self.finish("mask", changed.is_empty(), at, now, staged, Some(("masks", changed)))
             }
+            "tag" => {
+                let mut changed = Vec::new();
+                for raw in list("tags")? {
+                    let tag = Tag::parse(raw).ok_or(INVALID)?;
+                    if let Some(mut item) = current(self, &staged, &tag.id).filter(Item::alive) {
+                        if item.tag(at, tag.clone()) {
+                            staged.insert(item.id.clone(), item);
+                            changed.push(tag);
+                        }
+                    }
+                }
+                self.finish("tag", changed.is_empty(), at, now, staged, Some(("tags", changed)))
+            }
             "meta" => {
                 let changed = self.meta.patch(op.get("meta").ok_or(INVALID)?, at).ok_or(INVALID)?;
                 self.unsaved.meta |= changed;
@@ -482,8 +497,9 @@ impl Board {
             let n = draft.n.unwrap_or(index as i64);
             let item = match self.items.get(&draft.id) {
                 Some(old) => {
-                    let mut item = (**old).clone();
+                    let (mut item, marks) = ((**old).clone(), draft.marks.clone());
                     item.update(draft, at)?;
+                    item.mark(at, marks);
                     item.set_order(at, n);
                     if !item.alive() {
                         item.revive(at);
@@ -558,7 +574,7 @@ impl Board {
                 }
             }
         }
-        let (mut added, mut updated, mut removed) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut added, mut updated, mut removed, mut tags) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for (before, after) in staged {
             merged.changed = true;
             match (before.filter(|item| item.alive()), after.alive()) {
@@ -566,6 +582,12 @@ impl Board {
                 (Some(before), false) => removed.push(before.id.clone()),
                 (Some(before), true) => {
                     merged.reset |= before.n.value != after.n.value;
+                    // 网页收到 update 不动分组和锁定，要另外说
+                    let mut before = (*before).clone();
+                    if (&before.group.value, before.lock.value) != (&after.group.value, after.lock.value) {
+                        tags.push(Tag::of(&after));
+                        (before.group, before.lock) = (after.group.clone(), after.lock.clone());
+                    }
                     if serde_json::to_string(&Wire(&before)).ok() != serde_json::to_string(&Wire(&after)).ok() {
                         updated.push(after.clone());
                     }
@@ -609,6 +631,9 @@ impl Board {
                 let items: Vec<&Item> = items.iter().map(|item| &**item).collect();
                 merged.ops.push(self.record(kind, Some(("strokes", wires(&items)))));
             }
+        }
+        if !tags.is_empty() {
+            merged.ops.push(self.record("tag", Some(("tags", tags))));
         }
         Ok(merged)
     }

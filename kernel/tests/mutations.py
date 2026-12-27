@@ -54,6 +54,13 @@ MUTATIONS = {
     ),
     "一直接着写不整理": ("src/disk.rs", "self.length - self.base > self.base.max(ROOM)", "false"),
     "库顺手清掉空了的粗体标记": ("src/words/doc.rs", "cleanup_formatting = false", "cleanup_formatting = true"),
+    "合进来的分组不告诉网页": ("src/board.rs", "                        tags.push(Tag::of(&after));\n", ""),
+    "撤销删除带回旧的分组": (
+        "src/item.rs",
+        "        let mut changed = self.color.set(at, draft.color)",
+        "        self.mark(at, draft.marks.clone());\n        let mut changed = self.color.set(at, draft.color)",
+    ),
+    "分组不存": ("src/wire.rs", "if plain && item.group.at == item.n.at", "if true || item.group.at == item.n.at"),
     "单独先到的不记": (
         "src/clock.rs",
         "        logs.for_each(|(id, log)| self.note(id, log));",
