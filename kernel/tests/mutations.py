@@ -221,8 +221,11 @@ def failing(copy: Path) -> list:
 
 
 def main() -> int:
+    names = sys.argv[1:] or list(MUTATIONS)
+    if unknown := [name for name in names if name not in MUTATIONS]:
+        sys.exit(f"没有这几处改法（名字里有空格的要加引号）：{unknown}")
     missed = []
-    for name in sys.argv[1:] or MUTATIONS:
+    for name in names:
         path, old, new = MUTATIONS[name]
         with tempfile.TemporaryDirectory() as root:
             # 旧文件的测试要读 ../tests/fixtures/compat

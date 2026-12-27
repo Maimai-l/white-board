@@ -120,7 +120,7 @@ UniFFI 也是 MPL-2.0，所以绑定用手写的 C 接口：18 个函数，进�
 cargo test                                            # 全部测试，随机的跑 1000 轮，一分钟以内
 WB_KERNEL_ROUNDS=20000 cargo test --test random       # 大批；WB_KERNEL_FIRST 换起始的号，WB_KERNEL_THREADS 几个线程
 WB_KERNEL_SEED=649 cargo test --test random           # 只跑那一轮
-python tests/mutations.py                             # 故意改坏 42 处，每一处都要有测试失败
+python tests/mutations.py                             # 故意改坏 41 处，每一处都要有测试失败
 cargo run --release --example ink_bench               # 上面的表里「自己的集合」那一列
 cargo run --release --example text_bench
 ```
