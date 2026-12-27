@@ -123,6 +123,9 @@ impl<T: Serialize> Serialize for Op<'_, T> {
 
 type Staged = BTreeMap<Box<str>, Item>;
 
+#[path = "board/foreign.rs"]
+pub mod foreign;
+
 impl Board {
     pub fn new(id: &str, epoch: String, meta: Meta) -> Board {
         let mut board = Board {
@@ -243,6 +246,25 @@ impl Board {
             self.unsaved.cids.push(cid.into());
             self.version += 1;
         }
+    }
+
+    /// 收过的操作编号，旧的在前。
+    pub fn cids(&self) -> impl ExactSizeIterator<Item = &Box<str>> {
+        self.cids.iter()
+    }
+
+    /// 文字框里现在的字；不是文字框、删掉了的返回 None。
+    pub fn words(&self, id: &str) -> Option<Arc<str>> {
+        match &self.items.get(id).filter(|item| item.alive())?.body {
+            Body::Text(text) => Some(text.words.plain.clone()),
+            _ => None,
+        }
+    }
+
+    /// 文字框。
+    pub fn boxes(&self) -> Vec<&str> {
+        let text = |item: &&Arc<Item>| matches!(item.body, Body::Text(_));
+        self.shown().into_iter().filter(text).map(|item| &*item.id).collect()
     }
 
     pub fn wire<'a>(&self, item: &'a Item) -> Wire<'a> {

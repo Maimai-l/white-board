@@ -4,6 +4,7 @@
 //! `incoming/`，用 `POST own/…` 说清楚是什么，之后建板、复制、删除都由这里管。`own/` 开头的只给外面的人用，
 //! 网页的请求不能转到这上面来。
 
+use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
@@ -28,7 +29,7 @@ pub(super) struct Staged {
 }
 
 /// 图片的名字是内容的摘要（picturefiles.name_of）。
-fn is_picture(src: &str) -> bool {
+pub(crate) fn is_picture(src: &str) -> bool {
     src.len() == 40 && src.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
@@ -73,6 +74,12 @@ impl Host {
         }
         fs::create_dir_all(incoming)?;
         fs::create_dir_all(self.root.join("docs"))
+    }
+
+    /// `docs/` 里有哪些，不带扩展名。
+    pub(super) fn kept(&self) -> HashSet<String> {
+        let entries = fs::read_dir(self.root.join("docs")).into_iter().flatten().flatten();
+        entries.filter_map(|entry| Some(entry.path().file_stem()?.to_str()?.to_owned())).collect()
     }
 
     pub(super) fn files(&self, method: &str, parts: &[&str], body: &[u8]) -> Option<Reply> {

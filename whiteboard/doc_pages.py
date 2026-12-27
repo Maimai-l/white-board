@@ -11,7 +11,7 @@
 from __future__ import annotations
 
 import copy
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from inksync import moves
 from inksync.models import MAX_COORD
@@ -70,7 +70,9 @@ def _page_of_each(strokes: List[Dict[str, Any]], pages: List[List[float]]) -> Li
     return [owner.get(id(stroke), 0) for stroke in strokes]
 
 
-def moved_by(meta: Dict[str, Any], action: str, index: int) -> Tuple[float, float]:
+def moved_by(
+    meta: Dict[str, Any], action: str, index: int, size: Optional[Tuple[float, float]] = None
+) -> Tuple[float, float]:
     """这次改动把哪些笔迹挪了多少：``(at, dy)``，中心在 ``at`` 下面的都挪了 ``dy``。给 ``replace_board``，
     断线的设备照旧的版面写的，连上以后跟着挪。
 
@@ -86,7 +88,7 @@ def moved_by(meta: Dict[str, Any], action: str, index: int) -> Tuple[float, floa
             return MAX_COORD
         return (boxes[page - 1]["y"] + boxes[page - 1]["h"] + boxes[page]["y"]) / 2
 
-    step = pages[index][1] + models.DOC_PAGE_GAP
+    step = (size or pages[index])[1] + models.DOC_PAGE_GAP
     if action != "delete":
         return above(index + 1 if action == "insert-after" else index), step
     if index == len(pages) - 1:
@@ -94,10 +96,31 @@ def moved_by(meta: Dict[str, Any], action: str, index: int) -> Tuple[float, floa
     return above(index + 1), -step
 
 
+def change(
+    meta: Dict[str, Any],
+    strokes: List[Dict[str, Any]],
+    action: str,
+    index: int,
+    size: Optional[Tuple[float, float]] = None,
+) -> Tuple[Dict[str, Any], List[Dict[str, Any]], Tuple[float, float]]:
+    """做一次增删：``insert-after``、``insert-before`` 或 ``delete``。返回新的元数据、笔画和 :func:`moved_by`。"""
+    if action == "delete":
+        after = delete_blank(meta, strokes, index)
+    elif action in ("insert-after", "insert-before"):
+        after = insert_blank(meta, strokes, index, action == "insert-after", size)
+    else:
+        raise PageError(f"不认识的操作 {action!r}")
+    return (*after, moved_by(meta, action, index, size))
+
+
 def insert_blank(
-    meta: Dict[str, Any], strokes: List[Dict[str, Any]], index: int, after: bool = True
+    meta: Dict[str, Any],
+    strokes: List[Dict[str, Any]],
+    index: int,
+    after: bool = True,
+    size: Optional[Tuple[float, float]] = None,
 ) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
-    """在第 ``index`` 页（从 0 起）后面（或前面）插入一页空白，大小和这一页一样。"""
+    """在第 ``index`` 页（从 0 起）后面（或前面）插入一页空白，大小是 ``size``，没给就和这一页一样。"""
     doc = _doc(meta)
     pages = [list(page) for page in doc["pages"]]
     sources = models.doc_sources(doc)
@@ -106,7 +129,7 @@ def insert_blank(
     if len(pages) >= models.MAX_DOC_PAGES:
         raise PageError(f"已经有 {len(pages)} 页，到上限了")
     at = index + 1 if after else index
-    width, height = pages[index]
+    width, height = size or pages[index]
     owners = _page_of_each(strokes, pages)
     dy = height + models.DOC_PAGE_GAP
     moved = [_shift(stroke, dy) if owner >= at else stroke for stroke, owner in zip(strokes, owners)]

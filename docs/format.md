@@ -159,7 +159,7 @@ A `.wbz` file contains the result of `zlib.compress(json_utf8, 6)` applied to th
 | `v` | integer | File format version: 3 when the board has text boxes, otherwise 2. See [File version and incomplete reads](#file-version-and-incomplete-reads). |
 | `meta` | object | Board metadata. See [meta fields](#meta-fields). |
 | `strokes` | array | Strokes. See [Stroke fields](#stroke-fields). |
-| `cids` | array of strings | Optional. IDs of the operations most recently accepted on this board, at most 5000, newest last, followed by version numbers (see [Version numbers](#version-numbers)). The operation IDs identify an operation that is sent again; see [protocol.md](protocol.md#operation-rules). Saved in the same write as `strokes`. Not written for a new board that has accepted no operation, and removed when a board is duplicated, imported or exported as `.wbz`. Version 1.3 and earlier ignore it and leave it out when they save changed content. |
+| `cids` | array of strings | Optional. IDs of the operations most recently accepted on this board, at most 5000, newest last. A batch from a paired iPad has an ID of the form `sync.<source>.<batch>`; the last batch of each source is kept in addition to the 5000. They are followed by version numbers (see [Version numbers](#version-numbers)). The operation IDs identify an operation that is sent again; see [protocol.md](protocol.md#operation-rules). Saved in the same write as `strokes`. Not written for a new board that has accepted no operation, and removed when a board is duplicated, imported or exported as `.wbz`. Version 1.3 and earlier ignore it and leave it out when they save changed content. |
 
 ### meta fields
 

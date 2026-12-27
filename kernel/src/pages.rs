@@ -12,7 +12,7 @@ use crate::meta::cents;
 use crate::points::QUANT;
 use crate::wire::crc;
 
-const GAP: f64 = 24.0;
+pub(crate) const GAP: f64 = 24.0;
 /// 再多就不能插入了，和 models.MAX_DOC_PAGES 一样。合并时两边加起来超过了照样都留。
 pub const MAX_PAGES: usize = 400;
 

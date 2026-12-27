@@ -11,10 +11,17 @@ from inksync.hub import Conn
 from .. import netinfo
 from ..config import REMOTE_PERMISSIONS, Config
 from ..hub import Hub
+from ..pairing import Pairing
 from .common import CONFIG_KEY, HUB_KEY, SPACES_KEY
 
 # 怎么判断权限，由 server.create_app 放进 app（平时就是下面的 permissions）
 PERMISSIONS_KEY: "web.AppKey[Callable[[web.Request], FrozenSet[str]]]" = web.AppKey("permissions")
+PAIRING_KEY: "web.AppKey[Pairing]" = web.AppKey("pairing")
+
+
+def paired(request: web.Request) -> Optional[str]:
+    """请求来自哪台配对过的设备，没有配对是 None。"""
+    return request.app[PAIRING_KEY].of(request.headers.get("Authorization", ""))
 
 
 def permissions(request: web.Request) -> FrozenSet[str]:
@@ -25,10 +32,12 @@ def permissions(request: web.Request) -> FrozenSet[str]:
     role：那两样客户端想填什么填什么。要放开哪一项，在 Mac 的白板设置里
     一项一项开，见 ``config.REMOTE_PERMISSIONS``。
 
+    配对过的设备也全给：它自己就有一份一样的白板库。
+
     检查更新和选存储目录不在这里：它们走 pywebview 的本地接口，别的设备本来
     就够不着。
     """
-    if netinfo.is_local_request(request):
+    if netinfo.is_local_request(request) or paired(request):
         return frozenset(REMOTE_PERMISSIONS)
     config: Config = request.app[CONFIG_KEY]
     return frozenset(name for name, on in config.remote_permissions.items() if on)
@@ -62,6 +71,14 @@ def require_local(request: web.Request) -> None:
     """只给这台 Mac：没有哪项权限能放开给别的设备。"""
     if not netinfo.is_local_request(request):
         raise _refused()
+
+
+def require_paired(request: web.Request) -> str:
+    """只给配对过的设备，返回它的编号。"""
+    device = paired(request)
+    if device is None:
+        raise web.HTTPUnauthorized(text="这台设备没有配对")
+    return device
 
 
 def require_connected(request: web.Request) -> Optional[Conn]:

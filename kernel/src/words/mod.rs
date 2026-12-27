@@ -12,6 +12,8 @@ use std::sync::Arc;
 use crate::clock::{Dots, Stamp};
 use doc::Doc;
 
+pub use diff::script;
+
 /// 粗体的标记
 const BOLD: &str = "b";
 
@@ -110,6 +112,41 @@ pub fn merge(base: (&str, &[u32]), now: (&str, &[u32]), new: (&str, &[u32])) -> 
     let other = start.update(Stamp { time: 2, replica: 3 }, new.0, new.1)??;
     let both = one.join(&other).ok()??;
     Some((both.plain.to_string(), both.bold.to_vec()))
+}
+
+/// 同一步字两边各做了一遍：`one`、`other` 都从 `base` 改出来，一边的每一步另一边都有，打的字一样或者只是前面一段。
+/// 返回只算一遍的样子；不是这样的返回 None。
+///
+/// 离开 Wi-Fi 的那一刻会这样：Mac 收下了刚打的几个字，iPad 还没同步到，就在自己的库里又做了一遍。
+pub fn once(base: &str, one: &str, other: &str) -> Option<String> {
+    if one == base || other == base {
+        return None;
+    }
+    let (few, many) = (diff::script(base, one), diff::script(base, other));
+    let (few, mut many) = if few.len() <= many.len() { (few, many) } else { (many, few) };
+    for step in few {
+        let same = many.iter_mut().find(|own| (own.at, own.delete) == (step.at, step.delete))?;
+        if step.insert.starts_with(same.insert) {
+            same.insert = step.insert;
+        } else if !same.insert.starts_with(step.insert) {
+            return None;
+        }
+    }
+    let base: Vec<u16> = base.encode_utf16().collect();
+    let (mut out, mut from) = (Vec::with_capacity(base.len()), 0);
+    for step in many {
+        out.extend_from_slice(&base[from..step.at]);
+        out.extend(step.insert.encode_utf16());
+        from = step.at + step.delete;
+    }
+    out.extend_from_slice(&base[from..]);
+    String::from_utf16(&out).ok()
+}
+
+/// `new` 里有、`old` 里没有的字：插在 `old` 的哪里（UTF-16）、插什么，位置大的在前。`old` 多的不算删掉。
+pub fn added<'a>(old: &str, new: &'a str) -> Vec<(usize, &'a str)> {
+    let steps = diff::script(old, new).into_iter().rev().filter(|step| !step.insert.is_empty());
+    steps.map(|step| (step.at + step.delete, step.insert)).collect()
 }
 
 impl Words {

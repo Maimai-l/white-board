@@ -18,21 +18,34 @@ use crate::words::fingerprint;
 /// 能读的最高版本。有不认识的种类的写成再高一版，旧版应用只读打开，不会存坏
 const VERSION: i64 = 4;
 
-/// 文件里读不出来的一笔都没有才收：少一笔也不能悄悄丢。
-pub fn import(id: &str, blob: &[u8], epoch: String, now_ms: u64) -> Result<Board, String> {
+/// 解开的一份文件。
+pub struct Opened {
+    pub version: i64,
+    pub meta: Value,
+    pub strokes: Vec<Value>,
+    /// 从内容算出来的号
+    replica: u64,
+}
+
+pub fn open(blob: &[u8]) -> Result<Opened, String> {
     let mut plain = Vec::new();
     ZlibDecoder::new(blob).read_to_end(&mut plain).map_err(|exc| format!("文件已损坏：{exc}"))?;
     let text = std::str::from_utf8(&plain).map_err(|exc| format!("文件已损坏：{exc}"))?;
     let payload = parse_json(text).map_err(|exc| format!("文件已损坏：{exc}"))?;
     let version =
         payload.get("v").map_or(Some(1), Value::as_i64).filter(|v| *v <= VERSION).ok_or("由更新的版本写入")?;
-    let mut raw_meta =
+    let meta =
         payload.get("meta").filter(|meta| meta.is_object()).cloned().unwrap_or(Value::Object(Default::default()));
-    let raw_strokes = payload.get("strokes").and_then(Value::as_array).cloned().unwrap_or_default();
+    let strokes = payload.get("strokes").and_then(Value::as_array).cloned().unwrap_or_default();
 
     // 号从内容算：同一个文件在两台上导入，得到的改动一模一样，合并时不会变成两份。内容差一点号就不同，
     // 两份各自的改动都还认得出来。最高位留给文字（words::seed）
-    let replica = (fingerprint(plain) >> 1).max(1);
+    Ok(Opened { version, meta, strokes, replica: (fingerprint(plain) >> 1).max(1) })
+}
+
+/// 文件里读不出来的一笔都没有才收：少一笔也不能悄悄丢。
+pub fn import(id: &str, blob: &[u8], epoch: String, now_ms: u64) -> Result<Board, String> {
+    let Opened { version, meta: mut raw_meta, strokes: raw_strokes, replica } = open(blob)?;
     let updated = raw_meta.get("updated").and_then(Value::as_f64).unwrap_or(0.0);
     let at = Stamp::from_ms((updated.max(0.001) * 1000.0) as u64, replica);
     let added = pages::split(&mut raw_meta);
@@ -49,13 +62,17 @@ pub fn import(id: &str, blob: &[u8], epoch: String, now_ms: u64) -> Result<Board
     Ok(board)
 }
 
-struct File<'a>(&'a Board);
+struct File<'a> {
+    board: &'a Board,
+    /// 带上收过的操作编号
+    cids: bool,
+}
 
 impl Serialize for File<'_> {
     fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
-        let shown = self.0.shown();
-        let mut map = to.serialize_map(Some(3))?;
+        let shown = self.board.shown();
+        let mut map = to.serialize_map(None)?;
         // 每种内容要几版才认识，取最大的：只有笔迹的旧版应用照常打开
         let version = |item: &&Arc<Item>| match &item.body {
             Body::Text(_) => 3,
@@ -64,17 +81,29 @@ impl Serialize for File<'_> {
             _ => 2,
         };
         map.serialize_entry("v", &shown.iter().map(version).max().unwrap_or(2))?;
-        map.serialize_entry("meta", &self.0.shown_meta())?;
+        map.serialize_entry("meta", &self.board.shown_meta())?;
         map.serialize_entry(
             "strokes",
-            &shown.into_iter().map(|item| Filed(item, self.0.shift(item))).collect::<Vec<_>>(),
+            &shown.into_iter().map(|item| Filed(item, self.board.shift(item))).collect::<Vec<_>>(),
         )?;
+        if self.cids {
+            map.serialize_entry("cids", &self.board.cids().collect::<Vec<_>>())?;
+        }
         map.end()
     }
 }
 
 pub fn export(board: &Board) -> Vec<u8> {
+    pack(&File { board, cids: false })
+}
+
+/// 发给配对的 Mac 的：带上收过的操作编号，网页换过去再发一遍时它认得出来。
+pub fn export_with_cids(board: &Board) -> Vec<u8> {
+    pack(&File { board, cids: true })
+}
+
+fn pack(file: &File) -> Vec<u8> {
     let mut packer = ZlibEncoder::new(Vec::new(), Compression::new(6));
-    serde_json::to_writer(&mut packer, &File(board)).expect("都是能写成 JSON 的值");
+    serde_json::to_writer(&mut packer, file).expect("都是能写成 JSON 的值");
     packer.flush().and_then(|()| packer.finish()).expect("写进内存不会失败")
 }

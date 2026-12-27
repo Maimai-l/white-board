@@ -70,6 +70,10 @@ ConvertMeta = Callable[[Dict[str, Any]], Dict[str, Any]]
 ConvertCopy = Callable[[str, Dict[str, Any], Callable[[Dict[str, Any]], None]], None]
 # 白板文件里最多记这么多个收下的操作编号（见 docs/format.md 的 cids），多的去掉最早的
 MAX_CIDS = 5000
+# 配对的 iPad 送来的一批的编号：``sync.<iPad 那边的记录>.<哪一批>``。没收到回答的靠它看出做过没有，可能隔很久才
+# 来问，所以不算在 MAX_CIDS 里：每个 iPad 的最后一批一直留着，最多留这么多个 iPad 的
+BATCH_RE = re.compile(r"sync\.([A-Za-z0-9-]{1,64})\.[A-Za-z0-9-]{1,64}")
+MAX_BATCHES = 200
 # 版本编号，和操作编号一起记在 cids 里：``@`` 加内容的摘要（8 个字符），再加 4 个随机字符。改名、插页这些没有
 # 操作编号的改动也有它，两份文件谁接着谁靠它认。最多记这么多个
 MARK_RE = re.compile(r"@[A-Za-z0-9_-]{8}(?:[A-Za-z0-9_-]{4})?")
@@ -194,7 +198,7 @@ def _seal(body: bytes, cids: Sequence[str], marks: Sequence[str]) -> Tuple[bytes
     if not cids and not marks:
         return zlib.compress(body, 6), [_mark(body)]
     marks = _join(marks, [_mark(body) + secrets.token_urlsafe(3)])
-    listing = _json_bytes([*cids[-MAX_CIDS:], *marks])
+    listing = _json_bytes([*recent(cids), *marks])
     return zlib.compress(body[:-1] + _LISTING + listing[1:] + b"}", 6), marks
 
 
@@ -216,6 +220,21 @@ def _marks_in(raw: bytes, payload: Dict[str, Any]) -> List[str]:
     return marks
 
 
+def recent(cids: Iterable[str]) -> List[str]:
+    """最近的 :data:`MAX_CIDS` 个操作编号，加上每个 iPad 的最后一批（:data:`BATCH_RE`）。次序不变。"""
+    kept, last, count = [], set(), 0
+    for cid in reversed(list(cids)):
+        batch = BATCH_RE.fullmatch(cid)
+        if batch is None:
+            count += 1
+            if count <= MAX_CIDS:
+                kept.append(cid)
+        elif batch[1] not in last and len(last) < MAX_BATCHES:
+            last.add(batch[1])
+            kept.append(cid)
+    return kept[::-1]
+
+
 def _is_mark(cid: Any) -> bool:
     return isinstance(cid, str) and MARK_RE.fullmatch(cid) is not None
 
@@ -224,7 +243,7 @@ def _ops_in(payload: Dict[str, Any]) -> List[str]:
     """文件里记着的操作编号。"""
     listing = payload.get("cids")
     ops = [one for one in listing if isinstance(one, str) and not _is_mark(one)] if isinstance(listing, list) else []
-    return ops[-MAX_CIDS:]
+    return recent(ops)
 
 
 def _digest(data: bytes) -> bytes:
@@ -1180,6 +1199,25 @@ class FileStorage:
             return AWAY
         return _Stamp.of(stat)[:3]
 
+    def stamp(self, board_id: str) -> Optional[str]:
+        """白板文件现在是哪一份，换过就不一样。不在了、看不了返回 None。"""
+        try:
+            stat = self._path(board_id).stat()
+        except OSError as exc:
+            log.debug("FileStorage.stamp：白板 %s 的文件看不了：%s", board_id, exc)
+            return None
+        return f"{stat.st_mtime_ns:x}-{stat.st_size:x}"
+
+    def whole_file(self, board_id: str) -> Tuple[str, List[str], List[str], bytes]:
+        """白板文件原样读出来（工作线程）：``(哪一份, 版本编号, 操作编号, 内容)``。读不出来抛异常。"""
+        stat, data = _read_whole(self._path(board_id))
+        payload, raw = self._open(data)
+        return f"{stat.st_mtime_ns:x}-{stat.st_size:x}", _marks_in(raw, payload), _ops_in(payload), data
+
+    def last_mark(self, board_id: str) -> str:
+        """上次读写的那一份的版本编号。"""
+        return (self._marks.get(board_id) or [""])[-1]
+
     def compare(self, meta: Dict[str, Any], strokes: List[Dict[str, Any]], cids: Sequence[str] = ()) -> Optional[str]:
         """白板文件被别处换掉之后，里面的和 ``meta``、``strokes`` 这份比，谁新谁旧（工作线程）。这份是上次读写的
         那一版，没有别的改动。返回 :data:`NEWER`、:data:`OLDER`、:data:`APART`；读不全返回 None。
@@ -1635,6 +1673,8 @@ class FileStorage:
                 raise OSError(errno.EBUSY, f"白板 {board_id} 的文件变了，重新读过再说")
             with self._files:
                 self._seen[board_id] = doubt.stamp  # 备份的就是当时没读全的那份，可以换掉了
+                # 之后存的缺了没读出来的那些，不能算接着它改的：别的电脑、配对的 iPad 会当成是删掉的
+                self._marks.pop(board_id, None)
         for copy in before:
             if copy.stat().st_size == len(data) and copy.read_bytes() == data:
                 target.unlink(missing_ok=True)  # 重启应用之后又解除只读，内容没变：以前备份过
@@ -1660,11 +1700,14 @@ class FileStorage:
             return None
         return path.stem if path.stem in self._metas else None
 
-    def copy_in(self, path: Path, board_id: str) -> Tuple[Dict[str, Any], float, Dict[str, Any], str]:
+    def copy_in(
+        self, path: Path, board_id: str, cids: bool = False
+    ) -> Tuple[Dict[str, Any], float, Dict[str, Any], str]:
         """把存储目录之外的一个 ``.wbz`` 复制成 id 为 ``board_id`` 的白板文件（工作线程）。
 
         文件内容原样保留，只换 id，所以读不全或由更新版本写入的文件导入后同样以只读
-        白板打开。返回 ``(meta, mtime, 原文件的元数据, 原 id)``；登记由调用方完成。
+        白板打开。``cids``：里面记着的操作编号也留下。
+        返回 ``(meta, mtime, 原文件的元数据, 原 id)``；登记由调用方完成。
         """
         try:
             payload = self._parse(_read_whole(path)[1])
@@ -1676,8 +1719,9 @@ class FileStorage:
         raw_meta = payload.get("meta") if isinstance(payload.get("meta"), dict) else {}
         old_id = raw_meta.get("id") if isinstance(raw_meta.get("id"), str) else path.stem
         self.unpack(payload)
+        ops = _ops_in(payload) if cids else ()
         meta = self._adopt(payload, raw_meta, board_id)
-        return meta, self._replace(board_id, _Draft(payload, (), ())), raw_meta, old_id
+        return meta, self._replace(board_id, _Draft(payload, ops, ())), raw_meta, old_id
 
 
 def _repack(payload: Dict[str, Any], marks: Sequence[str]) -> bytes:

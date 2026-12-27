@@ -441,7 +441,7 @@ impl Draft {
     }
 
     /// 上下的正中，单位 1/8。
-    fn middle(&self) -> f64 {
+    pub(crate) fn middle(&self) -> f64 {
         match &self.body {
             DraftBody::Ink { shape, .. } => points::middle(&shape.points),
             DraftBody::Text(text) => text.corner.y as f64 + text.size.1 as f64 / 2.0,
@@ -674,6 +674,27 @@ impl Item {
             self.touch(at);
         }
         Some(changed)
+    }
+
+    /// 换成 `draft`，但是文字框里 `draft` 少了的字都留着：它不是接着这一份改的，少了不等于删了。
+    /// `words_only`：别的也都留着，只把它多的字加进来。
+    pub fn update_keeping_words(&mut self, mut draft: Draft, at: Stamp, words_only: bool) -> Option<()> {
+        let mut more = Vec::new();
+        if let (Body::Text(own), DraftBody::Text(new)) = (&self.body, &mut draft.body) {
+            let theirs = std::mem::replace(&mut new.plain, own.words.plain.to_string());
+            if new.plain != theirs {
+                more = words::added(&own.words.plain, &theirs).into_iter().map(|(at, one)| (at, one.into())).collect();
+                (new.bold, new.breaks) = (own.words.bold.to_vec(), Vec::new());
+            }
+        }
+        if !words_only {
+            self.update(draft, at)?;
+        }
+        for (place, insert) in more {
+            let insert: String = insert;
+            self.splice(at, place, 0, &insert)?;
+        }
+        Some(())
     }
 
     pub fn splice(&mut self, at: Stamp, place: usize, delete: usize, insert: &str) -> Option<bool> {

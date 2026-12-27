@@ -9,6 +9,7 @@ pub mod item;
 pub mod kernel;
 pub mod meta;
 pub mod pages;
+pub mod peer;
 pub mod points;
 pub mod shelf;
 pub mod things;

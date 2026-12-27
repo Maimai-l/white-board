@@ -33,7 +33,17 @@ from typing import Any, Awaitable, Callable, Deque, Dict, Iterable, List, NamedT
 
 from . import kinds, models, moves, textmerge
 from .policy import DefaultPolicy, Policy, Principal, RateLimiter
-from .storage import APART, AWAY, MARK_RE, NEWER, OLDER, BoardFileError, FileStorage, Look
+from .storage import (
+    APART,
+    AWAY,
+    BATCH_RE,
+    MARK_RE,
+    NEWER,
+    OLDER,
+    BoardFileError,
+    FileStorage,
+    Look,
+)
 
 log = logging.getLogger(__name__)
 
@@ -71,6 +81,11 @@ MAX_CLAIMS = 5000
 MERGE_STEPS = 20_000
 MERGE_STEPS_ASIDE = 3_000_000
 MERGE_ATTEMPTS = 3
+# 元数据和全部笔画，换成什么样：:meth:`Hub.replace_board` 的后三样
+Rebuild = Callable[
+    [Dict[str, Any], List[Dict[str, Any]]],
+    Tuple[Dict[str, Any], List[Dict[str, Any]], Optional[Tuple[float, float]]],
+]
 
 
 def _list(value: Any) -> List[Any]:
@@ -162,6 +177,22 @@ class BoardRuntime:
 
     def touch(self) -> None:
         self.last_used = time.monotonic()
+
+    # 内容，和做操作时一起变的那些
+    _CONTENT = ("meta", "strokes", "seq", "epoch", "ops", "next_n", "gone", "gone_marks", "version")
+
+    def copy(self) -> "BoardRuntime":
+        """内容一样的另一份，改它不影响这一份。"""
+        out = BoardRuntime(_copy_meta(self.meta), [dict(one) for one in self.strokes.values()], self.problem)
+        out.seq, out.epoch, out.next_n, out.version = self.seq, self.epoch, self.next_n, self.version
+        out.ops, out.gone, out.gone_marks = self.ops.copy(), dict(self.gone), dict(self.gone_marks)
+        return out
+
+    def take(self, other: "BoardRuntime") -> None:
+        """换成 ``other`` 的内容。"""
+        for name in self._CONTENT:
+            setattr(self, name, getattr(other, name))
+        self.touch()
 
     def unsave(self) -> None:
         """文件里已经不是存进去的那份了：照没存过处理，下一次保存会写。"""
@@ -361,7 +392,8 @@ class BoardRuntime:
         return [op for op in self.ops if op["seq"] > since]
 
     def stroke_list(self) -> List[Dict[str, Any]]:
-        return sorted(self.strokes.values(), key=lambda s: s.get("n", 0))
+        # 两台设备离线时发出的序号会相同，这时按 id 排，和 iPad 上的内核（item.rs 的 order）一样
+        return sorted(self.strokes.values(), key=lambda s: (s.get("n", 0), s["id"]))
 
 
 class Conn:
@@ -809,19 +841,32 @@ class Hub:
         写的，送到时也跟着挪（moves.py）。
         返回新的元数据；白板不存在、锁住或者内容不合法时返回 None。"""
         runtime = await self.load(board_id)
-        if runtime is None or runtime.locked:
+        if runtime is None or runtime.locked or not self._rebuild(runtime, meta, strokes, moved):
             return None
+        runtime.touch()
+        await self._after_rebuild(board_id, runtime)
+        return _copy_meta(runtime.meta)
+
+    def _rebuild(
+        self,
+        runtime: BoardRuntime,
+        meta: Dict[str, Any],
+        strokes: List[Dict[str, Any]],
+        moved: Optional[Tuple[float, float]],
+    ) -> bool:
+        """把 ``runtime`` 里的整块换掉，返回换了没有。只动内存里的这一份。"""
+        board_id = runtime.meta["id"]
         clean = models.sanitize_meta({**meta, "id": board_id}, self.policy.allow_src)
         for key in ("canvas", "layers", "data"):
             if clean.get(key) != meta.get(key, clean.get(key)):
                 log.warning("白板 %s 整块替换时 %s 不合法，不换", board_id, key)
-                return None
+                return False
         kept = []
         for stroke in strokes:
             fixed = models.sanitize_stroke(stroke)
             if fixed is None:
                 log.warning("白板 %s 整块替换时笔画 %r 不合法，不换", board_id, stroke.get("id"))
-                return None
+                return False
             if "n" in stroke:
                 fixed["n"] = stroke["n"]
             kept.append(fixed)
@@ -834,14 +879,15 @@ class Hub:
         runtime.ops.clear()
         runtime.epoch = self.new_epoch(clean)
         runtime.version += 1
-        runtime.touch()
+        return True
+
+    async def _after_rebuild(self, board_id: str, runtime: BoardRuntime) -> None:
         if board_id not in self._transient:
-            self.storage.put_meta(clean)
+            self.storage.put_meta(runtime.meta)
             self._save_soon(board_id, runtime)
         for conn in self.connections():
             if conn.board == board_id:
                 await self.open(conn, board_id, reply="switch")
-        return _copy_meta(clean)
 
     async def delete_board(self, board_id: str) -> bool:
         """删除白板。显示它的连接收到 ``deleted``；之后针对它的操作只回执，不应用。"""
@@ -882,9 +928,16 @@ class Hub:
     async def import_file(self, path: Path) -> Tuple[Dict[str, Any], Dict[str, Any], str]:
         """把存储目录之外的 ``.wbz`` 复制成一块新白板，返回 ``(meta, 原元数据, 原 id)``。
         文件读不出来时抛 :class:`BoardFileError`。"""
-        board_id = models.new_id()
+        return await self.adopt(path, models.new_id())
+
+    async def adopt(self, path: Path, board_id: str, cids: bool = False) -> Tuple[Dict[str, Any], Dict[str, Any], str]:
+        """同 :meth:`import_file`，新白板的编号由调用方给，那个编号现在没有白板。``cids``：文件里记着的操作编号
+        也留下。"""
+        self._deleted.discard(board_id)
+        self._retained.pop(board_id, None)
         loop = asyncio.get_running_loop()
-        meta, mtime, raw_meta, old_id = await loop.run_in_executor(self._io, self.storage.copy_in, path, board_id)
+        copied = await loop.run_in_executor(self._io, self.storage.copy_in, path, board_id, cids)
+        meta, mtime, raw_meta, old_id = copied
         self.storage.put_meta(meta, mtime)
         self._emit("created", board_id, _copy_meta(meta))
         return meta, raw_meta, old_id
@@ -917,6 +970,10 @@ class Hub:
                 log.warning("白板 %s 已解锁（%s），原文件备份在 %s", board_id, runtime.problem.get("reason"), backup)
                 runtime.problem = None
                 runtime.unlocked = True
+                # 配对的 iPad 送来过的，里面可能有没读出来的：不能再说那几批都在
+                batches = [cid for cid in runtime.cids if BATCH_RE.fullmatch(cid)]
+                for cid in batches:
+                    del runtime.cids[cid]
             await self.broadcast_board(board_id, {"t": "locked", "board": board_id, "locked": None})
             return True
         return False
@@ -1080,8 +1137,13 @@ class Hub:
             return
         book.pop(cid, None)
         book[cid] = value
-        if len(book) > APPLIED_HISTORY:
-            book.popitem(last=False)
+        batch = BATCH_RE.fullmatch(cid)
+        if batch:  # 每个 iPad 只留最后一批
+            same = f"sync.{batch[1]}."
+            for one in [one for one in book if one.startswith(same) and one != cid]:
+                del book[one]
+        while len(book) > APPLIED_HISTORY:
+            del book[next((one for one in book if not BATCH_RE.fullmatch(one)), next(iter(book)))]
 
     def _remember(self, conn: Conn, runtime: BoardRuntime, cid: Any, covers: Any = None) -> None:
         """记下收下的操作（没有改动的也算），同一个再到就不再做：重发新建会让期间被删的东西回来，重发清空会
@@ -1666,6 +1728,70 @@ class Hub:
             self._emit("saved", board_id, _copy_meta(runtime.meta))
         self._tell_unsaved()
         self._announce_copies()
+
+    async def persist(self, board_id: str) -> bool:
+        """把一块白板现在的内容存进文件，存好才返回。没存上返回 False（内容还在内存里，自动保存会再试）。"""
+        runtime = self._runtimes.get(board_id)
+        if runtime is None or runtime.locked:
+            return self.storage.exists(board_id)
+        version = runtime.version
+        while runtime.saved_version < version:
+            if self._runtimes.get(board_id) is not runtime:
+                return False
+            if runtime.saving is None:
+                self._start_save(board_id, runtime)
+            saving = runtime.saving
+            await asyncio.wait([asyncio.wrap_future(saving)])
+            await asyncio.sleep(0)  # _save_done 排在事件循环里
+            if saving.exception() is not None or board_id in self._deleted:
+                return False
+        return True
+
+    async def apply_batch(
+        self,
+        board_id: str,
+        raws: List[Dict[str, Any]],
+        cid: str,
+        also: Iterable[str] = (),
+        rebuild: Iterable[Rebuild] = (),
+    ) -> int:
+        """服务端一次做几个操作，记下编号 ``cid`` 和 ``also``（已经并在里面的别的操作），发给看着这块白板的连接。
+
+        ``rebuild`` 在它们前面做：每一步给元数据和全部笔画，返回换成什么样（:meth:`replace_board` 的三样）。
+        要么全部做成，要么一样都不做：先在复印件上做，有不收的就抛 ValueError。做的中间不插别的，没有改动的跳过，
+        做过的编号不再做。返回做完那一刻的 ``runtime.version``。权限由调用方先查过。"""
+        runtime = await self.load(board_id)
+        if runtime is None or runtime.locked:
+            raise ValueError("deleted" if runtime is None else "locked")
+        # 从这里到换上去没有 await
+        if cid in runtime.cids:
+            return runtime.version
+        trial, ops, rebuilt = runtime.copy(), [], False
+        for step in rebuild:
+            if not self._rebuild(trial, *step(trial.meta, trial.stroke_list())):
+                raise ValueError("rebuild")
+            rebuilt = True
+        for raw in raws:
+            op, reason = trial.apply(raw, self.policy.allow_src, touch=raw.get("op") != "meta")
+            if op is not None:
+                ops.append(op)
+            elif reason is not None:
+                log.error("hub.apply_batch：白板 %s 不收 %s（%s），这一批都不做", board_id, raw.get("op"), reason)
+                raise ValueError(f"{raw.get('op')} {reason}")
+        if rebuilt:
+            trial.ops.clear()  # 断线的设备拿到的是整块，不是接着旧版面的差量
+        runtime.take(trial)
+        for one in (*also, cid):
+            self._note(runtime.cids, one)
+        runtime.version += 1
+        version = runtime.version
+        if rebuilt:
+            await self._after_rebuild(board_id, runtime)
+            for op in ops:
+                self._emit("changed", board_id, _copy_meta(runtime.meta), op)
+        elif ops:
+            await self._after_ops(board_id, runtime, ops, source=None)
+        return version
 
     async def flush(self) -> None:
         """等待进行中的保存，再保存所有剩余改动。"""

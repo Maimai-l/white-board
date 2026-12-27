@@ -21,6 +21,7 @@ use crate::pages;
 use crate::things::parse_json;
 use crate::wbz;
 use crate::wire::{unpack, Changes, Reader, Writer};
+use crate::words;
 
 const SUFFIX: &str = "wbk";
 
@@ -111,7 +112,7 @@ pub fn clock() -> Now {
 }
 
 /// 随机的号。标准库的散列种子来自系统的随机数；`salt` 让同一进程里的几个也不同。
-fn random(salt: u64) -> u64 {
+pub(crate) fn random(salt: u64) -> u64 {
     let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
     hasher.write_u64(salt);
     (hasher.finish() >> 1).max(1)
@@ -126,7 +127,7 @@ pub fn is_board_id(id: &str) -> bool {
     (1..=64).contains(&id.len()) && id.bytes().all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
 }
 
-fn read_file(path: &Path) -> Result<(Board, Option<Place>), Value> {
+pub(crate) fn read_file(path: &Path) -> Result<(Board, Option<Place>), Value> {
     let blob = fs::read(path).map_err(|exc| disk::unreadable(&exc))?;
     disk::read(&blob, new_id())
 }
@@ -450,12 +451,67 @@ impl Kernel {
 
     /// 合进对方送来的一段。返回这一段让网页要做的操作；事件里也有。
     pub fn merge(&self, blob: &[u8]) -> Result<Merged, String> {
-        let changes = Changes::unpack(blob)?;
+        self.join(&Changes::unpack(blob)?)
+    }
+
+    /// 每块白板（包括删掉的）有了哪些改动，读不全的不在里面。
+    pub(crate) fn haves(&self) -> BTreeMap<Box<str>, Have> {
+        self.state().haves().into_iter().map(|(id, have)| (id.into(), have.clone())).collect()
+    }
+
+    /// 一块白板上，有 `theirs` 的那一方缺的。没有这块、读不全时返回 None。
+    pub(crate) fn changes_of(&self, id: &str, theirs: &Have) -> Option<Changes> {
+        Some(self.load(&mut self.state(), id)?.board.changes(theirs))
+    }
+
+    /// 收过的操作编号里，最近的几个。
+    pub(crate) fn cids(&self, id: &str, most: usize) -> Vec<Box<str>> {
+        let state = &mut *self.state();
+        let Some(slot) = self.load(state, id) else { return Vec::new() };
+        let cids = slot.board.cids();
+        let early = cids.len().saturating_sub(most);
+        cids.skip(early).cloned().collect()
+    }
+
+    /// 合进来的 `coming` 里，有几步这边也各自做过一遍（`twice`：文字框的编号，两边都没做之前的字，它那边的字）：
+    /// 打的字只留一遍。
+    pub(crate) fn join_once(&self, changes: &Changes, twice: &[(Box<str>, Arc<str>, Arc<str>)]) -> Result<(), String> {
+        let state = &mut *self.state();
+        let id = &changes.board;
+        let once: Vec<(&str, String)> = self.load(state, id).map_or_else(Vec::new, |slot| {
+            let once = |(one, base, theirs): &(Box<str>, Arc<str>, Arc<str>)| {
+                words::once(base, theirs, &slot.board.words(one)?)
+            };
+            twice.iter().filter_map(|one| Some((&*one.0, once(one)?))).collect()
+        });
+        self.join_in(state, changes)?;
+        let (Some(slot), Some(clock)) = (state.open.get_mut(id), state.clock.as_mut()) else { return Ok(()) };
+        for (one, want) in once {
+            let Some(now) = slot.board.words(one).filter(|now| **now != *want) else { continue };
+            for step in words::script(&now, &want).iter().rev() {
+                let op = json!({"op": "splice", "id": one, "at": step.at, "del": step.delete, "ins": step.insert});
+                let seq = slot.board.seq;
+                if let Receipt::Rejected { reason, .. } =
+                    slot.board.apply(&new_id(), &op, &Value::Null, clock, (self.now)())
+                {
+                    eprintln!("Kernel::join_once：{id} 的 {one} 重复的字没有去掉：{reason}");
+                }
+                state.events.extend(slot.board.recent(seq).cloned().map(|op| Event::Changed(id.clone(), op)));
+            }
+        }
+        Ok(())
+    }
+
+    /// 同 [`Kernel::merge`]，还没有打包的。
+    pub(crate) fn join(&self, changes: &Changes) -> Result<Merged, String> {
+        self.join_in(&mut self.state(), changes)
+    }
+
+    fn join_in(&self, state: &mut State, changes: &Changes) -> Result<Merged, String> {
         let id = changes.board.clone();
         if !is_board_id(&id) {
             return Err("白板的 id 不合法".into());
         }
-        let state = &mut *self.state();
         if self.load(state, &id).is_none() {
             if state.locked.contains_key(&id) {
                 return Err("这块白板在这台上读不全，先不合并".into());
@@ -465,7 +521,7 @@ impl Kernel {
         let (Some(slot), Some(clock)) = (state.open.get_mut(&id), state.clock.as_mut()) else {
             return Err("白板没有载入".into());
         };
-        let merged = slot.board.merge(&changes, clock, new_id())?;
+        let merged = slot.board.merge(changes, clock, new_id())?;
         state.events.extend(merged.ops.iter().map(|op| Event::Changed(id.clone(), op.clone())));
         if merged.reset {
             state.events.push(Event::Reset(id));

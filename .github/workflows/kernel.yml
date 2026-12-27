@@ -9,6 +9,14 @@ on:
       - "kernel/**"
       - "tests/contract/**"
       - "tests/fixtures/compat/**"
+      # 和 iPad 同步的另一半在应用这边，用真的服务端一起测（kernel/python/test_peer.py）
+      - "whiteboard/hub.py"
+      - "whiteboard/peersync.py"
+      - "whiteboard/pairing.py"
+      - "whiteboard/doc_pages.py"
+      - "whiteboard/routes/sync.py"
+      - "whiteboard/routes/access.py"
+      - "packages/inksync/inksync/*.py"
       - ".github/workflows/kernel.yml"
   workflow_dispatch:
 
@@ -48,6 +56,6 @@ jobs:
       - name: 从 Python 调，和应用现在的实现同一套契约
         run: |
           (cd kernel && cargo build --release --locked)
-          PYTHONPATH=kernel/python:packages/inksync python -m pytest -q kernel/python
+          PYTHONPATH=kernel/python:packages/inksync WB_PEER_ROUNDS=400 python -m pytest -q kernel/python
           WB_CONTRACT_ADAPTER=adapter_kernel PYTHONPATH=kernel/python \
             python -m pytest -q tests/contract/test_kernel_contract.py tests/contract/test_text_contract.py --runxfail
