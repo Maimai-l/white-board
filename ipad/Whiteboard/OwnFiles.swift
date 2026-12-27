@@ -77,14 +77,14 @@ struct OwnFiles {
 
     private static func look(at file: URL) throws -> Look {
         guard let document = PDFDocument(url: file), !document.isLocked, document.pageCount > 0 else {
-            throw Refused(why: "PDF 打不开，可能已加密或损坏")
+            throw Refused(why: "无法打开 PDF")
         }
         let pages = try (0..<min(document.pageCount, mostPages)).map { index -> [Double] in
             try autoreleasepool {
-                guard let page = document.page(at: index) else { throw Refused(why: "PDF 第 \(index + 1) 页读不出来") }
+                guard let page = document.page(at: index) else { throw Refused(why: "无法读取 PDF 第 \(index + 1) 页") }
                 let size = PageDrawing.size(of: page)
                 guard size.width > 0, size.height > 0, size.width < 1e6, size.height < 1e6 else {
-                    throw Refused(why: "PDF 第 \(index + 1) 页的大小不对")
+                    throw Refused(why: "PDF 第 \(index + 1) 页的大小不正确")
                 }
                 return [Double(size.width), Double(size.height)]
             }

@@ -193,9 +193,12 @@ impl Host {
         let stem = name.rsplit_once('.').map_or(name, |(stem, _)| if stem.is_empty() { name } else { stem });
         let spec = json!({"name": stem, "canvas": {"mode": "fixed", "width": width, "height": cents(height)},
             "background": {"pattern": "blank"}, "layers": layers.collect::<Vec<_>>(), "data": data});
-        // 先放好原件再有白板：中间断电只会多一个没人用的文件
+        // 先把原件写到磁盘上、放好，再有白板：中间断电只会多一个没人用的文件
         let (from, to) = (self.incoming(&staged.id, &staged.ext), self.docs(&id, &staged.ext));
-        fs::rename(&from, &to).map_err(|exc| format!("原件存不下：{exc}"))?;
+        fs::File::open(&from)
+            .and_then(|file| file.sync_all())
+            .and_then(|()| fs::rename(&from, &to))
+            .map_err(|exc| format!("原件存不下：{exc}"))?;
         let made = self.kernel.open_board(&id, Some(&spec)).and_then(|_| self.meta(&id).ok_or("白板没有建成".into()));
         if made.is_err() {
             if let Err(exc) = fs::rename(&to, &from) {
