@@ -352,6 +352,7 @@ impl Draft {
     /// 不看分组和锁定：别人分了组，不算改过这一笔。
     pub fn unmarked(mut self) -> Draft {
         self.marks = Marks::default();
+        self.n = None;
         self
     }
 

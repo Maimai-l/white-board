@@ -27,12 +27,17 @@ runs:
       run: |
         python3 ipad/make_icon.py
         cd ipad && xcodegen generate
+    # 内核没变就用上次编译好的，不让打包多等
+    - uses: actions/cache@v4
+      with:
+        path: kernel/target
+        key: kernel-ios-${{ runner.os }}-${{ hashFiles('kernel/src/**', 'kernel/Cargo.*') }}
     - name: 编译
       shell: bash
       run: |
-        # 外壳里东西的指纹：ipad/ 和它带着的网页，三个目录的 git tree 合起来算一个。变了，iPad 上的
+        # 外壳里东西的指纹：ipad/、它带着的网页和内核，几个目录的 git tree 合起来算一个。变了，iPad 上的
         # 外壳才跟着 Mac 更新（docs/ipad-shell.md 8.3 节）；浅克隆也取得到
-        rev="$(git rev-parse HEAD:ipad HEAD:whiteboard/web HEAD:packages/inksync/inksync/web | git hash-object --stdin | cut -c1-12)"
+        rev="$(git rev-parse HEAD:ipad HEAD:whiteboard/web HEAD:packages/inksync/inksync/web HEAD:kernel/src HEAD:kernel/Cargo.lock | git hash-object --stdin | cut -c1-12)"
         echo "外壳源码指纹 $rev"
         xcodebuild \
           -project ipad/WhiteboardShell.xcodeproj \

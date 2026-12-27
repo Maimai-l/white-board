@@ -120,6 +120,39 @@ const steps = {
     return `${first} ${second}`;
   },
 
+  /** iPad 自己的白板库，没有 Mac：新建一块写 a 笔，改名、归进文件夹；另一块删进回收站。返回写了的那块。 */
+  async own() {
+    await until("打开自己的白板库", () => pad.net.joined);
+    await until("Pencil 走外壳", () => document.documentElement.dataset.shell === "active");
+    const waste = await newBoard();
+    const mine = await newBoard();
+    await write(Number(a), 80);
+    await sent();
+    pad.net.send({ t: "rename", board: mine, name: "数学" });
+    pad.net.send({ t: "folder", board: mine, folder: "高一" });
+    pad.net.send({ t: "delboard", board: waste });
+    const { ui } = pad;
+    await ui.openBoards();
+    await until("白板库里有封面和新名字", () => document.querySelector(`.board-item[data-board="${mine}"]`)?.textContent.includes("数学"));
+    await until("删掉的不在名单里", () => !document.querySelector(`.board-item[data-board="${waste}"]`));
+    if (ui.may("export")) throw new Error("还不能导出，却有导出的入口");
+    return mine;
+  },
+
+  /** 再打开自己的白板库：a 有 b 笔，名字和文件夹都在；再写 3 笔。 */
+  async ownagain() {
+    await until("打开自己的白板库", () => pad.net.joined);
+    await until(`${b} 笔都在，现在 ${count()}`, () => pad.state.id === a && count() === Number(b));
+    const { boards, folders } = await (await fetch("/api/boards")).json();
+    const mine = boards.find((board) => board.id === a);
+    if (mine.name !== "数学" || mine.data.folder !== "高一") throw new Error(`名字和文件夹是 ${JSON.stringify(mine)}`);
+    if (!folders.includes("高一")) throw new Error(`文件夹只有 ${folders}`);
+    if (!boards.some((board) => board.data && board.data.trashed)) throw new Error("回收站里没有删掉的那块");
+    await write(3, 300);
+    await sent();
+    return `${count()} 笔，页面起来到写完 ${Math.round(performance.now())} 毫秒`;
+  },
+
   /** 导出：网页里做好的（blob）和 Mac 做好的各下载一份，白板的页面不能被换掉。a 是一块文档板。 */
   async files() {
     await until("连上 Mac", () => pad.net.joined);

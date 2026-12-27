@@ -29,8 +29,11 @@ final class PageHost: NSObject, WKURLSchemeHandler, URLSessionDataDelegate, URLS
     /// 网页还等着回答的；停掉的不在里面
     private var waiting: Set<ObjectIdentifier> = []
     private var sockets: [String: URLSessionWebSocketTask] = [:]
+    private var ownSockets: Set<String> = []
     /// Mac 有回音。没有的时候页图和封面用存着的
     private var reachable = true
+    /// 开着的是 iPad 自己的白板库时有：页面的连接和请求都由它回答，不找 Mac
+    private var own: OwnLibrary?
 
     private let files = DispatchQueue(label: "whiteboard.kept", qos: .userInitiated)
     private let keptFolder: URL
@@ -60,6 +63,21 @@ final class PageHost: NSObject, WKURLSchemeHandler, URLSessionDataDelegate, URLS
 
     // MARK: - 哪台 Mac
 
+    /// 要载入 iPad 自己的白板库的页面了。打不开就说原因。
+    func serveOwn() throws {
+        if own == nil {
+            let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            let own = try OwnLibrary(folder: support.appendingPathComponent("Boards"))
+            own.onMessage = { [weak self] socket, text in
+                self?.tell(socket, text == nil ? "close" : "message", text)
+            }
+            self.own = own
+        }
+        serve(OwnLibrary.address)
+    }
+
+    private var servesOwn: Bool { own != nil && mac == OwnLibrary.address }
+
     /// 要载入这台 Mac 的页面了。
     func serve(_ mac: MacAddress) {
         self.mac = mac
@@ -83,6 +101,8 @@ final class PageHost: NSObject, WKURLSchemeHandler, URLSessionDataDelegate, URLS
     func pageGone() {
         for socket in sockets.values { socket.cancel() }
         sockets = [:]
+        ownSockets.forEach { own?.close($0) }
+        ownSockets = []
     }
 
     private static func json(of mac: MacAddress) -> String {
@@ -173,6 +193,7 @@ final class PageHost: NSObject, WKURLSchemeHandler, URLSessionDataDelegate, URLS
     private func forward(_ path: String, for task: WKURLSchemeTask) {
         guard let mac = mac else { return fail(task, URLError(.cannotFindHost)) }
         let request = task.request
+        if servesOwn { return answerOwn(path, for: task) }
         if request.httpMethod == "GET", let saved = saved(path) {
             // 内容不会变的页图不用再问；Mac 不在时，存过的都拿来用
             let forever = saved.response.value(forHTTPHeaderField: "Cache-Control")?.contains("immutable") == true
@@ -204,6 +225,33 @@ final class PageHost: NSObject, WKURLSchemeHandler, URLSessionDataDelegate, URLS
             }
         } else {
             start(onward, path, for: task)
+        }
+    }
+
+    /// iPad 自己的白板库回答。能做什么写在首页里，和 Mac 发的一样；导入导出还没有，不给入口。
+    private func answerOwn(_ path: String, for task: WKURLSchemeTask) {
+        if path.hasPrefix("/?") {
+            let page = Data("<!DOCTYPE html><html data-perms=\"clear manage settings\"></html>".utf8)
+            return answer(task, status: 200, type: PageAddress.type(of: "index.html"), body: page)
+        }
+        let method = task.request.httpMethod ?? "GET"
+        let ask = { [weak self] (body: Data) -> Void in
+            self?.own?.ask(method, path, body) { reply in
+                self?.answer(task, status: reply.status, type: reply.type, body: reply.body)
+            }
+        }
+        if let body = task.request.httpBody { return ask(body) }
+        guard let stream = task.request.httpBodyStream else { return ask(Data()) }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let body = Result { try PageHost.read(stream) }
+            DispatchQueue.main.async { [weak self] in
+                switch body {
+                case let .success(data): ask(data)
+                case let .failure(error):
+                    NSLog("白板外壳：读不出网页要发的内容 %@", String(describing: error))
+                    self?.fail(task, error)
+                }
+            }
         }
     }
 
@@ -339,6 +387,10 @@ final class PageHost: NSObject, WKURLSchemeHandler, URLSessionDataDelegate, URLS
         switch body["type"] as? String {
         case "socket":
             guard let id = body["id"] as? String else { return true }
+            if servesOwn && library == PageAddress.library(OwnLibrary.address.host) {
+                ownSocket(id, body["act"] as? String ?? "", body["text"] as? String ?? "")
+                return true
+            }
             switch body["act"] as? String {
             case "open": openSocket(id, library)
             case "send": sendText(body["text"] as? String ?? "", id)
@@ -357,6 +409,21 @@ final class PageHost: NSObject, WKURLSchemeHandler, URLSessionDataDelegate, URLS
             return true
         default:
             return false
+        }
+    }
+
+    // MARK: - iPad 自己的白板库的连接
+
+    private func ownSocket(_ id: String, _ act: String, _ text: String) {
+        switch act {
+        case "open":
+            ownSockets.insert(id)
+            own?.open(id)
+            tell(id, "open")
+        case "send": own?.receive(text, from: id)
+        default:
+            ownSockets.remove(id)
+            own?.close(id)
         }
     }
 
@@ -483,12 +550,15 @@ final class PageHost: NSObject, WKURLSchemeHandler, URLSessionDataDelegate, URLS
             UIApplication.shared.endBackgroundTask(ticket)
             ticket = .invalid
         }
+        let finished = {
+            if ticket != .invalid { UIApplication.shared.endBackgroundTask(ticket) }
+            ticket = .invalid
+        }
         // 网页切到后台时还会再写一批，等一下再看
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [files] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [files, own] in
             files.async {
                 DispatchQueue.main.async {
-                    if ticket != .invalid { UIApplication.shared.endBackgroundTask(ticket) }
-                    ticket = .invalid
+                    if let own = own { own.saveNow(done: finished) } else { finished() }
                 }
             }
         }

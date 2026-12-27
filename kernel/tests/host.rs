@@ -35,6 +35,7 @@ impl Library {
 
     fn start(&mut self) {
         self.host = None; // 先放开存储目录
+        self.heard.clear(); // 连接的号从头数
         let clock = self.now.clone();
         let now: Now = Arc::new(move || clock.load(Ordering::Relaxed));
         let kernel = Kernel::with(&self.path, now.clone(), self.now.load(Ordering::Relaxed)).unwrap();
@@ -204,6 +205,31 @@ fn both_pages_typing_in_one_box_are_told_what_became_of_it() {
     library.say(b, typed("page-two-1", "买牛奶和面包"));
     assert_eq!(library.one(b, "ack")["boxes"]["t"]["x"], "买两盒牛奶和面包");
     assert_eq!(library.one(a, "op")["op"]["strokes"][0]["x"], "买两盒牛奶和面包");
+}
+
+/// 内核给网页的文字框带着层次的序号，网页改它、删它时原样带回来。
+#[test]
+fn a_box_read_from_the_library_can_be_changed_and_deleted() {
+    let mut library = Library::new("reopened");
+    let (page, _) = library.page("page-one");
+    for id in ["t", "u"] {
+        library.say(page, add(&format!("page-one-{id}"), text(id, "买牛奶")));
+    }
+    library.host().flush();
+    library.start();
+    let (page, again) = library.page("page-two");
+    let base = json!({"t": again["strokes"][0], "u": again["strokes"][1]});
+    let mut changed = base["t"].clone();
+    changed["x"] = json!("买面包");
+    library
+        .say(page, json!({"t": "op", "cid": "page-two-1", "op": {"op": "update", "strokes": [changed]}, "base": base}));
+    let ack = library.one(page, "ack");
+    assert_eq!((&ack["op"]["strokes"][0]["x"], &ack["boxes"]), (&json!("买面包"), &Value::Null));
+    library.say(page, json!({"t": "op", "cid": "page-two-2", "op": {"op": "remove", "ids": ["u"]}, "base": base}));
+    assert_eq!(library.one(page, "ack")["op"]["ids"], json!(["u"]));
+    // 别人改过的那个，照着旧样子删：留下，告诉它现在的
+    library.say(page, json!({"t": "op", "cid": "page-two-3", "op": {"op": "remove", "ids": ["t"]}, "base": base}));
+    assert_eq!(library.one(page, "ack")["boxes"]["t"]["x"], "买面包");
 }
 
 #[test]

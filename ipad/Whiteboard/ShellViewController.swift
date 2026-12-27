@@ -126,6 +126,10 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
     func start() {
         loadViewIfNeeded()
         ShellSettings.publishVersion()
+        if OwnLibrary.wanted {
+            connect(to: OwnLibrary.address)
+            return
+        }
         if ShellSettings.takeRediscover() {
             ShellSettings.forget()
         }
@@ -146,7 +150,7 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
 
     /// 回到前台：检查「设置」里的「重新查找 Mac」，以及外壳有没有更新。上次没找到 Mac 的话马上再试。
     func didEnterForeground() {
-        guard isViewLoaded else { return }
+        guard isViewLoaded, plan.opened != OwnLibrary.address else { return }
         if ShellSettings.takeRediscover() {
             ShellSettings.forget()
             perform(plan.search())
@@ -223,6 +227,16 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
     /// 打开自己带的页面，不等 Mac。没连过、也没有搬来过东西的，打开也是一片空白：先看它在不在，不在就照旧说找不到。
     private func openOwnPage(_ mac: MacAddress) {
         let load = loads
+        if mac == OwnLibrary.address {
+            do {
+                try host.serveOwn()
+                webView.load(URLRequest(url: PageAddress.home(mac)))
+            } catch {
+                NSLog("白板外壳：打不开 iPad 自己的白板库 %@", error.localizedDescription)
+                perform(plan.pageFailed(pageKept: true))
+            }
+            return
+        }
         if moving != nil { return } // 正在搬，搬完会打开最后要的那台
         if OldPages.needed && !triedMoving {
             triedMoving = true
@@ -336,9 +350,9 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
         perform(plan.pageReady())
         resumeURL = nil
         guard let mac = plan.opened else { return }
-        ShellSettings.save(mac)
+        if mac != OwnLibrary.address { ShellSettings.save(mac) }
         checkUpdate(mac)
-        if askHome && webView.url?.scheme == PageAddress.scheme {
+        if askHome && mac != OwnLibrary.address && webView.url?.scheme == PageAddress.scheme {
             home.ask(mac) { [weak self] path in
                 guard let self = self, self.plan.opened == mac else { return }
                 self.webView.load(URLRequest(url: mac.url(path)))
@@ -591,6 +605,7 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
     // MARK: - 更新（docs/ipad-shell.md 8.3 节）
 
     private func checkUpdate(_ mac: MacAddress) {
+        guard mac != OwnLibrary.address else { return }
         updates.check(mac) { [weak self] version, build in
             self?.install(version, build: build, from: mac)
         }

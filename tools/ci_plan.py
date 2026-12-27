@@ -60,6 +60,9 @@ RULES: Sequence[tuple] = (
         ALL,
     ),
     (("ipad/",), {"ipad"}),
+    # 内核编译进 iPad 外壳；它自己的测试在 kernel.yml 里
+    (("kernel/src/", "kernel/include/", "kernel/Cargo.toml", "kernel/Cargo.lock"), {"ipad"}),
+    (("kernel/",), set()),
     (("packages/inksync/inksync/web/",), WEB | {"inksync"}),
     (("packages/inksync/",), APP | {"inksync"}),
     (("whiteboard/web/",), WEB),
