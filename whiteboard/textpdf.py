@@ -305,7 +305,7 @@ def _mac_outline(name: str, glyph_id: int) -> Tuple[float, Outline]:
     names = {0: "moveTo", 1: "lineTo", 2: "curveTo", 3: "closePath"}
     out: Outline = []
     for k in range(path.elementCount()):
-        kind, points = path.elementAtIndex_associatedPoints_(k)
+        kind, points = path.elementAtIndex_associatedPoints_(k, None)
         points = () if kind == 3 else tuple((point.x, point.y) for point in points)
         if kind == 0 and out and out[-1][0] == "moveTo":
             out.pop()  # 上面垫的那个点、连着的两个起点：只留后一个
@@ -559,7 +559,11 @@ def _mac_substitute(ch: str, bold: bool) -> Optional[Face]:
     if wanted == "LastResort":  # 哪个字体都没有这个字：系统给的是画方框的占位字体
         return None
     faces = _ttc_faces(str(url.path()))
-    return next((face for face in faces if face.postscript_name() == wanted), faces[0])
+    exact = next((face for face in faces if face.postscript_name() == wanted), None)
+    # 可变字体的文件里只有一种粗细的名字，按横线前面的字体名找
+    same = next((face for face in faces if face.postscript_name().split("-")[0] == wanted.split("-")[0]), None)
+    face = exact or same or faces[0]
+    return SystemFace(face.path, face.index, wanted) if "hvgl" in face.font else face
 
 
 @lru_cache(maxsize=2048)
@@ -573,6 +577,8 @@ def _substitute(ch: str, bold: bool) -> Optional[Face]:
             face = _fc_match(f"sans-serif:charset={ord(ch):x}{weight}")
         if face is None or ord(ch) not in face.cmap or not face.has_outlines():
             return None
+        if isinstance(face, SystemFace):
+            return _shared_system_face(face.path, face.index, face.name)
         return _shared_face(face.path, face.index)
     except Exception as exc:  # noqa: BLE001 - 找不到补字的字体不能让整份导出失败
         log.warning("textpdf._substitute：给 U+%04X 找字体失败：%s", ord(ch), exc)
@@ -583,6 +589,11 @@ def _substitute(ch: str, bold: bool) -> Optional[Face]:
 def _shared_face(path: str, index: int) -> Face:
     """同一个字体只留一份：一页里用到它的字才会截进同一个子集。"""
     return Face(path, index)
+
+
+@lru_cache(maxsize=64)
+def _shared_system_face(path: str, index: int, name: str) -> Face:
+    return SystemFace(path, index, name)
 
 
 def baseline_ratio(chain: Sequence[FacePair]) -> float:

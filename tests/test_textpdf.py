@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import pathlib
 import re
+import sys
 import time
 
 import pytest
@@ -278,6 +279,35 @@ def test_characters_the_main_font_lacks_come_from_another_font(tmp_path, monkeyp
         return sum(canvas.convert("L").histogram()[:100])
 
     assert dark(box) > dark(text_box(0, "a a")) + 30, "画出来的只有主字体里的字"
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="「预览」用的画法只有 Mac 上有")
+@pytest.mark.parametrize("bold", [False, True])
+def test_preview_draws_the_same_letters_as_the_picture(tmp_path, bold):
+    """导出的 PDF 用系统自己的画法（「预览」）打开，和 pdfium 画的一样：现造的苹方子集两家都认。"""
+    import io
+
+    import AppKit
+    import pypdfium2
+    from Foundation import NSData
+    from PIL import Image, ImageChops
+
+    assert "PingFang" in textpdf.font_chain()[0].regular.postscript_name(), textpdf.font_chain()
+    text = "国页 Newton Ag 牛顿"
+    box = text_box(0, text, fs=40, **({"b": [0, len(text)]} if bold else {}))
+    path = docs.export_pdf(make_blank_pdf(tmp_path / "blank.pdf"), [box], tmp_path / "out.pdf")
+    data = path.read_bytes()
+    picture = AppKit.NSImage.alloc().initWithData_(NSData.dataWithBytes_length_(data, len(data)))
+    seen = Image.open(io.BytesIO(bytes(picture.TIFFRepresentation()))).convert("RGBA")
+    paper = Image.new("RGBA", seen.size, (255, 255, 255, 255))
+    paper.alpha_composite(seen)
+    pdf = pypdfium2.PdfDocument(data)
+    ours = pdf[0].render(scale=seen.width / pdf[0].get_width()).to_pil().convert("L")
+    theirs = paper.convert("L").resize(ours.size)
+    ink = [sum(image.histogram()[:128]) for image in (ours, theirs)]
+    assert ink[0] > 300 and ink[1] == pytest.approx(ink[0], rel=0.15), ink
+    boxes = [ImageChops.invert(image).point(lambda v: 255 if v > 128 else 0).getbbox() for image in (ours, theirs)]
+    assert all(abs(a - b) <= 2 for a, b in zip(*boxes)), boxes
 
 
 def test_characters_no_font_has_are_logged(caplog):
