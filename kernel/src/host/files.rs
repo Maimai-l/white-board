@@ -28,7 +28,7 @@ pub(super) struct Staged {
 }
 
 /// 图片的名字是内容的摘要（picturefiles.name_of）。
-fn is_picture(src: &str) -> bool {
+pub(crate) fn is_picture(src: &str) -> bool {
     src.len() == 40 && src.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 

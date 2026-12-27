@@ -40,6 +40,7 @@ from inksync.policy import Policy, Principal
 from inksync.storage import BoardFileError
 
 from . import doc_pages, models, pictures
+from .peersync import Shared
 from .picturekeep import Keeper
 from .store import BoardStore
 
@@ -155,6 +156,7 @@ class Hub:
         # 导入前暂存的原件（导入对话框还开着）：id → (暂存时间, prepare 的结果)
         self.staged: Dict[str, Tuple[float, Dict[str, Any]]] = {}
         store.clear_staging()
+        self.shared = Shared(store.data_dir)
         self.keeper = Keeper(store.data_dir, store.pictures)
         # 哪些白板开着：清理图片时要看。应用空间里的由 server.create_app 加上
         self.open_cores = lambda: [self.core]
@@ -577,6 +579,7 @@ class Hub:
             return False
         self.store.delete_files(board_id)
         self.store.forget_board(board_id)
+        self.shared.purge(board_id)
         return True
 
     async def duplicate_board(self, board_id: str) -> Optional[Dict[str, Any]]:
@@ -726,10 +729,13 @@ class Hub:
         self.store.set_current(meta["id"])
         return meta
 
-    async def change_doc_pages(self, board_id: str, action: str, page: int) -> Dict[str, Any]:
+    async def change_doc_pages(
+        self, board_id: str, action: str, page: int, size: Optional[Tuple[float, float]] = None
+    ) -> Dict[str, Any]:
         """文档板插入或删除空白页（doc_pages.py），整块换掉白板，所有显示它的设备马上看到。
 
-        ``action``：``insert-after``、``insert-before`` 或 ``delete``；``page`` 从 0 起。
+        ``action``：``insert-after``、``insert-before`` 或 ``delete``；``page`` 从 0 起。``size`` 是插入的那页的大小，
+        没给就和 ``page`` 那页一样。
         改不了时抛 :class:`doc_pages.PageError`。"""
         runtime = await self.core.load(board_id)
         if runtime is None:
@@ -740,10 +746,10 @@ class Hub:
         if action == "delete":
             meta, strokes = doc_pages.delete_blank(runtime.meta, strokes, page)
         elif action in ("insert-after", "insert-before"):
-            meta, strokes = doc_pages.insert_blank(runtime.meta, strokes, page, after=action == "insert-after")
+            meta, strokes = doc_pages.insert_blank(runtime.meta, strokes, page, action == "insert-after", size)
         else:
             raise doc_pages.PageError(f"不认识的操作 {action!r}")
-        moved = doc_pages.moved_by(runtime.meta, action, page)
+        moved = doc_pages.moved_by(runtime.meta, action, page, size)
         result = await self.core.replace_board(board_id, meta, strokes, moved)
         if result is None:
             raise doc_pages.PageError("换不了白板的内容")

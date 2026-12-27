@@ -17,6 +17,10 @@ from .common import CONFIG_KEY, HUB_KEY, SPACES_KEY
 PERMISSIONS_KEY: "web.AppKey[Callable[[web.Request], FrozenSet[str]]]" = web.AppKey("permissions")
 
 
+# 请求来自哪台配对过的设备，没有配对是 None
+PAIRED_KEY: "web.AppKey[Callable[[web.Request], Optional[str]]]" = web.AppKey("paired")
+
+
 def permissions(request: web.Request) -> FrozenSet[str]:
     """这个请求被允许做哪几件事。
 
@@ -62,6 +66,12 @@ def require_local(request: web.Request) -> None:
     """只给这台 Mac：没有哪项权限能放开给别的设备。"""
     if not netinfo.is_local_request(request):
         raise _refused()
+
+
+def require_paired(request: web.Request) -> None:
+    """只给配对过的设备。"""
+    if not request.app[PAIRED_KEY](request):
+        raise web.HTTPUnauthorized(text="这台设备没有配对")
 
 
 def require_connected(request: web.Request) -> Optional[Conn]:

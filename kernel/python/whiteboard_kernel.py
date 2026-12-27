@@ -79,9 +79,14 @@ def _load() -> ctypes.CDLL:
     }.items():
         call = getattr(lib, name)
         call.argtypes, call.restype = [c_void_p, *args], _Result
+    lib.wbk_peer_open.argtypes, lib.wbk_peer_open.restype = [c_char_p, POINTER(_Result)], c_void_p
+    lib.wbk_peer_close.argtypes, lib.wbk_peer_close.restype = [c_void_p], None
+    lib.wbk_answer.argtypes, lib.wbk_answer.restype = [c_void_p, c_char_p, c_size_t], None
+    lib.wbk_host_sync.argtypes, lib.wbk_host_sync.restype = [c_void_p, c_void_p, _Ask, c_void_p], _Result
     return lib
 
 
+_Ask = ctypes.CFUNCTYPE(c_uint16, c_void_p, c_char_p, c_char_p, c_void_p, c_size_t, c_void_p)
 _lib = _load()
 
 
@@ -308,7 +313,35 @@ class Host:
         kind, _, content = (_take(_lib.wbk_host_request(self._handle, *args)) or b"").partition(b"\n")
         return status.value, kind.decode(), content
 
+    def sync(self, peer: "Peer", ask: Callable[[str, str, bytes], Tuple[int, bytes]]) -> Dict[str, Json]:
+        """和配对的 Mac 同步一轮。``ask(方法, 路径, 内容)`` 返回 ``(状态码, 内容)``，连不上是 0；在调用的线程上。"""
+
+        def call(_context, method, path, body, length, answer):
+            try:
+                status, content = ask(method.decode(), path.decode(), ctypes.string_at(body, length) if length else b"")
+            except Exception:  # noqa: BLE001 - 异常过不了 C 这一层
+                log.exception("Host.sync：发请求的一方出错")
+                return 0
+            _lib.wbk_answer(answer, content, len(content))
+            return status
+
+        return json.loads(_take(_lib.wbk_host_sync(self._handle, peer.handle, _Ask(call), None)) or b"null")
+
     def close(self) -> None:
         handle, self._handle = self._handle, None
         if handle is not None:
             _lib.wbk_host_close(handle)
+
+
+class Peer:
+    """和一台 Mac 的一个白板库同步用的记录（src/peer.rs）。"""
+
+    def __init__(self, root: Path):
+        problem = _Result()
+        self.handle = _lib.wbk_peer_open(os.fsencode(root), ctypes.byref(problem))
+        _take(problem)
+
+    def close(self) -> None:
+        handle, self.handle = self.handle, None
+        if handle is not None:
+            _lib.wbk_peer_close(handle)

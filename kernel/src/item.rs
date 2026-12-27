@@ -441,7 +441,7 @@ impl Draft {
     }
 
     /// 上下的正中，单位 1/8。
-    fn middle(&self) -> f64 {
+    pub(crate) fn middle(&self) -> f64 {
         match &self.body {
             DraftBody::Ink { shape, .. } => points::middle(&shape.points),
             DraftBody::Text(text) => text.corner.y as f64 + text.size.1 as f64 / 2.0,

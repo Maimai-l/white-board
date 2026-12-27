@@ -3,7 +3,7 @@
 //! 文字和 JSON 用以零结尾的 UTF-8，别的用指针加长度。结果是一段字节加一个状态，用完交给 `wbk_free`。
 //! 同一个内核可以在几个线程里同时用。事件不回调，由调用方取走（`wbk_events`）：不用管回调在哪个线程上。
 
-use std::ffi::{c_char, CStr};
+use std::ffi::{c_char, c_void, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::sync::Arc;
@@ -14,6 +14,7 @@ use serde_json::{json, Value};
 use crate::board::Receipt;
 use crate::host::Host;
 use crate::kernel::{Event, Kernel};
+use crate::peer::{Answer, Peer, Request};
 use crate::things::parse_json;
 
 /// 做到了，`data` 是结果
@@ -347,6 +348,80 @@ pub unsafe extern "C" fn wbk_import(kernel: &Kernel, id: *const c_char, file: *c
 #[no_mangle]
 pub unsafe extern "C" fn wbk_export(kernel: &Kernel, id: *const c_char) -> WbkResult {
     guard(|| Ok(kernel.export_wbz(text(id)?)))
+}
+
+// ------------------------------------------------------------ 和配对的 Mac 同步（peer.rs）
+
+/// 外壳替内核发一个请求，等到回答才返回。`method`、`path` 以零结尾，`body` 有 `len` 字节，只在调用期间有效。
+/// 回答的内容交给 `wbk_answer`，状态码是返回值；连不上返回 0。
+pub type WbkAsk = unsafe extern "C" fn(
+    context: *mut c_void,
+    method: *const c_char,
+    path: *const c_char,
+    body: *const u8,
+    len: usize,
+    answer: *mut Vec<u8>,
+) -> u16;
+
+/// 在 `WbkAsk` 里交回答的内容。可以分几次交，接在后面。
+///
+/// # Safety
+/// `answer` 是这次 `WbkAsk` 收到的那个，`data` 有 `len` 字节。
+#[no_mangle]
+pub unsafe extern "C" fn wbk_answer(answer: *mut Vec<u8>, data: *const u8, len: usize) {
+    if len > 0 {
+        (*answer).extend_from_slice(std::slice::from_raw_parts(data, len));
+    }
+}
+
+/// 和一台 Mac 的一个白板库同步用的记录，存在 `root` 里。失败时返回空指针。
+///
+/// # Safety
+/// 同 `wbk_open`。
+#[no_mangle]
+pub unsafe extern "C" fn wbk_peer_open(root: *const c_char, problem: *mut WbkResult) -> *mut Peer {
+    let mut peer = std::ptr::null_mut();
+    let result = guard(|| {
+        peer = Box::into_raw(Box::new(Peer::open(Path::new(text(root)?), crate::kernel::clock())?));
+        Ok(None)
+    });
+    if problem.is_null() {
+        wbk_free(result);
+    } else {
+        problem.write(result);
+    }
+    peer
+}
+
+/// # Safety
+/// `peer` 来自 `wbk_peer_open`，只能关一次，没有正在同步。
+#[no_mangle]
+pub unsafe extern "C" fn wbk_peer_close(peer: *mut Peer) {
+    if !peer.is_null() {
+        drop(Box::from_raw(peer));
+    }
+}
+
+/// 同步一轮，要等好几个请求，放在后台线程里调。结果是 `{"done", "files", "failed": {编号: 原因}}`；连不上时出错，
+/// `data` 是原因。之后用 `wbk_host_next` 取要告诉网页的。
+///
+/// # Safety
+/// `host`、`peer` 还没关；`ask` 能在这个线程上调，`context` 原样给它。
+#[no_mangle]
+pub unsafe extern "C" fn wbk_host_sync(host: &Host, peer: &Peer, ask: WbkAsk, context: *mut c_void) -> WbkResult {
+    guard(|| {
+        let call = |request: Request| {
+            let (Ok(method), Ok(path)) = (CString::new(request.method), CString::new(request.path)) else {
+                return Answer { status: 400, body: Vec::new() };
+            };
+            let mut body = Vec::new();
+            let (data, len) = (request.body.as_ptr(), request.body.len());
+            let status = ask(context, method.as_ptr(), path.as_ptr(), data, len, &mut body);
+            Answer { status, body }
+        };
+        let round = host.sync(peer, &call)?;
+        write(&json!({"done": round.done, "files": round.files, "failed": round.failed}))
+    })
 }
 
 // ------------------------------------------------------------ iPad 自己的白板库（host.rs）

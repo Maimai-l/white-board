@@ -123,6 +123,9 @@ impl<T: Serialize> Serialize for Op<'_, T> {
 
 type Staged = BTreeMap<Box<str>, Item>;
 
+#[path = "board/foreign.rs"]
+mod foreign;
+
 impl Board {
     pub fn new(id: &str, epoch: String, meta: Meta) -> Board {
         let mut board = Board {

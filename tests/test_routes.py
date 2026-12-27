@@ -21,7 +21,7 @@ from whiteboard.store import BoardStore
 ROUTE_FILES = sorted((Path(__file__).resolve().parents[1] / "whiteboard" / "routes").glob("*.py"))
 
 # 方法、路径、处理函数、只有哪项权限的设备能用（None：谁都能用；connected：现在打开着白板的设备；
-# local：只有这台 Mac）
+# local：只有这台 Mac；paired：配对过的设备，没有配对的一律 401）
 ROUTES = [
     ("GET", "/", "handle_index", None),
     ("GET", "/ws", "handle", None),
@@ -67,6 +67,13 @@ ROUTES = [
     ("POST", "/api/feedback/screen", "handle_screen", "local"),
     ("POST", "/api/feedback/login", "handle_login", "local"),
     ("GET", "/api/feedback/{id}", "handle_state", "connected"),
+    # 只给配对过的设备，现在还没有
+    ("GET", "/api/sync", "handle_sync_list", "paired"),
+    ("GET", "/api/sync/file/{name}", "handle_sync_file_get", "paired"),
+    ("PUT", "/api/sync/file/{name}", "handle_sync_file_put", "paired"),
+    ("GET", "/api/sync/{board_id}", "handle_sync_get", "paired"),
+    ("POST", "/api/sync/{board_id}", "handle_sync_apply", "paired"),
+    ("PUT", "/api/sync/{board_id}", "handle_sync_create", "paired"),
     ("GET", "/static", "_handle", None),
     ("GET", "/inksync/version.js", "version_js", None),
     ("GET", "/inksync/{tail}", "handle", None),
@@ -128,6 +135,9 @@ def test_each_route_asks_for_its_own_permission(app, monkeypatch, granted):
                 )
                 response = await client.request(method, url, data=b"{}", allow_redirects=False)
                 refused = response.status == 403 and await response.text() == "这台设备没有这个权限"
+                if needs == "paired":
+                    assert response.status == 401, (method, path)
+                    continue
                 assert refused == (needs is not None and needs != granted), (method, path, response.status)
 
     asyncio.run(main())
@@ -153,6 +163,7 @@ def test_route_modules_depend_on_each_other_in_one_direction():
         "export": {".common", ".access"},
         "feedback": {".common", ".access"},
         "pictures": {".common", ".access"},
+        "sync": {".common", ".access", ".docs"},
         "pages": {".common", ".access", ".apps", ".diagnostics", ".docs"},
     }
     found = {path.stem: set(imports_of(path)) for path in ROUTE_FILES if path.stem != "__init__"}

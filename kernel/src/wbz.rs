@@ -18,21 +18,34 @@ use crate::words::fingerprint;
 /// 能读的最高版本。有不认识的种类的写成再高一版，旧版应用只读打开，不会存坏
 const VERSION: i64 = 4;
 
-/// 文件里读不出来的一笔都没有才收：少一笔也不能悄悄丢。
-pub fn import(id: &str, blob: &[u8], epoch: String, now_ms: u64) -> Result<Board, String> {
+/// 解开的一份文件。
+pub struct Opened {
+    pub version: i64,
+    pub meta: Value,
+    pub strokes: Vec<Value>,
+    /// 从内容算出来的号
+    replica: u64,
+}
+
+pub fn open(blob: &[u8]) -> Result<Opened, String> {
     let mut plain = Vec::new();
     ZlibDecoder::new(blob).read_to_end(&mut plain).map_err(|exc| format!("文件已损坏：{exc}"))?;
     let text = std::str::from_utf8(&plain).map_err(|exc| format!("文件已损坏：{exc}"))?;
     let payload = parse_json(text).map_err(|exc| format!("文件已损坏：{exc}"))?;
     let version =
         payload.get("v").map_or(Some(1), Value::as_i64).filter(|v| *v <= VERSION).ok_or("由更新的版本写入")?;
-    let mut raw_meta =
+    let meta =
         payload.get("meta").filter(|meta| meta.is_object()).cloned().unwrap_or(Value::Object(Default::default()));
-    let raw_strokes = payload.get("strokes").and_then(Value::as_array).cloned().unwrap_or_default();
+    let strokes = payload.get("strokes").and_then(Value::as_array).cloned().unwrap_or_default();
 
     // 号从内容算：同一个文件在两台上导入，得到的改动一模一样，合并时不会变成两份。内容差一点号就不同，
     // 两份各自的改动都还认得出来。最高位留给文字（words::seed）
-    let replica = (fingerprint(plain) >> 1).max(1);
+    Ok(Opened { version, meta, strokes, replica: (fingerprint(plain) >> 1).max(1) })
+}
+
+/// 文件里读不出来的一笔都没有才收：少一笔也不能悄悄丢。
+pub fn import(id: &str, blob: &[u8], epoch: String, now_ms: u64) -> Result<Board, String> {
+    let Opened { version, meta: mut raw_meta, strokes: raw_strokes, replica } = open(blob)?;
     let updated = raw_meta.get("updated").and_then(Value::as_f64).unwrap_or(0.0);
     let at = Stamp::from_ms((updated.max(0.001) * 1000.0) as u64, replica);
     let added = pages::split(&mut raw_meta);

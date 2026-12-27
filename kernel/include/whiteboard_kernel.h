@@ -60,6 +60,20 @@ wbk_result wbk_host_flush(const wbk_host *host);                 // WBK_NONE：�
 wbk_result wbk_host_request(const wbk_host *host, const char *method, const char *path, const uint8_t *body,
                             size_t len, uint16_t *status);  // 结果是「类型、换行、内容」
 
+// 和配对的 Mac 同步（src/peer.rs）
+typedef struct wbk_peer wbk_peer;
+typedef struct wbk_body wbk_body;
+
+// 替内核发一个请求，等到回答才返回：回答的内容用 wbk_answer 交，返回状态码，连不上返回 0
+typedef uint16_t (*wbk_ask)(void *context, const char *method, const char *path, const uint8_t *body, size_t len,
+                            wbk_body *answer);
+void wbk_answer(wbk_body *answer, const uint8_t *data, size_t len);
+
+wbk_peer *wbk_peer_open(const char *root, wbk_result *problem);
+void wbk_peer_close(wbk_peer *peer);
+// 同步一轮，要等好几个请求，放在后台线程里
+wbk_result wbk_host_sync(const wbk_host *host, const wbk_peer *peer, wbk_ask ask, void *context);
+
 #ifdef __cplusplus
 }
 #endif

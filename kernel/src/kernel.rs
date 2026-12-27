@@ -111,7 +111,7 @@ pub fn clock() -> Now {
 }
 
 /// 随机的号。标准库的散列种子来自系统的随机数；`salt` 让同一进程里的几个也不同。
-fn random(salt: u64) -> u64 {
+pub(crate) fn random(salt: u64) -> u64 {
     let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
     hasher.write_u64(salt);
     (hasher.finish() >> 1).max(1)
@@ -126,7 +126,7 @@ pub fn is_board_id(id: &str) -> bool {
     (1..=64).contains(&id.len()) && id.bytes().all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
 }
 
-fn read_file(path: &Path) -> Result<(Board, Option<Place>), Value> {
+pub(crate) fn read_file(path: &Path) -> Result<(Board, Option<Place>), Value> {
     let blob = fs::read(path).map_err(|exc| disk::unreadable(&exc))?;
     disk::read(&blob, new_id())
 }
@@ -450,7 +450,21 @@ impl Kernel {
 
     /// 合进对方送来的一段。返回这一段让网页要做的操作；事件里也有。
     pub fn merge(&self, blob: &[u8]) -> Result<Merged, String> {
-        let changes = Changes::unpack(blob)?;
+        self.join(&Changes::unpack(blob)?)
+    }
+
+    /// 每块白板（包括删掉的）有了哪些改动，读不全的不在里面。
+    pub(crate) fn haves(&self) -> BTreeMap<Box<str>, Have> {
+        self.state().haves().into_iter().map(|(id, have)| (id.into(), have.clone())).collect()
+    }
+
+    /// 一块白板上，有 `theirs` 的那一方缺的。没有这块、读不全时返回 None。
+    pub(crate) fn changes_of(&self, id: &str, theirs: &Have) -> Option<Changes> {
+        Some(self.load(&mut self.state(), id)?.board.changes(theirs))
+    }
+
+    /// 同 [`Kernel::merge`]，还没有打包的。
+    pub(crate) fn join(&self, changes: &Changes) -> Result<Merged, String> {
         let id = changes.board.clone();
         if !is_board_id(&id) {
             return Err("白板的 id 不合法".into());
@@ -465,7 +479,7 @@ impl Kernel {
         let (Some(slot), Some(clock)) = (state.open.get_mut(&id), state.clock.as_mut()) else {
             return Err("白板没有载入".into());
         };
-        let merged = slot.board.merge(&changes, clock, new_id())?;
+        let merged = slot.board.merge(changes, clock, new_id())?;
         state.events.extend(merged.ops.iter().map(|op| Event::Changed(id.clone(), op.clone())));
         if merged.reset {
             state.events.push(Event::Reset(id));

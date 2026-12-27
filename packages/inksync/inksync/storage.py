@@ -1180,6 +1180,25 @@ class FileStorage:
             return AWAY
         return _Stamp.of(stat)[:3]
 
+    def stamp(self, board_id: str) -> Optional[str]:
+        """白板文件现在是哪一份，换过就不一样。不在了、看不了返回 None。"""
+        try:
+            stat = self._path(board_id).stat()
+        except OSError as exc:
+            log.debug("FileStorage.stamp：白板 %s 的文件看不了：%s", board_id, exc)
+            return None
+        return f"{stat.st_mtime_ns:x}-{stat.st_size:x}"
+
+    def whole_file(self, board_id: str) -> Tuple[str, List[str], List[str], bytes]:
+        """白板文件原样读出来（工作线程）：``(哪一份, 版本编号, 操作编号, 内容)``。读不出来抛异常。"""
+        stat, data = _read_whole(self._path(board_id))
+        payload, raw = self._open(data)
+        return f"{stat.st_mtime_ns:x}-{stat.st_size:x}", _marks_in(raw, payload), _ops_in(payload), data
+
+    def last_mark(self, board_id: str) -> str:
+        """上次读写的那一份的版本编号。"""
+        return (self._marks.get(board_id) or [""])[-1]
+
     def compare(self, meta: Dict[str, Any], strokes: List[Dict[str, Any]], cids: Sequence[str] = ()) -> Optional[str]:
         """白板文件被别处换掉之后，里面的和 ``meta``、``strokes`` 这份比，谁新谁旧（工作线程）。这份是上次读写的
         那一版，没有别的改动。返回 :data:`NEWER`、:data:`OLDER`、:data:`APART`；读不全返回 None。

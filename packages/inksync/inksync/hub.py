@@ -361,7 +361,8 @@ class BoardRuntime:
         return [op for op in self.ops if op["seq"] > since]
 
     def stroke_list(self) -> List[Dict[str, Any]]:
-        return sorted(self.strokes.values(), key=lambda s: s.get("n", 0))
+        # 两台设备离线时发出的序号会相同，这时按 id 排，和 iPad 上的内核（item.rs 的 order）一样
+        return sorted(self.strokes.values(), key=lambda s: (s.get("n", 0), s["id"]))
 
 
 class Conn:
@@ -882,7 +883,12 @@ class Hub:
     async def import_file(self, path: Path) -> Tuple[Dict[str, Any], Dict[str, Any], str]:
         """把存储目录之外的 ``.wbz`` 复制成一块新白板，返回 ``(meta, 原元数据, 原 id)``。
         文件读不出来时抛 :class:`BoardFileError`。"""
-        board_id = models.new_id()
+        return await self.adopt(path, models.new_id())
+
+    async def adopt(self, path: Path, board_id: str) -> Tuple[Dict[str, Any], Dict[str, Any], str]:
+        """同 :meth:`import_file`，新白板的编号由调用方给，那个编号现在没有白板。"""
+        self._deleted.discard(board_id)
+        self._retained.pop(board_id, None)
         loop = asyncio.get_running_loop()
         meta, mtime, raw_meta, old_id = await loop.run_in_executor(self._io, self.storage.copy_in, path, board_id)
         self.storage.put_meta(meta, mtime)
@@ -1666,6 +1672,57 @@ class Hub:
             self._emit("saved", board_id, _copy_meta(runtime.meta))
         self._tell_unsaved()
         self._announce_copies()
+
+    async def persist(self, board_id: str) -> bool:
+        """把一块白板现在的内容存进文件，存好才返回。没存上返回 False（内容还在内存里，自动保存会再试）。"""
+        runtime = self._runtimes.get(board_id)
+        if runtime is None or runtime.locked:
+            return self.storage.exists(board_id)
+        version = runtime.version
+        while runtime.saved_version < version:
+            if self._runtimes.get(board_id) is not runtime:
+                return False
+            if runtime.saving is None:
+                self._start_save(board_id, runtime)
+            saving = runtime.saving
+            await asyncio.wait([asyncio.wrap_future(saving)])
+            await asyncio.sleep(0)  # _save_done 排在事件循环里
+            if saving.exception() is not None or board_id in self._deleted:
+                return False
+        return True
+
+    async def apply_batch(self, board_id: str, raws: List[Dict[str, Any]], cid: str) -> int:
+        """服务端一次做几个操作，记下编号 ``cid``，发给看着这块白板的连接。中间不插别的，没有改动的跳过。
+        看得出不合法的，一样都不做；做的时候有不收的，别的照做，编号不记。两种都抛 ValueError。返回做完那一刻的 ``runtime.version``。权限由调用方先查过。"""
+        runtime = await self.load(board_id)
+        if runtime is None or runtime.locked:
+            raise ValueError("deleted" if runtime is None else "locked")
+        for raw in raws:
+            strokes = raw.get("strokes")
+            if strokes is not None and models.incoming_strokes(strokes) is None:
+                raise ValueError("invalid")
+            if "tags" in raw and models.incoming_tags(raw["tags"]) is None:
+                raise ValueError("invalid")
+        # 从这里到应用完没有 await
+        if cid in runtime.cids:
+            return runtime.version
+        ops, refused = [], ""
+        for raw in raws:
+            op, reason = runtime.apply(raw, self.policy.allow_src, touch=raw.get("op") != "meta")
+            if op is not None:
+                ops.append(op)
+            elif reason is not None:
+                refused = f"{raw.get('op')} {reason}"
+        if not refused:  # 有一样没做成，就不能算这一批做过了：对方会以为都在
+            self._note(runtime.cids, cid)
+        runtime.version += 1
+        version = runtime.version
+        if ops:
+            await self._after_ops(board_id, runtime, ops, source=None)
+        if refused:
+            log.error("hub.apply_batch：白板 %s 的 %s，别的做了", board_id, refused)
+            raise ValueError(refused)
+        return version
 
     async def flush(self) -> None:
         """等待进行中的保存，再保存所有剩余改动。"""
