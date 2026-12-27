@@ -131,3 +131,20 @@ def test_go_from_the_library_settings_closes_the_library_and_jumps(browser, serv
     settled(mac)
     assert mac.evaluate("() => whiteboard.currentDocPage().index") == 5
     assert_shows(mac, target)
+
+
+def test_the_devices_line_up_with_the_row_below_them(browser, server):
+    """Mac 面板里，设备那一行的图标和「前往」，左右和下面「添加设备」那一行对齐。"""
+    mac = native_mac(browser, server.port)
+    remote_ipad(browser, server.port)
+    mac.click("#status")
+    row = mac.locator('.panel-connect .device-row:has-text("iPad")')
+    row.locator('button:has-text("前往")').wait_for()
+
+    def box(where):
+        return where.bounding_box()
+
+    icon, go = box(row.locator(".device-icon")), box(row.locator('button:has-text("前往")'))
+    add, mark = box(mac.locator(".connect-add span").first), box(mac.locator(".connect-add-mark"))
+    assert abs(icon["x"] - add["x"]) < 1, (icon, add)
+    assert abs(go["x"] + go["width"] - mark["x"] - mark["width"]) < 1, (go, mark)
