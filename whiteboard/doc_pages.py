@@ -96,6 +96,23 @@ def moved_by(
     return above(index + 1), -step
 
 
+def change(
+    meta: Dict[str, Any],
+    strokes: List[Dict[str, Any]],
+    action: str,
+    index: int,
+    size: Optional[Tuple[float, float]] = None,
+) -> Tuple[Dict[str, Any], List[Dict[str, Any]], Tuple[float, float]]:
+    """做一次增删：``insert-after``、``insert-before`` 或 ``delete``。返回新的元数据、笔画和 :func:`moved_by`。"""
+    if action == "delete":
+        after = delete_blank(meta, strokes, index)
+    elif action in ("insert-after", "insert-before"):
+        after = insert_blank(meta, strokes, index, action == "insert-after", size)
+    else:
+        raise PageError(f"不认识的操作 {action!r}")
+    return (*after, moved_by(meta, action, index, size))
+
+
 def insert_blank(
     meta: Dict[str, Any],
     strokes: List[Dict[str, Any]],

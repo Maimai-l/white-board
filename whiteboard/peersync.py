@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
@@ -87,6 +88,7 @@ def listing(hub: "Hub") -> Dict[str, Any]:
     """有哪些白板，各是哪一份文件（工作线程外，只看文件的大小和时间）。"""
     boards = {}
     for meta in hub.store.list_metas():
+        hub.shared.bring_back(meta["id"])  # 从备份里放回来的：以后文件再不见，不能还当成彻底删除过
         runtime = hub.core.runtime(meta["id"])
         waiting = "+" if runtime is not None and runtime.dirty else ""
         boards[meta["id"]] = (hub.store.core.stamp(meta["id"]) or "") + waiting
@@ -103,7 +105,17 @@ async def fetch(hub: "Hub", board_id: str) -> Tuple[Dict[str, Any], bytes]:
     if not await hub.core.persist(board_id):
         raise Refused(507, "白板没有存上")
     try:
-        stamp, marks, cids, data = await asyncio.to_thread(hub.store.core.whole_file, board_id)
+        try:
+            stamp, marks, cids, data = await asyncio.to_thread(hub.store.core.whole_file, board_id)
+        except FileNotFoundError:
+            runtime = hub.core.runtime(board_id)
+            if runtime is None or not hub.store.core.root.is_dir():
+                raise
+            log.warning("peersync.fetch：白板 %s 的文件不见了，照内存里的重新写出", board_id)
+            runtime.unsave()
+            if not await hub.core.persist(board_id):
+                raise Refused(507, "白板没有存上") from None
+            stamp, marks, cids, data = await asyncio.to_thread(hub.store.core.whole_file, board_id)
     except (OSError, ValueError, BoardFileError) as exc:
         log.warning("peersync.fetch：白板 %s 的文件读不出来：%s", board_id, exc)
         raise Refused(423, "白板没有读全") from exc
@@ -122,6 +134,12 @@ def _missing(hub: "Hub", strokes: Any, meta: Any = None) -> Tuple[str, ...]:
     return tuple(dict.fromkeys(out))
 
 
+def _need_files(hub: "Hub", without: Tuple[str, ...], strokes: Any, meta: Any = None) -> None:
+    missing = tuple(one for one in _missing(hub, strokes, meta) if one not in without)
+    if missing:
+        raise Refused(424, "缺文件", missing)
+
+
 def _cids(raw: Any) -> List[str]:
     """iPad 收过、并在这里面的操作编号：网页换到这边连，会把刚发过的再发一遍。"""
     return [one for one in raw if isinstance(one, str) and 0 < len(one) <= 80] if isinstance(raw, list) else []
@@ -131,17 +149,16 @@ def _tags(strokes: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return [{"id": one["id"], **{key: one.get(key) for key in core_models.MARKS}} for one in strokes]
 
 
-async def apply(hub: "Hub", board_id: str, asked: Dict[str, Any]) -> Dict[str, Any]:
-    """做 iPad 送来的一批（:func:`Board::steps_to` 的结果），返回存好之后是哪一份。"""
+async def apply(hub: "Hub", board_id: str, asked: Dict[str, Any], without: Tuple[str, ...] = ()) -> Dict[str, Any]:
+    """做 iPad 送来的一批（:func:`Board::steps_to` 的结果），返回存好之后是哪一份。``without``：iPad 也没有的文件，
+    缺着它们照样收。"""
     cid, base = asked.get("cid"), asked.get("base")
     put, remove, patch = asked.get("put") or [], asked.get("remove") or [], asked.get("meta") or {}
     if not isinstance(cid, str) or not isinstance(base, str):
         raise Refused(400, "没有批号")
     if put and core_models.incoming_strokes(put) is None:
         raise Refused(400, "内容不合法")
-    missing = _missing(hub, put)
-    if missing:
-        raise Refused(424, "缺图片", missing)
+    _need_files(hub, without, put)
     runtime = await hub.core.load(board_id) if hub.core.exists(board_id) else None
     if runtime is None or hub.core.is_transient(board_id):
         raise Refused(404, "没有这块白板")
@@ -160,27 +177,24 @@ async def apply(hub: "Hub", board_id: str, asked: Dict[str, Any]) -> Dict[str, A
         return {"stamp": "", "mark": ""}
     try:
         steps = [_page_step(step) for step in asked.get("pages") or []]
-        # 先算一遍，都做得了才动手：做了一半的话，下次还会再插一遍
+        # 在复印件上看一遍做不做得了，也看看哪几样会跟着删掉的页一起没了：还要的得放回来
         meta, strokes = runtime.meta, runtime.stroke_list()
-        for action, page, size in steps:
-            if action == "delete":
-                meta, strokes = doc_pages.delete_blank(meta, strokes, page)
-            else:
-                meta, strokes = doc_pages.insert_blank(meta, strokes, page, action == "insert-after", size)
-        for action, page, size in steps:
-            await hub.change_doc_pages(board_id, action, page, size)
+        for step in steps:
+            meta, strokes, _moved = doc_pages.change(meta, strokes, *step)
     except (doc_pages.PageError, TypeError, ValueError, IndexError) as exc:
         log.warning("peersync.apply：白板 %s 的页改不了：%s", board_id, exc)
         raise Refused(409, "页改不了") from exc
-    here = [one for one in put if one["id"] in runtime.strokes]
-    fresh = [one for one in put if one["id"] not in runtime.strokes]
+    there = {one["id"] for one in strokes}
+    here = [one for one in put if one["id"] in there]
+    fresh = [one for one in put if one["id"] not in there]
     ops: List[Dict[str, Any]] = [{"op": "remove", "ids": remove}] if remove else []
     ops += [{"op": "update", "strokes": here}] if here else []
     ops += [{"op": "restore", "strokes": fresh}] if fresh else []
     ops += [{"op": "tag", "tags": _tags(put)}] if put else []
     ops += [{"op": "meta", "meta": patch}] if patch else []
     try:
-        version = await hub.core.apply_batch(board_id, ops, cid, _cids(asked.get("cids")))
+        rebuild = [partial(_change_pages, step) for step in steps]
+        version = await hub.core.apply_batch(board_id, ops, cid, _cids(asked.get("cids")), rebuild)
     except ValueError as exc:
         raise Refused(400, f"不收：{exc}") from exc
     if patch:
@@ -188,6 +202,10 @@ async def apply(hub: "Hub", board_id: str, asked: Dict[str, Any]) -> Dict[str, A
         await hub.ensure_current()
         await hub.announce(previous)
     return await _saved(hub, board_id, version)
+
+
+def _change_pages(step: Tuple[Any, ...], meta: Dict[str, Any], strokes: List[Dict[str, Any]]) -> Tuple[Any, ...]:
+    return doc_pages.change(meta, strokes, *step)
 
 
 def _page_step(step: List[Any]) -> Tuple[str, int, Optional[Tuple[float, float]]]:
@@ -198,8 +216,8 @@ def _page_step(step: List[Any]) -> Tuple[str, int, Optional[Tuple[float, float]]
     return "insert-after" if at else "insert-before", max(0, int(at) - 1), (float(width), float(height))
 
 
-async def create(hub: "Hub", board_id: str, data: bytes) -> Dict[str, Any]:
-    """iPad 上有、这里没有的一块：整块收下，编号不变。"""
+async def create(hub: "Hub", board_id: str, data: bytes, without: Tuple[str, ...] = ()) -> Dict[str, Any]:
+    """iPad 上有、这里没有的一块：整块收下，编号不变。里面的操作编号（这一批的也在）跟着内容一次存下。"""
     if not core_models.is_board_id(board_id):
         raise Refused(400, "编号不合法")
     if hub.core.is_transient(board_id) or hub.store.core.get_meta(board_id) is not None:
@@ -210,25 +228,20 @@ async def create(hub: "Hub", board_id: str, data: bytes) -> Dict[str, Any]:
     except (ValueError, OSError, BoardFileError) as exc:
         raise Refused(400, "文件读不出来") from exc
     meta = {**(payload.get("meta") if isinstance(payload.get("meta"), dict) else {}), "id": board_id}
-    missing = _missing(hub, payload.get("strokes"), meta)
-    if missing:
-        raise Refused(424, "缺文件", missing)
+    _need_files(hub, without, payload.get("strokes"), meta)
     try:
         with tempfiles.beside(storage.board_path(board_id)) as tmp:
             Path(tmp).write_bytes(data)
-            await hub.core.adopt(Path(tmp), board_id)
+            await hub.core.adopt(Path(tmp), board_id, cids=True)
     except (OSError, BoardFileError) as exc:
         log.error("peersync.create：白板 %s 收不下：%s", board_id, exc)
         raise Refused(400 if isinstance(exc, BoardFileError) else 507, "收不下") from exc
-    cids, version = _cids(payload.get("cids")), None
-    if cids:
-        version = await hub.core.apply_batch(board_id, [], cids[-1], cids)
     hub.shared.bring_back(board_id)
     hub.store.put_front(board_id)
     _register_folder(hub, board_id)
     await hub.broadcast_boards()
     log.info("peersync.create：收下 iPad 上的白板 %s", board_id)
-    return await _saved(hub, board_id, version)
+    return await _saved(hub, board_id)
 
 
 def _register_folder(hub: "Hub", board_id: str) -> None:
@@ -238,7 +251,7 @@ def _register_folder(hub: "Hub", board_id: str) -> None:
         hub.store.create_folder(folder)
 
 
-async def _saved(hub: "Hub", board_id: str, version: Optional[int] = None) -> Dict[str, Any]:
+async def _saved(hub: "Hub", board_id: str, version: int = 0) -> Dict[str, Any]:
     """存好，回答是哪一份。``version`` 是做完这一批那一刻的：之后别人又写了的话，文件里就不只是 iPad 知道的
     那些，不说是哪一份，它下次照样会来要。"""
     if not await hub.core.persist(board_id):

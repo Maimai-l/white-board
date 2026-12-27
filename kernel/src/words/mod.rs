@@ -143,6 +143,12 @@ pub fn once(base: &str, one: &str, other: &str) -> Option<String> {
     String::from_utf16(&out).ok()
 }
 
+/// `new` 里有、`old` 里没有的字：插在 `old` 的哪里（UTF-16）、插什么，位置大的在前。`old` 多的不算删掉。
+pub fn added<'a>(old: &str, new: &'a str) -> Vec<(usize, &'a str)> {
+    let steps = diff::script(old, new).into_iter().rev().filter(|step| !step.insert.is_empty());
+    steps.map(|step| (step.at + step.delete, step.insert)).collect()
+}
+
 impl Words {
     pub fn new(id: &str, plain: &str, bold: &[u32], at: Stamp) -> Option<Words> {
         let numbers = bold.iter().flat_map(|one| one.to_le_bytes());

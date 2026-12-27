@@ -12,7 +12,10 @@ on:
       # 和 iPad 同步的另一半在应用这边，用真的服务端一起测（kernel/python/test_peer.py）
       - "whiteboard/hub.py"
       - "whiteboard/peersync.py"
+      - "whiteboard/pairing.py"
+      - "whiteboard/doc_pages.py"
       - "whiteboard/routes/sync.py"
+      - "whiteboard/routes/access.py"
       - "packages/inksync/inksync/*.py"
       - ".github/workflows/kernel.yml"
   workflow_dispatch:

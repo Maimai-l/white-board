@@ -9,8 +9,10 @@
 //!
 //! 不丢、不重复靠这几条：
 //! - Mac 只回答已经存进文件的内容，底稿里就不会有它断电以后又没有了的；
-//! - 批号和内容一起存在 Mac 的文件里。发出前把这一批先存下来，没收到回答时，下次看文件里有没有批号；
+//! - 批号和内容一起存在 Mac 的文件里，整块发过去的也一样。发出前把这一批先存下来，没收到回答时，下次看文件里
+//!   有没有批号；
 //! - Mac 的文件记着自己接着哪几版改的。认不出是接着底稿改的（恢复了备份），少了的就不当成删掉；
+//! - 底稿或者记录没有了、坏了，拿自己的和它比，两边有的都留着；
 //! - 白板整块不见了，只有 Mac 说是它彻底删除的才算，不然重新发过去；
 //! - Mac 的文件从这边看过以后又变了，这一批它不做，从头再来。
 
@@ -24,6 +26,7 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::board::foreign::Since;
 use crate::board::Board;
 use crate::clock::{Clock, Have};
 use crate::disk;
@@ -74,10 +77,20 @@ pub struct Own<'a> {
     pub cover: &'a dyn Fn(&str, &[&str]),
 }
 
+/// 要一个文件的结果。
+#[derive(PartialEq)]
+enum Got {
+    New,
+    Already,
+    NotThere,
+}
+
 /// 一块白板上次同步到哪里。
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Note {
+    /// 发出去的批号里写的「谁」：Mac 每个只留最后一批（storage.py 的 BATCH_RE）
+    who: String,
     /// 底稿是它的哪一份文件
     stamp: String,
     /// 那份文件最近的几个版本编号，旧的在前
@@ -98,7 +111,7 @@ pub struct Round {
     pub done: usize,
     /// 收下了几个原件和图片
     pub files: usize,
-    /// 还缺几个
+    /// 还缺几个。Mac 上也没有的不算
     pub left: usize,
     /// 没同步成的和原因，下一轮再试
     pub failed: BTreeMap<Box<str>, String>,
@@ -115,6 +128,8 @@ struct Head {
 
 #[derive(Deserialize)]
 struct Listing {
+    /// 它的白板库的编号，换了存储目录就是另一个
+    library: String,
     /// 编号到「哪一份文件」
     boards: BTreeMap<Box<str>, String>,
     /// 它彻底删除过的
@@ -122,7 +137,10 @@ struct Listing {
 }
 
 pub struct Peer {
+    /// 每个白板库在里面各有一个目录
     root: PathBuf,
+    /// 现在是哪个白板库。还没问过是空的
+    library: Mutex<String>,
     now: Now,
     /// 读 Mac 的改动时盖的号。一次打开换一个
     replica: u64,
@@ -163,20 +181,35 @@ fn why(status: u16) -> Trouble {
 }
 
 impl Peer {
-    /// `root` 是给这台 Mac 的这个白板库单独的目录。
+    /// `root` 是放同步记录的目录。
     pub fn open(root: &Path, now: Now) -> Result<Peer, String> {
         fs::create_dir_all(root).map_err(|exc| format!("建不了同步的目录：{exc}"))?;
         let (seen, total) = (AtomicUsize::new(0), AtomicUsize::new(0));
-        Ok(Peer { root: root.into(), now, replica: random(2), busy: Mutex::new(()), seen, total })
+        let library = Mutex::default();
+        Ok(Peer { root: root.into(), library, now, replica: random(2), busy: Mutex::new(()), seen, total })
     }
 
     fn path(&self, id: &str, what: &str) -> PathBuf {
-        self.root.join(format!("{id}.{what}"))
+        self.place().join(format!("{id}.{what}"))
+    }
+
+    fn place(&self) -> PathBuf {
+        self.root.join(&*self.library.lock().unwrap_or_else(|poisoned| poisoned.into_inner()))
+    }
+
+    /// 坏了的挪开，当成没有：从自己的重新比一遍，两边的都会在。
+    fn put_aside(&self, id: &str, what: &str, why: &str) -> Result<(), String> {
+        let path = self.path(id, what);
+        eprintln!("Peer::put_aside：{} 读不出来，重新来过：{why}", path.display());
+        fs::rename(&path, path.with_extension(format!("{what}.bad"))).map_err(|exc| format!("坏了的记录挪不开：{exc}"))
     }
 
     fn note(&self, id: &str) -> Result<Note, String> {
         match fs::read(self.path(id, "json")) {
-            Ok(text) => serde_json::from_slice(&text).map_err(|exc| format!("同步记录读不出来：{exc}")),
+            Ok(text) => match serde_json::from_slice(&text) {
+                Ok(note) => Ok(note),
+                Err(exc) => self.put_aside(id, "json", &exc.to_string()).map(|()| Note::default()),
+            },
             Err(exc) if exc.kind() == ErrorKind::NotFound => Ok(Note::default()),
             Err(exc) => Err(format!("同步记录读不出来：{exc}")),
         }
@@ -196,7 +229,10 @@ impl Peer {
         if !path.exists() {
             return Ok(None);
         }
-        read_file(&path).map(|(board, _)| Some(board)).map_err(|why| format!("底稿读不出来：{why}"))
+        match read_file(&path) {
+            Ok((board, _)) => Ok(Some(board)),
+            Err(why) => self.put_aside(id, "wbk", &why.to_string()).map(|()| None),
+        }
     }
 
     fn write_draft(&self, board: &Board) -> Result<(), String> {
@@ -214,6 +250,11 @@ impl Peer {
         }
         let listing: Listing =
             serde_json::from_slice(&answer.body).map_err(|exc| format!("Mac 的回答看不懂：{exc}"))?;
+        if !is_board_id(&listing.library) {
+            return Err("Mac 的回答看不懂：没有白板库的编号".into());
+        }
+        fs::create_dir_all(self.root.join(&listing.library)).map_err(|exc| format!("建不了同步的目录：{exc}"))?;
+        *self.library.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = listing.library.clone();
         let haves = own.kernel.haves();
         let mut ids: BTreeSet<Box<str>> = listing.boards.keys().chain(haves.keys()).cloned().collect();
         ids.extend(self.known()?);
@@ -244,6 +285,9 @@ impl Peer {
     /// 要这边缺的原件和图片，最多 `most` 个。要的时候不占着 `busy`：一份几十 MB 的 PDF 传着，写的字照样能同步。
     pub fn files(&self, own: &Own, most: usize, ask: Ask) -> Result<Round, String> {
         let mut round = Round::default();
+        if self.library.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).is_empty() {
+            return Ok(round); // 还没同步过一轮，不知道缺什么
+        }
         for id in self.known()? {
             for name in self.with_note(&id, |note| note.wants.clone())? {
                 if round.files >= most {
@@ -251,7 +295,9 @@ impl Peer {
                     continue;
                 }
                 match self.fetch(own.docs, &name, ask) {
-                    Ok(got) => round.files += usize::from(got),
+                    // 它可能只是暂时没有（外置盘没接上、从备份里还没放回来）：留着，以后再问
+                    Ok(Got::NotThere) => continue,
+                    Ok(got) => round.files += usize::from(got == Got::New),
                     Err(Trouble::Offline(Offline(why))) => return Err(why),
                     Err(Trouble::Board(why)) => {
                         eprintln!("Peer::files：白板 {id} 的文件 {name} 没有收到：{why}");
@@ -268,7 +314,7 @@ impl Peer {
 
     /// 同步过的白板。
     fn known(&self) -> Result<BTreeSet<Box<str>>, String> {
-        let entries = fs::read_dir(&self.root).map_err(|exc| format!("同步的目录读不出来：{exc}"))?;
+        let entries = fs::read_dir(self.place()).map_err(|exc| format!("同步的目录读不出来：{exc}"))?;
         let names = entries.flatten().filter_map(|entry| entry.file_name().into_string().ok());
         Ok(names.filter_map(|name| name.strip_suffix(".json").filter(|id| is_board_id(id)).map(Box::from)).collect())
     }
@@ -291,14 +337,13 @@ impl Peer {
     }
 
     /// 要一个原件或者图片。已经有了的不要。
-    fn fetch(&self, docs: &Path, name: &str, ask: Ask) -> Result<bool, Trouble> {
+    fn fetch(&self, docs: &Path, name: &str, ask: Ask) -> Result<Got, Trouble> {
         if on_disk(docs, name).is_some() {
-            return Ok(false);
+            return Ok(Got::Already);
         }
         let answer = ask(Request { method: "GET", path: format!("/api/sync/file/{name}"), body: Vec::new() });
         if answer.status == 404 {
-            eprintln!("Peer::fetch：Mac 上也没有 {name}，不再要");
-            return Ok(false);
+            return Ok(Got::NotThere);
         }
         if answer.status != 200 {
             return Err(why(answer.status));
@@ -306,16 +351,20 @@ impl Peer {
         #[derive(Deserialize)]
         struct Head {
             ext: String,
+            size: usize,
         }
         let (head, body): (Head, _) = framed(&answer.body)?;
+        if body.len() != head.size {
+            return Err("没有收全".into());
+        }
         let good = head.ext.starts_with('.') && head.ext.bytes().skip(1).all(|one| one.is_ascii_alphanumeric());
         let file = file_name(name).filter(|_| good).ok_or("文件名不合法")?;
         let path = docs.join(file + &head.ext);
         disk::write_whole(&path, body).map_err(|exc| Trouble::Board(format!("存不下：{exc}")))?;
-        Ok(true)
+        Ok(Got::New)
     }
 
-    /// 发一批；Mac 说缺哪些文件，就先把文件送过去再发。
+    /// 发一批；Mac 说缺哪些文件，就先把文件送过去再发。这边也没有的，告诉它缺着也收。
     fn send(&self, docs: &Path, method: &'static str, id: &str, body: &[u8], ask: Ask) -> Result<Answer, Trouble> {
         let path = format!("/api/sync/{id}");
         let answer = ask(Request { method, path: path.clone(), body: body.into() });
@@ -323,8 +372,13 @@ impl Peer {
             return Ok(answer);
         }
         let asked: Value = serde_json::from_slice(&answer.body).unwrap_or_default();
+        let mut without = Vec::new();
         for name in asked["missing"].as_array().into_iter().flatten().filter_map(Value::as_str) {
-            let found = on_disk(docs, name).ok_or_else(|| format!("{name} 两边都没有"))?;
+            let Some(found) = on_disk(docs, name) else {
+                eprintln!("Peer::send：白板 {id} 用到的 {name} 两边都没有，别的照发");
+                without.push(name);
+                continue;
+            };
             let ext = found.extension().and_then(|ext| ext.to_str()).unwrap_or_default().to_lowercase();
             let body = fs::read(&found).map_err(|exc| format!("{name} 读不出来：{exc}"))?;
             let put = ask(Request { method: "PUT", path: format!("/api/sync/file/{name}?ext=.{ext}"), body });
@@ -332,7 +386,18 @@ impl Peer {
                 return Err(why(put.status));
             }
         }
+        let path = if without.is_empty() { path } else { format!("{path}?without={}", without.join(",")) };
         Ok(ask(Request { method, path, body: body.into() }))
+    }
+
+    /// 新的一批的编号。发之前先记下来。
+    fn batch(&self, note: &mut Note) -> String {
+        if note.who.is_empty() {
+            note.who = new_id();
+        }
+        let cid = format!("sync.{}.{}", note.who, new_id());
+        note.sent = Some(cid.clone());
+        cid
     }
 
     /// 这块白板用到、这边还没有的文件。
@@ -355,6 +420,13 @@ impl Peer {
 
     fn board(&self, own: &Own, id: &str, mut note: Note, there: bool, purged: bool, ask: Ask) -> Result<(), Trouble> {
         let mut draft = self.draft(id)?;
+        if draft.is_none() && !note.have.is_null() {
+            eprintln!("Peer::board：白板 {id} 的底稿没有了，拿自己的和 Mac 上的比");
+            note.sent = None;
+        } else if draft.is_some() && note.have.is_null() {
+            eprintln!("Peer::board：白板 {id} 的同步记录没有了，拿自己的和 Mac 上的比");
+            draft = None;
+        }
         if !there {
             if let Some(draft) = draft.as_mut().filter(|draft| draft.alive()) {
                 if purged {
@@ -365,7 +437,8 @@ impl Peer {
                     eprintln!("Peer::board：Mac 上没有白板 {id} 了，也不是它删的，重新发过去");
                 }
             }
-            (note.stamp, note.marks, note.sent) = (String::new(), Vec::new(), None);
+            // 版本编号留着：发过去之前它又有了的话，靠它看出那份是不是更早的
+            (note.stamp, note.sent) = (String::new(), None);
             return self.fresh(own, id, note, draft, ask);
         }
         for _ in 0..TRIES {
@@ -375,11 +448,16 @@ impl Peer {
             }
             let (head, file): (Head, _) = framed(&answer.body)?;
 
-            if let Some(cid) = note.sent.take() {
-                // 上次的一批没收到回答。新建的那种不用看编号：白板在，就是收到了
-                if head.cids.contains(&cid) || draft.is_none() {
-                    draft = Some(self.with_sent(id, draft)?);
-                }
+            // 上次的一批没收到回答，里面有批号就是做了：这一份接着它改的
+            let took = note.sent.take().is_some_and(|cid| head.cids.contains(&cid));
+            if took {
+                draft = Some(self.with_sent(id, draft)?);
+            }
+            let mut since = if took || follows(&note.marks, &head.marks) { Since::This } else { Since::Another };
+            if draft.is_none() {
+                // 没有底稿，自己却有：别的 iPad 送去的，或者底稿没了
+                draft = self.own(own, id)?;
+                since = Since::Unknown;
             }
             // `there` 是它现在有的，`board` 是新的底稿：只有它换成了别的一份时，两个才不一样
             let (mut before, mut again) = (HashMap::new(), false);
@@ -393,12 +471,12 @@ impl Peer {
                         before = board.boxes().into_iter().filter_map(words).collect();
                         again = true;
                     }
-                    let apart = (!follows(&note.marks, &head.marks)).then(|| board.clone());
-                    board.absorb(&opened, apart.is_some(), self.replica)?;
+                    let apart = (since != Since::This).then(|| board.clone());
+                    board.absorb(&opened, since, self.replica)?;
                     let there = match apart {
                         Some(mut there) => {
-                            eprintln!("Peer::board：白板 {id} 在 Mac 上换成了别的一份，这边有的都留着");
-                            there.absorb(&opened, false, self.replica)?;
+                            eprintln!("Peer::board：Mac 上的白板 {id} 不是接着底稿改的，两边有的都留着");
+                            there.absorb(&opened, Since::This, self.replica)?;
                             Some(there)
                         }
                         None => None,
@@ -434,14 +512,12 @@ impl Peer {
                 self.keep_note(id, &mut note, &after)?;
                 return Ok(());
             };
-            let cid = format!("{}-1", new_id());
-            steps["cid"] = json!(cid);
+            steps["cid"] = json!(self.batch(&mut note));
             steps["base"] = json!(head.stamp);
             let done = own.kernel.cids(id, CIDS_SENT);
             let fresh: Vec<&Box<str>> = done.iter().filter(|cid| !head.cids.contains(&***cid)).collect();
             steps["cids"] = json!(fresh);
             self.write(id, "sent", &changes.pack())?;
-            note.sent = Some(cid);
             self.keep_note(id, &mut note, &board)?;
             let body = serde_json::to_vec(&steps).expect("都是能写成 JSON 的值");
             let answer = self.send(own.docs, "POST", id, &body, ask)?;
@@ -480,14 +556,27 @@ impl Peer {
             return Ok(());
         }
         self.write(id, "sent", &changes.pack())?;
-        note.sent = Some(format!("{}-1", new_id()));
+        let cid = self.batch(&mut note);
         self.write_note(id, &note)?;
         own.kernel.cids(id, CIDS_SENT).iter().for_each(|cid| after.cover(cid));
-        let answer = self.send(own.docs, "PUT", id, &wbz::export_with_cids(&after), ask)?;
+        let mut whole = after.clone();
+        whole.cover(&cid);
+        let answer = self.send(own.docs, "PUT", id, &wbz::export_with_cids(&whole), ask)?;
         match answer.status {
             200 => self.accepted(id, note, &after, &answer.body),
             other => Err(why(other)),
         }
+    }
+
+    /// 自己的这一块，整份的复印件。没有返回 None。
+    fn own(&self, own: &Own, id: &str) -> Result<Option<Board>, String> {
+        if !own.kernel.haves().contains_key(id) {
+            return Ok(None);
+        }
+        let changes = own.kernel.changes_of(id, &Have::default()).ok_or("这块白板在 iPad 上读不全")?;
+        let mut board = Board::new(id, new_id(), Meta::blank());
+        board.merge(&changes, &mut Clock::new(self.replica), new_id())?;
+        Ok(Some(board))
     }
 
     /// 底稿合进自己的，再把自己多的合到底稿的复印件上。返回复印件和多的那些。
@@ -549,10 +638,10 @@ impl Peer {
     }
 }
 
-/// 它的文件（版本编号是 `theirs`）是不是接着 `known` 的最后一版改的。
+/// 它的文件（版本编号是 `theirs`）是不是接着 `known` 的最后一版改的。不知道就当作不是。
 fn follows(known: &[String], theirs: &[String]) -> bool {
     match known.last() {
-        None => true,
+        None => false,
         Some(last) if theirs.contains(last) => true,
         // 隔得太久，那一版已经挤掉了；近的几版也都没有，才说得通
         Some(_) => theirs.len() >= MARKS_KEPT_THERE && !known.iter().any(|one| theirs.contains(one)),

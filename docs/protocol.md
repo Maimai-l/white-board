@@ -632,6 +632,33 @@ A missing permission returns `403`. "This Mac" means that no permission opens th
   - On failure, `GET /api/doc/{board}/{page}` returns `404`, and import and export return `400`. The body names the page: `PDF 第 N 页读不出来，可能已损坏` for a crash, `PDF 第 N 页太复杂，没有在时限内画完，可以过一会儿再试` for the time limit, and `PDF 第 N 页要用的内存太多，可以换低一些的清晰度再试` for the memory limit in a PNG export.
 - The page triggers downloads with an `<a download>` link, never by assigning `location.href`. In the iPad shell (WKWebView), assigning `location.href` navigates away and closes the WebSocket; see [ipad-shell.md](ipad-shell.md).
 
+### Pairing and sync
+
+A paired iPad has a library of its own and syncs it with the Mac's library through the endpoints below. The iPad does the merging (`kernel/src/peer.rs`); the Mac only hands out content that is saved in its files, and saves each batch of changes as a whole.
+
+Pairing uses a one-time code: a panel on the Mac shows a QR code and six digits, and the iPad sends one of them back in exchange for a key. A code expires after 5 minutes, after one use, when the panel closes, or after five wrong entries of the digits. The Mac keeps only a digest of the key. Every later request carries `Authorization: Whiteboard <device>.<key>`. A paired device is not subject to the [permissions](#the-whiteboard-apps-permissions); after the pairing is removed it receives `401`.
+
+| Method | Path | Permission | Purpose |
+| --- | --- | --- | --- |
+| POST | `/api/pair/ask` | — | Asks the Mac to show the pairing panel, at most once a minute. Returns `name`, `library`, `protocol`, `version` and `shown` |
+| POST | `/api/pair` | — | Exchanges a code for a key. Body: `code`, `device`, `name`, `protocol`; the response contains `key`. Returns `403` with the `reason` `wrong` or `over` for a wrong or expired code, and `409` for a different protocol version |
+| POST | `/api/pair/leave` | paired device | Ends its own pairing |
+| POST | `/api/pair/code` | this Mac | Creates a new code |
+| DELETE | `/api/pair/code/{code id}` | this Mac | Cancels a code |
+| GET | `/api/pair/devices` | this Mac | Paired devices: `id`, `name`, `synced` |
+| POST, DELETE | `/api/pair/devices/{device}` | this Mac | Renames; removes |
+| GET | `/api/sync` | paired device | `library` (ID of the library), `protocol`, `boards` (board ID to file stamp) and `purged` (boards deleted for good) |
+| GET | `/api/sync/{board}` | paired device | One line of JSON (`stamp`, `marks`, `cids`), then the board file |
+| POST | `/api/sync/{board}` | paired device | Applies a batch: `cid`, `base`, `pages`, `remove`, `put`, `meta`, `cids`, or `delete` |
+| PUT | `/api/sync/{board}` | paired device | Sends a whole board the Mac does not have |
+| GET, PUT | `/api/sync/file/{name}` | paired device | Originals (`doc-<board>`) and pictures (by picture name) |
+
+- `base` is the file the iPad has seen. If the file has changed since, the Mac returns `409` and the iPad starts again.
+- A batch is applied completely or not at all. Its ID is saved in the same file as the content, so an iPad that received no answer can tell whether the batch was applied.
+- If a picture or an original is missing, the Mac returns `424` with `missing`; the iPad sends the files and repeats the request. Files that neither side has are listed in `?without=`, and the content is accepted without them.
+- The Mac returns `423` for a board it could not read completely and `507` when it cannot save.
+- When a following `hello` carries `lead: true`, its `board` becomes the current board: a device that leaves its own library and connects to the Mac takes the Mac to the board it is showing.
+
 ### Feedback
 
 Implemented in `whiteboard/routes/feedback.py`, `whiteboard/feedback.py` (storage and retries) and `whiteboard/ghsend.py` (delivery with the `gh` that is logged in on the Mac).

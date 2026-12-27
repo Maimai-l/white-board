@@ -751,15 +751,8 @@ class Hub:
             raise doc_pages.PageError("白板不存在")
         if runtime.locked:
             raise doc_pages.PageError("白板是只读的")
-        strokes = runtime.stroke_list()
-        if action == "delete":
-            meta, strokes = doc_pages.delete_blank(runtime.meta, strokes, page)
-        elif action in ("insert-after", "insert-before"):
-            meta, strokes = doc_pages.insert_blank(runtime.meta, strokes, page, action == "insert-after", size)
-        else:
-            raise doc_pages.PageError(f"不认识的操作 {action!r}")
-        moved = doc_pages.moved_by(runtime.meta, action, page, size)
-        result = await self.core.replace_board(board_id, meta, strokes, moved)
+        changed = doc_pages.change(runtime.meta, runtime.stroke_list(), action, page, size)
+        result = await self.core.replace_board(board_id, *changed)
         if result is None:
             raise doc_pages.PageError("换不了白板的内容")
         log.info(

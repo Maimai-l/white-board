@@ -633,6 +633,33 @@ inksync 的每条连接有一个身份（`Principal`：`id`、`local`、`address
   - 失败时 `GET /api/doc/{board}/{页码}` 返回 `404`，导入和导出返回 `400`，正文说明是第几页：崩溃为 `PDF 第 N 页读不出来，可能已损坏`，超时为 `PDF 第 N 页太复杂，没有在时限内画完，可以过一会儿再试`，导出 PNG 时内存超限为 `PDF 第 N 页要用的内存太多，可以换低一些的清晰度再试`。
 - 页面使用带 `download` 属性的 `<a>` 链接触发下载，不给 `location.href` 赋值。在 iPad 外壳（WKWebView）中，给 `location.href` 赋值会离开当前页面并关闭 WebSocket，见 [ipad-shell.md](ipad-shell.md)。
 
+### 配对与同步
+
+配对的 iPad 有自己的白板库，经下面的接口与 Mac 的白板库同步。合并由 iPad 完成（`kernel/src/peer.rs`），Mac 只交出已经存进文件的内容，并把收到的一批改动整批存下。
+
+配对使用一次性的码：Mac 的面板显示二维码和 6 位数字，iPad 送回其中之一，换得一个密钥。码在 5 分钟后、使用一次后、面板关闭后或 6 位数字连续输错 5 次后作废。Mac 只保存密钥的摘要。之后每个请求带 `Authorization: Whiteboard <设备编号>.<密钥>`；配对过的设备不受[权限](#白板应用的权限)限制，配对移除后得到 `401`。
+
+| 方法 | 路径 | 权限 | 用途 |
+| --- | --- | --- | --- |
+| POST | `/api/pair/ask` | — | 请 Mac 显示配对面板，每分钟最多一次。响应为 `name`、`library`、`protocol`、`version`、`shown` |
+| POST | `/api/pair` | — | 用码换密钥。请求体为 `code`、`device`、`name`、`protocol`，响应中有 `key`。码不对或已作废时返回 `403`，`reason` 为 `wrong` 或 `over`；协议版本不同返回 `409` |
+| POST | `/api/pair/leave` | 配对的设备 | 解除自己的配对 |
+| POST | `/api/pair/code` | 这台 Mac | 生成一个新的码 |
+| DELETE | `/api/pair/code/{码的编号}` | 这台 Mac | 作废 |
+| GET | `/api/pair/devices` | 这台 Mac | 配对过的设备：`id`、`name`、`synced` |
+| POST、DELETE | `/api/pair/devices/{设备}` | 这台 Mac | 改名；移除 |
+| GET | `/api/sync` | 配对的设备 | `library`（白板库的编号）、`protocol`、`boards`（白板编号到文件的标识）、`purged`（彻底删除过的白板） |
+| GET | `/api/sync/{board}` | 配对的设备 | 第一行为 JSON（`stamp`、`marks`、`cids`），其后为白板文件 |
+| POST | `/api/sync/{board}` | 配对的设备 | 做一批改动：`cid`、`base`、`pages`、`remove`、`put`、`meta`、`cids`，或者 `delete` |
+| PUT | `/api/sync/{board}` | 配对的设备 | 送来一整块 Mac 上没有的白板 |
+| GET、PUT | `/api/sync/file/{名字}` | 配对的设备 | 原件（`doc-<白板编号>`）和图片（图片的名字） |
+
+- `base` 是 iPad 看过的那份文件。文件之后变过时返回 `409`，iPad 从头再来。
+- 一批要么全部做成，要么一样都不做。批号和内容记在同一个文件里，没有收到回答的 iPad 由此判断做过没有。
+- 缺少图片或原件时返回 `424` 和 `missing`，iPad 先送文件再重发。两边都没有的文件列在 `?without=` 中，缺少它们也接收。
+- 白板在 Mac 上没有读全时返回 `423`，存不下时返回 `507`。
+- 跟随的 `hello` 带 `lead: true` 时，`board` 成为当前白板：设备离开自己的白板库、连到 Mac 时，Mac 显示它正在看的那一块。
+
 ### 反馈
 
 实现在 `whiteboard/routes/feedback.py`、`whiteboard/feedback.py`（存放和重试）和 `whiteboard/ghsend.py`（用 Mac 上已登录的 `gh` 发送）。

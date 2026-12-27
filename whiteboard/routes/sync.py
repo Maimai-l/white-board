@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from typing import Tuple
 
 from aiohttp import web
 
@@ -19,6 +20,11 @@ MAX_BATCH = 256 * 1024 * 1024
 def _refuse(request: web.Request, exc: peersync.Refused) -> web.Response:
     log.warning("sync：%s %s 不做（%d）：%s", request.method, request.path, exc.status, exc)
     return web.json_response({"error": str(exc), "missing": list(exc.missing)}, status=exc.status)
+
+
+def _without(request: web.Request) -> Tuple[str, ...]:
+    """这几个文件 iPad 也没有：缺着照样收。"""
+    return tuple(filter(None, request.query.get("without", "").split(",")))
 
 
 def _framed(head: dict, body: bytes) -> web.Response:
@@ -49,7 +55,9 @@ async def handle_sync_apply(request: web.Request) -> web.Response:
     except ValueError as exc:
         raise web.HTTPBadRequest(text="请求不是 JSON") from exc
     try:
-        return web.json_response(await peersync.apply(request.app[HUB_KEY], request.match_info["board_id"], asked))
+        return web.json_response(
+            await peersync.apply(request.app[HUB_KEY], request.match_info["board_id"], asked, _without(request))
+        )
     except peersync.Refused as exc:
         return _refuse(request, exc)
 
@@ -58,7 +66,9 @@ async def handle_sync_create(request: web.Request) -> web.Response:
     require_paired(request)
     body = await read_body(request, MAX_BATCH)
     try:
-        return web.json_response(await peersync.create(request.app[HUB_KEY], request.match_info["board_id"], body))
+        return web.json_response(
+            await peersync.create(request.app[HUB_KEY], request.match_info["board_id"], body, _without(request))
+        )
     except peersync.Refused as exc:
         return _refuse(request, exc)
 
@@ -68,7 +78,8 @@ async def handle_sync_file_get(request: web.Request) -> web.Response:
     path = peersync.file_path(request.app[HUB_KEY], request.match_info["name"])
     if path is None:
         raise web.HTTPNotFound(text="没有这个文件")
-    return _framed({"ext": path.suffix.lower()}, await asyncio.to_thread(path.read_bytes))
+    data = await asyncio.to_thread(path.read_bytes)
+    return _framed({"ext": path.suffix.lower(), "size": len(data)}, data)
 
 
 async def handle_sync_file_put(request: web.Request) -> web.Response:
