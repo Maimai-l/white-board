@@ -288,7 +288,6 @@ def test_preview_draws_the_same_letters_as_the_picture(tmp_path, bold):
     import io
 
     import AppKit
-    import pypdfium2
     from Foundation import NSData
     from PIL import Image, ImageChops
 
@@ -297,17 +296,25 @@ def test_preview_draws_the_same_letters_as_the_picture(tmp_path, bold):
     box = text_box(0, text, fs=40, **({"b": [0, len(text)]} if bold else {}))
     path = docs.export_pdf(make_blank_pdf(tmp_path / "blank.pdf"), [box], tmp_path / "out.pdf")
     data = path.read_bytes()
+    pdf = pdfium.PdfDocument(data)
+    # 放大 4 倍再比：系统画小字会把笔画描粗一点，字大了这点差别就看不出来，剩下的才是字形不同
+    ours = pdf[0].render(scale=4).to_pil().convert("L")
+    bitmap = AppKit.NSBitmapImageRep.alloc()
+    bitmap = bitmap.initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel_(
+        None, ours.width, ours.height, 8, 4, True, False, AppKit.NSDeviceRGBColorSpace, 0, 0
+    )
+    AppKit.NSGraphicsContext.saveGraphicsState()
+    AppKit.NSGraphicsContext.setCurrentContext_(AppKit.NSGraphicsContext.graphicsContextWithBitmapImageRep_(bitmap))
+    AppKit.NSColor.whiteColor().set()
+    AppKit.NSRectFill(((0, 0), ours.size))
     picture = AppKit.NSImage.alloc().initWithData_(NSData.dataWithBytes_length_(data, len(data)))
-    seen = Image.open(io.BytesIO(bytes(picture.TIFFRepresentation()))).convert("RGBA")
-    paper = Image.new("RGBA", seen.size, (255, 255, 255, 255))
-    paper.alpha_composite(seen)
-    pdf = pypdfium2.PdfDocument(data)
-    ours = pdf[0].render(scale=seen.width / pdf[0].get_width()).to_pil().convert("L")
-    theirs = paper.convert("L").resize(ours.size)
-    ink = [sum(image.histogram()[:128]) for image in (ours, theirs)]
-    assert ink[0] > 300 and ink[1] == pytest.approx(ink[0], rel=0.15), ink
-    boxes = [ImageChops.invert(image).point(lambda v: 255 if v > 128 else 0).getbbox() for image in (ours, theirs)]
-    assert all(abs(a - b) <= 2 for a, b in zip(*boxes)), boxes
+    picture.drawInRect_(((0, 0), ours.size))
+    AppKit.NSGraphicsContext.restoreGraphicsState()
+    theirs = Image.open(io.BytesIO(bytes(bitmap.TIFFRepresentation()))).convert("L")
+    letters = [image.point(lambda v: 255 if v < 128 else 0) for image in (ours, theirs)]
+    ink = [image.histogram()[255] for image in letters]
+    differ = ImageChops.difference(*letters).histogram()[255]
+    assert ink[0] > 5000 and differ < 0.1 * ink[0], (ink, differ)
 
 
 def test_characters_no_font_has_are_logged(caplog):
