@@ -1,13 +1,13 @@
 //! 一块白板：内容、给网页补发用的操作历史、和别的设备合并。
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use serde::{Serialize, Serializer};
 use serde_json::{json, Value};
 
 use crate::clock::{Clock, Have, Num, Stamp};
-use crate::item::{is_id, mask, Draft, Item, Wire};
+use crate::item::{is_id, mask, Draft, Item, Tag, Wire};
 use crate::meta::Meta;
 use crate::wire::Changes;
 
@@ -45,6 +45,20 @@ impl Cids {
     }
 }
 
+#[derive(Clone, Debug, Default)]
+struct Unsaved {
+    items: BTreeSet<Box<str>>,
+    meta: bool,
+    cids: Vec<Box<str>>,
+}
+
+/// 上次存盘以来的全部改动，接在文件后面的一段（disk.rs）。
+pub struct Segment {
+    pub changes: Changes,
+    pub cids: Vec<Box<str>>,
+    pub alive: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct Board {
     pub id: Box<str>,
@@ -56,6 +70,10 @@ pub struct Board {
     pub meta: Meta,
     pub cids: Cids,
     items: HashMap<Box<str>, Arc<Item>>,
+    /// 每个号按时间排的：哪一刻动了哪样。找别人缺的只看他没有的那一截，不用从头扫
+    by_time: HashMap<u64, BTreeSet<(u64, Box<str>)>>,
+    /// 上次存盘以来动过的
+    unsaved: Unsaved,
     have: Have,
     /// 见过的最晚的时间
     latest: u64,
@@ -103,6 +121,8 @@ impl Board {
             meta,
             cids: Cids::default(),
             items: HashMap::new(),
+            by_time: HashMap::new(),
+            unsaved: Unsaved::default(),
             next_n: 0,
             history: VecDeque::new(),
             history_bytes: 0,
@@ -120,13 +140,56 @@ impl Board {
         for item in changes.items {
             board.keep(item);
         }
+        board.unsaved = Unsaved::default();
         Some(board)
+    }
+
+    /// 载入时接上后面的一段：里面每样都是那时的整份，直接换上。
+    pub fn replay(&mut self, changes: Changes) -> Option<()> {
+        if changes.board != self.id {
+            return None;
+        }
+        if let Some(meta) = changes.meta {
+            self.latest = self.latest.max(meta.log.latest());
+            self.meta = meta;
+        }
+        self.meta.updated = changes.updated;
+        self.have = changes.to;
+        for item in changes.items {
+            self.keep(item);
+        }
+        self.unsaved = Unsaved::default();
+        Some(())
+    }
+
+    /// 取走还没存的。没存成时别放回来，整块重写（`changes(空)` 什么都有）。
+    pub fn take_unsaved(&mut self) -> Segment {
+        let unsaved = std::mem::take(&mut self.unsaved);
+        let items = unsaved.items.iter().filter_map(|id| self.items.get(id).cloned()).collect();
+        let changes = Changes {
+            board: self.id.clone(),
+            from: Have::default(),
+            to: self.have.clone(),
+            updated: self.meta.updated,
+            meta: unsaved.meta.then(|| self.meta.clone()),
+            items,
+        };
+        Segment { changes, cids: unsaved.cids, alive: self.alive() }
     }
 
     fn keep(&mut self, item: Arc<Item>) {
         self.latest = self.latest.max(item.log.latest());
         self.next_n = self.next_n.max(item.n.value + 1);
-        self.items.insert(item.id.clone(), item);
+        self.unsaved.items.insert(item.id.clone());
+        let old = self.items.insert(item.id.clone(), item.clone());
+        for at in old.iter().flat_map(|old| old.log.iter()).filter(|at| item.log.get(at.replica) != at.time) {
+            if let Some(times) = self.by_time.get_mut(&at.replica) {
+                times.remove(&(at.time, item.id.clone()));
+            }
+        }
+        for at in item.log.iter() {
+            self.by_time.entry(at.replica).or_default().insert((at.time, item.id.clone()));
+        }
     }
 
     /// 元数据里除了「最近改过」的时间。那一项每次都变，不值得单独通知网页
@@ -234,6 +297,7 @@ impl Board {
             Ok(done) => {
                 if !cid.is_empty() {
                     self.cids.add(cid);
+                    self.unsaved.cids.push(cid.into());
                     self.version += 1;
                 }
                 done.map_or(Receipt::Unchanged { seq }, |op| Receipt::Applied { seq: self.seq, op })
@@ -253,7 +317,9 @@ impl Board {
         let current = |board: &Board, staged: &Staged, id: &str| {
             staged.get(id).cloned().or_else(|| board.items.get(id).map(|item| (**item).clone()))
         };
-        let seen = |id: &str| before.get(id).filter(|raw| !raw.is_null()).and_then(|raw| Draft::parse(raw, false));
+        let seen = |id: &str| {
+            before.get(id).filter(|raw| !raw.is_null()).and_then(|raw| Draft::parse(raw, false)).map(Draft::unmarked)
+        };
         let kind = op.get("op").and_then(Value::as_str).ok_or(INVALID)?;
         match kind {
             "add" | "restore" => {
@@ -284,7 +350,7 @@ impl Board {
             "update" | "splice" => {
                 let mut back = Staged::new();
                 if kind == "update" {
-                    for mut draft in drafts()? {
+                    for mut draft in drafts()?.into_iter().map(Draft::unmarked) {
                         let before = seen(&draft.id).filter(|before| *before != draft);
                         let Some(mut item) = current(self, &staged, &draft.id) else { continue };
                         // 改的人不知道它被删了：留下，带着这次改的
@@ -355,8 +421,22 @@ impl Board {
                 }
                 self.finish("mask", changed.is_empty(), at, now, staged, Some(("masks", changed)))
             }
+            "tag" => {
+                let mut changed = Vec::new();
+                for raw in list("tags")? {
+                    let tag = Tag::parse(raw).ok_or(INVALID)?;
+                    if let Some(mut item) = current(self, &staged, &tag.id).filter(Item::alive) {
+                        if item.tag(at, tag.clone()) {
+                            staged.insert(item.id.clone(), item);
+                            changed.push(tag);
+                        }
+                    }
+                }
+                self.finish("tag", changed.is_empty(), at, now, staged, Some(("tags", changed)))
+            }
             "meta" => {
                 let changed = self.meta.patch(op.get("meta").ok_or(INVALID)?, at).ok_or(INVALID)?;
+                self.unsaved.meta |= changed;
                 let shown = self.meta.json(&self.id);
                 self.finish("meta", !changed, at, now, staged, Some(("meta", shown)))
             }
@@ -392,6 +472,7 @@ impl Board {
         if !self.meta.patch(patch, at)? {
             return Some(None);
         }
+        self.unsaved.meta = true;
         // 改名、归档不改「最近改过」的时间
         self.settle(at, None);
         let shown = self.meta.json(&self.id);
@@ -416,8 +497,9 @@ impl Board {
             let n = draft.n.unwrap_or(index as i64);
             let item = match self.items.get(&draft.id) {
                 Some(old) => {
-                    let mut item = (**old).clone();
+                    let (mut item, marks) = ((**old).clone(), draft.marks.clone());
                     item.update(draft, at)?;
+                    item.mark(at, marks);
                     item.set_order(at, n);
                     if !item.alive() {
                         item.revive(at);
@@ -436,6 +518,7 @@ impl Board {
             }
         }
         self.meta.become_like(&next_meta, at);
+        self.unsaved.meta = true;
         self.commit(at, staged, now);
         self.reset(epoch);
         Some(())
@@ -447,12 +530,20 @@ impl Board {
         self.have.upto.raise(at);
         self.meta.log.raise(at);
         self.meta.seen.join(&self.have);
+        self.unsaved.meta = true;
         self.version += 1;
     }
 
     /// 对方缺的：它有 `from`。
     pub fn changes(&self, from: &Have) -> Changes {
-        let mut items: Vec<_> = self.items.values().filter(|item| !from.covers(&item.id, &item.log)).cloned().collect();
+        let later = |(replica, times): (&u64, &BTreeSet<(u64, Box<str>)>)| {
+            let after = (from.upto.get(*replica) + 1, Box::default());
+            times.range(after..).map(|(_, id)| id.clone()).collect::<Vec<_>>()
+        };
+        // 一样东西几个号都动过时会出现几次
+        let ids: BTreeSet<Box<str>> = self.by_time.iter().flat_map(later).collect();
+        let items = ids.iter().filter_map(|id| self.items.get(id));
+        let mut items: Vec<_> = items.filter(|item| !from.covers(&item.id, &item.log)).cloned().collect();
         items.sort_unstable_by(|a, b| a.order(b));
         let meta = (!from.covers("", &self.meta.log)).then(|| self.meta.clone());
         Changes {
@@ -483,7 +574,7 @@ impl Board {
                 }
             }
         }
-        let (mut added, mut updated, mut removed) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut added, mut updated, mut removed, mut tags) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for (before, after) in staged {
             merged.changed = true;
             match (before.filter(|item| item.alive()), after.alive()) {
@@ -491,6 +582,12 @@ impl Board {
                 (Some(before), false) => removed.push(before.id.clone()),
                 (Some(before), true) => {
                     merged.reset |= before.n.value != after.n.value;
+                    // 网页收到 update 不动分组和锁定，要另外说
+                    let mut before = (*before).clone();
+                    if (&before.group.value, before.lock.value) != (&after.group.value, after.lock.value) {
+                        tags.push(Tag::of(&after));
+                        (before.group, before.lock) = (after.group.clone(), after.lock.clone());
+                    }
                     if serde_json::to_string(&Wire(&before)).ok() != serde_json::to_string(&Wire(&after)).ok() {
                         updated.push(after.clone());
                     }
@@ -501,7 +598,9 @@ impl Board {
         }
         let shown = self.named();
         if let Some(meta) = &changes.meta {
-            merged.changed |= self.meta.join(meta);
+            let joined = self.meta.join(meta);
+            self.unsaved.meta |= joined;
+            merged.changed |= joined;
             self.latest = self.latest.max(self.meta.log.latest());
         }
         if changes.updated > self.meta.updated {
@@ -532,6 +631,9 @@ impl Board {
                 let items: Vec<&Item> = items.iter().map(|item| &**item).collect();
                 merged.ops.push(self.record(kind, Some(("strokes", wires(&items)))));
             }
+        }
+        if !tags.is_empty() {
+            merged.ops.push(self.record("tag", Some(("tags", tags))));
         }
         Ok(merged)
     }

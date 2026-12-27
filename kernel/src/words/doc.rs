@@ -19,6 +19,9 @@ impl Doc {
         // 号只有 53 位
         let mut options = Options::with_client_id(ClientID::new(peer.number(53)));
         options.offset_kind = OffsetKind::Utf16;
+        // 默认收到「删掉一个粗体字」时会顺手清掉空了的粗体标记。清没清看各段到达的先后，又不告诉别人，
+        // 两台的粗体就不一样了
+        options.cleanup_formatting = false;
         let doc = yrs::Doc::with_options(options);
         let text = doc.get_or_insert_text("t");
         Some(Doc { doc, text })

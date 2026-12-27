@@ -5,8 +5,8 @@
 
 pub const QUANT: f64 = 8.0;
 const PRESSURE: f64 = 255.0;
-/// 再大的坐标按 1/8 取整已经不准，当成坏数据。
-const LIMIT: f64 = 1e15;
+/// 再大的坐标按 1/8 取整已经不准，当成坏数据（同 models.MAX_COORD）。
+pub const LIMIT: f64 = 1e15;
 
 pub fn put(out: &mut Vec<u8>, mut value: u64) {
     while value >= 0x80 {
@@ -46,8 +46,7 @@ pub fn get_signed(data: &mut &[u8]) -> Option<i64> {
 
 /// 坐标取到 1/8。Python 的 round 逢半取偶，这里也是。
 pub fn quantize(value: f64) -> Option<i64> {
-    let scaled = value * QUANT;
-    (scaled.abs() <= LIMIT).then(|| scaled.round_ties_even() as i64)
+    (value.abs() <= LIMIT).then(|| (value * QUANT).round_ties_even() as i64)
 }
 
 /// `[x, y, 压感, ...]` 编码；长度不是 3 的倍数、没有点、有坏数时返回 None。

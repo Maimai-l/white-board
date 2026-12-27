@@ -105,6 +105,8 @@ class Kernel:
         _take(problem)
         self._listeners: Dict[str, List[Callable[..., None]]] = {}
         self._saving = asyncio.Lock()
+        self._save_again = False
+        self._soon: Optional[asyncio.Task] = None
         self._autosave = asyncio.ensure_future(self._keep_saving(autosave)) if autosave else None
 
     def _call(self, name: str, *args: Any) -> Optional[bytes]:
@@ -149,6 +151,8 @@ class Kernel:
         seen = None if before is None else _json(before)
         receipt = self._get("wbk_apply", _text(board), _text(cid), _json(op), seen)
         self._announce()
+        if receipt["status"] == "applied" and receipt["op"]["op"] == "meta":
+            self._save_soon()
         return receipt
 
     async def ops_since(self, board: str, epoch: str, seq: int) -> Optional[List[Json]]:
@@ -160,10 +164,15 @@ class Kernel:
     async def edit_meta(self, board: str, patch: Json, quiet: bool = False) -> Optional[Json]:
         meta = self._get("wbk_edit_meta", _text(board), _json(patch), quiet)
         self._announce()
+        if meta is not None:
+            self._save_soon()
         return meta
 
     async def replace(self, board: str, meta: Json, strokes: List[Json]) -> Optional[Json]:
-        return self._get("wbk_replace", _text(board), _json(meta), _json(strokes))
+        done = self._get("wbk_replace", _text(board), _json(meta), _json(strokes))
+        if done is not None:
+            self._save_soon()
+        return done
 
     async def delete(self, board: str) -> bool:
         return self._call("wbk_delete", _text(board)) is not None
@@ -177,6 +186,23 @@ class Kernel:
             self._announce()
         return failed
 
+    def _save_soon(self) -> None:
+        """改了名字、文件夹、版面：不等自动保存。只接上改了的那一段，很快；正在存的话存完马上再存一次。"""
+        self._save_again = True
+        if self._soon is None or self._soon.done():
+            self._soon = asyncio.ensure_future(self._save_until_done())
+
+    async def _save_until_done(self) -> None:
+        while self._save_again:
+            self._save_again = False
+            try:
+                failed = await self.flush()
+            except KernelError:
+                log.exception("Kernel._save_soon：存盘出错，等自动保存再试")
+                return
+            for board, reason in failed.items():
+                log.warning("Kernel._save_soon：%s 没存上（%s），等自动保存再试", board, reason)
+
     async def _keep_saving(self, seconds: float) -> None:
         while True:
             await asyncio.sleep(seconds)
@@ -189,11 +215,13 @@ class Kernel:
                 log.warning("Kernel._keep_saving：%s 没存上（%s），%s 秒后再试", board, reason, seconds)
 
     async def close(self, save: bool = True) -> None:
-        """``save`` 为假：不存盘就关，和断电一样，测试用。"""
+        """``save`` 为假：不再存盘就关，和断电一样，测试用。已经开始存的那次照样写完。"""
         if self._handle is None:
             return
         if self._autosave:
             self._autosave.cancel()
+        if self._soon:
+            await self._soon
         if save:
             await self.flush()
         async with self._saving:  # 等正在写的那次写完，才能放掉

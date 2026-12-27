@@ -18,7 +18,8 @@ use crate::words::{self, fingerprint, Words};
 pub const TOOLS: [&str; 3] = ["pen", "marker", "highlighter"];
 const TEXT: &str = "text";
 const MAX_POINTS: usize = 20_000;
-const MAX_TEXT: usize = 20_000;
+/// 页面里打到 20000 个字为止，几台合起来可以更长：不能为了上限丢字（docs/protocol.zh-CN.md「合并文字框」）
+const MAX_TEXT: usize = 200_000;
 const MAX_MASK_SEGMENTS: usize = 1024;
 const INK: Color = *b"#1b1b1f";
 
@@ -74,6 +75,21 @@ pub enum Body {
     Text(Box<TextBox>),
 }
 
+/// 分组和锁定。只有 `tag` 操作改它们：`update` 里带来的不算，撤销删除也不会带回旧的。
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Marks {
+    pub group: Option<Box<str>>,
+    pub lock: bool,
+}
+
+/// `tag` 操作里的一项，没给的不改。
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tag {
+    pub id: Box<str>,
+    group: Option<Option<Box<str>>>,
+    lock: Option<bool>,
+}
+
 #[derive(Clone, Debug)]
 pub struct Item {
     pub id: Box<str>,
@@ -86,6 +102,8 @@ pub struct Item {
     pub n: Reg<i64>,
     pub dev: Reg<Box<str>>,
     pub color: Reg<Color>,
+    pub group: Reg<Option<Box<str>>>,
+    pub lock: Reg<bool>,
     pub body: Body,
 }
 
@@ -96,6 +114,8 @@ pub struct Draft {
     pub n: Option<i64>,
     dev: Box<str>,
     color: Color,
+    /// 新放上来的和整块换掉的才看
+    pub marks: Marks,
     body: DraftBody,
 }
 
@@ -120,6 +140,51 @@ pub fn is_id(value: &str) -> bool {
     (1..=64).contains(&value.len()) && value.bytes().all(|c| c.is_ascii_alphanumeric() || b"_.:-".contains(&c))
 }
 
+fn group(raw: &Value) -> Option<Box<str>> {
+    raw.as_str().filter(|id| is_id(id)).map(Box::from)
+}
+
+fn lock(raw: &Value) -> bool {
+    raw.as_f64() == Some(1.0) || raw.as_bool() == Some(true)
+}
+
+impl Tag {
+    /// `{"id", "grp"?, "lock"?}`，null 是去掉。有一项不合法时返回 None。
+    pub fn parse(raw: &Value) -> Option<Tag> {
+        let id = raw.get("id")?.as_str().filter(|id| is_id(id))?.into();
+        let group = match raw.get("grp") {
+            Some(Value::Null) => Some(None),
+            Some(raw) => Some(Some(group(raw)?)),
+            None => None,
+        };
+        let lock = match raw.get("lock") {
+            Some(Value::Null) => Some(false),
+            Some(raw) => Some(lock(raw).then_some(true)?),
+            None => None,
+        };
+        Some(Tag { id, group, lock })
+    }
+
+    /// 把 `item` 现在的说出来。
+    pub fn of(item: &Item) -> Tag {
+        Tag { id: item.id.clone(), group: Some(item.group.value.clone()), lock: Some(item.lock.value) }
+    }
+}
+
+impl Serialize for Tag {
+    fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        let mut map = to.serialize_map(None)?;
+        map.serialize_entry("id", &*self.id)?;
+        if let Some(group) = &self.group {
+            map.serialize_entry("grp", group)?;
+        }
+        if let Some(lock) = self.lock {
+            map.serialize_entry("lock", &lock.then_some(1))?;
+        }
+        map.end()
+    }
+}
+
 fn color(raw: Option<&Value>) -> Color {
     raw.and_then(Value::as_str).and_then(parse_color).unwrap_or(INK)
 }
@@ -137,7 +202,8 @@ pub fn mask(raw: Option<&Value>, lenient: bool) -> Option<Chains> {
         let chain = chain.as_array()?;
         let values = chain.iter().map(|one| one.as_f64().map(Num)).collect::<Option<Vec<Num>>>()?;
         segments += values.len().saturating_sub(3) / 2;
-        (values.len() >= 5 && values.len() % 2 == 1 && values[0].0 > 0.0 && segments <= MAX_MASK_SEGMENTS)
+        let near = values.iter().all(|one| one.0.abs() <= points::LIMIT);
+        (values.len() >= 5 && values.len() % 2 == 1 && values[0].0 > 0.0 && near && segments <= MAX_MASK_SEGMENTS)
             .then_some(values)
     });
     if lenient {
@@ -222,7 +288,8 @@ impl Draft {
             let tool = TOOLS.iter().position(|one| *one == tool).unwrap_or(0) as u8;
             DraftBody::Ink { tool, shape: Shape { points: encoded, width: Num(width), cut }, chains }
         };
-        Some(Draft { id, n, dev: dev.into(), color: color(raw.get("color")), body })
+        let marks = Marks { group: raw.get("grp").and_then(group), lock: raw.get("lock").is_some_and(lock) };
+        Some(Draft { id, n, dev: dev.into(), color: color(raw.get("color")), marks, body })
     }
 
     fn text(raw: &Value, encoded: &[u8]) -> Option<DraftBody> {
@@ -252,6 +319,12 @@ impl Draft {
 }
 
 impl Draft {
+    /// 不看分组和锁定：别人分了组，不算改过这一笔。
+    pub fn unmarked(mut self) -> Draft {
+        self.marks = Marks::default();
+        self
+    }
+
     /// 网页改的时候看到的是 `before`，现在已经是 `now`：只把它真的改了的那几样放到现在的上面。
     /// 种类对不上返回 None。
     pub fn rebase(self, before: &Draft, now: &Draft) -> Option<Draft> {
@@ -304,6 +377,7 @@ impl Draft {
             n: self.n,
             dev: pick(self.dev, &before.dev, &now.dev),
             color: pick(self.color, &before.color, &now.color),
+            marks: self.marks,
             body,
         })
     }
@@ -373,6 +447,8 @@ impl Item {
             n: Reg::new(at, n),
             dev: Reg::new(at, draft.dev),
             color: Reg::new(at, draft.color),
+            group: Reg::new(at, draft.marks.group),
+            lock: Reg::new(at, draft.marks.lock),
             body,
         })
     }
@@ -386,7 +462,7 @@ impl Item {
         self.edits.raise(at);
     }
 
-    /// 现在的样子。
+    /// 现在的样子，不带分组和锁定。
     pub fn draft(&self) -> Draft {
         let body = match &self.body {
             Body::Ink(ink) => {
@@ -402,7 +478,8 @@ impl Item {
                 bold: text.words.bold.to_vec(),
             })),
         };
-        Draft { id: self.id.clone(), n: None, dev: self.dev.value.clone(), color: self.color.value, body }
+        let (dev, color) = (self.dev.value.clone(), self.color.value);
+        Draft { id: self.id.clone(), n: None, dev, color, marks: Marks::default(), body }
     }
 
     pub fn same_kind(&self, draft: &Draft) -> bool {
@@ -458,6 +535,19 @@ impl Item {
             self.touch(at);
         }
         changed
+    }
+
+    pub fn tag(&mut self, at: Stamp, tag: Tag) -> bool {
+        let group = tag.group.is_some_and(|group| self.group.set(at, group));
+        let changed = tag.lock.is_some_and(|lock| self.lock.set(at, lock)) | group;
+        if changed {
+            self.touch(at);
+        }
+        changed
+    }
+
+    pub fn mark(&mut self, at: Stamp, marks: Marks) {
+        self.tag(at, Tag { id: self.id.clone(), group: Some(marks.group), lock: Some(marks.lock) });
     }
 
     pub fn set_order(&mut self, at: Stamp, n: i64) {
@@ -519,6 +609,7 @@ impl Item {
             }
             (Body::Text(_), Body::Ink(_)) => false,
         };
+        changed |= self.group.join(&other.group) | self.lock.join(&other.lock);
         changed |= self.n.join(&other.n) | self.dev.join(&other.dev) | self.color.join(&other.color);
         changed |= self.log.join(&other.log) | self.edits.join(&other.edits) | self.seen.join(&other.seen);
         Ok(changed)
@@ -560,6 +651,12 @@ fn show<M: SerializeMap>(item: &Item, map: &mut M, filed: bool) -> Result<(), M:
     map.serialize_entry("color", &text(&item.color.value))?;
     map.serialize_entry("n", &item.n.value)?;
     map.serialize_entry("dev", &*item.dev.value)?;
+    if let Some(group) = &item.group.value {
+        map.serialize_entry("grp", group)?;
+    }
+    if item.lock.value {
+        map.serialize_entry("lock", &1)?;
+    }
     let points = |map: &mut M, bytes: &[u8]| match filed {
         true => map.serialize_entry("p", &STANDARD.encode(bytes)),
         false => map.serialize_entry("p", &Flat(bytes)),

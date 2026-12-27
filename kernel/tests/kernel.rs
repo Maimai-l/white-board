@@ -135,6 +135,101 @@ fn a_damaged_file_is_shown_locked_and_never_written() {
     }
 }
 
+fn count(kernel: &Kernel, id: &str) -> usize {
+    shown(kernel, id)["strokes"].as_array().unwrap().len()
+}
+
+/// 一块白板，存了三次：整块（100 笔）、再一笔、再一笔。返回每次存完的文件。
+fn saved_three_times(dir: &Dir) -> [Vec<u8>; 3] {
+    let kernel = open(dir);
+    kernel.open_board("b", Some(&json!({"name": "旧"}))).unwrap();
+    (0..100).for_each(|i| add(&kernel, "b", pen(&format!("s{i}"))));
+    [None, Some("one"), Some("two")].map(|id| {
+        id.into_iter().for_each(|id| add(&kernel, "b", pen(id)));
+        assert!(kernel.flush().is_empty());
+        fs::read(dir.file("b")).unwrap()
+    })
+}
+
+#[test]
+fn saving_one_more_stroke_only_adds_to_the_file() {
+    let dir = Dir::new("append");
+    let [whole, one, two] = saved_three_times(&dir);
+    assert!(one.starts_with(&whole) && two.starts_with(&one));
+    assert!(one.len() - whole.len() < 300, "{}", one.len() - whole.len());
+    let kernel = open(&dir);
+    kernel.edit_meta("b", &json!({"name": "新"}), false).unwrap();
+    assert!(kernel.flush().is_empty());
+    drop(kernel);
+    // 只列名字时不读内容，也要看到后面改的
+    let kernel = open(&dir);
+    assert_eq!(kernel.boards()["b"]["name"], "新");
+    assert_eq!(count(&kernel, "b"), 102);
+    kernel.delete("b");
+    kernel.flush();
+    drop(kernel);
+    assert_eq!(open(&dir).boards(), json!({}));
+}
+
+/// 存到一半断电：最后那段停在任何一个字节，前面的都在，之后接着写也不坏。
+#[test]
+fn a_save_cut_short_by_a_power_failure_loses_only_that_save() {
+    let dir = Dir::new("power");
+    let [_, one, two] = saved_three_times(&dir);
+    for end in one.len() + 1..two.len() {
+        // 长度已经改了、内容还没落盘时，后面是一串 0
+        for blob in [two[..end].to_vec(), [&two[..end], &vec![0; two.len() - end]].concat()] {
+            if blob == two {
+                continue;
+            }
+            fs::write(dir.file("b"), &blob).unwrap();
+            let kernel = open(&dir);
+            assert_eq!(count(&kernel, "b"), 101, "停在第 {end} 个字节");
+            add(&kernel, "b", pen("three"));
+            assert!(kernel.flush().is_empty());
+            drop(kernel);
+            assert_eq!(count(&open(&dir), "b"), 102, "停在第 {end} 个字节");
+        }
+    }
+}
+
+/// 坏的后面还有完整的一段：不是没写完，不能当作没有。
+#[test]
+fn damage_in_the_middle_locks_the_board() {
+    let dir = Dir::new("middle");
+    let [whole, one, two] = saved_three_times(&dir);
+    for at in whole.len()..one.len() {
+        let mut blob = two.clone();
+        blob[at] ^= 1 << (at % 8);
+        fs::write(dir.file("b"), &blob).unwrap();
+        let kernel = open(&dir);
+        assert_eq!(shown(&kernel, "b")["locked"]["reason"], "corrupt", "第 {at} 个字节");
+        kernel.flush();
+        assert_eq!(fs::read(dir.file("b")).unwrap(), blob);
+    }
+}
+
+#[test]
+fn a_file_that_grew_too_long_is_written_whole_again() {
+    let dir = Dir::new("tidy");
+    let kernel = open(&dir);
+    kernel.open_board("b", Some(&json!({}))).unwrap();
+    let points: Vec<f64> = (1..=3000u64).map(|i| (i.pow(3) * 48_271 % 65_537 % 1000) as f64).collect();
+    add(&kernel, "b", pen("s"));
+    let mut largest = 0;
+    for i in 0..400 {
+        let mut one = pen("s");
+        one["p"] = points.iter().map(|x| x + f64::from(i)).collect::<Vec<_>>().into();
+        kernel.apply("b", "", &json!({"op": "update", "strokes": [one]}).to_string(), "");
+        assert!(kernel.flush().is_empty());
+        largest = largest.max(fs::metadata(dir.file("b")).unwrap().len());
+    }
+    let before = shown(&kernel, "b");
+    drop(kernel);
+    assert!((256 * 1024..400 * 1024).contains(&largest), "{largest}");
+    assert_eq!(shown(&open(&dir), "b")["strokes"], before["strokes"]);
+}
+
 #[test]
 fn a_failed_save_is_reported_keeps_the_old_file_and_is_tried_again() {
     let dir = Dir::new("full");
@@ -143,6 +238,11 @@ fn a_failed_save_is_reported_keeps_the_old_file_and_is_tried_again() {
     kernel.flush();
     let old = fs::read(dir.file("b")).unwrap();
     add(&kernel, "b", pen("s"));
+    // 文件不是上次写完的样子：不往后接，报一次没存上，下次整块重写
+    let longer = [&old[..], b"x"].concat();
+    fs::write(dir.file("b"), &longer).unwrap();
+    assert!(kernel.flush().contains_key("b"));
+    assert_eq!(fs::read(dir.file("b")).unwrap(), longer);
     // 临时文件的位置被一个目录占着：建不了文件
     let blocked = dir.0.join("boards/b.tmp");
     fs::create_dir(&blocked).unwrap();
@@ -150,7 +250,7 @@ fn a_failed_save_is_reported_keeps_the_old_file_and_is_tried_again() {
     kernel.take_events();
     assert!(kernel.flush().contains_key("b"));
     assert!(matches!(&kernel.take_events()[..], [Event::Failed(id, _)] if &**id == "b"));
-    assert_eq!(fs::read(dir.file("b")).unwrap(), old);
+    assert_eq!(fs::read(dir.file("b")).unwrap(), longer);
     fs::remove_dir_all(blocked).unwrap();
     assert!(kernel.flush().is_empty());
     drop(kernel);
