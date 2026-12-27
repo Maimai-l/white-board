@@ -51,6 +51,7 @@ def _load() -> ctypes.CDLL:
         "wbk_boards": [],
         "wbk_edit_meta": [c_char_p, c_char_p, c_bool],
         "wbk_replace": [c_char_p, c_char_p, c_char_p],
+        "wbk_edit_pages": [c_char_p, c_char_p, c_size_t],
         "wbk_delete": [c_char_p],
         "wbk_flush": [],
         "wbk_events": [],
@@ -173,6 +174,15 @@ class Kernel:
         if done is not None:
             self._save_soon()
         return done
+
+    async def edit_pages(self, board: str, action: str, page: int) -> Optional[Json]:
+        """文档板插入（``insert-before``、``insert-after``）或删除（``delete``）一页空白，``page`` 从 0 起。
+
+        返回新的元数据，网页要重取整块；做不了（没有这一页、删原件的页、页太多）返回 None。"""
+        meta = self._get("wbk_edit_pages", _text(board), _text(action), page) if page >= 0 else None
+        if meta is not None:
+            self._save_soon()
+        return meta
 
     async def delete(self, board: str) -> bool:
         return self._call("wbk_delete", _text(board)) is not None
