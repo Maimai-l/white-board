@@ -383,7 +383,7 @@ impl Board {
 
     /// 本机的一条改动落定。
     fn commit(&mut self, at: Stamp, staged: Staged, now: f64) {
-        // 删掉的页因为别人写过又回来了，现在本机也在上面写或擦：算本机把它要回来了，不会擦完最后一笔页就没了
+        // 删掉的页因为别人写过又回来了，现在本机也在上面写或擦：算本机把它要回来了，写的都挪走以后页还在
         let gone = |item: &Item| self.items.get(item.on()).filter(|page| page.is_page() && !page.alive()).cloned();
         let back: BTreeMap<Box<str>, _> =
             staged.values().filter_map(gone).map(|page| (page.id.clone(), page)).collect();

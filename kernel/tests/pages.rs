@@ -123,6 +123,22 @@ fn writing_on_a_page_someone_else_deleted_brings_it_back() {
     assert_eq!(sources(&b), json!([0, 1]));
 }
 
+/// 因为别人写过才回来的一页，在上面写过就是要它：写的都挪到别的页上，它还在。
+#[test]
+fn a_page_that_came_back_stays_after_its_ink_is_moved_away() {
+    let (mut a, mut b) = pair();
+    turn(&mut a, "insert-after", 0).unwrap();
+    sync(&mut a, &mut b);
+    turn(&mut a, "delete", 1).unwrap();
+    b.did(add(&[at("new", STEP + 40.0)]));
+    sync(&mut a, &mut b);
+    a.did(add(&[at("more", STEP + 60.0)]));
+    a.did(update(&[at("new", 40.0), at("more", 60.0)]));
+    assert_eq!(sources(&a), json!([0, null, 1]));
+    sync(&mut a, &mut b);
+    assert_eq!(sources(&b), json!([0, null, 1]));
+}
+
 /// 照 `layout` 这份版面写的一条操作。
 fn on(layout: &str, op: Value) -> Value {
     with(op, json!({"layout": layout}))

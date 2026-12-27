@@ -128,7 +128,7 @@ MUTATIONS = {
         "is_some_and(|page| item.alive() || !page.seen.covers(&item.edits))",
         "is_some_and(|_| false)",
     ),
-    "擦完最后一笔页又没了": (
+    "挪走最后一笔页又没了": (
         "src/board.rs",
         "            page.revive(at);\n",
         "            let _ = (&page, at);\n",
