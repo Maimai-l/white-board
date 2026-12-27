@@ -20,8 +20,8 @@ B = "b1"
 VALUES = "034 同步内核「只传值，不给活对象」：交出去的就是内存里那一份（第 11 条）"
 
 
-def todo(reason):
-    return pytest.mark.xfail(strict=True, reason=reason, raises=AssertionError)
+def todo(reason, raises=AssertionError):
+    return pytest.mark.xfail(strict=True, reason=reason, raises=raises)
 
 
 def run(scenario):
@@ -537,15 +537,19 @@ def scribble(value):
     value.clear()
 
 
+# 内核里的跟着变了：对不上，或者连它自己都读不下去（少了编号）
+SPOILED = (AssertionError, KeyError)
+
+
 @pytest.mark.parametrize(
     "given",
     [
         "op",
-        pytest.param("receipt", marks=todo(VALUES)),
-        pytest.param("snapshot", marks=todo(VALUES)),
-        pytest.param("ops_since", marks=todo(VALUES)),
-        pytest.param("changed", marks=todo(VALUES)),
-        pytest.param("edit_meta", marks=todo(VALUES)),
+        pytest.param("receipt", marks=todo(VALUES, SPOILED)),
+        pytest.param("snapshot", marks=todo(VALUES, SPOILED)),
+        pytest.param("ops_since", marks=todo(VALUES, SPOILED)),
+        pytest.param("changed", marks=todo(VALUES, SPOILED)),
+        pytest.param("edit_meta", marks=todo(VALUES, SPOILED)),
         "boards",
     ],
 )
