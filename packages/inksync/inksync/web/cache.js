@@ -17,7 +17,7 @@
 // 每个库最多保留 MAX_BOARDS 块白板的内容，超出时删掉最久没用的；待发队列里还有
 // 它的操作的白板不删。
 
-import { uid } from "./util.js";
+import { retried, uid } from "./util.js";
 
 const STORE = "kv";
 const OP = "op:";
@@ -178,6 +178,28 @@ export class Cache {
     return this.get(`board:${boardId}`);
   }
 
+  /** 存着哪几块白板的内容：连不上 Mac 时只打得开这些。 */
+  async boardIds() {
+    try {
+      const store = await this._tx("readonly");
+      const keys = store ? await idbRequest(store.getAllKeys(IDBKeyRange.bound("board:", "board:\uffff"))) : [];
+      return keys.map((key) => key.slice(6));
+    } catch (err) {
+      console.warn("cache.boardIds 列不出存着的白板", err);
+      return [];
+    }
+  }
+
+  /** 最近用过、内容还在的那一块。 */
+  async loadRecent() {
+    const used = (await this.get("used")) || {};
+    for (const id of Object.keys(used).sort((a, b) => used[b] - used[a])) {
+      const cached = await this.loadBoard(id);
+      if (cached && cached.meta) return cached;
+    }
+    return null;
+  }
+
   async _touch(boardId) {
     const used = (await this.get("used")) || {};
     used[boardId] = Date.now();
@@ -242,8 +264,11 @@ export class Cache {
     const before = (await this.get("pending")) || [];
     let items = [];
     try {
-      const store = await this._tx("readonly");
-      if (store) items = await idbRequest(store.getAll(IDBKeyRange.bound(OP, `${OP}\uffff`)));
+      const read = async () => {
+        const store = await this._tx("readonly");
+        return store ? idbRequest(store.getAll(IDBKeyRange.bound(OP, `${OP}\uffff`))) : [];
+      };
+      items = await retried(read, () => this._forget()); // iPad 上连着库的那条连接会坏：重新打开
     } catch (err) {
       console.warn("cache.loadOps 读不出没送到的操作", err);
     }
@@ -340,11 +365,16 @@ export class Cache {
  * 的（上一个页面留下的）不再放一遍。下次打开时一起读出来。写进 IndexedDB 了、或者送到了，就从那里去掉。
  *
  * 只动自己记过、读出来过的那几条：同一个浏览器的别的标签页也往同一个库、同一个 localStorage 里记。
+ *
+ * iPad App 自己带着页面时另有一份在 App 的文件里（``keeper``，见 app-host.js）：写、删都和这里同时，读的时候
+ * 几处合起来，网页的库被系统清掉了也补得回来。
  */
 export class Journal {
   /** ``onFail()``：写不进去（空间满了、隐私浏览）。一直写不进去只说一次；内容照样在页面上、照样发。 */
-  constructor(cache, onFail = () => {}) {
+  constructor(cache, onFail = () => {}, keeper = null) {
     this.cache = cache;
+    this.keeper = keeper;
+    this.loaded = false; // 上次留下的读完了，可以照队列删了
     this.onFail = onFail;
     this.saved = new Map(); // cid → {copy, done}：交去写的那一份，和队列里的比，看变了没有；done 是确认存下了
     this.missed = new Map(); // cid → 没存下的那一项：下次存得下时一起补上
@@ -357,16 +387,25 @@ export class Journal {
 
   /** 上次没送到的，按写的先后。白板早就彻底删除、一直送不到的清掉。 */
   async load(now = Date.now()) {
-    const { items, old } = await this.cache.loadOps();
+    const [{ items, old }, kept] = await Promise.all([this.cache.loadOps(), this.keeper ? this.keeper.load() : []]);
     for (const item of items) this.saved.set(item.cid, { copy: copyOf(item), done: true });
     this.legacy = old.length > 0;
     const known = new Set([...items, ...old].map((item) => item.cid));
-    const all = [...old, ...items, ...this._readAside().filter((item) => !known.has(item.cid))];
-    all.sort((a, b) => a.n - b.n);
-    const left = all.filter((item) => !(item.held === "deleted" && now - (item.since || now) > KEEP_UNDELIVERABLE));
-    if (left.length < all.length) {
-      console.warn(`cache.Journal 白板已经彻底删除 30 天，清掉没送到的 ${all.length - left.length} 项`);
+    const all = [...old, ...items];
+    for (const item of [...this._readAside(), ...kept]) {
+      if (known.has(item.cid)) continue;
+      known.add(item.cid);
+      all.push(item);
     }
+    all.sort((a, b) => a.n - b.n);
+    // 几处不一定是同一刻存的：一处已经并进别的一步里的，另一处还单独留着，再排进去就会把旧的样子又写一遍
+    const merged = new Set(all.flatMap((item) => item.covers || []));
+    const whole = all.filter((item) => !merged.has(item.cid));
+    const left = whole.filter((item) => !(item.held === "deleted" && now - (item.since || now) > KEEP_UNDELIVERABLE));
+    if (left.length < whole.length) {
+      console.warn(`cache.Journal 白板已经彻底删除 30 天，清掉没送到的 ${whole.length - left.length} 项`);
+    }
+    this.loaded = true;
     return left;
   }
 
@@ -398,12 +437,23 @@ export class Journal {
    * 攒着的接着补（见 _write）。
    */
   add(item) {
+    if (this.keeper) this.keeper.write([copyOf(item)], []);
     this._write([item], []);
   }
 
-  /** 和整个队列对齐：变了的重写，不在队列里的删掉。 */
+  /**
+   * 和整个队列对齐：变了的重写，不在队列里的删掉。上次留下的还没读完时不从文件里删：那几项还没放回队列
+   * （文件比库先读完时，它们已经在 ``keeper.items`` 里了）。
+   */
   sync(outbox) {
     const kept = new Set(outbox.map((item) => item.cid));
+    if (this.keeper) {
+      const { items } = this.keeper;
+      this.keeper.write(
+        outbox.filter((item) => !sameItem(items.get(item.cid), item)).map(copyOf),
+        this.loaded ? [...items.keys()].filter((cid) => !kept.has(cid)) : []
+      );
+    }
     // 送到了的先从 localStorage 里去掉，不管 IndexedDB 用不用得了：一直留着的话，服务端早晚不记得收过，会再做一遍
     this._dropAside(({ copy }) => !kept.has(copy.cid));
     for (const cid of [...this.missed.keys()]) if (!kept.has(cid)) this.missed.delete(cid);
@@ -498,7 +548,11 @@ function copyOf(item) {
 }
 
 function sameCopy(saved, item) {
-  return !!saved && KEPT.every((key) => saved.copy[key] === item[key]);
+  return !!saved && sameItem(saved.copy, item);
+}
+
+function sameItem(copy, item) {
+  return !!copy && KEPT.every((key) => copy[key] === item[key]);
 }
 
 /** 视图位置（缩放和平移），每个存储前缀一份，最多记 MAX_BOARDS 块白板。 */

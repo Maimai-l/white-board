@@ -42,7 +42,7 @@ _ipa_cache: Dict[Tuple[str, float], Dict[str, str]] = {}
 
 def ipa_info(path: Path) -> Dict[str, str]:
     """附带的外壳自己的构建号（``build``，CFBundleVersion）和源码指纹（``rev``，CI 写入的
-    ``ipad/`` 目录的 git tree，见 docs/ipad-shell.md 8.3 节）。读不出来时返回空字典。
+    外壳和它带着的网页一起算，见 docs/ipad-shell.md 8.3 节）。读不出来时返回空字典。
 
     alpha 的版本号都是同一个数字版本（1.3.0），外壳只比版本号就永远不会提示更新；
     有了指纹，外壳的源码变了才提示，只改了网页的 alpha 不打扰。

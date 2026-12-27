@@ -33,7 +33,7 @@ The shell provides input and platform services only; it contains no board logic.
 | Consequence | Detail |
 |---|---|
 | Safari stays fully functional | Safari access keeps every feature; only the input quality is lower. |
-| Most changes need no reinstall | Everything except the shell's native code ships with the Mac app update. The shell loads the new web code on its next launch. |
+| Shell updates follow the Mac | The Mac app update brings a shell with the same page, and the shell installs it by itself (section 8.3). |
 
 ## 2. Prerequisites
 
@@ -56,7 +56,7 @@ The shell, the web page, the Mac server and CI each have one responsibility.
 
 | Part | Responsibility |
 |---|---|
-| Shell (Swift, `ipad/`) | Loads the board page from the Mac in a WKWebView; captures Pencil touches and forwards them to the page; suppresses system gestures that interfere with writing; checks for and installs shell updates. |
+| Shell (Swift, `ipad/`) | Opens the board page it carries in a WKWebView and passes requests and the connection on to the Mac (section 13); captures Pencil touches and forwards them to the page; suppresses system gestures that interfere with writing; checks for and installs shell updates. |
 | Web page | Uses the samples forwarded by the shell as the Pencil input source; all other behavior is unchanged. |
 | Mac server | Registers the Bonjour service; serves the install page, the shell version information and the IPA. |
 | GitHub Actions | Builds the IPA and bundles it into the Mac app. |
@@ -115,7 +115,7 @@ Names follow `^[a-z0-9-]{1,32}$`; a leading `@` is ignored. Services from other 
 
 Page loading:
 
-- The page URL is `http://<host>.local:<port><path>`, where `path` comes from the TXT record and defaults to `/?role=ipad`. `role=ipad` makes the whiteboard server return the iPad interface (`detect_role` in `whiteboard/routes/pages.py`). The host and port come from the TXT record of the Bonjour service (section 8.4).
+- The shell carries the board page (section 13). For other services the page URL is `http://<host>.local:<port><path>`, where `path` comes from the TXT record and defaults to `/?role=ipad`. `role=ipad` makes the whiteboard server return the iPad interface (`detect_role` in `whiteboard/routes/pages.py`). The host and port come from the TXT record of the Bonjour service (section 8.4).
 - Each load ignores the local cache. The shell keeps its own time limits: it stops loading when the first byte of the page does not arrive within 5 s, or when the page is not running 10 s after that. The second limit doubles after each timeout, up to 40 s, so that the page also loads on a very slow network. The limit of `WKWebView` is not usable: when the page has arrived but its scripts get no answer, it reports nothing for 60 s (measured on macOS 14.5).
 - The status page disappears when the page finishes loading or sends the handshake (section 5.2).
 - When loading fails or no Mac is found, the shell shows “找不到 Mac” (Mac not found) and a “重试” (Retry) button, and writes the reason to the log. It keeps browsing and asks the previous address every few seconds, and connects by itself when the Mac is back. Returning to the foreground tries again at once. If the shell has never connected to a Mac, the text explains step 3 instead.
@@ -285,6 +285,8 @@ The page sends messages with `window.webkit.messageHandlers.whiteboard.postMessa
 | `{"type": "hello", "bridge": [min, max]}` | On page startup (`connectShell` in `shell.js`) | Replies with the handshake result. |
 | `{"type": "rediscover"}` | The user taps “换一台 Mac” (Switch Mac) in the connection status panel | Searches again and lists the Macs on the network (section 4.1). No reply. |
 | `{"type": "scribbleOff"}` / `{"type": "scribbleOn"}` | `scribbleOff` when the page loads and when text editing ends; `scribbleOn` when a text box starts being edited | Turns Scribble off or on by removing or re-adding the `UIIndirectScribbleInteraction` that WebKit attaches to WKContentView. Writing with the Pencil then no longer brings up Scribble's 字 palette in the bottom-left corner, while handwriting into a text box being edited still works. Older shells ignore these. No reply. |
+| `{"type": "socket", "id", "act": "open" / "send" / "close", "text"}` | When the page carried by the shell connects to the Mac (section 13.2) | Connects for the page and reports with `whiteboardApp.socket(id, "open" / "message" / "close", text)`. Accepted only from a `wbapp:` page. |
+| `{"type": "keep", "text", "whole", "aside"}` | When the outbox changes (section 13.3) | Appends to the file; with `whole` replaces it, with `aside` keeps the old one under another name. If writing fails, calls `whiteboardApp.keepFailed(reason)`. Accepted only from a `wbapp:` page. |
 
 The shell replies to `hello` with:
 
@@ -465,8 +467,8 @@ Update check:
 - **The Mac decides whether the shell should update.** The Mac updates itself through Sparkle while the shell is installed by hand, so the rule lives on the Mac and can change without reinstalling the shell first. The reply's `update` is the decision: `true` when the bundled shell's `rev` differs from the one in the request and its `build` is newer. A shell follows `update` when it is present and otherwise (an older Mac) compares by itself as in the next two items.
 - Shells from 2026-11-22 and earlier (build no later than `20261122.093530`, `ipadshell.LEGACY_LAST_BUILD`) compare only version numbers and send no parameters. The Mac recognizes them by their User-Agent (`Whiteboard/<build> CFNetwork/…`) and, when an update exists, writes `version` as the version followed by the bundled shell's build (for example `1.3.0.20261213.143131`), so that they prompt.
 - The first time each kind of shell asks, and whenever the decision changes, the Mac logs one `ipadshell.answer_shell` line: the shell's build and fingerprint, the bundled build and fingerprint, and whether it offered the update (提示更新) or found the shell up to date (已是最新).
-- The shell updates when `ipa` is `true` and `version` is newer than the shell's version, or, if the versions are equal as between alpha builds (all `1.3.0`), when `rev` differs from its own `WBShellRevision` and `build` is newer than its own `CFBundleVersion`. `rev` is the git tree of `ipad/` (`git rev-parse --short=12 HEAD:ipad`, written by `.github/actions/ipad-shell`), so it changes only when the shell's own code changes: an alpha that only changes the web page does not prompt. A local build has `rev` `dev`.
-- When an update is due, the shell opens `apple-magnifier://install?url=http://<host>.local:<port>/ipad/Whiteboard.ipa` without asking: the screen switches to TrollStore, which downloads and installs the IPA, and the shell is opened again afterwards. This URL install interface exists since TrollStore 1.3 and requires URL Scheme to be enabled in TrollStore settings. The check runs only after a page load and on a return to the foreground, so it never switches away in the middle of writing.
+- The shell updates when `ipa` is `true` and `version` is newer than the shell's version, or, if the versions are equal as between alpha builds (all `1.3.0`), when `rev` differs from its own `WBShellRevision` and `build` is newer than its own `CFBundleVersion`. `rev` is written by `.github/actions/ipad-shell` from the git trees of `ipad/`, `whiteboard/web` and `packages/inksync/inksync/web`: the shell carries the page (section 13), so an alpha that only changes the page also updates the shell. A local build has `rev` `dev`.
+- When an update is due, the shell opens `apple-magnifier://install?url=http://<host>.local:<port>/ipad/Whiteboard.ipa` without asking: the screen switches to TrollStore, which downloads and installs the IPA, and the shell is opened again afterwards. This URL install interface exists since TrollStore 1.3 and requires URL Scheme to be enabled in TrollStore settings. The check runs only after a page load and on a return to the foreground, so it never switches away in the middle of writing. While changes on the iPad have not reached this Mac, the update waits for the next check.
 - Each build (the reply's `build`, or `version` from an older Mac) is installed automatically once; it is recorded as `shell_auto_update_tried` in `UserDefaults`. If the next check still asks for the same build, the install did not take, and the shell shows a prompt instead (“可以更新到 X” (X is available), or “外壳有新版本” (A new shell is available) when the versions are equal, saying the automatic update did not install) with the buttons “更新” (Update) and “稍后” (Later); “稍后” suppresses the prompt for the rest of the run.
 - When the link cannot be opened, the shell shows “无法打开 TrollStore” (Cannot open TrollStore), says to turn on URL Scheme in TrollStore's settings, and clears the record, so it installs again on the next return to the foreground.
 - Shells from before 2026-12-21 still ask: tapping “更新” once installs this version, and later updates are automatic.
@@ -482,7 +484,7 @@ Version comparison (`ShellVersion` in `MacAddress.swift`):
 > **Note**
 > The shell's own version (`CFBundleShortVersionString`) contains digits only. Ignoring the prerelease suffix prevents a prerelease Mac app from offering its own shell version as an update on every launch.
 
-Most changes need no shell update: the shell loads the page from the Mac, so the iPad uses the new web code on its next launch. The shell needs an update only when its native code or the `bridge` version changes.
+The shell carries the web page, so it needs an update when the page or its native code changes. Until then the two versions can differ and still sync (section 13.4).
 
 ### 8.4 Bonjour registration on the Mac
 
@@ -614,11 +616,131 @@ Q2 findings and measures:
 
   Batches created this way go through `receiveShell`, so they are recorded and replay identically. A current shell never triggers this code; it can be removed together with its call sites in `input.js` when all iPads run a current shell.
 
-## 13. Phase 1 implementation map
+## 13. The shell carries the page: writing without the Mac
+
+The board's web page is packaged with the shell. Without the Mac, the shell still opens the last board, which can be written on, and any other board that was opened on this iPad. Boards that were never opened are dimmed, and tapping one says that a connection to the Mac is needed. When the Mac returns, whatever was not delivered is sent. Only the board's own page works this way: pages of other services ("Choosing a service by name" in section 4.1) and of apps (`/apps/…`) are still loaded from the Mac.
+
+### 13.1 Where the page comes from
+
+The address of the page is `wbapp://<host>/?role=ipad`, without a port, so what the page stored stays the same when the Mac app moves to another port. `PageHost.swift` handles the scheme:
+
+| Path | Answer |
+|---|---|
+| `/`, `/static/…`, `/inksync/…` | `pages/` in the bundle, put there at build time by `ipad/pages.sh`. |
+| `/_app/unsent` | The operations not delivered to this Mac (section 13.3). |
+| `/_app/index` | Forwarded to `/?role=ipad&home=1` on the Mac; the page reads its permissions from it (`away.js`). |
+| Everything else | Forwarded to the Mac with `URLSession`. Page images and covers (`/api/doc/…`, `/api/thumb/…`) are also stored in `Caches/mac-pages` and used when the Mac is away. |
+
+At `documentStart` the shell adds `window.whiteboardApp = {mac: {host, port, name}}`, which tells the page that the shell carries it (`appHost` in `app-host.js`).
+
+`WKURLSchemeHandler` does not receive the content of a `Blob`, `File` or `FormData`. In the shell, the page converts files to an `ArrayBuffer` before sending them (`postFile`, `postForm`). In a browser nothing changes.
+
+### 13.2 Connecting to the Mac
+
+The origin of the page is `wbapp:`, so the Mac would refuse its own WebSocket as coming from another site. The shell connects for it with `URLSessionWebSocketTask`, without an `Origin`, which the 1.3.2 Mac app also accepts. On the page's side, `AppSocket` is used in the same way as the browser's `WebSocket`.
+
+A Mac that was never connected is first asked for `/ipad/version`; the page opens only if it answers, otherwise "Mac not found" appears as in section 4.1. A Mac that was connected before opens at once, without waiting. While there is no connection, the shell looks for the same host name with Bonjour and uses the new port if it changed; the page is not reloaded. When the Mac is asleep, a connection neither fails nor closes, so the shell cannot tell. The page gives up after its own time limits (`net.js`) and tells the shell, which then treats the Mac as away and answers the page images and covers it was waiting for from the stored ones and fails the other pending `GET` requests, so the page does not wait for them.
+
+The shell also opens pages of other services and apps. Requests are forwarded to the Mac without an `Origin`, so the Mac cannot tell who sent them, and the shell checks instead (`PageAddress.trusts`): the open page must be `wbapp://<host>/` for the current Mac, and the `Origin` must be missing or the same. Only then is a request forwarded, or the undelivered operations given out. Messages that ask for a WebSocket are checked in the same way, so while switching to another Mac the previous page cannot connect to the new one. Only the bundled page can make the shell download a file (`PageAddress.move`). From any other page, a `wbapp:` address leads back to the bundled page and nowhere else.
+
+If the board was switched while the Mac was away, the Mac first sends its own current board after connecting. The page does not show it. It stays on the board being written on and asks the Mac to switch (`staysHere` in `pad.js`, `away.js`). Everything written meanwhile goes to this board. The switch is remembered in `localStorage`, so it still counts after the app is reopened.
+
+| While waiting for the Mac to switch | What happens |
+|---|---|
+| The board was deleted on the Mac, or this device may not switch boards | No waiting. The Mac's current board is shown. Undelivered operations are sent as usual. |
+| The connection is lost again | The page stays on the board and asks again after the next connection. |
+| The user picks another board or creates one | That board is shown when it arrives. |
+| Another device switches boards too | Not followed. The Mac switches to this board next, and both end up the same. |
+| No switch after 8 seconds | This is logged and the Mac's current board is shown. |
+
+### 13.3 Where undelivered operations are kept
+
+From the moment it is written until the Mac confirms it, an operation has two copies:
+
+| Copy | Place | Written | Removed |
+|---|---|---|---|
+| The page's | IndexedDB; `inksync:left:…` in `localStorage` when there is no time to write | When the operation enters the outbox | When it leaves the outbox |
+| The shell's | `Application Support/Unsent/<host>.jsonl` (`KeptFile.swift`) | Same | Same |
+
+The system may delete what a web page stored when it needs space. It does not delete `Application Support`.
+
+Invariants:
+
+1. **When the Mac has it.** An `ack` for the operation arrived, or the `applied` list of a full snapshot contains its id (`cid`). Having been sent, a closed connection or a closed page does not count.
+2. **Written first, removed last.** Both copies are written when the operation enters the outbox and removed only after confirmation. An unconfirmed operation stays and is sent again each time the page opens.
+3. **Sending again adds nothing.** On opening, the two copies are merged by `cid`. The server also applies each `cid` once, however often it arrives.
+4. **The file only grows at the end.** One line per change, `{"put": [operation…]}` or `{"drop": [cid…]}`, with a newline before and after, followed by `fsync`. Half of an emoji in a text (a lone surrogate) is replaced with U+FFFD, because Swift's `JSONSerialization` cannot read a line that contains one. The Mac replaces it in the same way. If the power fails halfway, only that line is damaged. It is skipped when reading, and later lines are not joined to it.
+5. **A rewrite replaces the file.** After 300 removed operations the file is rewritten: `.new` is written and synced, then renamed over the old one, so a complete file exists at every moment. If some lines could not be read, the old file is kept as `.bad-<time>`; until that has succeeded, every later rewrite asks for it again.
+6. **No rewrite and no removal before a read.** A failed read is tried again after 0.1 and 0.4 seconds. While the file has not been read, it is only appended to. While what was left from last time is not back in the outbox, nothing is removed from the file for being absent from the outbox.
+7. **A failed write is made up for.** If the file cannot be written, for example because the disk is full, this is logged and the next write rewrites the whole file. The page's copy is not affected.
+8. **Copies from different moments do not conflict.** When steps are merged into one, the merged ids are listed in `covers`. If one copy has the merged step and the other still has the separate ones, the merged step is used and the old ones do not return to the outbox.
+9. **Removal is stated.** Whenever the page removes operations from the file, it lists them in `drop` in the message. An operation that is not in the file and was never listed is treated as lost during the move and is appended again (section 13.5).
+
+The shell writes on a background queue, one line per stroke, and does not block writing. What happens if the app is ended at any step:
+
+| Ended | Result |
+|---|---|
+| After writing, before either copy is complete | The last stroke may be lost, as before |
+| After one copy is complete | Sent on the next opening |
+| The Mac has it, the `ack` did not arrive | Sent again; the server knows the `cid` |
+| The `ack` arrived, the copies are still there | Same |
+
+The server sends the `ack` before saving to disk (it saves every 3 seconds, and on a normal quit). If the Mac loses power or crashes within these seconds, the page still has the operations accepted in the last 30 seconds and sends them again after reconnecting (see the acknowledgements in docs/protocol.md). That copy is only in memory: it is lost if the app is ended at the same moment.
+
+### 13.4 When the page and the Mac are different versions
+
+The page in the shell is not updated with the Mac but with the shell (section 8.3), so the versions can differ.
+
+| Case | What happens |
+|---|---|
+| The server supports the protocol version (negotiated in `hello`, docs/protocol.md) | Syncing works as usual. A browser reloads the page when the version differs; in the shell a reload gives the same page, so it does not reload. |
+| The Mac does not know an operation and answers `invalid` | Dropped if the versions are the same. If they differ, it stays on the iPad until the versions match. |
+| The protocol version is no longer supported | The server refuses the connection. The iPad can still be written on, and the operations are kept until after the update. |
+
+The server checks data before storing it, so an old page cannot damage the data on a new Mac.
+
+### 13.5 Moving from the old addresses
+
+The page used to be loaded from the Mac, and what it stored belongs to `http://<host>:<port>`, which the new address cannot see. The first time a shell that carries the page opens, `OldPages.swift` moves it. The Mac is not needed: a blank page opened under the old address can read what was stored there.
+
+The old addresses are the saved host and port, and every host and port that has stored something in the WebKit folder (`Library/WebKit`, see `PageAddress.oldPages`). The list from `WKWebsiteDataStore` cannot be used: it has no ports and leaves out `.local` hosts. The shell can also open other ink services, whose database has the same name as the whiteboard's (`inksync:`), so an address is moved only if a whiteboard left it (`whose` in `move.js`). Every version from 1.0.0 to 1.3.2 leaves two things after the page has been opened once, and either is enough:
+
+| Left behind | Versions |
+|---|---|
+| Keys in `localStorage` that start with `whiteboard.`: `whiteboard.tool`, and in 1.0.x also `whiteboard.client` | 1.0.0 to 1.3.2 |
+| `last` in the database (the board that was open, written only when the whiteboard app follows the Mac) | 1.0.x in the database `whiteboard`, from 1.1.0 in `inksync:` |
+
+An address that is not recognized is neither moved nor deleted, and one line is logged. A recognized one is moved in this order (the steps are in `move.js`):
+
+1. Undelivered operations are appended to the file for this Mac and synced to disk. The file is then read again to confirm that every one is there.
+2. Boards and settings are written to the new address. What is already there is not replaced; for the same board, the one used later is kept.
+3. The Mac is marked as opened.
+4. The board database under the old address is deleted.
+
+The move is marked as done only when every address is finished. If the app is ended at any step, the next launch starts again: each operation is looked up in the file. If it is not there, but the page has listed it as removed (the moved ids and the removed ones among them are recorded in `UserDefaults`), the Mac has it and it is not appended again. If neither is true it was lost, and it is appended again.
+
+If a step takes more than 20 seconds, the page opens first and the move is tried again at the next launch. The seconds are counted, so time during which the system has suspended the app is not included. Results that arrive after that are ignored, and neither the file nor the old database is touched: the open page does not know about operations appended later and would lose them at its next rewrite.
+
+Not moved, and left under the old address without being deleted:
+
+- Feedback that was not submitted (the `whiteboard-feedback` database).
+- The 1.0.x database (`whiteboard`). Pages from 1.1.0 on migrate it into `inksync:` when they first open, so it exists only if no whiteboard of version 1.1.0 or later was ever opened on this iPad.
+
+### 13.6 Limits
+
+- There is one store for each Mac, by host name. If the Mac is renamed, undelivered operations are sent when it is connected under the old name again.
+- A board that was never opened on this iPad cannot be opened without the Mac.
+- Creating, renaming, deleting, importing and exporting need the Mac.
+
+### 13.7 Checks
+
+`tests/e2e/test_ipad_away.py` checks the page's half with a fake shell. `tools/ipad_offline/check.sh` checks the real scheme handler, connection, file and move in the iOS simulator. The debug build has two switches for this only: the launch argument `-shell_no_browse YES` does not look for Macs on the local network, and the environment variable `WB_JS` runs a script after the page opens. Two more environment variables are for the move: `WB_STOP_MOVE` ends the app after a step, and `WB_SLOW_MOVE` makes a step return late.
+
+## 14. Phase 1 implementation map
 
 | Part | Location |
 |---|---|
-| Shell (section 4) | `ipad/Whiteboard/`: `AppDelegate.swift` (window, URL scheme, foreground), `PencilCapture.swift` (4.2, 5.1), `ConnectionPlan.swift` (the steps of 4.1; tests in `ipad/Tests/`), `ShellViewController.swift` (4.1, 4.1.1, 4.3, 5.2, 8.3), `StatusView.swift` (search, list, error screens), `MacDiscovery.swift` (Bonjour browsing, update check), `MacAddress.swift` (address, saved settings, version comparison), `Settings.bundle` (“重新查找 Mac”, version, current Mac), `Info.plist`; `ipad/project.yml`, `ipad/make_icon.py` |
+| Shell (section 4) | `ipad/Whiteboard/`: `AppDelegate.swift` (window, URL scheme, foreground), `PencilCapture.swift` (4.2, 5.1), `ConnectionPlan.swift` (the steps of 4.1; tests in `ipad/Tests/`), `ShellViewController.swift` (4.1, 4.1.1, 4.3, 5.2, 8.3), `StatusView.swift` (search, list, error screens), `PageHost.swift`, `PageAddress.swift`, `KeptFile.swift`, `OldPages.swift`, `move.js` (section 13), `MacDiscovery.swift` (Bonjour browsing, update check), `MacAddress.swift` (address, saved settings, version comparison), `Settings.bundle` (“重新查找 Mac”, version, current Mac), `Info.plist`; `ipad/project.yml`, `ipad/make_icon.py` |
 | Web page (section 7) | `input.js` shell input section (input source, coordinate deviation, estimate updates, prediction), `shell-fallback.js` (fallback for 0.9.43 shells), `shell.js` (handshake), `recorder.js` (7.3), `perf.js` (7.4), `ui.js` (tool picker in the shell), `ui-settings.js` (install page QR code in the Connect iPad panel, connection status and “换一台 Mac” on the iPad), `exporter.js` (4.1.1) |
 | Mac server (section 8) | `whiteboard/ipadshell.py` (`/ipad`, `/ipad/version`, `/ipad/Whiteboard.ipa`), routes in `whiteboard/routes/shell.py`, `netinfo.BonjourService` (8.4), `runner.py`, `run.py` (`--no-bonjour`) |
 | Build (section 8.1) | `ipad` and `package` jobs in `.github/workflows/ci.yml`; `packaging/whiteboard.spec`; `packaging/smoke_ipad.py` (checks that the packaged app serves the IPA and the install page) |

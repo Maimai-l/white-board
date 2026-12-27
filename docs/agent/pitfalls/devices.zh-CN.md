@@ -102,3 +102,16 @@
   `~/Library/Developer/CoreSimulator/Profiles/Runtimes/iOS 15.5.simruntime`，不用管理员权限，Xcode 16.2 直接认得。
 - **测试 Mac 上所有命令要是起不来，报 `Working directory does not exist`**：共用的会话停在一个被删掉的目录里（后台命令的 `cd` 也会带走它）。
   用写文件的工具在那个目录里写一个文件，目录就回来了，再 `cd ~/projects/whiteboard`。
+- **`WKWebsiteDataStore` 列的名单里没有 `.local` 的主机**（iOS 15.5、18.2 都是，只列得出 127.0.0.1 这类）：要知道网页在哪些地址下存过东西，
+  看 App 的 `Library/WebKit`，目录名（iOS 15）或 `origin` 文件（新系统）里有主机名和端口（`PageAddress.oldPages`）。
+  用 127.0.0.1 测什么都对，换成真的 `.local` 才露出来：和主机名有关的都要用 `.local` 测一遍。
+- **外壳自己带着页面（041）用 `tools/ipad_offline/check.sh` 查**：自己起服务，地址用启动参数写死，`-shell_no_browse YES`（只有调试构建认）
+  不找局域网里的 Mac，第一步先验证它真的不找。
+- **测试里停白板服务要发 SIGINT，不要直接 `kill`**：回执先回、每 3 秒才存盘，SIGTERM 会丢掉刚回执的几笔，看着像同步丢了笔迹。
+  后台命令默认不理 SIGINT，要先装回去（写法见那个脚本的 `run=`）。
+- **测试 Mac 上 `.wt/v132` 不是 1.3.2**，别的会话会把它换到别的提交：要旧版本就按标签另开一个 worktree，并看一眼 `__version__`。
+- **外壳里打开的别的网页能请求 App 的自定义协议**：`WKURLSchemeHandler` 收得到 http 页面发来的 `no-cors` 请求（iOS 15.5 上试过，能往 Mac 上导入文件）。
+  转发前要看 `mainDocumentURL` 和 `Origin`（`PageAddress.trusts`），不能只看地址。
+- **Mac 睡着和 Mac 不在是两回事**：不在时连接马上失败，睡着时既不失败也不关，等它的请求一直没有结果。查的时候给自己起的服务发 `kill -STOP`，
+  完了 `kill -CONT`。只试关掉服务的话，白板库打不开这种问题看不出来。
+- **别的手写服务的库和白板同名**（`inksync:`，例如 `examples/qb-server`）：凡是按库名找数据的，先认出是不是白板（`ipad/Whiteboard/move.js` 的 `whose`）。

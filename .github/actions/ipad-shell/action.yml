@@ -30,9 +30,9 @@ runs:
     - name: 编译
       shell: bash
       run: |
-        # 外壳源码的指纹：ipad/ 目录的 git tree。只有外壳自己的代码变了它才变，
-        # 外壳据此决定要不要提示更新（docs/ipad-shell.md 8.3 节）；浅克隆也取得到
-        rev="$(git rev-parse --short=12 HEAD:ipad)"
+        # 外壳里东西的指纹：ipad/ 和它带着的网页，三个目录的 git tree 合起来算一个。变了，iPad 上的
+        # 外壳才跟着 Mac 更新（docs/ipad-shell.md 8.3 节）；浅克隆也取得到
+        rev="$(git rev-parse HEAD:ipad HEAD:whiteboard/web HEAD:packages/inksync/inksync/web | git hash-object --stdin | cut -c1-12)"
         echo "外壳源码指纹 $rev"
         xcodebuild \
           -project ipad/WhiteboardShell.xcodeproj \

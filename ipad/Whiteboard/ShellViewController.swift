@@ -5,7 +5,8 @@ import WebKit
 /// 外壳的全部界面：一个铺满屏幕的 WKWebView，上面按需盖一层状态页。
 ///
 /// 外壳只提供输入和平台服务，不包含白板逻辑（docs/ipad-shell.md 1.2 节）：笔迹、
-/// 同步、橡皮、界面都在 Mac 提供的网页里，Mac 端更新之后 iPad 下次打开就是新代码。
+/// 同步、橡皮、界面都在网页里。白板的网页由外壳自己带着（PageHost，第 13 节），Mac 不在也打得开；
+/// 别的服务和应用的网页照旧从 Mac 载入。
 final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDelegate,
     WKDownloadDelegate, WKScriptMessageHandler, UIScribbleInteractionDelegate
 {
@@ -18,6 +19,21 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
     private let updates = UpdateChecker()
 
     private let reach = ReachabilityProbe()
+    /// 没连过的 Mac，先敲门再开自己带的页面
+    private let knock = ReachabilityProbe()
+
+    /// 自己带的页面（docs/ipad-shell.md 第 13 节）
+    private let host = PageHost()
+    private var moving: OldPages?
+    /// 搬家每次启动只试一次：没搬成的下次启动再搬
+    private var triedMoving = false
+    /// 开着页面、连不上 Mac 时另外找着：它可能换了端口
+    private let relocation = MacDiscovery()
+    private let home = HomeProbe()
+    /// 这次启动还没问过 Mac 有没有设 iPad 首页
+    private var askHome = true
+    /// 第几次载入：晚到的敲门结果认得出不是这一次的
+    private var loads = 0
 
     /// 连接走到哪一步、接着做什么（ConnectionPlan.swift）。这里只照它说的做。
     private var plan = ConnectionPlan()
@@ -36,7 +52,7 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
     // MARK: - 视图
 
     override func loadView() {
-        let configuration = WKWebViewConfiguration()
+        let configuration = configurationWithPages()
         configuration.userContentController.add(WeakScriptHandler(self), name: "whiteboard")
         configuration.dataDetectorTypes = []
         configuration.allowsInlineMediaPlayback = true
@@ -82,6 +98,14 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
         status.isHidden = true
         view = root
         self.webView = webView
+        host.webView = webView
+        host.onSocket = { [weak self] open in self?.socketChanged(open) }
+    }
+
+    private func configurationWithPages() -> WKWebViewConfiguration {
+        let configuration = WKWebViewConfiguration()
+        configuration.setURLSchemeHandler(host, forURLScheme: PageAddress.scheme)
+        return configuration
     }
 
     override var prefersStatusBarHidden: Bool { true }
@@ -138,6 +162,11 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
         perform(plan.retry())
     }
 
+    /// 切到后台：没送到的笔迹写完再让系统挂起。
+    func didEnterBackground() {
+        host.finishWriting()
+    }
+
     func connect(to mac: MacAddress) {
         loadViewIfNeeded()
         perform(plan.open(mac))
@@ -150,6 +179,11 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
             case let .load(mac):
                 // 网页进程被系统收走之后回到原来那一页（可能是另一个应用的页面），不是回到首页
                 let resume = resumeURL.flatMap { $0.host == mac.host && $0.port == mac.port ? $0 : nil }
+                loads += 1
+                if resume == nil && PageAddress.carries(mac) {
+                    openOwnPage(mac)
+                    continue
+                }
                 let request = URLRequest(
                     url: resume ?? mac.pageURL,
                     cachePolicy: .reloadIgnoringLocalCacheData,
@@ -158,6 +192,8 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
                 webView.load(request)
             case .stopLoading:
                 NSLog("白板外壳：等不到 %@ 的页面，停止载入", plan.target?.label ?? "-")
+                loads += 1
+                knock.cancel()
                 webView.stopLoading()
             case .browse:
                 discovery.onChange = { [weak self] macs in
@@ -182,9 +218,69 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
         }
     }
 
+    // MARK: - 自己带的页面（docs/ipad-shell.md 第 13 节）
+
+    /// 打开自己带的页面，不等 Mac。没连过、也没有搬来过东西的，打开也是一片空白：先看它在不在，不在就照旧说找不到。
+    private func openOwnPage(_ mac: MacAddress) {
+        let load = loads
+        if moving != nil { return } // 正在搬，搬完会打开最后要的那台
+        if OldPages.needed && !triedMoving {
+            triedMoving = true
+            let moving = OldPages(host: host, in: view, configuration: configurationWithPages)
+            self.moving = moving
+            moving.move { [weak self] in
+                guard let self = self else { return }
+                self.moving = nil
+                if let target = self.plan.target { self.perform(self.plan.open(target)) }
+            }
+            return
+        }
+        let library = PageAddress.library(mac.host)
+        let open = { [weak self] in
+            guard let self = self, self.loads == load else { return }
+            self.host.serve(mac)
+            self.webView.load(URLRequest(url: PageAddress.home(mac)))
+        }
+        if ShellSettings.opened(library) {
+            open()
+            return
+        }
+        knock.ask([mac]) { [weak self] answered in
+            guard let self = self, self.loads == load else { return }
+            if answered != nil {
+                open()
+            } else {
+                self.perform(self.plan.pageFailed(pageKept: true))
+            }
+        }
+    }
+
+    /// 代连的 WebSocket 连上了，或者没连上、断了。断着的时候留意这台 Mac 是不是换了端口。
+    private func socketChanged(_ open: Bool) {
+        guard let mac = host.mac else { return }
+        if open {
+            ShellSettings.setOpened(PageAddress.library(mac.host))
+            relocation.stop()
+            relocation.onChange = nil
+            return
+        }
+        guard relocation.onChange == nil else { return }
+        relocation.onChange = { [weak self] macs in
+            guard let self = self else { return }
+            for found in macs where self.plan.moved(to: found) {
+                NSLog("白板外壳：Mac 换了端口，改用 %@", found.label)
+                ShellSettings.save(found)
+                self.host.moved(to: found)
+                return
+            }
+        }
+        relocation.start()
+    }
+
     private func setTimer(_ timer: ConnectionPlan.Timer, after delay: TimeInterval?) {
         timers.removeValue(forKey: timer)?.cancel()
-        guard let delay = delay else { return }
+        // 正在搬家：搬完才打开页面，时限由 OldPages 自己管
+        guard let delay = delay, !(timer == .step && moving != nil) else { return }
         let work = DispatchWorkItem { [weak self] in
             guard let self = self else { return }
             self.timers[timer] = nil
@@ -226,6 +322,7 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
         // 新页面要重新握手，握手之前不发采样。导航刚开始时还不停：没连上的话原来的页面还在，
         // 停了就没有东西再把它打开，Pencil 从此写不上
         bridgeActive = false
+        host.pageGone()
         perform(plan.pageCommitted())
     }
 
@@ -241,6 +338,16 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
         guard let mac = plan.opened else { return }
         ShellSettings.save(mac)
         checkUpdate(mac)
+        if askHome && webView.url?.scheme == PageAddress.scheme {
+            home.ask(mac) { [weak self] path in
+                guard let self = self, self.plan.opened == mac else { return }
+                self.webView.load(URLRequest(url: mac.url(path)))
+            }
+        }
+        askHome = false
+        #if DEBUG
+        ShellCheck.run(in: webView)
+        #endif
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
@@ -268,6 +375,7 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         NSLog("白板外壳：网页的进程被系统收走，重新载入")
         bridgeActive = false
+        host.pageGone()
         resumeURL = webView.url
         perform(plan.pageTerminated())
     }
@@ -282,13 +390,51 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
             decisionHandler(.allow)
             return
         }
+        // 自己带的页面里去 Mac 的地址，和从应用的页面回白板，都要换一条路
+        if navigationAction.targetFrame?.isMainFrame != false, let mac = plan.opened ?? plan.target,
+           url.scheme == PageAddress.scheme || PageAddress.carries(mac)
+        {
+            let source: WKFrameInfo? = navigationAction.sourceFrame // 没有网页发起的（App 自己载入的）可能是空的
+            let download = navigationAction.shouldPerformDownload
+            switch PageAddress.move(to: url, download: download, from: source?.request.url, mac: mac) {
+            case .allow:
+                if url.scheme == PageAddress.scheme {
+                    decisionHandler(.allow)
+                    return
+                }
+            case .refuse:
+                NSLog("白板外壳：别的网页要从 Mac 拿 %@，不给", url.path)
+                decisionHandler(.cancel)
+                return
+            case .home:
+                decisionHandler(.cancel)
+                host.serve(mac)
+                webView.load(URLRequest(url: PageAddress.home(mac)))
+                return
+            case let .mac(path):
+                decisionHandler(.cancel)
+                webView.load(URLRequest(url: mac.url(path)))
+                return
+            case let .download(path):
+                decisionHandler(.cancel)
+                host.download(path) { [weak self] file in
+                    guard let self = self else { return }
+                    if let file = file {
+                        self.share(file)
+                    } else {
+                        self.present(self.alert(title: "导出失败", message: nil), animated: true)
+                    }
+                }
+                return
+            }
+        }
         // 导出：网页点的是一个带 download 的链接。WKWebView 默认会当成导航，整页跳走，
         // 页面上的白板和 WebSocket 都没了（界面上看到的就是一句连接断开）。
         if navigationAction.shouldPerformDownload {
             decisionHandler(.download)
             return
         }
-        if ["http", "https", "about", "blob", "data"].contains(scheme) {
+        if [PageAddress.scheme, "http", "https", "about", "blob", "data"].contains(scheme) {
             decisionHandler(.allow)
             return
         }
@@ -384,6 +530,16 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: Any] else { return }
+        let origin = message.frameInfo.securityOrigin
+        if origin.`protocol` == PageAddress.scheme, host.handle(body, library: origin.host) {
+            return
+        }
+        #if DEBUG
+        if body["type"] as? String == "say" {
+            ShellCheck.say(body["text"] as? String ?? "")
+            return
+        }
+        #endif
         // 页面上的「换一台 Mac」：重新查找，这次即便只有一台也列出来让用户确认
         if body["type"] as? String == "rediscover" {
             perform(plan.search(switching: true))
@@ -442,8 +598,20 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
 
     /// Mac 带着新外壳：不问，直接交给 TrollStore 装。只在页面载入完、回到前台时走到这里，
     /// 不会在写字中途切走。同一份构建第二次走到这里，说明上次没装上：改成提示并说明。
+    ///
+    /// 还有笔迹没送到这台 Mac 时先不装：App 里存的是唯一一份。下次回到前台再看。
     private func install(_ version: String, build: String?, from mac: MacAddress) {
         let target = build ?? version
+        do {
+            let left = try host.kept(library: PageAddress.library(mac.host)).count
+            guard left == 0 else {
+                NSLog("白板外壳：还有 %d 项没送到 Mac，先不更新到 %@", left, target)
+                return
+            }
+        } catch {
+            NSLog("白板外壳：读不出没送到的笔迹，先不更新到 %@：%@", target, String(describing: error))
+            return
+        }
         if AutoUpdate.alreadyTried(target) {
             NSLog("白板外壳：自动更新到 %@ 没有装上，改为提示", target)
             offerUpdate(version, from: mac, retry: true)
