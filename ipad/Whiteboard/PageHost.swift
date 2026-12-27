@@ -228,7 +228,7 @@ final class PageHost: NSObject, WKURLSchemeHandler, URLSessionDataDelegate, URLS
         }
     }
 
-    /// iPad 自己的白板库回答。能做什么写在首页里，和 Mac 发的一样；导入导出还没有，不给入口。
+    /// iPad 自己的白板库回答。能做什么写在首页里，和 Mac 发的一样；导出还没有，不给入口。
     private func answerOwn(_ path: String, for task: WKURLSchemeTask) {
         if path.hasPrefix("/?") {
             let page = Data("<!DOCTYPE html><html data-perms=\"clear manage settings\"></html>".utf8)

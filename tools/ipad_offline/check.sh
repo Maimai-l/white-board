@@ -68,7 +68,7 @@ launch() { # <自带|Mac 的|刷题> <一步>
   local path='/?role=ipad' port=$port
   local own=NO; [ "$1" != 自己 ] || own=YES # iPad 自己的白板库，不连 Mac
   case $1 in 自带 | 自己) ;; 刷题) path=/; port=$((port + 5)) ;; *) path='/?role=ipad&home=1' ;; esac
-  log="$out/$name-$(printf '%s' "$2" | tr -c 'a-z0-9' -)-$(date +%s).txt"; : >"$log"
+  log="$out/$name-$(printf '%.60s' "$2" | tr -c 'a-z0-9' -)-$(date +%s).txt"; : >"$log"
   SIMCTL_CHILD_WB_STEP="$2" SIMCTL_CHILD_WB_JS="$(base64 <"$here/steps.js" | tr -d '\n')" \
     perl -e 'alarm 150; exec @ARGV' xcrun simctl launch --console-pty "$device" $id \
     -mac.host "$host" -mac.port $port -mac.source whiteboard -mac.path "$path" -shell_source whiteboard \
@@ -104,9 +104,12 @@ if [ -z "${APP:-}" ]; then
   codesign -s - -f "$APP" 2>/dev/null
 fi
 
-import_pdf() { # 导入一份三页的 PDF，说出文档板的编号
+paper() { # 一份三页的 PDF
   (cd "$root" && "$python" -c 'import sys; sys.path.insert(0, "tests"); from fixtures.paper_pdf import paper_pdf
 open(sys.argv[1], "wb").write(paper_pdf(3))' "$out/paper.pdf")
+}
+import_pdf() { # 导入三页的 PDF，说出文档板的编号
+  paper
   curl -sf --data-binary "@$out/paper.pdf" "http://127.0.0.1:$port/api/doc?name=paper.pdf" |
     "$python" -c 'import json, sys; print(json.load(sys.stdin)["board"]["id"])'
 }
@@ -154,6 +157,9 @@ check() { # <名字>
   step 自己 "ownagain $own 8" "直接结束之后再打开"; quit
   rm -rf "$(container)/Library/WebKit"; xcrun simctl install "$device" "$APP"
   step 自己 "ownagain $own 11" "清掉网页的库、更新外壳之后"; quit
+  paper
+  step 自己 "ownfiles $(base64 <"$out/paper.pdf" | tr -d '\n')" "自己的白板库，导入图片和 PDF，选页"; own=$answer; quit
+  step 自己 "ownfilesagain $own" "导入的划掉再打开"; quit
 
   start_mac
   local doc; doc=$(import_pdf)
