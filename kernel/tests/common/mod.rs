@@ -4,7 +4,8 @@
 use serde_json::{json, Value};
 use whiteboard_kernel::board::{Board, Merged, Receipt};
 use whiteboard_kernel::clock::{Clock, Have, Stamp};
-use whiteboard_kernel::kernel::{decode, encode, snapshot_json};
+use whiteboard_kernel::disk;
+use whiteboard_kernel::kernel::snapshot_json;
 use whiteboard_kernel::meta::Meta;
 use whiteboard_kernel::wire::Changes;
 
@@ -62,7 +63,7 @@ impl Device {
 
     /// 存盘再打开，换一个号。
     pub fn restart(&mut self, replica: u64) {
-        self.board = decode(&encode(&self.board), "e2".into()).unwrap();
+        self.board = disk::read(&disk::whole(&self.board).0, "e2".into()).unwrap().0;
         self.clock = Clock::new(replica);
         self.clock.observe(self.board.latest());
     }

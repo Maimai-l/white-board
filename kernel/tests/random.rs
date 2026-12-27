@@ -23,8 +23,9 @@ use common::made;
 use serde_json::{json, Value};
 use whiteboard_kernel::board::{Board, Receipt};
 use whiteboard_kernel::clock::{Clock, Have};
+use whiteboard_kernel::disk::{self, Place};
 use whiteboard_kernel::item::Wire;
-use whiteboard_kernel::kernel::{decode, encode, snapshot_json};
+use whiteboard_kernel::kernel::snapshot_json;
 use whiteboard_kernel::wire::Changes;
 
 // ---------------------------------------------------------------- 步骤
@@ -42,6 +43,8 @@ enum Step {
     Move(usize, usize, usize),
     Colour(usize, usize, usize),
     Font(usize, usize, usize),
+    Group(usize, usize, usize),
+    Lock(usize, usize, usize),
     Rub(usize, usize, usize),
     Remove(usize, usize),
     Clear(usize),
@@ -99,7 +102,9 @@ fn plan(seed: u64) -> (usize, Vec<Step>) {
                 32..=34 => Bold(d, r(64), r(64)),
                 35..=41 => Move(d, r(64), r(1000)),
                 42..=44 => Colour(d, r(64), r(1000)),
-                45..=46 => Font(d, r(64), r(1000)),
+                45 => Font(d, r(64), r(1000)),
+                46 if r(2) == 0 => Group(d, r(64), r(1000)),
+                46 => Lock(d, r(64), r(1000)),
                 47..=50 => Rub(d, r(64), r(1000)),
                 51..=56 => Remove(d, r(64)),
                 57 => Clear(d),
@@ -199,7 +204,9 @@ impl Ledger {
 fn fields(one: &Value) -> BTreeMap<&'static str, String> {
     let mut out = BTreeMap::new();
     let mut put = |key, value: Value| out.insert(key, value.to_string());
-    put("color", one["color"].clone());
+    ["color", "grp", "lock"].into_iter().for_each(|key| {
+        put(key, one[key].clone());
+    });
     if one["tool"] == "text" {
         let at = |i: usize| one["p"][i].as_f64().unwrap();
         put("corner", json!([at(0), at(1)]));
@@ -234,6 +241,14 @@ fn units(words: &[char]) -> usize {
 
 // ---------------------------------------------------------------- 设备
 
+fn mark(stroke: &mut Value, key: &str, value: Value) {
+    if value.is_null() {
+        stroke.as_object_mut().unwrap().remove(key);
+    } else {
+        stroke[key] = value;
+    }
+}
+
 /// 网页：只靠收到的操作维持自己的一份。
 #[derive(Default)]
 struct Page {
@@ -259,7 +274,12 @@ impl Page {
             }
             "update" => {
                 for one in list("strokes") {
-                    self.strokes.entry(one["id"].as_str().unwrap().into()).and_modify(|old| *old = one);
+                    self.strokes.entry(one["id"].as_str().unwrap().into()).and_modify(|old| {
+                        // 和页面一样：update 不动分组和锁定
+                        let marks = ["grp", "lock"].map(|key| (key, old[key].clone()));
+                        *old = one;
+                        marks.into_iter().for_each(|(key, value)| mark(old, key, value));
+                    });
                 }
             }
             "remove" => list("ids").iter().for_each(|id| {
@@ -275,6 +295,14 @@ impl Page {
                     }
                 }
             }
+            "tag" => {
+                for one in list("tags") {
+                    let stroke = self.strokes.get_mut(one["id"].as_str().unwrap()).unwrap();
+                    for key in ["grp", "lock"].into_iter().filter(|key| one.get(key).is_some()) {
+                        mark(stroke, key, one[key].clone());
+                    }
+                }
+            }
             "clear" => self.strokes.clear(),
             "meta" => self.meta = op["meta"].clone(),
             other => panic!("网页不认识 {other}"),
@@ -287,11 +315,18 @@ struct Phone {
     clock: Clock,
     known: Known,
     skew: i64,
-    disk: (Vec<u8>, Known),
+    disk: Disk,
     page: Page,
     undo: Vec<Vec<Value>>,
     sent: Vec<Value>,
     marks: Vec<Have>,
+}
+
+/// 盘上的文件。
+struct Disk {
+    blob: Vec<u8>,
+    place: Option<Place>,
+    known: Known,
 }
 
 struct Packet {
@@ -349,12 +384,13 @@ impl World {
         };
         for _ in 0..devices {
             let board = Board::new("b", "e".into(), made());
+            let (blob, place) = disk::whole(&board);
             let mut page = Page::default();
             page.take(&snapshot(&board));
             let mut clock = Clock::new(world.replica());
             clock.observe(board.latest());
             world.phones.push(Phone {
-                disk: (encode(&board), known.clone()),
+                disk: Disk { blob, place: Some(place), known: known.clone() },
                 clock,
                 board,
                 known: known.clone(),
@@ -393,6 +429,7 @@ impl World {
             "remove" => op["ids"].as_array().unwrap().iter().map(|id| id.as_str().unwrap().into()).collect(),
             "clear" => phone.board.shown().iter().map(|item| (*item.id).into()).collect(),
             "mask" => op["masks"].as_array().unwrap().iter().map(|one| one["id"].as_str().unwrap().into()).collect(),
+            "tag" => op["tags"].as_array().unwrap().iter().map(|one| one["id"].as_str().unwrap().into()).collect(),
             "splice" => vec![op["id"].as_str().unwrap().into()],
             "meta" => vec![BOARD.into()],
             _ => op["strokes"].as_array().unwrap().iter().map(|one| one["id"].as_str().unwrap().into()).collect(),
@@ -446,11 +483,16 @@ impl World {
                     }
                     self.ledger.pairs.insert(pair(&new));
                 }
-                inverse.push(match (was, is) {
-                    (true, true) => json!({"op": "update", "strokes": [old]}),
-                    (true, false) => json!({"op": "restore", "strokes": [old]}),
-                    _ => json!({"op": "remove", "ids": [&**id]}),
-                });
+                match (was, is) {
+                    (true, true) => {
+                        let was = old.as_ref().unwrap();
+                        let tag = json!({"id": &**id, "grp": was["grp"], "lock": was["lock"]});
+                        inverse.push(json!({"op": "update", "strokes": [was]}));
+                        inverse.push(json!({"op": "tag", "tags": [tag]}));
+                    }
+                    (true, false) => inverse.push(json!({"op": "restore", "strokes": [old]})),
+                    _ => inverse.push(json!({"op": "remove", "ids": [&**id]})),
+                }
             }
             known.insert(self.ledger.changes.len());
             self.ledger.changes.push(change);
@@ -553,6 +595,16 @@ impl World {
                 let Some(one) = self.pick(d, which, true) else { return Ok(()) };
                 self.act(d, changed(one, "fs", json!(n as f64 + 1.0)), true)
             }
+            Group(d, which, n) => {
+                let Some(one) = self.pick(d, which, n % 2 == 0) else { return Ok(()) };
+                let group = if n % 5 == 0 { Value::Null } else { json!(format!("g{}", n % 7)) };
+                self.act(d, json!({"op": "tag", "tags": [{"id": one["id"], "grp": group}]}), true)
+            }
+            Lock(d, which, n) => {
+                let Some(one) = self.pick(d, which, n % 2 == 0) else { return Ok(()) };
+                let lock = if n % 3 == 0 { Value::Null } else { json!(1) };
+                self.act(d, json!({"op": "tag", "tags": [{"id": one["id"], "lock": lock}]}), true)
+            }
             Rub(d, which, n) => {
                 let Some(one) = self.pick(d, which, false) else { return Ok(()) };
                 let mask = if n % 5 == 0 { json!([]) } else { json!([[n as f64 + 1.0, 0.0, 0.0, 1.0, 1.0]]) };
@@ -640,9 +692,21 @@ impl World {
             }
             Restart(d) => {
                 self.save(d);
+                let before = disk::whole(&self.phones[d].board).0;
+                self.boot(d)?;
+                check!(disk::whole(&self.phones[d].board).0 == before, "重启之后和之前不一样");
+                Ok(())
+            }
+            Crash(d) => {
+                // 正写到一半：接在后面的那段只有前面一截
+                let phone = &mut self.phones[d];
+                let part = disk::part(&phone.board.take_unsaved());
+                // 末尾已经有没写完的一段时不会再往后接，整块重写是换文件，断电留下的还是旧的
+                if phone.disk.place.is_some() {
+                    phone.disk.blob.extend(&part[..self.time as usize % part.len()]);
+                }
                 self.boot(d)
             }
-            Crash(d) => self.boot(d),
             Skew(d, n) => {
                 // 差几毫秒到前后三十年
                 let sizes = [5, 1000, 3_600_000, 86_400_000 * 3, 86_400_000 * 365 * 30];
@@ -659,14 +723,24 @@ impl World {
 
     fn save(&mut self, d: usize) {
         let phone = &mut self.phones[d];
-        phone.disk = (encode(&phone.board), phone.known.clone());
+        let segment = phone.board.take_unsaved();
+        if let Some(place) = &mut phone.disk.place {
+            let part = disk::part(&segment);
+            place.length += part.len() as u64;
+            phone.disk.blob.extend(part);
+        } else {
+            let (blob, place) = disk::whole(&phone.board);
+            (phone.disk.blob, phone.disk.place) = (blob, Some(place));
+        }
+        phone.disk.known = phone.known.clone();
     }
 
     fn boot(&mut self, d: usize) -> Result<(), String> {
         let replica = self.replica();
         let phone = &mut self.phones[d];
-        phone.board = decode(&phone.disk.0, "e".into()).map_err(|why| format!("存的盘读不回来：{why}"))?;
-        phone.known = phone.disk.1.clone();
+        let read = disk::read(&phone.disk.blob, "e".into());
+        (phone.board, phone.disk.place) = read.map_err(|why| format!("存的盘读不回来：{why}"))?;
+        phone.known = phone.disk.known.clone();
         phone.clock = Clock::new(replica);
         phone.clock.observe(phone.board.latest());
         phone.page.take(&snapshot(&phone.board));
@@ -942,6 +1016,10 @@ fn the_three_rules_hold_whatever_happens() {
 fn kept() {
     #[rustfmt::skip]
     let kept: &[(usize, &[Step])] = &[
+        // 一台给一个字加粗，另一台删掉它、又在旁边打字：几段到的先后不同，一台显示粗体、一台不显示
+        (4, &[Offer(3, 1), Offer(3, 1), Deliver(0, 49, 2), NewBox(3, 0), Offer(3, 1), Type(3, 29, 23, 0, 1), Offer(2, 1), Deliver(0, 43, 0),
+              Offer(0, 2), Push(2, 39), Offer(1, 3), Offer(1, 0), Offer(3, 0), Deliver(1, 62, 3), Type(0, 4, 44, 1, 3),
+              Type(3, 63, 40, 1, 2), Bold(1, 39, 41), Offer(1, 0), Push(3, 27)]),
         // 光标处什么都没删没打，也当成一次改动
         (2, &[NewBox(0, 0), Type(0, 49, 8, 3, 0)]),
         // 比较前后两份文字时，把没动过的字也删了重打：另一台删掉的那个字又回来了
