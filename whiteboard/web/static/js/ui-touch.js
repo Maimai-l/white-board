@@ -28,6 +28,11 @@ export function installTouch(proto) {
   Object.assign(proto, methods);
 }
 
+/** 配对的 Mac 下面那行小字：上次同步的时间；有 Mac 没收下的白板时说几块。 */
+function pairedNote(paired) {
+  return paired.held ? `${paired.held} 块白板未能同步` : syncedText(paired.synced);
+}
+
 // 这一条离屏幕边 20，最长 319（窗口窄时两边各留 20）。名字以外的宽度：两个 44 的按钮加图标前面的 9；
 // 没有返回按钮时左边是 16 的空当（frame.css 的 #topleft）
 const EDGE = 20;
@@ -203,7 +208,7 @@ const methods = {
     const mac = here ? this.devices.find((device) => device.role === "mac") : null;
     const again = el("button", { class: "pair-go", type: "button", text: "重试", onclick: () => shellCommand("pairSync") });
     const going = firstSync();
-    const sub = going ? `正在同步 ${going.seen} / ${going.total}` : here ? "" : syncedText(paired.synced);
+    const sub = going ? `正在同步 ${going.seen} / ${going.total}` : here ? "" : pairedNote(paired);
     return [
       mac ? this.linkRow(mac, name) : this.pairRow(name, sub, here || going ? null : again, { class: "device-row mac-row" }),
       ...(here ? this.devices.filter((device) => device !== mac) : []).map((device) => this.linkRow(device, device.label)),
@@ -232,7 +237,7 @@ const methods = {
           el("span", { class: "device-icon", html: icon("mac", 24) }),
           el("span", { class: "device-text" }, [
             el("span", { class: "device-name", text: name }),
-            el("span", { class: "device-place", text: syncedText(paired.synced) }),
+            el("span", { class: "device-place", text: pairedNote(paired) }),
           ]),
           el("button", {
             class: "pair-more",

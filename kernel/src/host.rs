@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use serde::Serialize;
 use serde_json::value::{to_raw_value, RawValue};
 use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
 
 use crate::board::Receipt;
 use crate::disk;
@@ -24,7 +25,6 @@ use crate::kernel::{is_board_id, new_id, Event, Kernel, Now};
 use crate::peer::{Ask, Own, Peer, Round, Twice};
 use crate::shelf::{folder_name, folder_of, id_of, trashed_at, Shelf};
 use crate::wire::Changes;
-use crate::words::fingerprint;
 
 const PROTOCOL: u64 = 2;
 const NOTE_WIDTH: f64 = 1000.0;
@@ -126,8 +126,9 @@ fn short(raw: &str, limit: usize) -> String {
 /// 内核的 epoch 后面接上白板的标记和版面，网页按「.」分开看（net.js 的 sameBoard、moves.js 的 layoutIn）。
 fn full_epoch(heading: &Value) -> String {
     let meta = &heading["meta"];
-    let mark = fingerprint(format!("{}:{}", meta["id"], meta["created"]).into_bytes()) & 0xffff_ffff;
-    let epoch = format!("{}.0.{mark:08x}", text(heading, "epoch"));
+    // 和 Mac 的 hub.py 的 _tag 一样算：页面从一边换到另一边时，要认得出还是同一块，没收到回执的几步才会接着发
+    let mark = Sha256::digest(format!("{}:{}", text(meta, "id"), meta["created"]));
+    let epoch = format!("{}.0.{:02x}{:02x}{:02x}{:02x}", text(heading, "epoch"), mark[0], mark[1], mark[2], mark[3]);
     match text(heading, "layout") {
         "" => epoch,
         layout => format!("{epoch}.{layout}"),

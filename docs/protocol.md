@@ -639,7 +639,7 @@ A missing permission returns `403`. "This Mac" means that no permission opens th
 
 A paired iPad has a library of its own and syncs it with the Mac's library through the endpoints below. The iPad does the merging (`kernel/src/peer.rs`); the Mac only hands out content that is saved in its files, and saves each batch of changes as a whole.
 
-Pairing uses a one-time code: a panel on the Mac shows a QR code and six digits, and the iPad sends one of them back in exchange for a key. A code expires after 5 minutes, after one use, when the panel closes, or after five wrong entries of the digits. The Mac keeps only a digest of the key. Every later request carries `Authorization: Whiteboard <device>.<key>`. A paired device is not subject to the [permissions](#the-whiteboard-apps-permissions); after the pairing is removed it receives `401`.
+Pairing uses a one-time code: a panel on the Mac shows a QR code and six digits, and the iPad sends one of them back in exchange for a key. A code expires after 5 minutes, after one use, when the panel closes, or after five wrong entries of the digits. The Mac keeps only a digest of the key. Every later request carries `Authorization: Whiteboard <device>.<key>`. A paired device is not subject to the [permissions](#the-whiteboard-apps-permissions); after the pairing is removed it receives `401` with `{"library": <id of the library>}`. Only an answer with the id from the pairing means that the pairing was removed.
 
 | Method | Path | Permission | Purpose |
 | --- | --- | --- | --- |

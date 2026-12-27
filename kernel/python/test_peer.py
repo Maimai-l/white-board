@@ -230,6 +230,31 @@ def test_boards_from_both_sides_end_up_on_both(tmp_path):
     play(tmp_path, scenario)
 
 
+def test_a_page_that_changes_sides_knows_it_is_the_same_board(tmp_path):
+    """页面从 Mac 换到 iPad 自己的白板库时，没收到回执的几步要接着发：靠 epoch 里白板的标记认出是同一块（net.js 的
+    sameBoard）。标记对不上的话，写的字会当成是另一块已经删掉的白板上的。"""
+
+    def mark(epoch):
+        return epoch.split("-")[0].split(".")[2]
+
+    async def scenario(mac, pad, link):
+        made = (await mac.hub.create_board("board", "", "Mac 上的"))["id"]
+        whole = await mac.hub.core.create_board(None, meta={**models.new_board_meta(None), "created": 1700000000})
+        await mac.hub.create_board("note", "", "另一块")
+        await link.settle()
+        boards = {**pad.boards()}
+        assert {made, whole["id"]} <= set(boards) and len(boards) > 3
+        marks = set()
+        for board in boards:
+            pad.say({"t": "sel", "board": board})
+            mine = next(one["epoch"] for one in pad.heard if one["t"] == "switch" and one["board"]["id"] == board)
+            assert mark(mine) == mark((await mac.hub.core.load(board)).epoch), board
+            marks.add(mark(mine))
+        assert len(marks) == len(boards)
+
+    play(tmp_path, scenario)
+
+
 def test_nothing_new_asks_only_for_the_list(tmp_path):
     async def scenario(mac, pad, link):
         await mac.do((await mac.hub.create_board())["id"], {"op": "add", "strokes": [pen("a")]})

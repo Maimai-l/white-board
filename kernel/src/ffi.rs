@@ -414,7 +414,7 @@ pub unsafe extern "C" fn wbk_peer_progress(peer: &Peer, total: &mut usize) -> us
 }
 
 /// 同步一轮，要等好几个请求，放在后台线程里调。`files` 是 0 时同步白板；否则去要缺的原件和图片，最多这么多个，
-/// 可以和前一种同时调。结果是 `{"done", "files", "left", "failed": {编号: 原因}}`；连不上时出错，`data` 是原因。之后用 `wbk_host_next` 取要告诉网页的。
+/// 可以和前一种同时调。结果是 `{"done", "files", "left", "failed": {编号: 原因}, "held": [没同步成、它还缺这边写的]}`；连不上时出错，`data` 是原因。之后用 `wbk_host_next` 取要告诉网页的。
 ///
 /// # Safety
 /// `host`、`peer` 还没关；`ask` 能在这个线程上调，`context` 原样给它。
@@ -437,7 +437,9 @@ pub unsafe extern "C" fn wbk_host_sync(
             Answer { status, body }
         };
         let round = host.sync(peer, files, &call)?;
-        write(&json!({"done": round.done, "files": round.files, "left": round.left, "failed": round.failed}))
+        write(&json!({
+            "done": round.done, "files": round.files, "left": round.left, "failed": round.failed, "held": round.held,
+        }))
     })
 }
 

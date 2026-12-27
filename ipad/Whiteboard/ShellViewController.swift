@@ -182,11 +182,13 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
 
     func connect(to mac: MacAddress) {
         loadViewIfNeeded()
-        if let paired = Paired.saved(), paired.isActive, paired.matches(mac) {
-            perform(plan.open(paired.address))
-        } else {
-            perform(plan.open(mac))
-        }
+        perform(plan.open(known(mac)))
+    }
+
+    /// 找到的是配对的那台，就用配对存下的地址连：同步和权限都跟着它。
+    private func known(_ mac: MacAddress) -> MacAddress {
+        guard let paired = Paired.saved(), paired.isActive, paired.matches(mac) else { return mac }
+        return paired.address
     }
 
     /// 照着做 ``plan`` 给出的每一步。
@@ -225,7 +227,7 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
             case let .probe(macs):
                 reach.ask(macs) { [weak self] mac in
                     guard let self = self else { return }
-                    self.perform(mac.map { self.plan.answered($0) } ?? self.plan.silent())
+                    self.perform(mac.map { self.plan.answered(self.known($0)) } ?? self.plan.silent())
                 }
             case let .timer(timer, delay):
                 setTimer(timer, after: delay)

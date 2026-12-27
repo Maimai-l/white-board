@@ -26,7 +26,7 @@ PAIRED = {
     "left": 0,
     "full": False,
     "downloads": True,
-    "failed": "",
+    "held": 0,
 }
 
 
@@ -118,6 +118,9 @@ def test_the_panel_follows_the_paired_mac(browser, server, make_app):  # noqa: F
     assert page.locator("#status").get_attribute("aria-label") == "未连接"
     shown.get_by_role("button", name="重试").click()
     assert asked(page) == ["pairSync"]
+
+    tell(page, **paired(here=False, held=2))
+    assert rows(shown) == ["MacBook Pro 2 块白板未能同步 重试"]
 
     tell(page, **paired())
     shown.get_by_role("button", name="前往").wait_for()

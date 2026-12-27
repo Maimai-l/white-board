@@ -2,8 +2,9 @@
 //
 // App 在 ``window.whiteboardApp`` 里写着（ipad/Whiteboard/PageHost.swift 的 about），变了就调 ``changed()``：
 // - ``own``：没有连过 Mac，页面用的是 iPad 自己的白板库；
-// - ``paired``：null 是没有配对；配对了是 {name, here, synced, seen, total, left, full, downloads, failed}，
-//   ``here`` 是页面现在连着 Mac，不是的话用的是 iPad 自己的白板库，两边由 App 同步。
+// - ``paired``：null 是没有配对；配对了是 {name, here, synced, seen, total, left, full, downloads, held}，
+//   ``here`` 是页面现在连着 Mac，不是的话用的是 iPad 自己的白板库，两边由 App 同步；
+//   ``held`` 是写在 iPad 上、Mac 没有收下的有几块。
 // 普通浏览器、从 Mac 载入页面的旧外壳里没有这些，``pairState()`` 是 null。
 
 import { appHost } from "/inksync/app-host.js";

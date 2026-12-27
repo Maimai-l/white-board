@@ -252,6 +252,8 @@ final class OwnLibrary {
         let left: Int
         /// 没有同步成的白板和原因
         let failed: [String: String]
+        /// 其中自己这边写了、那边还没有的
+        let held: [String]
     }
 
     typealias Ask = (_ method: String, _ path: String, _ body: Data) -> (Int, Data)

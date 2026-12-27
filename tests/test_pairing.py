@@ -147,7 +147,8 @@ def test_a_paired_device_may_do_everything_until_it_is_removed(tmp_path, monkeyp
         assert 'data-perms="clear export manage settings"' in page
         assert (await client.delete("/api/pair/devices/pad")).status == 200
         assert (await hear(ws, "perms"))["perms"] == []
-        assert (await client.get("/api/sync", headers=mine)).status == 401
+        refused = await client.get("/api/sync", headers=mine)
+        assert refused.status == 401 and await refused.json() == {"library": client.server.app[HUB_KEY].shared.id()}
 
     play(tmp_path, monkeypatch, scenario)
 

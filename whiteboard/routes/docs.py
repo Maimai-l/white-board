@@ -187,13 +187,13 @@ async def handle_doc_stage_create(request: web.Request) -> web.Response:
     if not isinstance(body, dict) or not isinstance(body.get("pages"), list):
         raise web.HTTPBadRequest(text="pages 必须是页码列表")
     folder = models.sanitize_folder(body.get("folder"))
-    previous = hub.current_id
+    own, blanks = _picks_its_own(request), body.get("blanks") is True
     try:
-        meta = await hub.create_from_stage(stage_id, body["pages"], blanks=body.get("blanks") is True, folder=folder)
+        meta = await hub.create_from_stage(stage_id, body["pages"], blanks=blanks, folder=folder, current=not own)
     except doc_pages.PageError as exc:
         log.warning("server.handle_doc_stage_create：暂存 %s 建板没做成：%s", stage_id, exc)
         raise web.HTTPBadRequest(text=str(exc)) from exc
-    await hub.settle(previous, _picks_its_own(request))
+    await hub.settle(own)
     return web.json_response({"board": meta})
 
 
@@ -222,15 +222,14 @@ async def _create_doc(
         # 读 PDF 可能要好一会儿，放到工作线程；建板要改索引和 hub 的状态，
         # 必须回到事件循环上做，否则会和自动保存、别的连接同时改同一份数据
         prepared = await asyncio.to_thread(hub.store.prepare_doc, body, filename)
-        previous = hub.current_id
-        meta = await hub.add_doc(prepared, folder)
+        meta = await hub.add_doc(prepared, folder, current=not own)
     except docs.DocError as exc:
         log.warning("导入文档失败：%s", exc)
         raise OpenFileError(str(exc)) from exc
     except Exception as exc:  # noqa: BLE001 - 坏文件不该把服务端带崩
         log.exception("导入文档出错")
         raise OpenFileError("文件读不出来") from exc
-    await hub.settle(previous, own)
+    await hub.settle(own)
     return meta, int(prepared["info"].get("total") or len(prepared["info"]["pages"]))
 
 

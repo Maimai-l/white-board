@@ -115,6 +115,8 @@ pub struct Round {
     pub left: usize,
     /// 没同步成的和原因，下一轮再试
     pub failed: BTreeMap<Box<str>, String>,
+    /// 其中自己这边写了、它还没有的：页面先别换到它那边，不然刚写的看不到
+    pub held: Vec<Box<str>>,
 }
 
 /// 它的一份文件：头一行是说明，后面是 .wbz。
@@ -274,6 +276,11 @@ impl Peer {
                 Ok(done) => round.done += usize::from(done),
                 Err(Trouble::Board(why)) => {
                     eprintln!("Peer::sync：白板 {id} 没有同步成：{why}");
+                    // 记录读不出来的，当成它没有
+                    let there = self.note(&id).ok().and_then(|note| Have::parse(&note.have)).unwrap_or_default();
+                    if own.kernel.haves().get(&id).is_some_and(|here| !there.includes(here)) {
+                        round.held.push(id.clone());
+                    }
                     round.failed.insert(id, why);
                 }
                 Err(Trouble::Offline(Offline(why))) => return Err(why),

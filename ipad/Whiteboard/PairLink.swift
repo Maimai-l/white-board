@@ -47,8 +47,8 @@ final class PairLink {
     private var left = 0
     private var full = false
     private var reachable = false
-    /// 有几块白板这一轮没有同步成
-    private var failed = 0
+    /// 有几块白板写在这边、Mac 没有收下（存不下、在那边读不全）。有的话页面留在自己这边，不然刚写的看不到
+    private var held = 0
 
     private let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
@@ -208,8 +208,10 @@ final class PairLink {
         switch round {
         case let .success(round):
             ok = true
-            failed = round.failed.count
-            if failed > 0 { NSLog("白板外壳：PairLink 有 %d 块白板没有同步成", failed) }
+            held = round.held.count
+            if !round.failed.isEmpty {
+                NSLog("白板外壳：PairLink 有 %d 块白板没有同步成，其中 %d 块这边写了 Mac 还没有", round.failed.count, held)
+            }
             left = round.left
             paired.synced = Date().timeIntervalSince1970
             paired.save()
@@ -218,8 +220,9 @@ final class PairLink {
             if reachable { NSLog("白板外壳：PairLink 同步断了 %@", error.localizedDescription) }
         }
         reachable = ok
-        pace.ended(PairLink.now, ok: ok)
-        mine.forEach { $0(ok) }
+        let same = ok && held == 0
+        pace.ended(PairLink.now, ok: same)
+        mine.forEach { $0(same) }
         if waiting.isEmpty { first = nil }
         onState?()
         if ok {
@@ -241,6 +244,13 @@ final class PairLink {
             answered.signal()
         }
         answered.wait()
+        if answer.0 == 401 {
+            DispatchQueue.main.async { [weak self] in self?.refused(PairLink.library(answer.1)) }
+            return answer
+        }
+        if path == "/api/sync", answer.0 == 200, let library = PairLink.library(answer.1) {
+            DispatchQueue.main.async { [weak self] in self?.belongs(to: library) }
+        }
         DispatchQueue.main.async { [weak self] in self?.answered(path, answer.0) }
         return answer
     }
@@ -274,13 +284,32 @@ final class PairLink {
         }
     }
 
-    private func answered(_ path: String, _ status: Int) {
+    private static func library(_ body: Data) -> String? {
+        ((try? JSONSerialization.jsonObject(with: body)) as? [String: Any])?["library"] as? String
+    }
+
+    /// 认得这台 iPad 的 Mac 换了存储目录：白板库的编号变了，之后按新的认它。
+    private func belongs(to library: String) {
+        guard !gone, library != paired.library else { return }
+        NSLog("白板外壳：配对的 Mac 换了白板库")
+        paired.library = library
+        paired.save()
+    }
+
+    /// 它说没有配对。同一个地址上可能是另一个白板应用（例如那台 Mac 上别的用户开的）：
+    /// 是配对的那个白板库说的才算移除，不是的话当成 Mac 不在，等 Bonjour 找到它。
+    private func refused(_ library: String?) {
         guard !gone else { return }
-        if status == 401 {
-            NSLog("白板外壳：Mac 上移除了这台 iPad")
-            onRemoved?()
+        guard library == paired.library else {
+            NSLog("白板外壳：%@ 上的不是配对的那台 Mac", paired.address.label)
             return
         }
+        NSLog("白板外壳：Mac 上移除了这台 iPad")
+        onRemoved?()
+    }
+
+    private func answered(_ path: String, _ status: Int) {
+        guard !gone else { return }
         if path == "/api/sync", status == 200 {
             reachable = true
             first?()
@@ -347,7 +376,7 @@ final class PairLink {
     var state: [String: Any] {
         [
             "name": paired.name, "here": side == .mac, "synced": paired.synced, "seen": progress.seen,
-            "total": progress.total, "left": left, "full": full, "downloads": PairLink.downloads, "failed": failed,
+            "total": progress.total, "left": left, "full": full, "downloads": PairLink.downloads, "held": held,
         ]
     }
 }

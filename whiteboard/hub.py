@@ -305,7 +305,9 @@ class Hub:
         self.sketch_follow = False
         current = self.current_id
         for conn in self.followers():
-            if not (self.on_its_own(conn) and self._is_live(conn.board)):
+            if self.on_its_own(conn) and self._is_live(conn.board):
+                await self._send_boards(conn)  # 不换白板，名单要跟上：新建、删除的都从这里告诉它
+            else:
                 await self.core.open(conn, current, reply="switch")
 
     async def announce(self, previous: Optional[str]) -> None:
@@ -319,11 +321,9 @@ class Hub:
             if self.on_its_own(conn) and not self._is_live(conn.board):  # 它自己看着的那块没了
                 await self.core.open(conn, self.current_id, reply="switch")
 
-    async def settle(self, previous: Optional[str], own: bool) -> None:
-        """新建好了白板（已经是当前白板）。``own``：是自己选看哪块的设备建的，当前白板换回 ``previous``，
-        别的设备只刷列表，它自己再去打开。"""
-        if own and previous and self._is_live(previous):
-            self.store.set_current(previous)
+    async def settle(self, own: bool) -> None:
+        """新建好了白板。``own``：是自己选看哪块的设备建的，没有设为当前白板，别的设备只刷列表，它自己再去打开。"""
+        if own:
             await self.broadcast_boards()
         else:
             await self.broadcast_switch()
@@ -559,15 +559,18 @@ class Hub:
         await self.broadcast_switch()
         return True
 
-    async def create_board(self, kind: str = "board", folder: str = "", name: str = "") -> Dict[str, Any]:
-        """新建白板并设为当前白板（不广播，调用方决定）。"""
+    async def create_board(
+        self, kind: str = "board", folder: str = "", name: str = "", current: bool = True
+    ) -> Dict[str, Any]:
+        """新建白板，``current`` 时设为当前白板（不广播，调用方决定）。"""
         spec = dict(models.spec_for_kind(kind if kind in ("board", "note") else "board"), name=name)
         clean = models.sanitize_folder(folder)
         if clean and clean in self.store.folders():
             spec["data"] = {"folder": clean}
         meta = await self.core.create_board(None, spec)
         self.store.put_front(meta["id"])
-        self.store.set_current(meta["id"])
+        if current:
+            self.store.set_current(meta["id"])
         return meta
 
     async def rename_board(self, board_id: str, name: str) -> bool:
@@ -762,15 +765,16 @@ class Hub:
 
     # ------------------------------------------------------------ 文档板与本地文件
 
-    async def add_doc(self, prepared: Dict[str, Any], folder: str = "") -> Dict[str, Any]:
-        """为 ``store.prepare_doc`` 准备好的原件建板，设为当前白板（不广播）。"""
+    async def add_doc(self, prepared: Dict[str, Any], folder: str = "", current: bool = True) -> Dict[str, Any]:
+        """为 ``store.prepare_doc`` 准备好的原件建板，``current`` 时设为当前白板（不广播）。"""
         meta = self.store.doc_meta(prepared)
         clean = models.sanitize_folder(folder)
         if clean and clean in self.store.folders():
             meta["data"]["folder"] = clean
         meta = await self.core.create_board(None, meta=meta)
         self.store.put_front(meta["id"])
-        self.store.set_current(meta["id"])
+        if current:
+            self.store.set_current(meta["id"])
         return meta
 
     async def change_doc_pages(
@@ -815,10 +819,10 @@ class Hub:
         self.store.drop_staged(stage_id)
 
     async def create_from_stage(
-        self, stage_id: str, pages: List[int], blanks: bool = False, folder: str = ""
+        self, stage_id: str, pages: List[int], blanks: bool = False, folder: str = "", current: bool = True
     ) -> Dict[str, Any]:
         """用暂存的原件建文档板：只要 ``pages``（原件页码，从 0 起），``blanks`` 时每页后面
-        跟一页同样大的空白。设为当前白板（不广播）。参数不对抛 :class:`doc_pages.PageError`。"""
+        跟一页同样大的空白。``current`` 时设为当前白板（不广播）。参数不对抛 :class:`doc_pages.PageError`。"""
         entry = self.staged.get(stage_id)
         if entry is None:
             raise doc_pages.PageError("暂存的文件已经过期")
@@ -842,7 +846,7 @@ class Hub:
         self.staged.pop(stage_id, None)
         doc_info = {**info, "pages": board_pages, "src": sources}
         doc_info.pop("total", None)
-        meta = await self.add_doc({**prepared, "info": doc_info}, folder)
+        meta = await self.add_doc({**prepared, "info": doc_info}, folder, current)
         log.info(
             "从暂存建文档板 %s：原件 %d 页里选了 %d 页，空白页 %s",
             meta["id"],
@@ -918,9 +922,9 @@ class Hub:
     async def _on_new_board(self, conn: Conn, msg: Dict[str, Any]) -> None:
         if not self._may(conn, "manage"):
             return
-        previous, own = self.current_id, self.on_its_own(conn)
-        meta = await self.create_board(msg.get("kind") or "board", msg.get("folder") or "")
-        await self.settle(previous, own)
+        own = self.on_its_own(conn)
+        meta = await self.create_board(msg.get("kind") or "board", msg.get("folder") or "", current=not own)
+        await self.settle(own)
         if own:
             await self._open_alone(conn, meta["id"])
 
