@@ -932,9 +932,9 @@ export class UI {
     if (this.panel && (this.panel.kind === "connect" || this.panel.kind === "status")) this.refreshPanel();
   }
 
-  /** 连接面板里那一行开关；用不了时是 null。 */
+  /** 连接面板里那一行开关；用不了、没有别的设备连着时是 null。 */
   togetherRow(kind) {
-    if (typeof this.together !== "boolean" || !this.may("manage")) return null;
+    if (typeof this.together !== "boolean" || !this.may("manage") || !this.devices.length) return null;
     const title = "同步切换白板";
     const input = el("input", { type: "checkbox", role: "switch", "aria-label": title });
     input.checked = this.together;

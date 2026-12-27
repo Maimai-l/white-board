@@ -94,6 +94,13 @@ def test_going_to_another_device_moves_only_this_one(pair):
     assert name(ipad).inner_text() == "数学"
 
 
+def test_alone_there_is_nothing_to_switch_together(pair):
+    mac, ipad = pair
+    switch(ipad).wait_for()
+    mac.close()
+    ipad.locator(f".panel {SWITCH}").wait_for(state="detached")
+
+
 def test_a_device_that_may_not_switch_has_no_switch(browser, server):
     mac = native_mac(browser, server.port)
     ipad = remote_ipad(browser, server.port)
