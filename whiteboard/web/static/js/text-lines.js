@@ -11,7 +11,7 @@
 // 网页不知道一次输入是不是随手写，所以笔碰到输入框、或者没有按键就进来的字，都按随手写算。
 
 import { el, isComposing } from "/inksync/util.js";
-import { PAD_X, PAD_Y, TEXT_FONT, fillRuns, rowHeight, textFrame } from "/inksync/text.js";
+import { PAD_X, PAD_Y, TEXT_FONT, fillRuns, rowHeight, textFrame, trackingAt } from "/inksync/text.js";
 import { offsetIn, readEditor, spotsIn, typingBox } from "./text-editor.js";
 import { linesOf, rowOf } from "./text-measure.js";
 import { written } from "./text-rules.js";
@@ -271,6 +271,8 @@ export class LineEditor {
     const { style } = this.root;
     style.width = `${frame.x1 - frame.x0}px`;
     style.fontSize = `${fs}px`;
+    style.letterSpacing = `${trackingAt(fs)}em`;
+    style.setProperty("--bold-spacing", `${trackingAt(fs, true)}em`);
     style.lineHeight = `${rowHeight(stroke)}px`;
     style.padding = `${fs * PAD_Y}px 0`;
     style.color = stroke.color;
