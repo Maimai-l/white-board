@@ -90,7 +90,8 @@ jobs:
       - name: 建两个 iPad 模拟器，先启动
         run: |
           kind=com.apple.CoreSimulator.SimDeviceType
-          new=$(xcrun simctl list runtimes | grep '^iOS' | grep -v '^iOS 15' | tail -1 | sed -E 's/.* - //')
+          # 不用 iOS 26：状态栏高度和 15 不同，Xcode 16 也常常启动不了上面的应用
+          new=$(xcrun simctl list runtimes | grep '^iOS 18' | tail -1 | sed -E 's/.* - //')
           xcrun simctl boot "$(xcrun simctl create wb-old $kind.iPad-Air--4th-generation- com.apple.CoreSimulator.SimRuntime.iOS-15-5)"
           xcrun simctl boot "$(xcrun simctl create wb-new $kind.iPad-Air-11-inch-M2 "$new")"
       - uses: actions/setup-python@v5
