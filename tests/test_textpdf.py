@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import pathlib
 import re
+import sys
 import time
 
 import pytest
@@ -280,6 +281,42 @@ def test_characters_the_main_font_lacks_come_from_another_font(tmp_path, monkeyp
     assert dark(box) > dark(text_box(0, "a a")) + 30, "画出来的只有主字体里的字"
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="「预览」用的画法只有 Mac 上有")
+@pytest.mark.parametrize("bold", [False, True])
+def test_preview_draws_the_same_letters_as_the_picture(tmp_path, bold):
+    """导出的 PDF 用系统自己的画法（「预览」）打开，和 pdfium 画的一样：现造的苹方子集两家都认。"""
+    import io
+
+    import AppKit
+    from Foundation import NSData
+    from PIL import Image, ImageChops
+
+    assert "PingFang" in textpdf.font_chain()[0].regular.postscript_name(), textpdf.font_chain()
+    text = "国页 Newton Ag 牛顿"
+    box = text_box(0, text, fs=40, **({"b": [0, len(text)]} if bold else {}))
+    path = docs.export_pdf(make_blank_pdf(tmp_path / "blank.pdf"), [box], tmp_path / "out.pdf")
+    data = path.read_bytes()
+    pdf = pdfium.PdfDocument(data)
+    # 放大 4 倍再比：系统画小字会把笔画描粗一点，字大了这点差别就看不出来，剩下的才是字形不同
+    ours = pdf[0].render(scale=4).to_pil().convert("L")
+    bitmap = AppKit.NSBitmapImageRep.alloc()
+    bitmap = bitmap.initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel_(
+        None, ours.width, ours.height, 8, 4, True, False, AppKit.NSDeviceRGBColorSpace, 0, 0
+    )
+    AppKit.NSGraphicsContext.saveGraphicsState()
+    AppKit.NSGraphicsContext.setCurrentContext_(AppKit.NSGraphicsContext.graphicsContextWithBitmapImageRep_(bitmap))
+    AppKit.NSColor.whiteColor().set()
+    AppKit.NSRectFill(((0, 0), ours.size))
+    picture = AppKit.NSImage.alloc().initWithData_(NSData.dataWithBytes_length_(data, len(data)))
+    picture.drawInRect_(((0, 0), ours.size))
+    AppKit.NSGraphicsContext.restoreGraphicsState()
+    theirs = Image.open(io.BytesIO(bytes(bitmap.TIFFRepresentation()))).convert("L")
+    letters = [image.point(lambda v: 255 if v < 128 else 0) for image in (ours, theirs)]
+    ink = [image.histogram()[255] for image in letters]
+    differ = ImageChops.difference(*letters).histogram()[255]
+    assert ink[0] > 5000 and differ < 0.1 * ink[0], (ink, differ)
+
+
 def test_characters_no_font_has_are_logged(caplog):
     needs_font()
     textpdf.text_content([text_box(0, "a\U0010fffdb")])  # 私用区最后一个字，哪个字体都没有
@@ -371,13 +408,18 @@ def _cid_keyed_font(path, glyphs):
 def test_a_cid_keyed_font_draws_each_letter_with_its_own_glyph(tmp_path, monkeypatch):
     """Mac 上导出的 PNG 里「Acceleration」只剩几个「A」：苹方是按 CID 编号的 CFF，截子集后 CID 和字形序号对不上，
     pdfium 画错了字（预览里看着是对的）。这里用一份同样编号的字体导出，看每个字画出来的方块宽度对不对。"""
+    font = _cid_keyed_font(tmp_path / "cid.otf", {"A": (36, 100), "c": (70, 300), "e": (72, 600)})
+    face = textpdf.Face(str(font))
+    monkeypatch.setattr(textpdf, "font_chain", lambda: (textpdf.FacePair(face, face),))
+    _check_three_boxes()
+
+
+def _check_three_boxes():
+    """导出「Ace」：三个方块，宽 100、300、600 单位。"""
     from PIL import Image
 
     from whiteboard import inkraster
 
-    font = _cid_keyed_font(tmp_path / "cid.otf", {"A": (36, 100), "c": (70, 300), "e": (72, 600)})
-    face = textpdf.Face(str(font))
-    monkeypatch.setattr(textpdf, "font_chain", lambda: (textpdf.FacePair(face, face),))
     strokes = [text_box(0, "Ace", at=(10, 10), width=900, fs=100, br=[])]
     canvas = Image.new("RGBA", (1000, 200), (255, 255, 255, 255))
     inkraster.paint_strokes(canvas, strokes)
@@ -395,3 +437,25 @@ def test_a_cid_keyed_font_draws_each_letter_with_its_own_glyph(tmp_path, monkeyp
             length = 0
     assert len(runs) == 3, runs
     assert [round(run / 10) for run in runs] == [1, 3, 6], runs  # 方块宽 100、300、600 单位，字号 100
+
+
+def test_a_font_only_the_system_can_draw_is_asked_for_its_outlines(tmp_path, monkeypatch):
+    """macOS 15 起苹方的轮廓只有系统画得出来，导出曾退到冬青黑体，字宽和屏幕上不同。
+    字体文件里只用字符表（里面的宽度是错的），宽度和轮廓都按系统给的。"""
+    font = _cid_keyed_font(tmp_path / "ui.otf", {"A": (36, 900), "c": (70, 900), "e": (72, 900)})
+    face = textpdf.SystemFace(str(font), 0, "PingFangSC-Regular")
+    widths = {
+        face.font.getGlyphID(name): width for name, width in (("cid00036", 100), ("cid00070", 300), ("cid00072", 600))
+    }
+
+    def outline(name, glyph_id):
+        width = widths.get(glyph_id)
+        if width is None:
+            return 500, []
+        corners = [(50, 0), (50 + width, 0), (50 + width, 700), (50, 700)]
+        return width + 100, [("moveTo", (corners[0],)), *(("lineTo", (at,)) for at in corners[1:])]  # 没写明封闭
+
+    monkeypatch.setattr(textpdf, "_system_outline", outline)
+    monkeypatch.setattr(textpdf, "font_chain", lambda: (textpdf.FacePair(face, face),))
+    assert textpdf._advance(face, "e") == 0.7
+    _check_three_boxes()
