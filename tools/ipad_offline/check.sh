@@ -135,8 +135,11 @@ ready() { # <名字>：干净的模拟器、装好外壳、空的数据目录
 check() { # <名字>
   ready "$1"
   # 没有 Mac、也没连过：停在找不到 Mac，不去找局域网里别人的
-  launch 自带 again; sleep 9
+  launch 自带 again
+  # 等它说不找，不固定等几秒：机器慢时起来要十几秒。说之前就打开了页面的，马上停
+  for _ in $(seq 1 240); do grep -qaE 'shell_no_browse|^@@ ' "$log" && break; sleep .25; done
   grep -qa 'shell_no_browse' "$log" || { say "没过：外壳可能在找局域网里的 Mac，不往下跑"; kill_app; exit 1; }
+  sleep 3 # 说完不找之后，也没有打开页面
   ! grep -qaE '^@@ ' "$log" || { say "没过：没有 Mac 却打开了页面"; exit 1; }
   kill_app; say "  不找局域网里的 Mac；没连过时不打开空页面"
 
