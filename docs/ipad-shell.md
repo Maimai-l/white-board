@@ -685,7 +685,7 @@ The shell writes on a background queue, one line per stroke, and does not block 
 | The Mac has it, the `ack` did not arrive | Sent again; the server knows the `cid` |
 | The `ack` arrived, the copies are still there | Same |
 
-The server sends the `ack` before saving to disk (it saves every 3 seconds, and on a normal quit). If the Mac loses power or crashes within these seconds, confirmed operations are lost. The same is true in a browser.
+The server sends the `ack` before saving to disk (it saves every 3 seconds, and on a normal quit). If the Mac loses power or crashes within these seconds, the page still has the operations accepted in the last 30 seconds and sends them again after reconnecting (see the acknowledgements in docs/protocol.md). That copy is only in memory: it is lost if the app is ended at the same moment.
 
 ### 13.4 When the page and the Mac are different versions
 
