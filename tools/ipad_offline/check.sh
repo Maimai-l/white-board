@@ -185,6 +185,11 @@ check() { # <名字>
   paper
   step 自己 "ownfiles $(base64 <"$out/paper.pdf" | tr -d '\n')" "自己的白板库，导入图片和 PDF，选页"; own=$answer; quit
   step 自己 "ownfilesagain $own" "导入的划掉再打开"; quit
+  step 自己 "ownexport $own" "没有 Mac 时导出 PDF 和图片，再导入回来核对"
+  # 正常的 PDF 要由内核拼进原件；整页重画也看得见，但是链接、表单和能选中的字都没了
+  ! grep -a 'Exporting\|OwnLibrary.export' "$log" || { say "没过：导出时有页面拼坏了，或者出了错"; exit 1; }
+  [ -n "$(downloads)" ] || { say "没过：导出的文件没有交给系统"; exit 1; }
+  quit
   if [ -f "$mac/whiteboard/pairing.py" ]; then pairing; fi
 
   start_mac

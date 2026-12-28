@@ -85,21 +85,24 @@ class Page:
         self.parts.extend(f"{self.path(span)}\nf" for span in mark["paths"])
 
     def write(self, mark):
-        pair = textpdf.font_chain()[0]
-        face = (mark["bold"] and pair.bold) or pair.regular
-        glyphs, cmap = face.font.getGlyphSet(), face.font.getBestCmap()
-        names = [cmap.get(ord(ch), ".notdef") for ch in mark["text"]]
-        own = sum(glyphs[name].width for name in names) or 1
-        size = 100 / face.font["head"].unitsPerEm
-        stretch = mark["width"] / (own * size)
-        zoom = mark["zoom"] * size
-        self.parts.append(f"{color(mark['color'])} {numbers(zoom * stretch, 0, 0, -zoom, mark['x'], mark['y'])} cm")
-        x = 0
-        for name in names:
-            pen = DecomposingRecordingPen(glyphs)
-            glyphs[name].draw(pen)
-            self.parts.append(f"q {numbers(1, 0, 0, 1, x, 0)} cm {outline(pen.value)} f Q")
-            x += glyphs[name].width
+        """每个字用头一个有它的字体；没有粗体字形的描边加粗，和 textpdf.py 一样。"""
+        chain = textpdf.font_chain()
+        placed, own = [], 0
+        for ch in mark["text"]:
+            pair = next((one for one in chain if ord(ch) in one.regular.cmap), chain[0])
+            face = (mark["bold"] and pair.bold) or pair.regular
+            glyph = face.font.getGlyphSet()[face.cmap.get(ord(ch), ".notdef")]
+            size = 100 / face.upem
+            placed.append((glyph, size, own, mark["bold"] and not pair.bold))
+            own += glyph.width * size
+        self.parts.append(f"{color(mark['color'])} {color(mark['color']).upper()}")
+        self.parts.append(f"{numbers(mark['zoom'], 0, 0, -mark['zoom'], mark['x'], mark['y'])} cm")
+        self.parts.append(f"{numbers(mark['width'] / (own or 1), 0, 0, 1, 0, 0)} cm")
+        for glyph, size, x, thicken in placed:
+            pen = DecomposingRecordingPen(glyph.glyphSet)
+            glyph.draw(pen)
+            paint = f"{numbers(100 * textpdf.FAKE_BOLD / size)} w B" if thicken else "f"
+            self.parts.append(f"q {numbers(size, 0, 0, size, x, 0)} cm {outline(pen.value)} {paint} Q")
 
     def paste(self, mark):
         x0, y0, x1, y1 = mark["box"]
@@ -174,9 +177,7 @@ def draw(body: bytes, originals: Path, pictures, merge):
             with Image.open(original) as image:
                 image.convert("RGB").save(page, "PDF", resolution=72, quality=95)
             data = page.getvalue()
-        plan = [
-            {"source": sheet["source"], "drawn": i, "ink": sheet["ink"]} for i, sheet in enumerate(order["pages"])
-        ]
+        plan = [{"source": sheet["source"], "drawn": i, "ink": sheet["ink"]} for i, sheet in enumerate(order["pages"])]
         made = merge(data, made, plan)
     if order["format"] == "pdf":
         return "application/pdf", made

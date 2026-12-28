@@ -420,6 +420,173 @@ func pageDrawing() {
     }
 }
 
+/// iPad 自己导出：照网页给的清单画，写在原件上的和原件拼在一起，拼坏了就整页重画。
+func exporting() {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("exporting-\(UUID().uuidString)")
+    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let original = folder.appendingPathComponent("a.pdf")
+    let picture = folder.appendingPathComponent("p.png")
+    let points: [Float] = [
+        0, 10, 10, 1, 90, 10, 1, 90, 30, 1, 10, 30, 4, // 横着的一条
+        0, 40, 0, 1, 60, 0, 1, 60, 60, 1, 40, 60, 4, // 竖着的一条
+    ]
+    let across = "[0,13]", down = "[13,13]"
+    func body(_ format: String, _ pages: [String]) -> Data {
+        let about = Data("{\"board\":\"a\",\"format\":\"\(format)\",\"pages\":[\(pages.joined(separator: ","))]}".utf8)
+        var data = withUnsafeBytes(of: UInt32(about.count).littleEndian) { Data($0) } + about
+        points.withUnsafeBytes { data.append(contentsOf: $0) }
+        return data
+    }
+    func sheet(_ draw: [String], _ more: String = "\"back\":\"#ffffff\",\"source\":null", at: String = "[1,0,0]") -> String {
+        "{\"paper\":[200,100],\"at\":\(at),\"frame\":[100,60],\(more),\"draw\":[\(draw.joined(separator: ","))],\"ink\":[]}"
+    }
+    func ink(_ fill: String, _ paths: String, alpha: Double = 1, blend: Int = 0, not: String = "") -> String {
+        "{\"fill\":\"\(fill)\",\"alpha\":\(alpha),\"blend\":\(blend),\"paths\":[\(paths)],\"not\":[\(not)]}"
+    }
+    func work(_ data: Data) throws -> Exporting {
+        try Exporting(data, original: { $0 == "a" ? original : nil }, picture: { $0 == "p" ? picture : nil })
+    }
+    func colors(_ image: CGImage, _ spots: [(Int, Int)]) -> [String] {
+        let scale = image.width / 200
+        let context = CGContext(
+            data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        )!
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        let bytes = context.data!.assumingMemoryBound(to: UInt8.self)
+        return spots.map { x, y in
+            let at = (y * scale * image.width + x * scale) * 4
+            return (0..<3).map { bytes[at + $0] > 200 ? "1" : bytes[at + $0] > 80 ? "5" : "0" }.joined()
+        }
+    }
+    /// PDF 的一页，``spots`` 从左上角数
+    func look(_ data: Data, _ page: Int, _ spots: [(Int, Int)]) -> [String] {
+        let file = folder.appendingPathComponent("out.pdf")
+        try? data.write(to: file)
+        guard let jpeg = PageDrawing.jpeg(of: file, page: page, width: 800),
+              let source = CGImageSourceCreateWithData(jpeg as CFData, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
+        else { return ["打不开"] }
+        return colors(image, spots)
+    }
+    func dark(_ data: Data, _ page: Int, _ area: CGRect) -> Int {
+        var spots: [(Int, Int)] = []
+        for y in Int(area.minY)..<Int(area.maxY) { for x in Int(area.minX)..<Int(area.maxX) { spots.append((x, y)) } }
+        return look(data, page, spots).filter { $0 != "111" }.count
+    }
+    do {
+        try cornerPDF().write(to: original)
+
+        // 位置、先后、荧光笔取深的、擦掉的、出了页框的
+        let bright = try work(body("pdf", [sheet([
+            ink("#ff0000", across), ink("#ffff00", down, blend: 1),
+        ])])).pdf { _, _, _ in Data() }
+        let seen = look(bright, 0, [(20, 20), (50, 20), (50, 50), (20, 50), (50, 70)])
+        check(seen == ["100", "100", "110", "111", "111"], "一页笔迹，实际 \(seen)")
+        let rubbed = try work(body("pdf", [sheet([ink("#ff0000", across, not: down)], at: "[1,100,40]")])).pdf { _, _, _ in Data() }
+        let left = look(rubbed, 0, [(120, 60), (150, 60), (180, 60), (20, 20)])
+        check(left == ["100", "111", "100", "111"], "擦掉的地方是空的，实际 \(left)")
+
+        // 文字按网页量的宽度画，粗体更黑
+        let words = { (bold: Bool) in
+            "{\"text\":\"白板\",\"bold\":\(bold),\"color\":\"#000000\",\"x\":10,\"y\":40,\"zoom\":0.4,\"width\":200}"
+        }
+        let thin = try work(body("pdf", [sheet([words(false)])])).pdf { _, _, _ in Data() }
+        let thick = try work(body("pdf", [sheet([words(true)])])).pdf { _, _, _ in Data() }
+        let written = CGRect(x: 10, y: 5, width: 82, height: 45)
+        check(dark(thin, 0, written) > 200 && dark(thin, 0, CGRect(x: 94, y: 5, width: 100, height: 90)) == 0, "文字画在它的位置")
+        check(dark(thick, 0, written) > dark(thin, 0, written), "粗体更粗")
+        let page = PDFDocument(data: thin)?.string ?? ""
+        check(page.contains("白板"), "导出的字能选中、能搜到，实际 \(page)")
+
+        // 图片：左半边红、右半边蓝，顺时针转 90 度，只留左边四分之三
+        let context = CGContext(
+            data: nil, width: 80, height: 40, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        )!
+        context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 40, height: 40))
+        context.setFillColor(CGColor(red: 0, green: 0, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 40, y: 0, width: 40, height: 40))
+        let writer = CGImageDestinationCreateWithURL(picture as CFURL, "public.png" as CFString, 1, nil)!
+        CGImageDestinationAddImage(writer, context.makeImage()!, nil)
+        check(CGImageDestinationFinalize(writer), "写测试图片")
+        let paste = { (src: String) in
+            "{\"picture\":\"\(src)\",\"missing\":\"#808080\",\"box\":[10,0,40,45],\"turn\":[0,1,-1,0],\"part\":[0,0,0.75,1]}"
+        }
+        let pasted = try work(body("pdf", [sheet([paste("p")])])).pdf { _, _, _ in Data() }
+        let parts = look(pasted, 0, [(25, 5), (25, 25), (25, 34), (25, 42), (25, 50)])
+        check(parts == ["100", "100", "001", "001", "111"], "图片裁好、转好，实际 \(parts)")
+        let gone = try work(body("pdf", [sheet([paste("q")])])).pdf { _, _, _ in Data() }
+        check(look(gone, 0, [(25, 20)]) == ["555"], "没有的图片是灰框")
+
+        let png = try work(body("png", [sheet([ink("#ff0000", across)], "\"back\":\"#0000ff\",\"source\":null,\"size\":[400,200]")])).png()
+        let source = CGImageSourceCreateWithData(png as CFData, nil)!
+        let about = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] ?? [:]
+        check(about[kCGImagePropertyPixelWidth] as? Int == 400 && about[kCGImagePropertyPixelHeight] as? Int == 200, "PNG 的大小")
+        check(abs((about[kCGImagePropertyDPIWidth] as? Double ?? 0) - 144) < 1, "PNG 记着分辨率，实际 \(about)")
+        let flat = colors(CGImageSourceCreateImageAtIndex(source, 0, nil)!, [(20, 20), (150, 80)])
+        check(flat == ["100", "001"], "PNG 的内容，纸色铺满整张，实际 \(flat)")
+
+        // 写在原件上的：红块在右下角，笔迹在左上角。替内核拼的有好有坏
+        let onPaper = body("pdf", [sheet([ink("#0000ff", across)], "\"back\":null,\"source\":0")])
+        let corners = [(5, 5), (20, 20), (195, 95)]
+        let bare = look(try Data(contentsOf: original), 0, corners)
+        check(bare == ["111", "111", "100"], "原件，实际 \(bare)")
+        let job = try work(onPaper)
+        var asked: [String] = []
+        let good = try job.pdf { old, drawn, plan in
+            asked.append(plan)
+            let data = NSMutableData()
+            var box = CGRect(x: 0, y: 0, width: 200, height: 100)
+            let made = CGContext(consumer: CGDataConsumer(data: data)!, mediaBox: &box, nil)!
+            made.beginPDFPage(nil)
+            PDFDocument(data: old)!.page(at: 0)!.draw(with: .cropBox, to: made)
+            made.drawPDFPage(CGPDFDocument(CGDataProvider(data: drawn as CFData)!)!.page(at: 1)!)
+            made.endPDFPage()
+            made.closePDF()
+            return data as Data
+        }
+        check(look(good, 0, corners) == ["111", "001", "100"], "拼好的，实际 \(look(good, 0, corners))")
+        check(asked.count == 1 && asked[0].contains("\"source\":0") && asked[0].contains("\"drawn\":0"), "只拼了一次，实际 \(asked)")
+
+        // 拼出来的少了原件：再拼一次，那一页连同原件整页画
+        asked = []
+        let mended = try job.pdf { _, drawn, plan in
+            asked.append(plan)
+            return drawn
+        }
+        check(look(mended, 0, corners) == ["111", "001", "100"], "整页重画，实际 \(look(mended, 0, corners))")
+        check(asked.count == 2 && !asked[1].contains("source"), "第二次不要原件的页，实际 \(asked)")
+        for bad in ["抛错", "不是 PDF"] {
+            let redone = try job.pdf { _, _, _ in
+                if bad == "抛错" { throw Exporting.Problem.cannotDraw }
+                return Data(bad.utf8)
+            }
+            check(look(redone, 0, corners) == ["111", "001", "100"], "\(bad)时也导得出来，实际 \(look(redone, 0, corners))")
+        }
+
+        for broken in [Data(), Data([1, 2]), Data([255, 0, 0, 0, 1]), onPaper.dropLast(3)] {
+            do {
+                _ = try work(Data(broken))
+                check(false, "坏的清单不该收")
+            } catch {}
+        }
+        let outside = body("pdf", [sheet([ink("#ff0000", "[20,999]")])])
+        do {
+            _ = try work(outside).pdf { _, _, _ in Data() }
+            check(false, "出了范围的坐标不该画")
+        } catch {}
+        try FileManager.default.removeItem(at: original)
+        do {
+            _ = try work(onPaper)
+            check(false, "原件不在时说没有")
+        } catch Exporting.Problem.noOriginal {}
+    } catch {
+        check(false, "\(error)")
+    }
+}
+
 /// iPad 自己收下的文件：认得是什么，照片转正，图片按内容起名。
 func ownFiles() {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("own-\(UUID().uuidString)")
@@ -574,6 +741,7 @@ func pairAnswers() {
 }
 
 pageDrawing()
+exporting()
 ownFiles()
 pairedMac()
 syncPace()

@@ -68,7 +68,12 @@ def selected_cards(page):
 
 def auto_pages(page, paper):
     return page.evaluate(
-        "async (paper) => (await (await fetch(`/api/export/${whiteboard.state.id}/pages?paper=${paper}`)).json())",
+        """async (paper) => {
+          const response = await fetch(`/api/export/${whiteboard.state.id}/pages?paper=${paper}`);
+          if (response.status !== 501) return response.json();
+          const { boardPages } = await import("/static/js/own-pages.js"); // iPad 自己的白板库
+          return boardPages(whiteboard.state, paper);
+        }""",
         paper,
     )
 

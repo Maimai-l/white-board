@@ -96,7 +96,9 @@ class OwnLibrary:
                 body, kind = await asyncio.to_thread(view, path.rsplit("/", 1)[1], int(query.get("w", 4096)))
                 return 200, kind, body
             if method == "POST" and path.startswith("/api/export/") and path.endswith("/drawn"):
-                kind, body = await asyncio.to_thread(own_export.draw, body, self.root / "docs", self.pictures, self.merge)
+                kind, body = await asyncio.to_thread(
+                    own_export.draw, body, self.root / "docs", self.pictures, self.merge
+                )
                 return 200, kind, body
             if method == "GET" and sheet:
                 staged, name, index = sheet.groups()

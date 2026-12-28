@@ -209,6 +209,57 @@ const steps = {
     return `${image.naturalWidth}×${image.naturalHeight}`;
   },
 
+  /** 没有 Mac 时导出那块 PDF（两页，第一页写了 2 笔）：再导入回来，每一页都和白板上的一样，笔迹在原来的地方。 */
+  async ownexport() {
+    await until("PDF 那块还开着", () => pad.net.joined && pad.state.id === a && count() === 2);
+    const { ownExport } = await import("/static/js/own-export.js");
+    const { downloadURL } = await import("/inksync/exporter.js");
+    const shown = (index) => picture(pad.state.meta.layers[index].src.replace("{w}", 1200));
+    const inked = (image) => {
+      // 写字的那一块里有几个深色的点
+      const canvas = Object.assign(document.createElement("canvas"), { width: image.naturalWidth, height: image.naturalHeight });
+      const g = canvas.getContext("2d");
+      g.drawImage(image, 0, 0);
+      const at = image.naturalWidth / board.width;
+      const { data } = g.getImageData((x0 - board.x) * at, (y0 - board.y) * at, (x1 - x0) * at, (y1 - y0) * at);
+      let dark = 0;
+      for (let i = 0; i < data.length; i += 4) dark += data[i] + data[i + 1] + data[i + 2] < 380 ? 1 : 0;
+      return dark;
+    };
+    const board = pad.state.meta.layers[0];
+    const { strokeBox } = await import("/static/js/own-pages.js");
+    const boxes = pad.state.strokes.map(strokeBox);
+    const [x0, y0] = [0, 1].map((side) => Math.min(...boxes.map((one) => one[side])));
+    const [x1, y1] = [2, 3].map((side) => Math.max(...boxes.map((one) => one[side])));
+    const before = [await shown(0), await shown(1)];
+    const [bare, plain] = [inked(before[0]), before.map(gist)];
+
+    const started = performance.now();
+    const pdf = await ownExport(pad.state, a, { format: "pdf", paper: "a4", dpi: 144 });
+    const took = Math.round(performance.now() - started);
+    if (pdf.name !== "讲义-批注.pdf") throw new Error(`文件名是 ${pdf.name}`);
+    const zip = await ownExport(pad.state, a, { format: "zip", paper: "a4", dpi: 144 });
+    const png = await ownExport(pad.state, a, { format: "png", paper: "a4", dpi: 144, select: [0] });
+    const image = await picture(URL.createObjectURL(png.blob));
+    if (inked(image) < bare + 300) throw new Error(`PNG 上没有笔迹：${bare} → ${inked(image)}`);
+    downloadURL(URL.createObjectURL(pdf.blob), pdf.name); // 交给系统的分享面板
+    await new Promise((done) => setTimeout(done, 3000));
+
+    const importing = pad.importDocs([new File([pdf.blob], "导出的.pdf", { type: "application/pdf" })]);
+    const whole = await until("选页的对话框", () =>
+      [...document.querySelectorAll(".import-dialog button")].find((one) => /^导入/.test(one.textContent.trim()) && !one.disabled));
+    whole.click();
+    await importing;
+    await until("导出的 PDF 有两页", () => pad.state.meta.name === "导出的" && pad.state.meta.layers.length === 2);
+    const after = [await shown(0), await shown(1)];
+    if (inked(after[0]) < bare + 300) throw new Error(`PDF 上没有笔迹：${bare} → ${inked(after[0])}`);
+    after.map(gist).forEach((page, index) => {
+      const off = apart(page, plain[index]);
+      if (off > (index ? 1 : 4)) throw new Error(`第 ${index + 1} 页的内容变了，差 ${off.toFixed(1)}`);
+    });
+    return `PDF ${pdf.blob.size} 字节、${took} 毫秒，PNG ${png.blob.size}，两页的压缩包 ${zip.blob.size}`;
+  },
+
   /** 配对：连着 Mac 有两块白板，用二维码的内容（a）配好、同步完，页面不重新载入，接着连着 Mac 写。 */
   async pair() {
     await until("连上 Mac", () => pad.net.joined);

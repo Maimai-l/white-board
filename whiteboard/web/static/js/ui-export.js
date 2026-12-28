@@ -1,6 +1,7 @@
 // 导出对话框和调整页框的视图（docs/backlog/001-export-redesign.md、010-export-v2.md）。
 //
-// 分页和出文件都在服务端（POST /api/export/{board}，见 docs/protocol.md「Paged export」）；
+// 分页和出文件都在服务端（POST /api/export/{board}，见 docs/protocol.md「Paged export」）；iPad 用自己的
+// 白板库时回 501，改由网页分页、算好画什么，App 画（own-pages.js、own-export.js）。
 // 这里只管：取自动页框、在本机画缩略图、选页（缩略图和页码输入框）、选格式（PDF、
 // PNG、白板文件）、范围（分页或整块）和清晰度、调整页框，最后把页框和选中的页交给服务端。
 //
@@ -712,7 +713,8 @@ export class ExportDialog {
       if (response.status === 501) file = await ownExport(this.host.state, this.boardId, body);
       else if (!response.ok) throw new Error((await response.text()) || String(response.status));
       else {
-        const name = filenameOf(response.headers.get("Content-Disposition"), `whiteboard.${body.format}`);
+        // iPad 自己的白板库不带文件名
+        const name = filenameOf(response.headers.get("Content-Disposition"), rawName(this.host.state.meta.name));
         file = { name, blob: await response.blob() };
       }
       const url = URL.createObjectURL(file.blob);

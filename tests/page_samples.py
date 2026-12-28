@@ -27,8 +27,16 @@ def strokes(seed: int):
     y = dice.uniform(-300, 300)
     for _ in range(dice.choice([0, 1, 3, 25, 60])):
         x = dice.uniform(-200, 900)
-        points = [round(value, 2) for _ in range(3) for value in (x + dice.uniform(0, 90), y + dice.uniform(0, 24), 0.5)]
-        out.append({"tool": dice.choice(["pen", "pen", "highlighter", "text", "sparkle"]), "p": points, "w": dice.choice([2, 4.5, 20])})
+        points = [
+            round(value, 2) for _ in range(3) for value in (x + dice.uniform(0, 90), y + dice.uniform(0, 24), 0.5)
+        ]
+        out.append(
+            {
+                "tool": dice.choice(["pen", "pen", "highlighter", "text", "sparkle"]),
+                "p": points,
+                "w": dice.choice([2, 4.5, 20]),
+            }
+        )
         y += dice.choice([0, 3, 40, 40, 90, 700])
     if out and dice.random() < 0.5:
         top = out[0]["p"][1]
@@ -45,7 +53,13 @@ def samples():
         for paper in ("a4", "content") if seed % 3 else ("letter", "a3"):
             size = paper if paper == "content" else pagination.paper_size(paper)
             pages = pagination.auto_pages(meta, ink, size)
-            yield {"meta": meta, "strokes": ink, "paper": paper, "pages": pages, "whole": pagination.whole_page(meta, ink)}
+            yield {
+                "meta": meta,
+                "strokes": ink,
+                "paper": paper,
+                "pages": pages,
+                "whole": pagination.whole_page(meta, ink),
+            }
 
 
 if __name__ == "__main__":

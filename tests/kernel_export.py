@@ -61,9 +61,22 @@ DIFFERENT = {
                 for name in (
                     *(
                         f"utf-8-with-byte-80-{place}"
-                        for place in ("page", "form", "annotation", "font", "font-of-drawings", "opacity", "colour", "layer")
+                        for place in (
+                            "page",
+                            "form",
+                            "annotation",
+                            "font",
+                            "font-of-drawings",
+                            "opacity",
+                            "colour",
+                            "layer",
+                        )
                     ),
-                    *(f"byte-ff-{first}{place}" for first in ("", "first-") for place in ("colour-of-an-image", "check-box")),
+                    *(
+                        f"byte-ff-{first}{place}"
+                        for first in ("", "first-")
+                        for place in ("colour-of-an-image", "check-box")
+                    ),
                 )
             ),
             "test_pictures_of_other_pages_are_left_out_whatever_their_names[hash-without-digits]",
