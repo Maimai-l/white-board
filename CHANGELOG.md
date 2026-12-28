@@ -20,6 +20,7 @@ An iPad can be paired with a Mac and then keeps every board, also without the Ma
 ### Changed
 
 - Settings: The QR code moved from the library's settings to a panel that opens from there and from the connection button.
+- Settings: The switches for what other devices may do are now called browser access permissions. They do not limit a paired iPad, which can do everything the Mac window can.
 
 ### Fixed
 
