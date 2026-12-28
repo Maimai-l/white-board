@@ -709,9 +709,9 @@ export class Renderer {
   /** 增量画一条已提交的笔画，避免整屏重绘。 */
   drawCommitted(stroke) {
     if (this.fullDirty || this.hidden.has(stroke.id)) return;
-    // 画布正被 CSS 挪着，上面的内容是按旧视野画的：记成脏块，下一帧落实挪动后再画。画在笔迹下面的也不能
-    // 直接往上叠
-    if (this.offset || kindOf(stroke).under) {
+    // 画布正被 CSS 挪着，或者视野刚变、下一帧才挪（viewDirty）：上面的内容是按旧视野画的，记成脏块，
+    // 下一帧落实挪动后再画。画在笔迹下面的也不能直接往上叠
+    if (this.offset || this.viewDirty || kindOf(stroke).under) {
       this.requestRect(...strokeRect(stroke));
       return;
     }
