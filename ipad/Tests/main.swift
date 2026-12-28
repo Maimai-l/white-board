@@ -446,7 +446,8 @@ func exporting() {
         "{\"fill\":\"\(fill)\",\"alpha\":\(alpha),\"blend\":\(blend),\"paths\":[\(paths)],\"not\":[\(not)]}"
     }
     func work(_ data: Data) throws -> Exporting {
-        try Exporting(data, original: { $0 == "a" ? original : nil }, picture: { $0 == "p" ? picture : nil })
+        let kept = FileManager.default.fileExists(atPath: original.path)
+        return try Exporting(data, original: { $0 == "a" && kept ? original : nil }, picture: { $0 == "p" ? picture : nil })
     }
     func colors(_ image: CGImage, _ spots: [(Int, Int)]) -> [String] {
         let scale = image.width / 200
@@ -529,9 +530,9 @@ func exporting() {
         let flat = colors(CGImageSourceCreateImageAtIndex(source, 0, nil)!, [(20, 20), (150, 80)])
         check(flat == ["100", "001"], "PNG 的内容，纸色铺满整张，实际 \(flat)")
 
-        // 写在原件上的：红块在右下角，笔迹在左上角。替内核拼的有好有坏
+        // 写在原件上的：红块在左下角，笔迹在左上角。替内核拼的有好有坏
         let onPaper = body("pdf", [sheet([ink("#0000ff", across)], "\"back\":null,\"source\":0")])
-        let corners = [(5, 5), (20, 20), (195, 95)]
+        let corners = [(5, 5), (20, 20), (5, 95)]
         let bare = look(try Data(contentsOf: original), 0, corners)
         check(bare == ["111", "111", "100"], "原件，实际 \(bare)")
         let job = try work(onPaper)
