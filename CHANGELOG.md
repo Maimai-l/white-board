@@ -2,7 +2,30 @@
 
 This file lists the notable changes to the board app and to inksync. The section of a version is used as its GitHub release notes and is shown in the in-app update dialog. Entries follow [docs/changelog-style.md](docs/changelog-style.md).
 
-## 1.3.9 (unreleased)
+## 1.3.9 (2026-12-28)
+
+An iPad can be paired with a Mac and then keeps every board, also without the Mac.
+
+### Upgrade notes
+
+- iPad: Update the iPad app as well. Pairing needs the app of this version.
+
+### Added
+
+- iPad: The iPad app can be paired with a Mac by scanning a code. It then keeps every board, which can be opened and written on without the Mac, and syncs when the Mac is back.
+- iPad: On a paired iPad, boards can be created, renamed and deleted, and PDFs and pictures imported, without the Mac.
+- Settings: Paired devices are listed on the Mac, where they can be renamed and removed.
+- Sync: A switch in the connection panel lets the iPad and the Mac show different boards. It is on by default, which keeps them on the same board as before.
+
+### Changed
+
+- Settings: The QR code moved from the library's settings to a panel that opens from there and from the connection button.
+
+### Fixed
+
+- Export: On macOS 15 and later, text in exported PDFs and pictures used another font than the board, with different letter widths.
+- Text: On macOS 15 and later, small text could break into other lines while it was typed than after it was placed.
+- Text: On the Mac, text typed close to the edge of a page could end up with one character on each line.
 
 ## 1.3.8 (2026-12-27)
 

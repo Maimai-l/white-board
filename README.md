@@ -34,6 +34,7 @@ Whiteboard is a Mac app that serves a handwriting board to the local network. Th
 - **Library.** Folders, search, sorting, duplicating and a trash; right-click menus, multiple selection and shortcuts on the Mac, long-press menus on the iPad.
 - **Updates in the app.** From 1.3.0 on, the Mac app checks for, downloads and installs updates through Sparkle. See [Updates](#updates).
 - **Offline writing.** Strokes queue locally and in IndexedDB and are sent in order when the connection returns.
+- **Pairing with an iPad.** After scanning a code, the iPad app keeps every board. Without the Mac they can be opened, written on and created, and both sides are merged when they meet again. See [Pairing with an iPad](#pairing-with-an-ipad).
 - **Feedback.** Write a sentence in the app and submit it with a screenshot and the recent log attached, or copy the log on its own. See [Submitting feedback and copying the log](#submitting-feedback-and-copying-the-log).
 - **Permissions.** Any device on the network can write. Managing boards, changing settings, clearing and exporting are each granted separately on the Mac.
 - **Sketch.** Write freely on the iPad, then copy a PNG from the sketch that pops up from the Edge toolbar on the Mac into Claude or other pages; it is discarded when closed and never stored. See [docs/sketch.md](docs/sketch.md).
@@ -192,7 +193,7 @@ The profile uses the `.local` mDNS host name, so it keeps working when the Mac's
 
 ### iPad shell
 
-The iPad shell is an optional native app that wraps a `WKWebView`. It carries the same page and passes UIKit Pencil samples to it. Without the Mac it still opens the last board and any other board opened on this iPad, and sends what was written when the Mac is back; a board that was never opened needs the Mac. The page is updated with the shell, which updates itself after the Mac is updated.
+The iPad shell is an optional native app that wraps a `WKWebView`. It carries the same page and passes UIKit Pencil samples to it. Without the Mac it still opens the last board and any other board opened on this iPad, and sends what was written when the Mac is back; a board that was never opened needs the Mac, unless the iPad is [paired](#pairing-with-an-ipad). The page is updated with the shell, which updates itself after the Mac is updated.
 
 | Input path | New Pencil positions per second | Coordinates | Predicted samples |
 | --- | --- | --- | --- |
