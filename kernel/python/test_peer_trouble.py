@@ -281,7 +281,7 @@ def test_a_missing_picture_does_not_stop_the_board(tmp_path):
         where = mac.hub.store.pictures.path(src)
         kept = where.read_bytes()
         where.unlink()
-        await link.settle()
+        await link.settle(left=1)
         pad.do(board, {"op": "update", "strokes": [picture("p", src, 30)]}, {"op": "add", "strokes": [pen("z")]})
         assert (await link.sync())["failed"] == {}
         same(await mac.shown(), pad.shown())

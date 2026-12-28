@@ -185,12 +185,13 @@ class Link:
 
         return await loop.run_in_executor(None, self.pad.host.sync, self.pad.peer, ask, files)
 
-    async def settle(self):
+    async def settle(self, left=0):
+        """一直同步到没有事做。``left``：Mac 上也没有的文件有几个。"""
         self.trouble = lambda method, path: None
         for _ in range(8):
             assert (found := await self.sync())["failed"] == {}, (found, self.log[-8:])
             files = await self.sync(100)
-            assert files["left"] == 0 and files["failed"] == {}, (files, self.log[-8:])
+            assert files["left"] == left and files["failed"] == {}, (files, self.log[-8:])
             if found["done"] == files["files"] == 0:
                 return
         raise AssertionError(f"一直在同步，停不下来：{self.log[-8:]}")
@@ -360,7 +361,7 @@ def test_a_document_is_marked_until_its_file_is_here(tmp_path):
 
     async def scenario(mac, pad, link):
         boards = [(await mac.hub.import_doc(pdf(), f"{n}.pdf"))["id"] for n in range(3)]
-        await link.sync()
+        assert (await link.sync())["left"] == 3, "外壳照这个数去要"
         count = len(mac.hub.store.list_metas())
         assert pad.peer.progress[1] == count and len(pad.boards()) == count
 
