@@ -84,6 +84,15 @@ DIFFERENT = {
         ),
         "名字里的怪字节按规范重写，pdfium 不按规范认；iPad 上写了字的页会核对",
     ),
+    **dict.fromkeys(
+        (
+            "test_the_size_of_the_letters_can_be_guessed",
+            "test_the_same_emoji_is_stored_once_in_its_full_size",
+            "test_a_size_that_is_not_whole_gets_its_own_picture",
+            "test_more_emoji_than_one_font_holds",
+        ),
+        "看的是 Mac 怎么把表情写成字体；iPad 上由系统画",
+    ),
     "test_ink_erased_from_an_annotation_no_longer_touches_it": "擦掉的地方由网页去掉（tests/js/own-export.test.mjs）",
 }
 ON_MAC = docs.export_pdf
