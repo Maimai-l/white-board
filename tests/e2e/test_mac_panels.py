@@ -409,12 +409,15 @@ def test_a_second_click_on_the_button_closes_its_menu(browser, server, button, l
 # ------------------------------------------------------------------- 触摸设备不变
 
 
-def test_the_ipad_panels_keep_their_own_look(browser, server):
+def test_the_ipad_panels_keep_their_own_look(browser, make_server, monkeypatch):
+    # 面板随电脑名变宽，跑测试的机器叫什么都有
+    monkeypatch.setattr("inksync.netinfo.local_hostname", lambda: "MacBook.local")
+    server = make_server()
     ipad = new_page(browser, user_agent=IPAD_UA, touch=True)
     ipad.goto(f"http://127.0.0.1:{server.port}/?role=ipad")
     wait_online(ipad)
     ipad.tap("#status")
-    ipad.wait_for_selector(".panel-status")
+    ipad.wait_for_selector(".panel-status >> text=MacBook")
     ipad.wait_for_function(QUIET)
     corner, panel = box(ipad, "#topleft"), box(ipad, ".panel-status")
     assert round(panel["width"]) == 264  # 配对的设计稿（032）里的宽度，内容长才更宽
