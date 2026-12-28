@@ -89,7 +89,7 @@ cd ipad && xcodegen generate
 | 入口 | 行为 |
 |---|---|
 | iOS「设置」App 中外壳页面的「重新查找 Mac」开关 | 外壳下次启动或回到前台时，清除已保存的地址，复位该开关，并开始 Bonjour 查找。 |
-| 白板页面左上角连接图标的面板中的「换一台 Mac…」（白板库「设置」的「连接」中也有） | 网页向外壳发送 `rediscover`（5.2 节）。 |
+| 白板页面左上角连接图标的面板中的「换一台 Mac…」（白板库「设置」的「连接」中也有）。配对之后没有这个入口，先移除配对 | 网页向外壳发送 `rediscover`（5.2 节）。 |
 
 用户主动要求切换时，即使只找到一台 Mac，外壳也会列出来由用户确认，以免自动连回原来的 Mac。白板页面仍在加载状态时，从开始查找到列出、找不到，状态页上一直有「取消」按钮，点按回到原来的白板。
 
@@ -284,6 +284,8 @@ window.whiteboardShell && window.whiteboardShell.receive(<JSON>)
 |---|---|---|
 | `{"type": "hello", "bridge": [最低版本, 最高版本]}` | 页面启动时（`shell.js` 的 `connectShell`） | 回复握手结果。 |
 | `{"type": "rediscover"}` | 用户在连接状态面板中点「换一台 Mac」 | 重新查找并列出局域网中的 Mac（4.1 节），不回复。 |
+| `{"type": "pair"}` | 用户点「配对」 | 打开相机扫码，并请 Mac 显示二维码（13.10 节），不回复。 |
+| `{"type": "pairSync"}` / `{"type": "pairRemove"}` / `{"type": "pairDownloads", "on": true}` | 用户点「重试」、移除配对、开关「自动下载 PDF」 | 马上同步一轮；忘掉配对并告诉 Mac；记下要不要自动下载。结果写在 `window.whiteboardApp`（13.10 节）。 |
 | `{"type": "scribbleOff"}` / `{"type": "scribbleOn"}` | 页面载入时、结束编辑文字框时发 `scribbleOff`；开始编辑文字框时发 `scribbleOn` | 关掉 / 打开随手写：把 WebKit 挂在 WKContentView 上的 `UIIndirectScribbleInteraction` 摘下来或挂回去。平时用 Pencil 写字时左下角就不会出现随手写的「字」，编辑文字框时照样能手写转文字。旧外壳不认这两条，不回复。 |
 | `{"type": "socket", "id", "act": "open" / "send" / "close", "text"}` | 外壳自己带的页面连接 Mac 时（13.2 节） | 代连，用 `whiteboardApp.socket(id, "open" / "message" / "close", 文本)` 回报。只接受来自 `wbapp:` 页面的。 |
 | `{"type": "keep", "text", "whole", "aside"}` | 待发队列变化时（13.3 节） | 追加到文件；`whole` 时整份换掉，`aside` 时旧的另存。写不进时调用 `whiteboardApp.keepFailed(原因)`。只接受来自 `wbapp:` 页面的。 |
@@ -345,7 +347,7 @@ window.whiteboardShell && window.whiteboardShell.hello({"shellVersion": "1.3.0",
 - 外壳处于 `active` 状态时，`#stage` 上 Safari 的 `pointerType === "pen"` 事件不参与书写。这些事件仍用于更新手掌屏蔽的计时、作为坐标偏差的对比基准（7.4 节），以及驱动 0.9.43 版外壳的补救逻辑（12 节 Q2）。手指和鼠标的 pointer 事件照常处理。
 - `down` 时，网页用 `document.elementFromPoint` 判断落点。落点元素不在 `#stage` 内时，整次落笔都不处理，由界面控件自己的点击事件处理。因此 Pencil 仍可以点击工具栏和笔具盘上的按钮。
 - 预测采样点只绘制在实时层上，不写入笔画，也不发送给其他设备。
-- 在外壳中，页面按 iPad 处理：显示笔具盘；左上角连接图标的面板中另有「换一台 Mac…」，不需要任何权限。「白板设置」按钮和在浏览器中一样，只在有「设置白板」权限时显示。
+- 在外壳中，页面按 iPad 处理：显示笔具盘；没有配对时，左上角连接图标的面板中另有「配对」和「换一台 Mac…」，不需要任何权限。「白板设置」按钮和在浏览器中一样，只在有「设置白板」权限时显示。
 
 ### 7.2 压感
 
@@ -738,22 +740,34 @@ Q2 的结论与措施：
 ### 13.7 限制
 
 - 一台 Mac 一份，按主机名分。Mac 改了名字，没送到的要等再用原来的名字连上才发。
-- 从没在这台 iPad 上打开过的白板，Mac 不在时打不开。
-- 新建、改名、删除、导入、导出要连接 Mac。
+- 没有配对时：从没在这台 iPad 上打开过的白板，Mac 不在时打不开；新建、改名、删除、导入要连接 Mac。配对见 13.10。
+- 导出要连接 Mac。
 
 ### 13.8 检查
 
 `tests/e2e/test_ipad_away.py` 用假的外壳查网页这一半。真的协议处理器、代连、文件和搬家用 `tools/ipad_offline/check.sh` 在 iOS 模拟器里查。调试构建有两个只供检查用的开关：启动参数 `-shell_no_browse YES` 不找局域网里的 Mac，环境变量 `WB_JS` 在页面打开后跑一段脚本。搬家另有两个环境变量：`WB_STOP_MOVE` 在某一步之后结束 App，`WB_SLOW_MOVE` 让某一步晚回来。
 
-### 13.9 iPad 自己的白板库（还没开放）
+### 13.9 iPad 自己的白板库
 
-启动参数 `-shell_own_boards YES` 打开的是这台 iPad 自己的白板库，不找 Mac。页面还是自带的那一份，地址是 `wbapp://this-ipad/`；它的消息和请求由 `OwnLibrary.swift` 交给同步内核（`kernel/src/host.rs`）回答，说的话和 Mac 应用一样（docs/protocol.zh-CN.md）。
+配对（13.10）后，Mac 不在时由这台 iPad 自己的白板库回答页面。启动参数 `-shell_own_boards YES` 只用它，不找 Mac，供检查用；只有 iPad、没有 Mac 时的入口还没开放。页面还是自带的那一份，地址是 `wbapp://this-ipad/`；它的消息和请求由 `OwnLibrary.swift` 交给同步内核（`kernel/src/host.rs`）回答，说的话和 Mac 应用一样（docs/protocol.zh-CN.md）。
 
 - 白板存在 `Application Support/Boards`，系统不会清。收下的改动一秒内落盘，切到后台时马上落盘。
 - 能新建、改名、归类、排序、复制、删到回收站和恢复。速写、嵌入应用、导出还没有，首页的权限清单里不给，页面就不显示入口。
 - 能导入 PDF 和图片（可以选页），也能把图片贴到白板上。内核不认识这些文件：有几页、多大、画出来给页面看，都由外壳做（`OwnFiles.swift`、`PageDrawing.swift`）。原件在 `Boards/docs`，名字和 Mac 的存储目录一样；等着选页的在 `Boards/incoming`，过一小时或者重新打开 App 就丢掉。带密码的 PDF 打不开。
 - 内核里 `own/` 开头的地址只给外壳用：页面的请求只有 `/api/` 开头的才转过去。
 - 编译外壳时由 `ipad/kernel.sh` 编译内核，要 `rustup`。
+
+### 13.10 配对和同步
+
+接口和合并的规则见 docs/protocol.zh-CN.md「配对与同步」。外壳这边是 `PairLink.swift`（什么时候同步、页面连哪一边）、`Paired.swift`（二维码、存下的密钥、快慢的判断）、`PairRequest.swift` 和 `PairViewController.swift`（扫码、输入配对码）。
+
+- **二维码**是 `http://<主机>:<端口>/#pair=<密钥>`。白板 App 扫它就配对；系统相机扫它打开网页，网页马上从地址里去掉 `#` 后面的部分，在 iPad 上给一个「在白板 App 中打开」，打开 `whiteboard-shell://connect?host=…&port=…&pair=…`。
+- **页面只连一边。** 地址一直不变，每条连接、每个请求由外壳决定给 Mac 还是给自己的白板库。页面要连接时先同步一轮，最多等 1.5 秒：做完就连 Mac，没做完或 Mac 不在就用自己的。
+- **同步的快慢。** 连着 Mac 时停笔约 1.5 秒后一轮，一直写最长 10 秒一轮，空闲时 15 秒一轮。Mac 不在时隔 5、10、20、30 秒问一次，回到前台、网络变化、发现 Mac 时马上问；同步成功并停笔约 2 秒后换回 Mac。有白板写在 iPad 上、Mac 没有收下（Mac 磁盘已满、那块在 Mac 上读不全）时不换，面板里写着有几块未能同步。Mac 不在时在 iPad 上换过白板或写过字的，换回去时 Mac 接着看 iPad 上那块；这一点存着，关掉 App 再打开也算。
+- **PDF** 在白板之后一份一份下载，剩余空间不足 500 MB 时停下。
+- **告诉页面的**在 `window.whiteboardApp`：`own`（没有 Mac，只有自己的白板库）、`paired`（没有配对是 `null`；否则有 `name`、`here`、`synced`、`seen`、`total`、`left`、`full`、`downloads`、`held`）。变了就调 `changed()`，刚配好调 `pairedNow()`。没有 `paired` 这一项的是旧外壳，页面不给配对的入口。
+- 密钥和白板内容在局域网里明文传输，和网页版相同。不要在不信任的网络里使用。
+- `tools/ipad_offline/check.sh` 里 `pair` 开头的几步在模拟器里查：配对、离线写、两边都改、换回 Mac、移除。
 
 ## 14. 第一阶段的实现位置
 

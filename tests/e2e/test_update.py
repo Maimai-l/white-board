@@ -20,7 +20,7 @@ def test_settings_hold_no_update_or_about_entries(browser, server):
     ) == [
         "背景",
         "这台 Mac",
-        "其他设备可以",
+        "浏览器访问权限",
         "存储位置",
     ]
     for text in ("检查更新", "关于", "更新日志", "日志文件"):

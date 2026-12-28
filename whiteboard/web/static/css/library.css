@@ -231,10 +231,16 @@
   text-align: center;
 }
 .gallery-empty p { margin: 0; }
+/* 刚配对，白板正在过来 */
+.lib-sync { flex: none; margin: 0; padding: 0 7px; font-size: 15px; line-height: 30px; color: var(--on-surface-variant); font-variant-numeric: tabular-nums; }
 
 .board-item { position: relative; display: flex; flex-direction: column; min-width: 0; cursor: default; }
 /* 连不上 Mac、这台设备上又没有内容的白板（away.js）：和别处不能用的控件一样变淡 */
 .board-item[aria-disabled="true"] > * { opacity: .45; }
+/* 这台 iPad 上还没有下载的 PDF：只有图淡下去，日期后面有一朵云 */
+.board-item[data-absent] > * { opacity: 1; }
+.board-item[data-absent] > .board-card { opacity: .5; }
+.board-absent { display: flex; flex: none; }
 .board-card {
   position: relative;
   aspect-ratio: 4 / 3;

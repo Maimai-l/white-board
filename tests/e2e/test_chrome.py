@@ -156,14 +156,14 @@ def test_toolbar_icons_sit_in_the_middle_of_their_buttons(browser, server):
 
 
 def test_board_settings_open_as_a_panel(browser, server):
-    """白板设置从按钮下面弹出：背景四种带名字；Mac 窗口里还有其他设备可以和存储位置。"""
+    """白板设置从按钮下面弹出：背景四种带名字；Mac 窗口里还有浏览器访问权限和存储位置。"""
     mac = native_mac(browser, server.port)
     mac.click('#topright button[aria-label="白板设置"]')
     panel = mac.wait_for_selector(".panel-settings")
     assert mac.locator(".panel-settings .group-title").all_inner_texts() == [
         "背景",
         "这台 Mac",
-        "其他设备可以",
+        "浏览器访问权限",
         "存储位置",
     ]
     assert mac.locator(".panel-settings .bg-label").all_inner_texts() == ["空白", "方格", "横线", "点阵"]
@@ -221,7 +221,11 @@ def test_connect_ipad_shows_a_qr_code_and_the_connected_devices(browser, server)
     assert mac.locator(".panel-connect .device-row").count() == 0
     assert mac.get_attribute("#status", "data-peers") == ""
 
+    mac.keyboard.press("Escape")
+
     ipad = remote_ipad(browser, server.port)
+    mac.wait_for_function("() => document.getElementById('status').dataset.peers === '1'")
+    mac.click("#status")
     mac.wait_for_function(
         "() => document.querySelector('.panel-connect .device-row .device-name')?.textContent === 'iPad'"
     )
@@ -229,6 +233,7 @@ def test_connect_ipad_shows_a_qr_code_and_the_connected_devices(browser, server)
     mac.wait_for_selector('.notice:has-text("iPad 已连接")')
 
     # 安装外壳：二维码换成安装页
+    mac.click('.panel-connect button:has-text("添加设备")')
     mac.click('.panel-connect .link:has-text("在 iPad 上安装白板")')
     mac.wait_for_function("() => decodeURIComponent(document.querySelector('.connect-qr').src).endsWith('/ipad')")
 

@@ -185,12 +185,13 @@ class Link:
 
         return await loop.run_in_executor(None, self.pad.host.sync, self.pad.peer, ask, files)
 
-    async def settle(self):
+    async def settle(self, left=0):
+        """一直同步到没有事做。``left``：Mac 上也没有的文件有几个。"""
         self.trouble = lambda method, path: None
         for _ in range(8):
             assert (found := await self.sync())["failed"] == {}, (found, self.log[-8:])
             files = await self.sync(100)
-            assert files["left"] == 0 and files["failed"] == {}, (files, self.log[-8:])
+            assert files["left"] == left and files["failed"] == {}, (files, self.log[-8:])
             if found["done"] == files["files"] == 0:
                 return
         raise AssertionError(f"一直在同步，停不下来：{self.log[-8:]}")
@@ -226,6 +227,31 @@ def test_boards_from_both_sides_end_up_on_both(tmp_path):
         await link.settle()
         same(await mac.shown(), pad.shown())
         assert [one["x"] for one, _ in pad.shown()[here][1]] == ["买两盒牛奶和鸡蛋"]
+
+    play(tmp_path, scenario)
+
+
+def test_a_page_that_changes_sides_knows_it_is_the_same_board(tmp_path):
+    """页面从 Mac 换到 iPad 自己的白板库时，没收到回执的几步要接着发：靠 epoch 里白板的标记认出是同一块（net.js 的
+    sameBoard）。标记对不上的话，写的字会当成是另一块已经删掉的白板上的。"""
+
+    def mark(epoch):
+        return epoch.split("-")[0].split(".")[2]
+
+    async def scenario(mac, pad, link):
+        made = (await mac.hub.create_board("board", "", "Mac 上的"))["id"]
+        whole = await mac.hub.core.create_board(None, meta={**models.new_board_meta(None), "created": 1700000000})
+        await mac.hub.create_board("note", "", "另一块")
+        await link.settle()
+        boards = {**pad.boards()}
+        assert {made, whole["id"]} <= set(boards) and len(boards) > 3
+        marks = set()
+        for board in boards:
+            pad.say({"t": "sel", "board": board})
+            mine = next(one["epoch"] for one in pad.heard if one["t"] == "switch" and one["board"]["id"] == board)
+            assert mark(mine) == mark((await mac.hub.core.load(board)).epoch), board
+            marks.add(mark(mine))
+        assert len(marks) == len(boards)
 
     play(tmp_path, scenario)
 
@@ -335,7 +361,7 @@ def test_a_document_is_marked_until_its_file_is_here(tmp_path):
 
     async def scenario(mac, pad, link):
         boards = [(await mac.hub.import_doc(pdf(), f"{n}.pdf"))["id"] for n in range(3)]
-        await link.sync()
+        assert (await link.sync())["left"] == 3, "外壳照这个数去要"
         count = len(mac.hub.store.list_metas())
         assert pad.peer.progress[1] == count and len(pad.boards()) == count
 

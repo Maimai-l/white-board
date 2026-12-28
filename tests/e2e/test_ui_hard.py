@@ -31,6 +31,8 @@ from e2e.support import (
     wait_strokes,
 )
 from e2e.test_doc_pages import drop_pdf, pdf_base64
+from e2e.test_ipad_away import make_app  # noqa: F401 —— 夹具
+from e2e.test_pairing_ipad import open_app, paired, tell, upload_doc
 from e2e.ui_check import MAC_SIZES, TOUCH_SIZES, Tour, mac_window, still
 from whiteboard import app as mac_app
 from whiteboard.store import BoardStore
@@ -127,6 +129,9 @@ def test_mac_editor_with_hard_content(browser, make_server, size_name):
     tour("connect-one")
     page.evaluate("(list) => { __t.devicesSeen(list); __t.hush(); }", PHONE_BOOK)
     tour("connect-many")
+    page.click('.panel-connect button:has-text("添加设备")')
+    page.wait_for_function("() => document.querySelector('.connect-qr')?.naturalWidth > 0")
+    tour("connect-code")
     page.click('.panel-connect button:has-text("在 iPad 上安装白板")')
     tour("connect-install")
     row, copy = (page.locator(f".panel-connect .boxed{inner}").bounding_box()["height"] for inner in ("", " button"))
@@ -266,10 +271,25 @@ def test_mac_library_with_hard_content(browser, make_server, size_name):
     page.click('.lib-seg button[aria-label="以列表显示"]')
     tour("trash-list")
 
+    paired = [{"id": f"d{i}", "name": one["label"], "synced": i * 1766200000} for i, one in enumerate(PHONE_BOOK)]
+    page.route("**/api/pair/devices", lambda route: route.fulfill(json={"paired": paired}))
     nav(page, "settings")
-    page.wait_for_function("() => document.querySelector('.lib-settings .connect-qr')?.naturalWidth > 0")
+    page.wait_for_selector(".lib-settings .pair-list .device-row")
     page.evaluate("(list) => { __t.devicesSeen(list); __t.hush(); }", PHONE_BOOK)
     tour("settings")
+    page.locator(".pair-more").first.click()
+    tour("pair-menu")
+    page.click('.menu-item:has-text("重命名")')
+    tour("pair-rename")
+    page.keyboard.press("Escape")
+    page.locator(".pair-more").first.click()
+    page.click('.menu-item:has-text("移除…")')
+    tour("pair-remove")
+    page.click('.dialog button[title="取消"]')
+    page.click('button:has-text("添加设备…")')
+    page.wait_for_function("() => document.querySelector('.connect-qr')?.naturalWidth > 0")
+    tour("pair-add")
+    page.keyboard.press("Escape")
     page.evaluate("() => { const s = document.querySelector('.lib-scroll'); s.scrollTop = s.scrollHeight; }")
     tour("settings-end")
 
@@ -641,4 +661,45 @@ def test_ipad_documents_with_hard_content(browser, make_server, size_name):
     page.fill(".export-dialog .export-range-field", "1, 3, 5, 7, 9, 11, 13-200, 590-900")
     tour("export-range-error")
     page.tap('.export-footer button:has-text("取消")')
+    tour.done()
+
+
+@pytest.mark.parametrize("size_name", list(TOUCH_SIZES))
+def test_ipad_pairing(browser, server, make_app, size_name):  # noqa: F811
+    """iPad App 里和 Mac 配对的几处：Mac 名字很长、还有很多设备、存储空间不够、PDF 没有下载。"""
+    app = make_app(server.port)
+    app.absent = {upload_doc(server.port, ZH)}
+    upload_doc(server.port, "第三章")
+    page = open_app(browser, app, own=True, paired=None, nearby=EN)
+    width, height = TOUCH_SIZES[size_name]
+    page.set_viewport_size({"width": width, "height": height})
+    page.evaluate("() => window.whiteboardShell.hello({ shellVersion: '1.3.9', bridge: 1, active: true })")
+    tour = Tour(page, f"{size_name}-hard-pair")
+    away = {"name": f"{EN}.local", "here": False, "full": True, "left": 3}
+
+    page.tap("#status")
+    page.wait_for_selector(".panel-status")
+    tour("panel-none")
+    tell(page, **paired(**away))
+    tour("panel-away")
+    tell(page, **paired(**{**away, "synced": 0, "seen": 1032, "total": 2400}))
+    tour("panel-first")
+    page.tap("#status")
+    gone(page, ".panel-status")
+    page.tap('#topleft button[aria-label="白板库"]')
+    page.wait_for_selector(".gallery.library")
+    tour("absent")
+    if page.locator('.gallery[data-side="hidden"]').count():
+        page.tap(".lib-show-side")
+    tour("syncing")
+    page.tap('.lib-side [data-nav="settings"]')
+    tell(page, **paired(**away))
+    page.wait_for_selector(".lib-settings .pair-more")
+    tour("settings")
+    page.tap(".lib-settings .pair-more")
+    page.wait_for_selector(".menu")
+    tour("menu")
+    page.tap(".menu .menu-item")
+    page.wait_for_selector(".dialog")
+    tour("remove")
     tour.done()

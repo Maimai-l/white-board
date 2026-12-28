@@ -25,6 +25,7 @@ CORE = {
     "motion.js",
     "notices.js",
     "overlays.js",
+    "paired.js",
     "parts.js",
     "tools-state.js",
     "ui-common.js",

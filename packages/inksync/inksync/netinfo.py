@@ -336,12 +336,14 @@ class BonjourService:
         source: str = DEFAULT_SOURCE,
         path: str = DEFAULT_PATH,
         name: Optional[str] = None,
+        more: Optional[Dict[str, str]] = None,
     ):
         self.port = port
         self.version = version
         self.source = source
         self.path = path
         self.name = name
+        self.more = more or {}  # 应用自己要写进 TXT 的
         self.fields: Dict[str, str] = {}
         self._dnssd: Optional[_DNSSD] = None
         self._ref = None
@@ -349,9 +351,8 @@ class BonjourService:
 
     async def start(self) -> bool:
         try:
-            self.fields = await asyncio.to_thread(
-                bonjour_fields, self.port, self.version, self.source, self.path, self.name
-            )
+            fields = await asyncio.to_thread(bonjour_fields, self.port, self.version, self.source, self.path, self.name)
+            self.fields = {**fields, **self.more}
             if sys.platform == "darwin":
                 await asyncio.wait_for(asyncio.to_thread(self._register_system), timeout=REGISTER_TIMEOUT)
             else:

@@ -245,7 +245,9 @@ The whiteboard app adds the following to its user space (the space named with th
 
 The whiteboard app's pages connect with `follow: true`, and the server opens the current board. After a board is selected, created or deleted on the Mac, the server sends `switch` to every following connection and they switch together. A board in the trash is never the current board. If the current board has not changed, a reconnecting client gets `sync` by the usual catch-up rule.
 
-For following connections, `init`, `sync` and `switch` also carry `boards` (the board list in display order) and `folders` (the folder names, including empty folders).
+For following connections, `init`, `sync` and `switch` also carry `boards` (the board list in display order), `folders` (the folder names, including empty folders) and `together` (whether “同步切换白板”, Switch boards together, is on).
+
+When it is off (`together` is `false`), other devices with the `manage` permission choose their board themselves: their `sel` and `newboard` switch only themselves and do not change the current board, a change of the current board does not move them, and on reconnecting they get the `board` in their `hello`. They open boards they create through `POST /api/doc` and similar requests by sending `sel`. When the board they show is deleted, they return to the current board. Pages on this Mac and devices without `manage` still show the current board together.
 
 `boards` includes boards in the trash, so the client can show the trash; they have `data.trashed` (see [format.md](format.md#trash)). A board in the trash may name a folder that is no longer in `folders`.
 
@@ -256,6 +258,7 @@ Client to server (all need `manage`; a message without permission or without eff
 | `t` | Fields | Behavior |
 | --- | --- | --- |
 | `sel` | `board` | Makes `board` the current board; every following connection receives `switch`. Ignored if the board does not exist, is already current or is in the trash. A read-only board is read from disk again. |
+| `together` | `on` | Turns “同步切换白板” (Switch boards together) on or off and sends `boards`. When it is turned on, the board of the sending connection becomes the current board and the others get `switch`. |
 | `newboard` | `kind`, `folder` (optional) | Creates a board (a column canvas when `kind` is `note`, an infinite canvas otherwise), makes it current and sends `switch`. If `folder` names an existing folder, the new board goes into it. Document boards are created with `POST /api/doc`. |
 | `delboard` | `board` | Moves the board to the trash: sets `data.trashed` to the current time. Nothing is deleted. If it was the current board, the first board in order that is not in the trash becomes current (a new empty board is created if there is none) and `switch` is sent; otherwise `boards` is sent. Ignored for a board already in the trash. |
 | `duplicate` | `board` | Copies the board: a new ID with the same strokes, background, canvas and folder, placed right after the original. The name is the original's displayed name plus ` 副本` (an unnamed board is displayed as `白板`, `笔记` or the document's file name without extension, as `boardLabel` in the client). A document board's original and thumbnail are copied too. The current board does not change. Sends `boards`. Ignored for a board in the trash, the sketch board and a read-only board. |
@@ -275,7 +278,7 @@ Server to following connections:
 
 | `t` | Fields | Description |
 | --- | --- | --- |
-| `boards` | `boards`, `folders`, `board` | Only the board list changed (for example after a rename); the client does not reload strokes. |
+| `boards` | `boards`, `folders`, `together`, `board` | Only the board list changed (for example after a rename); the client does not reload strokes. |
 | `perms` | `perms` | The permission list after a change; see [The whiteboard app's permissions](#the-whiteboard-apps-permissions). |
 | `devices` | `devices` | The device list changed: a device connected or left, or reported a new view. See [Connected devices](#connected-devices). |
 | `feedback` | `id`, `state`; on this Mac also `title`, `source`, `submitted_at` | The state of a feedback report changed; see [Feedback](#feedback). |
@@ -636,7 +639,7 @@ A missing permission returns `403`. "This Mac" means that no permission opens th
 
 A paired iPad has a library of its own and syncs it with the Mac's library through the endpoints below. The iPad does the merging (`kernel/src/peer.rs`); the Mac only hands out content that is saved in its files, and saves each batch of changes as a whole.
 
-Pairing uses a one-time code: a panel on the Mac shows a QR code and six digits, and the iPad sends one of them back in exchange for a key. A code expires after 5 minutes, after one use, when the panel closes, or after five wrong entries of the digits. The Mac keeps only a digest of the key. Every later request carries `Authorization: Whiteboard <device>.<key>`. A paired device is not subject to the [permissions](#the-whiteboard-apps-permissions); after the pairing is removed it receives `401`.
+Pairing uses a one-time code: a panel on the Mac shows a QR code and six digits, and the iPad sends one of them back in exchange for a key. A code expires after 5 minutes, after one use, when the panel closes, or after five wrong entries of the digits. The Mac keeps only a digest of the key. Every later request carries `Authorization: Whiteboard <device>.<key>`. A paired device is not subject to the [permissions](#the-whiteboard-apps-permissions); after the pairing is removed it receives `401` with `{"library": <id of the library>}`. Only an answer with the id from the pairing means that the pairing was removed.
 
 | Method | Path | Permission | Purpose |
 | --- | --- | --- | --- |
@@ -775,6 +778,7 @@ iPads reach the Mac at `<host name>.local`; the application can also register tw
 | `name` | Computer name |
 | `source` | Service name, `whiteboard` for the whiteboard app. When the iPad shell's “来源” (Source) is `@<name>`, it connects only to services with that name. |
 | `path` | The page the shell opens after connecting |
+| `library` | ID of the library, see [Pairing and sync](#pairing-and-sync). A paired iPad uses it to recognize the Mac after its host name changes |
 
 Other projects register the same kind of service with `inksync.netinfo.advertise(app, port, source, path)`.
 

@@ -15,6 +15,7 @@
 import { icon, penIcon } from "./icons.js";
 import { loadFingerDraw, loadScrubber, loadShapeLines } from "./boards.js";
 import { inShell } from "/inksync/shell.js";
+import { pairState } from "./paired.js";
 import { boardLabel, chromeBoxes, iconButton } from "./ui-common.js";
 import { barButton, macIcon, watchTips } from "./mac-chrome.js";
 import { installDialogs } from "./ui-dialogs.js";
@@ -838,9 +839,12 @@ export class UI {
   setStatus(status) {
     this.netStatus = status;
     if (!this.status) return;
+    // iPad App 用着自己的白板库时，页面的连接是好的，但连的不是 Mac
+    const pair = pairState();
+    if (pair && (pair.own || (pair.paired && !pair.paired.here))) status = "offline";
     this.status.dataset.status = status;
     if (this.touchDevice) {
-      const host = (this.info && this.info.hostname) || "Mac";
+      const host = (pair && pair.mac) || (this.info && this.info.hostname) || "Mac";
       const label = status === "online" ? `已连接到 ${host}` : status === "connecting" ? "正在连接…" : "未连接";
       this.status.title = label;
       this.status.setAttribute("aria-label", label);
@@ -911,6 +915,35 @@ export class UI {
     this.closePanel();
     this.buildChrome();
     this.refreshSettings();
+  }
+
+  /** iPad 和 Mac 配对的样子变了（paired.js）。 */
+  pairChanged() {
+    this.setStatus(this.netStatus);
+    if (this.panel && this.panel.kind === "status") this.refreshPanel();
+    this.refreshSettings();
+    this.syncFirstSync();
+  }
+
+  /** 「同步切换白板」开着没有（Mac 说的）。旧的 Mac、iPad 自己的白板库不说，那时没有这个开关。 */
+  setTogether(on) {
+    if (this.together === on) return;
+    this.together = on;
+    if (this.panel && (this.panel.kind === "connect" || this.panel.kind === "status")) this.refreshPanel();
+  }
+
+  /** 连接面板里那一行开关；用不了、没有别的设备连着时是 null。 */
+  togetherRow(kind) {
+    if (typeof this.together !== "boolean" || !this.may("manage") || !this.devices.length) return null;
+    const title = "同步切换白板";
+    const input = el("input", { type: "checkbox", role: "switch", "aria-label": title });
+    input.checked = this.together;
+    input.addEventListener("change", () => {
+      const on = input.checked;
+      if (this.actions.onTogether(on)) this.together = on; // 先记下，消息回来时面板不用重画
+      else input.checked = !on;
+    });
+    return el("label", { class: `${kind} together-row` }, [el("span", { text: title }), input]);
   }
 
   refreshSettings() {

@@ -21,6 +21,7 @@ import { openOverlay, overlayOpen } from "./overlays.js";
 import { KIND_NAMES, boardLabel, byName, iconButton, swallowLiftClick } from "./ui-common.js";
 import { boardDate, dayStart, recentGroup } from "./library-days.js";
 import { barButton, macIcon } from "./mac-chrome.js";
+import { firstSync, pairState } from "./paired.js";
 import { el, isComposing } from "/inksync/util.js";
 import { reportError } from "/inksync/report.js";
 
@@ -474,7 +475,7 @@ const methods = {
       }
     }
 
-    list.append(el("div", { class: "lib-side-spacer" }));
+    list.append(el("div", { class: "lib-side-spacer" }), el("p", { class: "lib-sync", role: "status", hidden: "" }));
     const trash = row({
       key: "trash",
       label: "回收站",
@@ -488,7 +489,18 @@ const methods = {
     // 整个应用的设置：连接其他设备、权限、存储位置（白板设置面板里是这块白板的快捷入口）
     list.append(row({ key: "settings", label: "设置", iconName: "sliders", onclick: () => this.setNav("settings") }));
 
-    return el("nav", { class: "lib-side", "aria-label": "白板库" }, [top, list]);
+    const side = el("nav", { class: "lib-side", "aria-label": "白板库" }, [top, list]);
+    this.syncFirstSync(side);
+    return side;
+  },
+
+  /** 刚配对，白板正一块一块地过来：边栏里写着到第几块了，来完就没有这一行。 */
+  syncFirstSync(side = this.gallery) {
+    const line = side && side.querySelector(".lib-sync");
+    if (!line) return;
+    const going = firstSync();
+    line.hidden = !going;
+    line.textContent = going ? `正在同步 ${going.seen} / ${going.total}` : "";
   },
 
   /** 触摸设备上文件夹列表的最后一行。不带 data-folder：拖着白板经过时它不是落点。 */
@@ -1043,14 +1055,28 @@ const methods = {
 
   // ------------------------------------------------------------ 一块白板
 
-  /** 连不上 Mac、这台上又没存着内容的白板打不开（``within`` 见 away.js）。 */
+  /**
+   * 现在打不开的白板：连不上 Mac、这台上又没存着内容（``within`` 见 away.js）；或者配对的 Mac 不在，PDF 还没有
+   * 下载（``absent`` 由 iPad 自己的白板库标）。看过的还存着内容，打得开。
+   */
   outOfReach(id) {
-    return !!this.within && !this.within.has(id) && id !== this.currentBoardId;
+    if (id === this.currentBoardId) return false;
+    if (this.within) return !this.within.has(id);
+    const board = (this.boards || []).find((one) => one.id === id);
+    return !!(board && board.absent) && !(this.keptBoards && this.keptBoards.has(id));
   },
 
   /** 标成打不开的样子；点了还是有回应（openBoard 说明要连接 Mac）。 */
   markReach(node, id) {
-    if (this.outOfReach(id)) node.setAttribute("aria-disabled", "true");
+    if (!this.outOfReach(id)) return node;
+    node.setAttribute("aria-disabled", "true");
+    if (!this.within) {
+      node.dataset.absent = "";
+      const mark = el("span", { class: "board-absent", role: "img", "aria-label": "未下载", html: icon("absent", 17, { weight: 1.8 }) });
+      const date = node.querySelector(".board-date");
+      if (date) date.after(mark);
+      else node.querySelector(".lib-cell-name").append(mark); // 列表里跟在名字后面
+    }
     return node;
   },
 
@@ -1249,7 +1275,9 @@ const methods = {
   openBoard(id) {
     closeMenu();
     if (this.outOfReach(id)) {
-      this.message(["无法打开这块白板", "连接 Mac 后才能打开"], "connect", 4000);
+      const { paired, mac } = pairState() || {};
+      if (paired) this.message(`连接 ${mac} 后可下载`, "absent", 4000);
+      else this.message(["无法打开这块白板", "连接 Mac 后才能打开"], "connect", 4000);
       return;
     }
     const current = this.meta && this.meta.id;

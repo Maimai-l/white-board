@@ -136,6 +136,31 @@ ready() { # <名字>：干净的模拟器、装好外壳、空的数据目录
   say "$name $(xcrun simctl getenv "$device" SIMULATOR_RUNTIME_VERSION)，Mac 端是 $(sed -n 's/^__version__ = //p' "$mac/whiteboard/__init__.py")"
 }
 
+pairing() { # 和 Mac 配对，两边同步。用自己的数据和刚装的外壳，和别的步骤互不影响
+  local data=$out/data-$name-pair doc secret first second made board total way
+  xcrun simctl uninstall "$device" $id; xcrun simctl install "$device" "$APP"
+  rm -rf "$data"; start_mac; doc=$(import_pdf)
+  secret=$(curl -sf -X POST "http://127.0.0.1:$port/api/pair/code" | "$python" -c 'import json, sys; print(json.load(sys.stdin)["secret"])')
+  step 自带 "pair http://$host:$port/#pair=$secret" "配对，第一次同步"; read -r first second <<<"$answer"; quit
+  stop_mac
+  step 自带 "pairoff $second $first $doc" "配对的 Mac 不在"; made=$answer; quit
+  start_mac
+  step 自带 "pairback $made 2" "Mac 回来，写的都过去"; quit
+  arrived "$second" 7; arrived "$first" 5; arrived "$made" 2
+  for way in 退出 睡着; do # 开着页面，Mac 走了又回来
+    launch 自带 "pairlive $first"; heard "PAIR ON"
+    if [ $way = 退出 ]; then stop_mac; else kill -STOP "$server"; fi
+    heard "PAIR AWAY"
+    if [ $way = 退出 ]; then start_mac; else kill -CONT "$server"; fi
+    result "开着页面，Mac ${way}又回来"; read -r board total <<<"$answer"; quit
+    arrived "$board" "$total"
+  done
+  step 自带 pairend "移除"; quit
+  [ "$(curl -sf "http://127.0.0.1:$port/api/pair/devices" | tr -d ' ')" = '{"paired":[]}' ] || { say "没过：Mac 上还列着这台 iPad"; exit 1; }
+  stop_mac
+  xcrun simctl uninstall "$device" $id; xcrun simctl install "$device" "$APP"
+}
+
 check() { # <名字>
   ready "$1"
   # 没有 Mac、也没连过：停在找不到 Mac，不去找局域网里别人的
@@ -160,6 +185,7 @@ check() { # <名字>
   paper
   step 自己 "ownfiles $(base64 <"$out/paper.pdf" | tr -d '\n')" "自己的白板库，导入图片和 PDF，选页"; own=$answer; quit
   step 自己 "ownfilesagain $own" "导入的划掉再打开"; quit
+  if [ -f "$mac/whiteboard/pairing.py" ]; then pairing; fi
 
   start_mac
   local doc; doc=$(import_pdf)

@@ -25,6 +25,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 
     /// ``whiteboard-shell://connect?host=<主机名>.local&port=<端口>``：保存地址并连接。
+    /// 带着 ``&pair=<密语>`` 时和它配对（二维码用系统相机打开的网页里点「在白板 App 中打开」）。
     /// ``whiteboard-shell://open?source=<服务名>``：改用这个来源，重新查找。
     func application(
         _ app: UIApplication,
@@ -42,7 +43,11 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
             shell.startIfIdle()
             return false
         }
-        shell.connect(to: mac)
+        if let code = PairCode(url) {
+            shell.pair(code)
+        } else {
+            shell.connect(to: mac)
+        }
         return true
     }
 

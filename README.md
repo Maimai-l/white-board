@@ -146,11 +146,11 @@ In the Mac window, click 连接其他设备 (Connect other devices) on the right
 
 | Part | Content |
 | --- | --- |
-| 已连接 (Connected) | At the top while other devices have the board open; lists them, see [Going to where another device is looking](#going-to-where-another-device-is-looking). |
-| QR code | The board's address. Scan it with the iPad camera to open the board in Safari. It is smaller while devices are connected. |
+| QR code and pairing code | Scan the code with the Whiteboard app on the iPad, or type the digits there, to [pair](#pairing-with-an-ipad). The iPad's own Camera app opens the board in Safari instead. The code changes each time the panel opens, after 5 minutes and after it was used. |
 | Address | For example `your-mac-name.local:8848`; 拷贝 (Copy) next to it copies the full address. |
-| 在 iPad 上安装白板 (Install on iPad) | Switches the QR code to the install page of the [iPad shell](#ipad-shell); 扫码连接白板 (scan to connect) switches back. |
-| 存储描述文件 (Save profile) | Saves the [home screen profile](#home-screen-profile). |
+| 在 iPad 上安装白板 (Install on iPad) | Switches the QR code to the install page of the [iPad shell](#ipad-shell); a second click switches back. |
+
+While devices are connected, the panel lists them first (see [Going to where another device is looking](#going-to-where-another-device-is-looking)), and 添加设备 (Add device) shows the parts above.
 
 - While another device is connected, the 连接其他设备 icon is blue. When a device connects or disconnects, a message such as 「iPad 已连接」 (iPad connected) or 「iPad 已断开」 (iPad disconnected) appears in the window.
 - 连接其他设备 appears only in the Mac window. Clicking outside, pressing Esc, or clicking the button again closes the panel.
@@ -166,9 +166,25 @@ The 连接其他设备 panel in the Mac window and the panel under the connectio
 
 Where each device is looking is kept only in the Mac's memory, never in the board file.
 
+**同步切换白板 (Switch boards together).** A switch in the same panel, on the Mac and on iPads with the Manage boards permission. It is on by default: when one device changes boards, the others follow. When it is off, the iPad and the Mac window each keep their own board, and a new or imported board opens only on the device that made it; devices without the Manage boards permission still follow the Mac window. Turning it on again brings the other devices to the board of the device where it was turned on.
+
+### Pairing with an iPad
+
+A paired iPad keeps every board and stays the same as the Mac by itself. Without the Mac, any board can be opened, written on, created, renamed or deleted on the iPad, and PDFs and pictures can be imported; the two are merged when they are connected again. This needs the [iPad shell](#ipad-shell).
+
+1. On the iPad, tap the connection icon at the top left, then 配对 (Pair) with the Mac's name. The iPad opens the camera and the Mac window shows a QR code by itself; if it does not, click 连接其他设备 in the Mac window.
+2. Point the iPad at the code. Without a camera, type the 6 digits next to it.
+3. The boards appear in the iPad's library, and the sidebar counts them: 正在同步 32 / 240 (Syncing).
+
+- **Both sides changed the same board.** All strokes are kept. When both sides changed the same text box, what was typed on either side is kept.
+- **PDFs.** All of them are downloaded by default, until the iPad has less than 500 MB free. A board that is not downloaded has a cloud mark and opens once the Mac is connected. 自动下载 PDF (Download PDFs automatically) in the library's 设置 (Settings) turns this off.
+- **Permissions.** A paired iPad can do what the Mac window can. 浏览器访问权限 (Browser access) does not apply to it.
+- **Removing.** On the Mac or the iPad, open 设置 (Settings) in the library, click ⋯ next to the device under 已配对设备 (Paired devices) and choose 移除… (Remove). Syncing stops, and both sides keep their boards.
+- An iPad pairs with one Mac; a Mac can pair with several iPads. Exporting on the iPad still needs the Mac.
+
 ### Home screen profile
 
-1. In the Mac window, click 连接其他设备, then 存储描述文件 (Save profile) at the bottom of the panel to save `whiteboard.mobileconfig`. Safari on the iPad can also open `http://your-mac-name.local:8848/profile.mobileconfig` directly.
+1. In the Mac window, open 设置 (Settings) in the library and click 存储描述文件 (Save profile) under 已配对设备 (Paired devices) to save `whiteboard.mobileconfig`. Safari on the iPad can also open `http://your-mac-name.local:8848/profile.mobileconfig` directly.
 2. On the iPad, open the profile, then **Settings** → **Profile Downloaded** → **Install**. The profile is unsigned; confirm the installation.
 3. A **Whiteboard** icon appears on the home screen. It opens the board full screen, without Safari's address bar.
 
@@ -185,12 +201,12 @@ The iPad shell is an optional native app that wraps a `WKWebView`. It carries th
 
 The shell installs through TrollStore, so the iPad must run a version TrollStore supports: iPadOS 14.0 beta 2 through 16.6.1, 16.7 RC, or 17.0. Without TrollStore, use the home screen profile; the features are the same.
 
-1. In the 连接其他设备 panel in the Mac window, click 在 iPad 上安装白板 (Install on iPad). The QR code changes to the install page, `http://your-mac-name.local:8848/ipad`. Scan it with the iPad camera, or open the address in Safari on the iPad.
+1. In the 连接其他设备 panel in the Mac window, click 在 iPad 上安装白板 (Install on iPad), after 添加设备 (Add device) if devices are connected. The QR code changes to the install page, `http://your-mac-name.local:8848/ipad`. Scan it with the iPad camera, or open the address in Safari on the iPad.
 2. In TrollStore's settings, enable URL schemes. Then tap **安装白板外壳** (Install shell).
 3. Open the shell. With one Mac on the network, it connects directly; with several, it lists them. If the router blocks Bonjour, return to the install page and tap **打开外壳** (Open shell).
 
-- **Updates.** After the Mac is updated, if it carries a newer shell, the shell passes the package to TrollStore by itself the next time it is opened. It shows a prompt only if the last automatic update did not install; you can also tap the connection icon at the top left and then 更新 (Update) in the “iPad App” row.
-- **Another Mac.** Use 换一台 Mac… (Switch Mac) in the panel under the connection icon at the top left, or turn on 重新查找 Mac (Find Mac again) under Whiteboard in the iPadOS Settings app. Either way the shell lists what it finds, even a single Mac, so you can confirm the choice.
+- **Updates.** After the Mac is updated, if it carries a newer shell, the shell passes the package to TrollStore by itself the next time it is opened. It shows a prompt only if the last automatic update did not install; you can also tap 更新 (Update) in the library's 设置 (Settings), or in the panel under the connection icon while the iPad is not paired.
+- **Another Mac.** Remove the paired Mac first, if there is one. Then use 换一台 Mac… (Switch Mac) in the panel under the connection icon at the top left, or turn on 重新查找 Mac (Find Mac again) under Whiteboard in the iPadOS Settings app. Either way the shell lists what it finds, even a single Mac, so you can confirm the choice.
 - **Discovery.** The Mac registers `_whiteboard._tcp` through the system mDNS responder. `--no-bonjour` turns this off; the install page is then the only way in.
 - **Exports.** The shell receives exported files as downloads and opens the system share sheet, so they can be saved to Files or sent.
 
@@ -213,7 +229,7 @@ The interface follows the system controls and the system blue accent. The chrome
 
 **iPad and other touch devices**
 
-- **Top left:** the back button 白板库 (Library), the board name and the connection icon, in one bar. Without the Manage boards permission there is no back button. The icon is blue while connected to the Mac and gray otherwise; tapping it lists the page the Mac and the other devices are on, with 前往 (Go) to jump there, see [Going to where another device is looking](#going-to-where-another-device-is-looking). While not connected, the Mac's row has 重试 (Retry). The iPad shell also has 换一台 Mac… (Switch Mac) and the shell's update. Three quick taps open the diagnostics panel. There are no buttons at the top right.
+- **Top left:** the back button 白板库 (Library), the board name and the connection icon, in one bar. Without the Manage boards permission there is no back button. The icon is blue while connected to the Mac and gray otherwise; tapping it lists the page the Mac and the other devices are on, with 前往 (Go) to jump there, see [Going to where another device is looking](#going-to-where-another-device-is-looking). While not connected, the Mac's row has 重试 (Retry). In the iPad shell, the panel also has 配对 (Pair), 换一台 Mac… (Switch Mac) and the shell's update while it is not paired; once paired, it shows the time of the last sync while the Mac is away. Three quick taps open the diagnostics panel. There are no buttons at the top right.
 - **Toolbar:** the tool picker on the iPad, the classic toolbar on other touch devices. Touch devices have no zoom control; pinch to zoom.
 - The tool picker floats above everything else and docks to any edge or corner, 20 points from the edge of the screen. Where it covers the bar at the top left, taps go to the picker. The bar never moves or changes size because of the picker.
 - While a picker panel (size, color or “⋯”) is open, a finger tap on the board only closes the panel, without drawing or panning; the Pencil still writes.
@@ -467,7 +483,7 @@ In the Mac window and in desktop browsers, clicking 白板设置 (Board settings
 | --- | --- | --- |
 | 背景 (Background) | 空白, 方格, 横线, 点阵 (blank, grid, lines, dots) | Devices with the Board settings permission; on document boards it is called 空白页的背景 (background of blank pages), and the pattern shows only on added blank pages |
 | 这台 Mac (This Mac; 这台设备, this device, in a desktop browser) | The 文字工具 (Text tool) switch and, on document boards, the 页码滑条 (page scrubber) switch; they apply to this device only | The Mac window and desktop browsers |
-| 其他设备可以 (Other devices can) | Switches for other devices' permissions: 管理白板, 设置白板, 清空白板, 导出白板; see [Permissions for other devices](#permissions-for-other-devices) | The Mac window |
+| 浏览器访问权限 (Browser access) | Switches for other devices' permissions: 管理白板, 设置白板, 清空白板, 导出白板; see [Permissions for other devices](#permissions-for-other-devices) | The Mac window |
 | 存储位置 (Storage) | The storage directory, with 更改… (Change) and 在访达中显示 (Show in Finder) | The Mac window |
 | 首页 (Home) | Whether other devices open the whiteboard or an app; see [docs/embed.md](docs/embed.md) | The Mac window, when apps are installed |
 
@@ -475,7 +491,7 @@ At the bottom of the panel, 清空白板… (Clear board; needs the Clear board 
 
 ### Settings in the library
 
-设置 (Settings) at the bottom of the library's sidebar shows the app's settings on one page, without opening a board. In the Mac window: 连接其他设备 (Connect other devices: the QR code, the address with 拷贝 (Copy), the connected devices and the links to install the iPad shell and save the profile), 其他设备可以 (Other devices can), 存储位置 (Storage), 反馈 (Feedback; see [Submitting feedback and copying the log](#submitting-feedback-and-copying-the-log)) and, when apps are installed, 首页 (Home). On other devices the page shows the connection: the Mac's address and, in the iPad shell, 换一台 Mac (Switch Mac). The board settings panel keeps the same switches for quick changes.
+设置 (Settings) at the bottom of the library's sidebar shows the app's settings on one page, without opening a board. In the Mac window: 已配对设备 (Paired devices: rename, remove, and the links to add a device, install the iPad shell and save the profile), 浏览器访问权限 (Browser access), 存储位置 (Storage), 反馈 (Feedback; see [Submitting feedback and copying the log](#submitting-feedback-and-copying-the-log)) and, when apps are installed, 首页 (Home). On other devices the page shows the connection: the Mac's address. The iPad shell has 已配对设备 (Paired devices); once paired, also PDF (automatic download, space used) and iPad App (version, update), and otherwise 换一台 Mac (Switch Mac). The board settings panel keeps the same switches for quick changes.
 
 ### Board kinds
 
@@ -640,7 +656,7 @@ The export dialog (see [Export](#export)) uses the board's pages: the original p
 
 ## Permissions for other devices
 
-Any device that opens the address can write. Every other action must be granted on the Mac in board settings (白板设置), one permission at a time. None is granted by default.
+Any device that opens the address can write. Every other action must be granted on the Mac in board settings (白板设置), one permission at a time. None is granted by default. A [paired](#pairing-with-an-ipad) iPad has all of them.
 
 | Permission | Allows | Enforced at |
 | --- | --- | --- |

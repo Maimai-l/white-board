@@ -107,7 +107,8 @@ STEADY = r"""() => {
       .replace(/((?:\d{1,3}\.){3}\d{1,3}|\.local|localhost):\d{4,5}/g, '$1:8848')
       .replace(/(\d{4}年)?\d{1,2}月\d{1,2}日/g, '12月20日')
       .replace(/\b\d{4}-\d{2}-\d{2}\b/g, '2026-12-20')
-      .replace(/\b\d{1,2}:\d{2}\b/g, '12:34');
+      .replace(/\b\d{1,2}:\d{2}\b/g, '12:34')
+      .replace(/^\d{3} \d{3}$/, '123 456');  // 配对码每次不同
     if (steady !== text) { was.push({ node, back: () => { node.data = text; } }); node.data = steady; }
   }
   for (const code of document.querySelectorAll('img[src*="/api/qr"]')) {

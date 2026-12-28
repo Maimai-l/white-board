@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Callable, FrozenSet, Optional
 
 from aiohttp import web
@@ -77,7 +78,9 @@ def require_paired(request: web.Request) -> str:
     """只给配对过的设备，返回它的编号。"""
     device = paired(request)
     if device is None:
-        raise web.HTTPUnauthorized(text="这台设备没有配对")
+        # 说明是哪个白板库：iPad 只有在配对的那个这么回答时，才当成在 Mac 上移除了
+        library = request.app[HUB_KEY].shared.id()
+        raise web.HTTPUnauthorized(text=json.dumps({"library": library}), content_type="application/json")
     return device
 
 

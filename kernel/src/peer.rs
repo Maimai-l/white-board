@@ -111,10 +111,12 @@ pub struct Round {
     pub done: usize,
     /// 收下了几个原件和图片
     pub files: usize,
-    /// 还缺几个。Mac 上也没有的不算
+    /// 还缺几个，Mac 上暂时也没有的也算。只同步白板的那种轮也数：外壳照它接着去要
     pub left: usize,
     /// 没同步成的和原因，下一轮再试
     pub failed: BTreeMap<Box<str>, String>,
+    /// 其中自己这边写了、它还没有的：页面先别换到它那边，不然刚写的看不到
+    pub held: Vec<Box<str>>,
 }
 
 /// 它的一份文件：头一行是说明，后面是 .wbz。
@@ -274,10 +276,19 @@ impl Peer {
                 Ok(done) => round.done += usize::from(done),
                 Err(Trouble::Board(why)) => {
                     eprintln!("Peer::sync：白板 {id} 没有同步成：{why}");
+                    // 记录读不出来的，当成它没有
+                    let there = self.note(&id).ok().and_then(|note| Have::parse(&note.have)).unwrap_or_default();
+                    if own.kernel.haves().get(&id).is_some_and(|here| !there.includes(here)) {
+                        round.held.push(id.clone());
+                    }
                     round.failed.insert(id, why);
                 }
                 Err(Trouble::Offline(Offline(why))) => return Err(why),
             }
+        }
+        for id in self.known()? {
+            // 记录读不出来的，上面已经算没有同步成
+            round.left += self.note(&id).map_or(0, |note| note.wants.len());
         }
         Ok(round)
     }
@@ -296,7 +307,10 @@ impl Peer {
                 }
                 match self.fetch(own.docs, &name, ask) {
                     // 它可能只是暂时没有（外置盘没接上、从备份里还没放回来）：留着，以后再问
-                    Ok(Got::NotThere) => continue,
+                    Ok(Got::NotThere) => {
+                        round.left += 1;
+                        continue;
+                    }
                     Ok(got) => round.files += usize::from(got == Got::New),
                     Err(Trouble::Offline(Offline(why))) => return Err(why),
                     Err(Trouble::Board(why)) => {

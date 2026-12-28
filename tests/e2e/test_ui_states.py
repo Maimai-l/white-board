@@ -166,7 +166,7 @@ def test_mac_library_states(browser, make_server, size_name):
     problems += check(page, f"{size_name}-library-rename")
     page.keyboard.press("Escape")
     page.click('.lib-side .lib-nav:has(.lib-nav-label:text-is("设置"))')
-    page.wait_for_function("() => document.querySelector('.lib-settings .connect-qr')?.naturalWidth > 0")
+    page.wait_for_selector(".lib-settings .pair-links")
     problems += check(page, f"{size_name}-library-settings")
     page.click('.lib-side .lib-nav:has(.lib-nav-label:text-is("最近"))')
 

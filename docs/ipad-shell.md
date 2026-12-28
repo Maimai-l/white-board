@@ -89,7 +89,7 @@ There are two ways to switch to another Mac:
 | Entry point | Behavior |
 |---|---|
 | iOS Settings app, shell page, switch “重新查找 Mac” (Find Mac again) | On the next launch or return to the foreground, the shell forgets the saved address, resets the switch and starts Bonjour discovery. |
-| Board page, panel under the connection icon at the top left, “换一台 Mac…” (Switch Mac); also under “连接” (Connection) in the library's settings | The page sends `rediscover` to the shell (section 5.2). |
+| Board page, panel under the connection icon at the top left, “换一台 Mac…” (Switch Mac); also under “连接” (Connection) in the library's settings. A paired iPad does not have it; remove the pairing first | The page sends `rediscover` to the shell (section 5.2). |
 
 When the user asks to switch, the shell lists the Macs found even if there is only one, so that it does not reconnect to the same Mac automatically. While the board page is still loaded, the status page has a “取消” (Cancel) button the whole time, while searching, in the list and when nothing is found; it returns to the board.
 
@@ -284,6 +284,8 @@ The page sends messages with `window.webkit.messageHandlers.whiteboard.postMessa
 |---|---|---|
 | `{"type": "hello", "bridge": [min, max]}` | On page startup (`connectShell` in `shell.js`) | Replies with the handshake result. |
 | `{"type": "rediscover"}` | The user taps “换一台 Mac” (Switch Mac) in the connection status panel | Searches again and lists the Macs on the network (section 4.1). No reply. |
+| `{"type": "pair"}` | The user taps “配对” (Pair) | Opens the camera to scan the code and asks the Mac to show it (section 13.10). No reply. |
+| `{"type": "pairSync"}` / `{"type": "pairRemove"}` / `{"type": "pairDownloads", "on": true}` | The user taps “重试” (Retry), removes the pairing, or switches “自动下载 PDF” (Download PDFs automatically) | Syncs at once; forgets the pairing and tells the Mac; remembers whether to download. The result is in `window.whiteboardApp` (section 13.10). |
 | `{"type": "scribbleOff"}` / `{"type": "scribbleOn"}` | `scribbleOff` when the page loads and when text editing ends; `scribbleOn` when a text box starts being edited | Turns Scribble off or on by removing or re-adding the `UIIndirectScribbleInteraction` that WebKit attaches to WKContentView. Writing with the Pencil then no longer brings up Scribble's 字 palette in the bottom-left corner, while handwriting into a text box being edited still works. Older shells ignore these. No reply. |
 | `{"type": "socket", "id", "act": "open" / "send" / "close", "text"}` | When the page carried by the shell connects to the Mac (section 13.2) | Connects for the page and reports with `whiteboardApp.socket(id, "open" / "message" / "close", text)`. Accepted only from a `wbapp:` page. |
 | `{"type": "keep", "text", "whole", "aside"}` | When the outbox changes (section 13.3) | Appends to the file; with `whole` replaces it, with `aside` keeps the old one under another name. If writing fails, calls `whiteboardApp.keepFailed(reason)`. Accepted only from a `wbapp:` page. |
@@ -345,7 +347,7 @@ Rules:
 - While the shell is `active`, Safari's `pointerType === "pen"` events on `#stage` do not draw. They still update the palm rejection timer, provide the reference for the coordinate deviation (section 7.4), and drive the fallback for 0.9.43 shells (section 12, Q2). Finger and mouse events are unchanged.
 - On `down`, the page checks the point with `document.elementFromPoint`. If the element is not inside `#stage`, the whole stroke is ignored and the control handles its own click events. The Pencil can therefore tap toolbar and tool picker buttons.
 - Predicted samples are drawn on the live layer only. They are never stored in the stroke or sent to other devices.
-- In the shell the page is treated as an iPad: the tool picker is shown, and the panel under the connection icon at the top left also has “换一台 Mac…” (Switch Mac), which needs no permission. The “白板设置” (Board settings) button appears only with the settings permission, as in a browser.
+- In the shell the page is treated as an iPad: the tool picker is shown, and while it is not paired, the panel under the connection icon at the top left also has “配对” (Pair) and “换一台 Mac…” (Switch Mac), which need no permission. The “白板设置” (Board settings) button appears only with the settings permission, as in a browser.
 
 ### 7.2 Pressure
 
@@ -738,22 +740,34 @@ Every page of a document board that was opened on this iPad is sharp without the
 ### 13.7 Limits
 
 - There is one store for each Mac, by host name. If the Mac is renamed, undelivered operations are sent when it is connected under the old name again.
-- A board that was never opened on this iPad cannot be opened without the Mac.
-- Creating, renaming, deleting, importing and exporting need the Mac.
+- While not paired, a board that was never opened on this iPad cannot be opened without the Mac, and creating, renaming, deleting and importing need the Mac. Section 13.10 describes pairing.
+- Exporting needs the Mac.
 
 ### 13.8 Checks
 
 `tests/e2e/test_ipad_away.py` checks the page's half with a fake shell. `tools/ipad_offline/check.sh` checks the real scheme handler, connection, file and move in the iOS simulator. The debug build has two switches for this only: the launch argument `-shell_no_browse YES` does not look for Macs on the local network, and the environment variable `WB_JS` runs a script after the page opens. Two more environment variables are for the move: `WB_STOP_MOVE` ends the app after a step, and `WB_SLOW_MOVE` makes a step return late.
 
-### 13.9 The iPad's own library (not open yet)
+### 13.9 The iPad's own library
 
-With the launch argument `-shell_own_boards YES` the shell opens a library kept on this iPad and does not look for a Mac. The page is the same one, at `wbapp://this-ipad/`. `OwnLibrary.swift` hands its messages and requests to the sync kernel (`kernel/src/host.rs`), which answers in the same words as the Mac app (docs/protocol.md).
+On a paired iPad (section 13.10), the library kept on this iPad answers the page while the Mac is away. With the launch argument `-shell_own_boards YES` the shell uses only that library and does not look for a Mac; this is for checks, and an iPad without a Mac has no way in yet. The page is the same one, at `wbapp://this-ipad/`. `OwnLibrary.swift` hands its messages and requests to the sync kernel (`kernel/src/host.rs`), which answers in the same words as the Mac app (docs/protocol.md).
 
 - Boards are in `Application Support/Boards`, which the system does not clear. Accepted changes are on disk within a second, and at once when the app goes to the background.
 - Boards can be created, renamed, filed, ordered, duplicated, moved to the trash and restored. Sketches, embedded apps and export are missing; they are left out of the permissions in the index page, so the page does not show them.
 - PDFs and pictures can be imported (with a choice of pages), and pictures can be placed on a board. The kernel does not know these files: the shell counts and measures the pages and draws them for the page (`OwnFiles.swift`, `PageDrawing.swift`). Originals are in `Boards/docs`, named as in the Mac's storage folder. Files waiting for a choice of pages are in `Boards/incoming` and are dropped after an hour or when the app starts again. A PDF with a password cannot be opened.
 - Kernel addresses that start with `own/` are for the shell only: of the page's requests, only those that start with `/api/` are passed on.
 - `ipad/kernel.sh` compiles the kernel when the shell is built. It needs `rustup`.
+
+### 13.10 Pairing and sync
+
+docs/protocol.md, "Pairing and sync", has the interface and the rules for merging. In the shell, `PairLink.swift` decides when to sync and which side the page talks to, `Paired.swift` has the code, the stored key and the pace, and `PairRequest.swift` and `PairViewController.swift` scan the code or take the digits.
+
+- **The code** is `http://<host>:<port>/#pair=<key>`. The Whiteboard app pairs with it. The system camera opens the page, which removes everything after `#` from the address at once and, on an iPad, offers 在白板 App 中打开 (Open in the Whiteboard app): `whiteboard-shell://connect?host=…&port=…&pair=…`.
+- **The page talks to one side.** Its address never changes; the shell sends each connection and request to the Mac or to the iPad's own library. When the page wants to connect, the shell first syncs for at most 1.5 seconds. If that finishes, the page gets the Mac; if not, or if the Mac is away, it gets the iPad's own library.
+- **Pace.** While connected to the Mac: about 1.5 seconds after the pen stops, every 10 seconds at most during long writing, and every 15 seconds when idle. While the Mac is away, the shell asks after 5, 10, 20 and then every 30 seconds, and at once when the app comes to the front, the network changes or the Mac is found. After a successful sync and about 2 seconds without writing, the page goes back to the Mac. It stays while a board holds ink that the Mac could not take (its disk is full, or it cannot read all of that board); the panel then says how many boards could not be synced. If the user changed boards or wrote on the iPad while the Mac was away, the Mac follows the iPad's board when the page goes back; this is saved and still holds after the app is closed and opened again.
+- **PDFs** are downloaded one by one after the boards, and stop when less than 500 MB is free.
+- **What the page is told** is in `window.whiteboardApp`: `own` (there is no Mac, only the iPad's library) and `paired` (`null` when not paired; otherwise `name`, `here`, `synced`, `seen`, `total`, `left`, `full`, `downloads` and `held`). The shell calls `changed()` after a change and `pairedNow()` right after pairing. Shells without `paired` are older, and the page does not offer pairing there.
+- The key and the boards travel unencrypted on the local network, as with the web page. Do not use this on a network you do not trust.
+- The steps of `tools/ipad_offline/check.sh` that start with `pair` check this in the simulator: pairing, writing offline, changes on both sides, going back to the Mac, and removing.
 
 ## 14. Phase 1 implementation map
 

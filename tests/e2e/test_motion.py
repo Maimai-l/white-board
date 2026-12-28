@@ -105,7 +105,7 @@ def test_every_control_in_the_mac_window_answers_the_pointer(browser, server):
     mac.keyboard.press("Escape")
 
     mac.click("#status")
-    mac.wait_for_selector(".panel-connect")
+    mac.wait_for_selector(".panel-connect .pair-digits:not(:empty)")  # 配对码到了面板重画一次，之后再量
     dead += [f"连接其他设备 {d}" for d in dead_controls(mac, ".panel-connect", 400)]
     mac.keyboard.press("Escape")
 

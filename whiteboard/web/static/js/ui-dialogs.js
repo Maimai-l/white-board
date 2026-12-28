@@ -46,7 +46,7 @@ export function installDialogs(proto) {
 const methods = {
   /**
    * 问一句再动手。``question`` 说要做的事（不用问号，docs/ui-text.md），``verb`` 是
-   * 确认按钮上的动词，``note`` 是可选的第二句。图标只是陪衬，Mac 上不画（原型的确认框只有字）。
+   * 确认按钮上的动词，``note`` 是可选的说明，一句或者几句（各占一行）。图标只是陪衬，Mac 上不画（原型的确认框只有字）。
    */
   confirm(iconName, question, onYes, { verb = "确定", note = "" } = {}) {
     let close = null;
@@ -54,7 +54,7 @@ const methods = {
     const dialog = el("div", { class: "dialog ask", role: "alertdialog", "aria-label": question }, [
       this.touchDevice ? el("div", { class: "ask-icon", html: icon(iconName, 28) }) : null,
       el("p", { class: "ask-text", text: question }),
-      note ? el("p", { class: "ask-note", text: note }) : null,
+      note ? el("p", { class: "ask-note" }, [note].flat().map((line) => el("span", { text: line }))) : null,
       // 和 macOS 的提醒框一样用文字按钮：取消在左，要动手的那个在右、红色
       el("div", { class: "ask-actions" }, [
         textButton("取消", () => close()),

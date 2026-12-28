@@ -43,6 +43,14 @@ def open_devices(mac):
     return mac.locator(".panel-connect")
 
 
+def open_devices_list(mac):
+    """有设备连着时点开：先是名单。"""
+    mac.click("#status")
+    mac.wait_for_selector(".panel-connect .device-row")
+    mac.wait_for_function(QUIET)
+    return mac.locator(".panel-connect")
+
+
 def pixel(page, x, y):
     return shot(page, (x, y, x + 1, y + 1)).getpixel((0, 0))
 
@@ -181,7 +189,7 @@ def test_board_settings_are_grouped_in_cards_with_small_switches(browser, server
     panel = open_settings(mac)
     p = panel.bounding_box()
     ground = pixel(mac, round(p["x"] + 4), round(p["y"] + 20))
-    for title, rows in (("这台 Mac", 1), ("其他设备可以", 4), ("存储位置", 2)):
+    for title, rows in (("这台 Mac", 1), ("浏览器访问权限", 4), ("存储位置", 2)):
         section = panel.locator(f'section:has(> .group-title:text-is("{title}"))')
         heading = section.locator(".group-title").bounding_box()
         card = section.locator(":scope > :not(.group-title)").bounding_box()
@@ -245,38 +253,40 @@ def test_the_home_choice_is_a_named_row_in_its_own_card(browser, server):
 
 
 def test_the_devices_panel_leads_with_the_connected_devices(browser, server):
-    """没有设备连着：标题、说明和大二维码。连上一台：先是「已连接」和设备名单，二维码缩小放到下面。"""
+    """没有设备连着：二维码在左，怎么扫和配对码在右。连上一台：设备名单，底下「添加设备」，点了又是二维码。
+    二维码已经亮着时有设备连上来，不换掉它。"""
     mac = native_mac(browser, server.port)
     panel = open_devices(mac)
-    big = box(mac, ".connect-qr")
-    assert round(big["width"]) == 148
+    qr, how = box(mac, ".connect-qr"), box(mac, ".pair-how")
+    assert (round(qr["width"]), round(qr["height"])) == (104, 104)
+    assert abs(how["x"] - qr["x"] - qr["width"] - 14) < 1 and abs(middle_y(how) - middle_y(qr)) < 1
     text = panel.inner_text()
     assert "连接其他设备" in text and "已连接" not in text and "没有连接的设备" not in text
     title = panel.locator(':text-is("连接其他设备")').bounding_box()
     p = panel.bounding_box()
-    assert abs(title["x"] - p["x"] - 14) < 1  # 靠左，和下面的地址对齐
-    assert abs((big["x"] + big["width"] / 2) - (p["x"] + p["width"] / 2)) < 1
+    assert abs(title["x"] - p["x"] - 14) < 1  # 靠左，和下面的二维码、地址对齐
+    assert abs(qr["x"] - title["x"]) < 1
 
     ipad = remote_ipad(browser, server.port)
     mac.bring_to_front()
+    mac.wait_for_selector('.notice:has-text("iPad 已连接")')
+    assert panel.locator(".connect-qr").count() == 1
+    mac.keyboard.press("Escape")
+    panel = open_devices_list(mac)
     row = panel.locator(".device-row")
-    row.wait_for()
-    mac.wait_for_function("() => document.querySelector('.connect-qr')?.naturalWidth > 0")
-    small, listed = box(mac, ".connect-qr"), row.bounding_box()
-    assert round(small["width"]) == 96
-    assert listed["y"] + listed["height"] <= small["y"]
-    assert round(listed["height"]) == 44
     text = panel.inner_text()
     assert "已连接" in text and "连接其他设备" not in text
-    # 说明分两行，在二维码右边
-    note = panel.locator(".panel-note").bounding_box()
-    assert note["x"] >= small["x"] + small["width"] and note["height"] > 28
-    assert abs(middle_y(note) - middle_y(small)) < 1
-
-    ipad.close()
-    row.wait_for(state="detached")
+    assert panel.locator(".connect-qr").count() == 0
+    listed, add = row.bounding_box(), panel.locator(".connect-add").bounding_box()
+    assert round(listed["height"]) == 44 and listed["y"] + listed["height"] <= add["y"]
+    panel.locator(".connect-add").click()
     mac.wait_for_function("() => document.querySelector('.connect-qr')?.naturalWidth > 0")
-    assert round(box(mac, ".connect-qr")["width"]) == 148
+    mac.keyboard.press("Escape")
+
+    panel = open_devices_list(mac)
+    ipad.close()
+    panel.locator(".device-row").wait_for(state="detached")
+    mac.wait_for_function("() => document.querySelector('.connect-qr')?.naturalWidth > 0")
 
 
 def test_the_page_a_device_is_on_sits_under_its_name(browser, server):
@@ -286,7 +296,7 @@ def test_the_page_a_device_is_on_sits_under_its_name(browser, server):
     wait_doc(mac, first)
     remote_ipad(browser, server.port)
     mac.bring_to_front()
-    panel = open_devices(mac)
+    panel = open_devices_list(mac)
     place = panel.locator('.device-place:has-text("第 1 页")')
     place.wait_for()
     name = panel.locator(".device-name").bounding_box()
@@ -358,8 +368,8 @@ def test_the_install_code_stays_when_a_device_connects(browser, server):
     panel.locator('button:has-text("在 iPad 上安装白板")').click()
     remote_ipad(browser, server.port)
     mac.bring_to_front()
-    panel.locator(".device-row").wait_for()
-    assert re.sub(r"\s+", " ", panel.locator(".panel-note").inner_text()) == "用 iPad 相机扫码 安装白板"
+    mac.wait_for_selector('.notice:has-text("iPad 已连接")')
+    assert re.sub(r"\s+", " ", panel.locator(".pair-how").inner_text()) == "使用 iPad 相机扫码"
     assert panel.locator(".connect-qr").get_attribute("src").endswith("%2Fipad")
     panel.locator('button:has-text("扫码连接白板")').wait_for()
 
@@ -407,5 +417,5 @@ def test_the_ipad_panels_keep_their_own_look(browser, server):
     ipad.wait_for_selector(".panel-status")
     ipad.wait_for_function(QUIET)
     corner, panel = box(ipad, "#topleft"), box(ipad, ".panel-status")
-    assert round(panel["width"]) == 216  # 设计稿（036）的最小宽度，内容长才更宽
+    assert round(panel["width"]) == 264  # 配对的设计稿（032）里的宽度，内容长才更宽
     assert abs(panel["x"] - corner["x"]) < 1

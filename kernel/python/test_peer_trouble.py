@@ -11,7 +11,7 @@ import pytest
 from test_peer import ROUNDS, SEED, Link, Mac, Pad, pdf, pen, picture, play, png, same, text
 from whiteboard_kernel import Peer
 
-from whiteboard import models
+from whiteboard import models, peersync
 
 
 def words(shown, board, name="t"):
@@ -239,12 +239,34 @@ def test_a_damaged_board_edited_anyway_on_the_mac_deletes_nothing_here(tmp_path,
         else:
             path.write_bytes(zlib.compress(zlib.decompress(path.read_bytes()).replace(b'"id": "a"', b'"id": "?"')))
         assert (await core.load(board)).locked
-        assert "读不全" in (await link.sync())["failed"][board]
+        found = await link.sync()
+        assert "读不全" in found["failed"][board] and found["held"] == []
+        pad.do(board, {"op": "add", "strokes": [pen("d")]})
+        assert (await link.sync())["held"] == [board]  # 这里写的 Mac 还没有：先别让页面换过去
         assert await core.unlock(board)
         await mac.do(board, {"op": "add", "strokes": [pen("c")]})
         await link.settle()
-        assert ids(pad.shown(), board) == {"a", "b", "c"}
+        assert ids(pad.shown(), board) == {"a", "b", "c", "d"}
         same(await mac.shown(), pad.shown())
+
+    play(tmp_path, scenario)
+
+
+def test_a_new_board_the_mac_cannot_save_is_held(tmp_path, monkeypatch):
+    async def scenario(mac, pad, link):
+        await link.settle()
+        pad.say({"t": "newboard", "kind": "board"})
+        board = next(one["board"]["id"] for one in pad.heard if one["t"] == "switch")
+        with monkeypatch.context() as patch:
+
+            async def full(*_a, **_k):
+                raise peersync.Refused(507, "存不下")
+
+            patch.setattr(peersync, "create", full)
+            found = await link.sync()
+            assert found["held"] == [board] and board in found["failed"]
+        await link.settle()
+        assert board in await mac.shown()
 
     play(tmp_path, scenario)
 
@@ -259,7 +281,7 @@ def test_a_missing_picture_does_not_stop_the_board(tmp_path):
         where = mac.hub.store.pictures.path(src)
         kept = where.read_bytes()
         where.unlink()
-        await link.settle()
+        await link.settle(left=1)
         pad.do(board, {"op": "update", "strokes": [picture("p", src, 30)]}, {"op": "add", "strokes": [pen("z")]})
         assert (await link.sync())["failed"] == {}
         same(await mac.shown(), pad.shown())

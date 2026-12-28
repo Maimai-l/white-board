@@ -260,15 +260,6 @@ a.lib-btn { text-decoration: none; }
 .bg-lines { background-image: linear-gradient(var(--paper-line) 1px, transparent 1px); background-size: 100% 9px; }
 .bg-dots { background-image: radial-gradient(#b9bdc9 1px, transparent 1.4px); background-size: 9px 9px; }
 
-.connect-qr {
-  width: 156px;
-  height: 156px;
-  padding: 8px;
-  box-sizing: content-box;
-  border-radius: 12px;
-  background: #ffffff;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, .08);
-}
 .device-row { display: flex; align-items: center; gap: 10px; min-height: 40px; font-size: 13px; }
 .device-icon { display: flex; flex: none; color: var(--on-surface-variant); }
 .device-text { display: flex; flex: 1; flex-direction: column; gap: 1px; min-width: 0; }
@@ -293,12 +284,13 @@ a.lib-btn { text-decoration: none; }
   backdrop-filter: none;
   box-shadow: var(--shadow-panel);
 }
-.panel-status { width: max-content; min-width: 216px; max-width: min(320px, calc(100vw - 40px)); padding: 4px 0; }
+.panel-status { width: max-content; min-width: 264px; max-width: min(320px, calc(100vw - 40px)); padding: 4px 0; }
 /* 写成 .panel.panel-more：白板设置里的「所有设置…」也叫 panel-more */
 .panel.panel-more { width: 304px; padding: 0; }
 
+#ui .pair-start { display: block; min-height: 52px; line-height: 52px; padding-top: 0; padding-bottom: 0; font-size: 16px; color: var(--link); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 一行：名字，下面一行小字，右边一个蓝字的动作 */
-.pair-row { display: flex; align-items: center; min-height: 44px; padding: 5px 16px; font-size: 16px; color: var(--on-surface); }
+.pair-row { display: flex; align-items: center; min-height: 54px; padding: 0 16px; font-size: 16px; color: var(--on-surface); }
 .pair-text { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
 .pair-row .device-place { font-size: 13px; color: var(--label-2); }
 .pair-go {
@@ -351,7 +343,7 @@ a.lib-btn { text-decoration: none; }
 .more .bg-opt { font-size: 13px; }
 .more .bg-swatch { width: 60px; height: 44px; border: 0; box-shadow: 0 0 0 1px var(--outline); }
 .more .bg-opt.active .bg-swatch { box-shadow: 0 0 0 2px var(--primary); }
-.more input[type="checkbox"] {
+:is(.more, .set-row) input[type="checkbox"] {
   -webkit-appearance: none;
   appearance: none;
   position: relative;
@@ -363,7 +355,7 @@ a.lib-btn { text-decoration: none; }
   background: rgba(120, 120, 128, .2);
   transition: background-color var(--motion);
 }
-.more input[type="checkbox"]::after {
+:is(.more, .set-row) input[type="checkbox"]::after {
   content: "";
   position: absolute;
   left: 2px;
@@ -375,8 +367,8 @@ a.lib-btn { text-decoration: none; }
   box-shadow: 0 2px 5px rgba(0, 0, 0, .22);
   transition: transform var(--motion);
 }
-.more input[type="checkbox"]:checked { background: #34c759; }
-.more input[type="checkbox"]:checked::after { transform: translateX(18px); }
+:is(.more, .set-row) input[type="checkbox"]:checked { background: #34c759; }
+:is(.more, .set-row) input[type="checkbox"]:checked::after { transform: translateX(18px); }
 
 /* 颜色与粗细：一行颜色，一行粗细，宽 252 */
 .popover { width: 252px; padding: 14px; gap: 14px; border-radius: var(--radius-l); box-shadow: var(--shadow-2); }

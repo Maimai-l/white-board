@@ -20,11 +20,11 @@ export function inShell() {
 }
 
 /** 给外壳发一条命令（目前只有「换一台 Mac」）。不在外壳里就什么都不做。 */
-export function shellCommand(type) {
+export function shellCommand(type, more = {}) {
   const handler = shellHandler();
   if (!handler) return false;
   try {
-    handler.postMessage({ type });
+    handler.postMessage({ ...more, type });
   } catch (err) {
     console.warn(`shellCommand 发不给外壳：${type}`, err);
     return false;

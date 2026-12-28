@@ -8,6 +8,7 @@
 // （pad.js 的 staysHere）；不然这一会儿落的笔就写到另一块上去了。
 
 import { boardView } from "./boards.js";
+import { appHost } from "/inksync/app-host.js";
 import { reportError } from "/inksync/report.js";
 
 const PERMS = "whiteboard.mac.perms";
@@ -16,6 +17,8 @@ const LIST = "library"; // 在 inksync 的缓存库里：{boards, folders}，和
 const PICKED = "whiteboard.mac.picked";
 // 刚断开、刚打开页面时先等一下再变灰：多半一两秒就连上了
 const SETTLE_MS = 1000;
+// 配对了的先等 App 和 Mac 同步，再连上哪一边（ipad/Whiteboard/PairLink.swift 的 patience、knock）
+const PAIRED_SETTLE_MS = 4000;
 // 请 Mac 换白板，等这么久没换就不等了，显示 Mac 上那块
 const STAY_MS = 8000;
 
@@ -85,13 +88,16 @@ export class Away {
       this.asked = null;
     }
     if (connected) this.back();
-    else this.timer = setTimeout(() => this.dim(), SETTLE_MS);
+    else this.timer = setTimeout(() => this.dim(), appHost().paired ? PAIRED_SETTLE_MS : SETTLE_MS);
   }
 
   /** 连上了：都打得开。权限可能改过，问一次。 */
   back() {
     this.within(null);
     this.askPerms();
+    this.app.cache.boardIds().then((ids) => {
+      this.app.ui.keptBoards = new Set(ids);
+    });
   }
 
   async dim() {

@@ -1,6 +1,6 @@
 // check.sh 在 iPad 模拟器的外壳里跑的每一步：step 是哪一步，返回的话打到标准输出。
 // 页面打开之后由外壳（调试构建的 ShellCheck.swift）调用。
-const [name, a, b] = step.split(" ");
+const [name, a, b, c] = step.split(" ");
 const started = performance.timeOrigin;
 
 const until = async (what, check, limit = 15000) => {
@@ -52,7 +52,8 @@ if (name === "service") {
 
 async function write(n, x) {
   const before = count();
-  for (let i = 0; i < n; i += 1) await stroke(x, 120 + (i % 20) * 28);
+  // 从 200 起：顶上的消息条最多到 150，笔落在上面是点它
+  for (let i = 0; i < n; i += 1) await stroke(x, 200 + (i % 20) * 28);
   await until(`写上 ${n} 笔`, () => count() === before + n);
 }
 const say = (text) => webkit.messageHandlers.whiteboard.postMessage({ type: "say", text });
@@ -95,6 +96,8 @@ const gist = (img) => {
   return Array.from({ length: 48 * 68 }, (_, i) => Math.round((data[i * 4] + data[i * 4 + 1] + data[i * 4 + 2]) / 3));
 };
 const apart = (one, two) => one.reduce((sum, value, i) => sum + Math.abs(value - two[i]), 0) / one.length;
+
+const paired = () => window.whiteboardApp.paired;
 
 const steps = {
   /** 连着 Mac：两块白板各写两笔。 */
@@ -204,6 +207,86 @@ const steps = {
     image.src = pad.state.meta.layers[0].src.replace("{w}", 400);
     await image.decode();
     return `${image.naturalWidth}×${image.naturalHeight}`;
+  },
+
+  /** 配对：连着 Mac 有两块白板，用二维码的内容（a）配好、同步完，页面不重新载入，接着连着 Mac 写。 */
+  async pair() {
+    await until("连上 Mac", () => pad.net.joined);
+    await until("Pencil 走外壳", () => document.documentElement.dataset.shell === "active");
+    const first = await newBoard();
+    await write(2, 80);
+    await sent();
+    // Mac 窗口平时会画封面，这里没有窗口：替它存一张，之后 Mac 不在时 iPad 上要有（pairlive）
+    const { postFile } = await import("/inksync/app-host.js");
+    const cover = await new Promise((done) => document.querySelector("#base").toBlob(done));
+    const answer = await postFile(`/api/thumb/${first}`, cover);
+    if (!answer.ok) throw new Error(`封面没有收下：${answer.status}`);
+    const second = await newBoard();
+    await write(2, 80);
+    await sent();
+    webkit.messageHandlers.whiteboard.postMessage({ type: "pairWith", text: a });
+    await until("同步完", () => paired() && paired().synced > 0 && paired().left === 0, 40000);
+    await until("还连着 Mac", () => paired().here && pad.net.joined, 30000);
+    if (pad.state.id !== second || count() !== 2) throw new Error(`配好之后是 ${pad.state.id}，${count()} 笔`);
+    await write(1, 200);
+    await sent();
+    return `${first} ${second}`;
+  },
+
+  /** 配对的 Mac 不在：iPad 自己的白板库里都有。a 三笔，写成 7；b 两笔，写成 5；新建一块写 2 笔。c 是一份 PDF。 */
+  async pairoff() {
+    await until("自己的白板库接手", () => pad.net.joined && pad.state.id === a && count() === 3);
+    const spent = Math.round(performance.now());
+    if (paired().here) throw new Error("说连着 Mac");
+    await write(4, 300);
+    pad.net.send({ t: "sel", board: b });
+    await until("换到另一块", () => pad.state.id === b && count() === 2);
+    await write(3, 300);
+    await sent();
+    const page = await picture(`/api/doc/${c}/2?w=1600&v=2`);
+    if (page.naturalWidth !== 1600) throw new Error(`PDF 的一页宽 ${page.naturalWidth}`);
+    const made = await newBoard();
+    await write(2, 80);
+    await sent();
+    say(`页面起来到能写 ${spent} 毫秒`);
+    return made;
+  },
+
+  /** Mac 回来了：先同步再连过去，还是在看的那块（a，b 笔）。 */
+  async pairback() {
+    await until("连到 Mac", () => paired().here && pad.net.joined, 30000);
+    await until(`${b} 笔，现在 ${count()}`, () => pad.state.id === a && count() === Number(b));
+    return `${Math.round(performance.now())} 毫秒`;
+  },
+
+  /** 开着页面，Mac 走了又回来（check.sh 去停它、开它）：一直能写，不用重新载入。 */
+  async pairlive() {
+    await until("连着 Mac", () => paired().here && pad.net.joined, 30000);
+    say("PAIR ON");
+    const before = count();
+    await until("自己的白板库接手", () => !paired().here && pad.net.joined, 60000);
+    const cover = await (await fetch(`/api/thumb/${a}?v=9`)).blob();
+    if (!(cover.size > 200)) throw new Error(`Mac 不在时没有 ${a} 的封面，${cover.size} 字节`);
+    await write(2, 420);
+    await sent();
+    say("PAIR AWAY");
+    await until("换回 Mac", () => paired().here && pad.net.joined, 60000);
+    await write(1, 420);
+    await sent();
+    await until(`${before + 3} 笔，现在 ${count()}`, () => count() === before + 3);
+    return `${pad.state.id} ${count()}`;
+  },
+
+  /** 移除：白板都还在 iPad 上，接着写。 */
+  async pairend() {
+    await until("连着 Mac", () => paired().here && pad.net.joined, 30000);
+    const before = count();
+    webkit.messageHandlers.whiteboard.postMessage({ type: "pairRemove" });
+    await until("只用自己的白板库", () => !paired() && window.whiteboardApp.own && pad.net.joined);
+    await write(1, 500);
+    await sent();
+    await until(`${before + 1} 笔，现在 ${count()}`, () => count() === before + 1);
+    return `${count()} 笔`;
   },
 
   /** 导出：网页里做好的（blob）和 Mac 做好的各下载一份，白板的页面不能被换掉。a 是一块文档板。 */

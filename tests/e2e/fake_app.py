@@ -48,6 +48,8 @@ SHIM = """
         ws.onclose = null;
         ws.close();
       }
+    } else if (message.type.startsWith("pair")) {
+      (window.__pairAsked = window.__pairAsked || []).push(message);
     } else if (message.type === "keep") {
       // 真的 App 里消息发出去就归 App 了，页面没了也写得完：这里用同步请求，效果一样
       const request = new XMLHttpRequest();
@@ -85,6 +87,7 @@ class FakeApp:
         self.port = 0
         self.lines = []  # 现在的每条连接：(页面那头, Mac 那头)
         self.sent = []  # 页面发给 Mac 的每条消息是哪一种，按先后
+        self.absent = set()  # 这几块的 PDF 还没有下载（iPad 自己的白板库在名单里标着）
         self.withheld = None  # 压着不转给 Mac 的消息：(哪一种, [(Mac 那头, 内容)…])
         self._ready = threading.Event()
         self._loop = asyncio.new_event_loop()
@@ -171,6 +174,7 @@ class FakeApp:
         app.router.add_get("/inksync/version.js", self._version)
         app.router.add_get("/{folder:static|inksync}/{path:.+}", self._page)
         app.router.add_get("/_app/unsent", self._unsent)
+        app.router.add_get("/_app/space", self._space)
         app.router.add_post("/_app/keep", self._keep)
         app.router.add_get("/_app/index", self._mac_index)
         app.router.add_get("/_app/ws", self._socket)
@@ -201,6 +205,9 @@ class FakeApp:
 
     async def _unsent(self, _request):
         return web.Response(body=self.kept.read_bytes() if self.kept.exists() else b"")
+
+    async def _space(self, _request):
+        return web.json_response({"documents": 18_200_000})
 
     async def _keep(self, request):
         message = json.loads(await request.text())
@@ -258,7 +265,14 @@ class FakeApp:
                     if self.withheld and kind == self.withheld[0]:
                         self.withheld[1].append((mac, message.data))
                         continue
-                await target.send_str(message.data)
+                text = message.data
+                if self.absent and target is page:
+                    said = json.loads(text)
+                    for board in said.get("boards") or []:
+                        if board["id"] in self.absent:
+                            board["absent"] = True
+                    text = json.dumps(said, ensure_ascii=False)
+                await target.send_str(text)
 
         ways = [asyncio.ensure_future(pump(page, mac)), asyncio.ensure_future(pump(mac, page))]
         await asyncio.wait(ways, return_when=asyncio.FIRST_COMPLETED)

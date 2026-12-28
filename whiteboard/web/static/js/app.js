@@ -35,6 +35,7 @@ import { reportError, reportUncaughtErrors, setReportURL } from "/inksync/report
 import { openOverlay, overlayOpen } from "./overlays.js";
 import { swallowLiftClick } from "./ui-common.js";
 import { shellCommand } from "/inksync/shell.js";
+import { pairState } from "./paired.js";
 import { appHost, postFile } from "/inksync/app-host.js";
 import { Away, rememberedPerms } from "./away.js";
 import { EDIT_REPORT_MS, VIEW_REPORT_MS, deviceName, devicePlace, viewForRect } from "./devices.js";
@@ -126,6 +127,13 @@ class App extends InkPad {
     });
     this.tool = this.ui.tools.forPad();
     this.away = appHost() ? new Away(this) : null;
+    if (appHost()) {
+      appHost().changed = () => this.ui.pairChanged();
+      appHost().pairedNow = () => {
+        this.ui.closePanel();
+        this.ui.message(`已与 ${pairState().mac || "Mac"} 配对`, "check");
+      };
+    }
     this.bindPad();
     // 套索：选区、拖动、菜单都在 lasso.js；上次停在套索上的话，这里接上它的输入
     this.lasso = build("lasso", ({ Lasso }) => new Lasso(this)) || NO_LASSO;
@@ -158,6 +166,24 @@ class App extends InkPad {
     this.watchNativeInfo();
     this.start();
     this.sayBrokenParts();
+    this.offerPairing();
+  }
+
+  /**
+   * 用系统相机扫了配对的二维码：码只有白板 App 能用，这里给一个打开它的按钮。码马上从地址里去掉，
+   * 不留在历史记录和分享出去的链接里。
+   */
+  offerPairing() {
+    const found = /^#pair=([\w-]+)$/.exec(location.hash);
+    if (!found) return;
+    history.replaceState(history.state, "", location.pathname + location.search);
+    if (!this.ui.picker || appHost()) return;
+    const port = location.port || 80;
+    const link = `whiteboard-shell://connect?host=${encodeURIComponent(location.hostname)}&port=${port}&pair=${found[1]}`;
+    const run = () => {
+      location.href = link;
+    };
+    this.ui.message("配对 Mac", "connect", Infinity, { action: { label: "在白板 App 中打开", run } });
   }
 
   /**
@@ -297,6 +323,11 @@ class App extends InkPad {
     return false;
   }
 
+  /** 导入好了：同步切换白板时服务端让大家一起换过去，关着时自己打开。 */
+  openMade(board) {
+    if (board && this.ui.together === false && board.id !== this.state.id) this.askMac({ t: "sel", board: board.id });
+  }
+
   /** iPad App 离线时换过白板：Mac 换过来之前停在正写着的这块（away.js）。 */
   staysHere(msg) {
     return !!this.away && this.away.stays(msg);
@@ -311,8 +342,10 @@ class App extends InkPad {
     }
     if (Array.isArray(msg.boards)) {
       this.ui.setBoards(msg.boards.map(boardView), this.state.id, msg.folders);
+      this.ui.setTogether(msg.together);
     }
     if (msg.t === "feedback" || msg.t === "feedback-login") this.feedback.onMessage(msg);
+    if (msg.t === "pairing") this.ui.pairingMessage(msg);
     if (msg.t === "perms") this.ui.setPerms(new Set(msg.perms || []));
     if (this.away) this.away.onMessage(msg);
     // 打开着白板的设备（自己也在里面）：init / sync 里带着一份，之后有变化单独发 devices
@@ -935,6 +968,7 @@ class App extends InkPad {
         this.ui.message(`无法打开 ${name}`, "close", 6000);
         return;
       }
+      this.openMade((await response.json()).board);
     } catch (err) {
       reportError("app.importStaged 建板请求失败", { name, message: String(err) });
       this.ui.message(`无法打开 ${name}`, "close", 6000);
@@ -946,7 +980,7 @@ class App extends InkPad {
     }
   }
 
-  /** 上传一份 PDF / 图片，服务端建好板之后会广播切换，这里不用自己跳。 */
+  /** 上传一份 PDF / 图片，由服务端建板。 */
   async importDoc(file, folder = "") {
     // 一个文件只有一条消息：进行中的那条，出错时原地换成打不开，成功就收起
     const done = this.ui.message(`正在导入 ${file.name}…`, "doc", 60000);
@@ -960,6 +994,7 @@ class App extends InkPad {
         const body = await response.json();
         const imported = body.board?.data?.doc?.pages?.length || 0;
         if (body.total > imported) partial = imported;
+        this.openMade(body.board);
       } else {
         const text = (await response.text()) || `${response.status}`;
         reportError("app.importDoc 打不开文件", { name: file.name, status: response.status, message: text.slice(0, 200) });
@@ -1184,6 +1219,7 @@ class App extends InkPad {
         this.syncZoom();
       },
       onReconnect: () => this.net.connect(true),
+      shellVersion: () => (this.shell && this.shell.version) || "",
       onZoomReset: () => this.actualSize(),
       onFit: () => {
         this.fit();
@@ -1206,6 +1242,7 @@ class App extends InkPad {
         this.askMac({ t: "sel", board: boardId });
         if (sendThumb) sendThumb();
       },
+      onTogether: (on) => this.askMac({ t: "together", on }),
       onNewBoard: async (kind, folder = "") => {
         if (this.net.online) await uploadThumb(this.state, this.state.id);
         this.askMac({ t: "newboard", kind, folder });
