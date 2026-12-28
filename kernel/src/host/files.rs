@@ -115,9 +115,9 @@ impl Host {
     fn picture(&self, src: &str) -> Option<Vec<u8>> {
         let name = format!("picture-{src}.");
         let found = fs::read_dir(self.root.join("docs")).into_iter().flatten().flatten();
-        let found = found.map(|entry| entry.path()).find(|path| {
-            path.file_name().and_then(|one| one.to_str()).is_some_and(|one| one.starts_with(&name))
-        });
+        let found = found
+            .map(|entry| entry.path())
+            .find(|path| path.file_name().and_then(|one| one.to_str()).is_some_and(|one| one.starts_with(&name)));
         let Some(path) = found else {
             eprintln!("Host::picture：图片 {src} 的文件不在，导出的白板文件里没有它");
             return None;

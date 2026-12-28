@@ -296,7 +296,9 @@ impl Out {
         let page = self.doc.get_dictionary_mut(id)?;
         page.set("Contents", contents);
         page.set("Resources", resources);
-        if written.is_none_or(|one| one[2] <= shown[0] || one[0] >= shown[2] || one[3] <= shown[1] || one[1] >= shown[3]) {
+        if written
+            .is_none_or(|one| one[2] <= shown[0] || one[0] >= shown[2] || one[3] <= shown[1] || one[1] >= shown[3])
+        {
             // 照原样写出去，别的阅读器里这一页可能是空的：写成屏幕上看到的那一块
             let whole: Vec<Object> = shown.iter().map(|one| Object::from(*one as f32)).collect();
             page.set("MediaBox", whole.clone());
@@ -348,10 +350,8 @@ impl Out {
         if chosen.is_empty() {
             return Vec::new();
         }
-        let answered: HashSet<ObjectId> = items
-            .iter()
-            .filter_map(|one| self.dict_of(one)?.get(b"IRT").and_then(Object::as_reference).ok())
-            .collect();
+        let answered: HashSet<ObjectId> =
+            items.iter().filter_map(|one| self.dict_of(one)?.get(b"IRT").and_then(Object::as_reference).ok()).collect();
         let mut out = Vec::new();
         for one in chosen.iter().rev() {
             // 直接写在名单里的，和别的页也用着的，另起一个
@@ -391,23 +391,32 @@ impl Out {
         if widget && self.redrawn_by_reader() {
             return None; // 阅读器按填的值现画，文件里的外观是旧的。导出以后核对时会看出来，整页重画
         }
-        let mut look = self.sub(item, b"AP")?.get(b"N").ok()?;
-        if !matches!(self.follow(look), Object::Stream(_)) {
-            let state = self.get(item, b"AS")?.as_name().ok()?;
-            look = self.dict_of(look)?.get(state).ok()?;
-        }
-        let look = look.as_reference().ok()?;
-        let Ok(Object::Stream(form)) = self.doc.get_object(look) else { return None };
         let rect = self.rect(item.get(b"Rect").ok())?;
+        let shown = bounds(rect, back);
+        let Some((look, form)) = self.look(item) else {
+            // 屏幕上不画的勾选框，有的阅读器照样画，盖住笔迹：隐藏就行
+            let hide = widget && self.sub(item, b"AP").is_some() && shown.iter().all(|one| one.is_finite());
+            return hide.then_some(Annot { at, widget, look: None, place: back, shown });
+        };
         let area = self.rect(form.dict.get(b"BBox").ok())?;
         let own = form.dict.get(b"Matrix").map(|one| self.numbers(one)).ok().and_then(|one| one.try_into().ok());
         let turned = bounds(area, own.unwrap_or([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]));
         // 规范 12.5.5：外观的框经过它自己的矩阵以后，拉到正好盖满 /Rect
         let (a, d) = ((rect[2] - rect[0]) / (turned[2] - turned[0]), (rect[3] - rect[1]) / (turned[3] - turned[1]));
         let place = [a, 0.0, 0.0, d, rect[0] - turned[0] * a, rect[1] - turned[1] * d];
-        let shown = bounds(rect, back);
         let look = (!widget || self.seen(item, flags)).then_some(look);
         place.iter().chain(&shown).all(|one| one.is_finite()).then_some(Annot { at, widget, look, place, shown })
+    }
+
+    /// 现在的外观：有几种的，看 /AS 写的是哪一种。
+    fn look(&self, item: &Dictionary) -> Option<(ObjectId, &Stream)> {
+        let mut look = self.sub(item, b"AP")?.get(b"N").ok()?;
+        if !matches!(self.follow(look), Object::Stream(_)) {
+            let state = self.get(item, b"AS")?.as_name().ok()?;
+            look = self.dict_of(look)?.get(state).ok()?;
+        }
+        let look = look.as_reference().ok()?;
+        Some((look, self.doc.get_object(look).ok()?.as_stream().ok()?))
     }
 
     /// 有外观的表单域，屏幕上画不画（annots.py 的 _seen）。
@@ -669,7 +678,8 @@ impl Out {
         for _ in 0..100_000 {
             let node = waiting.pop()?;
             if let Some(names) = self.get(node, b"Names").and_then(|all| all.as_array().ok()) {
-                let found = names.chunks_exact(2).find(|two| self.follow(&two[0]).as_str().is_ok_and(|one| one == name));
+                let found =
+                    names.chunks_exact(2).find(|two| self.follow(&two[0]).as_str().is_ok_and(|one| one == name));
                 if let Some(two) = found {
                     return Some(self.follow(&two[1]));
                 }
@@ -691,6 +701,9 @@ impl Out {
             let Some(resources) = self.dict_of(&id.into()).and_then(|one| self.sub(one, b"Resources")).cloned() else {
                 continue;
             };
+            if let Some(patterns) = self.sub(&resources, b"Pattern") {
+                waiting.extend(patterns.iter().filter_map(|(_, one)| one.as_reference().ok()));
+            }
             let Some(objects) = self.sub(&resources, b"XObject").cloned() else { continue };
             let streams = if id == page { self.doc.get_page_contents(id) } else { vec![id] };
             let names = self.painted(&streams, &objects);
@@ -760,7 +773,13 @@ impl Out {
     }
 
     /// 这个域（或者它下面的）在不在留下的页上。`left` 记下每个上级还剩哪几个。
-    fn keeps(&self, id: ObjectId, ours: &HashSet<ObjectId>, left: &mut HashMap<ObjectId, Vec<Object>>, deep: usize) -> bool {
+    fn keeps(
+        &self,
+        id: ObjectId,
+        ours: &HashSet<ObjectId>,
+        left: &mut HashMap<ObjectId, Vec<Object>>,
+        deep: usize,
+    ) -> bool {
         if ours.contains(&id) {
             return true;
         }

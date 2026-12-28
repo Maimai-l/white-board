@@ -88,7 +88,7 @@ test("a picture says which part of it is shown and which way it is turned", () =
 
 test("file names are the same as the Mac's", () => {
   assert.equal(baseName(DOC.meta), "卷子.v2-批注");
-  assert.equal(baseName({ name: "周一/数学" }), "周一_数学");
+  assert.equal(baseName({ name: "周一/数学" }), "周一-数学");
 });
 
 test("several pages are drawn one by one and packed together", async () => {

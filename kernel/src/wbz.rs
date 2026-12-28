@@ -94,8 +94,7 @@ impl Serialize for File<'_> {
             map.serialize_entry("cids", &self.board.cids().collect::<Vec<_>>())?;
         }
         if !self.pictures.is_empty() {
-            let packed: BTreeMap<_, _> =
-                self.pictures.iter().map(|(src, body)| (src, STANDARD.encode(body))).collect();
+            let packed: BTreeMap<_, _> = self.pictures.iter().map(|(src, body)| (src, STANDARD.encode(body))).collect();
             map.serialize_entry("pictures", &packed)?;
         }
         map.end()
@@ -116,10 +115,13 @@ pub fn export_with_pictures(board: &Board, read: impl Fn(&str) -> Option<Vec<u8>
         _ => None,
     };
     let used: BTreeSet<String> = board.shown().into_iter().filter_map(src).collect();
-    let pictures = used.into_iter().filter_map(|src| {
-        let body = read(&src)?;
-        Some((src, body))
-    }).collect();
+    let pictures = used
+        .into_iter()
+        .filter_map(|src| {
+            let body = read(&src)?;
+            Some((src, body))
+        })
+        .collect();
     pack(&File { board, cids: false, pictures })
 }
 
