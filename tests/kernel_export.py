@@ -257,8 +257,7 @@ def export_pdf(src, strokes, out, doc=None, blank_page=None, wanted=None):
                 log.info("第 %d 页画不出来：%s", i + 1, exc)
                 return True
 
-        written = [i for i, source in enumerate(sources) if source is not None and i not in whole and groups[i]]
-        wrong = {i for i in written if bad(i)}
+        wrong = {i for i, source in enumerate(sources) if source is not None and i not in whole and bad(i)}
         if not wrong:
             break
         whole |= wrong

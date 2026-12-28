@@ -519,6 +519,22 @@ func exporting() {
         let pasted = try work(body("pdf", [sheet([paste("p")])])).pdf { _, _, _ in Data() }
         let parts = look(pasted, 0, [(25, 5), (25, 25), (25, 34), (25, 42), (25, 50)])
         check(parts == ["100", "100", "001", "001", "111"], "图片裁好、转好，实际 \(parts)")
+        // 手机竖着拍的：文件里是横的，另外记着方向。转正以后左边是蓝的（顺时针转 90 度：原来下面的到左边）
+        let camera = CGContext(
+            data: nil, width: 80, height: 40, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        )!
+        camera.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+        camera.fill(CGRect(x: 0, y: 20, width: 80, height: 20)) // 上半边红
+        camera.setFillColor(CGColor(red: 0, green: 0, blue: 1, alpha: 1))
+        camera.fill(CGRect(x: 0, y: 0, width: 80, height: 20))
+        let shot = CGImageDestinationCreateWithURL(picture as CFURL, "public.jpeg" as CFString, 1, nil)!
+        CGImageDestinationAddImage(shot, camera.makeImage()!, [kCGImagePropertyOrientation: 6] as CFDictionary)
+        check(CGImageDestinationFinalize(shot), "写测试照片")
+        let standing = "{\"picture\":\"p\",\"missing\":\"#808080\",\"box\":[10,0,40,60],\"turn\":[1,0,0,1],\"part\":[0,0,1,1]}"
+        let photo = try work(body("pdf", [sheet([standing])])).pdf { _, _, _ in Data() }
+        let turned = look(photo, 0, [(17, 10), (17, 50), (43, 10), (43, 50)])
+        check(turned == ["001", "001", "100", "100"], "照片转正了再画，实际 \(turned)")
         let gone = try work(body("pdf", [sheet([paste("q")])])).pdf { _, _, _ in Data() }
         check(look(gone, 0, [(25, 20)]) == ["555"], "没有的图片是灰框")
 
@@ -560,6 +576,22 @@ func exporting() {
         }
         check(look(mended, 0, corners) == ["111", "001", "100"], "整页重画，实际 \(look(mended, 0, corners))")
         check(asked.count == 2 && !asked[1].contains("source"), "第二次不要原件的页，实际 \(asked)")
+        // 没写字的页读漏了，成了空白：也看得出来
+        let plain = body("pdf", [sheet([], "\"back\":null,\"source\":0"), sheet([ink("#0000ff", across)], "\"back\":null,\"source\":0")])
+        let restored = try work(plain).pdf { _, drawn, plan in
+            guard plan.contains("source") else { return drawn }
+            let data = NSMutableData()
+            var box = CGRect(x: 0, y: 0, width: 200, height: 100)
+            let made = CGContext(consumer: CGDataConsumer(data: data)!, mediaBox: &box, nil)!
+            for _ in 0..<2 {
+                made.beginPDFPage(nil)
+                made.endPDFPage()
+            }
+            made.closePDF()
+            return data as Data
+        }
+        check(look(restored, 0, corners) == ["111", "111", "100"], "没写字的页还在，实际 \(look(restored, 0, corners))")
+        check(look(restored, 1, corners) == ["111", "001", "100"], "写了字的页也对，实际 \(look(restored, 1, corners))")
         for bad in ["抛错", "不是 PDF"] {
             let redone = try job.pdf { _, _, _ in
                 if bad == "抛错" { throw Exporting.Problem.cannotDraw }

@@ -754,7 +754,7 @@ Q2 的结论与措施：
 - 白板存在 `Application Support/Boards`，系统不会清。收下的改动一秒内落盘，切到后台时马上落盘。
 - 能新建、改名、归类、排序、复制、删到回收站和恢复。速写、嵌入应用还没有，首页的权限清单里不给，页面就不显示入口。
 - 能导入 PDF 和图片（可以选页），也能把图片贴到白板上。内核不认识这些文件：有几页、多大、画出来给页面看，都由外壳做（`OwnFiles.swift`、`PageDrawing.swift`）。原件在 `Boards/docs`，名字和 Mac 的存储目录一样；等着选页的在 `Boards/incoming`，过一小时或者重新打开 App 就丢掉。带密码的 PDF 打不开。
-- 能导出 PDF、PNG 和 WBZ。白板文件由内核给；`POST /api/export/{board}` 导出别的格式、`GET /api/export/{board}/pages` 回答 501，页面看到就自己分页（`own-pages.js`，和 `whiteboard/pagination.py` 对着同一份样例测），算好每一页画什么，发给 `POST /api/export/{board}/drawn`（格式写在 `own-export.js` 开头），由 `Exporting.swift` 用系统画。写在 PDF 上的，笔迹单独画成一份，由内核拼到原件的页面上（`kernel/src/pdf.rs`），原来的文字、链接、表单都留着。拼好之后和屏幕上的样子比一遍；原件写坏了、比出来不一样的那一页，连同原件整页重画，那一页的表单不能再填。多页 PNG 一次画一页，由页面打包。原件还没有下载时回答 404，页面提示「连接 Mac 后可导出」。
+- 能导出 PDF、PNG 和 WBZ。白板文件由内核给；`POST /api/export/{board}` 导出别的格式、`GET /api/export/{board}/pages` 回答 501，页面看到就自己分页（`own-pages.js`，和 `whiteboard/pagination.py` 对着同一份样例测），算好每一页画什么，发给 `POST /api/export/{board}/drawn`（格式写在 `own-export.js` 开头），由 `Exporting.swift` 用系统画。写在 PDF 上的，笔迹单独画成一份，由内核拼到原件的页面上（`kernel/src/pdf.rs`），原来的文字、链接、表单都留着。拼好之后，来自原件的每一页都和屏幕上的样子比一遍，没写字的也比；原件写坏了、比出来不一样的那一页，连同原件整页重画，那一页的表单不能再填。多页 PNG 一次画一页，由页面打包。原件还没有下载时回答 404，页面提示「连接 Mac 后可导出」。
 - 内核里 `own/` 开头的地址只给外壳用：页面的请求只有 `/api/` 开头的才转过去。
 - 编译外壳时由 `ipad/kernel.sh` 编译内核，要 `rustup`。
 

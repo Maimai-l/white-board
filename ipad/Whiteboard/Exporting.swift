@@ -178,22 +178,26 @@ struct Exporting {
         return String(decoding: try JSONEncoder().encode(pages), as: UTF8.self)
     }
 
-    /// 核对时每边最多这么多个点
-    private static let checked: CGFloat = 800
+    /// 核对时每边最多这么多个点。没写字的页只看东西还在不在，用小图：几百页的也快
+    private static let checked: (written: CGFloat, plain: CGFloat) = (800, 400)
     /// 有这么多个点明显不一样，就是写坏了
-    private static let mostWrong = 20
+    private static let mostWrong = (written: 20, plain: 5)
 
-    /// 写了字的页，拼好的和「原件上再画一遍笔迹」不一样的有哪些。
+    /// 拼好的和「原件上再画一遍笔迹」不一样的有哪些页。没写字的也看：原件写得不规范时，内核可能读漏了东西，页上会缺。
     private func wrongPages(_ made: Data, _ sheets: Data, _ places: [Int: Int], _ whole: Set<Int>) throws -> [Int] {
         guard let result = PDFDocument(data: made), result.pageCount == order.pages.count,
               let provider = CGDataProvider(data: sheets as CFData), let ink = CGPDFDocument(provider)
         else { throw Problem.cannotDraw }
         return order.pages.indices.filter { index in
             let sheet = order.pages[index]
-            guard let source = sheet.source, !whole.contains(index), let place = places[index] else { return false }
+            guard let source = sheet.source, !whole.contains(index) else { return false }
             return autoreleasepool {
-                guard let page = result.page(at: index), let over = ink.page(at: place + 1) else { return true }
-                let scale = min(1, Exporting.checked / max(sheet.paper[0], sheet.paper[1]))
+                guard let page = result.page(at: index) else { return true }
+                let over = places[index].flatMap { ink.page(at: $0 + 1) }
+                let written = places[index] != nil
+                if written && over == nil { return true }
+                let most = written ? Exporting.checked.written : Exporting.checked.plain
+                let scale = min(1, most / max(sheet.paper[0], sheet.paper[1]))
                 let (wide, high) = (max(1, Int(sheet.paper[0] * scale)), max(1, Int(sheet.paper[1] * scale)))
                 let area = CGRect(x: 0, y: 0, width: wide, height: high)
                 guard let now = Exporting.bitmap(wide, high), let wanted = Exporting.bitmap(wide, high) else { return true }
@@ -202,17 +206,19 @@ struct Exporting {
                 Exporting.draw(page, in: area, on: now)
                 now.restoreGState()
                 original(source, in: area, on: wanted)
-                wanted.saveGState()
-                wanted.scaleBy(x: CGFloat(wide) / sheet.paper[0], y: CGFloat(high) / sheet.paper[1])
-                wanted.drawPDFPage(over)
-                wanted.restoreGState()
+                if let over = over {
+                    wanted.saveGState()
+                    wanted.scaleBy(x: CGFloat(wide) / sheet.paper[0], y: CGFloat(high) / sheet.paper[1])
+                    wanted.drawPDFPage(over)
+                    wanted.restoreGState()
+                }
                 // 便笺、附件的图标要能点开，留在笔迹上面：不看
                 for note in page.annotations where note.type == "Text" || note.type == "FileAttachment" {
                     let place = note.bounds.applying(page.transform(for: .cropBox))
                     let shown = place.applying(CGAffineTransform(scaleX: area.width / size.width, y: area.height / size.height))
                     for context in [now, wanted] { context.fill(shown) }
                 }
-                return Exporting.differ(now, wanted) > Exporting.mostWrong
+                return Exporting.differ(now, wanted) > (written ? Exporting.mostWrong.written : Exporting.mostWrong.plain)
             }
         }
     }
@@ -372,7 +378,8 @@ struct Exporting {
         let size = CGSize(width: image.width, height: image.height)
         let wanted = CGRect(x: part[0] * size.width, y: part[1] * size.height, width: part[2] * size.width, height: part[3] * size.height)
         let kept = wanted.integral.intersection(CGRect(origin: .zero, size: size))
-        guard let shown = image.cropping(to: kept) else { return }
+        guard let cut = kept.size == size ? image : image.cropping(to: kept) else { return }
+        let shown = kept.size != size && PageDrawing.isPhoto(image.utType) ? PageDrawing.packed(cut) : cut
         let sideways = turn[0] == 0
         let (w, h) = sideways ? (high, wide) : (wide, high)
         context.translateBy(x: box[0] + wide / 2, y: box[1] + high / 2)
