@@ -4,7 +4,7 @@
     python tools/update_check.py <旧版的 Whiteboard.app> <alpha 或 stable> <应该更新到的构建号> <输出目录>
 
 旧版放在输出目录里的一份上做，用自己的 HOME 和存储目录，不碰这台机器上已有的白板。
-它从线上的 appcast 自己查、自己下载，退出后装上；装完再打开新版，白板和更新前要一样，日志里不能有错误。
+它从线上的 appcast 自己查、自己下载，退出后装上；装完再打开新版，白板和更新前要一样，新版打开之前备份的那一份也要一样，日志里不能有错误。
 """
 
 from __future__ import annotations
@@ -106,6 +106,8 @@ def main(old: str, channel: str, wanted: str, out: Path) -> int:
         stop(running)
         print("\n".join(line for line in (out / "old.log").read_text("utf-8").splitlines() if "parkle" in line))
     before = contents(settings / "data", out / "before")
+    backups = settings / "data/backups/upgrade"
+    earlier = set(backups.glob("*"))  # 旧版第一次打开这份数据时也备份过
     try:
         wait(lambda: build(app) == wanted, 90, f"换成 {wanted}（现在是 {build(app)}）")
     except SystemExit:
@@ -118,12 +120,17 @@ def main(old: str, channel: str, wanted: str, out: Path) -> int:
 
     stop(start(app, home, out / "new.log"))
     after = contents(settings / "data", out / "after")
+    made = sorted(set(backups.glob("*")) - earlier)
+    kept = contents(made[0], out / "backup") if len(made) == 1 else {}
+    print("更新前的备份：", [folder.name for folder in made], f"{len(kept)} 块白板")
     errors = [line for line in (out / "new.log").read_text("utf-8").splitlines() if re.search("ERROR|Traceback", line)]
     changed = [board for board in before if before[board] != after.get(board)]
     print(
         f"{len(before)} 块白板，{sum(len(one['strokes']) for one in before.values())} 笔；不一样的：{changed or '没有'}"
     )
-    print("\n".join(errors) or "新版日志里没有错误")
+    if kept != before:
+        errors.append("备份和更新前不一样")
+    print("\n".join(errors) or "备份和更新前一样，新版日志里没有错误")
     return 1 if changed or errors or not before else 0
 
 

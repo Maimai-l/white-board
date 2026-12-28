@@ -148,9 +148,10 @@ def test_labels_line_up_with_their_controls_and_nothing_jumps(browser, server):
         )
         c = box(mac, control)
         assert abs(middle_y(text) - middle_y(c)) <= 1, (name, text, c)
-        rights.add(round(text["x"] + text["width"]))
+        rights.add(text["x"] + text["width"])
         assert abs(c["x"] - (text["x"] + text["width"]) - 14) <= 1, (name, text, c)
-    assert len(rights) == 1, rights  # 名字靠右对齐
+    # 名字靠右对齐。不先取整再比：同一条线刚好在半个像素上时会取成两个数
+    assert max(rights) - min(rights) < 1, rights
     # 换格式时，正点着的那排按钮不动
     before = box(mac, rows["格式"])
     pick(mac, "PDF")
