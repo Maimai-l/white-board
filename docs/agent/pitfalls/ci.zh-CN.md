@@ -33,3 +33,5 @@
 - **截图对比里出现「昨天」「本周」**：旧的那次截图跨过了 UTC 午夜。看 `dev` 那次 e2e 的起止时间，对得上就在 PR 正文里说明，不是界面变了。
 - **测试里别用 `python -m http.server`**：它启动时反查主机名，GitHub 的 macOS 机器上几十秒都不应答。用 `socketserver.ThreadingTCPServer`，
   并且先等到它应答再让 App 去打开（`tools/ipad_offline/check.sh`）。
+- **候选版的检查用 `dev` 启动，不要用等着合并的分支**：结果记在那个提交上，它没过（两版界面有差别就算没过）时，
+  `merge-pr.sh` 会当成 CI 没过，不让合并。1.3.9 就这样多跑了一轮。

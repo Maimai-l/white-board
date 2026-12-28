@@ -2,6 +2,8 @@
 
 This file lists the notable changes to the board app and to inksync. The section of a version is used as its GitHub release notes and is shown in the in-app update dialog. Entries follow [docs/changelog-style.md](docs/changelog-style.md).
 
+## 1.3.10 (unreleased)
+
 ## 1.3.9 (2026-12-28)
 
 An iPad can be paired with a Mac and then keeps every board, also without the Mac.
