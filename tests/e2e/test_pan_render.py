@@ -249,8 +249,9 @@ def test_a_stroke_from_another_device_lands_in_place_while_this_one_is_dragging(
 HOLD_FRAMES = """() => {
   const real = window.requestAnimationFrame.bind(window);
   const held = [];
-  window.requestAnimationFrame = (paint) => (held ? held.push(paint) : real(paint));
+  window.requestAnimationFrame = (paint) => held.push(paint);
   window.__release = () => { window.requestAnimationFrame = real; held.splice(0).forEach((paint) => real(paint)); };
+  return new Promise((done) => real(() => real(done))); // 之前排上的那一帧先画完，不然它会落在后面的动作之后
 }"""
 
 
