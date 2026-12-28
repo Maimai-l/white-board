@@ -138,7 +138,7 @@ const steps = {
     await ui.openBoards();
     await until("白板库里有封面和新名字", () => document.querySelector(`.board-item[data-board="${mine}"]`)?.textContent.includes("数学"));
     await until("删掉的不在名单里", () => !document.querySelector(`.board-item[data-board="${waste}"]`));
-    if (ui.may("export")) throw new Error("还不能导出，却有导出的入口");
+    if (!ui.may("export")) throw new Error("没有导出的入口");
     return mine;
   },
 
