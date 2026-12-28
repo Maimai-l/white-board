@@ -245,6 +245,39 @@ def test_a_stroke_from_another_device_lands_in_place_while_this_one_is_dragging(
     assert mismatch(after, full_redraw_shot(page)) < 0.01
 
 
+# 攒着不画，直到放行：两帧之间的那一下才能每次都撞上
+HOLD_FRAMES = """() => {
+  const real = window.requestAnimationFrame.bind(window);
+  const held = [];
+  window.requestAnimationFrame = (paint) => (held ? held.push(paint) : real(paint));
+  window.__release = () => { window.requestAnimationFrame = real; held.splice(0).forEach((paint) => real(paint)); };
+}"""
+
+
+def test_a_stroke_that_arrives_between_the_move_and_the_next_frame_lands_in_place(browser, server):
+    """手指刚挪了一下、屏幕还没画下一帧，Mac 那边的一笔就到了：画布还是挪之前的样子，这一笔不能按挪了之后的位置画上去。"""
+    mac = open_mac(browser, server.port)
+    page = open_tablet(browser, server.port)
+    scribble(page, 2)
+    page.wait_for_function(SETTLED)
+    # 每一步都等这一步的帧画完，最后一步停在半路上
+    fire(page, "down", 700, 520, "touch", 31)
+    for step in range(1, 13):
+        fire(page, "move", 700 - step * 10, 520 - step * 5, "touch", 31)
+        page.evaluate(NEXT_FRAME)
+    page.wait_for_function(SETTLED)
+    page.evaluate(HOLD_FRAMES)
+    fire(page, "move", 560, 450, "touch", 31)
+    draw(mac, [(500 + t * 10, 380 + t * 3) for t in range(25)])
+    page.wait_for_function("() => __t.strokeCount() === 3", polling=50)
+    page.evaluate("() => __release()")
+    page.evaluate(NEXT_FRAME)
+    fire(page, "up", 560, 450, "touch", 31, 0)
+    page.wait_for_function(SETTLED)
+    after = shot(page)
+    assert mismatch(after, full_redraw_shot(page)) < 0.01
+
+
 def test_scrolling_through_pdf_pages_matches_a_full_redraw(browser, server):
     """文档板上一根手指往上翻页：页图、纸边投影、页上的笔迹补得和整屏重画一样。"""
     mac_context = browser.new_context(viewport={"width": 1200, "height": 800})
