@@ -2,7 +2,21 @@
 
 This file lists the notable changes to the board app and to inksync. The section of a version is used as its GitHub release notes and is shown in the in-app update dialog. Entries follow [docs/changelog-style.md](docs/changelog-style.md).
 
-## 1.3.10 (unreleased)
+## 1.3.10 (2026-12-28)
+
+A paired iPad can now export while the Mac is away.
+
+### Upgrade notes
+
+- iPad: Update the iPad app as well. Exporting without the Mac needs the app of this version.
+
+### Added
+
+- iPad: A paired iPad exports boards as PDF, PNG or board files while the Mac is away. Ink on a PDF is added to the original, whose text, links and form fields remain.
+
+### Fixed
+
+- Export: Where two quick erasing movements crossed, erased ink reappeared in the exported file.
 
 ## 1.3.9 (2026-12-28)
 
