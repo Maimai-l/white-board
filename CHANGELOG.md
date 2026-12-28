@@ -23,6 +23,7 @@ An iPad can be paired with a Mac and then keeps every board, also without the Ma
 
 ### Fixed
 
+- Ink: While the board was dragged on one device, a stroke written on another device could appear a few pixels off until the board was redrawn.
 - Export: On macOS 15 and later, text in exported PDFs and pictures used another font than the board, with different letter widths.
 - Text: On macOS 15 and later, small text could break into other lines while it was typed than after it was placed.
 - Text: On the Mac, text typed close to the edge of a page could end up with one character on each line.
