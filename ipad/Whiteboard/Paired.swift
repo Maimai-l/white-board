@@ -13,6 +13,8 @@ struct Paired: Codable, Equatable {
     var key: String
     /// 上次和 Mac 一样是什么时候（1970 年起的秒数），0 是还没有同步完过
     var synced: Double = 0
+    /// Mac 不在时用户在这台 iPad 上换过白板、写过字（``SyncPace.led``）。App 关掉再打开还要算数，所以存着
+    var led = false
 
     var isActive: Bool { !key.isEmpty }
 
@@ -124,6 +126,10 @@ struct SyncPace {
     private var endedAt = -TimeInterval.infinity
     private var misses = 0
     private var same = false
+
+    init(led: Bool = false) {
+        self.led = led
+    }
 
     /// 用户的手在动，还没写成：别在这时候换边。
     mutating func moving(_ now: TimeInterval) {

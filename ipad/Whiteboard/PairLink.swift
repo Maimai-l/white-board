@@ -28,7 +28,13 @@ final class PairLink {
     private let own: OwnLibrary
     private let peer: OwnLibrary.Peer
     private let covers: Covers
-    private var pace = SyncPace()
+    private var pace: SyncPace {
+        didSet {
+            guard pace.led != paired.led, !gone else { return }
+            paired.led = pace.led
+            paired.save()
+        }
+    }
     private let rounds = DispatchQueue(label: "whiteboard.sync", qos: .userInitiated)
     private let loading = DispatchQueue(label: "whiteboard.sync.files", qos: .utility)
     private var running = false
@@ -59,6 +65,7 @@ final class PairLink {
 
     init(_ paired: Paired, own: OwnLibrary, folder: URL) throws {
         self.paired = paired
+        pace = SyncPace(led: paired.led)
         self.own = own
         peer = try OwnLibrary.Peer(folder: folder)
         covers = Covers(own: own, library: paired.library)

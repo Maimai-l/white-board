@@ -545,6 +545,8 @@ func syncPace() {
     check(pace.isFresh(64) && !pace.isFresh(67), "刚同步好的一会儿不用再来一轮")
     check(pace.take(.mac), "离开时写过，Mac 跟着看这块")
     check(!pace.take(.mac), "再连一次就不用了")
+    var reopened = SyncPace(led: true)
+    check(reopened.take(.own) && reopened.take(.mac) && !reopened.led, "关掉 App 之前写过，再打开也跟")
 
     pace.began(99)
     pace.ended(99.5, ok: true)
