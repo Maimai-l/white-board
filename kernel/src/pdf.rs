@@ -60,9 +60,9 @@ pub fn export(original: &[u8], drawn: &[u8], pages: &[Page]) -> Result<Vec<u8>, 
     let broken = |exc: lopdf::Error| format!("原件读不了：{exc}");
     let mut doc = Document::load_mem(original).map_err(broken)?;
     one_number_one_object(&mut doc);
-    let had: Vec<ObjectId> = doc.page_iter().collect();
+    let had = pages_of(&doc);
     let sheets = take_in(&mut doc, drawn).map_err(|exc| format!("画好的那一份读不了：{exc}"))?;
-    let mut out = Out { doc, shown: Vec::new() };
+    let mut out = Out { doc, shown: Vec::new(), on_pages: HashMap::new() };
     let mut used = HashSet::new();
     for page in pages {
         let sheet = page.drawn.map(|at| sheets.get(at).copied().ok_or("画好的那一份少了几页")).transpose()?;
@@ -82,6 +82,12 @@ pub fn export(original: &[u8], drawn: &[u8], pages: &[Page]) -> Result<Vec<u8>, 
             out.settle(sheet);
         }
     }
+    let every: HashSet<ObjectId> = out.shown.iter().chain(&had).copied().collect();
+    for id in every {
+        for annot in out.annots_of(id).into_iter().collect::<HashSet<_>>() {
+            *out.on_pages.entry(annot).or_default() += 1;
+        }
+    }
     // 先都登记好再画：同一页用了几次时，另抄的是没画过的
     for (at, page) in pages.iter().enumerate() {
         if let (Some(_), Some(sheet)) = (page.source, page.drawn) {
@@ -95,6 +101,22 @@ pub fn export(original: &[u8], drawn: &[u8], pages: &[Page]) -> Result<Vec<u8>, 
     let mut bytes = Vec::new();
     out.doc.save_to(&mut bytes).map_err(|exc| format!("写不出来：{exc}"))?;
     Ok(bytes)
+}
+
+/// 原件的各页。有 /Kids 的就是中间一层，不看写的是什么类型，和屏幕上一样：有的文件漏写，照类型认会数错页。
+fn pages_of(doc: &Document) -> Vec<ObjectId> {
+    let top = doc.catalog().and_then(|root| root.get(b"Pages")).and_then(Object::as_reference);
+    let (mut waiting, mut seen, mut pages) = (Vec::from_iter(top.ok()), HashSet::new(), Vec::new());
+    while let Some(id) = waiting.pop() {
+        let Ok(node) = doc.get_dictionary(id) else { continue };
+        let kids = node.get(b"Kids").and_then(|all| doc.dereference(all)).and_then(|(_, all)| all.as_array());
+        match kids {
+            Ok(kids) if seen.insert(id) => waiting.extend(kids.iter().rev().filter_map(|one| one.as_reference().ok())),
+            Ok(_) => {}
+            Err(_) => pages.push(id),
+        }
+    }
+    pages
 }
 
 /// 一个编号就是一个对象，不看引用里写的是第几代，和 pdfium 一样：有的文件写错，有的留着旧的引用。
@@ -132,6 +154,8 @@ struct Out {
     doc: Document,
     /// 导出的各页，照顺序
     shown: Vec<ObjectId>,
+    /// 每个批注登记在几页上
+    on_pages: HashMap<ObjectId, usize>,
 }
 
 impl Out {
@@ -355,10 +379,7 @@ impl Out {
         let mut out = Vec::new();
         for one in chosen.iter().rev() {
             // 直接写在名单里的，和别的页也用着的，另起一个
-            let own = items[one.at].as_reference().ok().filter(|own| {
-                let pages: HashSet<ObjectId> = self.shown.iter().copied().chain(self.doc.page_iter()).collect();
-                pages.into_iter().filter(|page| *page != id && self.annots_of(*page).contains(own)).count() == 0
-            });
+            let own = items[one.at].as_reference().ok().filter(|own| self.on_pages.get(own).is_none_or(|n| *n < 2));
             let place = own.unwrap_or_else(|| {
                 let copy = self.dict_of(&items[one.at]).cloned().unwrap_or_default();
                 self.doc.add_object(copy)
@@ -510,12 +531,13 @@ impl Out {
         let kept: HashSet<ObjectId> = self.shown.iter().copied().collect();
         let gone: Vec<ObjectId> = had.iter().copied().filter(|one| !kept.contains(one)).collect();
         self.point_links(had);
-        for id in self.shown.clone() {
-            self.trim_resources(id);
+        let form = self.trim_fields(&gone);
+        for (place, names) in Drawn::spare(self, form)? {
+            self.forget(&place, &names);
         }
         let mut root = Dictionary::new();
         root.set("Type", "Catalog");
-        if let Some(form) = self.trim_fields(&gone) {
+        if let Some(form) = form {
             root.set("AcroForm", form);
         }
         let kids: Vec<Object> = self.shown.iter().map(|one| Object::from(*one)).collect();
@@ -690,52 +712,20 @@ impl Out {
         None
     }
 
-    /// 几页共用一份资源时，只有别的页画的图片和表单不带，一层层的表单里面也一样。看不准的整份留着。
-    fn trim_resources(&mut self, page: ObjectId) {
-        let mut seen = HashSet::new();
-        let mut waiting = vec![page];
-        while let Some(id) = waiting.pop() {
-            if !seen.insert(id) {
-                continue;
-            }
-            let Some(resources) = self.dict_of(&id.into()).and_then(|one| self.sub(one, b"Resources")).cloned() else {
-                continue;
-            };
-            if let Some(patterns) = self.sub(&resources, b"Pattern") {
-                waiting.extend(patterns.iter().filter_map(|(_, one)| one.as_reference().ok()));
-            }
-            let Some(objects) = self.sub(&resources, b"XObject").cloned() else { continue };
-            let streams = if id == page { self.doc.get_page_contents(id) } else { vec![id] };
-            let names = self.painted(&streams, &objects);
-            let wanted = |name: &Vec<u8>| names.as_ref().is_none_or(|names| names.contains(name));
-            let left: Dictionary =
-                objects.iter().filter(|(name, _)| wanted(name)).map(|(k, v)| (k.clone(), v.clone())).collect();
-            waiting.extend(left.iter().filter_map(|(_, one)| one.as_reference().ok()));
-            if left.len() == objects.len() {
-                continue;
-            }
-            let mut resources = resources;
-            resources.set("XObject", left);
-            match self.doc.get_object_mut(id) {
-                Ok(Object::Stream(form)) => form.dict.set("Resources", resources),
-                Ok(Object::Dictionary(page)) => page.set("Resources", resources),
-                _ => {}
-            }
-        }
-    }
-
-    /// 内容里画了哪几个 XObject。解不开，或者有表单自己没写资源（会到页面上找），就是 None。
-    fn painted(&self, streams: &[ObjectId], objects: &Dictionary) -> Option<HashSet<Vec<u8>>> {
-        let lacking = |one: &Object| {
-            let dict = self.dict_of(one)?;
-            Some(self.get(dict, b"Subtype")?.as_name().ok()? == b"Form" && self.get(dict, b"Resources").is_none())
+    /// 从一份资源里去掉这几个名字。
+    fn forget(&mut self, (id, path): &Place, names: &[Vec<u8>]) {
+        let mut at = match self.doc.get_object_mut(*id) {
+            Ok(Object::Dictionary(dict)) => dict,
+            Ok(Object::Stream(stream)) => &mut stream.dict,
+            _ => return,
         };
-        if objects.iter().any(|(_, one)| lacking(one) == Some(true)) {
-            return None;
+        for key in path {
+            let Ok(Object::Dictionary(next)) = at.get_mut(key) else { return };
+            at = next;
         }
-        let content = Content::decode(&self.whole_content(streams)?).ok()?;
-        let drawn = content.operations.iter().filter(|one| one.operator == "Do");
-        Some(drawn.filter_map(|one| Some(one.operands.first()?.as_name().ok()?.to_vec())).collect())
+        for name in names {
+            at.remove(name);
+        }
     }
 
     /// 表单里只在别的页上的域不带，里面有填的内容。
@@ -760,7 +750,11 @@ impl Out {
         for id in theirs {
             self.doc.objects.remove(&id);
         }
-        let mut form = form?;
+        // 这几页上没有表单域：默认资源里的字体是给别的页用的
+        let widget = |id: &ObjectId| {
+            self.get(self.page(*id), b"Subtype").is_some_and(|one| one.as_name().ok() == Some(b"Widget"))
+        };
+        let mut form = form.filter(|_| ours.iter().any(widget))?;
         form.set("Fields", tops);
         form.remove(b"XFA");
         form.remove(b"CO");
@@ -793,6 +787,284 @@ impl Out {
         let any = !kept.is_empty();
         left.insert(id, kept);
         any
+    }
+}
+
+/// 一个字典写在哪里：哪个对象里面，往下走哪几层。
+type Place = (ObjectId, Vec<&'static [u8]>);
+/// 几个字典里各有哪些名字可以去掉
+type Spare = Vec<(Place, Vec<Vec<u8>>)>;
+
+/// 资源的各类；另外的（/ProcSet、软件自己加的）不动。
+const KINDS: [&[u8]; 7] = [b"XObject", b"Font", b"Pattern", b"ExtGState", b"ColorSpace", b"Shading", b"Properties"];
+const FONT: usize = 1;
+const COLORS: usize = 4;
+/// 从图片、渐变、表单的这几项里能走到色彩空间
+const TO_COLORS: [&[u8]; 7] = [b"ColorSpace", b"CS", b"Shading", b"Group", b"SMask", b"Mask", b"G"];
+
+/// 资源里的一类，比如所有的图片。几份资源可以共用同一个。
+struct Shelf<'a> {
+    kind: usize,
+    entries: &'a Dictionary,
+    used: HashSet<&'a [u8]>,
+}
+
+/// 要的几页画了哪些资源，和 Mac 上的 pdfresources.py 同一套规则。
+///
+/// 很多文件让所有的页共用一份资源，每一页都登记着整份文档的图片，不去掉就会带出没选的页的内容。凡是写成 `/名字` 的都算
+/// 用到，不去读懂内容：写得不规范的也不会漏。一个表单自己的资源里没有它用的名字时，阅读器会到外层、页面上去找，
+/// 这样的名字在哪一份里登记着都算。
+struct Drawn<'a> {
+    out: &'a Out,
+    shelves: Vec<Shelf<'a>>,
+    at: HashMap<(Place, usize), usize>,
+    /// 各份资源里的各类是 `shelves` 的第几个。第 0 份是「没有写资源」
+    scopes: Vec<[Option<usize>; 7]>,
+    scope_at: HashMap<Place, usize>,
+    loose: [HashSet<Vec<u8>>; 7],
+    seen: HashSet<ObjectId>,
+    read: HashSet<(ObjectId, usize)>,
+    waiting: Vec<(ObjectId, usize)>,
+}
+
+impl<'a> Drawn<'a> {
+    /// 哪几份资源里的哪些名字没有用到。有内容解不开就不知道它用了什么：报错，由外面整页重画。
+    fn spare(out: &'a Out, form: Option<ObjectId>) -> Result<Spare, lopdf::Error> {
+        let mut drawn = Drawn {
+            out,
+            shelves: Vec::new(),
+            at: HashMap::new(),
+            scopes: vec![[None; 7]],
+            scope_at: HashMap::new(),
+            loose: Default::default(),
+            seen: HashSet::new(),
+            read: HashSet::new(),
+            waiting: Vec::new(),
+        };
+        if let Some(form) = form {
+            // 表单的默认资源：里面的字体用户填字时才用到，都留下
+            let dict = out.page(form);
+            drawn.default_text(dict);
+            let scope = drawn.scope((form, Vec::new()), dict, b"DR");
+            if let Some(shelf) = drawn.scopes[scope][FONT] {
+                for (name, _) in drawn.shelves[shelf].entries {
+                    drawn.take(shelf, name);
+                }
+            }
+        }
+        for id in &out.shown {
+            drawn.page(*id);
+        }
+        drawn.follow()?;
+        let mut used: HashMap<&Place, (&Dictionary, HashSet<&[u8]>)> = HashMap::new();
+        for ((place, _), shelf) in &drawn.at {
+            let shelf = &drawn.shelves[*shelf];
+            used.entry(place).or_insert_with(|| (shelf.entries, HashSet::new())).1.extend(&shelf.used);
+        }
+        let spare = used.into_iter().map(|(place, (entries, used))| {
+            let names = entries.iter().map(|(name, _)| name).filter(|name| !used.contains(name.as_slice()));
+            (place.clone(), names.cloned().collect::<Vec<_>>())
+        });
+        Ok(spare.filter(|(_, names)| !names.is_empty()).collect())
+    }
+
+    fn page(&mut self, id: ObjectId) {
+        let out = self.out;
+        let page = out.page(id);
+        let scope = self.scope((id, Vec::new()), page, b"Resources");
+        if let Ok(group) = page.get(b"Group") {
+            self.colors(group);
+        }
+        self.waiting.extend(out.doc.get_page_contents(id).into_iter().map(|stream| (stream, scope)));
+        let annots = out.get(page, b"Annots").and_then(|all| all.as_array().ok());
+        for item in annots.into_iter().flatten().filter_map(|one| out.dict_of(one)) {
+            let mut above = Some(item);
+            for _ in 0..32 {
+                let Some(node) = above else { break };
+                self.default_text(node);
+                above = out.sub(node, b"Parent");
+            }
+            for holder in [&b"AP"[..], b"MK"].iter().filter_map(|key| out.sub(item, key)) {
+                for (_, look) in holder {
+                    match out.follow(look) {
+                        Object::Dictionary(states) => states.iter().for_each(|(_, look)| self.draw(look)),
+                        _ => self.draw(look),
+                    }
+                }
+            }
+        }
+    }
+
+    /// 填的字用哪个字体，写在一段文字里。
+    fn default_text(&mut self, item: &'a Dictionary) {
+        if let Some(text) = self.out.get(item, b"DA").and_then(|one| one.as_str().ok()) {
+            names_in(text).into_iter().for_each(|name| self.anywhere(FONT, name));
+        }
+    }
+
+    fn follow(&mut self) -> Result<(), lopdf::Error> {
+        while let Some((id, scope)) = self.waiting.pop() {
+            if !self.read.insert((id, scope)) {
+                continue;
+            }
+            let Ok(Object::Stream(stream)) = self.out.doc.get_object(id) else { continue };
+            for name in names_in(&stream.get_plain_content()?) {
+                for kind in 0..KINDS.len() {
+                    let mine = self.scopes[scope][kind].filter(|shelf| self.shelves[*shelf].entries.has(&name));
+                    if let Some(shelf) = mine {
+                        self.take(shelf, &name);
+                    }
+                    // 批注外观、Type 3 字体里的内嵌图，有的阅读器到页面的资源里找色彩空间，不看它们自己这份
+                    if mine.is_none() || kind == COLORS {
+                        self.anywhere(kind, name.clone());
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// 字典里的一项也是字典时，它写在哪里。
+    fn step(&self, (id, path): &Place, dict: &'a Dictionary, key: &'static [u8]) -> Option<(Place, &'a Dictionary)> {
+        let (to, value) = self.out.doc.dereference(dict.get(key).ok()?).ok()?;
+        let place = match to {
+            Some(to) => (to, Vec::new()),
+            None => (*id, path.iter().copied().chain([key]).collect()),
+        };
+        Some((place, value.as_dict().ok()?))
+    }
+
+    fn scope(&mut self, owner: Place, dict: &'a Dictionary, key: &'static [u8]) -> usize {
+        let Some((place, resources)) = self.step(&owner, dict, key) else { return 0 };
+        if let Some(known) = self.scope_at.get(&place) {
+            return *known;
+        }
+        let number = self.scopes.len();
+        self.scopes.push([None; 7]);
+        self.scope_at.insert(place.clone(), number);
+        for (kind, key) in KINDS.into_iter().enumerate() {
+            if let Some((place, entries)) = self.step(&place, resources, key) {
+                self.scopes[number][kind] = Some(self.shelf(place, kind, entries));
+            }
+        }
+        number
+    }
+
+    fn shelf(&mut self, place: Place, kind: usize, entries: &'a Dictionary) -> usize {
+        if let Some(known) = self.at.get(&(place.clone(), kind)) {
+            return *known;
+        }
+        let number = self.shelves.len();
+        self.shelves.push(Shelf { kind, entries, used: HashSet::new() });
+        self.at.insert((place, kind), number);
+        for (name, _) in entries {
+            // 名字里有怪字节的，各家读法不同，不好比；默认的色彩空间不用写名字就生效
+            let odd = name.iter().any(|byte| matches!(byte, 0x80 | 0xff | b'#'));
+            if odd || self.loose[kind].contains(name) || (kind == COLORS && name.starts_with(b"Default")) {
+                self.take(number, name);
+            }
+        }
+        number
+    }
+
+    fn anywhere(&mut self, kind: usize, name: Vec<u8>) {
+        if self.loose[kind].contains(&name) {
+            return;
+        }
+        for shelf in 0..self.shelves.len() {
+            if self.shelves[shelf].kind == kind {
+                self.take(shelf, &name);
+            }
+        }
+        self.loose[kind].insert(name);
+    }
+
+    fn take(&mut self, shelf: usize, name: &[u8]) {
+        let Shelf { kind, entries, used } = &mut self.shelves[shelf];
+        let (kind, entries) = (*kind, *entries);
+        if used.contains(name) || !entries.has(name) {
+            return;
+        }
+        if let Some((name, value)) = entries.iter().find(|(known, _)| known.as_slice() == name) {
+            used.insert(name);
+            self.open(kind, value);
+        }
+    }
+
+    fn open(&mut self, kind: usize, value: &'a Object) {
+        let out = self.out;
+        let Some(dict) = out.dict_of(value) else { return self.colors(value) };
+        match KINDS[kind] {
+            b"Font" => self.font(value),
+            b"Properties" => {}
+            b"XObject" => {
+                self.colors(value);
+                if out.get(dict, b"Subtype").and_then(|one| one.as_name().ok()) != Some(b"Image") {
+                    self.draw(value);
+                }
+            }
+            b"Pattern" => {
+                self.colors(value);
+                self.draw(value);
+                if let Some(state) = out.sub(dict, b"ExtGState") {
+                    self.state(state);
+                }
+            }
+            b"ExtGState" => self.state(dict),
+            _ => self.colors(value),
+        }
+    }
+
+    /// 图形状态里的软蒙版（一个表单）和字体。
+    fn state(&mut self, state: &'a Dictionary) {
+        if let Some(form) = self.out.sub(state, b"SMask").and_then(|mask| mask.get(b"G").ok()) {
+            self.draw(form);
+        }
+        if let Some(font) = self.out.get(state, b"Font").and_then(|one| one.as_array().ok()?.first()) {
+            self.font(font);
+        }
+    }
+
+    /// Type 3 字体的每个字都是一段内容。
+    fn font(&mut self, value: &'a Object) {
+        let Some(font) = self.out.dict_of(value) else { return };
+        let Some(glyphs) = self.out.sub(font, b"CharProcs") else { return };
+        let scope = match self.out.doc.dereference(value) {
+            Ok((Some(id), _)) => self.scope((id, Vec::new()), font, b"Resources"),
+            _ => 0, // 直接写在资源里的，它用的名字在哪一份里都算
+        };
+        self.waiting.extend(glyphs.iter().filter_map(|(_, glyph)| Some((glyph.as_reference().ok()?, scope))));
+    }
+
+    /// 画了一个表单、图案或者批注外观。
+    fn draw(&mut self, value: &'a Object) {
+        let Ok((Some(id), Object::Stream(form))) = self.out.doc.dereference(value) else { return };
+        if self.seen.insert(id) {
+            self.colors(value);
+            let scope = self.scope((id, Vec::new()), &form.dict, b"Resources");
+            self.waiting.push((id, scope));
+        }
+    }
+
+    /// 图片、渐变的色彩空间可以写成资源里的名字，一个色彩空间也可以建在另一个上面。
+    fn colors(&mut self, value: &'a Object) {
+        let (mut waiting, mut seen) = (vec![value], HashSet::new());
+        while let Some(value) = waiting.pop() {
+            let value = self.out.follow(value);
+            if !seen.insert(std::ptr::from_ref(value)) {
+                continue;
+            }
+            match value {
+                Object::Name(name) => self.anywhere(COLORS, name.clone()),
+                Object::Array(all) => waiting.extend(all),
+                _ => {
+                    let dict = self.out.dict_of(value);
+                    waiting.extend(
+                        dict.into_iter().flat_map(|dict| TO_COLORS.iter().filter_map(|key| dict.get(key).ok())),
+                    );
+                }
+            }
+        }
     }
 }
 
@@ -833,6 +1105,38 @@ fn left_open(content: &[u8]) -> Option<usize> {
     }
     let empty = all.operations.is_empty() && content.iter().any(|byte| !byte.is_ascii_whitespace());
     (!text && !empty).then_some(depth)
+}
+
+/// 内容里写成 `/名字` 的，照原样的和 `#41` 换成字的都算。
+fn names_in(content: &[u8]) -> HashSet<Vec<u8>> {
+    let ends = |byte: &u8| b"\0\t\n\x0c\r ()<>[]{}/%".contains(byte);
+    let hex = |byte: Option<&u8>| char::from(*byte?).to_digit(16);
+    let mut names = HashSet::new();
+    let mut rest = content;
+    while let Some(at) = rest.iter().position(|byte| *byte == b'/') {
+        rest = &rest[at + 1..];
+        let raw = &rest[..rest.iter().position(ends).unwrap_or(rest.len())];
+        if raw.contains(&b'#') {
+            let (mut plain, mut at) = (Vec::with_capacity(raw.len()), 0);
+            while at < raw.len() {
+                match (raw[at], hex(raw.get(at + 1)), hex(raw.get(at + 2))) {
+                    (b'#', Some(high), Some(low)) => {
+                        plain.push((high * 16 + low) as u8);
+                        at += 3;
+                    }
+                    (byte, ..) => {
+                        plain.push(byte);
+                        at += 1;
+                    }
+                }
+            }
+            names.insert(plain);
+        }
+        if !names.contains(raw) {
+            names.insert(raw.to_vec());
+        }
+    }
+    names
 }
 
 /// 先经过 `a`，再经过 `b`。

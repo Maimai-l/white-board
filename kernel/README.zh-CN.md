@@ -51,7 +51,7 @@ WB_E2E_OWN=1 python -m pytest tests/e2e/test_sync.py
 ## 在 iPad 上导出 PDF
 
 `src/pdf.rs`（用 lopdf）把外壳画好的笔迹拼进原件：每页的笔迹做成一个 Form，按旋转和裁剪框摆正；笔迹碰到的批注和表单域画进页面、
-原来的隐藏；只要几页时另写一份目录，别的页的内容不留。它不认得所有写坏的 PDF，外壳拼完会核对画面，不一样的页整页重画
+原来的隐藏；只要几页时另写一份目录，别的页的内容不留。它不认得所有写坏的 PDF，外壳拼完会核对每一页的画面，不一样的页整页重画
 （`ipad/Whiteboard/Exporting.swift`）。Mac 应用仍然用自己的 `whiteboard/docs.py`。
 
 现有的导出测试可以改走这条路再跑一遍，做不到和 Mac 一样的写在 `tests/kernel_export.py` 的 `DIFFERENT` 里：
