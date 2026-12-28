@@ -12,6 +12,7 @@ import pytest
 
 from e2e.support import LIBRARY, native_window, open_gallery
 from e2e.test_mac_panels import QUIET
+from e2e.ui_check import still
 
 PAD = "ABCDEF01-0000-4000-8000-00000000000"
 
@@ -78,6 +79,26 @@ def test_the_code_on_the_panel_pairs_an_ipad_once(mac):
     mac.wait_for_selector('.panel-connect .device-row:has-text("正在同步")')
     assert mac.locator(".pair-digits").count() == 0
     assert pair(mac, code, 2).status == 403  # 用过就作废
+
+
+def test_the_code_can_be_scanned_in_dark_appearance(mac):
+    """二维码的图没有底色：深色的面板上要自己垫白，黑码叠在深灰上相机认不出来。"""
+    import io
+
+    from PIL import Image
+
+    mac.emulate_media(color_scheme="dark")
+    mac.click("#status")
+    code_on(mac)
+    mac.wait_for_function("() => document.querySelector('.connect-qr')?.naturalWidth > 0")
+    still(mac)
+    where = mac.evaluate("""() => {
+      const { x, y, width, height } = document.querySelector('.connect-qr').getBoundingClientRect();
+      return { x, y, width, height };
+    }""")
+    shot = Image.open(io.BytesIO(mac.screenshot(clip=where))).convert("L")
+    darkest, lightest = shot.getextrema()
+    assert darkest < 30 and lightest > 240
 
 
 def test_closing_the_panel_ends_the_code_and_opening_it_gives_a_new_one(mac):

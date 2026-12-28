@@ -505,6 +505,7 @@
   height: 104px;
   padding: 0;
   border-radius: 8px;
+  background: #fff;  /* 图是透明底，深色外观下也要白底黑码才扫得出 */
   box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .1);
 }
 .pair-how p { margin: 0; }
