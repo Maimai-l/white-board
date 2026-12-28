@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import PDFKit
 
 // ConnectionPlan 的用例：在 Mac 上直接编译运行，不要 iPad 模拟器。编译外壳时先跑（project.yml 的
 // preBuildScripts），也可以单独跑：sh ipad/Tests/run.sh

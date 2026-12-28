@@ -181,7 +181,7 @@ A paired iPad keeps every board and stays the same as the Mac by itself. Without
 - **PDFs.** All of them are downloaded by default, until the iPad has less than 500 MB free. A board that is not downloaded has a cloud mark and opens once the Mac is connected. 自动下载 PDF (Download PDFs automatically) in the library's 设置 (Settings) turns this off.
 - **Permissions.** A paired iPad can do what the Mac window can. 浏览器访问权限 (Browser access) does not apply to it.
 - **Removing.** On the Mac or the iPad, open 设置 (Settings) in the library, click ⋯ next to the device under 已配对设备 (Paired devices) and choose 移除… (Remove). Syncing stops, and both sides keep their boards.
-- An iPad pairs with one Mac; a Mac can pair with several iPads. Exporting on the iPad still needs the Mac.
+- An iPad pairs with one Mac; a Mac can pair with several iPads. The iPad can also export while the Mac is away; a PDF that is not downloaded yet needs the Mac first.
 
 ### Home screen profile
 

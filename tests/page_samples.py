@@ -37,6 +37,8 @@ def strokes(seed: int):
                 "w": dice.choice([2, 4.5, 20]),
             }
         )
+        if out[-1]["tool"] == "sparkle":
+            out[-1]["glow"] = 3  # 没有自己字段的，服务端收下时已经改成笔迹
         y += dice.choice([0, 3, 40, 40, 90, 700])
     if out and dice.random() < 0.5:
         top = out[0]["p"][1]
