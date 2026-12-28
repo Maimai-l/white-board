@@ -533,7 +533,7 @@ func exporting() {
         check(CGImageDestinationFinalize(shot), "写测试照片")
         let standing = "{\"picture\":\"p\",\"missing\":\"#808080\",\"box\":[10,0,40,60],\"turn\":[1,0,0,1],\"part\":[0,0,1,1]}"
         let photo = try work(body("pdf", [sheet([standing])])).pdf { _, _, _ in Data() }
-        let turned = look(photo, 0, [(17, 10), (17, 50), (43, 10), (43, 50)])
+        let turned = look(photo, 0, [(17, 10), (17, 50), (33, 10), (33, 50)])
         check(turned == ["001", "001", "100", "100"], "照片转正了再画，实际 \(turned)")
         let gone = try work(body("pdf", [sheet([paste("q")])])).pdf { _, _, _ in Data() }
         check(look(gone, 0, [(25, 20)]) == ["555"], "没有的图片是灰框")
