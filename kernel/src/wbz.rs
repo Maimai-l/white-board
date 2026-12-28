@@ -1,8 +1,10 @@
 //! 现在的 `.wbz`（docs/format.md，版本 1 到 4）：读进来，写出去。
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::sync::Arc;
 
+use base64::{engine::general_purpose::STANDARD, Engine};
 use flate2::{read::ZlibDecoder, write::ZlibEncoder, Compression};
 use serde::{Serialize, Serializer};
 use serde_json::Value;
@@ -66,6 +68,8 @@ struct File<'a> {
     board: &'a Board,
     /// 带上收过的操作编号
     cids: bool,
+    /// 用到的图片，`(名字, 文件内容)`
+    pictures: Vec<(String, Vec<u8>)>,
 }
 
 impl Serialize for File<'_> {
@@ -89,17 +93,39 @@ impl Serialize for File<'_> {
         if self.cids {
             map.serialize_entry("cids", &self.board.cids().collect::<Vec<_>>())?;
         }
+        if !self.pictures.is_empty() {
+            let packed: BTreeMap<_, _> =
+                self.pictures.iter().map(|(src, body)| (src, STANDARD.encode(body))).collect();
+            map.serialize_entry("pictures", &packed)?;
+        }
         map.end()
     }
 }
 
 pub fn export(board: &Board) -> Vec<u8> {
-    pack(&File { board, cids: false })
+    export_with_pictures(board, |_| None)
+}
+
+/// 发给别人、换一台设备的：用到的图片也在里面，一个文件就够。`read` 读一张图，不在的就没有它。
+pub fn export_with_pictures(board: &Board, read: impl Fn(&str) -> Option<Vec<u8>>) -> Vec<u8> {
+    let src = |item: &Arc<Item>| match &item.body {
+        Body::Thing(thing) if &*thing.rest.value.tool == PICTURE => {
+            let own: Value = serde_json::from_str(&thing.rest.value.own).ok()?;
+            Some(own["src"].as_str()?.to_owned())
+        }
+        _ => None,
+    };
+    let used: BTreeSet<String> = board.shown().into_iter().filter_map(src).collect();
+    let pictures = used.into_iter().filter_map(|src| {
+        let body = read(&src)?;
+        Some((src, body))
+    }).collect();
+    pack(&File { board, cids: false, pictures })
 }
 
 /// 发给配对的 Mac 的：带上收过的操作编号，网页换过去再发一遍时它认得出来。
 pub fn export_with_cids(board: &Board) -> Vec<u8> {
-    pack(&File { board, cids: true })
+    pack(&File { board, cids: true, pictures: Vec::new() })
 }
 
 fn pack(file: &File) -> Vec<u8> {

@@ -546,4 +546,9 @@ impl Kernel {
     pub fn export_wbz(&self, id: &str) -> Option<Vec<u8>> {
         self.load(&mut self.state(), id).map(|slot| wbz::export(&slot.board))
     }
+
+    /// 同上，用到的图片也在里面。
+    pub fn export_with_pictures(&self, id: &str, read: impl Fn(&str) -> Option<Vec<u8>>) -> Option<Vec<u8>> {
+        self.load(&mut self.state(), id).map(|slot| wbz::export_with_pictures(&slot.board, read))
+    }
 }

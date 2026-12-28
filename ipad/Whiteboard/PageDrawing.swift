@@ -23,7 +23,7 @@ enum PageDrawing {
         return CGImageDestinationFinalize(writer) ? data as Data : nil
     }
 
-    private static func isPDF(_ file: URL) -> Bool {
+    static func isPDF(_ file: URL) -> Bool {
         guard let handle = try? FileHandle(forReadingFrom: file) else { return false }
         defer { try? handle.close() }
         // 有的 PDF 前面多几个字节
@@ -45,11 +45,13 @@ enum PageDrawing {
 
     /// 图片做的文档板只有一页。
     private static func picture(_ file: URL, _ width: Int) -> CGImage? {
-        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
-        else { return nil }
+        guard let image = photo(file) else { return nil }
         let size = CGSize(width: image.width, height: image.height)
         return paint(size, width) { $0.draw(image, in: CGRect(origin: .zero, size: size)) }
+    }
+
+    static func photo(_ file: URL) -> CGImage? {
+        CGImageSourceCreateWithURL(file as CFURL, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }
     }
 
     /// 白底上按 ``size`` 的坐标画，得到 ``width`` 像素宽的图。

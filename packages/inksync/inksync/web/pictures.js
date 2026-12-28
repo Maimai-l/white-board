@@ -259,6 +259,17 @@ export function drawPicture(ctx, stroke, _blend, area) {
   ctx.restore();
 }
 
+/**
+ * 画在哪里、画原图的哪一块，给导出用：外框、转的方向 ``[a, b, c, d]``（绕外框的中间），``part`` 是原图上的
+ * [左, 上, 宽, 高]，按原图的宽高算成 0 到 1。
+ */
+export function placedPicture(stroke) {
+  const [left, top] = cropOf(stroke);
+  const [w, h] = shownSize(stroke.size, cropOf(stroke), 0);
+  const [wide, high] = stroke.size;
+  return { ...pictureBox(stroke), turn: TURNS[rotOf(stroke)], part: [left / wide, top / high, w / wide, h / high] };
+}
+
 /** 套索缩放：外框已经按倍数换算好，按图的比例再对齐一次；缩得太小服务端不收，停在最小。 */
 export function resizePicture(next) {
   const [w, h] = shownSize(next.size, cropOf(next), rotOf(next));

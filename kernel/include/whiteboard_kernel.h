@@ -60,6 +60,11 @@ wbk_result wbk_host_flush(const wbk_host *host);                 // WBK_NONE：�
 wbk_result wbk_host_request(const wbk_host *host, const char *method, const char *path, const uint8_t *body,
                             size_t len, uint16_t *status);  // 结果是「类型、换行、内容」
 
+// 导出 PDF：原件的几页加上画好的笔迹（src/pdf.rs）。pages 是
+// [{"source": 原件的第几页, "drawn": 画好的那一份的第几页, "ink": [[半径, x, y, …]…]}…]
+wbk_result wbk_pdf_export(const uint8_t *original, size_t original_len, const uint8_t *drawn, size_t drawn_len,
+                          const char *pages_json);
+
 // 和配对的 Mac 同步（src/peer.rs）
 typedef struct wbk_peer wbk_peer;
 typedef struct wbk_body wbk_body;

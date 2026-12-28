@@ -99,8 +99,30 @@ impl Host {
             ("GET", ["api", "doc", board, _, "text"]) if self.meta(board).is_some() => {
                 reply(200, json!({"lines": [], "rules": []}))
             }
+            // 白板文件由这里给；分页和画法网页自己算（own-export.js），501 就是让它算
+            ("GET", ["api", "export", board, "pages"]) if self.meta(board).is_some() => refuse(501, "由网页分页"),
+            ("POST", ["api", "export", board]) if self.meta(board).is_some() => {
+                if ask()["format"] != "wbz" {
+                    return Some(refuse(501, "由网页导出"));
+                }
+                let body = self.kernel.export_with_pictures(board, |src| self.picture(src))?;
+                Reply { status: 200, kind: "application/octet-stream", body }
+            }
             _ => return None,
         })
+    }
+
+    fn picture(&self, src: &str) -> Option<Vec<u8>> {
+        let name = format!("picture-{src}.");
+        let found = fs::read_dir(self.root.join("docs")).into_iter().flatten().flatten();
+        let found = found.map(|entry| entry.path()).find(|path| {
+            path.file_name().and_then(|one| one.to_str()).is_some_and(|one| one.starts_with(&name))
+        });
+        let Some(path) = found else {
+            eprintln!("Host::picture：图片 {src} 的文件不在，导出的白板文件里没有它");
+            return None;
+        };
+        fs::read(&path).map_err(|exc| eprintln!("Host::picture：读不了 {}：{exc}", path.display())).ok()
     }
 
     /// 文件是 `incoming/<id><ext>`：`{"id", "ext", "name", "type": "pdf" | "image", "pages": [[宽, 高]…], "total"}`。

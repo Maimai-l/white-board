@@ -14,6 +14,7 @@ use serde_json::{json, Value};
 use crate::board::Receipt;
 use crate::host::Host;
 use crate::kernel::{Event, Kernel};
+use crate::pdf;
 use crate::peer::{Answer, Peer, Request};
 use crate::things::parse_json;
 
@@ -533,6 +534,25 @@ pub unsafe extern "C" fn wbk_host_next(host: &Host, conn: *mut u64) -> WbkResult
 #[no_mangle]
 pub unsafe extern "C" fn wbk_host_flush(host: &Host) -> WbkResult {
     guard(|| Ok(host.flush().then(Vec::new)))
+}
+
+/// 导出 PDF：`original` 的几页加上 `drawn` 里画好的笔迹（src/pdf.rs）。`pages` 是 JSON
+/// `[{"source": 原件的第几页, "drawn": 画好的那一份的第几页, "ink": [[半径, x, y, …]…]}…]`，前两样没有就是 null。
+///
+/// # Safety
+/// 文字以零结尾，字节的长度是对的。
+#[no_mangle]
+pub unsafe extern "C" fn wbk_pdf_export(
+    original: *const u8,
+    original_len: usize,
+    drawn: *const u8,
+    drawn_len: usize,
+    pages: *const c_char,
+) -> WbkResult {
+    guard(|| {
+        let pages: Vec<pdf::Page> = serde_json::from_str(text(pages)?).map_err(|exc| format!("pages 不对：{exc}"))?;
+        pdf::export(slice(original, original_len), slice(drawn, drawn_len), &pages).map(Some)
+    })
 }
 
 /// 网页的一个 HTTP 请求。`status` 里写上状态码，结果是「类型、换行、内容」。

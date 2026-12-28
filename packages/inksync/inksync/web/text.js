@@ -268,6 +268,30 @@ export function drawText(ctx, stroke) {
   ctx.restore();
 }
 
+/**
+ * 每一段字画在哪里，给导出用（和 drawText 一样排）：``{x, y, zoom, bold, text, width}``。(x, y) 是这段字的左端
+ * 和基线（白板坐标）；按 ``MEASURE_SIZE`` 号字排好再缩放 ``zoom`` 倍，``width`` 是缩放前的宽。
+ */
+export function placedRuns(stroke) {
+  const text = stroke.x || "";
+  const ctx = text && measureCtx();
+  if (!ctx) return [];
+  const { lines, bold, fs, padX } = textLayout(stroke);
+  const frame = textFrame(stroke);
+  const zoom = fs / MEASURE_SIZE;
+  return lines.flatMap((line, row) => {
+    let x = frame.x0 + padX;
+    return runsOf(stroke, line.start, line.end, bold).map((run) => {
+      ctx.font = fontFor(MEASURE_SIZE, run.bold);
+      const piece = text.slice(run.start, run.end);
+      const { width } = ctx.measureText(piece);
+      const placed = { x, y: frame.y0 + baselineAt(stroke, row), zoom, bold: !!run.bold, text: piece, width };
+      x += width * zoom;
+      return placed;
+    });
+  });
+}
+
 /** 点 (x, y) 是不是落在文字框上（框加上长出来的部分）。 */
 export function textHit(stroke, x, y, slop = 0) {
   const box = textBBox(stroke);

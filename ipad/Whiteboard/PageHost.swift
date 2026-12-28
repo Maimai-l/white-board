@@ -278,7 +278,9 @@ final class PageHost: NSObject, WKURLSchemeHandler, URLSessionDataDelegate, URLS
     private func forward(_ path: String, for task: WKURLSchemeTask) {
         guard let mac = mac else { return fail(task, URLError(.cannotFindHost)) }
         let request = task.request
-        if servesOwn { return answerOwn(path, for: task) }
+        // 网页已经在自己导出：这时连上了 Mac，也接着由 iPad 画
+        let drawing = own != nil && path.hasPrefix("/api/export/") && path.hasSuffix("/drawn")
+        if servesOwn || drawing { return answerOwn(path, for: task) }
         if request.httpMethod == "GET", let saved = saved(path) {
             // 内容不会变的页图不用再问；Mac 不在时，存过的都拿来用
             let forever = saved.response.value(forHTTPHeaderField: "Cache-Control")?.contains("immutable") == true
@@ -320,10 +322,10 @@ final class PageHost: NSObject, WKURLSchemeHandler, URLSessionDataDelegate, URLS
         request.setValue(link.paired.authorization, forHTTPHeaderField: "Authorization")
     }
 
-    /// iPad 自己的白板库回答。能做什么写在首页里，和 Mac 发的一样；导出还没有，不给入口。
+    /// iPad 自己的白板库回答。能做什么写在首页里，和 Mac 发的一样。
     private func answerOwn(_ path: String, for task: WKURLSchemeTask) {
         if path.hasPrefix("/?") {
-            let page = Data("<!DOCTYPE html><html data-perms=\"clear manage settings\"></html>".utf8)
+            let page = Data("<!DOCTYPE html><html data-perms=\"clear export manage settings\"></html>".utf8)
             return answer(task, status: 200, type: PageAddress.type(of: "index.html"), body: page)
         }
         let method = task.request.httpMethod ?? "GET"

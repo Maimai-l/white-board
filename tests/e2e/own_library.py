@@ -16,13 +16,14 @@ from pathlib import Path
 from aiohttp import WSMsgType, web
 from inksync import server as inksync_server
 
+from e2e import own_export
 from whiteboard import __version__, docs, store
 from whiteboard.docworker import DocError
 from whiteboard.picturefiles import Incomplete, PictureFiles
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "kernel" / "python"))
 
-HOSTED = re.compile(r"/api/(boards|apps|thumb/[^/]+|board/[^/]+/pages|doc/.*|doc|pictures|pictures/[^/]+)")
+HOSTED = re.compile(r"/api/(boards|apps|thumb/[^/]+|board/[^/]+/pages|doc/.*|doc|pictures|pictures/[^/]+|export/.*)")
 SHEET = re.compile(r"/api/doc/(stage/)?([^/]+)/(\d+)")
 SAVE_EVERY = 0.5
 
@@ -34,6 +35,7 @@ class OwnLibrary:
         root.mkdir(parents=True, exist_ok=True)
         about = {"server": inksync_server.server_field(), "info": {"version": __version__, "port": 0}}
         self.host = whiteboard_kernel.Host(root, about)
+        self.merge = whiteboard_kernel.pdf_export
         self.root = root
         self.pictures = PictureFiles(root / "docs")
         self.sockets = {}
@@ -92,6 +94,9 @@ class OwnLibrary:
             if method == "GET" and path.startswith("/api/pictures/"):
                 view = self.pictures.view
                 body, kind = await asyncio.to_thread(view, path.rsplit("/", 1)[1], int(query.get("w", 4096)))
+                return 200, kind, body
+            if method == "POST" and path.startswith("/api/export/") and path.endswith("/drawn"):
+                kind, body = await asyncio.to_thread(own_export.draw, body, self.root / "docs", self.pictures, self.merge)
                 return 200, kind, body
             if method == "GET" and sheet:
                 staged, name, index = sheet.groups()

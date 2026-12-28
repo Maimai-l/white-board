@@ -112,8 +112,8 @@ test("和 Python 的 round 一样：正好一半取偶数", () => {
 });
 
 test("纸张跟随内容：纸是页框加留白，太大时连留白一起缩到 14400 pt", () => {
-  assert.deepEqual(contentSheet(100, 200), [172, 272]);
-  const [w, h] = contentSheet(1000, 28728);
+  assert.deepEqual(contentSheet(100, 200), { paper: [172, 272], margin: 36 });
+  const [w, h] = contentSheet(1000, 28728).paper;
   assert.equal(h, 14400);
   assert.ok(Math.abs(w - 1072 / 2) < 1e-9);
 });
