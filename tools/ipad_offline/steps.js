@@ -216,6 +216,11 @@ const steps = {
     const first = await newBoard();
     await write(2, 80);
     await sent();
+    // Mac 窗口平时会画封面，这里没有窗口：替它存一张，之后 Mac 不在时 iPad 上要有（pairlive）
+    const { postFile } = await import("/inksync/app-host.js");
+    const cover = await new Promise((done) => document.querySelector("#base").toBlob(done));
+    const answer = await postFile(`/api/thumb/${first}`, cover);
+    if (!answer.ok) throw new Error(`封面没有收下：${answer.status}`);
     const second = await newBoard();
     await write(2, 80);
     await sent();
