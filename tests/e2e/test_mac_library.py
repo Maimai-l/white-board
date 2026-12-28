@@ -636,11 +636,13 @@ def test_the_settings_page_uses_the_cards_of_the_panels(browser, make_server):
     assert group["width"] == 468 and abs(group["x"] + 234 - 750) <= 1 and group["height"] == 144
     switch = box(mac, f'{page} [role="switch"]')
     assert (switch["width"], switch["height"]) == (32, 19)
-    assert box(mac, f'{page} img[alt="连接二维码"]')["width"] == 132
+    # 已配对设备和权限一样宽，二维码从「添加设备…」打开
+    devices = box(mac, f"{page} .pair-list")
+    assert devices["width"] == group["width"] and devices["x"] == group["x"]
+    assert mac.locator(f'{page} .pair-list button:has-text("添加设备…")').count() == 1
     # 按钮是白底的普通按钮
-    for text in ("拷贝", "更改…"):
-        shape = box(mac, f'{page} button:has-text("{text}")')
-        assert shape["height"] == 22 and close_to(pixel(mac, shape["x"] + 4, middle(shape)), (255, 255, 255), 1)
+    shape = box(mac, f'{page} button:has-text("更改…")')
+    assert shape["height"] == 22 and close_to(pixel(mac, shape["x"] + 4, middle(shape)), (255, 255, 255), 1)
     assert style(mac, f'{page} h2:has-text("存储位置")', "fontSize") == "11px"
 
 
