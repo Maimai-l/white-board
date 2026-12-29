@@ -85,9 +85,9 @@ def measure(stroke: dict, outline: list) -> tuple[float, float]:
     """``(缺墨有多深, 边缘差占半径多少)``。"""
     poly = inkpdf.flatten(inkpdf.quad_commands(outline), 4)
     radius = max(stroke["w"], 0.6) / 2
-    path = inkpdf._path_of(
-        [(x, y, inkpdf.radius(stroke["tool"], stroke["w"], p)) for x, y, p in inkpdf.points_of(stroke)]
-    )
+    points = inkpdf.points_of(stroke)
+    radii = inkpdf.held_radii(stroke["tool"], stroke["w"], points)
+    path = inkpdf._path_of([(x, y, r) for (x, y, _), r in zip(points, radii)])
     hole = edge = 0.0
     for x, y, r in path[:: max(1, len(path) // SPOTS)]:
         for k in range(16):

@@ -371,6 +371,18 @@ radius = half                                                marker
 | `PEN_KNEE` | 0.05 | `stroke.js`, `inkpdf.py` |
 | `PEN_FLOOR` | 0.2 | `stroke.js`, `inkpdf.py` |
 | `PEN_GAMMA` | 1.2 | `stroke.js`, `inkpdf.py` |
+| `WIDTH_HOLD` | 40 | `stroke.js`, `inkpdf.py` |
+| `LIFTED` | 0.75 | `stroke.js`, `inkpdf.py` |
+| `LIFT_REACH` | 0.5 | `stroke.js`, `inkpdf.py` |
+
+Pressure falls to zero while the pen lifts, and that fall should not change the width. The radius drawn therefore differs from the curve (`heldRadii`, `held_radii`):
+
+```text
+drawn[i] = radius[i]                                                                  radius[i] ≥ drawn[i-1]
+drawn[i] = radius[i] + (drawn[i-1] − radius[i]) · exp(−distance / WIDTH_HOLD)          otherwise
+```
+
+`distance` is the distance to the previous point in world units. Points at the end whose radius is below `LIFTED` times `drawn` are not drawn when all of them lie within `LIFT_REACH` radii (`pressedCount`, `_pressed_count`); this does not apply to a flat end. The pressure stored in the file does not change. When the eraser cuts a stroke, the first point of the later piece stores the pressure that corresponds to `drawn`, so the width continues.
 
 The curve is shaped for iPad Safari, which reports pressure in roughly 0.003–0.13 rather than the full 0–1 range. Mouse and finger input have no pressure reading; the input layer converts speed into a pressure value (`input.js` `pressureFor`, `stroke.js` `pressureForFactor`).
 
@@ -387,7 +399,7 @@ perfect-freehand smooths the path and offsets it to both sides.
 
 Shapes drawn by shape recognition are passed with `streamline` 0 and a round join at every bend sharper than about 45° (`DRAWN_CORNER`, 0.7), so their corners stay sharp.
 
-`thinning` is 1, and the pressure passed in is the radius divided by the width, so that the library draws exactly the radius from the pressure curve.
+`thinning` is 1, and the pressure passed in is the radius divided by the width, so that the library draws exactly the radius `drawn`.
 
 The ends are half circles, or flat where `cut` says so. See [Cut ends](#cut-ends-cut).
 

@@ -371,6 +371,18 @@ radius = half                                                马克笔
 | `PEN_KNEE` | 0.05 | `stroke.js`、`inkpdf.py` |
 | `PEN_FLOOR` | 0.2 | `stroke.js`、`inkpdf.py` |
 | `PEN_GAMMA` | 1.2 | `stroke.js`、`inkpdf.py` |
+| `WIDTH_HOLD` | 40 | `stroke.js`、`inkpdf.py` |
+| `LIFTED` | 0.75 | `stroke.js`、`inkpdf.py` |
+| `LIFT_REACH` | 0.5 | `stroke.js`、`inkpdf.py` |
+
+抬笔时压感会降到零，这段下降不应改变粗细，因此画出的半径与曲线结果不同（`heldRadii`、`held_radii`）：
+
+```text
+drawn[i] = radius[i]                                                                  radius[i] ≥ drawn[i-1]
+drawn[i] = radius[i] + (drawn[i-1] − radius[i]) · exp(−distance / WIDTH_HOLD)          其他情况
+```
+
+`distance` 是与上一个采样点的距离，单位为世界单位。末尾的采样点如果半径小于 `drawn` 的 `LIFTED` 倍，且都在 `LIFT_REACH` 倍半径以内，则不参与绘制（`pressedCount`、`_pressed_count`）；收笔端为平口时不适用。文件中保存的压感不变。橡皮切断笔画时，后一段的第一个点改存与 `drawn` 对应的压感，粗细保持连续。
 
 该曲线按 iPad Safari 的实际读数设计：iPad Safari 报告的压感大致在 0.003～0.13 之间，而不是完整的 0～1。鼠标和手指没有压感读数，输入层将移动速度换算为压感值（`input.js` 的 `pressureFor`，`stroke.js` 的 `pressureForFactor`）。
 
@@ -387,7 +399,7 @@ perfect-freehand 平滑路径，并向两侧偏移得到轮廓。
 
 形状识别画出的图形以 `streamline` 为 0 传入，转角超过约 45° 处补一个圆（`DRAWN_CORNER`，0.7），因此尖角保持不变。
 
-`thinning` 取 1，传入的压感为半径除以线宽，因此库画出的半径与压感曲线的结果相同。
+`thinning` 取 1，传入的压感为半径除以线宽，因此库画出的半径与 `drawn` 相同。
 
 两端为半圆；`cut` 标出的一端为平口，见[切口端（cut）](#切口端cut)。
 

@@ -3,7 +3,8 @@
 samples.json 是笔迹轮廓唯一的标准：屏幕（stroke.js）、导出（whiteboard/inkpdf.py）和以后的原生实现
 都对着它测。里面的轮廓是屏幕那边算出来的，2026-12-23 定下；2026-12-24 用户要笔迹向苹果的看齐
 （docs/backlog/039-sharp-turns.md），笔刷重做，全部换过一遍；2026-12-25 用户要求钢笔和马克笔换回
-perfect-freehand、毛病在库里改，这两种笔的又换过一遍，荧光笔的没动。
+perfect-freehand、毛病在库里改，这两种笔的又换过一遍，荧光笔的没动；2026-12-29 用户要求按下去之后墨不跟着抬笔变细
+（heldRadii），力度下降的 8 条换过。
 
 ``samples.json``：``tolerance`` 是每个坐标最多差多少（白板单位）；``tools`` 是各种笔的不透明度；
 ``cases`` 一行一条：
@@ -154,6 +155,13 @@ def cases():
         long.append((x, y, 0.05 + 0.04 * math.sin(i / 30)))
     yield "long-1500-points", "pen", 5, 0, long, False
     yield "far-from-the-origin", "pen", 5, 0, [(x + 81234.5, y - 45678.25, p) for x, y, p in wave], False
+    # 抬笔：几乎停在原地，力度一路掉到零，还往回勾一点；真的带出去一段的撇
+    lift = [(4 * i, 6 * math.sin(i / 5), 0.3) for i in range(16)]
+    lift += [(60 - 0.11 * i, 0.9 + 0.13 * i, 0.3 * 0.62**i) for i in range(1, 8)]
+    yield "lifts-off-on-the-spot", "pen", 13, 0, lift, False
+    flick = [(3 * i, 0.2 * i * i / 10, 0.3) for i in range(12)]
+    flick += [(33 + 9 * i, 2.4 + 3.1 * i, 0.3 * 0.6**i) for i in range(1, 9)]
+    yield "flicks-away", "pen", 13, 0, flick, False
     # 真机录的
     yield "recorded-fast", "pen", 13, 0, REAL_FAST_STROKE, False
     yield "recorded-hook", "pen", 13, 0, REAL_HOOK_STROKE, False

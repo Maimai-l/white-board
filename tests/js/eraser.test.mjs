@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { ERASER_TIP, eraserDiameter, eraserRadiusFor } from "../../packages/inksync/inksync/web/input-erase.js";
-import { simplifyMask, splitStroke, strokeHit } from "../../packages/inksync/inksync/web/stroke.js";
+import { heldRadii, simplifyMask, splitLongStroke, splitStroke, strokeHit } from "../../packages/inksync/inksync/web/stroke.js";
 
 const rad = (deg) => (deg * Math.PI) / 180;
 const pixelDiameter = (deg) => eraserRadiusFor("pixel", "pen", rad(deg)) * 2;
@@ -148,4 +148,34 @@ test("抽稀本身不改形状：离直线比容差远的点留着", () => {
   const before = JSON.stringify(stroke.m);
   simplifyMask(stroke);
   assert.equal(JSON.stringify(stroke.m), before);
+});
+
+// 起笔按得重、后面轻：后半段比自己的力度该有的粗，因为墨不马上变细
+const pressThenLight = (count) => {
+  const p = [];
+  for (let i = 0; i < count; i++) p.push(i * 2, 0, i < 10 ? 0.6 : 0.05);
+  return { id: "s", tool: "pen", color: "#000000", w: 13, p };
+};
+
+test("切开以后，剩下的两段和没切时一样粗", () => {
+  const stroke = pressThenLight(60);
+  const whole = heldRadii("pen", 13, stroke.p);
+  const [before, after] = splitStroke(stroke, 40, -20, 40, 20, 3);
+  for (const piece of [before, after]) {
+    heldRadii("pen", 13, piece.p).forEach((radius, i) => {
+      const at = piece.p[i * 3] / 2;
+      const low = Math.floor(at);
+      const want = whole[low] + ((whole[low + 1] ?? whole[low]) - whole[low]) * (at - low);
+      assert.ok(Math.abs(radius - want) < 0.05, `${piece.p[i * 3]} 处：${radius}，没切时 ${want}`);
+    });
+  }
+});
+
+test("太长的一笔切成几段，接缝两边一样粗", () => {
+  const stroke = pressThenLight(20020);
+  stroke.p[19990 * 3 + 2] = 0.6;
+  const whole = heldRadii("pen", 13, stroke.p);
+  const [, second] = splitLongStroke(stroke, () => "t");
+  heldRadii("pen", 13, second.p).forEach((radius, i) => assert.ok(Math.abs(radius - whole[19999 + i]) < 1e-6));
+  assert.equal(stroke.p[19999 * 3 + 2], 0.05); // 原来那一笔没有被改
 });

@@ -72,6 +72,10 @@ _ROUND = (
 PEN_KNEE = 0.05
 PEN_FLOOR = 0.2
 PEN_GAMMA = 1.2
+# 按下去之后墨不马上变细，和 stroke.js 的同名常数一致
+WIDTH_HOLD = 40.0
+LIFTED = 0.75
+LIFT_REACH = 0.5
 
 
 def pen_force(pressure: float) -> float:
@@ -86,6 +90,37 @@ def radius(tool: str, width: float, pressure: float) -> float:
     if tool != "pen":
         return half
     return half * (PEN_FLOOR + (1 - PEN_FLOOR) * pen_force(pressure) ** PEN_GAMMA)
+
+
+def held_radii(tool: str, width: float, points: Sequence[Tuple[float, float, float]]) -> List[float]:
+    """每个采样点实际画多粗，和 stroke.js 的 heldRadii 相同：变粗马上跟，变细要走出一段才跟。"""
+    out: List[float] = []
+    held = 0.0
+    for i, (x, y, pressure) in enumerate(points):
+        raw = radius(tool, width, pressure)
+        if raw < held:
+            dx = x - points[i - 1][0]
+            dy = y - points[i - 1][1]
+            held = raw + (held - raw) * math.exp(-math.sqrt(dx * dx + dy * dy) / WIDTH_HOLD)
+        else:
+            held = raw
+        out.append(held)
+    return out
+
+
+def _pressed_count(tool: str, width: float, points: Sequence[Tuple[float, float, float]], radii: List[float]) -> int:
+    """去掉末尾抬笔时的小勾之后还剩几个点，和 stroke.js 的 pressedCount 相同。"""
+    count = len(radii)
+    while count > 2 and radius(tool, width, points[count - 1][2]) < radii[count - 1] * LIFTED:
+        count -= 1
+    if count == len(radii):
+        return count
+    x, y = points[count - 1][:2]
+    reach = radii[count - 1] * LIFT_REACH
+    for px, py, _ in points[count:]:
+        if (px - x) * (px - x) + (py - y) * (py - y) > reach * reach:
+            return len(radii)
+    return count
 
 
 def ink_alpha(tool: str, color: str) -> float:
@@ -168,9 +203,14 @@ def outline_points(
     """
     size = max(width, 0.6)
     drawn, _ = drawn_shape(points)
+    radii = held_radii(tool, width, points)
+    count = len(radii) if cut & 2 else _pressed_count(tool, width, points, radii)
     # 图形的转角是几个一样的点，库里两点间的方向要有长度，只留一个
-    kept = [p for i, p in enumerate(points) if not (drawn and i and p[:2] == points[i - 1][:2])]
-    pts = [(x * INK_SCALE, y * INK_SCALE, radius(tool, width, pr) / size) for x, y, pr in kept]
+    pts = [
+        (p[0] * INK_SCALE, p[1] * INK_SCALE, radii[i] / size)
+        for i, p in enumerate(points[:count])
+        if not (drawn and i and p[:2] == points[i - 1][:2])
+    ]
     outline = freehand.get_stroke(
         pts,
         size=size * INK_SCALE,
