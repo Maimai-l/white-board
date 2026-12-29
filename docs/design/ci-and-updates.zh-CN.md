@@ -50,7 +50,8 @@ plan ───────┼─ webkit                  plan ──────
 | `ipad/**` | checks、ipad |
 | `packaging/**`、`requirements.txt`、`requirements-package.txt`、`requirements.lock` | checks、unit、package |
 | `extensions/**` | checks、extension、e2e |
-| `.github/**`、`tools/ci_plan.py`、`Makefile`、`requirements-test.txt`、`requirements-test.lock` | 全部 |
+| `.github/workflows/` 下 `ci.yml` 以外的 | checks、unit（它们自己会跑） |
+| 其余的 `.github/**`、`tools/ci_plan.py`、`Makefile`、`requirements-test.txt`、`requirements-test.lock` | 全部 |
 | 认不出的路径 | 全部（宁可多跑） |
 
 工作分支上改了应用代码不打包（2026-12-09 起）：打包 job 在 macOS 机器上，排队常常比测试本身还久，
@@ -96,7 +97,7 @@ checks 总是跑。package 需要 iPad 外壳，所以 package 跑时 ipad 也�
 | js | `node --test tests/js` | ubuntu |
 | inksync | 单独安装 inksync 再测，确认它不依赖白板应用 | ubuntu |
 | ipad | 编译 iPad 外壳，打成 IPA（只在不打包时单独跑） | macos-26 |
-| window | 从源代码打开真正的 Mac 窗口，点到设置，核对二维码、权限和存储位置都在（`packaging/check_window.sh`、`whiteboard/windowcheck.py`）。合进 `dev` 和发布时都跑，没过不发布 | macos-26 |
+| window | 从源代码打开真正的 Mac 窗口，点到设置，核对二维码、权限和存储位置都在（`packaging/check_window.sh`、`whiteboard/windowcheck.py`）。改到窗口的分支、发 alpha 和打标签时跑，没过不发布；不发布的合并不跑（省一台 macOS 机器） | macos-26 |
 | package | 只在工作分支上：打包（`.github/actions/package`：编译 iPad 外壳、PyInstaller 打包、放入 Sparkle、签名、冒烟测试、压缩），接着演练发布 | macos-26 |
 | extension | 打包浏览器插件 | ubuntu |
 | updates | 只在 dev 和 tag 上，等其他 job 都过了：在同一台机器上打包（同一个 `.github/actions/package`），再生成 appcast 和增量包，发布到 GitHub Pages | macos-26 |

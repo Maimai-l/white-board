@@ -36,8 +36,9 @@ APP = {"unit", "e2e", "webkit"}
 WEB = APP | {"js"}
 PACKAGING = APP | {"package", "window"}
 # 合进 dev 时只要动了代码，就把这些 job 全跑一遍：几个分支各自是绿的，合在一起不一定。
-# 其中只有 window 用 macOS 机器：它开真正的 Mac 窗口，几分钟就完，打包不在这里做
-MERGED = WEB | {"inksync", "extension", "window"}
+# 不带 window：GitHub 的 macOS 机器常常排不上，等满 15 分钟就被取消。真正的 Mac 窗口在改到它的分支上、
+# 发 alpha 和打标签时开，没开过的不会发出去
+MERGED = WEB | {"inksync", "extension"}
 
 # 正式版的标签指向的提交，这些 job 已经在它的分支上通过了就不再跑一遍（``passed_jobs``）。checks 在标签上还要
 # 多查一步更新日志，打包在 updates 里做，都照旧跑
@@ -47,6 +48,14 @@ LOOK_BACK = 10  # 往前最多看几个提交
 
 # 按顺序匹配，每个文件取第一条命中的规则。前缀以 / 结尾的是目录。
 RULES: Sequence[tuple] = (
+    # 单独的几套，不是 ci.yml 的 job：改了它们，自己会跑，这里不用跟着全跑
+    (
+        tuple(
+            f".github/workflows/{name}.yml"
+            for name in ("ipad-offline", "kernel", "native-canvas", "release-tag", "test-audit")
+        ),
+        {"unit"},
+    ),
     # 改了 CI 自己：什么都要跑一遍，才知道新的 CI 是对的
     (
         (
