@@ -2,9 +2,9 @@
 
 This file lists the notable changes to the board app and to inksync. The section of a version is used as its GitHub release notes and is shown in the in-app update dialog. Entries follow [docs/changelog-style.md](docs/changelog-style.md).
 
-## 1.3.10 (2026-12-28)
+## 1.3.10 (2026-12-29)
 
-A paired iPad can now export while the Mac is away.
+A paired iPad can now export while the Mac is away, and strokes keep their width to the end.
 
 ### Upgrade notes
 
@@ -16,6 +16,8 @@ A paired iPad can now export while the Mac is away.
 
 ### Fixed
 
+- Ink: Lifting the pen no longer thins the end of a stroke or leaves a gap or a small ball there. Ink written earlier is drawn the same way.
+- iPad: The Update button in Settings no longer blinks while the iPad syncs with the Mac.
 - Export: Where two quick erasing movements crossed, erased ink reappeared in the exported file.
 
 ## 1.3.9 (2026-12-28)
