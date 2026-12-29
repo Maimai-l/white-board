@@ -17,6 +17,7 @@ A paired iPad can now export while the Mac is away, and strokes keep their width
 ### Fixed
 
 - Ink: Lifting the pen no longer thins the end of a stroke or leaves a gap or a small ball there. Ink written earlier is drawn the same way.
+- Ink: A short drop in pressure in the middle of a stroke no longer pinches it.
 - iPad: The Update button in Settings no longer blinks while the iPad syncs with the Mac.
 - Export: Where two quick erasing movements crossed, erased ink reappeared in the exported file.
 
