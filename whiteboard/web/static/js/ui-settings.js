@@ -539,7 +539,9 @@ const methods = {
   /** 外壳里手动更新：Mac 带着哪一版外壳，「更新」把它交给 TrollStore 装上。Mac 没带外壳时这一组不出现。 */
   shellAppGroup() {
     const group = el("div", { class: "panel-stack shell-app", hidden: "" });
-    this.shellRelease().then((release) => {
+    this.showShell((release) => {
+      group.hidden = !release;
+      group.replaceChildren();
       if (!release) return;
       group.append(
         el("h3", { class: "group-title", text: "iPad App" }),
@@ -548,7 +550,6 @@ const methods = {
           el("a", { class: "lib-btn tinted small", href: release.href, text: "更新" }),
         ])
       );
-      group.hidden = false;
     });
     return group;
   },

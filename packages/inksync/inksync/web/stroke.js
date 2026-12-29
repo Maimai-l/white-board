@@ -95,6 +95,47 @@ export function pressureForFactor(factor) {
   return clamp((force * PEN_KNEE) / (1 + PEN_KNEE - force), 0, 1);
 }
 
+// 按下去之后墨不马上变细：力度降下来，粗细要走这么远（世界单位）才跟到差 1/e。抬笔前力度总要一路掉到零，
+// 笔这时几乎不动，跟着变细的话每一笔的末尾都先细一截、鼓个球，粗笔还会裂开一道白缝（用户 2026-12-29）。
+// PencilKit 收到同样的输入也是这样：抬笔时掉下去的力度不画，粗细停在抬笔之前（docs/backlog/039-sharp-turns.md）。
+// 按走过的距离算，不按点数，外壳的密点和网页一帧一个点画出来一样。
+const WIDTH_HOLD = 40;
+// 末尾力度掉到粗细不到应有的 LIFTED、而且离停笔的地方不到半径的 LIFT_REACH 的点，是笔已经离开时打的小勾，不画
+const LIFTED = 0.75;
+const LIFT_REACH = 0.5;
+
+/** 每个采样点实际画多粗（半径）：变粗马上跟，变细要走出一段才跟，见 WIDTH_HOLD。 */
+export function heldRadii(tool, width, flat) {
+  const out = [];
+  let held = 0;
+  for (let i = 0; i + 2 < flat.length; i += 3) {
+    const raw = strokeRadius(tool, width, flat[i + 2]);
+    if (raw < held) {
+      const dx = flat[i] - flat[i - 3];
+      const dy = flat[i + 1] - flat[i - 2];
+      held = raw + (held - raw) * Math.exp(-Math.sqrt(dx * dx + dy * dy) / WIDTH_HOLD);
+    } else held = raw;
+    out.push(held);
+  }
+  return out;
+}
+
+/** 去掉末尾抬笔时的小勾之后还剩几个点。``radii`` 见 heldRadii。 */
+function pressedCount(tool, width, flat, radii) {
+  let count = radii.length;
+  while (count > 2 && strokeRadius(tool, width, flat[count * 3 - 1]) < radii[count - 1] * LIFTED) count -= 1;
+  const x = flat[count * 3 - 3];
+  const y = flat[count * 3 - 2];
+  const reach = (radii[count - 1] || 0) * LIFT_REACH;
+  for (let i = count * 3; i < flat.length; i += 3) {
+    const dx = flat[i] - x;
+    const dy = flat[i + 1] - y;
+    // 真的带出去一段的（撇、挑）整段留着
+    if (dx * dx + dy * dy > reach * reach) return radii.length;
+  }
+  return count;
+}
+
 // 起笔处先丢掉多长一段（世界单位），挡落笔时一两个像素的抖动。不能按笔宽算：13 宽的笔要走满
 // 13 个单位才开始出墨，写小字时每个笔画的头都被吞掉一截。
 const START_NOISE = 1;
@@ -173,7 +214,7 @@ function midOf(points, size, drawn) {
  * 改那个文件和 ``whiteboard/freehand.py``，不要在这里另写一套：1.3.3 换成过自己写的，用录下来的密笔画
  * 看着没问题，iPad 网页一帧只报一个点，写出来的弯都成了折线（用户 2026-12-25）。
  *
- * 路径交给 streamline 平滑（形状识别画的图形不平滑，见 DRAWN_CORNER），粗细是压感折算出来的半径。``cut`` 的两位是像素橡皮切出来的平口。
+ * 路径交给 streamline 平滑（形状识别画的图形不平滑，见 DRAWN_CORNER），粗细见 heldRadii。``cut`` 的两位是像素橡皮切出来的平口。
  */
 export function strokeOutline(stroke) {
   if (stroke._pts) return stroke._pts;
@@ -181,10 +222,13 @@ export function strokeOutline(stroke) {
   if (flat.length < 3) return []; // 对端刚落笔，点还没到
   const size = Math.max(stroke.w, 0.6);
   const { one: drawn } = drawnShape(flat);
+  const cut = stroke.cut | 0;
+  const radii = heldRadii(stroke.tool, stroke.w, flat);
+  const count = cut & 2 ? radii.length : pressedCount(stroke.tool, stroke.w, flat, radii);
   const input = [];
-  for (let i = 0; i + 2 < flat.length; i += 3) {
+  for (let i = 0; i < count * 3; i += 3) {
     // thinning 为 1 时半径正好是 size × 压感，所以把想要的半径折成那个压感
-    const pressure = strokeRadius(stroke.tool, stroke.w, flat[i + 2]) / size;
+    const pressure = radii[i / 3] / size;
     // 图形的转角是几个一样的点（drawnShape），库里两点间的方向要有长度，只留一个
     if (drawn && i && flat[i] === flat[i - 3] && flat[i + 1] === flat[i - 2]) continue;
     input.push([flat[i] * INK_SCALE, flat[i + 1] * INK_SCALE, pressure]);
@@ -195,7 +239,6 @@ export function strokeOutline(stroke) {
     streamline: drawn ? 0 : OUTLINE_STREAMLINE,
     last: true,
   });
-  const cut = stroke.cut | 0;
   const out = getStrokeOutlinePoints(points, {
     size: size * INK_SCALE,
     thinning: 1,
@@ -641,6 +684,18 @@ export function inkHit(stroke, x, y, radius) {
 // ------------------------------------------------------- 像素橡皮擦（切笔画）
 
 /**
+ * 每个采样点的压感，换成画出来的粗细对应的值。切开以后后半段看不到前面按得多重，它的第一个点用这个值，
+ * 粗细就接得上；后面的点照旧，算出来的和没切的时候一样。
+ */
+function heldPressures(stroke) {
+  const half = strokeRadius(stroke.tool, stroke.w, 1);
+  return heldRadii(stroke.tool, stroke.w, stroke.p).map((held, i) => {
+    const pressure = stroke.p[i * 3 + 2];
+    return held > strokeRadius(stroke.tool, stroke.w, pressure) * (1 + 1e-9) ? pressureForFactor(held / half) : pressure;
+  });
+}
+
+/**
  * 像素橡皮擦：橡皮从 ``(x0,y0)`` 扫到 ``(x1,y1)``、半径 ``radius``，
  * 把一条笔画切成还活着的几段。
  *
@@ -673,6 +728,7 @@ export function splitStroke(stroke, x0, y0, x1, y1, radius) {
   if (Math.max(y0, y1) + radius < bbox.y0 || Math.min(y0, y1) - radius > bbox.y1) return null;
 
   const inside = (px, py) => pointSegmentDistance(px, py, x0, y0, x1, y1) <= radius;
+  const held = heldPressures(stroke);
 
   const runs = [];
   let run = null;
@@ -727,7 +783,7 @@ export function splitStroke(stroke, x0, y0, x1, y1, radius) {
         run = null;
       } else {
         open(true);
-        add(cx, cy, cp);
+        add(cx, cy, held[i] + (held[i + 1] - held[i]) * tc);
       }
       cur = next;
       curT = t;
@@ -917,13 +973,17 @@ export function splitLongStroke(stroke, makeId) {
   const flat = stroke.p;
   const count = flat.length / 3;
   if (count <= MAX_STROKE_POINTS) return [stroke];
+  const held = heldPressures(stroke);
   const out = [];
   // 每段末尾那个点也是下一段的开头，所以每段实际前进 MAX-1 个点
   const step = MAX_STROKE_POINTS - 1;
   for (let start = 0; start < count - 1; start += step) {
     const end = Math.min(start + MAX_STROKE_POINTS, count);
     const piece = { ...stroke, p: flat.slice(start * 3, end * 3) };
-    if (out.length) piece.id = makeId();
+    if (out.length) {
+      piece.id = makeId();
+      piece.p[2] = held[start];
+    }
     out.push(piece);
   }
   return out;

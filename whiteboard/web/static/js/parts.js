@@ -297,7 +297,7 @@ export const UI_WITHOUT = {
       node.style.left = "12px";
       node.style.bottom = `${innerHeight - this.toolbar.getBoundingClientRect().top + 8}px`;
     },
-    shellRelease: async () => null,
+    showShell: nothing,
     buildCorner: nothing,
     connectionContent: none,
     fitCornerName: nothing,
