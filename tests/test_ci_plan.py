@@ -39,10 +39,13 @@ def test_mac_window_and_bundled_resources_run_packaging():
         assert jobs([path]) == {"checks", "unit", "e2e", "webkit", "window", "package", "ipad"}, path
 
 
-def test_the_real_mac_window_is_opened_on_every_merge_and_before_a_release():
-    """1.3.3 的 Mac 窗口认不出自己，浏览器测试全绿：合进 dev 和发布都要等真窗口看过。"""
-    merged = ci_plan.plan("push", "refs/heads/dev", ["whiteboard/web/index.html"], "Merge pull request #119")
-    assert "window" in merged.jobs
+def test_the_real_mac_window_is_opened_before_every_release():
+    """1.3.3 的 Mac 窗口认不出自己，浏览器测试全绿：alpha 和正式版都要等真窗口看过才发。"""
+    web = ["whiteboard/web/index.html"]
+    assert "window" in ci_plan.plan("push", "refs/heads/dev", web, "Merge pull request #119\n\n[alpha]").jobs
+    assert "window" in ci_plan.plan("push", "refs/tags/v1.3.4", web).jobs
+    # 不发布的合并不开：macOS 机器常常排不上
+    assert "window" not in ci_plan.plan("push", "refs/heads/dev", web, "Merge pull request #119").jobs
     workflow = (ROOT / ".github/workflows/ci.yml").read_text("utf-8")
     updates = workflow.split("\n  updates:\n")[1].split("runs-on:")[0]
     assert "window" in re.search(r"needs: \[(.*?)\]", updates).group(1).split(", ")
@@ -55,8 +58,8 @@ def test_dev_publishes_an_alpha_only_when_the_merge_asks_for_it():
     assert asked.jobs == ALL and asked.publish == "alpha"
     plain = ci_plan.plan("push", "refs/heads/dev", ["whiteboard/server.py"], "Merge pull request #9")
     assert plain.publish == "none"
-    # 合在一起的代码照样全测，只是不占 macOS 机器打包
-    assert plain.jobs == ALL - {"package", "ipad"}
+    # 合在一起的代码照样全测，只是不占 macOS 机器
+    assert plain.jobs == ALL - {"package", "ipad", "window"}
 
 
 def test_an_alpha_marker_outside_dev_does_not_publish():
@@ -71,7 +74,7 @@ def test_documents_merged_into_dev_run_only_the_checks():
 
 def test_packaging_changes_merged_into_dev_are_rehearsed():
     result = ci_plan.plan("push", "refs/heads/dev", ["packaging/whiteboard.spec"])
-    assert result.jobs == ALL and result.publish == "dry-run"
+    assert result.jobs == ALL - {"window"} and result.publish == "dry-run"
 
 
 def test_front_end_code_also_runs_the_js_tests():
@@ -100,6 +103,14 @@ def test_the_kernel_is_built_into_the_ipad_shell():
     for path in ("kernel/src/host.rs", "kernel/include/whiteboard_kernel.h", "kernel/Cargo.lock"):
         assert jobs([path]) == {"checks", "ipad"}, path
     assert jobs(["kernel/tests/host.rs", "kernel/python/test_kernel.py"]) == {"checks"}
+
+
+def test_the_separate_workflows_do_not_run_everything():
+    """它们不是 ci.yml 的 job，改了自己会跑；清单和仓库里的文件一致。"""
+    names = {path.name for path in (ROOT / ".github/workflows").glob("*.yml")} - {"ci.yml"}
+    assert names
+    for name in names:
+        assert jobs([f".github/workflows/{name}"]) == {"checks", "unit"}, name
 
 
 def test_packaging_always_brings_the_ipad_shell():

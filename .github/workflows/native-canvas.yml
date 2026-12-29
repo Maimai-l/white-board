@@ -32,7 +32,10 @@ jobs:
           node native-canvas/Tests/fixtures/pen.mjs --check
           cd native-canvas && swift test
 
+  # 只手动跑（gh api -X POST …/native-canvas.yml/dispatches -f ref=<分支>）：要在 iPad 上比的时候才需要安装包，
+  # GitHub 的 macOS 机器留给发版。笔迹对不对由上面的 core 看
   app:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-26
     timeout-minutes: 45
     steps:

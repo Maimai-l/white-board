@@ -6,7 +6,7 @@ name: iPad 离线
 #   gh api -X POST repos/Maimai-l/white-board/actions/workflows/ipad-offline.yml/dispatches -f ref=<分支> -f 'inputs[system]=old'
 on:
   push:
-    branches-ignore: [stable]
+    branches-ignore: [stable, dev] # 分支上过了才合，合进 dev 不再跑一遍；发版前手动跑
     paths:
       - "ipad/**"
       - "kernel/src/**"
