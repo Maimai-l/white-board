@@ -23,6 +23,8 @@ final class OwnLibrary {
     private let queue = DispatchQueue(label: "whiteboard.own", qos: .userInitiated)
     /// 看文件、画页面：大文件要好一会儿，不能让写字等着
     private let reading = DispatchQueue(label: "whiteboard.own.files", qos: .userInitiated)
+    /// 导出一份长的要好几秒，不能让翻页等着
+    private let exporting = DispatchQueue(label: "whiteboard.own.export", qos: .userInitiated)
     private let files: OwnFiles
     private let documents: URL
     private let host: OpaquePointer
@@ -124,6 +126,7 @@ final class OwnLibrary {
         if method == "GET", let sheet = PageAddress.sheet(path) {
             return draw(sheet.board, staged: false, page: sheet.index, width: sheet.width, done)
         }
+        if method == "POST", names.count == 4, names[1] == "export", names[3] == "drawn" { return export(body, done) }
         kernel(method, path, body) { [self] reply in
             guard reply.status == 307 else { return done(reply) } // 去要另一个地址
             ask("GET", String(decoding: reply.body, as: UTF8.self), Data(), done: done)
@@ -199,6 +202,39 @@ final class OwnLibrary {
             let answer: [String: Any] = ["src": picture.src, "width": picture.width, "height": picture.height]
             return Reply(status: 200, type: "application/json", body: try JSONSerialization.data(withJSONObject: answer))
         }
+    }
+
+    /// 导出：网页算好了每一页画什么，这里画出来。
+    private func export(_ body: Data, _ done: @escaping (Reply) -> Void) {
+        exporting.async { [files] in
+            let reply = autoreleasepool { () -> Reply in
+                do {
+                    let work = try Exporting(body, original: { files.original($0) }, picture: { files.picture($0) })
+                    if work.order.format == "png" { return Reply(status: 200, type: "image/png", body: try work.png()) }
+                    return Reply(status: 200, type: "application/pdf", body: try work.pdf(OwnLibrary.merge))
+                } catch Exporting.Problem.noOriginal {
+                    NSLog("白板外壳：OwnLibrary.export 原件还没有下载")
+                    return OwnLibrary.missing
+                } catch {
+                    NSLog("白板外壳：OwnLibrary.export 出错 %@", String(describing: error))
+                    return OwnLibrary.refusal(500, "导出失败")
+                }
+            }
+            DispatchQueue.main.async { done(reply) }
+        }
+    }
+
+    private static func merge(_ original: Data, _ drawn: Data, _ pages: String) throws -> Data {
+        let result = original.withUnsafeBytes { old in
+            drawn.withUnsafeBytes { new in
+                wbk_pdf_export(
+                    old.bindMemory(to: UInt8.self).baseAddress, old.count,
+                    new.bindMemory(to: UInt8.self).baseAddress, new.count, pages
+                )
+            }
+        }
+        guard let data = try take(result) else { throw failure("没有拼成") }
+        return data
     }
 
     private func kernel(_ method: String, _ path: String, _ body: Data, done: @escaping (Reply) -> Void) {

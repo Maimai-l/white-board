@@ -741,7 +741,7 @@ Every page of a document board that was opened on this iPad is sharp without the
 
 - There is one store for each Mac, by host name. If the Mac is renamed, undelivered operations are sent when it is connected under the old name again.
 - While not paired, a board that was never opened on this iPad cannot be opened without the Mac, and creating, renaming, deleting and importing need the Mac. Section 13.10 describes pairing.
-- Exporting needs the Mac.
+- While not paired, exporting needs the Mac.
 
 ### 13.8 Checks
 
@@ -752,8 +752,9 @@ Every page of a document board that was opened on this iPad is sharp without the
 On a paired iPad (section 13.10), the library kept on this iPad answers the page while the Mac is away. With the launch argument `-shell_own_boards YES` the shell uses only that library and does not look for a Mac; this is for checks, and an iPad without a Mac has no way in yet. The page is the same one, at `wbapp://this-ipad/`. `OwnLibrary.swift` hands its messages and requests to the sync kernel (`kernel/src/host.rs`), which answers in the same words as the Mac app (docs/protocol.md).
 
 - Boards are in `Application Support/Boards`, which the system does not clear. Accepted changes are on disk within a second, and at once when the app goes to the background.
-- Boards can be created, renamed, filed, ordered, duplicated, moved to the trash and restored. Sketches, embedded apps and export are missing; they are left out of the permissions in the index page, so the page does not show them.
+- Boards can be created, renamed, filed, ordered, duplicated, moved to the trash and restored. Sketches and embedded apps are missing; they are left out of the permissions in the index page, so the page does not show them.
 - PDFs and pictures can be imported (with a choice of pages), and pictures can be placed on a board. The kernel does not know these files: the shell counts and measures the pages and draws them for the page (`OwnFiles.swift`, `PageDrawing.swift`). Originals are in `Boards/docs`, named as in the Mac's storage folder. Files waiting for a choice of pages are in `Boards/incoming` and are dropped after an hour or when the app starts again. A PDF with a password cannot be opened.
+- Boards can be exported as PDF, PNG and WBZ. The kernel gives the board file. For the other formats `POST /api/export/{board}` and `GET /api/export/{board}/pages` answer 501; the page then splits the board itself (`own-pages.js`, tested against the same samples as `whiteboard/pagination.py`), works out what each page shows and sends it to `POST /api/export/{board}/drawn` (the format is described at the top of `own-export.js`), where `Exporting.swift` draws it with the system. Ink on a PDF is drawn as a file of its own, which the kernel joins to the pages of the original (`kernel/src/pdf.rs`), so the original's text, links and form fields stay. Every page that comes from the original, written on or not, is then compared with what the screen shows. A page of a damaged original that comes out different is drawn again as a whole, and its form fields can no longer be filled in. Several PNG pages are drawn one at a time and packed by the page. If the original is not downloaded yet, the answer is 404 and the page shows 连接 Mac 后可导出 (Connect to the Mac to export).
 - Kernel addresses that start with `own/` are for the shell only: of the page's requests, only those that start with `/api/` are passed on.
 - `ipad/kernel.sh` compiles the kernel when the shell is built. It needs `rustup`.
 

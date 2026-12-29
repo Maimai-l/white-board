@@ -3,8 +3,8 @@
 //! 说的是和 Mac 一样的话（docs/protocol.md），网页分不出来。只进出文字和字节：连接由外面的人接
 //! （iPad 外壳、测试里的一个小服务），这里不碰网络。要发出去的攒在里面，用 [`Host::next`] 取。
 //!
-//! 对着 Mac 上的 whiteboard/hub.py 和 inksync 的 server.py、hub.py。没有做的：速写、嵌入的应用、导出，
-//! 在 041 的第 4 步。
+//! 对着 Mac 上的 whiteboard/hub.py 和 inksync 的 server.py、hub.py。没有做的：速写、嵌入的应用。
+//! 导出只做白板文件，别的格式由网页算、外壳画，原件由 `pdf` 拼。
 
 mod files;
 pub(crate) use files::is_picture;

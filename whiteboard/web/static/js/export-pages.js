@@ -64,19 +64,22 @@ export function pixelSize(page, dpi) {
   return [Math.max(1, roundHalfEven(pw * k)), Math.max(1, roundHalfEven(ph * k))];
 }
 
-/** 「跟随内容」的纸：页框加四周留白（pt），和 pagination.content_sheet 一样超过 MAX_PAPER 时整页缩小。 */
-export function contentSheet(w, h, margin = MARGIN) {
-  const pw = w + 2 * margin;
-  const ph = h + 2 * margin;
+/**
+ * 「跟随内容」的纸 ``{paper, margin}``：页框加四周留白（pt），和 pagination.content_sheet 一样超过 MAX_PAPER 时
+ * 连留白一起缩小。
+ */
+export function contentSheet(w, h) {
+  const pw = w + 2 * MARGIN;
+  const ph = h + 2 * MARGIN;
   const shrink = Math.min(1, MAX_PAPER / Math.max(pw, ph));
-  return [pw * shrink, ph * shrink];
+  return { paper: [pw * shrink, ph * shrink], margin: MARGIN * shrink };
 }
 
 /** 页框换了大小之后的纸：「跟随内容」时纸跟着页框走，否则纸不变。 */
 export function withPaper(frame, paper) {
   if (paper) return frame;
   const { margin, ...rest } = frame;
-  return { ...rest, paper: contentSheet(frame.w, frame.h) };
+  return { ...rest, paper: contentSheet(frame.w, frame.h).paper };
 }
 
 /**
@@ -141,7 +144,7 @@ export function drawnFrame(x0, y0, x1, y1, paper) {
   } else {
     w = Math.max(Math.abs(dx), MIN_FRAME);
     h = Math.max(Math.abs(dy), MIN_FRAME);
-    sheet = contentSheet(w, h);
+    sheet = contentSheet(w, h).paper;
   }
   return { x: dx >= 0 ? x0 : x0 - w, y: dy >= 0 ? y0 : y0 - h, w, h, paper: sheet };
 }
@@ -159,7 +162,7 @@ export function frameAt(cx, cy, template, paper) {
   const [short, long] = [Math.min(...base), Math.max(...base)];
   const w = short - 2 * MARGIN;
   const h = long - 2 * MARGIN;
-  const sheet = paper ? [short, long] : contentSheet(w, h);
+  const sheet = paper ? [short, long] : contentSheet(w, h).paper;
   return { x: cx - w / 2, y: cy - h / 2, w, h, paper: sheet };
 }
 

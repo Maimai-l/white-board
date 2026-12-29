@@ -79,6 +79,8 @@ def _load() -> ctypes.CDLL:
     }.items():
         call = getattr(lib, name)
         call.argtypes, call.restype = [c_void_p, *args], _Result
+    lib.wbk_pdf_export.argtypes = [c_char_p, c_size_t, c_char_p, c_size_t, c_char_p]
+    lib.wbk_pdf_export.restype = _Result
     lib.wbk_peer_open.argtypes, lib.wbk_peer_open.restype = [c_char_p, POINTER(_Result)], c_void_p
     lib.wbk_peer_close.argtypes, lib.wbk_peer_close.restype = [c_void_p], None
     lib.wbk_answer.argtypes, lib.wbk_answer.restype = [c_void_p, c_char_p, c_size_t], None
@@ -276,6 +278,11 @@ class Kernel:
 
     async def export_wbz(self, board: str) -> Optional[bytes]:
         return self._call("wbk_export", _text(board))
+
+
+def pdf_export(original: bytes, drawn: bytes, pages: List[Json]) -> bytes:
+    """原件的几页，加上 ``drawn`` 里画好的笔迹（src/pdf.rs）。"""
+    return _take(_lib.wbk_pdf_export(original, len(original), drawn, len(drawn), _json(pages))) or b""
 
 
 class Host:

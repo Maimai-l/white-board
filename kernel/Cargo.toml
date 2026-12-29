@@ -21,6 +21,8 @@ serde_json = { version = "1", features = ["float_roundtrip", "raw_value"] }
 smallvec = "1"
 flate2 = "1"
 base64 = "0.22"
+# 导出 PDF 时拼原件（src/pdf.rs）
+lopdf = { version = "=0.48.0", default-features = false }
 sha2 = { version = "0.11.3", default-features = false }
 
 [profile.release]

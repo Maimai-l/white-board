@@ -132,3 +132,7 @@
   （`docs.export_pdf` 里的 `picturepdf.objects_of`）。
 - **`docworker.py` 和它引用的模块不能引用 inksync**：`inksync` 一引用就带上整个网页服务，读 PDF 的子进程每开一个多花半秒，
   结果是几条卡时限的测试（`test_pdf_process.py`）在忙的机器上每次都红，看起来像是机器慢。
+- **iPad 自己导出是另一份实现**：分页（`own-pages.js`）、画什么（`own-export.js`）、拼原件（`kernel/src/pdf.rs`）各自对着
+  Mac 的一份。改 `pagination.py` 要重新写 `tests/fixtures/pages.json`（`tests/page_samples.py`），网页那边不跟着改测试会红；
+  改 `inkpdf.py`、`annots.py`、`docs.export_pdf` 时看另一份要不要一起改，用 `-p tests.kernel_export` 跑现有的导出测试。
+- **even-odd 裁剪里两块重叠的地方会算两次**：分组时判断两段线段的距离不能只看四个端点，交叉的两段端点可以都离得很远。

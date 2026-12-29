@@ -467,6 +467,16 @@ def _caps_overlap(a, b) -> bool:
 
 
 def _segment_distance(ax, ay, bx, by, cx, cy, dx, dy) -> float:
+    def side(px, py, qx, qy, rx, ry):
+        return (qx - px) * (ry - py) - (qy - py) * (rx - px)
+
+    # 两段交叉的，四个端点都可以离对方很远
+    if (
+        side(ax, ay, bx, by, cx, cy) * side(ax, ay, bx, by, dx, dy) < 0
+        and side(cx, cy, dx, dy, ax, ay) * side(cx, cy, dx, dy, bx, by) < 0
+    ):
+        return 0.0
+
     def point_seg(px, py, qx, qy, rx, ry):
         ux, uy = rx - qx, ry - qy
         span = ux * ux + uy * uy

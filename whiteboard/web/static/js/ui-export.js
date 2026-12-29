@@ -1,6 +1,7 @@
 // 导出对话框和调整页框的视图（docs/backlog/001-export-redesign.md、010-export-v2.md）。
 //
-// 分页和出文件都在服务端（POST /api/export/{board}，见 docs/protocol.md「Paged export」）；
+// 分页和出文件都在服务端（POST /api/export/{board}，见 docs/protocol.md「Paged export」）；iPad 用自己的
+// 白板库时回 501，改由网页分页、算好画什么，App 画（own-pages.js、own-export.js）。
 // 这里只管：取自动页框、在本机画缩略图、选页（缩略图和页码输入框）、选格式（PDF、
 // PNG、白板文件）、范围（分页或整块）和清晰度、调整页框，最后把页框和选中的页交给服务端。
 //
@@ -25,6 +26,8 @@ import {
   rawName,
   resizeFrame,
 } from "./export-pages.js";
+import { ownExport } from "./own-export.js";
+import { boardPages } from "./own-pages.js";
 import { formatPages, parsePages } from "./page-range.js";
 import { downloadURL } from "/inksync/exporter.js";
 import { Renderer } from "/inksync/renderer.js";
@@ -316,9 +319,7 @@ export class ExportDialog {
     const paper = this.paper;
     let payload;
     try {
-      const response = await fetch(`/api/export/${encodeURIComponent(this.boardId)}/pages?paper=${paper}`);
-      if (!response.ok) throw new Error((await response.text()) || String(response.status));
-      payload = await response.json();
+      payload = await this.askPages(paper);
     } catch (err) {
       reportError("取导出页框失败", { message: String(err) });
       this.ui.message("导出失败", "close", 6000);
@@ -328,6 +329,14 @@ export class ExportDialog {
     this.whole = payload.whole || null;
     this.wholeDrawn = null;
     this.setPages(payload.pages, false);
+  }
+
+  /** 自动分页 ``{pages, whole}``。iPad 自己的白板库回答 501：没有 Mac，在页面里算（own-export.js）。 */
+  async askPages(paper) {
+    const response = await fetch(`/api/export/${encodeURIComponent(this.boardId)}/pages?paper=${paper}`);
+    if (response.status === 501) return boardPages(this.host.state, paper);
+    if (!response.ok) throw new Error((await response.text()) || String(response.status));
+    return response.json();
   }
 
   /** 换了一组页。``fromAdjust``：从调整视图回来，页框还是原来那些（按 key 认）。 */
@@ -653,13 +662,7 @@ export class ExportDialog {
     this.uncover();
     this.adjustView = new AdjustView(this.host, this.pages.map((page) => ({ ...page })), {
       paper: this.paper === "content" ? null : PAPERS[this.paper],
-      auto: async () => {
-        const response = await fetch(
-          `/api/export/${encodeURIComponent(this.boardId)}/pages?paper=${this.paper}`,
-        );
-        if (!response.ok) throw new Error((await response.text()) || String(response.status));
-        return (await response.json()).pages.map(withKey);
-      },
+      auto: async () => (await this.askPages(this.paper)).pages.map(withKey),
       done: (frames, { changed, reset }) => {
         this.adjustView = null;
         this.scrim.hidden = false;
@@ -706,10 +709,16 @@ export class ExportDialog {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      if (!response.ok) throw new Error((await response.text()) || String(response.status));
-      const name = filenameOf(response.headers.get("Content-Disposition"), `whiteboard.${body.format}`);
-      const url = URL.createObjectURL(await response.blob());
-      downloadURL(url, name);
+      let file;
+      if (response.status === 501) file = await ownExport(this.host.state, this.boardId, body);
+      else if (!response.ok) throw new Error((await response.text()) || String(response.status));
+      else {
+        // iPad 自己的白板库不带文件名
+        const name = filenameOf(response.headers.get("Content-Disposition"), rawName(this.host.state.meta.name));
+        file = { name, blob: await response.blob() };
+      }
+      const url = URL.createObjectURL(file.blob);
+      downloadURL(url, file.name);
       // 立刻撤销的话有的浏览器还没来得及读，留一分钟再收
       setTimeout(() => URL.revokeObjectURL(url), 60000);
       done();
@@ -718,7 +727,8 @@ export class ExportDialog {
     } catch (err) {
       done();
       reportError("导出失败", { message: String(err) });
-      this.ui.message("导出失败", "close", 6000);
+      // 只有自己的白板库会这样：这份 PDF 还没有从 Mac 下载
+      this.ui.message(err.status === 404 ? "连接 Mac 后可导出" : "导出失败", "close", 6000);
     } finally {
       this.busy = false;
       if (!this.closed) this.refresh();

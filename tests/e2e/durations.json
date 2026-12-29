@@ -19,6 +19,7 @@
  "test_export_dialog_v2.py": 17.6,
  "test_export_matches_screen.py": 14.6,
  "test_export_pens_on_screen.py": 12.6,
+ "test_export_without_mac.py": 4.5,
  "test_extension.py": 6.1,
  "test_feedback_ui.py": 75.3,
  "test_gallery.py": 34.4,

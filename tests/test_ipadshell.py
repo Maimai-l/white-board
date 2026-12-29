@@ -37,8 +37,8 @@ def test_exporting_is_a_download_not_a_navigation():
     dialog_js = (ROOT / "whiteboard/web/static/js/ui-export.js").read_text("utf-8")
     exporter_js = (ROOT / "packages/inksync/inksync/web/exporter.js").read_text("utf-8")
     # 导出对话框 POST 拿到文件，转成 blob: 链接，再走带 download 的链接
-    assert "URL.createObjectURL(await response.blob())" in dialog_js
-    assert "downloadURL(url, name)" in dialog_js
+    assert "URL.createObjectURL(file.blob)" in dialog_js
+    assert "downloadURL(url, file.name)" in dialog_js
     assert "location.href" not in dialog_js
     assert "link.download" in exporter_js
     # PNG 也不能直接下 data: 链接，WKWebView 下不了，要先转成 blob:

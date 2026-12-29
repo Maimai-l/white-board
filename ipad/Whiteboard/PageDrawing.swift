@@ -23,7 +23,7 @@ enum PageDrawing {
         return CGImageDestinationFinalize(writer) ? data as Data : nil
     }
 
-    private static func isPDF(_ file: URL) -> Bool {
+    static func isPDF(_ file: URL) -> Bool {
         guard let handle = try? FileHandle(forReadingFrom: file) else { return false }
         defer { try? handle.close() }
         // 有的 PDF 前面多几个字节
@@ -45,11 +45,36 @@ enum PageDrawing {
 
     /// 图片做的文档板只有一页。
     private static func picture(_ file: URL, _ width: Int) -> CGImage? {
-        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
-        else { return nil }
+        guard let image = photo(file) else { return nil }
         let size = CGSize(width: image.width, height: image.height)
         return paint(size, width) { $0.draw(image, in: CGRect(origin: .zero, size: size)) }
+    }
+
+    static func photo(_ file: URL) -> CGImage? {
+        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil) else { return nil }
+        let about = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] ?? [:]
+        // 拍的时候横着、倒着的，文件里只记了方向：转正了给，屏幕上也是正的。别的给原来的，放进 PDF 时不用重新压
+        guard (about[kCGImagePropertyOrientation] as? Int ?? 1) != 1 else { return CGImageSourceCreateImageAtIndex(source, 0, nil) }
+        let longest = max(about[kCGImagePropertyPixelWidth] as? Int ?? 0, about[kCGImagePropertyPixelHeight] as? Int ?? 0)
+        let how: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: longest,
+        ]
+        guard let upright = CGImageSourceCreateThumbnailAtIndex(source, 0, how as CFDictionary) else { return nil }
+        return isPhoto(CGImageSourceGetType(source)) ? packed(upright) : upright
+    }
+
+    static func isPhoto(_ type: CFString?) -> Bool {
+        type.map { $0 as String } == "public.jpeg"
+    }
+
+    /// 转过、裁过的照片重新存成 JPEG：不这样，写进 PDF 时一个点一个点地存，一张要几十 MB。
+    static func packed(_ image: CGImage) -> CGImage {
+        let data = NSMutableData()
+        guard let writer = CGImageDestinationCreateWithData(data, "public.jpeg" as CFString, 1, nil) else { return image }
+        CGImageDestinationAddImage(writer, image, [kCGImageDestinationLossyCompressionQuality: 0.9] as CFDictionary)
+        guard CGImageDestinationFinalize(writer), let source = CGImageSourceCreateWithData(data, nil) else { return image }
+        return CGImageSourceCreateImageAtIndex(source, 0, nil) ?? image
     }
 
     /// 白底上按 ``size`` 的坐标画，得到 ``width`` 像素宽的图。

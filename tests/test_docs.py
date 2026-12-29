@@ -697,6 +697,25 @@ def test_erased_trace_has_no_leftover_ink(tmp_path):
     assert not dark, f"橡皮路径上还剩 {len(dark)} 处墨迹，例如 {dark[:5]}"
 
 
+def test_two_quick_erasures_that_cross_leave_nothing(tmp_path):
+    """两道橡皮划得快，各只有两个点，交叉成十字：交叉的地方导出后也是空的。
+
+    端点离对方都很远，原来当成互不重叠，放进同一条 even-odd 裁剪路径，交叉处算了两次，墨又出来了。
+    """
+    import pypdfium2 as pdfium
+
+    src = make_pdf(tmp_path / "a.pdf", sizes=((595, 842),))
+    ink = stroke([(100 + i * 10, 200) for i in range(30)], width=60.0)
+    crossed = dict(ink, m=[[6.0, 180.0, 200.0, 320.0, 200.0], [6.0, 250.0, 150.0, 250.0, 250.0]])
+    docs.export_pdf(src, [crossed], tmp_path / "out.pdf")
+    pdf = pdfium.PdfDocument(str(tmp_path / "out.pdf"))
+    image = pdf[0].render(scale=1).to_pil().convert("RGB")
+    pdf.close()
+    assert image.getpixel((250, 200))[1] > 250, "交叉的地方还有墨"
+    assert image.getpixel((200, 200))[1] > 250 and image.getpixel((250, 180))[1] > 250
+    assert image.getpixel((200, 185))[1] < 128, "没擦的地方墨没了"
+
+
 def test_mask_exports_as_vector_clips(tmp_path):
     """啃掉的缺口在 PDF 里是矢量裁剪，不退化成位图；裁剪要收得干净。"""
     wide = dict(stroke([(0, 0), (40, 0), (80, 0)], width=30.0))

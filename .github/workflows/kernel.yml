@@ -17,6 +17,10 @@ on:
       - "whiteboard/routes/sync.py"
       - "whiteboard/routes/access.py"
       - "packages/inksync/inksync/*.py"
+      # iPad 自己导出：现有的导出测试改走内核再跑一遍
+      - "whiteboard/docs.py"
+      - "tests/kernel_export.py"
+      - "tests/test_export*.py"
       - ".github/workflows/kernel.yml"
   workflow_dispatch:
 
@@ -59,3 +63,5 @@ jobs:
           PYTHONPATH=kernel/python:packages/inksync WB_PEER_ROUNDS=400 python -m pytest -q kernel/python
           WB_CONTRACT_ADAPTER=adapter_kernel PYTHONPATH=kernel/python \
             python -m pytest -q tests/contract/test_kernel_contract.py tests/contract/test_text_contract.py --runxfail
+      - name: 拼 PDF，和 Mac 用同一套导出测试
+        run: PYTHONPATH=packages/inksync:. python -m pytest -q -p tests.kernel_export tests/test_docs.py tests/test_export*.py

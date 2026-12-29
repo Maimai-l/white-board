@@ -1,11 +1,13 @@
 """导出分页（whiteboard/pagination.py）和导出参数（whiteboard/export.py）的白盒测试。"""
 
+import json
 import math
 import random
 import signal
 
 import pytest
 
+from tests import page_samples
 from whiteboard import export, pagination as pg
 
 A4 = pg.PAPERS["a4"]
@@ -414,3 +416,9 @@ def test_a_stroke_absurdly_far_away_still_gives_pages(far, ends):
     strokes = [{"id": "a", "tool": "pen", "w": 4, "p": [-far, -far, 0.5, far, far, 0.5]}]
     for page in [pg.whole_page({}, strokes), *pg.auto_pages({}, strokes, "content")]:
         assert all(math.isfinite(page[key]) for key in ("x", "y", "w", "h"))
+
+
+def test_the_page_splits_boards_the_same_way():
+    """iPad 不连 Mac 时由网页分页（own-pages.js）。这份样例网页那边也对着测（tests/js/own-pages.test.mjs）。"""
+    kept = json.loads(page_samples.FILE.read_text(encoding="utf-8"))
+    assert kept == json.loads(json.dumps(list(page_samples.samples())))
