@@ -213,6 +213,9 @@ def test_the_update_button_stays_while_syncing(browser, server, make_app, state)
     open_gallery(page)
     page.locator(".gallery").get_by_role("button", name="设置", exact=True).click()
     page.locator(".lib-settings").get_by_role("link", name="更新", exact=True).wait_for()
+    # 之后的请求一直不回：回得快的机器上，同一帧里就补上了，看不出闪
+    page.unroute("**/ipad/version")
+    page.route("**/ipad/version", lambda route: None)
     seen = page.evaluate(FRAMES)
     assert min(seen) == max(seen) == 1, seen
 
