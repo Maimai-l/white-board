@@ -192,6 +192,31 @@ def test_settings_manage_the_paired_mac(browser, server, make_app):  # noqa: F81
     assert asked(page)[-1] == "pairRemove"
 
 
+RELEASE = {"version": "1.4.0", "build": "20261221.091700", "ipa": True}
+# 每画一帧记一次「更新」在不在；中间让 App 说几次同步有了变化
+FRAMES = """async () => {
+  const seen = [];
+  for (let i = 0; i < 30; i += 1) {
+    if (i % 5 === 0) window.whiteboardApp.changed();
+    await new Promise(requestAnimationFrame);
+    seen.push([...document.querySelectorAll(".lib-settings a")].filter((a) => a.textContent === "更新" && a.offsetWidth).length);
+  }
+  return seen;
+}"""
+
+
+@pytest.mark.parametrize("state", [paired(), {"own": False, "paired": None}], ids=["paired", "not-paired"])
+def test_the_update_button_stays_while_syncing(browser, server, make_app, state):  # noqa: F811
+    """同步一有变化设置就重画：版本旁边的「更新」一直在，不一闪一闪（用户 2026-12-28）。"""
+    page = open_app(browser, make_app(server.port), **state)
+    page.route("**/ipad/version", lambda route: route.fulfill(json=RELEASE))
+    open_gallery(page)
+    page.locator(".gallery").get_by_role("button", name="设置", exact=True).click()
+    page.locator(".lib-settings").get_by_role("link", name="更新", exact=True).wait_for()
+    seen = page.evaluate(FRAMES)
+    assert min(seen) == max(seen) == 1, seen
+
+
 def test_the_camera_app_hands_the_code_to_the_app(browser, server):
     """用系统相机扫了二维码，在 Safari 里打开：给一个打开 App 的按钮，码不留在地址里。"""
     port = server.port
