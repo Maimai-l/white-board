@@ -46,6 +46,10 @@ public enum Outline {
     static let knee = 0.05
     static let floor = 0.2
     static let gamma = 1.2
+    /// 按下去之后墨不马上变细，见 stroke.js 的 WIDTH_HOLD、LIFTED、LIFT_REACH
+    static let widthHold = 40.0
+    static let lifted = 0.75
+    static let liftReach = 0.5
 
     /// 单点半径：钢笔跟随压感，马克笔等宽。
     public static func radius(_ tool: Tool, _ width: Double, _ pressure: Double) -> Double {
@@ -82,6 +86,35 @@ public enum Outline {
         }
     }
 
+    /// 每个采样点实际画多粗，和 stroke.js 的 heldRadii 相同：变粗马上跟，变细要走出一段才跟。
+    static func heldRadii(_ stroke: [InkPoint], tool: Tool, width: Double) -> [Double] {
+        var out = [Double](), held = 0.0
+        out.reserveCapacity(stroke.count)
+        for (i, p) in stroke.enumerated() {
+            let raw = radius(tool, width, p.pressure)
+            if raw < held {
+                let d = p.at - stroke[i - 1].at
+                held = raw + (held - raw) * exp(-(d.x * d.x + d.y * d.y).squareRoot() / widthHold)
+            } else {
+                held = raw
+            }
+            out.append(held)
+        }
+        return out
+    }
+
+    /// 去掉末尾抬笔时的小勾之后还剩几个点，和 stroke.js 的 pressedCount 相同。
+    static func pressedCount(_ stroke: [InkPoint], tool: Tool, width: Double, radii: [Double]) -> Int {
+        var count = stroke.count
+        while count > 2 && radius(tool, width, stroke[count - 1].pressure) < radii[count - 1] * lifted { count -= 1 }
+        let reach = radii[count - 1] * liftReach
+        for p in stroke[count...] {
+            let d = p.at - stroke[count - 1].at
+            if d.x * d.x + d.y * d.y > reach * reach { return stroke.count }
+        }
+        return count
+    }
+
     /// 轮廓点列。cut 的第 0、1 位：起笔、收笔是平口。
     /// once 是给显卡的那一种，见 Freehand.outline。
     public static func points(_ stroke: [InkPoint], tool: Tool, width: Double, cut: Int = 0, once: Bool = false) -> [Point] {
@@ -89,10 +122,12 @@ public enum Outline {
         let size = max(width, 0.6), drawn = Sweep.drawn(stroke).one
         var input = [InkPoint]()
         input.reserveCapacity(stroke.count)
-        for (i, p) in stroke.enumerated() {
+        let radii = heldRadii(stroke, tool: tool, width: width)
+        let count = cut & 2 != 0 ? stroke.count : pressedCount(stroke, tool: tool, width: width, radii: radii)
+        for (i, p) in stroke.prefix(count).enumerated() {
             // 图形的转角是几个一样的点，库里两点间的方向要有长度，只留一个
             if drawn && i > 0 && p.at == stroke[i - 1].at { continue }
-            input.append(InkPoint(p.at.x * inkScale, p.at.y * inkScale, radius(tool, width, p.pressure) / size))
+            input.append(InkPoint(p.at.x * inkScale, p.at.y * inkScale, radii[i] / size))
         }
         let path = Freehand.path(input, noise: startNoise * inkScale, streamline: drawn ? 0 : streamline)
         return Freehand.outline(path, size: size * inkScale, smoothing: smoothing, corner: drawn ? drawnCorner : 0, cut: cut, once: once)

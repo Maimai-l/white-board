@@ -289,8 +289,10 @@ const methods = {
     const row = el("div", { class: "set-row" }, [el("span", { text: `版本 ${this.actions.shellVersion()}` })]);
     const { paired } = pairState() || {};
     if (paired && paired.here) {
-      this.shellRelease().then((release) => {
-        if (release) row.append(el("a", { class: "link", href: release.href, text: "更新" }));
+      const holder = el("span");
+      row.append(holder);
+      this.showShell((release) => {
+        holder.replaceChildren(...(release ? [el("a", { class: "link", href: release.href, text: "更新" })] : []));
       });
     }
     return row;
@@ -331,17 +333,12 @@ const methods = {
   /** 外壳更新：Mac 带着外壳时才有这一行，读到之前不占地方（shellRelease 见 ui-settings.js）。 */
   shellRow() {
     const holder = el("div", { class: "shell-app", hidden: "" });
-    const show = (release) => {
+    this.showShell((release) => {
       holder.hidden = !release;
       holder.replaceChildren();
       if (!release) return;
       const update = el("a", { class: "pair-go", href: release.href, text: "更新" });
       holder.append(this.pairRow("iPad App", `Mac 上的版本 ${release.version}`, update));
-    };
-    show(this.shellShown || null); // 名单一变面板就重画：先用上次读到的，不闪
-    this.shellRelease().then((release) => {
-      this.shellShown = release;
-      show(release);
     });
     return holder;
   },
@@ -485,6 +482,19 @@ const methods = {
   },
 
   // ------------------------------------------------------------ 外壳的版本
+
+  /**
+   * 显示 Mac 带着的外壳：先用上次读到的，读到新的再换。
+   * 名单和同步一有变化面板、设置就整个重画，每次都等读完再显示的话「更新」会一闪一闪。
+   */
+  showShell(show) {
+    show(this.shellShown || null);
+    this.shellRelease().then((release) => {
+      const same = JSON.stringify(release) === JSON.stringify(this.shellShown || null);
+      this.shellShown = release;
+      if (!same) show(release);
+    });
+  },
 
   /** Mac 带着哪一版外壳：``{ version, href }``，没带（从源码运行）或读不到就是 null。 */
   async shellRelease() {

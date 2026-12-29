@@ -594,6 +594,9 @@ def test_the_pressure_curve_is_the_same_on_both_sides():
     assert constant("PEN_KNEE") == inkpdf.PEN_KNEE
     assert constant("PEN_FLOOR") == inkpdf.PEN_FLOOR
     assert constant("PEN_GAMMA") == inkpdf.PEN_GAMMA
+    assert constant("WIDTH_HOLD") == inkpdf.WIDTH_HOLD
+    assert constant("LIFTED") == inkpdf.LIFTED
+    assert constant("LIFT_REACH") == inkpdf.LIFT_REACH
     for name in (
         "START_NOISE",
         "MAX_NUDGE",

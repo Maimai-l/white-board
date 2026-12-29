@@ -188,3 +188,45 @@ def test_sharp_turns_leave_no_bump(sheet, name):
             if d > radius + slack and inked(image, x, y):
                 extra.append((x, y))
     assert len(missing) + len(extra) <= 3, (radius, len(missing), len(extra), missing[:8], extra[:8])
+
+
+def test_lifting_the_pen_keeps_the_width(sheet):
+    """抬笔时力度一路掉下去，笔慢下来、往回勾一点：末尾和前面差不多粗，是个完整的圆头，没有白缝。
+
+    用户 2026-12-29：「你摁下去就不要再把宽度收回，你只要离开屏幕肯定会有一个慢慢力度降低的过程」。
+    """
+    mac, at = sheet
+    pick(mac, "钢笔", thickest=True)
+    points = [(120 + 3 * i, 250) for i in range(81)]
+    forces = [0.5] * len(points)
+    # 力度掉下去时笔还在慢慢走：12 个像素，最后往回、往上勾一点。力度要一直掉到接近零：
+    # 压感 0.08 画出来还有九成粗，停在那里看不出毛病
+    for i in range(1, 17):
+        points.append((360 + 0.75 * i, 250))
+        forces.append(0.5 * 0.6**i)
+    points += [(371.3, 249.3), (370.6, 248.6), (369.9, 247.9)]
+    forces += [0.001] * 3
+    pressed_stroke(mac, [at(*point) for point in points], forces)
+    wait_strokes(mac, 1)
+    pick(mac, "荧光笔")
+    mac.mouse.move(*at(700, 560))
+    seen = {"屏幕": on_screen(mac, at), "PNG": exported(mac, "PNG")}
+    mac.keyboard.press("Escape")
+    mac.wait_for_selector(".export-card", state="detached")
+    seen["PDF"] = exported(mac, "PDF")
+    for where, image in seen.items():
+        middle = [y for y in range(200, 300) if inked(image, 240, y)]
+        radius = len(middle) / 2
+        assert radius >= 4, (where, radius)
+        for x in range(240, 359):
+            column = [y for y in range(200, 300) if inked(image, x, y)]
+            assert len(column) >= len(middle) - 1, f"{where}：{x} 处细了，{len(column)} / {len(middle)}"
+        end = [y for y in range(200, 300) if inked(image, 370, y)]
+        assert len(end) >= 0.8 * len(middle), f"{where}：收笔处细了，{len(end)} / {len(middle)}"
+        missing = [
+            (x, y)
+            for x in range(355, 385)
+            for y in range(235, 265)
+            if math.dist((x, y), (371, 250)) < 0.7 * radius and not inked(image, x, y)
+        ]
+        assert not missing, (where, radius, missing[:8])
